@@ -25,6 +25,9 @@ pub(super) fn stand_ins(events: &impl serde::Serialize) -> Result<StandIns, Reda
     collect(&events, "", &mut found);
     let mut salt = [0u8; 32];
     getrandom::fill(&mut salt).map_err(|_| failed())?;
+    // Longest first: one that starts another would otherwise leave the rest of it in the text.
+    let mut found: Vec<String> = found.into_iter().collect();
+    found.sort_by_key(|digest| std::cmp::Reverse(digest.len()));
     Ok(StandIns(
         found
             .into_iter()
@@ -47,8 +50,7 @@ fn collect(value: &Value, within: &str, found: &mut BTreeSet<String>) {
         Value::Array(items) => items.iter().for_each(|item| collect(item, within, found)),
         Value::Object(fields) => {
             for (key, value) in fields {
-                let named = matches!(key.as_str(), "lineage" | "closure_hash" | "fingerprint")
-                    || (key == "hash" && within == "profile");
+                let named = holds_digest(within, key);
                 match value {
                     // Shorter is no digest of ours, and might be part of any word.
                     Value::String(text)
@@ -64,6 +66,12 @@ fn collect(value: &Value, within: &str, found: &mut BTreeSet<String>) {
         }
         _ => {}
     }
+}
+
+/// Whether the field `key`, itself inside `within`, holds a digest.
+fn holds_digest(within: &str, key: &str) -> bool {
+    matches!(key, "lineage" | "closure_hash" | "fingerprint")
+        || (key == "hash" && within == "profile")
 }
 
 /// The closure hashes `text` names: 64 hex digits after one of [`CLOSURE_LEADS`].
@@ -85,6 +93,15 @@ pub(super) struct StandIns(Vec<(String, String)>);
 impl StandIns {
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the field `key`, itself inside `within`, holds `value` as a digest that has a
+    /// stand-in.
+    pub(super) fn covers(&self, within: &str, key: &str, value: &Value) -> bool {
+        holds_digest(within, key)
+            && value
+                .as_str()
+                .is_some_and(|text| self.0.iter().any(|(digest, _)| digest == text))
     }
 
     /// Replaces every digest in `text`, also one written in a sentence. The length stays.
