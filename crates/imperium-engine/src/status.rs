@@ -672,6 +672,7 @@ mod tests {
                 suggested_rules: Vec::new(),
                 user_only: None,
                 worker: None,
+                site: None,
             },
         });
         assert_eq!(controls.status().0, SessionStatus::NeedsAttention);
@@ -806,6 +807,7 @@ mod tests {
             suggested_rules: Vec::new(),
             user_only: None,
             worker: None,
+            site: None,
         };
         assert_eq!(by("t2", asked), SessionStatus::NeedsAttention);
         assert_eq!(by("root", completed()), SessionStatus::NeedsAttention);
@@ -836,6 +838,7 @@ mod tests {
             suggested_rules: Vec::new(),
             user_only: Some(true),
             worker: None,
+            site: None,
         }));
         assert!(controls.is_asking());
         controls.observe(&event(SessionEvent::PermissionWithdrawn {

@@ -236,6 +236,8 @@ fn info(state: &DaemonState, name: &str, server: &McpServerSettings) -> McpServe
         name: name.to_string(),
         config: to_wire(server),
         status,
+        builtin: false,
+        builtin_state: None,
     }
 }
 

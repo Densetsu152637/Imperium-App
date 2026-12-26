@@ -259,6 +259,7 @@ pub(crate) async fn transcribe(
     };
     Ok(VoiceTranscribeResult {
         text: text.trim().to_string(),
+        partial: None,
     })
 }
 

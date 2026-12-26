@@ -805,6 +805,8 @@ impl EvalRun {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
+            code_mode: None,
+            task_scope: None,
         }
     }
 

@@ -786,6 +786,7 @@ impl Connection {
             request_id,
             decision,
             caller_key,
+            ..
         } = params;
         let lasting = matches!(
             decision,

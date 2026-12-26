@@ -186,6 +186,7 @@ fn page(
                 .to_owned(),
         ),
         needs: None,
+        project_trusted: None,
     };
 
     if let Some(mime) = image_mime(&head) {
@@ -314,6 +315,7 @@ pub(super) fn read_whole(
         writable,
         write_refusal: refusal,
         needs: verdict.needs,
+        project_trusted: None,
     })
 }
 

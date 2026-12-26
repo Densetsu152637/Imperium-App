@@ -48,6 +48,7 @@ impl Connection {
                 },
                 protocol: PROTOCOL_VERSION,
                 server: false,
+                secrets_fallback: None,
             },
             pending: VecDeque::new(),
         };

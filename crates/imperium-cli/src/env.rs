@@ -11,10 +11,10 @@ use imperium_protocol::agents::{
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentConfigResult, EnvironmentCreate,
-    EnvironmentCreateParams, EnvironmentDelete, EnvironmentFolderParams, EnvironmentInfo,
-    EnvironmentList, EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder,
-    EnvironmentRuntime, EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams,
-    SessionDelete, SessionDeleteParams,
+    EnvironmentCreateParams, EnvironmentDelete, EnvironmentDeleteParams, EnvironmentFolderParams,
+    EnvironmentInfo, EnvironmentList, EnvironmentListParams, EnvironmentRef,
+    EnvironmentRemoveFolder, EnvironmentRuntime, EnvironmentTestRuntime, EnvironmentUpdate,
+    EnvironmentUpdateParams, SessionDelete, SessionDeleteParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -504,8 +504,9 @@ pub fn delete(env: String) -> anyhow::Result<()> {
         let (mut client, _) = connect().await?;
         let found = resolve(&mut client, &env).await?;
         client
-            .call::<EnvironmentDelete>(EnvironmentRef {
+            .call::<EnvironmentDelete>(EnvironmentDeleteParams {
                 id: found.id.clone(),
+                ..Default::default()
             })
             .await?;
         println!(

@@ -166,6 +166,7 @@ pub(crate) fn personalities(state: &DaemonState) -> PersonalitiesListResult {
                 id: info.id,
                 name: info.name,
                 overrides: info.overrides,
+                has_voice: false,
             })
             .collect(),
         default: DEFAULT_PERSONALITY.into(),

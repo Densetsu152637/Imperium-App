@@ -181,6 +181,7 @@ where
                             },
                             protocol,
                             server: false,
+                            secrets_fallback: None,
                         };
                         serde_json::to_value(result).map_err(|error| {
                             ErrorObject::new(

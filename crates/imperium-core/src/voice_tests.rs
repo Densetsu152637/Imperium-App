@@ -179,6 +179,7 @@ fn recording(bytes: &[u8]) -> VoiceTranscribeParams {
     VoiceTranscribeParams {
         audio: base64::engine::general_purpose::STANDARD.encode(bytes),
         mime: "audio/webm;codecs=opus".into(),
+        partial: None,
     }
 }
 
@@ -303,6 +304,7 @@ async fn a_recording_that_is_not_base64_is_refused_before_anything_starts() {
         VoiceTranscribeParams {
             audio: "not base64!".into(),
             mime: "audio/webm".into(),
+            partial: None,
         },
     )
     .await

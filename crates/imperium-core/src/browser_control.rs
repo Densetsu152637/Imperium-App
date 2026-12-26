@@ -31,6 +31,9 @@ fn page(view: View) -> BrowserPage {
                 active: tab.active,
             })
             .collect(),
+        shared_cookies: false,
+        signed_in: false,
+        cookie_sites: Vec::new(),
     }
 }
 

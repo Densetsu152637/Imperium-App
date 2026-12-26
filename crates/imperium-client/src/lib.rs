@@ -302,6 +302,7 @@ impl Client {
                 },
                 protocol: PROTOCOL_VERSION,
                 server: false,
+                secrets_fallback: None,
             },
         };
         connection.daemon = connection
@@ -753,6 +754,7 @@ mod tests {
             daemon: peer(),
             protocol: PROTOCOL_VERSION,
             server: false,
+            secrets_fallback: None,
         })
         .unwrap();
         send(

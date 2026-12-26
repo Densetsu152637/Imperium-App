@@ -347,20 +347,22 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
-            EnvironmentDelete::NAME => call::<EnvironmentDelete>(params, |p: EnvironmentRef| {
-                // Deleting an environment takes its agents, rules and folders with it.
-                self.user_only_widening(false, "delete an environment")?;
-                let agents: Vec<String> = envs
-                    .get(&p.id)
-                    .map(|env| env.agents.iter().map(|agent| agent.id.clone()).collect())
-                    .unwrap_or_default();
-                envs.delete(&p.id).map_err(failed)?;
-                self.state.sync_environment_agent(&p.id);
-                for agent in agents {
-                    self.state.initiative().forget_agent(&agent);
-                }
-                Ok(Accepted {})
-            }),
+            EnvironmentDelete::NAME => {
+                call::<EnvironmentDelete>(params, |p: EnvironmentDeleteParams| {
+                    // Deleting an environment takes its agents, rules and folders with it.
+                    self.user_only_widening(false, "delete an environment")?;
+                    let agents: Vec<String> = envs
+                        .get(&p.id)
+                        .map(|env| env.agents.iter().map(|agent| agent.id.clone()).collect())
+                        .unwrap_or_default();
+                    envs.delete(&p.id).map_err(failed)?;
+                    self.state.sync_environment_agent(&p.id);
+                    for agent in agents {
+                        self.state.initiative().forget_agent(&agent);
+                    }
+                    Ok(Accepted {})
+                })
+            }
             EnvironmentAddFolder::NAME => {
                 call::<EnvironmentAddFolder>(params, |p: EnvironmentFolderParams| {
                     // A folder widens what every session in the environment may reach: the

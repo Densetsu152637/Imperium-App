@@ -372,6 +372,7 @@ impl Chat {
                         request_id,
                         decision,
                         caller_key: None,
+                        site_choice: None,
                     })
                     .await?;
                 self.prompt();
@@ -979,7 +980,14 @@ impl Chat {
             | SessionEvent::ConversationLabelled { .. }
             | SessionEvent::HarnessAuthored { .. }
             | SessionEvent::HarnessApproved { .. }
-            | SessionEvent::ScopeEjected { .. } => {}
+            | SessionEvent::ScopeEjected { .. }
+            | SessionEvent::ScopeOpened { .. }
+            | SessionEvent::ScopeClosed { .. }
+            | SessionEvent::ScopeRecalled { .. }
+            | SessionEvent::ItemsCulled { .. }
+            | SessionEvent::CompactionFallback { .. }
+            | SessionEvent::ConversationDeclassified {}
+            | SessionEvent::BrowserHandoff { .. } => {}
             SessionEvent::ContextBreakdown {
                 model,
                 context_window,

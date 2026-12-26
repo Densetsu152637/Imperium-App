@@ -85,6 +85,7 @@ fn ask(connection: &Connection, id: &str, request_id: u64, tool: &str, user_only
             suggested_rules: Vec::new(),
             user_only: user_only.then_some(true),
             worker: None,
+            site: None,
         });
 }
 
@@ -262,6 +263,7 @@ fn ask_with_options(connection: &Connection, id: &str, request_id: u64, one_time
             suggested_rules,
             user_only: None,
             worker: None,
+            site: None,
         });
 }
 
