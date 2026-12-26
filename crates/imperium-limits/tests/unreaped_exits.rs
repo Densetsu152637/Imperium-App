@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use imperium_limits::{Caps, Class, Config, Ending, Limits, Unit, UnitSpec};
+use imperium_limits::{Caps, Class, Config, Ending, Limits, UnitSpec};
 
 /// The poll (macOS, and Linux without a cgroup), under a memory and a process cap.
 fn polled() -> Limits {
@@ -54,7 +54,7 @@ async fn a_tree_that_left_only_zombies_is_confirmed_empty() {
     rustix::process::set_child_subreaper(Some(rustix::process::getpid())).expect("a subreaper");
     let mut shell = tokio::process::Command::new("sh");
     shell.args(["-c", "sleep 30 & exit 0"]);
-    let mut unit = Unit::start_browser_tree(shell).expect("start the tree");
+    let mut unit = imperium_limits::Unit::start_browser_tree(shell).expect("start the tree");
     let group = rustix::process::Pid::from_raw(i32::try_from(unit.id()).unwrap()).unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), unit.ended()).await;
     assert!(matches!(ended, Ok(Ending::Exited(_))), "{ended:?}");
