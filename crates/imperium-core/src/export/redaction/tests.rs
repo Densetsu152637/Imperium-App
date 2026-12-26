@@ -385,9 +385,9 @@ fn artefacts_are_redacted_renamed_or_left_out() {
         ("shaped.bin".into(), binary(&token())),
         ("wide.bin".into(), wide),
     ]
-    .map(|(name, bytes): (String, Vec<u8>)| (name, Some(bytes)))
+    .map(|(name, bytes): (String, Vec<u8>)| (name, ArtefactContent::Whole(bytes)))
     .into_iter()
-    .chain([("gone.txt".to_string(), None)])
+    .chain([("gone.txt".to_string(), ArtefactContent::Unreadable)])
     .collect();
     let chosen = ["chosen.bin", "known.bin", "shaped.bin", "wide.bin"].map(str::to_string);
     let (shared, listed) = pass.artefacts(artefacts, &chosen);
@@ -418,6 +418,24 @@ fn artefacts_are_redacted_renamed_or_left_out() {
     );
     assert_eq!(pass.refused, ["known.bin", "shaped.bin", "wide.bin"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(&token()));
+}
+
+#[test]
+fn a_binary_artefact_that_was_not_read_in_full_is_never_shared() {
+    let world = World::new();
+    let artefacts = vec![("photo.bin".to_string(), ArtefactContent::BinaryNotRead)];
+    let (shared, listed) = world
+        .pass()
+        .artefacts(artefacts, &["photo.bin".to_string()]);
+    assert!(shared.is_empty());
+    assert!(listed[0].binary && !listed[0].included, "{listed:?}");
+}
+
+#[test]
+fn an_artefact_is_chosen_by_its_own_name_or_the_one_shown_for_it() {
+    let chosen = |name: &str| is_chosen(&[name.to_string()], 1, "photo.png");
+    assert!(chosen("photo.png") && chosen("artefact-1.png") && chosen("artefact-1"));
+    assert!(!chosen("artefact-0.png") && !chosen("artefact-10.png") && !chosen("photo"));
 }
 
 /// The constants whose names end in `_SECRET` in the `.rs` files under `dir`, as `(name, value)`;

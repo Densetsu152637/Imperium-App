@@ -51,8 +51,18 @@ pub enum RedactionError {
     NoFinding(String),
 }
 
-/// The files that would go with a session, by name; `None` for one that could not be read.
-pub type Artefacts = Vec<(String, Option<Vec<u8>>)>;
+/// The files that would go with a session, by name.
+pub type Artefacts = Vec<(String, ArtefactContent)>;
+
+/// What was read of a file that would go with a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtefactContent {
+    /// Every byte of it.
+    Whole(Vec<u8>),
+    /// It is binary and nobody chose it, so it was not read in full and cannot be shared.
+    BinaryNotRead,
+    Unreadable,
+}
 
 /// A session's shared data with everything found replaced.
 #[derive(Debug)]
@@ -115,10 +125,15 @@ impl Revision {
         ))
         .map_err(|_| RedactionError::Unredactable("the session".into()))?;
         add(&session);
-        for (name, bytes) in artefacts {
+        for (name, content) in artefacts {
+            let (kind, bytes) = match content {
+                ArtefactContent::Unreadable => (0, &b""[..]),
+                ArtefactContent::Whole(bytes) => (1, bytes.as_slice()),
+                ArtefactContent::BinaryNotRead => (2, &b""[..]),
+            };
             add(name.as_bytes());
-            add(&[u8::from(bytes.is_some())]);
-            add(bytes.as_deref().unwrap_or_default());
+            add(&[kind]);
+            add(bytes);
         }
         Ok(Revision(digest.finalize().into()))
     }
@@ -775,32 +790,25 @@ impl<'a> Pass<'a> {
     ) -> (Vec<(String, Vec<u8>)>, Vec<RedactionArtefact>) {
         let mut shared = Vec::new();
         let mut listed = Vec::new();
-        for (index, (given, bytes)) in artefacts.into_iter().enumerate() {
+        for (index, (given, content)) in artefacts.into_iter().enumerate() {
             let name = self.artefact_name(index, &given);
             let place = format!("artefact {name}");
-            let Some(bytes) = bytes else {
-                listed.push(RedactionArtefact {
-                    name,
-                    binary: false,
-                    included: false,
-                    reason: Some("it could not be read".into()),
-                });
-                continue;
-            };
-            let is_chosen = chosen.contains(&given) || chosen.contains(&name);
-            let (binary, content) = match readable(bytes) {
-                Ok(mut text) => {
-                    self.text(&place, &mut text, Field::Text);
-                    (false, Ok(text.into_bytes()))
-                }
-                Err(_) if !is_chosen => {
-                    (true, Err("it is not text, so it is left out unless chosen"))
-                }
-                Err(bytes) if self.holds_secret(&bytes) => {
-                    self.refused.push(name.clone());
-                    (true, Err("it holds a secret"))
-                }
-                Err(bytes) => (true, Ok(bytes)),
+            let not_chosen = (true, Err("it is not text, so it is left out unless chosen"));
+            let (binary, content) = match content {
+                ArtefactContent::Unreadable => (false, Err("it could not be read")),
+                ArtefactContent::BinaryNotRead => not_chosen,
+                ArtefactContent::Whole(bytes) => match readable(bytes) {
+                    Ok(mut text) => {
+                        self.text(&place, &mut text, Field::Text);
+                        (false, Ok(text.into_bytes()))
+                    }
+                    Err(_) if !is_chosen(chosen, index, &given) => not_chosen,
+                    Err(bytes) if self.holds_secret(&bytes) => {
+                        self.refused.push(name.clone());
+                        (true, Err("it holds a secret"))
+                    }
+                    Err(bytes) => (true, Ok(bytes)),
+                },
             };
             listed.push(RedactionArtefact {
                 name: name.clone(),
@@ -835,11 +843,25 @@ impl<'a> Pass<'a> {
             .filter(|extension| {
                 !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_alphanumeric())
             });
-        match extension {
-            Some(extension) => format!("artefact-{index}.{extension}"),
-            None => format!("artefact-{index}"),
-        }
+        made_name(index, extension)
     }
+}
+
+/// The name of the artefact `index` when its own cannot be shown.
+pub(crate) fn made_name(index: usize, extension: Option<&str>) -> String {
+    match extension {
+        Some(extension) => format!("artefact-{index}.{extension}"),
+        None => format!("artefact-{index}"),
+    }
+}
+
+/// Whether `chosen` names the artefact `index`, called `given`: by that name, or by the one that
+/// [`Pass::artefact_name`] shows in its place.
+pub(crate) fn is_chosen(chosen: &[String], index: usize, given: &str) -> bool {
+    let extension = given.rsplit_once('.').map(|(_, extension)| extension);
+    chosen.iter().any(|name| {
+        name == given || *name == made_name(index, extension) || *name == made_name(index, None)
+    })
 }
 
 /// Which text an agent streams in pieces.

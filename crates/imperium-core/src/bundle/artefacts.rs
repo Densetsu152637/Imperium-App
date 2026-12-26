@@ -13,7 +13,9 @@ use imperium_protocol::methods::SessionSummary;
 use imperium_protocol::session::SessionEvent;
 
 use super::BundleError;
-use crate::export::redaction::{self, Artefacts, LOOKED_AT, looks_binary};
+use crate::export::redaction::{
+    self, ArtefactContent, Artefacts, LOOKED_AT, is_chosen, looks_binary, made_name,
+};
 use crate::state::DaemonState;
 
 /// A file the journal names.
@@ -23,8 +25,7 @@ struct Named {
 }
 
 /// The session's files by the name they are shared under, each name once. A binary one that is not
-/// `chosen` is given by its first bytes only, which is enough to leave it out. Fails when the files
-/// together are over `limit` bytes.
+/// `chosen` is not read in full. Fails when the files together are over `limit` bytes.
 pub(super) fn collect(
     state: &DaemonState,
     id: &str,
@@ -68,15 +69,15 @@ pub(super) fn collect(
             .iter()
             .find_map(|root| open(root, Path::new(&file.path)));
         let content = match found {
-            Some(file) => read(file, chosen.contains(&name), &mut left)
-                .map_err(|over| match over {
+            Some(file) => read(file, is_chosen(chosen, index, &name), &mut left).map_err(
+                |over| match over {
                     Unread::OverLimit => {
                         BundleError::TooLarge(format!("artefact {}", index + 1), limit)
                     }
                     Unread::Io(error) => error.into(),
-                })
-                .map(Some)?,
-            None => None,
+                },
+            )?,
+            None => ArtefactContent::Unreadable,
         };
         artefacts.push((name, content));
     }
@@ -151,15 +152,18 @@ impl From<std::io::Error> for Unread {
     }
 }
 
-/// The content of `file`, taken off the bytes `left`; only its start when it is binary and not
-/// `chosen`.
-fn read(mut file: cap_std::fs::File, chosen: bool, left: &mut u64) -> Result<Vec<u8>, Unread> {
+/// The content of `file`, taken off the bytes `left` unless it is binary and not `chosen`.
+fn read(
+    mut file: cap_std::fs::File,
+    chosen: bool,
+    left: &mut u64,
+) -> Result<ArtefactContent, Unread> {
     let mut bytes = Vec::new();
     file.by_ref()
         .take(LOOKED_AT as u64)
         .read_to_end(&mut bytes)?;
     if looks_binary(&bytes) && !chosen {
-        return Ok(bytes);
+        return Ok(ArtefactContent::BinaryNotRead);
     }
     // One byte past what is left tells a file that ends there from one that goes on.
     let more = (*left).saturating_add(1).saturating_sub(bytes.len() as u64);
@@ -167,7 +171,7 @@ fn read(mut file: cap_std::fs::File, chosen: bool, left: &mut u64) -> Result<Vec
     *left = left
         .checked_sub(bytes.len() as u64)
         .ok_or(Unread::OverLimit)?;
-    Ok(bytes)
+    Ok(ArtefactContent::Whole(bytes))
 }
 
 /// The name to share the artefact `index` under: its own when that is a plain file name on every
@@ -183,9 +187,9 @@ fn shared_name(index: usize, given: &str, used: &mut BTreeSet<String>) -> String
             if (1..=8).contains(&extension.len())
                 && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
         {
-            format!("artefact-{index}.{extension}")
+            made_name(index, Some(extension))
         }
-        _ => format!("artefact-{index}"),
+        _ => made_name(index, None),
     }
 }
 

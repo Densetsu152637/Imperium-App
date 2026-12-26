@@ -656,8 +656,9 @@ for; only the caller sees those.
 
 - **Preview first.** A call with `dry_run` returns the report and writes nothing. A call without it
   is refused (`-32602`) until the session, as it is now and with the same choices, was previewed.
-- **Files.** Text files are redacted. A binary file is left out unless `include_binary` names it,
-  and one that holds a known secret refuses the bundle. A file is read only from the session's
+- **Files.** Text files are redacted. A binary file is left out unless `include_binary` names it
+  (by its own name or the one the preview shows for it); it is then read and shared whole, and one
+  that holds a known secret refuses the bundle. A file is read only from the session's
   attachments or from inside one of its folders on this machine; any other is listed as left out.
   A name that is not a plain ASCII file name on every system becomes `artefact-<n>`.
 - **Final scan.** The written archive is read back and every entry searched again for stored

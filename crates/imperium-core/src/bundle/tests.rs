@@ -419,6 +419,67 @@ fn l9_a_chosen_binary_artefact_with_a_secret_refuses_the_bundle() {
     world.assert_no_file();
 }
 
+/// A session whose binary artefact is `bytes` and has a token in its name, and the choice of it by
+/// the name its preview shows instead.
+fn with_renamed_binary(bytes: &[u8]) -> (World, SessionBundleParams) {
+    let name = format!("{}.png", github_token());
+    let world = World::with(|project| {
+        std::fs::write(project.join(&name), bytes).unwrap();
+        Session {
+            events: vec![attached(&project.join(&name), &name)],
+            ..Session::default()
+        }
+    });
+    let report = world.preview(&params());
+    let [listed] = report.artefacts.as_slice() else {
+        panic!("one artefact is listed");
+    };
+    assert!(listed.binary && !listed.included, "{listed:?}");
+    assert_ne!(listed.name, name);
+    let choosing = SessionBundleParams {
+        include_binary: vec![listed.name.clone()],
+        ..params()
+    };
+    (world, choosing)
+}
+
+/// Binary content that goes on well after the part that tells it from text.
+fn long_binary() -> Vec<u8> {
+    (0..=u8::MAX)
+        .cycle()
+        .take(3 * redaction::LOOKED_AT)
+        .collect()
+}
+
+#[test]
+fn a_binary_artefact_chosen_by_the_name_shown_for_it_is_whole() {
+    let bytes = long_binary();
+    let (world, choosing) = with_renamed_binary(&bytes);
+    let files = unzip(&world.bundle(&choosing).unwrap());
+    let (_, shared) = files
+        .iter()
+        .find(|(name, _)| *name == format!("artefacts/{}", choosing.include_binary[0]))
+        .expect("the artefact is in the bundle");
+    assert!(
+        *shared == bytes,
+        "{} of {} bytes",
+        shared.len(),
+        bytes.len()
+    );
+}
+
+#[test]
+fn l9_a_secret_late_in_a_binary_artefact_chosen_by_the_name_shown_for_it_refuses_the_bundle() {
+    let bytes = [&long_binary()[..], SECRET.as_bytes(), &b"\0"[..]].concat();
+    let (world, choosing) = with_renamed_binary(&bytes);
+    let refused = world.bundle(&choosing).unwrap_err();
+    assert!(
+        matches!(&refused, BundleError::BinarySecret(name) if *name == choosing.include_binary[0]),
+        "{refused}"
+    );
+    world.assert_no_file();
+}
+
 #[test]
 fn l10_an_artefact_whose_name_holds_a_secret_is_renamed() {
     let token = github_token();
