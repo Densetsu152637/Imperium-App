@@ -8,12 +8,15 @@
 .comment-button,
 .comment-popup {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: var(--z-popover);
   box-shadow: var(--elev-2);
 }
 
 .comment-button {
   display: inline-flex;
+  width: max-content;
   align-items: center;
   gap: var(--sp-1);
   min-height: var(--control-h-sm);
@@ -31,7 +34,7 @@
 }
 
 .comment-popup {
-  width: min(20rem, calc(100vw - 16px));
+  width: 20rem;
   padding: var(--sp-2);
   background: var(--surface-overlay);
   border: 1px solid var(--border-strong);
