@@ -88,6 +88,9 @@ impl Agent {
             model: self.model.spec.clone(),
             title: crate::title::task_title(None, task),
             at_ms: Some(imperium_api::time::unix_ms()),
+            profile: None,
+            effort: None,
+            parent_id: None,
         });
         let mut agent = Agent::new_in(
             id.to_string(),

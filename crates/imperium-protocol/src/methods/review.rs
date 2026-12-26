@@ -188,6 +188,10 @@ pub struct SessionReviewPullRequestParams {
     pub base: Option<String>,
     #[serde(default)]
     pub confirmed: bool,
+    /// Proof a person can review, added to the pull request (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<PrEvidence>>", optional)]
+    pub evidence: Vec<PrEvidence>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -220,4 +224,20 @@ pub struct SessionSubscribeParams {
 #[ts(export)]
 pub struct SessionSubscribeResult {
     pub history: Vec<crate::session::AgentEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PrEvidence {
+    /// Such as `test`, `command`, `screenshot` or `recording`.
+    pub kind: String,
+    pub title: String,
+    /// Text, such as a command's output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
+    /// A file of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }

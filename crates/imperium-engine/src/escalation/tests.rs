@@ -80,6 +80,9 @@ impl Bench {
                 model: "x:m".into(),
                 title: String::new(),
                 at_ms: None,
+                profile: None,
+                effort: None,
+                parent_id: None,
             },
         );
     }

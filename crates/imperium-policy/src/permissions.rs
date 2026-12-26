@@ -1270,7 +1270,8 @@ pub fn decide_call(
     };
     // An ask rule asks every time: an "always this session" approval does not lift it.
     let ask_rule = rule == Some(RuleAction::Ask);
-    if mode == PermissionMode::Plan {
+    // `dont_ask` is held as strictly as `plan` until it has its own rules.
+    if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
         return if kind == CallKind::Read || !(asks_by_default || ask_rule) {
             if ask_rule {
                 Decision::Ask { sticky: false }
@@ -2823,7 +2824,7 @@ mod tests {
                 );
             }
             let floored = decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true);
-            if mode == PermissionMode::Plan {
+            if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                 assert_eq!(floored, Decision::Refuse(Refusal::Plan));
             } else {
                 assert_eq!(floored, ASK_EVERY_TIME, "{mode}");
@@ -2930,7 +2931,7 @@ mod tests {
             // The floor asks every time, whatever an allow rule says; plan mode refuses.
             for mode in PermissionMode::ALL {
                 let decision = decide_call(mode, CallKind::Edit, Some(RuleAction::Allow), true);
-                if mode == PermissionMode::Plan {
+                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     assert_eq!(decision, Decision::Refuse(Refusal::Plan), "{floored}");
                 } else {
                     assert_eq!(decision, ASK_EVERY_TIME, "{floored} {mode}");
@@ -4114,7 +4115,7 @@ mod tests {
             let target = Target::Command(line.clone());
             assert!(safety_floor(CallKind::Execute, &target), "{line}");
             for mode in PermissionMode::ALL {
-                if mode == PermissionMode::Plan {
+                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     continue;
                 }
                 assert_eq!(

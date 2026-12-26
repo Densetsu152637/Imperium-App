@@ -85,7 +85,7 @@ pub struct EnvironmentAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// The effort the agent is fixed to; none follows the global setting.
@@ -190,7 +190,7 @@ pub struct EnvironmentAgentCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// The effort the agent is fixed to; none follows the global setting.

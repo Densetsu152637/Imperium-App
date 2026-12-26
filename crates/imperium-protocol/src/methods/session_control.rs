@@ -236,7 +236,7 @@ pub struct SessionControlParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// For `set_pinned`: whether the session is pinned.
@@ -292,7 +292,7 @@ pub struct SessionControlResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(
         optional,
-        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"full\""
+        type = "\"ask\" | \"default\" | \"auto\" | \"accept_edits\" | \"plan\" | \"dont_ask\" | \"full\""
     )]
     pub permission_mode: Option<String>,
     /// For `set_model` and `set_effort`: whether the session's model can reason.
@@ -336,4 +336,32 @@ pub struct Compaction {
     pub summarised_messages: u32,
     /// The model that wrote the summary.
     pub summary_model: String,
+}
+
+/// `session.plan_review_respond`: approve, edit or reject the plan of a `plan_review_requested`
+/// event. The user's own call.
+#[derive(Debug)]
+pub struct SessionPlanReviewRespond;
+
+impl Method for SessionPlanReviewRespond {
+    const NAME: &'static str = "session.plan_review_respond";
+    type Params = SessionPlanReviewRespondParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionPlanReviewRespondParams {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub request_id: u64,
+    pub approved: bool,
+    /// The plan as the user edited it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+    /// What to change, when not approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub comment: Option<String>,
 }

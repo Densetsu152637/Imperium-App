@@ -206,7 +206,7 @@ mod shapes_0_131 {
         );
 
         let pair: PhonePairParams = serde_json::from_value(json!({})).unwrap();
-        assert!(pair.scopes.is_empty());
+        assert!(pair.scopes.is_none());
     }
 
     #[test]
@@ -237,5 +237,32 @@ mod shapes_0_131 {
         assert!(NoticeKind::Started.known_to(130));
         assert!(!NoticeKind::Blocked.known_to(130));
         assert!(NoticeKind::Blocked.known_to(131));
+    }
+}
+
+#[cfg(test)]
+mod shapes_workflows {
+    use serde_json::json;
+
+    use crate::methods::{WorkflowEvent, WorkflowEventParams, WorkflowStatus, WorkflowsRunParams};
+
+    #[test]
+    fn unknown_workflow_kinds_and_statuses_are_ignored() {
+        let event: WorkflowEventParams =
+            serde_json::from_value(json!({"session_id": "s", "seq": 3, "type": "later"})).unwrap();
+        assert_eq!((event.version, event.event), (1, WorkflowEvent::Unknown));
+        let status: WorkflowStatus = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(status, WorkflowStatus::Unknown);
+    }
+
+    #[test]
+    fn a_run_is_local_and_writable_only_as_asked() {
+        let params: WorkflowsRunParams =
+            serde_json::from_value(json!({"workflow": "review"})).unwrap();
+        assert!(!params.hosted_strong && params.limits.is_none());
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"workflow": "review"})
+        );
     }
 }

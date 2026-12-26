@@ -281,3 +281,25 @@ mod tests {
         assert!(!older.server);
     }
 }
+
+/// `system.handoff`: write the snapshot an update restores from, before the daemon stops. The
+/// user's own call.
+#[derive(Debug)]
+pub struct SystemHandoff;
+
+impl Method for SystemHandoff {
+    const NAME: &'static str = "system.handoff";
+    type Params = SystemHandoffParams;
+    type Result = SystemHandoffResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SystemHandoffParams {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SystemHandoffResult {
+    /// Where the snapshot was written.
+    pub snapshot: String,
+}

@@ -112,6 +112,7 @@ pub fn run(
                 temporary_environment: None,
                 release_on_idle: None,
                 worktree_strict: None,
+                escalation: None,
             })
             .await?;
         let mut session_id = session.session_id.clone();

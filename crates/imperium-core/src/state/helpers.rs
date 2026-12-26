@@ -118,6 +118,8 @@ pub(super) fn summary(session: &Session) -> SessionSummary {
         reaches_further: false,
         harness: None,
         mode: None,
+        kind: None,
+        workflow: None,
     }
 }
 

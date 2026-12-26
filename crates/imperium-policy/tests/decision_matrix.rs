@@ -62,7 +62,7 @@ fn table(mode: PermissionMode) -> [Row; 5] {
             [A, E, R, E, E, E, D, D],
             [R, E, R, E, E, E, D, D],
         ],
-        PermissionMode::Plan => [
+        PermissionMode::Plan | PermissionMode::DontAsk => [
             read,
             [P, P, P, P, P, P, D, D],
             [P, P, P, P, P, P, D, D],

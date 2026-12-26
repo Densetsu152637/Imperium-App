@@ -576,7 +576,7 @@ fn shown(path: &Path, home: Option<&Path>) -> String {
 /// stays. So `default`, `auto`, `accept_edits` and `full` all become `ask`.
 pub(crate) fn capped_mode(mode: imperium_api::PermissionMode) -> imperium_api::PermissionMode {
     match mode {
-        imperium_api::PermissionMode::Plan => imperium_api::PermissionMode::Plan,
+        mode @ (imperium_api::PermissionMode::Plan | imperium_api::PermissionMode::DontAsk) => mode,
         _ => imperium_api::PermissionMode::Ask,
     }
 }

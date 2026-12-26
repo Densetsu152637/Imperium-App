@@ -301,6 +301,18 @@ pub enum SessionEvent {
         task_id: String,
         brief: String,
         model: String,
+        /// The subagent's profile (protocol 0.131).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        profile: Option<String>,
+        /// Its reasoning effort.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        effort: Option<String>,
+        /// The agent that spawned it; absent for the root agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        parent_id: Option<String>,
         /// A short name for the task (3 to 6 words), from the delegator or derived from the
         /// brief; shown instead of the task id. Empty in journals written before titles.
         #[serde(default)]

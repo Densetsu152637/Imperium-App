@@ -946,6 +946,9 @@ mod tests {
                     model: "fake:m".into(),
                     title: "Reader".into(),
                     at_ms: None,
+                    profile: None,
+                    effort: None,
+                    parent_id: None,
                 },
             ),
             event(

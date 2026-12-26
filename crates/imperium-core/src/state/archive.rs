@@ -193,6 +193,8 @@ impl DaemonState {
                     .as_str()
                     .and_then(|env| self.environments().get(env))
                     .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions)),
+            kind: None,
+            workflow: None,
         };
         self.archived_map().insert(id.to_string(), summary);
     }

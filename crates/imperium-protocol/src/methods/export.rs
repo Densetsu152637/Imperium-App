@@ -254,6 +254,12 @@ pub struct PermissionEnvelope {
     pub expires_at_ms: u64,
 }
 
+/// The first protocol whose daemon reads [`SessionCreateParams::escalation`].
+pub const ESCALATION_FLAG_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 131,
+};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SessionCreateParams {
@@ -354,6 +360,11 @@ pub struct SessionCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree_strict: Option<bool>,
+    /// Allow this run to escalate to Consul (`--escalation`); absent is off. A client sends it only
+    /// to a daemon of [`ESCALATION_FLAG_PROTOCOL`] or later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub escalation: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

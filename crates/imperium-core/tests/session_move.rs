@@ -371,6 +371,9 @@ async fn a_busy_session_is_refused_and_nothing_is_stopped() {
             model: "fake:m".into(),
             title: "Look around".into(),
             at_ms: None,
+            profile: None,
+            effort: None,
+            parent_id: None,
         });
     let why = refusal(&mut connection, &delegating, Some(&to)).await;
     assert!(why.contains("a subagent is still working"), "{why}");

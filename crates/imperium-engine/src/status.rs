@@ -777,6 +777,9 @@ mod tests {
             model: "m".into(),
             title: String::new(),
             at_ms: None,
+            profile: None,
+            effort: None,
+            parent_id: None,
         };
         let finished = |id: &str| SessionEvent::TaskFinished {
             task_id: id.into(),

@@ -335,3 +335,10 @@ pub struct SessionAnswerParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Accepted {}
+
+/// The first protocol whose daemon takes a file's bytes from a window connected to a server
+/// (`session.attach` `data`); against an older one the client keeps refusing.
+pub const SERVER_ATTACH_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 131,
+};

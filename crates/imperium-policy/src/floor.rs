@@ -2594,7 +2594,7 @@ mod tests {
             for line in floored {
                 let target = Target::Command(line.to_string());
                 assert!(safety_floor(CallKind::Execute, &target), "{line}");
-                if mode == PermissionMode::Plan {
+                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     // Plan mode runs no command at all.
                     assert_ne!(
                         decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true),

@@ -54,6 +54,7 @@ mod session_move;
 mod sessions;
 mod system;
 mod terminal;
+mod workflows;
 mod worktrees;
 
 pub use agent_files::*;
@@ -89,4 +90,5 @@ pub use session_move::*;
 pub use sessions::*;
 pub use system::*;
 pub use terminal::*;
+pub use workflows::*;
 pub use worktrees::*;

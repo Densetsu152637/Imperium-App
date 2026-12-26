@@ -783,6 +783,9 @@ mod tests {
                     model: "m".into(),
                     title: "Look around".into(),
                     at_ms: None,
+                    profile: None,
+                    effort: None,
+                    parent_id: None,
                 },
             ),
             at(

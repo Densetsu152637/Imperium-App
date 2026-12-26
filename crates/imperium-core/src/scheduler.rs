@@ -596,6 +596,7 @@ fn announce(
             status: status.to_string(),
             session_id,
             summary,
+            run_id: None,
         },
     );
 }

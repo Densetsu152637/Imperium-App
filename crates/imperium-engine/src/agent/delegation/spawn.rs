@@ -551,6 +551,9 @@ impl Agent {
             model: model.spec.clone(),
             title: crate::title::task_title(args.title.as_deref(), &args.brief),
             at_ms: Some(imperium_api::time::unix_ms()),
+            profile: None,
+            effort: None,
+            parent_id: None,
         });
         // Why routing chose as it did, or passed models over: shown where the task starts.
         for note in route_notes {

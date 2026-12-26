@@ -566,7 +566,10 @@ impl Prepared {
 /// one stays. So a call that would ask is denied, whatever the request named.
 pub(crate) fn at_most_default(mode: PermissionMode) -> PermissionMode {
     match mode {
-        PermissionMode::Plan | PermissionMode::Ask | PermissionMode::Default => mode,
+        PermissionMode::Plan
+        | PermissionMode::DontAsk
+        | PermissionMode::Ask
+        | PermissionMode::Default => mode,
         PermissionMode::Auto | PermissionMode::AcceptEdits | PermissionMode::Full => {
             PermissionMode::Default
         }

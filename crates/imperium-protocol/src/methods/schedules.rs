@@ -27,7 +27,7 @@ pub struct ScheduleRow {
     pub enabled: bool,
     /// The trigger as written, such as `cron 0 8 * * MON-FRI`.
     pub trigger: String,
-    /// `prompt` or `command`.
+    /// `prompt`, `command` or `workflow`.
     pub action: String,
     pub project: String,
     /// The environment the schedule runs in (`action.environment`); none for a schedule that
@@ -294,6 +294,10 @@ pub struct ScheduleTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub approved_hash: Option<String>,
+    /// Run this workflow in place of the prompt (action `workflow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<ScheduleWorkflow>,
 }
 
 /// The fields of a stored task a client sets. When a task is made, `name`, `triggers`, `prompt`
@@ -369,6 +373,10 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub max_defer: Option<String>,
+    /// Run this workflow in place of the prompt (action `workflow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<ScheduleWorkflow>,
 }
 
 /// `schedules.create`: store a new task. Like the other changes to stored tasks, the user's own
@@ -453,8 +461,15 @@ pub const SCHEDULE_EVENT: &str = "schedule.event";
 #[ts(export)]
 pub struct ScheduleEventParams {
     pub schedule_id: String,
-    #[ts(type = "\"deferred\" | \"started\" | \"completed\" | \"failed\"")]
+    /// One of [`SCHEDULE_RUN_STATUSES`].
+    #[ts(
+        type = "\"deferred\" | \"started\" | \"needs_you\" | \"completed\" | \"failed\" | \"budget_exceeded\" | \"stopped\" | \"skipped\""
+    )]
     pub status: String,
+    /// The run it is about (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_id: Option<String>,
     /// The session a prompt run created.
     pub session_id: Option<String>,
     pub summary: String,
@@ -714,4 +729,135 @@ mod tests {
             assert_eq!(serde_json::to_value(permission).unwrap(), json!(word));
         }
     }
+}
+
+/// Every status of a scheduled run. A client that predates the last four decodes them as text.
+pub const SCHEDULE_RUN_STATUSES: [&str; 8] = [
+    "deferred",
+    "started",
+    "needs_you",
+    "completed",
+    "failed",
+    "budget_exceeded",
+    "stopped",
+    "skipped",
+];
+
+/// The workflow a schedule of action `workflow` runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleWorkflow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown", optional)]
+    pub args: Option<serde_json::Value>,
+}
+
+/// Marks a session as one run of a schedule (saved in the session's metadata).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleRunRef {
+    pub task_id: String,
+    pub run_id: String,
+}
+
+/// `schedules.approve`: the user approves a task; only a user caller can. The answer holds the exact
+/// fields approved.
+#[derive(Debug)]
+pub struct SchedulesApprove;
+
+impl Method for SchedulesApprove {
+    const NAME: &'static str = "schedules.approve";
+    type Params = SchedulesApproveParams;
+    type Result = ScheduleTaskResult;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesApproveParams {
+    pub id: String,
+    /// Approve only if the task's run-affecting fields still have this hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hash: Option<String>,
+}
+
+/// `schedules.history`: past runs, newest first.
+#[derive(Debug)]
+pub struct SchedulesHistory;
+
+impl Method for SchedulesHistory {
+    const NAME: &'static str = "schedules.history";
+    type Params = SchedulesHistoryParams;
+    type Result = SchedulesHistoryResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesHistoryParams {
+    /// One task's runs; every task's when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesHistoryResult {
+    pub runs: Vec<ScheduleRunRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScheduleRunRecord {
+    pub run_id: String,
+    pub schedule_id: String,
+    /// One of [`SCHEDULE_RUN_STATUSES`].
+    pub status: String,
+    /// Why, such as `auto unavailable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
+    /// RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at: Option<String>,
+}
+
+/// `schedules.kill_switch`: stop every scheduled run and start none while engaged. Without
+/// `engaged` it only reads.
+#[derive(Debug)]
+pub struct SchedulesKillSwitch;
+
+impl Method for SchedulesKillSwitch {
+    const NAME: &'static str = "schedules.kill_switch";
+    type Params = SchedulesKillSwitchParams;
+    type Result = SchedulesKillSwitchResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesKillSwitchParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub engaged: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SchedulesKillSwitchResult {
+    pub engaged: bool,
+    #[serde(default)]
+    /// Runs this call stopped.
+    pub stopped: u32,
 }

@@ -356,6 +356,7 @@ fn blank(id: String, origin: ScheduleOrigin) -> ScheduleTask {
         max_defer: None,
         origin,
         approved_hash: None,
+        workflow: None,
     }
 }
 
@@ -390,6 +391,7 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
         max_defer: text(fields.max_defer, task.max_defer),
         origin: task.origin,
         approved_hash: task.approved_hash,
+        workflow: None,
     }
 }
 

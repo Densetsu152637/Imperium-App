@@ -1785,6 +1785,9 @@ fn fake_subagent(session: &Session, paused: bool) {
         model: "fake:m".into(),
         title: "busy".into(),
         at_ms: None,
+        profile: None,
+        effort: None,
+        parent_id: None,
     });
     if paused {
         session.notify(SessionEvent::TaskPaused {
