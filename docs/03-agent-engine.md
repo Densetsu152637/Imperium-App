@@ -1550,10 +1550,13 @@ in the model folders (`-32004` otherwise, or when no local runtime is set up).
   summary, see [mid-turn compaction](#context-management)): a summary too long is shortened, and if the kept messages are still too
   many, fewer are kept and the summary rewritten, up to six attempts.
 - **Failure at the first turn:** when the model cannot be reached or loaded (no runtime, the
-  server missing, not enough memory), when the system prompt, the tools and the current task alone
-  (plus a useful summary) exceed the budget, when compaction cannot get under it, or when no model could
-  write the summary, the turn fails (`turn_started`, then `turn_failed` naming the model and
-  the reason) without the message reaching any model and with the conversation untouched. The
+  server missing, not enough memory), the turn fails (`turn_started`, then `turn_failed` naming
+  the model and the reason) without the message reaching any model and with the conversation
+  untouched. When the system prompt, the tools and the current task alone (plus a useful summary)
+  exceed the budget, when compaction cannot get under it, or when no model could write the
+  summary, [the context guarantee](#the-context-guarantee) fits the conversation without a
+  summary and a notice says so; the turn fails in the same way only when that cannot make it
+  fit either. The
   session stays on the selected model and usable: sending again retries, and picking another
   model (going back to the one switched from leaves nothing to fit) makes the next turn use it.
 - **Events and results:** selecting emits `model_changed` (`from`, `to`, `compacted` false); the
