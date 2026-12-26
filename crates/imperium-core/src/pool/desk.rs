@@ -90,14 +90,16 @@ impl Desk {
     }
 
     fn hello(&self) -> Hello {
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
+        let ram = sysinfo::System::new().map_or(0, |mut system| {
+            system.refresh_memory();
+            system.total_memory()
+        });
         Hello {
             name: pairing::own_name(),
             version: crate::BUILD_VERSION,
             protocol: PROTOCOL_VERSION,
             cpu_cores: std::thread::available_parallelism().map_or(1, usize::from),
-            ram_mb: system.total_memory() / (1024 * 1024),
+            ram_mb: ram / (1024 * 1024),
             status: self.status(),
         }
     }

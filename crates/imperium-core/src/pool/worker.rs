@@ -166,7 +166,8 @@ pub async fn pause(daemon: &Arc<DaemonState>, paused: bool) -> Result<PoolWorker
 
 /// Worker mode as it is.
 pub fn status(daemon: &Arc<DaemonState>) -> Result<PoolWorkerMode, PoolError> {
-    Ok(describe(daemon, &super::of(daemon)?))
+    let pool = super::of(daemon)?;
+    Ok(describe(daemon, &pool))
 }
 
 fn describe(daemon: &DaemonState, pool: &Pool) -> PoolWorkerMode {

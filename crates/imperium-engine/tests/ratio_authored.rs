@@ -105,7 +105,7 @@ impl Seen {
     }
 
     /// The requests the harnesses made: the agent's own always offer tools.
-    fn from_harness(&self) -> Vec<&Value> {
+    fn harness_requests(&self) -> Vec<&Value> {
         self.requests
             .iter()
             .filter(|body| body.get("tools").is_none())
@@ -318,7 +318,7 @@ async fn a_written_harness_is_journalled_and_runs_on_the_callers_model() {
     assert!(output.contains("<data"), "{output}");
     assert!(output.contains(r#""yes""#), "{output}");
     // One request of the harness's, to the session's model, with no tool of any kind.
-    let requests = seen.from_harness();
+    let requests = seen.harness_requests();
     let [request] = requests.as_slice() else {
         panic!("one request: {requests:?}");
     };
@@ -354,7 +354,7 @@ async fn a_contained_harness_cannot_act_read_see_secrets_or_choose_a_model() {
         assert!(!output.contains("kept words"), "{name}: {output}");
     }
     assert!(!seen.wrote);
-    assert!(seen.from_harness().is_empty(), "no model was called");
+    assert!(seen.harness_requests().is_empty(), "no model was called");
     assert!(
         !seen
             .events
@@ -396,7 +396,7 @@ async fn a_hosted_model_runs_no_harness_until_the_user_rules_out_its_own_tools()
         let seen = run(case, vote()).await;
         let results = seen.results("run_harness");
         assert_eq!(results[0].0, runs, "{what}: {results:?}");
-        assert_eq!(seen.from_harness().len(), usize::from(runs), "{what}");
+        assert_eq!(seen.harness_requests().len(), usize::from(runs), "{what}");
         assert!(
             runs || results[0].1.contains("the harness was refused"),
             "{what}: {results:?}"

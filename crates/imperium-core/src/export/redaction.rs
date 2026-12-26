@@ -52,7 +52,7 @@ pub enum RedactionError {
 }
 
 /// The files that would go with a session, by name.
-pub type Artefacts = Vec<(String, ArtefactContent)>;
+pub(crate) type Artefacts = Vec<(String, ArtefactContent)>;
 
 /// What was read of a file that would go with a session.
 #[derive(Debug, Clone, PartialEq, Eq)]

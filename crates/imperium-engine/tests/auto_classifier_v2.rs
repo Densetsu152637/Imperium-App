@@ -189,7 +189,7 @@ async fn run(session: &Session, message: &str, answer: PermissionDecision) -> Tu
             }
             SessionEvent::ToolFinished { ok, output, .. } => turn.finished.push((ok, output)),
             SessionEvent::Notice { message } => turn.notices.push(message),
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::TurnCompleted { .. } => return turn,
             _ => {}
         }

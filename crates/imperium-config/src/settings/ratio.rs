@@ -127,20 +127,11 @@ impl RatioLimits {
 
 /// `ratio.authored`: whether a session's root agent may write harnesses and run them contained.
 /// Off by default, and only the user's own configuration turns it on.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RatioAuthored {
     pub enabled: bool,
     pub contained_budget: RatioContainedBudget,
-}
-
-impl Default for RatioAuthored {
-    fn default() -> Self {
-        RatioAuthored {
-            enabled: false,
-            contained_budget: RatioContainedBudget::default(),
-        }
-    }
 }
 
 /// `ratio.authored.contained_budget`: the most one contained run may spend.

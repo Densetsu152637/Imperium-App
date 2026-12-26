@@ -163,8 +163,7 @@ async fn a_worker_with_another_tls_key_is_refused_before_the_upgrade() {
     refusing.becomes(PoolWorkerState::Lost).await;
     let why = connect(&other.tls.spki_pin(), &[listening.address])
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(why.contains("not the pinned one"), "{why}");
     assert_eq!(listening.requests.load(Ordering::SeqCst), 0);
 

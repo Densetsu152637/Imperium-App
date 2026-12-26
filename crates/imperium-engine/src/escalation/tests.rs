@@ -16,6 +16,9 @@ impl std::ops::Deref for Bench {
     }
 }
 
+/// Each lineage with its turn and counted kinds, and the lineages taken over.
+type Held = (Vec<(String, u32, Vec<RejectionKind>)>, Vec<String>);
+
 impl Bench {
     /// A session in its first root turn, which delegated t1 ("work one") and t2 ("work two").
     fn new(config: Option<EscalationConfig>) -> Bench {
@@ -113,7 +116,7 @@ impl Bench {
     }
 
     /// Every lineage's turn and counted kinds, and the lineages taken over, in order.
-    fn holds(&self) -> (Vec<(String, u32, Vec<RejectionKind>)>, Vec<String>) {
+    fn holds(&self) -> Held {
         let state = self.lock();
         let mut counts: Vec<_> = state
             .counts
