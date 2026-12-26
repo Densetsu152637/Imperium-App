@@ -208,10 +208,14 @@ async fn a_worker_that_reports_a_new_address_is_reached_there() {
     let mut link = new.next().await;
     prompter.becomes(PoolWorkerState::Connected).await;
     assert_eq!(link.hear().await, Some(Message::Beat { seq: 1 }));
-    // A daemon started again reads the new address too.
-    let kept = prompter.daemon.data_dir().join("pool/peers.json");
-    let kept = std::fs::read_to_string(kept).unwrap();
-    assert!(kept.contains(&new.address.to_string()), "{kept}");
+    // A daemon started again reads the new address too. It is written by a task of its own.
+    let file = prompter.daemon.data_dir().join("pool/peers.json");
+    let kept = || std::fs::read_to_string(&file).unwrap_or_default();
+    let started = Instant::now();
+    while !kept().contains(&new.address.to_string()) {
+        assert!(started.elapsed() < SOON, "{}", kept());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// The prompter's side has no dispatcher: a call that a worker sends is not a message of the

@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use imperium_api::encoding::hex;
 use imperium_protocol::methods::PoolRight;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::pairing::MAX_ADDRESSES;
-use super::{PoolError, is_lan};
+use super::{PoolError, is_lan, lock};
 
 /// A peer as it was before rights were taken from it, and those rights.
 pub(super) type Cleared = (Peer, Vec<PoolRight>);
@@ -81,6 +81,9 @@ fn id_of(key: &NoisePublicKey) -> String {
 
 pub(super) struct Peers {
     file: PathBuf,
+    /// Held while the file is written. Locked before `peers`, so that the records written last
+    /// are always the newest.
+    writing: Mutex<()>,
     peers: Mutex<Vec<Peer>>,
 }
 
@@ -96,6 +99,7 @@ impl Peers {
         match peers {
             Ok(peers) => Ok(Peers {
                 file,
+                writing: Mutex::new(()),
                 peers: Mutex::new(peers),
             }),
             Err(source) => Err(PoolError::Records { path: file, source }),
@@ -103,9 +107,17 @@ impl Peers {
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Peer>> {
-        self.peers.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.peers)
     }
 
+    /// Writes the records as they are now. It blocks, but not those who only read the records.
+    pub(super) fn save_now(&self) -> Result<(), PoolError> {
+        let _writing = lock(&self.writing);
+        let peers = self.list();
+        self.save(&peers)
+    }
+
+    /// Writes `peers`; the caller holds `writing`.
     fn save(&self, peers: &[Peer]) -> Result<(), PoolError> {
         let write = || -> std::io::Result<()> {
             if let Some(dir) = self.file.parent() {
@@ -142,13 +154,16 @@ impl Peers {
     /// These are tried before the ones known already, which stay in case it is wrong. One that is
     /// not on the local network is left out, and so is loopback, which would lead back to this
     /// computer, unless the pairing itself was made over it.
-    pub(super) fn moved(&self, id: &str, reported: &[SocketAddr]) -> Result<(), PoolError> {
+    ///
+    /// Whether that changed the record. It is changed in memory only: [`Peers::save_now`] writes
+    /// it, which the other computer must not be able to cause as often as it likes.
+    pub(super) fn moved(&self, id: &str, reported: &[SocketAddr]) -> bool {
         fn is_loopback(address: &SocketAddr) -> bool {
             address.ip().to_canonical().is_loopback()
         }
         let mut peers = self.lock();
         let Some(peer) = peers.iter_mut().find(|peer| peer.id == id && peer.uses) else {
-            return Ok(());
+            return false;
         };
         let loopback = peer.addresses.iter().any(is_loopback);
         let usable = reported.iter().filter(|address| {
@@ -160,11 +175,9 @@ impl Peers {
                 next.push(*address);
             }
         }
-        if next == peer.addresses {
-            return Ok(());
-        }
+        let changed = next != peer.addresses;
         peer.addresses = next;
-        self.save(&peers)
+        changed
     }
 
     /// Gives the computer with `key` the one `right`, leaving the other as it was; `reach` is
@@ -177,6 +190,7 @@ impl Peers {
         reach: Option<Reach>,
     ) -> Result<Peer, PoolError> {
         let id = id_of(key);
+        let _writing = lock(&self.writing);
         let mut peers = self.lock();
         let known = peers.iter().find(|peer| peer.id == id);
         let (tls_pin, addresses) = match (reach, known) {
@@ -214,6 +228,7 @@ impl Peers {
         id: &str,
         right: Option<PoolRight>,
     ) -> (Option<Cleared>, Result<(), PoolError>) {
+        let _writing = lock(&self.writing);
         let mut peers = self.lock();
         let Some(at) = peers.iter().position(|peer| peer.id == id) else {
             return (None, Ok(()));
@@ -277,18 +292,25 @@ mod tests {
             "[::ffff:127.0.0.1]:7000",
             "192.168.1.21:0",
         ];
-        peers.moved(&id, &reach(&far).addresses).unwrap();
+        assert!(!peers.moved(&id, &reach(&far).addresses));
         assert_eq!(known(), ["192.168.1.20:7000"]);
-        peers
-            .moved(&id, &reach(&["192.168.1.30:7001"]).addresses)
-            .unwrap();
+        let moved = reach(&["192.168.1.30:7001"]).addresses;
+        assert!(peers.moved(&id, &moved) && !peers.moved(&id, &moved));
         assert_eq!(known(), ["192.168.1.30:7001", "192.168.1.20:7000"]);
-        // Kept on disk, never more than a code may hold, and the other right leaves them alone.
+        // Written only when asked to, since the other computer decides when this is called.
+        let on_disk = || Peers::load(file.clone()).unwrap().list();
+        assert_eq!(
+            on_disk()[0].addresses,
+            reach(&["192.168.1.20:7000"]).addresses
+        );
+        peers.save_now().unwrap();
+        assert_eq!(on_disk(), peers.list());
+        // Never more than a code may hold, and the other right leaves them alone.
         let many: Vec<String> = (1..=20).map(|n| format!("10.0.0.{n}:1")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        peers.moved(&id, &reach(&many).addresses).unwrap();
+        assert!(peers.moved(&id, &reach(&many).addresses));
         peers.grant(&key, "desk", PoolRight::Serves, None).unwrap();
-        let kept = Peers::load(file).unwrap().list();
+        let kept = on_disk();
         assert_eq!(kept[0].addresses.len(), MAX_ADDRESSES);
         assert_eq!(kept[0].tls_pin.as_deref(), Some("sha256/x"));
     }

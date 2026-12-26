@@ -166,7 +166,8 @@ one sends work to:
   still tried, after 1 second at first and then less often, down to once a minute.
 
 It is reached at the addresses its code held and those it reported since, the newest first, always
-under the keys pinned at pairing; an address off the local network is ignored. The daemon opens
+under the keys pinned at pairing; an address off the local network is ignored. Reported addresses
+are used at once and written to disk at most once every ten seconds. The daemon opens
 these connections by itself when it starts, and only to computers you paired as ones to send work
 to. The one that takes work can only report: a call it tries to make ends the channel unanswered.
 

@@ -44,7 +44,7 @@ use audit::{About, Audit, Event};
 pub use client::start;
 pub use pairing::{CODE_LIFETIME, PairingCode, accept, begin};
 use peers::{Peer, Peers};
-use presence::{Live, Seen};
+use presence::{AddressSaves, Live, Seen};
 
 /// The secret that holds this computer's Noise private key.
 const KEY_SECRET: &str = "imperium.remote.noise";
@@ -151,6 +151,8 @@ pub struct Pool {
     seen: Mutex<HashMap<String, Seen>>,
     /// The computers a task is trying to reach now, so that each has one at most.
     reaching: Mutex<HashSet<String>>,
+    /// When the addresses that computers reported were last written, and whether they are due.
+    address_saves: Mutex<AddressSaves>,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -182,6 +184,7 @@ impl Pool {
             last_number: Mutex::new(0),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
+            address_saves: Mutex::new(AddressSaves::default()),
         })
     }
 
@@ -563,6 +566,36 @@ mod tests {
         let lost = worker(&pool);
         assert_eq!(lost.state, PoolWorkerState::Lost);
         assert!(lost.report.is_none() && lost.round_trip_us.is_none());
+    }
+
+    /// The other computer decides how often it reports an address, but not how often this one
+    /// writes to its disk.
+    #[tokio::test(start_paused = true)]
+    async fn a_flood_of_new_addresses_is_saved_once_a_beat_and_the_last_one_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, mut theirs) = with_worker(dir.path());
+        let address = |n: u8| -> SocketAddr { format!("10.0.0.{n}:7000").parse().unwrap() };
+        let on_disk = || std::fs::read_to_string(dir.path().join("peers.json")).unwrap();
+        let (mut text, mut saves) = (on_disk(), 0);
+        // One second: within the first beat. Every list differs, so every save would show.
+        for n in 1..=100 {
+            let addresses = vec![address(n)];
+            let moved = channel::Message::Addresses { addresses };
+            assert!(theirs.say(&moved).await);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let now = on_disk();
+            saves += usize::from(now != text);
+            text = now;
+        }
+        assert_eq!(saves, 1);
+        // A new attempt to reach it would already use the last one.
+        let known = pool.peers.with("peer", PoolRight::Uses).unwrap();
+        assert_eq!(known.addresses[0], address(100));
+
+        tokio::time::sleep(channel::BEAT).await;
+        let kept = Peers::load(dir.path().join("peers.json")).unwrap().list();
+        assert_eq!(kept, pool.peers.list());
+        assert_eq!(kept[0].addresses[0], address(100));
     }
 
     #[tokio::test(start_paused = true)]

@@ -2,12 +2,14 @@
 //! is, and what it last said of itself. All of it is in memory only, and what a computer said is
 //! dropped with its channel, so nothing old is shown as if it still held.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use imperium_protocol::methods::{PoolRight, PoolWorker, PoolWorkerReport, PoolWorkerState};
+use tokio::time::Instant;
 
-use super::channel::{End, News};
+use super::channel::{BEAT, End, News};
 use super::{Pool, lock, plain};
 
 /// The wait before a second attempt to reach a computer; it doubles with each failure.
@@ -34,6 +36,15 @@ pub(super) struct Seen {
     /// Attempts to reach it that failed in a row, and channels that did not last.
     failures: u32,
     last_heard: Option<DateTime<Local>>,
+}
+
+/// The writing of reported addresses to disk, at most one in each [`BEAT`] whatever the other
+/// computers send.
+#[derive(Default)]
+pub(super) struct AddressSaves {
+    /// One is due and will write whatever is known by then.
+    waiting: bool,
+    not_before: Option<Instant>,
 }
 
 /// How long to wait before the next attempt after `failures` in a row.
@@ -99,14 +110,20 @@ impl Pool {
 
     /// Notes what came over the channel `number`, on which `peer` holds `right` here. Whether it
     /// may say that: only a computer that takes work reports itself.
-    pub(super) fn heard(&self, number: u64, peer: &str, right: PoolRight, news: News) -> bool {
+    pub(super) fn heard(
+        self: &Arc<Self>,
+        number: u64,
+        peer: &str,
+        right: PoolRight,
+        news: News,
+    ) -> bool {
         if right == PoolRight::Serves {
             return matches!(news, News::Heard | News::RoundTrip(_));
         }
         if let News::Addresses(addresses) = &news
-            && let Err(error) = self.peers.moved(peer, addresses)
+            && self.peers.moved(peer, addresses)
         {
-            tracing::warn!(%error, "a paired computer's new address could not be saved");
+            self.save_addresses();
         }
         let mut channels = lock(&self.channels);
         if let Some(channel) = channels.iter_mut().find(|channel| channel.number == number) {
@@ -121,6 +138,34 @@ impl Pool {
             .or_default()
             .last_heard = Some(Local::now());
         true
+    }
+
+    /// Writes the reported addresses to disk: at once, or a beat after the last time. A daemon
+    /// that stops in between starts again with those it wrote last.
+    fn save_addresses(self: &Arc<Self>) {
+        let not_before = {
+            let mut saves = lock(&self.address_saves);
+            if saves.waiting {
+                return;
+            }
+            saves.waiting = true;
+            saves.not_before
+        };
+        let pool = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(at) = not_before {
+                tokio::time::sleep_until(at).await;
+            }
+            // Before the records are read, so that a later change asks for another save.
+            *lock(&pool.address_saves) = AddressSaves {
+                waiting: false,
+                not_before: Some(Instant::now() + BEAT),
+            };
+            let saved = tokio::task::spawn_blocking(move || pool.peers.save_now()).await;
+            if let Ok(Err(error)) = saved {
+                tracing::warn!(%error, "a paired computer's new address could not be saved");
+            }
+        });
     }
 
     /// Counts the loss of a channel to `peer` that was open for `lasted`. One that ended after it
