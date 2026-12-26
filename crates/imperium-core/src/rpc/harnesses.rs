@@ -34,9 +34,9 @@ impl Connection {
                     if p.session_id.is_some() {
                         self.user_only("check a harness as a session sees it")?;
                     }
-                    Ok(self
-                        .state
-                        .harnesses_check(&p.harness, p.test, p.session_id.as_deref()))
+                    self.state
+                        .harnesses_check(&p.harness, p.test, p.session_id.as_deref())
+                        .map_err(|message| ErrorObject::new(codes::SESSION_NOT_FOUND, message))
                 })
             }
             HarnessesSource::NAME => {

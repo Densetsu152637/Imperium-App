@@ -2706,6 +2706,53 @@ mod tests {
         assert_eq!(error_code(&checked), None, "{:?}", checked.response);
     }
 
+    #[tokio::test]
+    async fn ncm_settings_are_refused_to_a_mod_frame_and_a_phone_with_config_scope() {
+        let mut user = handshaken().as_desktop_app_for_tests();
+        let state = Arc::clone(&user.state);
+        let mut callers = [
+            ("mod frame", Connection::new(Arc::clone(&state))),
+            (
+                "scoped phone",
+                Connection::restricted(Arc::clone(&state), vec![Handshake::NAME, ConfigSet::NAME]),
+            ),
+        ];
+        let config = state.paths().user_config_file();
+        let key = "runtime.ncm.device";
+        let call =
+            |id, key, value| request(id, ConfigSet::NAME, json!({"key": key, "value": value}));
+        let saved = settle(user.handle_text(&call(2, key, json!("cpu")))).await;
+        assert_eq!(result_of(&saved)["entry"]["value"], "cpu");
+        let before = std::fs::read(&config).unwrap();
+
+        for (name, caller) in &mut callers {
+            let handshake = caller.handle_text(&request(
+                1,
+                Handshake::NAME,
+                handshake_params(PROTOCOL_VERSION.major),
+            ));
+            assert_eq!(error_code(&handshake), None, "{name}");
+            for (key, value) in [
+                (key, json!("auto")),
+                (key, Value::Null),
+                ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
+                ("runtime.ncm.custom_path", Value::Null),
+            ] {
+                let handled = settle(caller.handle_text(&call(2, key, value))).await;
+                assert_eq!(
+                    error_code(&handled),
+                    Some(codes::USER_ONLY_SETTING),
+                    "{name}: {key}"
+                );
+                assert_eq!(std::fs::read(&config).unwrap(), before, "{name}: {key}");
+            }
+        }
+
+        let unset = settle(user.handle_text(&call(3, key, Value::Null))).await;
+        assert_eq!(error_code(&unset), None);
+        assert_ne!(std::fs::read(&config).unwrap(), before);
+    }
+
     #[test]
     fn a_setting_that_names_a_runtime_binary_needs_a_process_of_the_users_own() {
         let home = tempfile::tempdir().unwrap();
@@ -2972,7 +3019,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let call = |daemon_pid: u32| {
+        let call = |daemon_pid: u32, key: &str, value: Value| {
             let home = tempfile::tempdir().unwrap();
             let paths = Paths::under(home.path());
             let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
@@ -2987,30 +3034,108 @@ mod tests {
             let handled = connection.handle_text(&request(
                 2,
                 ConfigSet::NAME,
-                json!({"key": "runtime.llamacpp.backend", "value": "cpu"}),
+                json!({"key": key, "value": value}),
             ));
-            (home, paths, handled)
+            (home, paths, connection, handled)
         };
         // The daemon is some other process: the peer is a person's own, and the change is made.
         let other = crate::peer::testing::some_other_daemon();
-        let (_home, paths, handled) = call(other.pid);
+        let (home, paths, user, handled) =
+            call(other.pid, "runtime.llamacpp.backend", json!("cpu"));
         let response = handled.deferred.expect("a deferred reply").await;
         match response.outcome {
             Outcome::Result(result) => assert_eq!(result["entry"]["value"], "cpu"),
             other => panic!("expected the change to be made, got {other:?}"),
         }
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
-        assert!(text.contains("backend = \"cpu\""), "{text}");
+        assert!(text.contains("backend = \"cpu\""));
+        let fixture = home.path().join("ncm-fixture");
+        std::fs::write(&fixture, b"synthetic fixture").unwrap();
+        refused_ncm_edits_leave_the_original_file_untouched(user, &fixture).await;
         // This process is the daemon: the same peer is its child, an agent's shell, and is refused.
-        let (_home, paths, handled) = call(std::process::id());
-        let response = handled.deferred.expect("a deferred reply").await;
-        match response.outcome {
-            Outcome::Error(error) => assert_eq!(error.message, config::USER_ONLY),
-            other => panic!("expected a refusal, got {other:?}"),
+        for (key, value) in [
+            ("runtime.llamacpp.backend", json!("cpu")),
+            ("runtime.ncm.device", json!("cpu")),
+            ("runtime.ncm.device", Value::Null),
+            ("runtime.ncm.custom_path", json!("/opt/ncm-server")),
+            ("runtime.ncm.custom_path", Value::Null),
+        ] {
+            let (_home, paths, _connection, handled) = call(std::process::id(), key, value);
+            let handled = settle(handled).await;
+            assert_eq!(
+                error_code(&handled),
+                Some(codes::USER_ONLY_SETTING),
+                "{key}"
+            );
+            assert!(!paths.user_config_file().exists());
         }
-        assert!(!paths.user_config_file().exists());
         let _ = person.kill();
         let _ = person.wait();
+    }
+
+    async fn refused_ncm_edits_leave_the_original_file_untouched(
+        mut user: Connection,
+        source: &std::path::Path,
+    ) {
+        let state = Arc::clone(&user.state);
+        let config = state.paths().user_config_file();
+        let mut callers = [
+            (
+                "local agent",
+                Connection::new(Arc::clone(&state)).with_peer(user.peer),
+            ),
+            ("mod frame", Connection::new(Arc::clone(&state))),
+            (
+                "scoped phone",
+                Connection::restricted(state, vec![Handshake::NAME, ConfigSet::NAME]),
+            ),
+        ];
+        let handshake = request(1, Handshake::NAME, handshake_params(PROTOCOL_VERSION.major));
+        for (name, caller) in &mut callers {
+            assert_eq!(error_code(&caller.handle_text(&handshake)), None, "{name}");
+        }
+
+        let edit = |value| {
+            request(
+                2,
+                ConfigSet::NAME,
+                json!({"key": "runtime.ncm.custom_path", "value": value}),
+            )
+        };
+        for seeded in [false, true] {
+            if seeded {
+                let value = json!(source);
+                let saved = settle(user.handle_text(&edit(value.clone()))).await;
+                assert_eq!(result_of(&saved)["entry"]["value"], value);
+            }
+            let original = std::fs::read(&config).unwrap();
+            let configured = imperium_config::load(user.state.paths(), None, std::iter::empty())
+                .unwrap()
+                .settings()
+                .unwrap()
+                .runtime
+                .ncm
+                .custom_path;
+            assert!(
+                configured.as_deref() == seeded.then_some(source),
+                "synthetic settings did not match the seed state"
+            );
+
+            for (name, caller) in &mut callers {
+                for value in [json!(source.with_file_name("other-fixture")), Value::Null] {
+                    let denied = settle(caller.handle_text(&edit(value))).await;
+                    assert_eq!(
+                        error_code(&denied),
+                        Some(codes::USER_ONLY_SETTING),
+                        "{name}"
+                    );
+                    assert!(
+                        std::fs::read(&config).is_ok_and(|current| current == original),
+                        "{name} changed the synthetic configuration"
+                    );
+                }
+            }
+        }
     }
 
     #[tokio::test]

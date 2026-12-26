@@ -90,6 +90,30 @@
   flex-basis: 0;
 }
 
+.preview-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  scroll-margin-block: var(--sp-1);
+}
+
+/* Keep a long message within the address group's height while allowing its full text to scroll. */
+.preview-validation-text {
+  max-height: var(--preview-validation-text-h);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.preview-validation-text:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: calc(-2 * var(--px));
+}
+
+/* Validation can quote an address without word breaks. Keep it within the scrolling body. */
+.preview > .notice-box {
+  overflow-wrap: anywhere;
+}
+
 @container (max-width: 22rem) {
   .browser-address {
     flex-basis: 100%;

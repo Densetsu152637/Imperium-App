@@ -93,6 +93,8 @@ pub(super) struct Loaded {
     /// A call found its server gone ([`Server::exited`]): no call takes a slot on it until the
     /// residency controller unloads it ([`Reason::Crashed`]).
     pub(super) crashed: bool,
+    /// Ready but waiting for its qualified Test to durably clear the pause.
+    pub(super) recovering: bool,
     /// The draft model it runs with, if any.
     pub(super) draft: Option<String>,
     /// Why a configured draft is not in use.
@@ -101,12 +103,22 @@ pub(super) struct Loaded {
 
 impl Loaded {
     pub(super) fn in_use(&self) -> u32 {
-        self.pool.in_use()
+        self.pool.in_use().max(u32::from(self.recovering))
     }
 
-    /// Whether its server has exited on its own.
+    /// Why this server stopped serving, if observed by a request or by the server monitor.
+    pub(super) fn exit_reason(&self) -> Option<String> {
+        self.pool
+            .device_failure
+            .as_ref()
+            .and_then(DeviceFailure::reason)
+            .map(str::to_owned)
+            .or_else(|| self.server.exited())
+    }
+
+    /// Whether its server stopped serving.
     pub(super) fn has_crashed(&self) -> bool {
-        self.crashed || self.server.exited().is_some()
+        !self.recovering && (self.crashed || self.exit_reason().is_some())
     }
 
     /// The pool a call of `request` needs this server restarted with, when it does not fit the
@@ -255,20 +267,14 @@ pub(super) struct State {
     pub(super) saving: HashSet<(String, String)>,
     /// Models whose server crashed, and how often in a row, for the reload backoff.
     pub(super) crashes: HashMap<String, Crash>,
+    pub(super) recovery_storage: RecoveryStorage,
+    /// The last started generation, also while its caller drains a reply after retirement.
+    pub(super) device_generations: HashMap<String, DeviceGeneration>,
     /// The model each session agent last asked for a slot on, until its session ends. It outlives
     /// a restart of the model.
     pub(super) agent_models: HashMap<String, String>,
     /// The sessions that have ended and not been resumed, whose calls are not remembered.
     pub(super) ended_sessions: HashSet<String>,
-}
-
-/// A model's recent crashes.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Crash {
-    /// When it last crashed (Tokio's clock, which tests can advance).
-    pub(super) at: tokio::time::Instant,
-    /// Crashes in a row, each within [`CRASH_STREAK`] of the one before.
-    pub(super) streak: u32,
 }
 
 /// Tokens generated over the seconds spent generating them, over a model's recent calls.
