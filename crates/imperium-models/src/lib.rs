@@ -5,6 +5,7 @@
 
 #![warn(unreachable_pub)]
 
+mod anthropic;
 mod chat;
 mod client;
 mod imperium;

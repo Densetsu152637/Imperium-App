@@ -621,7 +621,7 @@ mod refusals;
 mod tests;
 mod wire;
 
-pub(crate) use anthropic::ReplyLimit;
+pub(crate) use anthropic::{ReplyLimit, add_thinking, budget_of};
 #[cfg(test)]
 use error::parse_wait;
 pub(crate) use error::retry_after;
