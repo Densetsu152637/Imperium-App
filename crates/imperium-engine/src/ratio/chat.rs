@@ -466,7 +466,14 @@ impl RatioHost {
         let opts = options_of(&req.options);
         let (seam, sampling_dropped) = self.seam_for(frame, &entry, opts.as_ref(), None)?;
         self.admit(frame, &entry)?;
-        let thinking = self.thinking_for(frame, &entry, opts.as_ref(), req.thinking_cap);
+        let thinking = self.thinking_for(
+            frame,
+            &entry,
+            opts.as_ref(),
+            req.thinking_cap,
+            &seam,
+            req.max_tokens,
+        );
         let own_cap = caps_itself(opts.as_ref(), entry.card.max_output);
         for what in sampling_dropped {
             self.notice_unapplied(what, &entry);

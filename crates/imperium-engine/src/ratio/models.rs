@@ -83,6 +83,9 @@ pub struct ModelEntry {
     pub(super) model: ResolvedModel,
     /// What the model's client does with a request's seam, known from its kind.
     pub(super) support: SeamSupport,
+    /// It is the model of the agent whose turn runs, not another one the program names: its
+    /// calls have the agent's effort when the program asks for none.
+    pub(super) agents_own: bool,
     pub(super) calls: ModelCalls,
 }
 
@@ -102,6 +105,7 @@ impl ModelEntry {
             },
             card,
             support,
+            agents_own: false,
             calls: ModelCalls {
                 runtime,
                 holder: String::new(),
@@ -158,6 +162,13 @@ impl ModelEntry {
     #[must_use]
     pub(crate) fn until(mut self, over: TurnOver) -> Self {
         self.calls.turn_over = Some(over);
+        self
+    }
+
+    /// Whether the entry is the model of the agent whose turn runs.
+    #[must_use]
+    pub(crate) fn agents_own(mut self, own: bool) -> Self {
+        self.agents_own = own;
         self
     }
 

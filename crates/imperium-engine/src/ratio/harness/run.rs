@@ -103,13 +103,12 @@ fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMa
     // A local model's calls are made under the turn's holders, one set per model.
     let holders = std::cell::RefCell::new(BTreeMap::new());
     let entry = |name: &str, model: &crate::ResolvedModel, card: Card| {
+        let same_id = model.model == side.model.model;
+        let own = same_id && model.spec == side.model.spec;
         let turn = holders
             .borrow_mut()
             .entry(model.model.clone())
-            .or_insert_with(|| {
-                side.model_runtime
-                    .turn(model, &side.holder, model.model == side.model.model)
-            })
+            .or_insert_with(|| side.model_runtime.turn(model, &side.holder, same_id))
             .clone();
         ModelEntry::new(name, model.clone(), Arc::clone(&side.model_runtime), card)
             .calling_as(
@@ -123,9 +122,9 @@ fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMa
             // Another model id pinned to the run's endpoint has the run's own spec, so what it
             // was sent would be taken for the run's model.
             .noting_effort(
-                (model.spec != side.model.spec || model.model == side.model.model)
-                    .then(|| Arc::clone(&side.effort_notes)),
+                (model.spec != side.model.spec || same_id).then(|| Arc::clone(&side.effort_notes)),
             )
+            .agents_own(own)
     };
     let mut models = vec![entry(ROOT_MODEL, &side.model, card)];
     let mut aliases = BTreeMap::new();

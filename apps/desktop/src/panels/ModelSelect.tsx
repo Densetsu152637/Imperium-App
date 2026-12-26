@@ -325,17 +325,17 @@ const EFFORT_OPTIONS: SelectOption[] = [
   {
     value: "medium",
     label: "Medium effort",
-    description: "The usual balance. Local models: the thinking limit set in Settings",
+    description: "The usual balance, and the default. Local models: the thinking limit set in Settings",
   },
   {
     value: "high",
     label: "High effort",
-    description: "Thinks longer on hard problems. Local models: twice the thinking limit",
+    description: "Thinks longer on hard problems. Hosted models: costs more. Local models: twice the thinking limit",
   },
   {
     value: "max",
     label: "Max effort",
-    description: "The most the model's backend allows. Local models: four times the thinking limit",
+    description: "The most the model's backend allows. Hosted models: costs the most. Local models: four times the thinking limit",
   },
 ];
 

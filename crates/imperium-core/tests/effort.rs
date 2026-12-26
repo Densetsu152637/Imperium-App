@@ -219,8 +219,7 @@ fn efforts(bodies: &std::sync::Mutex<Vec<Value>>) -> Vec<Value> {
         .collect()
 }
 
-/// A program that asks for the effort itself: a Ratio call to a configured server carries none
-/// otherwise.
+/// A program that asks for the effort itself.
 const ASKS_MEDIUM: &str = r#"meta { name: "asks", version: "0.1.0", description: "One call at medium effort" }
 
 const ASKED_MODEL: ModelRef = "princeps"
@@ -267,10 +266,10 @@ async fn a_ratio_harness_shows_the_effort_its_model_was_really_sent() {
     told_high(&mut told, "a:o3").await;
 }
 
-/// The default harness of a code session asks for no effort, so a configured server is sent none
-/// and no other level is shown.
+/// The default harness of a code session asks for no effort itself, so its calls have the
+/// session's, on a configured server too, and the level sent is recorded.
 #[tokio::test]
-async fn the_default_harness_sends_a_configured_server_no_effort() {
+async fn the_default_harness_sends_a_configured_server_the_sessions_effort() {
     let (base_url, bodies) = server_without_medium().await;
     let home = tempfile::tempdir().unwrap();
     let state = daemon_on(home.path(), &base_url);
@@ -278,9 +277,16 @@ async fn the_default_harness_sends_a_configured_server_no_effort() {
     let session = session_in(&state, project.path(), SessionMode::Code);
     let harness = state.summary(&session).harness.expect("a harness runs");
     assert_eq!(harness.name, "std:default");
+    let mut told = state.announcements();
     run_turn(&session).await;
-    assert!(!bodies.lock().unwrap().is_empty(), "the model was called");
-    assert_eq!(efforts(&bodies), Vec::<Value>::new());
+    // One request of the turn: the session's title and other side calls name no effort.
+    assert_eq!(efforts(&bodies), [json!("high")]);
+    assert_eq!(state.effort_sent(&session).as_deref(), Some("high"));
+    told_high(&mut told, "a:o3").await;
+
+    session.set_effort(Effort::Low);
+    run_turn(&session).await;
+    assert_eq!(efforts(&bodies), [json!("high"), json!("low")]);
     assert_eq!(state.effort_sent(&session), None);
 }
 

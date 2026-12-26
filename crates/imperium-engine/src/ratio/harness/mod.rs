@@ -146,7 +146,7 @@ pub(crate) struct AgentSide {
     pub(crate) emit: Arc<dyn Fn(SessionEvent) + Send + Sync>,
     /// Whether the turn's model calls may send nothing more.
     pub(crate) turn_over: crate::ratio::TurnOver,
-    /// The agent's effort (its own or the session's), for a local call whose program sets none.
+    /// The agent's effort (its own or the session's), for a call whose program sets none.
     pub(crate) effort: crate::ratio::EffortNow,
     /// Told how the turn's calls carried their effort.
     pub(crate) effort_notes: crate::ratio::EffortNotes,

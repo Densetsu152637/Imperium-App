@@ -213,60 +213,45 @@ pub struct SeamWire<'a> {
 /// probabilities and temperature it sets are written as the endpoint takes them, and what the
 /// endpoint gave back (the log probabilities, the way the schema was enforced) is returned
 /// with the completion.
+///
+/// A server that refuses the request's effort is sent the request once more without it (see
+/// [`refused_effort`]); the completion then says that the effort was changed to none.
 pub async fn stream_chat_seam(
     http: &reqwest::Client,
     endpoint: &Endpoint,
-    request: ChatRequest<'_>,
+    mut request: ChatRequest<'_>,
     extra_body: Option<&serde_json::Value>,
     wire: Option<SeamWire<'_>>,
     mut on_delta: impl FnMut(StreamDelta<'_>),
 ) -> Result<SeamCompletion, ModelError> {
-    let url = format!(
-        "{}/chat/completions",
-        endpoint.base_url.trim_end_matches('/')
-    );
-    let has_tools = !request.tools.is_empty();
-    let model = request.model;
-    let mut body = request_body(request, ReasoningStyle::for_base_url(&endpoint.base_url));
-    let applied = match wire {
-        Some(SeamWire {
-            seam: Some(seam),
-            support,
-        }) => seam.apply(&mut body, support, model, has_tools),
-        _ => Applied::default(),
+    let (base_url, model) = (endpoint.base_url.as_str(), request.model);
+    let asked = request.effort;
+    request.effort = asked.filter(|effort| !refused_effort::known(base_url, model, *effort));
+    let mut prepared = prepare(http, endpoint, request, extra_body, wire).await;
+    let first = send(http, endpoint, &prepared.body).await;
+    let response = match (first, request.effort) {
+        (Err(error), Some(effort)) if refused_effort::is_refusal(&error) => {
+            request.effort = None;
+            prepared = prepare(http, endpoint, request, extra_body, wire).await;
+            let response = send(http, endpoint, &prepared.body).await?;
+            refused_effort::remember(base_url, model, effort);
+            response
+        }
+        (sent, _) => sent?,
     };
-    // Claimed only when the schema was written.
-    let enforced = applied.schema;
-    let asked_logprobs = applied.logprobs;
-    if let Some(extra) = extra_body {
-        merge_extra(&mut body, extra);
-    }
-    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
-    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
-    if enforced.is_some() {
-        require_parameters(&mut body, &endpoint.base_url);
-    }
-    let effort = effort_sent(&body);
+    let Prepared {
+        body: _,
+        enforced,
+        asked_logprobs,
+        effort,
+        effort_fitted,
+    } = prepared;
+    let effort_fitted = effort_fitted || request.effort != asked;
     let finish = move |assembler: Assembler| SeamCompletion {
         effort,
         effort_fitted,
         ..assembler.finish_seam(enforced, asked_logprobs)
     };
-    let mut builder = http.post(url).json(&body);
-    if let Some(key) = &endpoint.api_key {
-        builder = builder.bearer_auth(key);
-    }
-    let response = builder.send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        let retry_after_s = retry_after(response.headers());
-        let body = response.text().await.unwrap_or_default();
-        return Err(ModelError::Status {
-            status: status.as_u16(),
-            body: imperium_api::mask_keys(&body).chars().take(2000).collect(),
-            retry_after_s,
-        });
-    }
 
     let mut assembler = Assembler::default();
     let mut lines = DataLines::default();
@@ -287,6 +272,76 @@ pub async fn stream_chat_seam(
         }
     }
     Ok(finish(assembler))
+}
+
+/// A request's body as it goes out, and what was written of the options it asked for.
+struct Prepared {
+    body: serde_json::Value,
+    /// Claimed only when the schema was written.
+    enforced: Option<Enforced>,
+    asked_logprobs: bool,
+    /// The effort the body names.
+    effort: Option<String>,
+    effort_fitted: bool,
+}
+
+async fn prepare(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    request: ChatRequest<'_>,
+    extra_body: Option<&serde_json::Value>,
+    wire: Option<SeamWire<'_>>,
+) -> Prepared {
+    let has_tools = !request.tools.is_empty();
+    let model = request.model;
+    let mut body = request_body(request, ReasoningStyle::for_base_url(&endpoint.base_url));
+    let applied = match wire {
+        Some(SeamWire {
+            seam: Some(seam),
+            support,
+        }) => seam.apply(&mut body, support, model, has_tools),
+        _ => Applied::default(),
+    };
+    if let Some(extra) = extra_body {
+        merge_extra(&mut body, extra);
+    }
+    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
+    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
+    if applied.schema.is_some() {
+        require_parameters(&mut body, &endpoint.base_url);
+    }
+    Prepared {
+        enforced: applied.schema,
+        asked_logprobs: applied.logprobs,
+        effort: effort_sent(&body),
+        effort_fitted,
+        body,
+    }
+}
+
+/// Sends a chat request and returns its response once the server accepted it.
+async fn send(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, ModelError> {
+    let base_url = endpoint.base_url.trim_end_matches('/');
+    let mut builder = http.post(format!("{base_url}/chat/completions")).json(body);
+    if let Some(key) = &endpoint.api_key {
+        builder = builder.bearer_auth(key);
+    }
+    let response = builder.send().await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let retry_after_s = retry_after(response.headers());
+    let body = response.text().await.unwrap_or_default();
+    Err(ModelError::Status {
+        status: status.as_u16(),
+        body: imperium_api::mask_keys(&body).chars().take(2000).collect(),
+        retry_after_s,
+    })
 }
 
 /// A raw completion (no chat template) on the endpoint's `/completions` route: `prompt` as the
@@ -555,6 +610,7 @@ pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> s
 }
 
 mod error;
+mod refused_effort;
 #[cfg(test)]
 mod tests;
 mod wire;

@@ -2052,17 +2052,35 @@ its host (every endpoint speaks Chat Completions):
 | Backend | What is sent |
 |---|---|
 | OpenAI and other OpenAI-compatible services | `reasoning_effort`: `low`, `medium`, `high` (`max` is sent as `high`, the highest level every server accepts) |
-| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). No `reasoning_effort` goes beside a switch that is off, whoever set it: Qwen4's template refuses the pair (HTTP 500). A server whose template (`GET /props`) does not read the switch still gets the effort, as it is all such a model takes; a local server without `/props` (vLLM, Ollama) does not show its template and loses the effort when thinking is off. Settings an evaluation gives an endpoint on another machine are sent as written. A template may also name the levels it knows and refuse the rest: Qwen4's knows `xhigh`, `high`, `low` and `off`, and no `medium`, the default effort. When it lists them in a `reasoning_effort not in (...)` test whose branch raises an exception, a level it does not know is sent as the nearest it does (the higher of two as near, so `medium` as `high`), never as `off`. The [thinking allowance](#thinking-allowance-of-local-models) stays that of the effort chosen. Session summaries and `set_effort` answers name the level sent as `effort_sent` when it differs: for Imperium's own models at once, from the model file, and for a configured server once a call that carried the session's effort has shown it, in the native loop (chat sessions) or a Ratio harness. A code session's default harness (`std:default`) asks for no effort, and a Ratio call to a configured server then carries none, whatever the session's effort is, so such a session shows no other level: the model thinks as its server has it. An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
+| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). No `reasoning_effort` goes beside a switch that is off, whoever set it: Qwen4's template refuses the pair (HTTP 500). A server whose template (`GET /props`) does not read the switch still gets the effort, as it is all such a model takes; a local server without `/props` (vLLM, Ollama) does not show its template and loses the effort when thinking is off. Settings an evaluation gives an endpoint on another machine are sent as written. A template may also name the levels it knows and refuse the rest: Qwen4's knows `xhigh`, `high`, `low` and `off`, and no `medium`, the default effort. When it lists them in a `reasoning_effort not in (...)` test whose branch raises an exception, a level it does not know is sent as the nearest it does (the higher of two as near, so `medium` as `high`), never as `off`. The [thinking allowance](#thinking-allowance-of-local-models) stays that of the effort chosen. Session summaries and `set_effort` answers name the level sent as `effort_sent` when it differs: for Imperium's own models at once, from the model file, and for a configured server once a call has shown it, in the native loop (chat sessions) and in a Ratio harness (code sessions) alike. An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
 | OpenRouter (`openrouter.ai`) | `reasoning: {"effort": ...}`, `max` included |
 | Anthropic (`api.anthropic.com`, its OpenAI-compatible endpoint, which ignores `reasoning_effort`) | `thinking: {"type": "enabled", "budget_tokens": N}` with 1024, 4096, 12288 or 24000 tokens; `max_tokens` is set to the budget plus 8000 when the call sets none, and a smaller cap shrinks the budget (no thinking below 1024). Claude 5 models think adaptively whatever the budget |
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn
-a local model's thinking off. A program that asks for nothing has the effort of its agent now (its
-own, else the session's) on a local model; to a hosted model nothing is sent, as before. One that
-asks for what the endpoint does not take gets a notice once a session: Anthropic's form is a thinking budget, which refuses the temperature most programs
-set, so none is sent there.
+a local model's thinking off, and ask any other model for low effort. A program that asks for
+nothing, as the default harness of code sessions does, has the effort of its agent now (its own,
+else the session's), so a code session's effort applies to hosted models and configured servers as
+a chat session's does. **On a hosted model a higher effort costs more: the thinking is billed as
+output.** These calls to a model that is not one of Imperium's own do not get it, and the model
+thinks as its provider has it by default:
+
+- a call to another model than the agent's own (an alias the program names);
+- a call whose reply the program caps (`max_tokens`), since the thinking would take the answer's
+  room;
+- on OpenRouter, Imperium Cloud and Anthropic, a call with a schema, a tool choice or sampling
+  settings, which may be refused beside a thinking option; on Anthropic also any call with a reply
+  limit.
+
+A program that asks for what the endpoint does not take gets a notice once a session: Anthropic's
+form is a thinking budget, which refuses the temperature most programs set, so an effort a program
+asks for is not sent there.
+
+A server that refuses a request because of its effort (HTTP 400, 404 or 422 with an error about
+reasoning or thinking: some models that reason take no effort, or not every level) is sent it once
+more without the effort. Imperium remembers this for the model and level until it is restarted, and
+shows *sent as the model's default*. The Imperium Cloud gateway's own client does not do this.
 
 Side calls with no tools (the summary of a compaction or of a finished task, the session title, the
 auto-mode classifier, the rewrite of a message, an image's description, an MCP server's sampling

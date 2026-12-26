@@ -188,7 +188,8 @@ pub struct HostConfig {
     pub observer: Option<Arc<dyn Observer>>,
     /// What waits for the next safe point (steering, background notices).
     pub safe_points: Option<Arc<dyn SafePoints>>,
-    /// The effort a local model's calls have when the program sets none.
+    /// The effort the calls of a local model, and of the agent's own model wherever it runs,
+    /// have when the program sets none.
     pub(crate) effort: Option<thinking::EffortNow>,
     /// Runs the program's tool calls through the engine's dispatch (the agent whose turn the
     /// harness runs). Without one, a tool call is checked and then answered `Unsupported`.
