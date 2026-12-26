@@ -12,8 +12,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::*;
 use crate::ratio::{
-    AuthoredStore, Authority, CalledRun, Callee, CallerSide, CancelEntry, DispatchJob, RunFrame,
-    Tier, Written, callee, caller_scope, contained_scope, provider_tools_off, run_called,
+    AuthoredStore, Authority, CLOSURE_IN_QUESTION, CLOSURE_IN_REPLY, CLOSURE_IN_RESULT, CalledRun,
+    Callee, CallerSide, CancelEntry, DispatchJob, RunFrame, Tier, Written, callee, caller_scope,
+    contained_scope, provider_tools_off, run_called,
 };
 
 /// The most source, in bytes, that a question about a harness shows: all of its closure's or
@@ -210,7 +211,7 @@ impl Agent {
         let framed = |text: &str| imperium_api::framing::ratio::frame_data(&name, text);
         match result {
             Ok(json) => Ok(format!(
-                "{name} ran {tier} (closure {}).\n{note}{}",
+                "{name} ran {tier} ({CLOSURE_IN_RESULT}{}).\n{note}{}",
                 called.closure_hash,
                 framed(&json)
             )),
@@ -510,7 +511,7 @@ fn version_question(
     );
     let mut text = format!(
         "run the harness {harness} with this agent's own tools, not contained\n\
-         Closure: {}\n\
+         {CLOSURE_IN_QUESTION}{}\n\
          What it may do: {can}\n\
          Tools: {}\n\
          Permission mode: {} (each of its calls is still decided by your rules and this mode)\n\
@@ -542,7 +543,7 @@ fn describe(written: &Written) -> String {
     let mut text = format!("Stored {} version {}.", written.name, written.version);
     match &written.closure_hash {
         Some(hash) => text.push_str(&format!(
-            " Its closure is {hash}. {} runs it contained: no tools, your own model, a small \
+            " {CLOSURE_IN_REPLY}{hash}. {} runs it contained: no tools, your own model, a small \
              budget. With authority caller it has your tools, once the user approves this version.",
             crate::ratio::RUN_HARNESS
         )),

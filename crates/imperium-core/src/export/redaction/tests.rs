@@ -549,6 +549,9 @@ fn no_digest_of_redacted_text_is_exported() {
     let lineage =
         imperium_api::encoding::hex(&Sha256::digest(format!("\n{brief}")))[..32].to_string();
     let closure = imperium_api::encoding::hex(&Sha256::digest(&brief));
+    // In a sentence only: no field holds it.
+    let imported = imperium_api::encoding::hex(&Sha256::digest(&lineage));
+    let fingerprint = lineage[..16].to_string();
     let rejected = |count| {
         event(SessionEvent::AgentRejected {
             task_id: "t1".into(),
@@ -571,6 +574,13 @@ fn no_digest_of_redacted_text_is_exported() {
         rejected(2),
         event(SessionEvent::Notice {
             message: format!("Its closure is {closure}."),
+        }),
+        event(SessionEvent::Notice {
+            message: format!("authored:session/a ran contained (closure {imported})."),
+        }),
+        event(SessionEvent::ScopeEjected {
+            scope: "7".into(),
+            fingerprint: fingerprint.clone(),
         }),
         // Cut between two pieces of a streamed reply.
         delta(&format!("closure {}", &closure[..20])),
@@ -596,10 +606,12 @@ fn no_digest_of_redacted_text_is_exported() {
     };
     let text = export(&events).to_string();
     assert!(!text.contains(SECRET), "{text}");
-    for digest in [&lineage, &closure] {
+    for digest in [&lineage, &closure, &imported] {
         assert!(!text.contains(digest.as_str()), "{text}");
     }
     assert!(!text.contains(&closure[..20]), "{text}");
+    let plain = format!(r#""fingerprint":"{fingerprint}""#);
+    assert!(!text.contains(&plain), "{text}");
     let lineages: Vec<&str> = text
         .match_indices(r#""lineage":""#)
         .map(|(at, key)| &text[at + key.len()..][..32])

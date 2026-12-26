@@ -39,6 +39,17 @@ pub(crate) const WRITE_HARNESS: &str = "write_harness";
 /// The tool that runs a harness of an authored or offered package.
 pub(crate) const RUN_HARNESS: &str = "run_harness";
 
+/// The words Imperium writes right before a closure hash in text: in a run's result, in the
+/// reply to `write_harness` and in the approval question. A closure hash is a digest of source
+/// that an export may redact, and a changed import gives one that no event field holds, so the
+/// export finds it in text by these words ([`CLOSURE_LEADS`]). Text that names one takes its
+/// words from here.
+pub(crate) const CLOSURE_IN_RESULT: &str = "closure ";
+pub(crate) const CLOSURE_IN_REPLY: &str = "Its closure is ";
+pub(crate) const CLOSURE_IN_QUESTION: &str = "Closure: ";
+/// All of them, for the export (`imperium-core`, `export/redaction/digests.rs`).
+pub const CLOSURE_LEADS: [&str; 3] = [CLOSURE_IN_RESULT, CLOSURE_IN_REPLY, CLOSURE_IN_QUESTION];
+
 /// The most names a session's area holds, and versions of one name (Ratio chapter 07).
 const MAX_NAMES: usize = 16;
 const MAX_VERSIONS: usize = 32;
