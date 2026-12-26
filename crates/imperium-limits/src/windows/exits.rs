@@ -186,6 +186,24 @@ mod tests {
         child.wait().unwrap();
     }
 
+    /// The fault this module is for: the job reports no process while one of them still exists.
+    #[test]
+    fn an_empty_job_count_alone_does_not_confirm_an_exit() {
+        let job = Job::new().unwrap();
+        job.track_exits();
+        assert!(matches!(job.accounting(), Ok((_, 0))));
+        // SAFETY: the pseudo handle of this process, which needs no closing.
+        let this = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() };
+        let running = super::super::snapshot::duplicate(this).unwrap();
+        let mut watch = ExitWatch {
+            held: HashMap::from([(std::process::id(), running)]),
+            ..ExitWatch::default()
+        };
+        assert!(!watch.gone(&job), "a process it had is not signalled");
+        watch.held.clear();
+        assert!(watch.gone(&job));
+    }
+
     #[test]
     fn a_member_that_was_never_listed_is_found_before_an_exit_is_confirmed() {
         let (job, mut child) = tree();
