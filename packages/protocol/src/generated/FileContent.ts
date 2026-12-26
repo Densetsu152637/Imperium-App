@@ -8,6 +8,10 @@ import type { FileNeeds } from "./FileNeeds";
  */
 export type FileContent = { kind: FileKind, 
 /**
+ * Whether the file's project is trusted; absent from older daemons.
+ */
+project_trusted?: boolean, 
+/**
  * The file's size in bytes.
  */
 size: number, 

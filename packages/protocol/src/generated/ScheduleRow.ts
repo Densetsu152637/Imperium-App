@@ -9,7 +9,7 @@ export type ScheduleRow = { id: string, enabled: boolean,
  */
 trigger: string, 
 /**
- * `prompt` or `command`.
+ * `prompt`, `command` or `workflow`.
  */
 action: string, project: string, 
 /**

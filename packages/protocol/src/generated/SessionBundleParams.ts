@@ -22,4 +22,16 @@ include_binary: Array<string>,
  * Findings to leave as they are, by the `id` of their span in the preview. Only a
  * `heuristic` one can be kept.
  */
-keep: Array<string>, };
+keep: Array<string>, 
+/**
+ * Sign the bundle.
+ */
+sign?: boolean, 
+/**
+ * Put the checkpoints in as a pack.
+ */
+include_checkpoints?: boolean, 
+/**
+ * Numbers of binary-holding checkpoints the user opted in.
+ */
+checkpoints?: Array<number>, };

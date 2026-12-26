@@ -51,7 +51,7 @@ start_error?: string,
 /**
  * The permission mode the agent is fixed to; none follows the global setting.
  */
-permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "full", 
+permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "dont_ask" | "full", 
 /**
  * The effort the agent is fixed to; none follows the global setting.
  */

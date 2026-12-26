@@ -33,4 +33,8 @@ models: Array<string>,
 /**
  * What was replaced, without the names of the user's stored secrets.
  */
-redaction: RedactionReport, files: Array<BundleEntry>, };
+redaction: RedactionReport, files: Array<BundleEntry>, 
+/**
+ * The signer's public key, hex; none for an unsigned bundle.
+ */
+signer?: string, };

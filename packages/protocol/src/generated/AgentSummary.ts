@@ -64,4 +64,8 @@ last_report: string | null,
 /**
  * When its state last changed, in milliseconds since the Unix epoch.
  */
-updated_at_ms: number, knowledge?: KnowledgeCard, harness?: string, };
+updated_at_ms: number, knowledge?: KnowledgeCard, harness?: string, 
+/**
+ * The paired computer the subagent runs on; none is this one.
+ */
+machine?: string, };

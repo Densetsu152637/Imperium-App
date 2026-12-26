@@ -7,6 +7,7 @@ export type PhonePairParams = {
  */
 new_certificate?: boolean, 
 /**
- * Extra scopes to grant, such as `resume` (protocol 0.131).
+ * The scopes to grant, from [`PHONE_SCOPES`]; [`PHONE_DEFAULT_SCOPES`] when absent
+ * (protocol 0.131). A daemon refuses one it does not know.
  */
 scopes?: Array<string>, };

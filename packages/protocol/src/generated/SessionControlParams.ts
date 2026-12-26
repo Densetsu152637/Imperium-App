@@ -45,7 +45,7 @@ effort?: "low" | "medium" | "high" | "max",
 /**
  * For `set_permission_mode`: the session's new permission mode.
  */
-permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "full", 
+permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "dont_ask" | "full", 
 /**
  * For `set_pinned`: whether the session is pinned.
  */
@@ -61,4 +61,16 @@ profile?: string,
 /**
  * For `set_mode`: the mode the session runs from its next turn.
  */
-mode?: SessionMode, };
+mode?: SessionMode, 
+/**
+ * `set_model`: ask the hosted previous model for the summary, once.
+ */
+summarize_with_previous?: boolean, 
+/**
+ * `set_model`: only answer with what the switch would send.
+ */
+dry_run?: boolean, 
+/**
+ * The `dry_run` answer's token, for a hosted pick after local.
+ */
+preview_token?: string, };

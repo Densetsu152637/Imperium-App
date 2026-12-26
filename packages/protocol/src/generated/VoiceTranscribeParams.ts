@@ -8,4 +8,9 @@ audio: string,
 /**
  * Its media type, such as `audio/webm` or `audio/wav`.
  */
-mime: string, };
+mime: string, 
+/**
+ * A provisional pass while recording: the sequence number, echoed in the result. Served
+ * locally only; absent is the final pass.
+ */
+partial?: number, };

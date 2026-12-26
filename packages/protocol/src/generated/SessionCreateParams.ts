@@ -95,4 +95,9 @@ mode?: SessionMode,
  * folder is in a git repository), refuse the request before a session, an environment or a
  * folder is created, instead of sharing the folders. Ignored without `worktree: true`.
  */
-worktree_strict?: boolean, };
+worktree_strict?: boolean, 
+/**
+ * Allow this run to escalate to Consul (`--escalation`); absent is off. A client sends it only
+ * to a daemon of [`ESCALATION_FLAG_PROTOCOL`] or later.
+ */
+escalation?: boolean, };

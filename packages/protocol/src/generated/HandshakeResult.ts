@@ -2,7 +2,11 @@
 import type { Peer } from "./Peer";
 import type { ProtocolVersion } from "./ProtocolVersion";
 
-export type HandshakeResult = { daemon: Peer, protocol: ProtocolVersion, 
+export type HandshakeResult = { daemon: Peer, 
+/**
+ * Set while secrets are in the file fallback; the text to show.
+ */
+secrets_fallback?: string, protocol: ProtocolVersion, 
 /**
  * The daemon runs as a server (`daemon.server`): the desktop-only features are refused
  * with `-32010`, so a client hides their controls. False from a daemon before 0.66.

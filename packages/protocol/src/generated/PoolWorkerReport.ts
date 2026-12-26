@@ -17,4 +17,12 @@ available: boolean,
 /**
  * Why it does not.
  */
-reason?: string, };
+reason?: string, 
+/**
+ * Models the worker lets this computer run.
+ */
+offered_models?: Array<string>, 
+/**
+ * Free GPU memory.
+ */
+free_vram_mb?: number, };

@@ -5,4 +5,12 @@ export type PoolPeersResult = { peers: Array<PoolPeer>,
 /**
  * Whether a pairing code of this computer still waits to be used.
  */
-pairing_open: boolean, };
+pairing_open: boolean, 
+/**
+ * This computer's id, its fingerprint.
+ */
+self_id?: string, 
+/**
+ * This computer's name.
+ */
+self_name?: string, };
