@@ -101,6 +101,18 @@ pub enum StopCause {
     Other,
 }
 
+/// Why a turn failed, when the daemon knows a reason a client can act on (protocol 0.130).
+/// `context_blocked`: nothing was sent, because what cannot give way (the system prompt, the
+/// tools, the user's own messages and pins, loaded rules and skills, the newest tool results)
+/// does not fit the model's context window with room for a reply; a larger model, releasing
+/// loaded references or a new conversation helps, sending the message again does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnFailReason {
+    ContextBlocked,
+}
+
 /// Something that happened in a session, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -385,6 +397,11 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         stopped: Option<StopCause>,
+        /// Why it failed, when the daemon knows a reason a client can act on. Absent for any
+        /// other failure, and from an older daemon or journal (protocol 0.130).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reason: Option<TurnFailReason>,
     },
     /// Something the user should know that is not part of a turn, such as an MCP server that
     /// could not start.

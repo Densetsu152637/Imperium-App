@@ -330,6 +330,9 @@ pub struct DaemonState {
     pending_briefs: Mutex<Vec<PendingBrief>>,
     /// Archived sessions, which no longer run, as lists show them, by session id.
     archived: Mutex<HashMap<String, SessionSummary>>,
+    /// Sessions that could not be loaded because their saved conversation cannot be read, by
+    /// id, as lists show them: with the reason and what the user may do about it.
+    unloadable: Mutex<HashMap<String, SessionSummary>>,
     /// The sessions being moved to another project ([`move_session`]).
     moving: Mutex<HashSet<String>>,
     /// Archived sessions whose worktrees are queued for removal or being removed, and the one
@@ -528,6 +531,7 @@ impl DaemonState {
             load_override: OnceLock::new(),
             pending_briefs: Mutex::new(Vec::new()),
             archived: Mutex::new(HashMap::new()),
+            unloadable: Mutex::new(HashMap::new()),
             moving: Mutex::new(HashSet::new()),
             worktree_cleanups: Mutex::new(archive::Cleanups::default()),
             lifetime: crate::lifetime::Lifetime::new(),

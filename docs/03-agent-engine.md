@@ -1300,7 +1300,13 @@ turn. The desktop shows it in the session's *Context and outputs* section
   table's; for a local model the one it is served or planned with, or the table's when smaller); without one nothing happens. It never loops: another
   attempt waits for at least two new messages, a compaction that did not shrink the conversation
   stops further attempts for that turn, and a failed one is a notice (not tried again until the
-  conversation has grown) while the turn continues with the conversation as it is. A
+  conversation has grown, or until the next request would not fit) while the turn continues: old
+  tool results give way instead, and [the context guarantee](#the-context-guarantee) takes over
+  from there. One turn makes at most three summary calls, and after two attempts that failed or
+  freed less than a tenth of the conversation it asks for no more. A summary call that takes
+  longer than `harness.summary_timeout_s` (300 seconds) is ended and counts as failed. The
+  trigger is never later than the point where the next request would leave no room for the
+  reply. A
   compaction aims at 80% of the trigger at most, so the next call does not trigger it again,
   and none is tried when what never gives way (the system prompt, the tools, the current task and
   the paths) alone takes 80% of the trigger (summarising could not get under it, and would leave no
@@ -1349,8 +1355,9 @@ turn. The desktop shows it in the session's *Context and outputs* section
   The room is counted to 60% of the budget (and 80% of the trigger). When what never gives way
   leaves less than an eighth of the budget there, it is counted to 80% of the budget or trigger
   instead. If not even a useful summary fits the budget, the compaction is refused with the
-  reason: mid-turn as a notice (old tool results are then trimmed, and the turn fails rather than
-  sending what does not fit), at a turn's start as that turn's failure.
+  reason, as a notice, and [the context guarantee](#the-context-guarantee) fits the conversation
+  without a summary: mid-turn before the next model call, and at the start of the first turn on
+  a model switched to. Only a conversation that cannot be fitted that way fails the turn.
 
   The task is what the user asked for, and later words win. What the user added while the agent
   worked (`<steering>`) gets its room first, at least half of the limit. Then come the latest
@@ -1428,6 +1435,54 @@ turn. The desktop shows it in the session's *Context and outputs* section
   saved to a file and the model keeps a preview and the path ([large tool
   results](#large-tool-results)); one that would fill the root's window is an artefact
   ([large inputs](#large-inputs-and-delegate_chunks)).
+
+### The context guarantee
+
+**Implemented (native loop).** A turn does not end because the context window is full while
+something can still give way. Before every model call the agent checks the request against the
+window less the reply's reserve: 15% of the window, or the local model's reply cap when that is
+smaller. A request over that is never sent. With or without a summary (it may be off, fail,
+time out or free too little), these steps then run in order, each only as far as needed, and
+none of them calls a model:
+
+1. **Tool results give way as stubs, oldest tool round first.** First the results older than
+   the recent turns, as before. Then every result before the newest round, the current turn's
+   included, so one instruction followed by many tool calls can be fitted. References that
+   `context_load` returned in earlier turns become a stub that names them (`[result cleared:
+   context_load <names> - released to make room; ...]`), and then those of the current turn. The
+   notice of a result saved to a file keeps the lines that name the file. A released reference no
+   longer counts as loaded.
+2. **The oldest messages are dropped, whole tool rounds at a time.** One record takes their
+   place, in the `<conversation-summary>` block a compaction uses. It says how many messages,
+   tool rounds and tokens were removed in all (a later drop adds to the same record), carries a
+   model's earlier summary if there was one, and keeps every message the user wrote word for
+   word in `<current-task>` and the files of the work in `<working-files>`. Each drop adds one
+   notice to the chat with its cause and the amount removed. The kept part is the longest tail
+   that fits, and the newest round is always in it.
+3. **Results of the newest round are cut,** the largest first: each keeps its first and last
+   lines and the path of the whole result, saved in the session's results folder
+   ([large tool results](#large-tool-results)).
+
+Steps 1 and 2 shrink the conversation to 80% of the limit (or of the summary's trigger when
+that is lower), so the next call does not start them again.
+
+What never gives way: the system prompt and the tools, the user's own messages, the results the
+user pinned, loaded skills, the workflow's required references, instruction files and the
+context manifest. The user's messages are never shortened or left out by a drop. When they
+need more than 30% of the room a request may use, nothing is dropped.
+
+If the request still does not fit, nothing is sent and the turn fails with
+`turn_failed.reason = "context_blocked"` (protocol 0.130). The message says what is left and
+what helps: a model with a larger window, releasing loaded references, or a new conversation.
+Sending the same message again does not help.
+
+The check needs a known window; an unknown one is not guarded. A task of a single model call
+(a chunk, a title) has nothing that can give way and is sized by its caller, so only the window
+itself bounds it. When a model with a smaller window takes over a conversation and no summary
+can be written, the same steps fit it at the start of the next turn instead of failing that
+turn. Labels, pins and permission decisions are not part of the messages and are not changed
+by any of these steps. Ratio turns do not use the guarantee yet; the steps are plain functions
+over a message list (`compact/ladder.rs`) for them to share.
 
 ## Sessions waiting for a model
 
@@ -1513,10 +1568,13 @@ in the model folders (`-32004` otherwise, or when no local runtime is set up).
   summary, see [mid-turn compaction](#context-management)): a summary too long is shortened, and if the kept messages are still too
   many, fewer are kept and the summary rewritten, up to six attempts.
 - **Failure at the first turn:** when the model cannot be reached or loaded (no runtime, the
-  server missing, not enough memory), when the system prompt, the tools and the current task alone
-  (plus a useful summary) exceed the budget, when compaction cannot get under it, or when no model could
-  write the summary, the turn fails (`turn_started`, then `turn_failed` naming the model and
-  the reason) without the message reaching any model and with the conversation untouched. The
+  server missing, not enough memory), the turn fails (`turn_started`, then `turn_failed` naming
+  the model and the reason) without the message reaching any model and with the conversation
+  untouched. When the system prompt, the tools and the current task alone (plus a useful summary)
+  exceed the budget, when compaction cannot get under it, or when no model could write the
+  summary, [the context guarantee](#the-context-guarantee) fits the conversation without a
+  summary and a notice says so; the turn fails in the same way only when that cannot make it
+  fit either. The
   session stays on the selected model and usable: sending again retries, and picking another
   model (going back to the one switched from leaves nothing to fit) makes the next turn use it.
 - **Events and results:** selecting emits `model_changed` (`from`, `to`, `compacted` false); the
@@ -1689,7 +1747,8 @@ outside the session's folders or one a permission rule guards is reported and no
   call did not finish, and a call it makes again is asked again. If the turn could not be kept (for
   example a tool was still running when the daemon stopped, or the turn ran under a limit that holds
   for that turn only), the session says so and you send the
-  message again. A turn a restart cut off without a stop is reported failed, and subagents that were
+  message again. A turn a restart cut off without a stop goes on from the last round it kept
+  ([a turn cut off by a restart](#a-turn-cut-off-by-a-restart)), and subagents that were
   working are marked interrupted
   ([agent state](#agent-state)). If every handle to a stopped session is dropped mid-turn,
   that turn is abandoned rather than left waiting forever.
@@ -1699,6 +1758,38 @@ outside the session's folders or one a permission rule guards is reported and no
   as failed. A stopped session is not idle-done. It is never archived when its pull
   request closes, and the inactivity check archives it only after
   `sessions.auto_archive_after_days`, like an idle one (still not with queued messages).
+
+### Cancelling the running turn
+
+`session.control` with `action: "cancel_turn"` ends the root agent's running turn, where `stop`
+only holds it. It is for a caller that wants the session free for other work now: the session
+is not stopped by it, and its next message starts a turn without a `resume`.
+
+- **What ends:** a model request in flight is dropped and nothing is sent again. A wait ends at
+  once: for an approval (the request is taken back with `permission_withdrawn`, and the call
+  does not run), for an answer to `ask_user`, for a stopped session's resume, for a usage limit, for a quiet
+  machine. A
+  tool call that is running may finish for five seconds and keeps its result; one that has not
+  finished by then is ended where it stands, as a stop ends a harness's call.
+- **The conversation:** every call the turn's last answer asked for has a result when the turn
+  ends: its own, that it was not run because the turn was cancelled, or, for a call ended
+  while it ran, that its outcome is unknown and must be checked before it is repeated. The
+  conversation is saved before the request is answered.
+- **The end of the turn:** one `turn_failed`, whose `stopped` names who cancelled it (`user`
+  for the user's own call, a daemon cause otherwise), with the text "Cancelled by the
+  user." and its like. A turn the user cancelled leaves the session idle, as a turn they stopped
+  does. A message cancelled before its turn began (while a model loaded or the conversation was
+  fitted) is told as started and cancelled, and does not join the conversation.
+- **Restarts:** a cancelled turn is not kept: after a restart it is neither continued nor
+  reported as cut off. That holds from the request on: a daemon that goes down before the
+  turn has ended reports it as cut off and does not take it up again. Cancelling the turn a stop holds across a restart ends that turn; the
+  session stays stopped and its queue waits for `resume`.
+- **What it leaves alone:** subagents the turn started go on, as they do after any turn of
+  their parent, and a notice says how many are still running (stopping the session halts
+  them; there is no cancel for a running native subagent yet); queued messages run next; a turn a Ratio harness runs is cancelled as a stop
+  cancels it, with every call it has open.
+
+The request is answered once the turn has ended, also when no turn was running.
 
 ## Agent state
 
@@ -1803,9 +1894,95 @@ so clients that attach later replay them. Sessions continue after a daemon resta
 link, switches and last status when it has one) and, after every root turn,
 `<id>.messages.json` (the root's conversation); on start the daemon re-opens sessions whose
 journal changed within `agents.resume_days`, replays the journal so clients see the transcript,
-restores the conversation under the current instructions, and reports a turn the restart cut
-off as failed. Subagents keep their state in `<id>.agents/` and can be resumed with a
+restores the conversation under the current instructions, and goes on with a turn the restart
+cut off ([below](#a-turn-cut-off-by-a-restart)). Subagents keep their state in `<id>.agents/` and can be resumed with a
 follow-up ([agent state](#agent-state)); project-agent sessions start afresh. Every client is told about new sessions (`session.created`), whoever started them.
+
+### A turn cut off by a restart
+
+While the root agent's turn runs in the native loop, its conversation is also kept in
+`<id>.agents/root.turn`: when the message has joined the conversation, before every model
+request (so after a compaction, a trim, an ejection or a steering message), before the calls of
+an answer run, and after each call's result. The file is removed when the turn ends and
+`<id>.messages.json` holds the turn. The journal records a call as started (`tool_started`)
+before the call runs.
+
+A restart that finds a turn running goes on with it from that file:
+
+- **Finished rounds are in the first request** after the restart, with the turn's message once;
+  nothing the turn had finished is run again by the session.
+- **A call with no result** gets one before the request is sent, from what the journal says of
+  it. A call recorded as started reads "Outcome unknown, check before repeating: …": it may
+  have finished just before its result was kept, so the model is told to look at what it changed
+  first. A call that may change something and has no such record reads that it did not run;
+  that is certain, because the journal is flushed to the disk before such a call runs and the
+  call is refused (with a notice) when the flush fails. A call that only reads is not flushed
+  for, and reads that it has no result. The session runs none of them again; a call the model
+  makes again goes through the rules and is asked about again, since no approval or "for this
+  session" answer outlives a restart.
+- **When a round could not be kept** (the disk was full, the file was locked), the copy of the
+  round before stays. The calls the journal shows after that copy are then told to the model
+  in a message at the end of the conversation, each with how it ended, under the same
+  "Outcome unknown, check before repeating" rule.
+- **The user is told** with a notice that the turn goes on, and how many calls are unknown.
+- **A turn that ran a program an agent wrote** (`run_harness`) is not taken up by itself: it is
+  reported failed, its finished rounds stay in the conversation, and the user sends a message to
+  go on.
+- **A turn is taken up twice at most.** A third restart during the same turn fails it ("the
+  daemon stopped during this turn again…") with its finished rounds kept in the conversation,
+  so a turn that brings the daemon down cannot do so at every start.
+- **Not kept:** a turn that runs under a limit a restart would lift, as for a stopped turn: a
+  skill's tool limit, a cap for that turn only, and limits the daemon keeps in memory alone,
+  for which it turns the keeping off (`Session::keep_turns`): the read-only review of a
+  persistent agent is never kept and never continued. Nor a turn a Ratio harness runs, whose
+  calls are not rounds of the root conversation; a turn the restart cut off before its message
+  joined the conversation; a turn that was being cancelled; and the turn of a session that was
+  archived or whose agent was retired while it worked (nothing starts again when the session
+  is unarchived or the agent switched on: the turn is reported as cut off). These are
+  reported failed ("the daemon stopped during this turn") as before. Subagents are not
+  continued: they are marked interrupted and resumed with a follow-up.
+- **A stopped turn** goes on, at the resume, from the copy the stop kept
+  ([stopping a session](#stopping-a-session)). When the daemon went down before the turn
+  reached its hold (a tool was still running), it goes on from its kept rounds in the same
+  way, with the running call told as unknown.
+- **A kept turn older than the saved conversation** is left out and removed: turns ended
+  since it was written.
+- **A turn that had ended** when the restart came, before `<id>.messages.json` was written,
+  is not lost either: the kept turn is newer than the saved conversation and is read in its
+  place.
+
+### How the conversation files are written
+
+`<id>.messages.json` and the kept turns are never written in place. The new content is written
+to `<name>.tmp`, flushed to the disk and renamed over the file. For `<id>.messages.json` the
+content before is kept as `<id>.messages.json.prev`.
+
+On resume the session reads, in this order: the file; a whole `.tmp` that a crash kept from
+taking its place (nothing is lost); a kept turn, which holds the whole conversation. The
+previous copy is a turn older, so it is never read unasked. When none of these can be read, the
+session is not started on an empty conversation and no file is changed. An ordinary session
+then stays in `session.list` as `needs_attention`, with the reason and the choices in
+`status_detail`, and the user decides with `session.control`:
+
+- `recover_previous` opens the previous copy in the file's place, without what the last write
+  added;
+- `recover_empty` starts again with an empty conversation. The journal, and so the transcript,
+  stays.
+
+Neither deletes anything: a file that is replaced is first moved to a name of its own
+(`<name>.damaged`, `<name>.damaged.1`, …), as is an unreadable file whenever other content
+takes its place. A persistent agent whose session cannot start records the reason as its
+start error; the two actions repair its files, and its agent starts it.
+
+Only content that does not parse counts as damage. A file that cannot be read at that moment
+(another program holds it, the disk errs) is tried again a few times; then the error is
+returned as it is and nothing is renamed. A file written by an earlier version has no copies
+beside it and loads as before. A kept turn has no previous copy, because going on from an
+older round would run again what a later round did; an unreadable one is treated as absent.
+
+On Windows a rename that another program blocks for a moment (a virus scanner or the search
+indexer holding the new file open) is tried again a few times. On Unix the directory is flushed
+after the rename.
 
 **Checkpoints (implemented):** the engine tells the daemon when each root turn starts (after
 any compaction, before the message joins the conversation) and ends, through

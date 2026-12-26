@@ -105,6 +105,10 @@ impl Agent {
                 ControlFlow::Break(outcome) => return outcome,
                 ControlFlow::Continue(kept) => kept,
             };
+        // The native loop runs the turn: the root's rounds are kept from here on.
+        if self.id == ROOT_AGENT && self.fork.is_none() {
+            self.shared.begin_running_turn();
+        }
         self.start_native_turn(text, attachments, context).await;
         self.run_steps().await
     }
@@ -129,6 +133,8 @@ impl Agent {
             );
         }
         self.refresh_loader_text();
+        // It goes on as a turn of the native loop: its rounds are kept again.
+        self.shared.begin_running_turn();
         self.run_steps().await
     }
 
@@ -175,6 +181,7 @@ impl Agent {
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
             stopped,
+            reason: None,
         });
         self.outcome(message, false, usage)
     }
@@ -403,6 +410,8 @@ impl Agent {
         self.last_tools.clone_from(&tools);
         self.asked_this_turn = 0;
         self.compact_stalled = false;
+        self.summary_calls.store(0, Ordering::SeqCst);
+        self.summary_failures = 0;
         self.rules_lost = 0;
         let guard = crate::loop_guard::LoopGuard::new(self.shared.loop_guard);
         let holder = self.holder();
@@ -463,6 +472,9 @@ impl Agent {
         if calls.is_empty() || self.single_call {
             return ControlFlow::Break(self.finish_turn(run, step).await);
         }
+        // The answer's calls are on disk before the first of them runs: a restart then knows
+        // what the round was, and the journal which of its calls had started.
+        self.keep_progress();
         self.tool_round(run, calls, &offered, &text).await?;
         // The user answered one of the calls with a bare No: they say what to do next, not the
         // model.
@@ -477,8 +489,13 @@ impl Agent {
 
     /// Where a step starts, between model calls: a background session gives way, a stopped
     /// one waits, a pause or steering is taken, a used-up budget stops the turn, and finished
-    /// work leaves the context (or it is compacted) before the next call.
+    /// work leaves the context (or it is compacted) before the next call. The request that
+    /// follows always fits the window with room for the reply ([`Agent::fit_without_model`]).
     async fn safe_point(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
+        // A cancelled turn ends here: every call of its last answer has a result.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // A background session gives way here, between model calls, holding no slot.
         self.yield_to_user(&mut run.attached, &run.holder).await;
         // The safe point for steering: the last model response's tool calls all have
@@ -486,6 +503,10 @@ impl Agent {
         // A session the user stopped halts here, holding no slot, until resumed.
         self.hold_while_stopped(&mut run.attached, &run.holder)
             .await;
+        // Cancelled while it gave way or was held: it ends, and is not held any longer.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         if self.pause_requested() {
             return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
         }
@@ -514,7 +535,9 @@ impl Agent {
                 run.total,
             ));
         }
-        if let Some(done) = self.fail_if_oversized(&run.tool_texts, run.total) {
+        // Whatever the summary did or could not do, the request about to be sent fits, with
+        // room for the reply: what can give way does, and only what cannot ends the turn.
+        if let Some(done) = self.fail_if_blocked(&run.tool_texts, run.total) {
             return ControlFlow::Break(done);
         }
         ControlFlow::Continue(())

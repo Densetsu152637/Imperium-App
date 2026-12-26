@@ -75,6 +75,10 @@ impl Agent {
         if shared.controls.is_stopped() {
             cancel.cancel();
         }
+        // So is a cancel of the root's turn that came before the entry.
+        if sub.is_none() && self.cancel_asked().is_some() {
+            cancel.cancel();
+        }
         if let ControlFlow::Break(outcome) = self
             .ratio_preflight(harness, sub.is_some(), stop_mark, &cancel)
             .await
@@ -141,8 +145,14 @@ impl Agent {
         // A turn the loop guard ended says so, and was not cancelled by anyone.
         let stopped = watch.stopped();
         let cancelled = cancel.is_cancelled();
+        // A stop says who made it, and so does a cancel of the root's own turn.
         let by_stop = cancelled
-            .then(|| self.shared.controls.stopped_since(stop_mark))
+            .then(|| {
+                self.shared
+                    .controls
+                    .stopped_since(stop_mark)
+                    .or_else(|| self.cancel_asked().filter(|_| sub.is_none()))
+            })
             .flatten();
         let (content, spans) = preamble.message(text);
         let message = ChatMessage::User {
@@ -170,7 +180,11 @@ impl Agent {
     ) -> ControlFlow<TurnOutcome> {
         if cancel.is_cancelled() {
             self.cancelled = true;
-            let by_stop = self.shared.controls.stopped_since(stop_mark);
+            let by_stop = self
+                .shared
+                .controls
+                .stopped_since(stop_mark)
+                .or_else(|| self.cancel_asked().filter(|_| !sub_turn));
             return ControlFlow::Break(self.fail_stopped(
                 cancelled_message(sub_turn, by_stop, "before", &harness.program.name),
                 Usage::default(),

@@ -2,6 +2,20 @@
 //! recording of what it changed.
 
 use super::*;
+use imperium_protocol::session::StopCause;
+
+/// How long a cancelled turn may take to end by itself: a model request ends at once, a tool call
+/// in flight may finish and keep its result. A turn that is still running then is given up where
+/// it waits, and every call left open is closed with a result that says so.
+pub const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Resolves at `deadline`; never without one.
+async fn at(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
 
 /// What the session's loop reads of its configuration once the shared state is built.
 pub(super) struct LoopSettings {
@@ -21,6 +35,8 @@ pub(super) enum Next {
     Held,
     /// Look again: a command was served, or the session was stopped or resumed meanwhile.
     Again,
+    /// A cancel of the running turn arrived while none runs.
+    Cancel(StopCause, oneshot::Sender<bool>),
     /// The session ends, for this reason.
     End(&'static str),
 }
@@ -86,6 +102,7 @@ impl Loop<'_> {
                 self.apply_next_model(root);
                 Next::Message(message)
             }
+            Some(Command::CancelTurn { cause, reply }) => Next::Cancel(cause, reply),
             Some(command) => self.serve_idle(root, command).await,
             None => Next::End("closed"),
         }
@@ -125,6 +142,10 @@ impl Loop<'_> {
                 }
             }
             Command::Message(message) => shared.inboxes.queue_for_root(message),
+            // No turn runs.
+            Command::CancelTurn { reply, .. } => {
+                let _ = reply.send(false);
+            }
         }
         Next::Again
     }
@@ -164,6 +185,8 @@ impl Loop<'_> {
         else {
             return Next::End("stopped");
         };
+        // A compaction on request is no turn: a cancel that came meanwhile had none to end.
+        self.shared.controls.end_cancel(false);
         if result.is_ok() {
             self.save(root, true);
         }
@@ -203,16 +226,19 @@ impl Loop<'_> {
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
-        let Ok(prepared) = busy_wait(
-            shared.prepare_prompt(text, user_typed),
-            shared,
-            self.bridge,
-            self.commands,
-            &mut handles_open,
-        )
-        .await
-        else {
-            return Err("stopped");
+        let prepared = match self
+            .before_turn(
+                shared.prepare_prompt(text.clone(), user_typed),
+                &mut handles_open,
+            )
+            .await
+        {
+            Ok(Some(prepared)) => prepared,
+            Ok(None) => {
+                self.cancel_unstarted(&text, &attachments);
+                return Ok(());
+            }
+            Err(()) => return Err("stopped"),
         };
         let Some(text) = prepared else {
             shared.controls.set_turn_message(None);
@@ -257,16 +283,13 @@ impl Loop<'_> {
         if root.fit_pending() {
             // The first turn on a model switched to: measure the conversation with it (loading
             // a local model) and compact it if it does not fit, before the message is added.
-            let Ok(settled) = busy_wait(
-                root.settle_model(),
-                shared,
-                self.bridge,
-                self.commands,
-                handles_open,
-            )
-            .await
-            else {
-                return Fit::Stop;
+            let settled = match self.before_turn(root.settle_model(), handles_open).await {
+                Ok(Some(settled)) => settled,
+                Ok(None) => {
+                    self.cancel_unstarted(text, attachments);
+                    return Fit::Skip;
+                }
+                Err(()) => return Fit::Stop,
             };
             match settled {
                 Ok(Some(fit)) if fit.compaction.is_some() => self.save(root, true),
@@ -288,6 +311,7 @@ impl Loop<'_> {
                                  or pick another model."
                             ),
                             stopped: None,
+                            reason: None,
                         },
                     );
                     shared.controls.set_turn_message(None);
@@ -296,16 +320,13 @@ impl Loop<'_> {
             }
         } else if self.settings.auto_compact {
             // Over the budget, older turns are summarised before the new message is added.
-            let Ok(fitted) = busy_wait(
-                root.fit_current(),
-                shared,
-                self.bridge,
-                self.commands,
-                handles_open,
-            )
-            .await
-            else {
-                return Fit::Stop;
+            let fitted = match self.before_turn(root.fit_current(), handles_open).await {
+                Ok(Some(fitted)) => fitted,
+                Ok(None) => {
+                    self.cancel_unstarted(text, attachments);
+                    return Fit::Skip;
+                }
+                Err(()) => return Fit::Stop,
             };
             match fitted {
                 Ok(fit) if fit.compaction.is_some() => self.save(root, true),
@@ -337,8 +358,12 @@ impl Loop<'_> {
             .clone()
             .map(|checkpoints| shared.snapshot_in_background(checkpoints, text.clone()));
         let recalled = shared.recall(&text);
+        let began = shared.emitter.event_count();
+        let shown = text.clone();
         let turn = root.run_turn_with(text, attachments, recalled);
-        self.drive(turn, handles_open).await?;
+        if self.drive(turn, handles_open).await? {
+            root.end_abandoned_turn(began, Some(shown));
+        }
         self.end_turn(root, checkpoints, snapshot).await;
         Ok(())
     }
@@ -347,10 +372,14 @@ impl Loop<'_> {
     /// conversation, and its checkpoint was taken when it began.
     pub(super) async fn finish_held_turn(&mut self, root: &mut Agent) -> Result<(), &'static str> {
         let shared = self.shared;
+        // The copy a stop held it as; the rounds it goes on with are kept as it runs.
         shared.drop_held_turn();
         shared.activity.reset();
         let mut handles_open = true;
-        self.drive(root.continue_turn(), &mut handles_open).await?;
+        let began = shared.emitter.event_count();
+        if self.drive(root.continue_turn(), &mut handles_open).await? {
+            root.end_abandoned_turn(began, None);
+        }
         let checkpoints = self.settings.checkpoints.clone();
         self.end_turn(root, checkpoints, None).await;
         if !handles_open {
@@ -359,16 +388,112 @@ impl Loop<'_> {
         Ok(())
     }
 
-    /// Runs a turn, answering the commands that arrive meanwhile.
+    /// Runs a turn, answering the commands that arrive meanwhile. A cancel is passed on to the
+    /// turn, which then ends by itself: at once where it waits (a model request, an approval, a
+    /// stop, a usage limit, a quiet machine), after the call in flight where a tool runs. `true`
+    /// when it had not ended [`CANCEL_GRACE`] later and was given up where it stood: the caller
+    /// ends it ([`Agent::end_abandoned_turn`]). `Err` is the reason the session must end.
     async fn drive<T>(
         &mut self,
         turn: impl std::future::Future<Output = T>,
         handles_open: &mut bool,
-    ) -> Result<(), &'static str> {
-        busy_wait(turn, self.shared, self.bridge, self.commands, handles_open)
-            .await
-            .map(drop)
-            .map_err(|()| "stopped")
+    ) -> Result<bool, &'static str> {
+        let shared = self.shared;
+        let mut cancel = shared.controls.cancel_signal();
+        let mut deadline = None;
+        tokio::pin!(turn);
+        loop {
+            if deadline.is_none() && cancel.borrow_and_update().is_some() {
+                // From the request on the turn has ended for whoever asked: nothing of it is
+                // kept, so a daemon that goes down before the turn has ended does not take it up
+                // again (it is then reported as cut off).
+                shared.end_running_turn();
+                shared.drop_held_turn();
+                // A harness turn is cancelled as a stop cancels it, and a timed wait ends.
+                crate::ratio::cancel_root_turn(&shared.ratio_cancels);
+                shared.controls.wake_waits();
+                deadline = Some(tokio::time::Instant::now() + CANCEL_GRACE);
+            }
+            tokio::select! {
+                _ = &mut turn => return Ok(false),
+                Ok(()) = cancel.changed(), if deadline.is_none() => {}
+                () = at(deadline) => return Ok(true),
+                command = self.commands.recv(), if *handles_open => {
+                    if serve_busy(command, shared, self.bridge, handles_open) {
+                        return Err("stopped");
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`busy_wait`] for what runs between a message leaving the queue and its turn (hooks,
+    /// loading the model, fitting the conversation): a cancel ends it at once, `Ok(None)`.
+    /// Nothing of the turn is in the conversation yet, so nothing is left open.
+    async fn before_turn<T>(
+        &mut self,
+        work: impl std::future::Future<Output = T>,
+        handles_open: &mut bool,
+    ) -> Result<Option<T>, ()> {
+        let shared = self.shared;
+        let mut cancel = shared.controls.cancel_signal();
+        tokio::pin!(work);
+        loop {
+            if cancel.borrow_and_update().is_some() {
+                return Ok(None);
+            }
+            tokio::select! {
+                output = &mut work => return Ok(Some(output)),
+                Ok(()) = cancel.changed() => {}
+                command = self.commands.recv(), if *handles_open => {
+                    if serve_busy(command, shared, self.bridge, handles_open) {
+                        return Err(());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends the turn of a message that was cancelled before it began: it is told as started and
+    /// cancelled, and never joins the conversation.
+    fn cancel_unstarted(&self, text: &str, attachments: &[Attachment]) {
+        let shared = self.shared;
+        let cause = shared.controls.cancel_asked().unwrap_or_default();
+        shared.emitter.emit(
+            ROOT_AGENT,
+            SessionEvent::TurnStarted {
+                text: text.to_owned(),
+                attachments: attachments.to_vec(),
+            },
+        );
+        shared.emitter.emit(
+            ROOT_AGENT,
+            SessionEvent::TurnFailed {
+                message: crate::status::cancelled_text(cause).into(),
+                stopped: Some(cause),
+                reason: None,
+            },
+        );
+        shared.controls.set_turn_message(None);
+        shared.controls.end_cancel(true);
+    }
+
+    /// Cancels the turn a stop held across a daemon restart: it ends here, is not kept any
+    /// longer, and its conversation is saved as the stop left it.
+    pub(super) fn cancel_held_turn(&self, root: &Agent, cause: StopCause) {
+        let shared = self.shared;
+        shared.drop_held_turn();
+        shared.emitter.emit(
+            ROOT_AGENT,
+            SessionEvent::TurnFailed {
+                message: crate::status::cancelled_text(cause).into(),
+                stopped: Some(cause),
+                reason: None,
+            },
+        );
+        shared.controls.set_turn_message(None);
+        self.save(root, false);
+        shared.end_running_turn();
     }
 
     /// What follows every turn: it is saved and what it changed is recorded.
@@ -380,7 +505,33 @@ impl Loop<'_> {
     ) {
         let shared = self.shared;
         shared.controls.set_turn_message(None);
+        // A cancelled turn has ended: it is not kept to go on after a restart.
+        let cancelled = shared.controls.cancel_asked().is_some();
+        if cancelled {
+            shared.drop_held_turn();
+            // The subagents the turn started are not cancelled with it: the user is told how
+            // many go on, and how to halt them.
+            let running = shared.agents.running_subagents().len();
+            if running > 0 {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: format!(
+                            "The turn was cancelled; {running} subagent(s) it started are still \
+                             running and will report when they finish. Stop the session to halt \
+                             them."
+                        ),
+                    },
+                );
+            }
+        }
         self.save(root, false);
+        // The turn's rounds were kept as it ran, to go on from after a restart. The conversation
+        // just saved holds them all, so the copy goes; a restart between the two finds a copy
+        // that is no newer than the conversation and leaves it out.
+        shared.end_running_turn();
+        // Whoever cancelled it hears of it once the conversation is saved.
+        shared.controls.end_cancel(true);
         if let Some(checkpoints) = checkpoints {
             // What the turn changed is found against the files as they were: after they are
             // recorded, even for a turn that ended before the checkpoint was done.

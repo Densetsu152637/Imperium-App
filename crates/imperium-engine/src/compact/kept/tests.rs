@@ -621,3 +621,68 @@ fn only_what_the_engine_loaded_reads_as_a_loaded_reference() {
         (messages, spans) = rebuild(&messages, &spans, messages.len(), &block, &pinned);
     }
 }
+
+#[test]
+fn a_drop_keeps_every_message_of_the_user_word_for_word() {
+    let restriction = "Port the parser to the new lexer.\nNever touch src/generated.rs, and ask \
+                       before you delete a test.";
+    let follow_up = "Also keep the error text \"unexpected token\" exactly as it is.";
+    let mut conversation = vec![system(), ChatMessage::user(restriction)];
+    conversation.extend(used("a", "read_file", "src/a.rs", "text"));
+    conversation.push(reply("done"));
+    conversation.push(ChatMessage::user(follow_up));
+    conversation.extend(used("b", "read_file", "src/b.rs", "text"));
+    let cut = conversation.len();
+    let block = task_block_whole(&conversation, &HashMap::new(), cut, 4_000).unwrap();
+    assert_eq!(block.matches(restriction).count(), 1, "{block}");
+    assert_eq!(block.matches(follow_up).count(), 1, "{block}");
+    assert!(block.find(restriction) < block.find(follow_up), "{block}");
+    assert!(!block.contains("left out"), "{block}");
+    // A later compaction reads them back from the block alone, as after a restart.
+    let record = summary_block("[older messages dropped] ...", &block);
+    let rebuilt = rebuild(&conversation, &HashMap::new(), cut, &record, "").0;
+    let again = task_block_whole(&rebuilt, &HashMap::new(), rebuilt.len(), 4_000).unwrap();
+    assert_eq!(again.matches(restriction).count(), 1, "{again}");
+    assert_eq!(again.matches(follow_up).count(), 1, "{again}");
+}
+
+#[test]
+fn a_drop_is_refused_when_the_users_messages_exceed_their_cap() {
+    let long = "Handle this case as well, exactly as described. ".repeat(400);
+    let conversation = [
+        system(),
+        ChatMessage::user(&long),
+        reply("done"),
+        ChatMessage::user(TASK),
+        reply("done"),
+    ];
+    let needed = task_block_whole(&conversation, &HashMap::new(), conversation.len(), 500)
+        .expect_err("the user's messages do not fit the cap");
+    assert!(needed > 500, "{needed}");
+    // Never shortened to make them fit: with room for them they are whole.
+    let block =
+        task_block_whole(&conversation, &HashMap::new(), conversation.len(), needed).unwrap();
+    assert!(block.contains(long.trim()), "the long message is whole");
+    assert!(block.contains(TASK));
+    assert!(!block.contains("left out to fit the context window"));
+    // What the kept messages still hold needs no copy, so it does not count.
+    assert_eq!(
+        task_block_whole(&conversation, &HashMap::new(), 1, 0),
+        Ok(String::new())
+    );
+}
+
+#[test]
+fn the_text_of_an_earlier_summary_is_read_back_without_the_engines_blocks() {
+    let conversation = compact_all(
+        &[system(), ChatMessage::user(TASK), reply("done")],
+        "The agent fixed the parser.",
+    );
+    assert_eq!(
+        earlier_summary(&conversation, &HashMap::new()),
+        "The agent fixed the parser."
+    );
+    // A conversation without a summary has none.
+    let plain = [system(), ChatMessage::user(TASK)];
+    assert_eq!(earlier_summary(&plain, &HashMap::new()), "");
+}

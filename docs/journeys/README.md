@@ -375,6 +375,7 @@ Per journey: EXT-01: 5, POL-02: 10, REM-02: 3, REM-03: 6, SET-01: 9, SET-02: 25,
 | `harness.clear_stale_results` | Agents | SET-02 |
 | `harness.parallel_reads` | Agents | SET-02 |
 | `harness.clear_after_turns` | Agents | SET-02 |
+| `harness.summary_timeout_s` | Agents | SET-02 |
 | `ratio.enabled` | Agents | SET-02 |
 | `harness.code_mode` | Agents | SET-02 |
 | `harness.select` | Agents | SET-02 |

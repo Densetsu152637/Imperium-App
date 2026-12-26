@@ -2,6 +2,7 @@ mod effort;
 mod emitter;
 mod handle;
 mod pins;
+mod recover;
 mod run;
 mod shared;
 #[cfg(test)]
@@ -11,11 +12,13 @@ mod turns;
 pub use effort::EffortSent;
 pub(crate) use effort::SessionEffort;
 use emitter::*;
+pub use emitter::{ConversationFault, Recovery, conversation_fault, recover_conversation};
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
 pub use run::cut_off_by_restart;
 use run::*;
 pub(crate) use shared::Shared;
 use shared::*;
+pub use turns::CANCEL_GRACE;
 use turns::*;
 
 use std::collections::{HashMap, HashSet};
@@ -223,6 +226,12 @@ enum Command {
     },
     /// A tool call an outside caller sent through the MCP bridge: it runs between turns.
     RunTool(BridgedRun),
+    /// End the root agent's running turn now. `reply` hears whether there was one, once it has
+    /// ended and its conversation is saved.
+    CancelTurn {
+        cause: imperium_protocol::session::StopCause,
+        reply: oneshot::Sender<bool>,
+    },
 }
 
 /// A bridged tool call, queued for the root agent. Its result goes to the session's
@@ -280,6 +289,8 @@ pub struct Session {
     shared: SharedSlot,
     /// Bridged tool calls: the ones running and the results waiting to be collected.
     bridge: Arc<BridgeResults>,
+    /// Where the session's scopes are stored, beside which its kept turns lie.
+    scopes_dir: PathBuf,
     _task: JoinHandle<()>,
 }
 

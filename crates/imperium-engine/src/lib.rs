@@ -17,6 +17,7 @@ pub mod bridge;
 mod budget_gate;
 mod checkpoints;
 mod compact;
+mod durable;
 pub mod escalation;
 mod harness;
 mod instructions;
@@ -73,7 +74,9 @@ pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, 
 pub use compact::SwitchError;
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
-pub use journal::{journalled_model, messages_path, read_events as journal_events};
+pub use journal::{
+    conversation_files, journalled_model, messages_path, read_events as journal_events,
+};
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
 pub use loop_guard::LoopGuardConfig;
@@ -93,8 +96,9 @@ pub use runtime::ModelRuntime;
 pub use scope_keys::KEYS_DIR;
 pub use scope_store::{inherit_scopes, scopes_dir};
 pub use session::{
-    BridgeError, EffortSent, Session, SessionClosed, SessionConfig, SessionMemory, SessionOptions,
-    cut_off_by_restart, new_session_id,
+    BridgeError, CANCEL_GRACE, ConversationFault, EffortSent, Recovery, Session, SessionClosed,
+    SessionConfig, SessionMemory, SessionOptions, conversation_fault, cut_off_by_restart,
+    new_session_id, recover_conversation,
 };
 pub use skill_invocation::BUILTIN_SLASH_COMMANDS;
 pub use spill::{RESULT_LIKE_DIRS, SAVED_TO, SPILL_MARKER, is_result_like, results_dir};

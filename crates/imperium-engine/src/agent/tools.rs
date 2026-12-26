@@ -1069,6 +1069,10 @@ impl Agent {
         let summary = summary.as_str();
         // Asked again when a stop took the request back while it waited.
         let (request_id, (decision, capped_when_asked)) = loop {
+            // The turn was cancelled: nothing more is asked, and the call does not run.
+            if self.cancel_asked().is_some() {
+                return Approval::TimedOut;
+            }
             let (request_id, answer) = self.shared.broker.request();
             if let Some(outcome) = self
                 .ask_once(request_id, answer, tool, summary, offer.clone())
@@ -1193,6 +1197,17 @@ impl Agent {
                 }
             } => {
                 self.withdraw_request(request_id, &mut answer);
+                Some(Reply::Unanswered)
+            }
+            // The turn was cancelled while the request waited: it is taken back unanswered, so a
+            // late answer is refused as expired and the call never runs.
+            () = self.cancelled() => {
+                if self.shared.broker.cancel(request_id) {
+                    self.emit(SessionEvent::PermissionWithdrawn {
+                        request_id,
+                        reason: "the turn was cancelled".into(),
+                    });
+                }
                 Some(Reply::Unanswered)
             }
         };
@@ -1514,7 +1529,39 @@ impl Agent {
             arguments: Some(truncate(&call.function.arguments, EVENT_TOOL_CHARS)),
             parent_call_id: self.program_parent(),
         });
+        if !self.start_recorded(tool) {
+            return None;
+        }
         Some(Instant::now())
+    }
+
+    /// Whether the call's start is on the disk, where it has to be before the call runs. A turn
+    /// that is kept to go on after a restart tells the model, of a call the journal does not
+    /// show as started, that it did not run; that has to hold after a power cut too. So before a
+    /// call that may change something runs in such a turn, the journal is flushed, and when that
+    /// fails the call does not run. A call that only reads needs no flush: it is never told as
+    /// "did not run" (`session::recover`).
+    fn start_recorded(&self, tool: &str) -> bool {
+        let kept = self.id == ROOT_AGENT
+            && self.fork.is_none()
+            && self.shared.keeps_running_turn()
+            && !crate::bridge::READ_TOOLS.contains(&tool);
+        if !kept {
+            return true;
+        }
+        match self.shared.emitter.sync_journal() {
+            Ok(()) => true,
+            Err(error) => {
+                self.emit(SessionEvent::Notice {
+                    message: format!(
+                        "The session's journal could not be written to the disk ({error}), so a \
+                         call to {tool} was not run: after a restart nothing would show that it \
+                         had started."
+                    ),
+                });
+                false
+            }
+        }
     }
 
     /// The answer to a call of `name` when this agent has no tool of that name, as

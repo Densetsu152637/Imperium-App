@@ -450,9 +450,9 @@ pub(crate) fn watch_session(
                         error: None,
                     }
                 }
-                SessionEvent::TurnFailed { message, stopped }
-                    if event.agent_id == ROOT_AGENT && stopped != Some(StopCause::User) =>
-                {
+                SessionEvent::TurnFailed {
+                    message, stopped, ..
+                } if event.agent_id == ROOT_AGENT && stopped != Some(StopCause::User) => {
                     let Some(spec) = state.session(&session_id).and_then(|s| s.model()) else {
                         continue;
                     };

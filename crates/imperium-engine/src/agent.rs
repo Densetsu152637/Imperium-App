@@ -51,6 +51,7 @@ mod edits;
 mod effort_policy;
 mod ejection;
 mod fork;
+mod guarantee;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
@@ -292,8 +293,13 @@ pub(crate) struct Agent {
     /// How many messages the conversation had when mid-turn compaction last ran or was last
     /// tried: another needs at least two more (a reply and a result), so it cannot loop.
     compact_mark: Option<usize>,
-    /// Mid-turn compaction made no progress this turn; it is not tried again until the next.
+    /// Mid-turn compaction made no progress this turn, or used up the turn's attempts; it is
+    /// not tried again until the next.
     compact_stalled: bool,
+    /// The summary calls this turn's compactions made, and how many of its compactions failed
+    /// or freed too little: both are bounded ([`compact::ladder::may_summarise`]).
+    summary_calls: std::sync::atomic::AtomicU32,
+    summary_failures: u32,
     /// A required reference was loaded since the last model call, so the write it was asked for
     /// has not had its chance yet.
     rules_reloaded: std::sync::atomic::AtomicBool,
@@ -697,6 +703,8 @@ impl Agent {
             effort: None,
             compact_mark: None,
             compact_stalled: false,
+            summary_calls: std::sync::atomic::AtomicU32::new(0),
+            summary_failures: 0,
             rules_reloaded: std::sync::atomic::AtomicBool::new(false),
             rules_lost: 0,
             compact_skip_noticed: false,
@@ -999,10 +1007,13 @@ impl Agent {
     }
 
     /// Saves a subagent's conversation, so it can be resumed later (after a restart too). The
-    /// root's conversation is saved by its session after every turn. What its request began
+    /// root's conversation is saved by its session after every turn, and its running turn is
+    /// kept here meanwhile ([`Self::keep_progress`]). What its request began
     /// with (the system message and the tools offered) is noted too, for promotion to a
     /// knowledge agent.
     fn checkpoint(&self) {
+        // The root's running turn is kept by its own rule, to go on from after a restart.
+        self.keep_progress();
         if !self.can_delegate && self.fork.is_none() {
             if let Some(ChatMessage::System { content }) = self.messages.first() {
                 self.shared.agents.note_run(

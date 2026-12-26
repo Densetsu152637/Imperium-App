@@ -393,6 +393,11 @@ impl DaemonState {
             });
         if working && !session.is_stopped() {
             session.stop();
+            // Nothing of the turn is kept from here on: the journal below says the stop is
+            // over, so a kept turn would go on by itself, at a cost, when the session is
+            // unarchived or a retired agent is switched on again. Without one the turn is
+            // reported as cut off then, and nothing runs until the user sends a message.
+            session.abandon_kept_turn();
             record_stop_over(id, &self.journal_path(id));
         }
         // Finished before the scratch folder is deleted below: a command still running in it

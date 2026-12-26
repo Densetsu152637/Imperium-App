@@ -1007,6 +1007,7 @@ mod tests {
                 SessionEvent::TurnFailed {
                     message: "x".into(),
                     stopped,
+                    reason: None,
                 },
             ));
             assert_eq!(store.list()[0].status, status);

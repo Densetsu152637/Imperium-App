@@ -33,6 +33,11 @@ impl Journal {
         line.push(b'\n');
         self.file.write_all(&line)
     }
+
+    /// Flushes every recorded line to the disk, so it is there after a power cut too.
+    pub(crate) fn sync(&mut self) -> std::io::Result<()> {
+        self.file.sync_data()
+    }
 }
 
 /// The events recorded in a journal, oldest first; unreadable lines are skipped.
@@ -64,6 +69,37 @@ pub(crate) fn read_timed_events(path: &Path) -> Vec<(u64, AgentEvent)> {
 /// Where a session's root conversation is kept between turns, beside its journal.
 pub fn messages_path(journal: &Path) -> std::path::PathBuf {
     journal.with_extension("messages.json")
+}
+
+/// Every file a session may keep its root conversation in, beside its journal: the file itself
+/// and the copies its replacement leaves (an unfinished write, the previous content, a damaged
+/// file set aside). For whoever erases or moves a session's storage.
+pub fn conversation_files(journal: &Path) -> Vec<std::path::PathBuf> {
+    let messages = messages_path(journal);
+    // The file, and whatever lies beside it under its name with a further suffix: a file set
+    // aside gets a name that is free, so the names are not a fixed list.
+    let copies = messages
+        .file_name()
+        .and_then(|name| name.to_str())
+        .zip(messages.parent())
+        .map(|(name, folder)| {
+            let prefix = format!("{name}.");
+            std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(&prefix))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut files = vec![messages];
+    files.extend(copies);
+    files
 }
 
 /// The model a session's journal last switched its root agent to, if it was ever switched, so

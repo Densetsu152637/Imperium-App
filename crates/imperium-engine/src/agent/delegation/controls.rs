@@ -191,10 +191,16 @@ impl Agent {
             request_id,
             questions: questions.to_vec(),
         });
-        let (answers, timed_out) = match tokio::time::timeout(ASK_TIMEOUT, answer).await {
-            Ok(Ok(answers)) => (answers, false),
-            Ok(Err(_)) => return Err("nobody can answer: the session is closing".into()),
-            Err(_) => {
+        // A cancel of the turn ends the wait as its time limit does: the questions are taken
+        // back unanswered, and the turn ends at its next safe point.
+        let answered = tokio::select! {
+            answered = tokio::time::timeout(ASK_TIMEOUT, answer) => answered.ok(),
+            () = self.cancelled() => None,
+        };
+        let (answers, timed_out) = match answered {
+            Some(Ok(answers)) => (answers, false),
+            Some(Err(_)) => return Err("nobody can answer: the session is closing".into()),
+            None => {
                 self.shared.questions.cancel(request_id);
                 (Vec::new(), true)
             }

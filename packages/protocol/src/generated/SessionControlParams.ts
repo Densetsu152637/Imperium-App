@@ -21,10 +21,19 @@ export type SessionControlParams = { session_id: string,
  * a `.ratio` file; takes effect at the next turn, refused while a turn runs with `-32006`,
  * the user's own call; added in 0.103), `release_on_idle` (the calling connection takes
  * the session over as its task, as `session.create` `release_on_idle` does: for a client
- * that connected again; added in 0.110), or `set_mode` (with `mode`: `chat` or `code`; the
- * same switch seen as a mode; added in 0.120).
+ * that connected again; added in 0.110), `set_mode` (with `mode`: `chat` or `code`; the
+ * same switch seen as a mode; added in 0.120), or `cancel_turn` (end the running turn now,
+ * where `stop` holds it: its open calls get a result, it ends with one `turn_failed` whose
+ * `stopped` says who cancelled it, and the session takes its next message without a
+ * `resume`; answered once the turn has ended, also when none was running; added in
+ * 0.130), or `recover_previous` and
+ * `recover_empty` (for a session that could not be loaded because its saved conversation
+ * cannot be read; `session.list` shows it as `needs_attention` with the reason in
+ * `status_detail`. The first opens the conversation's previous copy, the second starts
+ * again with an empty conversation; neither deletes a file, and both are the user's own
+ * call; added in 0.130).
  */
-action: "set_resume_policy" | "resume_now" | "watch" | "unwatch" | "set_model" | "set_effort" | "set_permission_mode" | "compact" | "set_pinned" | "rename" | "archive" | "unarchive" | "stop" | "resume" | "set_harness" | "release_on_idle" | "set_mode", resume_policy: ResumePolicy | null, repo: string | null, pull_request: number | null, 
+action: "set_resume_policy" | "resume_now" | "watch" | "unwatch" | "set_model" | "set_effort" | "set_permission_mode" | "compact" | "set_pinned" | "rename" | "archive" | "unarchive" | "stop" | "resume" | "set_harness" | "release_on_idle" | "set_mode" | "cancel_turn" | "recover_previous" | "recover_empty", resume_policy: ResumePolicy | null, repo: string | null, pull_request: number | null, 
 /**
  * For `set_model`: a model table id or an `<endpoint>:<model>` spec.
  */

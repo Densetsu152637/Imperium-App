@@ -3,7 +3,8 @@
 //!
 //! The pieces here are pure: where a conversation may be cut, how much of it to keep, the
 //! summarisation request, and the rebuilt conversation. The agent measures, asks a model for
-//! the summary, and re-checks (see `Agent::fit_to`).
+//! the summary, and re-checks (see `Agent::fit_to`). What happens when no summary can be had,
+//! so that a request still fits, is in [`ladder`].
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -19,6 +20,7 @@ use crate::instructions;
 use crate::scope::Kept;
 
 pub(crate) mod kept;
+pub(crate) mod ladder;
 
 /// Share of a context window held back for the model's reply (no per-model output limit is
 /// configured, so a fixed share stands in for one).
@@ -269,7 +271,7 @@ fn escape_item(text: &str) -> String {
 const PINNED_TOOLS: [&str; 2] = [CONTEXT_LOAD, "load_skill"];
 /// The one of them that can be loaded again at any time, so that with task scopes on a load made
 /// for one piece of work is let go with it. A skill is loaded once a session, so it always stays.
-const CONTEXT_LOAD: &str = "context_load";
+pub(crate) const CONTEXT_LOAD: &str = "context_load";
 
 /// Where a text of the kept context comes from.
 #[derive(Clone, Copy)]
@@ -387,8 +389,10 @@ pub(crate) fn pinned_context_without(
                     });
                 // Only a skill answers that it is loaded already; a reference's own text may
                 // say those words.
+                // A reference that gave way to a stub ([`ladder::trim_rounds`]) is not carried.
                 if let Some(source) = source
                     && !content.starts_with("error")
+                    && !content.starts_with(CLEARED_PREFIX)
                     && !(matches!(source, Source::Skill)
                         && content.contains("skill is already loaded"))
                 {
@@ -435,6 +439,10 @@ fn without_loaded_tools(content: &str) -> String {
     text
 }
 
+/// How the summary block opens, before the summary's own text.
+const SUMMARY_INTRO: &str = "<conversation-summary>\nThe earlier part of this conversation, \
+     summarised to fit the context window:\n\n";
+
 /// The summary as it is put into the conversation, tagged so a restored conversation's
 /// breakdown recognises it.
 pub(crate) fn summary_block(summary: &str, loaded_tools: &str) -> String {
@@ -443,10 +451,7 @@ pub(crate) fn summary_block(summary: &str, loaded_tools: &str) -> String {
     } else {
         format!("\n\n{}", loaded_tools.trim_end())
     };
-    format!(
-        "<conversation-summary>\nThe earlier part of this conversation, summarised to fit the \
-         context window:\n\n{summary}{loaded}\n</conversation-summary>"
-    )
+    format!("{SUMMARY_INTRO}{summary}{loaded}\n</conversation-summary>")
 }
 
 /// The conversation with `messages[1..cut]` replaced by `block`, and its recorded parts moved
