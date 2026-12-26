@@ -158,9 +158,9 @@ pub struct LlamaCppSettings {
     /// Default tokens of KV cache all slots of a model share.
     #[serde(default)]
     pub pool_tokens: Option<u32>,
-    /// The KV pool a model no `pool_tokens` fixes starts with: `auto` (the context ceiling, so
-    /// no agent's call restarts it to grow) or a number of tokens it starts at and grows from on
-    /// demand.
+    /// The KV pool a model no `pool_tokens` fixes starts with: `auto` (the context ceiling,
+    /// or a working size for a mixture-of-experts model that does not fit whole on the GPU) or a
+    /// number of tokens it starts at and grows from on demand.
     #[serde(default)]
     pub initial_pool: ContextLimit,
     /// Default type of the K and V cache.

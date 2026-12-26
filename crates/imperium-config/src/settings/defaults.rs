@@ -109,7 +109,7 @@ prefer_user_build = false
 idle_unload_s = 60
 # Most tokens one agent may use on a local model: "auto" (what the model was trained for, capped
 # to what fits in free memory beside its weights) or a number of tokens (per-model override:
-# [runtime.llamacpp.models."<id>"]). The KV pool starts at its ceiling (see initial_pool).
+# [runtime.llamacpp.models."<id>"]). How much of it is reserved at once is initial_pool's.
 context = "auto"
 # Deprecated: with a fixed context and a numeric initial_pool, the starting KV pool is
 # context x parallel (at most initial_pool).
@@ -121,9 +121,10 @@ parallel = 2
 # Fixes the tokens of KV cache all slots of a model share, so it never grows (default: see
 # initial_pool).
 # pool_tokens = 65536
-# The KV pool a model starts with when pool_tokens does not fix it: "auto" (the context ceiling,
-# the most one agent may use, so no agent's call restarts the model to grow it) or a number of
-# tokens to start at and grow from on demand, by restarting the model between calls.
+# The KV pool a model starts with when pool_tokens does not fix it: "auto" (Imperium chooses: a
+# model that fits on the GPU starts with its full context window reserved; a mixture-of-experts
+# model that does not fit starts with a working size and grows when a call needs more, which
+# restarts it) or a number of tokens to start at and grow from the same way. A number always wins.
 initial_pool = "auto"
 # KV cache type of keys and values: f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0, or q5_1.
 cache_type = "f16"

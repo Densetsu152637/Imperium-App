@@ -49,7 +49,7 @@ max_gpu_layers: number | null,
  */
 cpu_moe_layers?: CpuMoeLayers, 
 /**
- * `moe_context_policy` in effect (`context` by default).
+ * `moe_context_policy` in effect (`balanced` by default).
  */
 moe_context_policy?: MoeContextPolicy, max_wait_s: number, max_output_tokens: number, 
 /**

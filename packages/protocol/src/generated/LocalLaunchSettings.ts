@@ -58,9 +58,9 @@ max_gpu_layers: number | null,
  */
 cpu_moe_layers?: CpuMoeLayers, 
 /**
- * Mixture-of-experts models: `"context"` (the default) lets the KV pool and context
+ * Mixture-of-experts models: `"context"` lets the KV pool and context
  * ceiling grow by moving experts to RAM; `"speed"` stops them where the next expert layer
- * would move; `"balanced"` keeps the ceiling but reserves what is used. A fixed `pool_tokens` or an explicit `context` always wins.
+ * would move; `"balanced"` (the default) keeps the ceiling but reserves what is used. A fixed `pool_tokens` or an explicit `context` always wins.
  */
 moe_context_policy?: MoeContextPolicy, 
 /**
