@@ -923,6 +923,7 @@ impl Settings {
                         input_usd_per_mtok: input,
                         output_usd_per_mtok: output,
                         cached_input_usd_per_mtok: cached,
+                        cache_write_usd_per_mtok: None,
                     },
                 );
             }

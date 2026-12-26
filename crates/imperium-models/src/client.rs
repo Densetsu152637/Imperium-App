@@ -1,7 +1,8 @@
 //! Model clients behind one trait, so the agent loop streams completions without knowing which
 //! API an endpoint speaks. Clients are built by an endpoint's `kind` from [`ChatClients`]; the
-//! built-in kinds speak the OpenAI-compatible Chat Completions API, and a client for another API
-//! (such as Anthropic Messages or OpenAI Responses) is registered under a new kind.
+//! built-in kinds speak the OpenAI-compatible Chat Completions API or, under `anthropic`,
+//! Anthropic Messages, and a client for another API (such as OpenAI Responses) is registered
+//! under a new kind.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,6 +14,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
+use crate::anthropic::AnthropicMessages;
 use crate::chat::{
     ChatRequest, Completion, Endpoint, ModelError, RawRequest, SeamWire, StreamDelta,
     stream_chat_deltas, stream_chat_seam, stream_chat_with, stream_completion,
@@ -375,6 +377,8 @@ pub type ChatClientBuilder =
 ///   built as [`LlamaCpp`]; a server that refuses the tokenizer is not asked again.
 /// - `llamacpp`: a llama.cpp server, always asked for its tokenizer.
 /// - `imperium`: the Imperium Cloud gateway ([`ImperiumClient`]).
+/// - `anthropic`: Anthropic's Messages API ([`AnthropicMessages`]). Nothing uses it unless an
+///   endpoint names it: `api.anthropic.com` under `openai` still gets [`OpenAiCompatible`].
 pub struct ChatClients {
     builders: Vec<(String, ChatClientBuilder)>,
 }
@@ -405,6 +409,10 @@ impl Default for ChatClients {
         // The gateway client makes its own HTTP client, which never follows a redirect.
         clients.register("imperium", |_http, endpoint| {
             Arc::new(ImperiumClient::new(endpoint))
+        });
+        // It makes its own HTTP client, which never follows a redirect.
+        clients.register("anthropic", |_http, endpoint| {
+            Arc::new(AnthropicMessages::new(endpoint))
         });
         clients
     }
@@ -869,7 +877,7 @@ mod tests {
         );
         assert_eq!(
             format!("{clients:?}"),
-            r#"["openai", "llamacpp", "imperium"]"#
+            r#"["openai", "llamacpp", "imperium", "anthropic"]"#
         );
     }
 }

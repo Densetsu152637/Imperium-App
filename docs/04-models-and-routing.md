@@ -2065,7 +2065,8 @@ order:
 
 `models.list` and `models.local` rows carry `reasoning`, and session summaries carry `effort` and
 whether the session's model can reason. Each endpoint gets the effort in its own form, chosen by
-its host (every endpoint speaks Chat Completions):
+its host (every endpoint of the default kind speaks Chat Completions; for `kind = "anthropic"` see
+[below](#anthropics-messages-api-kind-anthropic)):
 
 | Backend | What is sent |
 |---|---|
@@ -2076,6 +2077,45 @@ its host (every endpoint speaks Chat Completions):
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |
 
 On Claude 4.7 and later, the 5 family and Mythos Preview, which decide how much to think themselves, the session summary names the effort as `default` (the selector reads *sent as the model's default*) and the request still carries the budget, which they ignore.
+
+### Anthropic's Messages API (`kind = "anthropic"`)
+
+An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
+Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
+endpoint. It is opt-in: `api.anthropic.com` under the default kind is called as before.
+
+```toml
+[endpoints.claude]
+base_url = "https://api.anthropic.com/v1"
+kind = "anthropic"
+```
+
+- The effort goes as `output_config.effort`, from a table of what each model takes: `max` is sent as
+  `high` to Claude Opus 4.5, and Claude Sonnet and Haiku 4.5 and older get no effort.
+- Claude 4.6 and later, and models the table does not know, are asked for adaptive thinking with a
+  summarized display; 4.5 and older get the thinking budget of the table above, left out on a
+  forced tool call and in a tool loop whose earlier thinking is not at hand. Without an effort
+  nothing about thinking is sent.
+- Thinking blocks are sent back unchanged on later requests of the same conversation. They are
+  kept in the daemon's memory only, never in the journal, exports or logs, up to 512 replies and
+  16 MiB, so after a restart the earlier reasoning is gone. A text-only reply gets its blocks back
+  only while the history before it is unchanged. On models that check what came before a block
+  (Claude 5.1, 5.2, 5.5 and 5.6, and Haiku 5.5) the request asks for blocks that no longer fit to
+  be dropped (beta `thinking-binding-controls-2026-08-01`), since Imperium compacts history and
+  loads tools mid-session. A request whose blocks are refused is sent once more without them.
+- A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
+  but not Haiku 5.5) and on models the table does not know.
+- No temperature or other sampling field, schema or log probability is sent: the API refuses or
+  lacks them.
+- `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
+  limit or effort is retried once lower or without, as above.
+- The key is sent in `Authorization` to the configured host only; redirects are not followed.
+- A request with tools asks for prompt caching: the whole request (`cache_control` at the top)
+  and the system prompt. A call without tools asks for none. Cache writes and reads count in the
+  prompt tokens. With `input` and `output` prices set, a write is priced at 1.25 times the input
+  price and a read at 0.1 times (0.05 on Claude Opus and Sonnet 5.5 and 5.6, 0.025 on Fable and
+  Mythos 5.1 and 5.2) unless `cache_write_usd_per_mtok` or `cached_input_usd_per_mtok` says
+  otherwise. Claude Haiku 5.5's higher price above 100,000 prompt tokens is not modelled.
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn

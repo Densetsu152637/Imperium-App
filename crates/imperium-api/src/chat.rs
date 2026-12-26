@@ -138,6 +138,9 @@ pub struct Usage {
     pub completion_tokens: u64,
     /// Prompt tokens served from the provider's cache (a subset of `prompt_tokens`).
     pub cached_tokens: u64,
+    /// Prompt tokens written into the provider's cache, at its own price (a subset of
+    /// `prompt_tokens`, apart from `cached_tokens`).
+    pub cache_write_tokens: u64,
     /// What the Imperium Cloud gateway charged for these tokens, when they went through it. The
     /// ledger's charge is the cost: it is recorded and budgeted instead of a local price lookup.
     pub charged: Option<Charged>,
@@ -216,6 +219,7 @@ impl Usage {
         self.prompt_tokens += other.prompt_tokens;
         self.completion_tokens += other.completion_tokens;
         self.cached_tokens += other.cached_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
         self.cost_unknown |= other.cost_unknown;
         self.charged = match (self.charged, other.charged) {
             (Some(mine), Some(theirs)) if mine.currency == theirs.currency => Some(Charged {

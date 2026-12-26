@@ -322,6 +322,7 @@ async fn text_tool_calls_and_usage_are_assembled_from_the_stream() {
             prompt_tokens: 12,
             completion_tokens: 5,
             cached_tokens: 4,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         })

@@ -1,10 +1,11 @@
-//! Clients for model endpoints. Every source speaks the OpenAI-compatible Chat Completions API,
+//! Clients for model endpoints. Most sources speak the OpenAI-compatible Chat Completions API,
 //! so one streaming client covers hosted endpoints, llama.cpp, vLLM, Ollama, and LM Studio. The
 //! agent loop reaches it through the [`ChatClient`] trait, built by endpoint kind from
-//! [`ChatClients`], so clients for other APIs can be added.
+//! [`ChatClients`], so clients for other APIs can be added, as [`AnthropicMessages`] is.
 
 #![warn(unreachable_pub)]
 
+mod anthropic;
 mod chat;
 mod client;
 mod imperium;
@@ -12,6 +13,7 @@ pub mod llamacpp;
 mod seam;
 mod sse;
 
+pub use anthropic::{AnthropicMessages, anthropic_cache_pricing};
 pub use chat::{
     ChatRequest, CloudFailure, CloudFailureKind, Completion, Endpoint, ModelError, RawRequest,
     ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,

@@ -1292,6 +1292,24 @@ mod tests {
         }
     }
 
+    /// Cache writes are priced into `cost_usd` when a call is made and are not journalled, so a
+    /// call recorded before they were counted reads as before.
+    #[test]
+    fn a_recorded_model_call_still_reads() {
+        let event: SessionEvent = serde_json::from_value(json!({
+            "type": "model_call_completed",
+            "model": "claude:claude-opus-5-6",
+            "usage": { "prompt_tokens": 100, "completion_tokens": 5, "cached_tokens": 40 },
+            "duration_ms": 12,
+            "cost_usd": 0.5,
+        }))
+        .unwrap();
+        assert!(matches!(
+            event,
+            SessionEvent::ModelCallCompleted { usage, .. } if usage.cached_tokens == 40
+        ));
+    }
+
     #[test]
     fn attachments_round_trip_and_older_events_still_read() {
         let started = SessionEvent::TurnStarted {

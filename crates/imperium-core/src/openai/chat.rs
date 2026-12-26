@@ -98,6 +98,7 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         prompt_tokens: u64::from(prompt_estimate),
         completion_tokens: options.client_cap.unwrap_or(DEFAULT_REPLY_RESERVE),
         cached_tokens: 0,
+        cache_write_tokens: 0,
         charged: None,
         cost_unknown: false,
     };
@@ -497,6 +498,7 @@ impl Call {
             prompt_tokens: u64::from(self.prompt_estimate),
             completion_tokens: (reply_chars as u64).div_ceil(3),
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         });
@@ -685,6 +687,7 @@ fn read_usage(value: &Value) -> Option<Usage> {
     Some(Usage {
         prompt_tokens: usage.get("prompt_tokens").and_then(Value::as_u64)?,
         completion_tokens: count(usage.get("completion_tokens")),
+        cache_write_tokens: 0,
         cached_tokens: count(
             usage
                 .get("prompt_tokens_details")
@@ -796,6 +799,7 @@ mod tests {
                 prompt_tokens: 30,
                 completion_tokens: 5,
                 cached_tokens: 10,
+                cache_write_tokens: 0,
                 charged: None,
                 cost_unknown: false,
             })

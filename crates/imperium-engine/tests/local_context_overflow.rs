@@ -143,6 +143,7 @@ impl ChatClient for Script {
                     prompt_tokens: u64::try_from(text.len() / 4).unwrap_or(0),
                     completion_tokens: 1,
                     cached_tokens: 0,
+                    cache_write_tokens: 0,
                     charged: None,
                     cost_unknown: false,
                 }),

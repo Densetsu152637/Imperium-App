@@ -82,6 +82,7 @@ impl ChatClient for Script {
                     prompt_tokens: 100,
                     completion_tokens: 1,
                     cached_tokens: 0,
+                    cache_write_tokens: 0,
                     charged: None,
                     cost_unknown: false,
                 }),

@@ -4,6 +4,8 @@
 use imperium_api::Effort;
 use serde_json::{Value, json};
 
+use crate::anthropic::models::max_output;
+
 /// Thinking budget sent for each effort, in tokens.
 const BUDGETS: [(Effort, u32); 4] = [
     (Effort::Low, 1024),
@@ -29,13 +31,18 @@ pub(crate) enum ReplyLimit {
     Least,
 }
 
-/// Adds `effort` to a request body. A `max_tokens` the body has is kept, and the budget fits
-/// under it; one too small for the least budget leaves thinking off.
-pub(super) fn add_thinking(body: &mut Value, effort: Effort, limit: ReplyLimit) {
-    let budget = BUDGETS
+/// The thinking budget sent for `effort`, in tokens.
+pub(crate) fn budget_of(effort: Effort) -> u32 {
+    BUDGETS
         .iter()
         .find(|(level, _)| *level == effort)
-        .map_or(MIN_BUDGET, |(_, budget)| *budget);
+        .map_or(MIN_BUDGET, |(_, budget)| *budget)
+}
+
+/// Adds `effort` to a request body. A `max_tokens` the body has is kept, and the budget fits
+/// under it; one too small for the least budget leaves thinking off.
+pub(crate) fn add_thinking(body: &mut Value, effort: Effort, limit: ReplyLimit) {
+    let budget = budget_of(effort);
     let most = match body.get("max_tokens").and_then(Value::as_u64) {
         Some(own) => u32::try_from(own).unwrap_or(u32::MAX),
         None => {
@@ -51,35 +58,6 @@ pub(super) fn add_thinking(body: &mut Value, effort: Effort, limit: ReplyLimit) 
     let budget = budget.min(most.saturating_sub(1));
     if budget >= MIN_BUDGET {
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
-    }
-}
-
-/// The most tokens one reply of a Claude model may have, from Anthropic's table of all models
-/// (platform.claude.com/docs/en/models/overview, read on 2026-12-27); `None` for a model that is
-/// not in it.
-fn max_output(model: &str) -> Option<u32> {
-    let model = model.to_ascii_lowercase();
-    let mut parts = model.strip_prefix("claude-")?.split('-');
-    let family = parts.next()?;
-    let version = parts.next()?;
-    if (family, version) == ("mythos", "preview") {
-        return Some(128_000);
-    }
-    let major: u32 = version.parse().ok()?;
-    // The next part is the minor version or, in `claude-opus-4-20250514`, the date.
-    let minor = parts
-        .next()
-        .and_then(|part| part.parse::<u32>().ok())
-        .filter(|minor| *minor < 100)
-        .unwrap_or(0);
-    match (family, major, minor) {
-        ("fable" | "mythos", 5, 0..=2) | ("opus" | "sonnet", 5, 0 | 5 | 6) | ("haiku", 5, 5) => {
-            Some(128_000)
-        }
-        ("opus", 4, 6..=8) | ("sonnet", 4, 6) => Some(128_000),
-        ("opus" | "sonnet" | "haiku", 4, 5) | ("sonnet", 4, 0) => Some(64_000),
-        ("opus", 4, 0 | 1) => Some(32_000),
-        _ => None,
     }
 }
 

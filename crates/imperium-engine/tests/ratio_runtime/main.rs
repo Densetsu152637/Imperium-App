@@ -304,6 +304,7 @@ fn a_charged_conflict_is_booked_and_sent_once_more_without_repeating_deltas() {
         input_usd_per_mtok: 1_000.0,
         output_usd_per_mtok: 1_000.0,
         cached_input_usd_per_mtok: None,
+        cache_write_usd_per_mtok: None,
     });
     let (host, usage, events) = host(
         &rt,

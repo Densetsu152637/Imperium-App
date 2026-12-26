@@ -123,3 +123,21 @@ fn bad_specs_are_explained() {
         Err(ModelError::NoDefault)
     ));
 }
+
+#[test]
+fn an_anthropic_endpoint_prices_cache_writes_and_reads() {
+    let settings = settings(
+        r#"
+        [endpoints.claude]
+        base_url = "https://api.anthropic.com/v1"
+        kind = "anthropic"
+        pricing."claude-opus-5-6" = { input_usd_per_mtok = 4.0, output_usd_per_mtok = 20.0 }
+        "#,
+    );
+    let pricing = resolve_model(&settings, Some("claude:claude-opus-5-6"), |_| Ok(None))
+        .unwrap()
+        .pricing
+        .unwrap();
+    assert_eq!(pricing.cache_write_usd_per_mtok, Some(5.0));
+    assert!((pricing.cached_input_usd_per_mtok.unwrap() - 0.2).abs() < 1e-9);
+}
