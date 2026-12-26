@@ -18,7 +18,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { Select } from "../components/Select";
 import type { DaemonClient, SessionState } from "@imperium/client";
 import { onOpenRequest, openAt, takeDiffRequest } from "../files/openAt.ts";
-import { checkpointLabel, filesIn, revealOffset, reviewBlocked } from "../review/review";
+import { checkpointLabel, filesIn, revealOffset, reviewBlocked, reviewRailOffset } from "../review/review";
 import { changedFileAt, firstChangedLine, linkResolver, onLinkResolver, reviewPath } from "../sessions/links.ts";
 import { ReviewCommit } from "./review/ReviewCommit";
 import { ReviewFileView } from "./review/ReviewFiles";
@@ -140,10 +140,29 @@ function showRow(row: Element | null | undefined): void {
   name?.focus({ preventScroll: true });
   // After the row is drawn unfolded. No smooth scrolling: the lines are there at once (reduced motion included).
   requestAnimationFrame(() => {
-    const scroller = row.closest(".panel-body");
+    const scroller = row.closest<HTMLElement>(".panel-body");
     if (!scroller) return;
     const line = row.querySelector(".review-line-add, .review-line-del") ?? name ?? row;
-    scroller.scrollTop += revealOffset(scroller.getBoundingClientRect(), (name ?? row).getBoundingClientRect(), line.getBoundingClientRect());
+    const heading = name ?? row;
+    const body = scroller.getBoundingClientRect();
+    scroller.scrollBy({ top: revealOffset(body, heading.getBoundingClientRect(), line.getBoundingClientRect()), behavior: "instant" });
+
+    // The loaded diff can be ready after the workspace's first reveal. Its body scroll
+    // positions the row, but an overflowing rail can still hide the pane entirely.
+    const rail = scroller.closest<HTMLElement>(".split-column.rail");
+    const pane = scroller.closest(".panel");
+    if (!rail || !pane) return;
+    const top = rail.getBoundingClientRect().top + rail.clientTop;
+    const bounds = { top, bottom: top + rail.clientHeight };
+    const lineBox = line.getBoundingClientRect();
+    const headingBox = heading.getBoundingClientRect();
+    const visibleHeading = headingBox.top >= body.top && headingBox.bottom <= body.bottom ? headingBox : lineBox;
+    const cell = pane.parentElement;
+    const grip = [cell, cell?.previousElementSibling]
+      .map((candidate) => candidate?.querySelector(":scope > .divider-column")?.getBoundingClientRect())
+      .find((rect) => rect && rect.width > 0 && rect.height > 0);
+    const offset = reviewRailOffset(bounds, pane.getBoundingClientRect(), visibleHeading, lineBox, grip);
+    if (offset) rail.scrollBy({ top: offset, behavior: "instant" });
   });
 }
 
