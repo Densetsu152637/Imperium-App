@@ -654,8 +654,8 @@ session's id, title, times, environment name and models, the app version, the re
 the SHA-256 of every other file. It does not list the names of stored secrets too short to search
 for; only the caller sees those.
 
-- **Digests.** A task's `lineage`, a written harness's `closure_hash` and an escalation
-  profile's `hash` are unsalted digests of text the pass may redact, so guesses could be tested
+- **Digests.** A task's `lineage`, a written harness's `closure_hash` (also where only a
+  result names it), a task scope's `fingerprint` and an escalation profile's `hash` are unsalted digests of text the pass may redact, so guesses could be tested
   against them. The export holds a stand-in of the same length in their place, also where one is
   written in a sentence: the same wherever the digest was the same, salted anew for every export.
 - **Preview first.** A call with `dry_run` returns the report and writes nothing. A call without it

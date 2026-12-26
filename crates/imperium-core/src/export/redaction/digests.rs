@@ -2,11 +2,16 @@
 //! a written harness's `closure_hash` (over its source) and the `hash` of an escalation
 //! `profile` (over its prompt). Beside the redacted text each would let whoever gets the export
 //! try guesses until one matches, so an export holds a stand-in: as long as the digest, the same
-//! wherever it was the same, and made with a salt that is dropped with the pass.
+//! wherever it was the same, and made with a salt that is dropped with the pass. A scope's
+//! `fingerprint` (over its tool results) is one of them.
+//!
+//! A digest is found by the field that holds it, and a closure hash also by the words the engine
+//! writes before one in text ([`CLOSURE_LEADS`]).
 
 use std::collections::BTreeSet;
 
 use imperium_api::encoding::hex;
+use imperium_engine::ratio::CLOSURE_LEADS;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -38,10 +43,11 @@ pub(super) fn stand_ins(events: &impl serde::Serialize) -> Result<StandIns, Reda
 /// The digests in `value`, which the field `within` holds.
 fn collect(value: &Value, within: &str, found: &mut BTreeSet<String>) {
     match value {
+        Value::String(text) => written(text, found),
         Value::Array(items) => items.iter().for_each(|item| collect(item, within, found)),
         Value::Object(fields) => {
             for (key, value) in fields {
-                let named = matches!(key.as_str(), "lineage" | "closure_hash")
+                let named = matches!(key.as_str(), "lineage" | "closure_hash" | "fingerprint")
                     || (key == "hash" && within == "profile");
                 match value {
                     // Shorter is no digest of ours, and might be part of any word.
@@ -57,6 +63,19 @@ fn collect(value: &Value, within: &str, found: &mut BTreeSet<String>) {
             }
         }
         _ => {}
+    }
+}
+
+/// The closure hashes `text` names: 64 hex digits after one of [`CLOSURE_LEADS`].
+fn written(text: &str, found: &mut BTreeSet<String>) {
+    for lead in CLOSURE_LEADS {
+        for (at, _) in text.match_indices(lead) {
+            let after = &text[at + lead.len()..];
+            let digits = after.bytes().take_while(u8::is_ascii_hexdigit).count();
+            if digits == 64 {
+                found.insert(after[..digits].to_string());
+            }
+        }
     }
 }
 
