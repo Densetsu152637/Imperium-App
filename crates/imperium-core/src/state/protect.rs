@@ -154,6 +154,22 @@ fn transcript_paths(paths: &Paths) -> Vec<PathBuf> {
         .into()
 }
 
+fn protect_gpu_recovery(paths: &Paths, hidden: &mut Vec<PathBuf>) {
+    use imperium_local::supervisor::{GPU_RECOVERY_DIR, prepare_gpu_recovery_dir};
+    let path = paths.data_dir().join(GPU_RECOVERY_DIR);
+    imperium_policy::permissions::refuse_access_with(
+        &path,
+        "this folder holds the daemon's GPU recovery journal; only the service operator can edit it",
+    );
+    let dir = prepare_gpu_recovery_dir(paths.data_dir()).unwrap_or_else(|error| {
+        tracing::warn!(kind = ?error.kind(), "could not prepare the GPU recovery directory");
+        path
+    });
+    // Even an unusable existing journal must remain hidden until an operator repairs it.
+    imperium_tools::require_present([dir.clone()]);
+    hidden.push(dir);
+}
+
 /// Keeps what would hand a command the daemon out of the OS isolation tier: the endpoint file
 /// (it holds the access token), the local socket's folder, the paired phones' file, the
 /// encrypted secret store with its key or passphrase file, the signed-in browser profile, the TLS
@@ -184,6 +200,7 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
             tracing::warn!(folder = %folder.display(), %error, "could not create the folder");
         }
     }
+    protect_gpu_recovery(paths, &mut hidden);
     hidden.extend(daemon_private_paths(paths));
     imperium_tools::hide_from_os_sandbox(hidden);
     // A session is granted its own attachments and saved tool results, which its commands read

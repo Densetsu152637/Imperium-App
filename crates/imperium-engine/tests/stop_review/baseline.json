@@ -1,0 +1,150 @@
+{
+  "schema": "stop-review-baseline/1",
+  "task": "H-STOP-REVIEW",
+  "revision": "812d177dd4cccc065b5d3ab4e8b13f4ccd51e713",
+  "ratio_version": "0.10.0",
+  "ratio_revision": "694384d324858c212b5753ce1b83d2ec0718858e",
+  "source_sha256": {
+    "harnesses/consul/main.ratio": "aa33c823dbe22e98487b4ad0dd4af802b2fde7ce38e4ab9e5fd1132cee2c317c",
+    "harnesses/consul/review.ratio": "f5024fbfad75b27582bfae830cd1288e5431c4833595186c444ad02aebd5c1cd",
+    "harnesses/consul/methods.ratio": "d59c91ce964bb497855b1a23d4a4bdd87904f7a4fffa27acf4556e975e710130",
+    "harnesses/consul/shots.ratio": "adcfe8437353cdcff82d8db487678fcb42045efecb88c37d478d03e86f3387a9",
+    "harnesses/emperor/gate.ratio": "da0c6ed1a4a9103009b1fec56cef3c73590dfd3f0dabb726456d3e5fca0b7772"
+  },
+  "verify_reply": {
+    "status": "unknown",
+    "citations": [],
+    "reasons": "The quote does not settle it."
+  },
+  "same_location": {
+    "event": "equal-wording",
+    "subject": "boundary-check",
+    "artifact": "For both zero and the upper boundary, reuse the interior result.",
+    "warrant_reply": {
+      "findings": [
+        {
+          "severity": "acceptance_changing",
+          "location": "boundary check",
+          "impact": "The result is incorrect.",
+          "confidence": "high",
+          "basis": "check",
+          "fix_or_check": "Test input zero.",
+          "quote": "For both zero and the upper boundary, reuse the interior result."
+        },
+        {
+          "severity": "acceptance_changing",
+          "location": "boundary check",
+          "impact": "The result is incorrect.",
+          "confidence": "high",
+          "basis": "check",
+          "fix_or_check": "Test the upper boundary.",
+          "quote": "For both zero and the upper boundary, reuse the interior result."
+        }
+      ]
+    },
+    "displayed": 1
+  },
+  "standing_cap": {
+    "event": "standing-cap",
+    "subject": "boundary-check",
+    "artifact": "Boundary thirteen uses the interior result.",
+    "warrant_reply": {
+      "findings": [
+        {
+          "severity": "acceptance_changing",
+          "location": "Boundary 13",
+          "impact": "The boundary check failed.",
+          "confidence": "high",
+          "basis": "check",
+          "fix_or_check": "Retest boundary 13.",
+          "quote": "Boundary thirteen uses the interior result."
+        }
+      ]
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": []
+    }
+  },
+  "hypothetical_fix": {
+    "event": "hypothetical-fixed-twelve",
+    "subject": "boundary-check",
+    "artifact": "The first twelve boundary checks are fixed. Boundary thirteen uses the interior result.",
+    "warrant_reply": {
+      "findings": []
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "f7",
+        "f8",
+        "f9",
+        "f10",
+        "f11",
+        "f12"
+      ]
+    }
+  },
+  "continued_cap": {
+    "event": "continued-cap",
+    "subject": "boundary-check",
+    "artifact": "Boundary twelve uses the interior result. Boundary thirteen uses the interior result.",
+    "warrant_reply": {
+      "findings": [
+        {
+          "severity": "acceptance_changing",
+          "location": "Boundary 12",
+          "impact": "The boundary check failed.",
+          "confidence": "high",
+          "basis": "check",
+          "fix_or_check": "Retest boundary 12.",
+          "quote": "Boundary twelve uses the interior result."
+        },
+        {
+          "severity": "acceptance_changing",
+          "location": "Boundary 13",
+          "impact": "The boundary check failed.",
+          "confidence": "high",
+          "basis": "check",
+          "fix_or_check": "Retest boundary 13.",
+          "quote": "Boundary thirteen uses the interior result."
+        }
+      ]
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": []
+    }
+  },
+  "continued_fix": {
+    "event": "continued-fix",
+    "subject": "boundary-check",
+    "artifact": "The first twelve boundary checks are fixed. Boundary thirteen uses the interior result.",
+    "warrant_reply": {
+      "findings": []
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": [
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "f7",
+        "f8",
+        "f9",
+        "f10",
+        "f11",
+        "r2f1"
+      ]
+    }
+  }
+}

@@ -679,3 +679,42 @@ async fn downloads_and_the_choice_of_binary_are_a_persons_own_call() {
     assert!(status["install"].is_null(), "{status}");
     assert_eq!(status["source"], "custom");
 }
+
+#[tokio::test]
+async fn the_first_rescan_loads_the_durable_pause_before_offering_a_model() {
+    let _serial = USER_SWITCH.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let models = tempfile::tempdir().unwrap();
+    std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
+
+    let paths = Paths::under(home.path());
+    std::fs::create_dir_all(paths.data_dir()).unwrap();
+    let dir = imperium_local::supervisor::prepare_gpu_recovery_dir(paths.data_dir()).unwrap();
+    let file = tempfile::NamedTempFile::new_in(&dir).unwrap();
+    std::fs::write(
+        file.path(),
+        br#"{"version":1,"paused":[{"model_id":"tiny","reason":"device_lost"}]}"#,
+    )
+    .unwrap();
+    file.persist(dir.join("paused.json")).unwrap();
+
+    let (mut socket, _) = start_daemon(home.path(), "").await;
+    let initial = call(&mut socket, "models.local", json!({})).await.unwrap();
+    assert!(initial["models"].as_array().unwrap().is_empty());
+    call(
+        &mut socket,
+        "models.add_folder",
+        json!({"path": models.path()}),
+    )
+    .await
+    .unwrap();
+    let rescanned = call(&mut socket, "models.rescan", json!({})).await.unwrap();
+    let model = &rescanned["listing"]["models"][0];
+    assert_eq!(model["id"], "tiny");
+    assert!(
+        model["recovery"]
+            .as_str()
+            .unwrap()
+            .contains("graphics device loss")
+    );
+}

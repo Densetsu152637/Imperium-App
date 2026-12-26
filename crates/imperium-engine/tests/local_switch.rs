@@ -6,10 +6,13 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
+use axum::extract::State;
+use axum::http::Uri;
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels};
-use imperium_engine::{CatalogModel, ResolvedModel, Session, SessionConfig};
+use imperium_config::{Location, RoutingRule, Tier};
+use imperium_engine::{CatalogModel, ResolvedModel, Session, SessionConfig, agents_dir};
 use imperium_models::Endpoint;
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
@@ -21,6 +24,7 @@ use tokio::sync::watch;
 #[derive(Debug)]
 struct Fake {
     subagent_models: Mutex<Vec<String>>,
+    measurement_requests: Mutex<Vec<String>>,
     held: watch::Receiver<bool>,
 }
 
@@ -31,8 +35,47 @@ fn stream(delta: Value) -> String {
     )
 }
 
+fn root_call(said: &str) -> Option<(String, String)> {
+    if let Some((_, after)) = said.split_once("stored as artefact ") {
+        let (id, _) = after.split_once(' ').expect("artefact id");
+        let reduce = said.contains("with reducer").then_some("merge the reports");
+        return Some((
+            "delegate_chunks".into(),
+            json!({
+                "artefact_id": id,
+                "chunk_tokens": 40_000,
+                "brief": "report on the chunk",
+                "reduce": reduce,
+            })
+            .to_string(),
+        ));
+    }
+    let (_, call) = said.split_once("call ")?;
+    let (tool, arguments) = call.split_once(' ')?;
+    Some((tool.into(), arguments.into()))
+}
+
+async fn measure(State(fake): State<Arc<Fake>>, uri: Uri) -> Json<Value> {
+    let path = uri.path();
+    fake.measurement_requests
+        .lock()
+        .unwrap()
+        .push(path.to_string());
+    Json(match path {
+        "/tokenize" => json!({"tokens": [1]}),
+        "/apply-template" => json!({"prompt": "rendered"}),
+        "/props" => json!({"n_ctx": 65_536}),
+        _ => unreachable!(),
+    })
+}
+
 async fn serve(fake: Arc<Fake>) -> String {
-    let app = Router::new().route(
+    let measurement = Router::new()
+        .route("/tokenize", post(measure))
+        .route("/apply-template", post(measure))
+        .route("/props", get(measure))
+        .with_state(Arc::clone(&fake));
+    let chat = Router::new().route(
         "/v1/chat/completions",
         post(move |axum::Json(body): axum::Json<Value>| {
             let fake = Arc::clone(&fake);
@@ -51,10 +94,7 @@ async fn serve(fake: Arc<Fake>) -> String {
                         .unwrap_or_default();
                     let answered =
                         asked.is_some_and(|at| messages[at..].iter().any(|m| m["role"] == "tool"));
-                    match said
-                        .split_once("call ")
-                        .and_then(|(_, call)| call.split_once(' '))
-                    {
+                    match root_call(said) {
                         Some((tool, arguments)) if !answered => stream(json!({"tool_calls": [{
                             "index": 0, "id": "c1",
                             "function": {"name": tool, "arguments": arguments}}]})),
@@ -65,7 +105,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    common::serve_chat(app).await
+    common::serve_chat(chat.merge(measurement)).await
 }
 
 #[derive(Debug)]
@@ -98,7 +138,7 @@ fn model(spec: &str, url: &str, local: bool) -> ResolvedModel {
 }
 
 struct Lab {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     session: Session,
     fake: Arc<Fake>,
     hold: watch::Sender<bool>,
@@ -108,45 +148,29 @@ struct Lab {
 /// A session on the hosted `cloud:big`, with a stronger hosted row, one retry, and a rule of
 /// the user's that sends tasks of another tag to the cloud.
 async fn lab() -> Lab {
+    lab_with_rule(unmatched_rule()).await
+}
+
+fn unmatched_rule() -> RoutingRule {
+    RoutingRule {
+        when_tag: Some("other".into()),
+        location: Some(Location::Cloud),
+        ..Default::default()
+    }
+}
+
+async fn lab_with_rule(rule: RoutingRule) -> Lab {
     let (hold, held) = watch::channel(false);
     let fake = Arc::new(Fake {
         subagent_models: Mutex::new(Vec::new()),
+        measurement_requests: Mutex::new(Vec::new()),
         held,
     });
     let url = serve(Arc::clone(&fake)).await;
     let dir = tempfile::tempdir().unwrap();
-    let row = CatalogModel {
-        id: "strong".into(),
-        model: model("cloud:strong", &url, false),
-        tier: imperium_config::Tier::Strong,
-        location: imperium_config::Location::Cloud,
-        tags: Vec::new(),
-        named_only: false,
-        cpu_lane: false,
-    };
-    let session = Session::spawn(SessionConfig {
-        model: Some(model("cloud:big", &url, false)),
-        catalog: vec![row],
-        routing: imperium_config::RoutingSettings {
-            escalation_attempts: 1,
-            rules: vec![imperium_config::RoutingRule {
-                when_tag: Some("other".into()),
-                location: Some(imperium_config::Location::Cloud),
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-        local: Some(Arc::new(Runtime(url.clone())) as Arc<dyn LocalModels>),
-        max_steps: 5,
-        ..common::session_config(
-            "s".into(),
-            Workspace::new(dir.path()).unwrap(),
-            dir.path().join(".sessions/s.jsonl"),
-        )
-    })
-    .unwrap();
+    let session = start_session(dir.path(), &url, rule, false);
     Lab {
-        _dir: dir,
+        dir,
         session,
         fake,
         hold,
@@ -154,13 +178,57 @@ async fn lab() -> Lab {
     }
 }
 
+fn start_session(dir: &std::path::Path, url: &str, rule: RoutingRule, resume: bool) -> Session {
+    let row = CatalogModel {
+        id: "strong".into(),
+        model: ResolvedModel {
+            context_window: Some(65_536),
+            kind: "llamacpp".into(),
+            ..model("cloud:strong", url, false)
+        },
+        tier: Tier::Strong,
+        location: Location::Cloud,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let root_model = if resume {
+        model("llamacpp:qwen", url, true)
+    } else {
+        ResolvedModel {
+            context_window: Some(16_384),
+            ..model("cloud:big", url, false)
+        }
+    };
+    Session::spawn(SessionConfig {
+        model: Some(root_model),
+        catalog: vec![row],
+        routing: imperium_config::RoutingSettings {
+            escalation_attempts: 1,
+            rules: vec![rule],
+            ..Default::default()
+        },
+        local: Some(Arc::new(Runtime(url.into())) as Arc<dyn LocalModels>),
+        resume,
+        max_steps: 5,
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
+    })
+    .unwrap()
+}
+
 impl Lab {
     /// Runs the root's one `tool` call; its result and the turn's notices.
     async fn call(&self, tool: &str, arguments: Value) -> (bool, String, Vec<String>) {
+        self.send_and_wait(format!("call {tool} {arguments}")).await
+    }
+
+    async fn send_and_wait(&self, text: String) -> (bool, String, Vec<String>) {
         let mut events = self.session.subscribe();
-        self.session
-            .send(format!("call {tool} {arguments}"))
-            .unwrap();
+        self.session.send(text).unwrap();
         let (mut ok, mut output, mut notices) = (false, String::new(), Vec::new());
         loop {
             let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
@@ -199,8 +267,65 @@ impl Lab {
         assert!(ok, "{told}");
     }
 
+    async fn delegate_chunks(&self, reduce: bool) {
+        let mode = if reduce {
+            "with reducer"
+        } else {
+            "chunks only"
+        };
+        let (ok, told, _) = self
+            .send_and_wait(format!("{mode}\n{}", "words ".repeat(10_000)))
+            .await;
+        assert!(ok && told.contains("(1 chunks)"), "{told}");
+    }
+
+    fn restart(self) -> Self {
+        let Self {
+            dir,
+            session,
+            fake,
+            hold,
+            url,
+        } = self;
+        drop(session);
+        let session = start_session(dir.path(), &url, unmatched_rule(), true);
+        Self {
+            dir,
+            session,
+            fake,
+            hold,
+            url,
+        }
+    }
+
+    async fn resume_and_report(&self, id: &str) -> (bool, String) {
+        let mut events = self.session.subscribe();
+        let spec = self.session.resume_agent(id, "go on".into()).unwrap();
+        assert_eq!(spec, "cloud:strong");
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .expect("an event within 20 s")
+                .unwrap();
+            if let SessionEvent::TaskFinished {
+                task_id,
+                ok,
+                report,
+                ..
+            } = event.event
+                && task_id == id
+            {
+                return (ok, report);
+            }
+        }
+    }
+
     fn subagent_requests(&self) -> Vec<String> {
         self.fake.subagent_models.lock().unwrap().clone()
+    }
+
+    fn measurement_requests(&self) -> Vec<String> {
+        self.fake.measurement_requests.lock().unwrap().clone()
     }
 }
 
@@ -253,4 +378,121 @@ async fn a_hosted_subagent_nobody_chose_is_not_resumed_or_asked_after_the_switch
         .await;
     assert!(!ok && told.contains("session is local"), "{told}");
     assert_eq!(lab.subagent_requests().len(), before);
+}
+
+/// The running worker is t1 without a reducer. With a reducer, t2 is the task the root
+/// controls and t1 is collected by t2. Both can be resumed once their reports are finished.
+async fn exercise_chunk_continuation(rule: RoutingRule, chosen: bool, reduce: bool) {
+    let lab = lab_with_rule(rule).await;
+    lab.hold.send(true).unwrap();
+    lab.delegate_chunks(reduce).await;
+    lab.switch_to_local().await;
+
+    let running_id = if reduce { "t2" } else { "t1" };
+    let (ok, told, _) = lab
+        .call(
+            "queue_agent",
+            json!({"agent_id": running_id, "text": "one more"}),
+        )
+        .await;
+    assert_eq!(ok, chosen, "{told}");
+    if !chosen {
+        assert!(told.contains("was not sent"), "{told}");
+    }
+
+    lab.hold.send(false).unwrap();
+    let (ok, told, _) = lab.call("await_tasks", json!({})).await;
+    assert!(ok, "{told}");
+    assert_eq!(
+        lab.subagent_requests(),
+        vec!["strong"; 1 + usize::from(reduce) + usize::from(chosen)]
+    );
+
+    // The reopened local session has no matching rule. It needs the agent's saved choice.
+    let lab = lab.restart();
+    lab.switch_to_local().await;
+    for id in if reduce { &["t1", "t2"][..] } else { &["t1"] } {
+        if chosen {
+            let (ok, report) = lab.resume_and_report(id).await;
+            assert!(ok, "{report}");
+        } else {
+            let refused = lab
+                .session
+                .resume_agent(id, "go on".into())
+                .expect_err("no hosted choice was recorded");
+            assert!(refused.contains("session is local"), "{refused}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn chosen_chunk_workers_and_reducers_can_continue_after_switching_to_local() {
+    let cloud_rule = RoutingRule {
+        when_tier: Some(Tier::Standard),
+        location: Some(Location::Cloud),
+        ..Default::default()
+    };
+    exercise_chunk_continuation(cloud_rule, true, false).await;
+    let named_rule = RoutingRule {
+        when_tier: Some(Tier::Standard),
+        use_models: vec!["strong".into()],
+        ..Default::default()
+    };
+    exercise_chunk_continuation(named_rule, true, true).await;
+}
+
+#[tokio::test]
+async fn automatically_routed_chunks_and_reducers_stay_off_after_switching_to_local() {
+    exercise_chunk_continuation(unmatched_rule(), false, false).await;
+    exercise_chunk_continuation(unmatched_rule(), false, true).await;
+}
+
+#[tokio::test]
+async fn chunk_choice_is_bound_to_its_model_and_does_not_send_labelled_data() {
+    let rule = RoutingRule {
+        use_models: vec!["strong".into()],
+        ..Default::default()
+    };
+    let lab = lab_with_rule(rule).await;
+    lab.delegate_chunks(true).await;
+    let (ok, told, _) = lab.call("await_tasks", json!({})).await;
+    assert!(ok, "{told}");
+    lab.switch_to_local().await;
+
+    let lab = lab.restart();
+    lab.switch_to_local().await;
+    let before = lab.measurement_requests().len();
+    let (ok, report) = lab.resume_and_report("t2").await;
+    assert!(ok, "{report}");
+    assert!(
+        lab.measurement_requests()[before..]
+            .iter()
+            .any(|path| path == "/tokenize")
+    );
+
+    let journal = lab.dir.path().join(".sessions/s.jsonl");
+    let record_path = agents_dir(&journal).join("t1.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["chosen"], "cloud:strong");
+    record["chosen"] = json!("cloud:other");
+    std::fs::write(record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+    lab.session.notify(SessionEvent::ConversationLabelled {
+        conversation: 1,
+        message: 2,
+        labels: 1,
+    });
+
+    let lab = lab.restart();
+    lab.switch_to_local().await;
+    let chat_before = lab.subagent_requests();
+    let measurement_before = lab.measurement_requests();
+    let refused = lab
+        .session
+        .resume_agent("t1", "go on".into())
+        .expect_err("the recorded choice is for a different model");
+    assert!(refused.contains("session is local"), "{refused}");
+    let (ok, report) = lab.resume_and_report("t2").await;
+    assert!(!ok && report.contains("labelled"), "{report}");
+    assert_eq!(lab.subagent_requests(), chat_before);
+    assert_eq!(lab.measurement_requests(), measurement_before);
 }

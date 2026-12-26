@@ -446,7 +446,9 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         server.await.context("server task failed")??;
         anyhow::Ok(())
     };
-    match tokio::time::timeout(SHUTDOWN_GRACE, both).await {
+    let stopped = tokio::time::timeout(SHUTDOWN_GRACE, both).await;
+    daemon.finish_local_recovery().await;
+    match stopped {
         Ok(result) => result?,
         Err(_) => tracing::warn!("connections still open after the grace period; exiting"),
     }

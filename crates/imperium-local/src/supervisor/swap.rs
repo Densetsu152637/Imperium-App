@@ -60,6 +60,10 @@ impl Supervisor {
             return;
         }
         for (id, loaded) in victims {
+            if let Some(exit) = loaded.exit_reason() {
+                self.finish_crash(id, loaded, exit).await;
+                continue;
+            }
             let started = Instant::now();
             let pool_tokens = loaded.pool.pool_tokens;
             let experts_in_ram = loaded.placement.cpu_moe_layers;
