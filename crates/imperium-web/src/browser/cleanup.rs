@@ -9,7 +9,10 @@ use tokio::sync::watch;
 
 use crate::launch::Process;
 
-const STOP_WAIT: Duration = Duration::from_secs(5);
+/// The longest wait for a stopped browser's tree to be gone; it ends as soon as that is confirmed.
+/// On Windows the GPU and renderer processes hold on for up to about 20 s after they are told to
+/// end when the machine is loaded, and refusing the profile for that would be worse than waiting.
+const STOP_WAIT: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 5 });
 /// The first and the longest pause between two looks at a stopping tree. A look can read the
 /// process table.
 const POLL: Duration = Duration::from_millis(10);

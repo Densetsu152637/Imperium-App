@@ -3300,7 +3300,10 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   retires its debugger and stops the tree immediately. Shutdown waits for cleanup, and a
   profile is kept locked (a throwaway one stays on disk) while the tree's exit cannot be
   confirmed. Each later browser start checks again and releases the profile once the exit is
-  confirmed; nothing is stopped or released on a guess. If a polled cap applies and the daemon
+  confirmed; nothing is stopped or released on a guess. On Windows the job's own process count is not enough,
+  because it drops before the processes are gone: the daemon takes a handle to every process of
+  the job before it ends the job, and confirms only when all of them are signalled and none is
+  left in the system's process list. It waits up to 30 seconds for that (5 on Linux and macOS). If a polled cap applies and the daemon
   cannot measure a known member, it reports `unmeasured` and attempts to stop the unit. A child
   that has exited and is not reaped yet uses nothing and does not count as unmeasured. The
   Linux fallback accepts an empty process census only when the original process group has

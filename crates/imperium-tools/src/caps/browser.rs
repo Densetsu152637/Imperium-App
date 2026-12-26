@@ -100,6 +100,7 @@ impl BrowserTree {
     fn cleanup_job(process: BorrowedHandle<'_>) -> io::Result<Self> {
         let job = Job::new()?;
         job.limit(&Caps::default(), false)?;
+        job.track_exits();
         job.assign(process)?;
         Ok(Self(Tree::Uncapped(job)))
     }
@@ -115,7 +116,8 @@ impl BrowserTree {
         }
     }
 
-    /// True only when the job confirms no member is still running.
+    /// True only when every member is shown to be gone. It reads the process list: call it off
+    /// the async workers.
     #[must_use]
     pub fn exited(&self) -> bool {
         match &self.0 {
@@ -123,7 +125,7 @@ impl BrowserTree {
                 managed.publish_stop();
                 managed.unit.tree_exited()
             }
-            Tree::Uncapped(job) => matches!(job.accounting(), Ok((_, 0))),
+            Tree::Uncapped(job) => job.exited(),
         }
     }
 }

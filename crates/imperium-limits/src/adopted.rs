@@ -204,11 +204,14 @@ impl Adopted {
         self.inner.os.shared.limited()
     }
 
-    /// Whether the job's accounting confirms that every process in it has exited.
+    /// Whether every process of a browser's job is shown to be gone (see [`Job::exited`]); reads
+    /// the process list, so call it off the async workers.
+    ///
+    /// [`Job::exited`]: crate::windows::Job::exited
     #[cfg(windows)]
     #[must_use]
     pub fn tree_exited(&self) -> bool {
-        matches!(self.inner.os.job().accounting(), Ok((_, 0)))
+        self.inner.os.job().exited()
     }
 
     /// Whether the unit has caps: `false` for a gated terminal (S2), which the session

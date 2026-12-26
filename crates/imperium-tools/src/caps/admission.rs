@@ -15,7 +15,8 @@ pub(super) fn refuse_without_unit(
     let unit = clean_label(label);
     let message = format!(
         "refused_start: {unit} was not started: limits.mode is \"enforce\" and this daemon could \
-         not set up resource caps. `imperium limits status` says why."
+         not set up resource caps. `imperium limits status` says why. \
+         Restart Imperium, or set limits.mode to \"warn\" to run it without caps."
     );
     source.notice(LimitNotice {
         session_id: scope.session.clone(),

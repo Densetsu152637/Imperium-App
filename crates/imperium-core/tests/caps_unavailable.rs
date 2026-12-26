@@ -52,6 +52,7 @@ async fn enforce_refuses_mcp_servers_and_the_browser_and_status_says_so() {
         let error = start(class).await.expect_err("it would run uncapped");
         assert!(error.contains("limits.mode is \"enforce\""), "{error}");
         assert!(error.contains("imperium limits status"), "{error}");
+        assert!(error.contains("Restart Imperium"), "{error}");
     }
     for class in [CapClass::Command, CapClass::Hook, CapClass::Internal] {
         start(class).await.expect("it runs without caps");
