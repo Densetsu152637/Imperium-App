@@ -1,8 +1,9 @@
 // A native-command stand-in exercises the actual desktop renderer without real servers or credentials.
-import type { AgentEvent, ConfigEntry, HandshakeResult, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
+import type { AgentEvent, ConfigEntry, HandshakeResult, McpServerInfo, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
 import type { Page } from "@playwright/test";
 import { expect, test, type NativeCommands } from "./fixtures.ts";
 import { fakeEnvironment, fakeSession, type FakeDaemon } from "./fake-daemon.ts";
+import { CATALOG_SERVER, fakeConnectors } from "./fake-data.ts";
 import { choose, messageBox, openApp, panel } from "./journeys/journey.ts";
 
 const profile = {
@@ -396,4 +397,105 @@ test("a server whose credential cannot be deleted stays listed with the error", 
   await settings.getByRole("button", { name: "Remove example" }).click();
   await expect(settings.getByText(/Could not delete the server credential/)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect to example" })).toBeVisible();
+});
+
+const localServer: McpServerInfo = {
+  name: "notes",
+  config: {
+    command: "notes-server", args: [], env: {}, secret_env: { NOTES_TOKEN: "mcp.notes.notes_token" }, url: null, headers: {},
+    bearer_secret: null, allow: [], enabled: true, timeout_s: null, catalog: null,
+  },
+  status: { state: "connected", tools: ["search"], error: null, checked_at: null, missing_secrets: [], sign_in: null },
+};
+
+const remoteServer: McpServerInfo = {
+  ...localServer,
+  name: "issues",
+  config: { ...localServer.config, command: null, secret_env: {}, url: "https://issues.test/mcp" },
+  status: { ...localServer.status, sign_in: "needs_sign_in" },
+};
+
+async function openConnectors(page: Page) {
+  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
+  return page.getByRole("dialog", { name: "Connectors" });
+}
+
+test("connector changes on a server use its relay, and its secrets and sign-ins are not offered", async ({ page, daemon, native }) => {
+  const connectors = fakeConnectors(daemon);
+  connectors.servers.push(structuredClone(localServer), structuredClone(remoteServer));
+  const secretEntry = { ...CATALOG_SERVER, id: "vault", name: "Vault", fields: [{ kind: "secret", key: "VAULT_TOKEN", label: "Token", required: true }] };
+  daemon.on("mcp.catalog", () => ({ entries: [CATALOG_SERVER, secretEntry], override_file: "/config/catalog.toml", problems: [] }));
+  daemon.on("mcp.remove", (params) => {
+    connectors.servers = connectors.servers.filter((one) => one.name !== (params as { name: string }).name);
+    return { removed: true };
+  });
+  await pretendServer(native, daemon);
+  await openApp(page);
+  await switchFromAnotherWindow(page);
+  const window = await openConnectors(page);
+  const row = (name: string) => window.getByRole("region", { name: "MCP servers" }).getByRole("listitem").filter({ hasText: name });
+
+  await expect(row("issues")).toBeVisible();
+  await expect(row("issues").getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await row("issues").getByRole("button", { name: "More for issues" }).click();
+  await expect(page.getByRole("menuitem", { name: "Test connection" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Sign in" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Configure" }).click();
+  await expect(window.getByLabel("URL")).toBeVisible();
+  await expect(window.getByLabel("Bearer token")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await row("notes").getByRole("button", { name: "More for notes" }).click();
+  await page.getByRole("menuitem", { name: "Test connection" }).click();
+  await expect(window.getByText("Connection test for notes succeeded.")).toBeVisible();
+  await row("notes").getByRole("switch", { name: "notes enabled" }).click();
+  await expect(row("notes").getByRole("switch", { name: "notes enabled" })).not.toBeChecked();
+  await row("notes").getByRole("button", { name: "More for notes" }).click();
+  await page.getByRole("menuitem", { name: "Configure" }).click();
+  await expect(window.getByLabel("Command")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Add secret variable" })).toHaveCount(0);
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(row("notes")).toBeVisible();
+  // The secrets the server already has stay with the connector.
+  expect((relayed(native, "mcp.save")[0] as { config: unknown }).config).toMatchObject({ secret_env: { NOTES_TOKEN: "mcp.notes.notes_token" } });
+  await row("notes").getByRole("button", { name: "More for notes" }).click();
+  await page.getByRole("menuitem", { name: "Remove" }).click();
+  await expect(window.getByRole("checkbox", { name: /delete its saved secrets/ })).toHaveCount(0);
+  await window.getByRole("alertdialog", { name: "Remove notes" }).getByRole("button", { name: "Remove" }).click();
+  await expect(row("notes")).toHaveCount(0);
+
+  await window.getByRole("tab", { name: "Browse" }).click();
+  await expect(window.getByRole("article").filter({ hasText: "Vault" }).getByText("Requires server secrets")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Add Vault" })).toHaveCount(0);
+  await window.getByRole("button", { name: "Add Tracker" }).click();
+  await window.getByRole("button", { name: "Add connector" }).click();
+  await expect(row("Tracker")).toBeVisible();
+
+  for (const method of ["mcp.test", "mcp.set_enabled", "mcp.save", "mcp.install"]) {
+    expect(relayed(native, method).length, method).toBeGreaterThan(0);
+  }
+  expect(relayed(native, "mcp.remove")).toEqual([{ name: "notes", forget_secrets: false }]);
+  // Nothing of it went to the daemon on this computer.
+  const overRelay = native.calls.filter(({ command, args }) => command === "remote_call" && String(args.method).startsWith("mcp.")).length;
+  expect(["mcp.test", "mcp.set_enabled", "mcp.save", "mcp.install", "mcp.remove", "mcp.list", "mcp.catalog"].flatMap((method) => daemon.called(method)).length).toBe(overRelay);
+});
+
+test("a connector saved on this computer after a switch to a server is not tested there", async ({ page, daemon, native }) => {
+  const connectors = fakeConnectors(daemon);
+  connectors.servers.push(structuredClone(localServer));
+  const save = delayed<{ server: McpServerInfo }>();
+  daemon.on("mcp.save", () => save.promise);
+  await pretendServer(native, daemon);
+  await openApp(page);
+  const window = await openConnectors(page);
+  await window.getByRole("button", { name: "More for notes" }).click();
+  await page.getByRole("menuitem", { name: "Configure" }).click();
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => daemon.called("mcp.save").length).toBe(1);
+  await switchFromAnotherWindow(page);
+
+  save.resolve({ server: structuredClone(localServer) });
+  await flushFrame(page);
+  expect(daemon.called("mcp.test")).toHaveLength(0);
+  await expect(window.getByText(/Connection test for/)).toHaveCount(0);
 });

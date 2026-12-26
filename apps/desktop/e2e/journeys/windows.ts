@@ -120,7 +120,11 @@ export const J12: Journey = {
   id: "J12",
   title: "add a connector, sign in, turn it off; install and approve a plugin",
   async run({ page, daemon, native }) {
-    const connectors = fakeConnectors(daemon);
+    const connectors = fakeConnectors(daemon, (server) => (
+      server.name === "capped"
+        ? { state: "connected", tools: ["fixture"], error: null, checked_at: null, missing_secrets: [], sign_in: null }
+        : server.status
+    ));
     const plugins = fakePlugins(daemon);
     const opened: unknown[] = [];
     native.on("open_external", ({ url }) => void opened.push(url));
@@ -159,6 +163,35 @@ export const J12: Journey = {
     await expect(connectorsWindow.getByRole("tab", { name: /^Installed/ })).toHaveText(/1/);
     await connectorsWindow.getByRole("button", { name: "Close connectors" }).click();
     await expect(connectorsWindow).toHaveCount(0);
+
+    // A local connector stopped at its cap. Changing to HTTP explicitly clears the old caps.
+    connectors.servers.push({
+      name: "capped",
+      config: {
+        command: "fixture-server", args: [], env: {}, secret_env: {}, url: null, headers: {},
+        bearer_secret: null, allow: [], enabled: true, timeout_s: null, catalog: null,
+        limits: { memory_mb: 128 },
+      },
+      status: { state: "error", tools: [], error: "failed: memory limit", checked_at: null, missing_secrets: [], sign_in: null },
+    });
+    await header.getByRole("button", { name: "Connectors" }).click();
+    const capped = connectorsWindow.getByRole("listitem").filter({ hasText: "capped" });
+    await expect(capped.getByText("failed: memory limit")).toBeVisible();
+    await capped.getByRole("button", { name: "More for capped" }).click();
+    await page.getByRole("menuitem", { name: "Test connection" }).click();
+    await expect(connectorsWindow.getByText("Connection test for capped succeeded.")).toBeVisible();
+    await expect(capped.getByText("failed: memory limit")).toBeVisible();
+    await capped.getByRole("button", { name: "More for capped" }).click();
+    await page.getByText("Configure", { exact: true }).click();
+    const type = connectorsWindow.getByRole("combobox", { name: "Type" });
+    await expect(type).toHaveText("Local command");
+    await type.click();
+    await page.getByRole("option", { name: /Remote URL/ }).click();
+    await expect(connectorsWindow.getByText("Saving a Remote URL removes the local process limits.")).toBeVisible();
+    await connectorsWindow.getByPlaceholder("https://example.com/mcp").fill("https://fixture.test/mcp");
+    await connectorsWindow.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => connectors.servers.find((one) => one.name === "capped")?.config.limits).toBeNull();
+    await connectorsWindow.getByRole("button", { name: "Close connectors" }).click();
 
     // A plugin from a marketplace: what it runs is shown before it is approved.
     await header.getByRole("button", { name: "Plugins" }).click();

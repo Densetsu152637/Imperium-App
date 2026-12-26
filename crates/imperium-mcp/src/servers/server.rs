@@ -2,6 +2,7 @@
 
 use super::handshake::initialize;
 use super::limits::{RESTART_WINDOW, RESTARTS};
+use super::runtime::Slot;
 use super::spawn::launch;
 use super::{McpTool, ServerSpec};
 use crate::client::{Client, TokenSource};
@@ -19,6 +20,7 @@ pub(super) struct Live {
 }
 
 pub(super) struct Server {
+    pub(super) runtime: Arc<Slot>,
     pub(super) name: String,
     pub(super) spec: ServerSpec,
     pub(super) auth: Option<Arc<dyn TokenSource>>,
@@ -68,12 +70,17 @@ impl Server {
     /// (for good, not for another window) until the session starts it again.
     pub(super) async fn client(&self) -> Result<(Arc<Client>, Option<EndWatch>), String> {
         let mut live = self.live.lock().await;
-        let stopped = match live.process.as_ref().and_then(Supervised::ended) {
-            Some(Ended::Limited(text)) => text,
-            _ => {
-                let watch = live.process.as_ref().map(Supervised::watch);
-                return Ok((Arc::clone(&live.client), watch));
+        let watch = live.process.as_ref().map(Supervised::watch);
+        let stopped = if live.client.stream_closed() {
+            Self::stopped_by_cap(watch.as_ref()).await
+        } else {
+            match watch.as_ref().and_then(EndWatch::ended) {
+                Some(Ended::Limited(text)) => Some(text),
+                _ => None,
             }
+        };
+        let Some(stopped) = stopped else {
+            return Ok((Arc::clone(&live.client), watch));
         };
         {
             let allowed = self
@@ -90,9 +97,16 @@ impl Server {
                 ));
             }
         }
-        let (client, process) = launch(&self.spec, self.auth.clone()).await?;
+        self.runtime.begin();
+        let (client, process) = launch(&self.spec, self.auth.clone())
+            .await
+            .inspect_err(|_| {
+                self.runtime.failed(None, None);
+            })?;
+        self.runtime.starting(&client, process.as_ref());
         if let Err(error) = initialize(&client, &self.spec).await {
-            let reason = failed_start(process.as_ref(), error.to_string()).await;
+            let (reason, ended) = failed_start(process.as_ref(), error.to_string()).await;
+            self.runtime.failed(ended, process.as_ref());
             return Err(format!(
                 "MCP server {} did not restart: {reason}",
                 self.name
@@ -100,6 +114,7 @@ impl Server {
         }
         live.client = Arc::clone(&client);
         live.process = process;
+        self.runtime.connected(&client, live.process.as_ref());
         let watch = live.process.as_ref().map(Supervised::watch);
         Ok((client, watch))
     }
@@ -129,12 +144,17 @@ pub(super) const SETTLE: Duration = Duration::from_millis(500);
 
 /// Why a start failed: the cap's own text when a cap stopped the process meanwhile
 /// (`failed: memory limit ...`), else `error`.
-pub(super) async fn failed_start(process: Option<&Supervised>, error: String) -> String {
-    match process {
-        Some(process) => match process.ended_within(SETTLE).await {
-            Some(Ended::Limited(text)) => format!("failed: {text}"),
-            _ => error,
-        },
-        None => error,
-    }
+pub(super) async fn failed_start(
+    process: Option<&Supervised>,
+    error: String,
+) -> (String, Option<Ended>) {
+    let landed = match process {
+        Some(process) => process.ended_within(SETTLE).await,
+        None => None,
+    };
+    let reason = match &landed {
+        Some(Ended::Limited(text)) => format!("failed: {text}"),
+        _ => error,
+    };
+    (reason, landed)
 }

@@ -14,12 +14,19 @@ impl Connection {
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
             McpList::NAME => call::<McpList>(c.params.take(), |_: McpListParams| {
-                Ok(crate::connectors::list(&self.state))
+                Ok(if self.is_the_user() {
+                    crate::connectors::list_with_runtime(&self.state)
+                } else {
+                    crate::connectors::list(&self.state)
+                })
             }),
             McpCatalog::NAME => call::<McpCatalog>(c.params.take(), |_: McpCatalogParams| {
                 Ok(crate::connectors::catalog(&self.state))
             }),
             McpSave::NAME => call::<McpSave>(c.params.take(), |params| {
+                if params.config.limits.is_some() {
+                    self.user_only("change a connector's resource caps")?;
+                }
                 self.secret_write_gate(!params.secrets.is_empty(), "save a connector")?;
                 crate::connectors::save(&self.state, params)
             }),

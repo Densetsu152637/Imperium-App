@@ -150,6 +150,7 @@ impl WithStatus for ([(&'static str, &'static str); 1], String) {
 #[tokio::test]
 async fn http_servers_list_tools_across_pages_and_call_them() {
     let spec = ServerSpec {
+        caps: Default::default(),
         read_only: Vec::new(),
         name: "fake".into(),
         launch: Launch::Http {
@@ -161,6 +162,7 @@ async fn http_servers_list_tools_across_pages_and_call_them() {
         sampling: false,
     };
     let broken = ServerSpec {
+        caps: Default::default(),
         read_only: Vec::new(),
         name: "broken".into(),
         launch: Launch::Stdio {
@@ -211,6 +213,7 @@ async fn environment_of(env: Vec<(String, String)>) -> String {
         .as_nanos();
     let out = std::env::temp_dir().join(format!("imperium-env-{}-{nanos}.txt", std::process::id()));
     let spec = ServerSpec {
+        caps: Default::default(),
         read_only: Vec::new(),
         name: "dump".into(),
         launch: Launch::Stdio {

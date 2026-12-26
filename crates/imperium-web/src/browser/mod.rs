@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod cleanup;
 mod conn;
 mod find;
 mod host;

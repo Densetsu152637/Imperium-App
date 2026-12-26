@@ -16,9 +16,10 @@
 // daemon: an approval by number must never answer an unrelated request on another daemon.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { PermissionSet, SessionSummary } from "@imperium/protocol";
+import type { McpListResult, PermissionSet, SessionSummary } from "@imperium/protocol";
 
 import type { DaemonClient, DaemonConnection } from "@imperium/client";
+import { readInventory, type InventoryPeer } from "../connectors/inventory.ts";
 import { cell } from "../shared/cell.ts";
 
 /** The Tauri command bridge, injected so a test can stand in for it. */
@@ -119,6 +120,21 @@ export const makeUserCaller = (
 
 /** The window's user caller (see `makeUserCaller`). */
 export const userCaller: Caller = makeUserCaller();
+
+/** Local desktop inventory uses its bound user connection; other peers use their public client. */
+export function readConnectorInventory(client: InventoryPeer): Promise<McpListResult> {
+  const connection = attached.get();
+  const native = appBridge();
+  return readInventory(
+    client,
+    connection ? { client: attachedClient.get(), token: connection.token } : null,
+    native.inside ? (token) => callAsUser<McpListResult>(client, "mcp.list", {}, native, token).catch((error: unknown) => {
+      // The native guard rejected an explicitly connected peer before opening the local socket.
+      if (String(error).includes("this window is attached to another imperium-core")) return null;
+      throw error;
+    }) : undefined,
+  );
+}
 
 /**
  * The connection a call goes on that a desktop daemon answers only to the user's own process and

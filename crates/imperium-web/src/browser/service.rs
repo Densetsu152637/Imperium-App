@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use super::host::{DirectLauncher, Launcher, ProcessHost, remove_profile_dir};
+use super::cleanup::{Lifetime, Retirements, remove_profile_dir};
+use super::host::{DirectLauncher, Launcher, ProcessHost};
 use super::proxy::{PreviewPorts, ProxyConfig, SessionPorts};
 use super::session::Browser;
 use super::tools::{BrowserSetup, Takeover};
@@ -139,6 +140,7 @@ struct Inner {
     overflow: AtomicU32,
     /// The removal of the folders left behind at start, which placing waits for.
     cleanup: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    retirements: Retirements,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -149,34 +151,18 @@ impl Drop for Inner {
     fn drop(&mut self) {
         // No browser outlives the service, whoever still holds a handle to its process.
         for entry in locked(&self.hosts).drain(..) {
-            entry.host.kill();
+            entry.host.retire();
         }
     }
 }
 
-/// Ends the processes of `entries` and waits for them, on a blocking thread, and removes the
-/// throwaway profiles they used.
-async fn end_entries(entries: Vec<Entry>) {
-    if entries.is_empty() {
-        return;
-    }
-    let ended = tokio::task::spawn_blocking(move || {
-        for entry in entries {
-            entry.host.kill();
-            if matches!(entry.key, HostKey::Overflow(_)) {
-                remove_profile_dir(entry.host.profile_dir());
-            }
-        }
-    })
-    .await;
-    if let Err(error) = ended {
-        tracing::warn!(%error, "ending a browser failed");
-    }
-}
-
-/// Removes `folder` on a blocking thread, once nothing runs in it.
-async fn remove_folder(folder: PathBuf) {
-    let _ = tokio::task::spawn_blocking(move || remove_profile_dir(&folder)).await;
+/// Retires the debugger and stops every process before waiting for the worker results.
+async fn end_entries(entries: Vec<Entry>) -> bool {
+    let tickets: Vec<_> = entries.iter().map(|entry| entry.host.retire()).collect();
+    futures_util::future::join_all(tickets.into_iter().map(|ticket| ticket.wait()))
+        .await
+        .into_iter()
+        .all(|gone| gone)
 }
 
 /// The browser service: owned by the daemon, shared by every session.
@@ -209,6 +195,7 @@ impl BrowserService {
             slots: Mutex::new(Vec::new()),
             overflow: AtomicU32::new(1),
             cleanup: Mutex::new(None),
+            retirements: Retirements::default(),
         });
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let every = (inner.config.bounds.idle_close / 4)
@@ -277,6 +264,7 @@ impl BrowserService {
         self.inner.close_browsers();
         let all = std::mem::take(&mut *locked(&self.inner.hosts));
         end_entries(all).await;
+        self.inner.retirements.settle().await;
     }
 
     /// Removes the profile folders nobody can be using: a throwaway one left by a daemon that
@@ -302,7 +290,7 @@ impl BrowserService {
                 stale.push(entry.path());
             }
         }
-        stale.retain(|folder| !running.contains(folder));
+        stale.retain(|folder| !running.contains(folder) && !self.inner.retirements.pending(folder));
         if stale.is_empty() {
             return;
         }
@@ -385,13 +373,16 @@ impl BrowserService {
             *hosts = kept;
             gone
         };
-        end_entries(removed).await;
-        // And its folder goes only if no process of the profile runs now.
+        let ended = end_entries(removed).await;
+        // The folder also needs clearance from any earlier cancelled retirement.
         let in_use = locked(&self.inner.hosts)
             .iter()
             .any(|entry| entry.key == own);
-        if delete_profile && !in_use && valid_session_id(session_id) {
-            remove_folder(self.inner.profile_dir(&own)).await;
+        if delete_profile && ended && !in_use && valid_session_id(session_id) {
+            let folder = self.inner.profile_dir(&own);
+            if self.inner.retirements.ready(&folder).await {
+                self.inner.retirements.remove(folder).await;
+            }
         }
     }
 
@@ -608,7 +599,14 @@ impl Inner {
         let (existing, count) = {
             let mut hosts = locked(&self.hosts);
             // A browser that died is replaced, not reused.
-            hosts.retain(|entry| !entry.host.is_dead());
+            hosts.retain(|entry| {
+                if entry.host.is_dead() {
+                    entry.host.retire();
+                    false
+                } else {
+                    true
+                }
+            });
             let has_room = |entry: &Entry| entry.host.conn.live() < bounds.sessions_per_process;
             let wanted = |key: &HostKey| match mode {
                 ProfileMode::Shared | ProfileMode::Off => *key == HostKey::Shared,
@@ -653,6 +651,10 @@ impl Inner {
             }
             _ => HostKey::Shared,
         };
+        self.start_host(key).await
+    }
+
+    async fn start_host(&self, key: HostKey) -> Result<Arc<ProcessHost>, String> {
         // The profile that older versions kept straight under the folder is moved before a
         // shared one starts, and never replaced by a fresh one: sign-ins would be lost.
         if key == HostKey::Shared {
@@ -674,6 +676,13 @@ impl Inner {
             }
         }
         let dir = self.profile_dir(&key);
+        if !self.retirements.ready(&dir).await {
+            return Err(
+                "the previous browser has not confirmed it stopped; its profile is retained".into(),
+            );
+        }
+        let lifetime = Lifetime::new(dir, matches!(key, HostKey::Overflow(_)));
+        self.retirements.record(lifetime.path(), lifetime.ticket());
         let settings = locked(&self.settings).clone();
         // The process's own proxy admits the preview ports of the one session whose profile it
         // is; a process shared by sessions admits none (an `off` session's context has a proxy
@@ -688,9 +697,8 @@ impl Inner {
         let host = ProcessHost::start(
             self.config.launcher.as_ref(),
             &settings.program,
-            &dir,
+            lifetime,
             settings.headless,
-            matches!(key, HostKey::Overflow(_)),
             &proxy,
         )
         .await?;
@@ -751,10 +759,8 @@ impl Inner {
                 *hosts = kept;
                 idle
             };
-            if !idle_hosts.is_empty()
-                && let Ok(runtime) = tokio::runtime::Handle::try_current()
-            {
-                runtime.spawn_blocking(move || drop(idle_hosts));
+            for entry in idle_hosts {
+                entry.host.retire();
             }
         }
     }
@@ -851,6 +857,36 @@ mod tests {
         // The fixtures are served from loopback.
         config.proxy.loopback_for_tests = true;
         BrowserService::new(config)
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_retirement_that_a_cancelled_shutdown_already_detached() {
+        let root = tempfile::tempdir().unwrap();
+        let service = service("unused-browser".into(), root.path(), Bounds::default());
+        let (done, ticket) = super::super::cleanup::Ticket::pending();
+        service.inner.retirements.record(root.path(), ticket);
+        let first = tokio::spawn({
+            let service = Arc::clone(&service);
+            async move { service.shutdown().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !first.is_finished(),
+            "the host list is empty but retirement is outstanding"
+        );
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let second = tokio::spawn({
+            let service = Arc::clone(&service);
+            async move { service.shutdown().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!second.is_finished());
+        done.send(Some(true)).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), second)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// Prints what the browsers of a test wrote under `root` when the test fails, so that a race
@@ -1039,9 +1075,8 @@ mod tests {
         let first = ProcessHost::start(
             &DirectLauncher,
             &program,
-            profile.path(),
+            Lifetime::new(profile.path().to_path_buf(), false),
             true,
-            false,
             &ProxyConfig::default(),
         )
         .await
@@ -1050,9 +1085,8 @@ mod tests {
         let second = ProcessHost::start(
             &DirectLauncher,
             &program,
-            profile.path(),
+            Lifetime::new(profile.path().to_path_buf(), false),
             true,
-            false,
             &ProxyConfig::default(),
         )
         .await;

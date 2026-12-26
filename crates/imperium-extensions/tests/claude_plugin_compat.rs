@@ -193,3 +193,26 @@ fn the_approval_line_quotes_a_program_path_and_arguments_with_spaces() {
         r#""C:/Program Files/nodejs/node" "a b.mjs" --x"#
     );
 }
+
+#[test]
+fn a_plugins_server_does_not_supply_its_own_limits() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".claude-plugin")).unwrap();
+    std::fs::write(
+        root.path().join(".claude-plugin/plugin.json"),
+        r#"{"name":"sample"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.path().join(".mcp.json"), r#"{
+        "mcpServers": {"docs":{"command":"unused-fixture","limits":{"memory_mb":4096,"processes":512}}}
+    }"#).unwrap();
+    let (plugins, notes) = plugins::discover(&[root.path().into()], Duration::from_secs(5), &[]);
+    let server = &plugins[0].servers[0];
+    assert_eq!(server.name, "sample_docs");
+    assert_eq!(server.caps, Default::default());
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("`limits` field is ignored"))
+    );
+}

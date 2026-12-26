@@ -17,6 +17,8 @@ pub use spawn::{NEEDS_SIGN_IN, is_own_bridge, plugin_child_env};
 mod handshake;
 mod limits;
 mod pool;
+pub(crate) mod runtime;
+pub use runtime::{McpConnections, McpRuntime, RuntimeStatus};
 mod server;
 mod spawn;
 #[cfg(test)]
@@ -87,6 +89,8 @@ pub struct ServerSpec {
     /// Unique per session; tools are named `mcp__<name>__<tool>`.
     pub name: String,
     pub launch: Launch,
+    /// Inline resource caps from the user's own configuration.
+    pub caps: imperium_tools::McpCaps,
     /// Tools that run without asking (by MCP tool name, or `*` for all).
     pub allow: Vec<String>,
     pub timeout: Duration,
