@@ -69,7 +69,9 @@ pub fn closes_open_line(open: bool, root: bool, event: &SessionEvent) -> bool {
         | SessionEvent::ModelCallCompleted { .. }
         | SessionEvent::ContextBreakdown { .. }
         | SessionEvent::StatusChanged { .. }
-        | SessionEvent::QueueChanged { .. } => false,
+        | SessionEvent::QueueChanged { .. }
+        | SessionEvent::PermissionResolved { .. }
+        | SessionEvent::PlanReviewResolved { .. } => false,
         // Subagent replies are not printed.
         SessionEvent::TextDelta { .. } => root,
         _ => true,

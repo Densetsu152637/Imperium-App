@@ -391,6 +391,77 @@ impl Connection {
                     envs.remove_folder(&p.id, &p.folder).map_err(failed)
                 })
             }
+            EnvironmentAgentActivity::NAME => {
+                call::<EnvironmentAgentActivity>(params, |_: AgentActivityParams| {
+                    Err(not_served_yet(EnvironmentAgentActivity::NAME))
+                })
+            }
+            EnvironmentAgentNotes::NAME => {
+                call::<EnvironmentAgentNotes>(params, |_: EnvironmentAgentRef| {
+                    Err(not_served_yet(EnvironmentAgentNotes::NAME))
+                })
+            }
+            EnvironmentAgentPause::NAME => {
+                call::<EnvironmentAgentPause>(params, |_: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "pause a persistent agent")?;
+                    Err(not_served_yet(EnvironmentAgentPause::NAME))
+                })
+            }
+            EnvironmentAgentResume::NAME => {
+                call::<EnvironmentAgentResume>(params, |_: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "resume a persistent agent")?;
+                    Err(not_served_yet(EnvironmentAgentResume::NAME))
+                })
+            }
+            EnvironmentAgentRestart::NAME => {
+                call::<EnvironmentAgentRestart>(params, |_: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "restart a persistent agent")?;
+                    Err(not_served_yet(EnvironmentAgentRestart::NAME))
+                })
+            }
+            EnvironmentAgentFreshConversation::NAME => call::<EnvironmentAgentFreshConversation>(
+                params,
+                |_: AgentFreshConversationParams| {
+                    self.user_only_widening(false, "start an agent's conversation afresh")?;
+                    Err(not_served_yet(EnvironmentAgentFreshConversation::NAME))
+                },
+            ),
+            EnvironmentAgentRestore::NAME => {
+                call::<EnvironmentAgentRestore>(params, |_: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "restore a persistent agent")?;
+                    Err(not_served_yet(EnvironmentAgentRestore::NAME))
+                })
+            }
+            EnvironmentAgentItemContinue::NAME => {
+                call::<EnvironmentAgentItemContinue>(params, |_: AgentItemParams| {
+                    self.user_only_widening(false, "continue an agent's waiting work")?;
+                    Err(not_served_yet(EnvironmentAgentItemContinue::NAME))
+                })
+            }
+            EnvironmentAgentItemDiscard::NAME => {
+                call::<EnvironmentAgentItemDiscard>(params, |_: AgentItemParams| {
+                    self.user_only_widening(false, "discard an agent's waiting work")?;
+                    Err(not_served_yet(EnvironmentAgentItemDiscard::NAME))
+                })
+            }
+            EnvironmentAgentNoteWrite::NAME => {
+                call::<EnvironmentAgentNoteWrite>(params, |_: AgentNoteWriteParams| {
+                    self.user_only_widening(false, "write an agent's notes")?;
+                    Err(not_served_yet(EnvironmentAgentNoteWrite::NAME))
+                })
+            }
+            EnvironmentAgentNotesClear::NAME => {
+                call::<EnvironmentAgentNotesClear>(params, |_: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "clear an agent's notes")?;
+                    Err(not_served_yet(EnvironmentAgentNotesClear::NAME))
+                })
+            }
+            EnvironmentAgentNoteDecide::NAME => {
+                call::<EnvironmentAgentNoteDecide>(params, |_: AgentNoteDecideParams| {
+                    self.user_only_widening(false, "decide on a suggested note")?;
+                    Err(not_served_yet(EnvironmentAgentNoteDecide::NAME))
+                })
+            }
             other => Err(ErrorObject::new(
                 codes::METHOD_NOT_FOUND,
                 format!("unknown method {other:?}"),

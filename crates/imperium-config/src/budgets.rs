@@ -37,6 +37,9 @@ pub enum BudgetScope {
     /// Calls that arrive through one entry point rather than from a session (`target` is its
     /// name; `api` is the OpenAI-compatible local API server).
     Source,
+    /// Calls of one persistent agent (`target` is its id). Refused until usage is counted per
+    /// agent.
+    Agent,
 }
 
 /// The period a budget resets over, in local time.

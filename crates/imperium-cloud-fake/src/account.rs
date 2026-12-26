@@ -152,7 +152,6 @@ pub async fn usage(
             rows,
             total_charged_micro: total,
             total_charged_display: currency.format_micro(total),
-            agents: Default::default(),
         },
     )
 }

@@ -7,14 +7,20 @@ use std::sync::Arc;
 use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
-    EnvironmentAgentCreate, EnvironmentAgentCreateParams, EnvironmentAgentCreated,
-    EnvironmentAgentDelete, EnvironmentAgentList, EnvironmentAgentListParams,
-    EnvironmentAgentListResult, EnvironmentAgentRef, EnvironmentAgentUpdate,
-    EnvironmentAgentUpdateParams,
+    AgentActivityParams, AgentFreshConversationParams, AgentItemParams, AgentNoteDecideParams,
+    AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
+    EnvironmentAgentCreateParams, EnvironmentAgentCreated, EnvironmentAgentDelete,
+    EnvironmentAgentFreshConversation, EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard,
+    EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentListResult,
+    EnvironmentAgentNoteDecide, EnvironmentAgentNoteWrite, EnvironmentAgentNotes,
+    EnvironmentAgentNotesClear, EnvironmentAgentPause, EnvironmentAgentRef,
+    EnvironmentAgentRestart, EnvironmentAgentRestore, EnvironmentAgentResume,
+    EnvironmentAgentUpdate, EnvironmentAgentUpdateParams,
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{
-    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart,
+    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticesList,
+    NoticesListParams, NoticesMarkRead, NoticesMarkReadParams,
 };
 use imperium_protocol::jsonrpc::{ErrorObject, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
@@ -39,6 +45,9 @@ use imperium_protocol::methods::{
     SessionToolsResult, Shutdown, ShutdownParams, ShutdownResult,
 };
 use imperium_protocol::methods::{ApiGet, ApiGetParams, ApiSet, ApiToken};
+use imperium_protocol::methods::{
+    DaemonAutostartGet, DaemonAutostartGetParams, DaemonAutostartSet, DaemonAutostartSetParams,
+};
 use imperium_protocol::methods::{
     EventsSubscribe, EventsSubscribeParams, EventsUnsubscribe, EventsUnsubscribeParams,
 };
@@ -471,6 +480,8 @@ impl Connection {
             // Suggestions, reasons and sources are the user's own business, not a phone's.
             imperium_protocol::initiative::INITIATIVE_CHANGED
             | imperium_protocol::initiative::INITIATIVE_NOTICE => self.allowed.is_none(),
+            // What a persistent agent is doing is the user's own business, not a phone's.
+            imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
             imperium_protocol::methods::CLOUD_NOTICE => self.allowed.is_none(),
             // A cap's notice carries the command line that ran (cleaned, but the user's own
@@ -641,6 +652,14 @@ impl Connection {
             server: self.on_server(),
         })
     }
+}
+
+/// The answer for a method the protocol declares and this daemon does not serve yet.
+fn not_served_yet(method: &str) -> ErrorObject {
+    ErrorObject::new(
+        codes::METHOD_NOT_FOUND,
+        format!("{method} is not available in this daemon yet"),
+    )
 }
 
 /// A number for each connection, in the order they were made.

@@ -7,6 +7,18 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
+            DaemonAutostartGet::NAME => {
+                call::<DaemonAutostartGet>(c.params.take(), |_: DaemonAutostartGetParams| {
+                    Err(not_served_yet(DaemonAutostartGet::NAME))
+                })
+            }
+            // What starts at sign-in runs unattended: the user's own call.
+            DaemonAutostartSet::NAME => {
+                call::<DaemonAutostartSet>(c.params.take(), |_: DaemonAutostartSetParams| {
+                    self.user_only_widening(false, "change whether the daemon starts by itself")?;
+                    Err(not_served_yet(DaemonAutostartSet::NAME))
+                })
+            }
             EventsSubscribe::NAME => {
                 call::<EventsSubscribe>(c.params.take(), |params: EventsSubscribeParams| {
                     self.events.subscribe(&params.topics)?;

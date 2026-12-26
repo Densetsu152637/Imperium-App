@@ -54,6 +54,17 @@ impl Connection {
                 self.user_only_widening(false, "start an agent's review")?;
                 crate::initiative::review_now(&self.state, params).map(|()| Accepted {})
             }),
+            // As `initiative.notice`: the user's own business, not a phone's.
+            NoticesList::NAME => call::<NoticesList>(c.params.take(), |_: NoticesListParams| {
+                Err(not_served_yet(NoticesList::NAME))
+            }),
+            // Marking a notice read takes it out of the user's sight.
+            NoticesMarkRead::NAME => {
+                call::<NoticesMarkRead>(c.params.take(), |_: NoticesMarkReadParams| {
+                    self.user_only_widening(false, "mark notices read")?;
+                    Err(not_served_yet(NoticesMarkRead::NAME))
+                })
+            }
             ProjectList::NAME => call::<ProjectList>(c.params.take(), |_: ProjectListParams| {
                 Ok(ProjectListResult {
                     agents: self
