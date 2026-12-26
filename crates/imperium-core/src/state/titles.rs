@@ -60,6 +60,8 @@ const REMARK_STARTS: &[&str] = &[
     "the user message",
     "the user did",
     "the conversation is",
+    "the conversation was",
+    "the conversation lacks",
     "the conversation has",
     "the conversation does",
     "the conversation only",
@@ -83,6 +85,7 @@ const REMARK_STARTS: &[&str] = &[
     "no title is",
     "no title was",
     "no conversation to",
+    "no conversation was",
     "not enough context",
     "not enough information",
     "you haven't",
@@ -105,7 +108,8 @@ const REMARK_STARTS: &[&str] = &[
     "すみません",
     "죄송",
 ];
-/// Openers that are a request to the user when the answer asks them, and a title otherwise.
+/// Openers that are a request to the user when the answer ends as a sentence or a question,
+/// and a title otherwise.
 const REQUEST_STARTS: &[&str] = &["can you", "could you"];
 /// Phrases that mark an answer as being about the request wherever they stand.
 const REMARK_PHRASES: &[&str] = &["a title for", "title for this", "as an ai language model"];
@@ -459,10 +463,11 @@ fn looks_like_a_title(line: &str) -> bool {
         return false;
     }
     // A second sentence: a word of more than three letters ends one ("vs." and "Dr." do
-    // not), a capital follows, and each side has two words or more ("Yahoo! Finance" has not).
+    // not), a capital follows, and each side has two words or more ("Yahoo! Finance" has not)
+    // unless the line itself ends as a question or an exclamation ("Hello! How can I help?").
     let words: Vec<&str> = line.split_whitespace().collect();
     let two_sentences = words.windows(2).enumerate().any(|(at, pair)| {
-        at >= 1
+        (at >= 1 || line.ends_with(['?', '!']))
             && at + 2 < words.len()
             && pair[1].starts_with(char::is_uppercase)
             && pair[0]
@@ -473,7 +478,8 @@ fn looks_like_a_title(line: &str) -> bool {
     !two_sentences
         && !REMARK_STARTS.iter().any(|start| lower.starts_with(start))
         && !REMARK_PHRASES.iter().any(|phrase| lower.contains(phrase))
-        && !(lower.ends_with('?') && REQUEST_STARTS.iter().any(|start| lower.starts_with(start)))
+        && !(lower.ends_with(['?', '.'])
+            && REQUEST_STARTS.iter().any(|start| lower.starts_with(start)))
 }
 
 /// A title from a session's first message, for when no model writes one: its first words.
@@ -595,6 +601,11 @@ mod tests {
             "<think>the user wants a title",
             "抱歉，我无法为此对话命名。",
             "Lo siento, no puedo ayudar.",
+            "Hello! How can I help you today?",
+            "Could you please provide more details.",
+            "No conversation was provided",
+            "The conversation was just a greeting",
+            "The conversation lacks a topic",
         ] {
             assert_eq!(from_answer(answer), "", "{answer}");
         }
