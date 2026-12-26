@@ -760,7 +760,7 @@ async fn auto_mode_asks_about_what_an_approved_harness_writes_and_runs() {
             seen.events
         );
         assert!(seen.wrote, "{classifier:?}");
-        assert!(seen.from_harness().is_empty(), "no classifier request");
+        assert!(seen.harness_requests().is_empty(), "no classifier request");
         let results = seen.results("run_harness");
         assert!(!results[2].0, "the contained run cannot read: {results:?}");
         let edits = seen
