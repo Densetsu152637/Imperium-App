@@ -27,18 +27,19 @@ const ELEVATED: &str = "runs the daemon's own executable under pkexec to install
 const TEST_PROCESS: &str =
     "file compiled only under #[cfg(test)]; starts a stand-in process for tests";
 const TERMINAL: &str = "terminal panes: 68/7";
-const BROWSER_PENDING: &str = "Linux and macOS start the browser in a unit; on Windows it has only a \
-     kill-on-close job and no caps: pending 68/4b (after 68/7, Limits::adopt)";
+const BROWSER: &str = "Unix uses the browser cap unit. Windows adopts the real suspended browser \
+     into its job before resume; the suspended pipe-handle holder is never run";
 
 const ALLOWED: &[(&str, usize, &str)] = &[
     ("apps/desktop/src-tauri/src/browser.rs", 5, ONE_SHOT),
     ("apps/desktop/src-tauri/src/daemon.rs", 2, USER),
+    ("apps/desktop/src-tauri/src/remote_servers/ssh.rs", 2, USER),
     ("apps/desktop/src-tauri/src/reveal.rs", 7, ONE_SHOT),
     ("crates/imperium-cli/src/autostart.rs", 2, USER),
     ("crates/imperium-cli/src/pack.rs", 1, USER),
     // `stty`, for the keys of `imperium pet` in the user's own terminal.
     ("crates/imperium-cli/src/pet.rs", 1, USER),
-    ("crates/imperium-cli/src/remote.rs", 3, USER),
+    ("crates/imperium-cli/src/remote.rs", 4, USER),
     ("crates/imperium-client/src/launch.rs", 3, USER),
     (
         "crates/imperium-core/src/autofix/git_fixture.rs",
@@ -122,7 +123,8 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     ("crates/imperium-script/src/process.rs", 2, OWN_UNIT),
     ("crates/imperium-script/src/windows/launch.rs", 2, OWN_UNIT),
-    ("crates/imperium-tools/src/caps.rs", 4, BUILDS),
+    ("crates/imperium-tools/src/caps.rs", 1, BUILDS),
+    ("crates/imperium-tools/src/caps/groups.rs", 3, BUILDS),
     ("crates/imperium-tools/src/confine/linux.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/macos.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/mod.rs", 2, BUILDS),
@@ -134,7 +136,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-tools/src/sandbox.rs", 5, BUILDS),
     ("crates/imperium-tools/src/sandbox_landlock.rs", 5, BUILDS),
     ("crates/imperium-web/src/download.rs", 1, ONE_SHOT),
-    ("crates/imperium-web/src/launch.rs", 4, BROWSER_PENDING),
+    ("crates/imperium-web/src/launch.rs", 4, BROWSER),
 ];
 
 const MARKERS: &[&str] = &[

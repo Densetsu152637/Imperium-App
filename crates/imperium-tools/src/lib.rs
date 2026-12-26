@@ -30,9 +30,11 @@ mod syntax_note;
 mod workspace;
 mod writer_trees;
 
+#[cfg(windows)]
+pub use caps::BrowserTree;
 pub use caps::{
-    CapClass, CapScope, CapSource, CappedOutput, EndWatch, Ended, LimitNotice, Plan, RunSpec,
-    SpawnIo, Started, Supervised, flush_container_removals, group_key as cap_group_key,
+    CapClass, CapScope, CapSource, CappedOutput, EndWatch, Ended, LimitNotice, McpCaps, Plan,
+    RunSpec, SpawnIo, Started, Supervised, flush_container_removals, group_key as cap_group_key,
     groups_changed as cap_groups_changed, install as install_cap_source, run_capped,
     start_supervised,
 };

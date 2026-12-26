@@ -11,7 +11,6 @@
 //! - `limits-journal.json`: one entry for every start and every announced change, with its source.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -27,6 +26,9 @@ use imperium_protocol::limits::{RESOURCE_LIMITED, ResourceAction, ResourceLimite
 use imperium_tools::{CapScope, LimitNotice, Plan};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+
+mod files;
+use files::{JOURNAL, read_journal, read_json, write_or_log};
 
 /// Most journal entries kept.
 const KEEP: usize = 500;
@@ -69,6 +71,8 @@ pub struct LimitsState {
     /// The units' host: every command starts in one of its cap units. `None` when it could not
     /// be set up (then commands start with no unit, as before).
     limits: Option<Arc<Limits>>,
+    /// Why `limits` is `None`.
+    setup_error: Option<String>,
 }
 
 struct Inner {
@@ -109,8 +113,9 @@ fn group_caps(caps: &imperium_config::GroupCaps) -> Caps {
 /// The units' host for this daemon: the total's caps, the delegated subtree when there is one,
 /// and this executable's hidden `limit` subcommand as the Linux launcher. Also the outcome the
 /// units really run under: a subtree that was chosen but cannot be opened (a partial delegation)
-/// falls back to rlimits and the poll rather than leaving the daemon with no units.
-fn make_limits(outcome: &Outcome, effective: &Effective) -> (Option<Arc<Limits>>, Outcome) {
+/// falls back to rlimits and the poll rather than leaving the daemon with no units. The error is
+/// why there are none at all.
+fn make_limits(outcome: &Outcome, effective: &Effective) -> (Result<Arc<Limits>, String>, Outcome) {
     let launcher = std::env::current_exe().ok().map(|program| Launcher {
         program,
         args: vec![std::ffi::OsString::from("limit")],
@@ -127,7 +132,7 @@ fn make_limits(outcome: &Outcome, effective: &Effective) -> (Option<Arc<Limits>>
         _ => None,
     };
     match build(root.clone()) {
-        Ok(limits) => (Some(Arc::new(limits)), outcome.clone()),
+        Ok(limits) => (Ok(Arc::new(limits)), outcome.clone()),
         Err(error) if root.is_some() => {
             tracing::warn!(%error, "resource caps: the delegated cgroup could not be opened; commands use rlimits and the poll");
             let mut fallback = outcome.clone();
@@ -138,17 +143,11 @@ fn make_limits(outcome: &Outcome, effective: &Effective) -> (Option<Arc<Limits>>
                 .reasons
                 .push(format!("the delegated cgroup could not be opened: {error}"));
             match build(None) {
-                Ok(limits) => (Some(Arc::new(limits)), fallback),
-                Err(error) => {
-                    tracing::warn!(%error, "resource caps: the units could not be set up; commands start without caps");
-                    (None, outcome.clone())
-                }
+                Ok(limits) => (Ok(Arc::new(limits)), fallback),
+                Err(error) => (Err(error.to_string()), fallback),
             }
         }
-        Err(error) => {
-            tracing::warn!(%error, "resource caps: the units could not be set up; commands start without caps");
-            (None, outcome.clone())
-        }
+        Err(error) => (Err(error.to_string()), outcome.clone()),
     }
 }
 
@@ -204,72 +203,6 @@ fn via_text(via: &Option<Via>) -> Option<String> {
         Via::Scope(name) => format!("scope {name}"),
         Via::Configured => "IMPERIUM_CGROUP_ROOT".to_owned(),
     })
-}
-
-fn read_json<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-}
-
-/// Makes each write's temporary file its own.
-static WRITES: AtomicU64 = AtomicU64::new(0);
-/// Serialises every read-modify-write of the journal.
-static JOURNAL: Mutex<()> = Mutex::new(());
-
-/// Writes `value` through a temporary file of its own, flushed to disk before it replaces
-/// `path`, so a reader (or a crash) never sees half a file and two writers never share one.
-fn write_json<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension(format!(
-        "json.{}.{}.tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
-    let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    let write = || -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&temp)?;
-        std::io::Write::write_all(&mut file, &bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temp, path)
-    };
-    write().inspect_err(|_| {
-        let _ = std::fs::remove_file(&temp);
-    })
-}
-
-fn write_or_log<T: Serialize>(path: &std::path::Path, value: &T) {
-    if let Err(error) = write_json(path, value) {
-        tracing::warn!(path = %path.display(), %error, "could not write a limits file");
-    }
-}
-
-/// The journal's entries. A file that is not there is an empty journal; one that cannot be read
-/// or parsed is kept as `.bak` and not overwritten blind (`None`: the caller writes nothing).
-fn read_journal(path: &std::path::Path) -> Option<Vec<Entry>> {
-    match std::fs::read(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "the limits journal could not be read; not written");
-            None
-        }
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(entries) => Some(entries),
-            Err(error) => {
-                let backup = path.with_extension("json.bak");
-                match std::fs::copy(path, &backup) {
-                    Ok(_) => {
-                        tracing::warn!(path = %path.display(), %error, backup = %backup.display(), "the limits journal is unreadable; kept as a backup and started again");
-                        Some(Vec::new())
-                    }
-                    Err(copy) => {
-                        tracing::warn!(path = %path.display(), %error, %copy, "the limits journal is unreadable and could not be backed up; not written");
-                        None
-                    }
-                }
-            }
-        },
-    }
 }
 
 impl LimitsState {
@@ -332,6 +265,7 @@ impl LimitsState {
             ram_bytes: inner.ram_bytes,
             started_unix_ms: self.started_unix_ms,
             not_enforced: gaps(self.outcome.mechanism),
+            setup_error: self.setup_error.clone(),
             effective: inner.effective.clone(),
         };
         write_or_log(
@@ -359,7 +293,18 @@ impl LimitsState {
         let (limits, outcome) = if units {
             make_limits(&outcome, &effective)
         } else {
-            (None, outcome)
+            (Err("this daemon was started without them".into()), outcome)
+        };
+        let (limits, setup_error) = match limits {
+            Ok(limits) => (Some(limits), None),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "resource caps could not be set up: {}",
+                    imperium_config::without_units(effective.mode)
+                );
+                (None, Some(error))
+            }
         };
         let state = Arc::new(Self {
             paths: paths.clone(),
@@ -371,6 +316,7 @@ impl LimitsState {
                 files: Self::file_stamps(paths),
             }),
             limits,
+            setup_error,
         });
         let mechanism = state.outcome.mechanism.as_str().to_owned();
         let root = state
@@ -531,10 +477,9 @@ pub fn install(state: Arc<LimitsState>) {
     imperium_local::caps::install(
         Arc::clone(&state) as Arc<dyn imperium_local::caps::ModelCapSource>
     );
-    // Commands start in cap units once the daemon has them.
-    if state.limits.is_some() {
-        imperium_tools::install_cap_source(Arc::clone(&state) as Arc<dyn imperium_tools::CapSource>);
-    }
+    // Installed with no units too: it then plans none, and refuses what `enforce` does not let
+    // run without its caps.
+    imperium_tools::install_cap_source(Arc::clone(&state) as Arc<dyn imperium_tools::CapSource>);
     // The low-memory watchdog, which `limits.watchdog` alone switches off.
     crate::watchdog::start(Arc::clone(&state));
     tokio::spawn(async move {
@@ -602,23 +547,40 @@ fn name_a_real_setting(mut notice: LimitNotice) -> LimitNotice {
 
 impl imperium_tools::CapSource for LimitsState {
     fn plan(&self, class: Class, scope: &CapScope) -> Option<Plan> {
+        self.plan_with_inline(class, scope, Default::default())
+    }
+
+    fn plan_with_inline(
+        &self,
+        class: Class,
+        scope: &CapScope,
+        inline: imperium_tools::McpCaps,
+    ) -> Option<Plan> {
         let limits = self.limits.as_ref()?;
         let effective = self.effective();
         if effective.mode == LimitMode::Off {
             return None;
         }
+        let inline_mcp;
         let caps = match class {
             Class::Command => scope
                 .environment
                 .as_ref()
                 .and_then(|environment| effective.environments.get(environment))
                 .unwrap_or(&effective.commands),
-            // A server's own caps are the user's setting for its name, wherever it is defined.
-            Class::Mcp => scope
-                .server
-                .as_ref()
-                .and_then(|server| effective.servers.get(server))
-                .unwrap_or(&effective.mcp),
+            Class::Mcp => {
+                let fallback = scope
+                    .server
+                    .as_ref()
+                    .and_then(|server| effective.servers.get(server))
+                    .unwrap_or(&effective.mcp);
+                inline_mcp = imperium_config::NamedLimits {
+                    memory_mb: inline.memory_mb,
+                    processes: inline.processes,
+                }
+                .apply_to_mcp(fallback);
+                &inline_mcp
+            }
             Class::Hook => &effective.hooks,
             Class::Browser => &effective.browser,
             Class::Search => &SEARCH_CAPS,
@@ -642,6 +604,10 @@ impl imperium_tools::CapSource for LimitsState {
                 .as_ref()
                 .map(|_| group_caps(&effective.session)),
         })
+    }
+
+    fn requires_unit(&self, class: Class) -> bool {
+        self.limits.is_none() && matches!(class, Class::Mcp | Class::Browser) && self.enforcing()
     }
 
     fn notice(&self, notice: LimitNotice) {
@@ -775,6 +741,7 @@ pub fn journal(paths: &Paths) -> Vec<Entry> {
 
 #[cfg(test)]
 mod tests {
+    use super::files::write_json;
     use super::*;
 
     fn start(outcome: Outcome) -> Arc<LimitsState> {

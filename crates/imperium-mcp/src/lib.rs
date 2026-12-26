@@ -17,5 +17,8 @@ mod tools;
 pub use client::{Client, McpError, PROTOCOL_VERSION, TokenFuture, TokenSource};
 pub use extras::ToolKind;
 pub use sampling::Sampling;
-pub use servers::{Failed, Launch, McpServers, McpTool, NEEDS_SIGN_IN, ServerSpec, qualified_name};
+pub use servers::{
+    Failed, Launch, McpConnections, McpRuntime, McpServers, McpTool, NEEDS_SIGN_IN, RuntimeStatus,
+    ServerSpec, qualified_name,
+};
 pub use tools::McpTools;

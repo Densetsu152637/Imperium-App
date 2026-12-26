@@ -266,6 +266,9 @@ impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         self.budgets.validate()?;
         self.limits.validate()?;
+        for (name, server) in &self.mcp.servers {
+            server.validate_limits(name)?;
+        }
         self.worktrees.validate()?;
         self.sessions.validate_worktree_dir()?;
         self.validate_endpoints_and_plugins()?;

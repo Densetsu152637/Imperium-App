@@ -119,6 +119,7 @@ enum Transport {
     Stream {
         outgoing: mpsc::UnboundedSender<String>,
         pending: Pending,
+        closed: Arc<AtomicBool>,
     },
     Http(Http),
 }
@@ -196,6 +197,8 @@ impl Client {
         let replies = outgoing.clone();
         let reading = Arc::clone(&pending);
         let incoming = Arc::clone(&inbound);
+        let closed = Arc::new(AtomicBool::new(false));
+        let mark_closed = Arc::clone(&closed);
         tokio::spawn(async move {
             let mut lines = BufReader::new(reader).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -205,13 +208,19 @@ impl Client {
                 };
                 dispatch(message, &reading, &replies, &incoming);
             }
-            // The server is gone: fail everything still waiting.
+            // Publish closure before draining the requests. Requests check the flag while
+            // holding the same pending lock, so none can be registered after the drain.
+            mark_closed.store(true, Ordering::SeqCst);
             for (_, waiter) in lock(&reading).drain() {
                 let _ = waiter.send(Err(McpError::Closed));
             }
         });
         Client {
-            transport: Transport::Stream { outgoing, pending },
+            transport: Transport::Stream {
+                outgoing,
+                pending,
+                closed,
+            },
             inbound,
             next_id: AtomicU64::new(1),
             timeout,
@@ -254,6 +263,21 @@ impl Client {
         self.inbound.sampling.store(true, Ordering::SeqCst);
     }
 
+    /// Whether a stdio server has closed the pipe that carries its responses.
+    pub(crate) fn stream_closed(&self) -> bool {
+        match &self.transport {
+            Transport::Stream { closed, .. } => closed.load(Ordering::SeqCst),
+            Transport::Http(_) => false,
+        }
+    }
+
+    pub(crate) fn stream_close_watch(&self) -> Option<Arc<AtomicBool>> {
+        match &self.transport {
+            Transport::Stream { closed, .. } => Some(Arc::clone(closed)),
+            Transport::Http(_) => None,
+        }
+    }
+
     /// Sends a request and waits for its result. Sampling requests the server makes meanwhile
     /// are refused.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
@@ -280,9 +304,19 @@ impl Client {
             },
         );
         match &self.transport {
-            Transport::Stream { outgoing, pending } => {
+            Transport::Stream {
+                outgoing,
+                pending,
+                closed,
+            } => {
                 let (sender, mut receiver) = oneshot::channel();
-                lock(pending).insert(id, sender);
+                {
+                    let mut requests = lock(pending);
+                    if closed.load(Ordering::SeqCst) {
+                        return Err(McpError::Closed);
+                    }
+                    requests.insert(id, sender);
+                }
                 if outgoing.send(message.to_string()).is_err() {
                     lock(pending).remove(&id);
                     return Err(McpError::Closed);
@@ -596,4 +630,26 @@ fn result_of(message: &Value, id: u64) -> Result<Value, McpError> {
         .get("result")
         .cloned()
         .ok_or_else(|| McpError::Protocol("a response with neither result nor error".into()))
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_request_after_the_server_closes_stdout_fails_without_waiting_for_its_timeout() {
+        let (transport, server) = tokio::io::duplex(64);
+        let (read, write) = tokio::io::split(transport);
+        let client = Client::over_stream(read, write, Duration::from_secs(60));
+        drop(server);
+        let outcome = tokio::time::timeout(Duration::from_secs(2), async {
+            while !client.stream_closed() {
+                tokio::task::yield_now().await;
+            }
+            client.request("tools/list", json!({})).await
+        })
+        .await
+        .unwrap();
+        assert!(matches!(outcome, Err(McpError::Closed)));
+    }
 }

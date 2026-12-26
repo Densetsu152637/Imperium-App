@@ -1,8 +1,9 @@
 // A native-command stand-in exercises the actual desktop renderer without real servers or credentials.
-import type { AgentEvent, ConfigEntry, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
+import type { AgentEvent, ConfigEntry, McpServerInfo, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
 import { fakeEnvironment, fakeSession } from "./fake-daemon.ts";
+import { fakeConnectors } from "./fake-data.ts";
 import { choose, messageBox, openApp, panel } from "./journeys/journey.ts";
 import { openServers, pretendServer, relayed, switchFromAnotherWindow } from "./server-window.ts";
 
@@ -381,4 +382,38 @@ test("a server whose credential cannot be deleted stays listed with the error", 
   await settings.getByRole("button", { name: "Remove example" }).click();
   await expect(settings.getByText(/Could not delete the server credential/)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect to example" })).toBeVisible();
+});
+
+const localServer: McpServerInfo = {
+  name: "notes",
+  config: {
+    command: "notes-server", args: [], env: {}, secret_env: { NOTES_TOKEN: "mcp.notes.notes_token" }, url: null, headers: {},
+    bearer_secret: null, allow: [], enabled: true, timeout_s: null, catalog: null,
+  },
+  status: { state: "connected", tools: ["search"], error: null, checked_at: null, missing_secrets: [], sign_in: null },
+};
+
+async function openConnectors(page: Page) {
+  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
+  return page.getByRole("dialog", { name: "Connectors" });
+}
+
+test("a connector saved on this computer after a switch to a server is not tested there", async ({ page, daemon, native }) => {
+  const connectors = fakeConnectors(daemon);
+  connectors.servers.push(structuredClone(localServer));
+  const save = delayed<{ server: McpServerInfo }>();
+  daemon.on("mcp.save", () => save.promise);
+  await pretendServer(native, daemon);
+  await openApp(page);
+  const window = await openConnectors(page);
+  await window.getByRole("button", { name: "More for notes" }).click();
+  await page.getByRole("menuitem", { name: "Configure" }).click();
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => daemon.called("mcp.save").length).toBe(1);
+  await switchFromAnotherWindow(page);
+
+  save.resolve({ server: structuredClone(localServer) });
+  await flushFrame(page);
+  expect(daemon.called("mcp.test")).toHaveLength(0);
+  await expect(window.getByText(/Connection test for/)).toHaveCount(0);
 });

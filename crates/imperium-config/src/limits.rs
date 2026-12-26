@@ -15,6 +15,9 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use toml::{Table, Value};
 
+mod status;
+pub use status::{LimitsStatus, size, status_file, without_units};
+
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
@@ -144,6 +147,39 @@ pub struct NamedLimits {
     pub memory_mb: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub processes: Option<u64>,
+}
+
+impl NamedLimits {
+    pub(crate) fn validate(&self, key: &str) -> Result<(), String> {
+        if let Some(value) = self.memory_mb.filter(|&value| value < MIN_MEMORY_MB) {
+            return Err(format!(
+                "{key}.memory_mb: {value} MiB is below the {MIN_MEMORY_MB} MiB minimum"
+            ));
+        }
+        if let Some(value) = self.processes.filter(|&value| value < MIN_PROCESSES) {
+            return Err(format!(
+                "{key}.processes: {value} processes is below the minimum of {MIN_PROCESSES}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Applies per-server caps over a named or class MCP fallback.
+    #[must_use]
+    pub fn apply_to_mcp(&self, fallback: &ClassCaps) -> ClassCaps {
+        self.apply(fallback, MCP_TASKS_PER_PROCESS)
+    }
+
+    fn apply(&self, fallback: &ClassCaps, tasks_per_process: u64) -> ClassCaps {
+        ClassCaps {
+            memory_bytes: self.memory_mb.map_or(fallback.memory_bytes, mib),
+            processes: self.processes.map_or(fallback.processes, narrow_u32),
+            tasks: self.processes.map_or(fallback.tasks, |processes| {
+                narrow_u32(processes.saturating_mul(tasks_per_process))
+            }),
+            cpu_percent: fallback.cpu_percent,
+        }
+    }
 }
 
 /// `limits.environments."<id>"`: one environment's command caps (user layer only).
@@ -377,19 +413,6 @@ impl LimitsSettings {
                 tasks: caps.tasks,
             }
         };
-        let named = |named: &NamedLimits, class: &ClassCaps, tasks_per_process: u64| {
-            let processes = named.processes.unwrap_or(u64::from(class.processes));
-            ClassCaps {
-                memory_bytes: named.memory_mb.map_or(class.memory_bytes, mib),
-                processes: narrow_u32(processes),
-                tasks: if named.processes.is_some() {
-                    narrow_u32(processes.saturating_mul(tasks_per_process))
-                } else {
-                    class.tasks
-                },
-                cpu_percent: class.cpu_percent,
-            }
-        };
         Effective {
             mode: self.mode,
             models_mode: self.models.mode,
@@ -398,7 +421,7 @@ impl LimitsSettings {
                 .mcp
                 .servers
                 .iter()
-                .map(|(name, limits)| (name.clone(), named(limits, &mcp, MCP_TASKS_PER_PROCESS)))
+                .map(|(name, limits)| (name.clone(), limits.apply_to_mcp(&mcp)))
                 .collect(),
             environments: self
                 .environments
@@ -406,7 +429,7 @@ impl LimitsSettings {
                 .map(|(id, env)| {
                     (
                         id.clone(),
-                        named(&env.commands, &commands, COMMAND_TASKS_PER_PROCESS),
+                        env.commands.apply(&commands, COMMAND_TASKS_PER_PROCESS),
                     )
                 })
                 .collect(),
@@ -467,21 +490,12 @@ impl LimitsSettings {
             processes(&format!("{group}.processes"), limits.processes)?;
         }
         memory("watchdog.reserve_mb", self.watchdog.reserve_mb)?;
-        let named = |key: String, limits: &NamedLimits| {
-            memory(
-                &format!("{key}.memory_mb"),
-                limits.memory_mb.map_or(Cap::Auto, Cap::Value),
-            )?;
-            processes(
-                &format!("{key}.processes"),
-                limits.processes.map_or(Cap::Auto, Cap::Value),
-            )
-        };
         for (name, limits) in &self.mcp.servers {
-            named(format!("mcp.servers.{name}"), limits)?;
+            limits.validate(&format!("limits.mcp.servers.{name}"))?;
         }
         for (id, env) in &self.environments {
-            named(format!("environments.{id}.commands"), &env.commands)?;
+            env.commands
+                .validate(&format!("limits.environments.{id}.commands"))?;
         }
         Ok(())
     }
@@ -688,128 +702,6 @@ pub(crate) fn leaves(table: &Table) -> Vec<String> {
         .collect()
 }
 
-/// What a running daemon reports about its caps: the file `imperium limits status` reads
-/// (`<data>/limits-status.json`, written at start and whenever the settings change).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LimitsStatus {
-    pub pid: u32,
-    /// `cgroup`, `rlimit + poll`, `job` or `poll`.
-    pub mechanism: String,
-    /// Linux: the delegated subtree the units live under.
-    pub root: Option<String>,
-    /// How the subtree was found: `delegated`, `scope <name>` or `IMPERIUM_CGROUP_ROOT`.
-    pub via: Option<String>,
-    /// Why the steps before the one used were not.
-    pub reasons: Vec<String>,
-    pub ram_bytes: u64,
-    pub started_unix_ms: u64,
-    /// Caps this mechanism cannot enforce.
-    pub not_enforced: Vec<String>,
-    pub effective: Effective,
-}
-
-/// Where the daemon writes [`LimitsStatus`], under the data folder.
-#[must_use]
-pub fn status_file(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("limits-status.json")
-}
-
-impl LimitsStatus {
-    /// The report `imperium limits status` prints.
-    #[must_use]
-    pub fn render(&self, running: bool) -> String {
-        use std::fmt::Write as _;
-        let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "daemon {} (pid {})",
-            if running {
-                "running"
-            } else {
-                "not running; last start"
-            },
-            self.pid
-        );
-        let _ = writeln!(out, "mechanism: {}", self.mechanism);
-        if let Some(root) = &self.root {
-            let _ = writeln!(
-                out,
-                "cgroup root: {root} ({})",
-                self.via.as_deref().unwrap_or("unknown")
-            );
-        }
-        for reason in &self.reasons {
-            let _ = writeln!(out, "  not used: {reason}");
-        }
-        for gap in &self.not_enforced {
-            let _ = writeln!(out, "not enforced on this host: {gap}");
-        }
-        let e = &self.effective;
-        let _ = writeln!(
-            out,
-            "mode: {} (models: {})",
-            e.mode.as_str(),
-            e.models_mode.as_str()
-        );
-        let _ = writeln!(out, "memory of this machine: {}", size(self.ram_bytes));
-        let class = |name: &str, caps: &ClassCaps| {
-            format!(
-                "{name:<10} memory {:>9}  processes {:>5}  tasks {:>6}  cpu {}
-",
-                size(caps.memory_bytes),
-                caps.processes,
-                caps.tasks,
-                caps.cpu_percent
-                    .map_or("no cap".to_owned(), |p| format!("{p}%"))
-            )
-        };
-        out.push_str(&class("commands", &e.commands));
-        out.push_str(&class("mcp", &e.mcp));
-        out.push_str(&class("hooks", &e.hooks));
-        out.push_str(&class("browser", &e.browser));
-        out.push_str(&class("internal", &e.internal));
-        for (name, caps) in &e.servers {
-            out.push_str(&class(&format!("mcp:{name}"), caps));
-        }
-        for (id, caps) in &e.environments {
-            out.push_str(&class(&format!("env:{id}"), caps));
-        }
-        let _ = writeln!(
-            out,
-            "session    memory {:>9}  processes {:>5}  tasks {:>6}",
-            size(e.session.memory_bytes),
-            e.session.processes,
-            e.session.tasks
-        );
-        let _ = writeln!(
-            out,
-            "total      memory {:>9}  processes {:>5}  tasks {:>6}",
-            size(e.total.memory_bytes),
-            e.total.processes,
-            e.total.tasks
-        );
-        let _ = writeln!(
-            out,
-            "watchdog   {} (reserve {})",
-            if e.watchdog_enabled { "on" } else { "off" },
-            size(e.reserve_bytes)
-        );
-        out
-    }
-}
-
-/// A byte count as `16.0 GiB` or `512 MiB`.
-#[must_use]
-pub fn size(bytes: u64) -> String {
-    if bytes >= GIB {
-        #[allow(clippy::cast_precision_loss)]
-        let gib = bytes as f64 / GIB as f64;
-        format!("{gib:.1} GiB")
-    } else {
-        format!("{} MiB", bytes / MIB)
-    }
-}
-
 /// Every leaf of `table` as its key path and value.
 fn flatten(table: &Table, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
     for (key, value) in table {
@@ -988,6 +880,25 @@ mod tests {
         let text = parse("[limits]\ncommands.memory_mb = \"auto\"\nmcp.memory_mb = \"3072\"\n");
         assert_eq!(text.commands.memory_mb, Cap::Auto);
         assert_eq!(text.mcp.memory_mb, Cap::Value(3072));
+    }
+
+    #[test]
+    fn inline_mcp_caps_override_named_caps_field_by_field() {
+        let settings = parse(
+            "[limits.mcp]\nprocesses = 30\n[limits.mcp.servers.docs]\nmemory_mb = 256\nprocesses = 18",
+        );
+        let effective = settings.effective(8 * GIB);
+        let inline = NamedLimits {
+            memory_mb: Some(128),
+            processes: None,
+        };
+        let caps = inline.apply_to_mcp(&effective.servers["docs"]);
+        assert_eq!(
+            (caps.memory_bytes, caps.processes, caps.tasks),
+            (128 * MIB, 18, 18 * 16)
+        );
+        let by_class = inline.apply_to_mcp(&effective.mcp);
+        assert_eq!((by_class.memory_bytes, by_class.processes), (128 * MIB, 30));
     }
 
     #[test]

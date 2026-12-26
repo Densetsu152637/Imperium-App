@@ -120,7 +120,7 @@ fn create_named(name: &str) -> io::Result<Job> {
     if raw.is_null() {
         return Err(error);
     }
-    let job = Job(Handle(raw));
+    let job = Job::from_handle(Handle(raw));
     if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS.cast_signed()) {
         return Err(error);
     }
@@ -187,7 +187,7 @@ pub fn in_agent_job(daemon: u32, process: u32) -> io::Result<bool> {
     if raw.is_null() {
         return Err(io::Error::last_os_error());
     }
-    Job(Handle(raw)).contains(process)
+    Job::from_handle(Handle(raw)).contains(process)
 }
 
 #[cfg(test)]

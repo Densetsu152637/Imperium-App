@@ -204,6 +204,16 @@ impl Adopted {
         self.inner.os.shared.limited()
     }
 
+    /// Whether every process of a browser's job is shown to be gone (see [`Job::exited`]); reads
+    /// the process list, so call it off the async workers.
+    ///
+    /// [`Job::exited`]: crate::windows::Job::exited
+    #[cfg(windows)]
+    #[must_use]
+    pub fn tree_exited(&self) -> bool {
+        self.inner.os.job().exited()
+    }
+
     /// Whether the unit has caps: `false` for a gated terminal (S2), which the session
     /// aggregate and the watchdog never count, `true` once [`Adopted::set_caps`] ran.
     #[must_use]

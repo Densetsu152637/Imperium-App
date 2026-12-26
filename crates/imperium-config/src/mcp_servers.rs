@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::registry::edit_user_file;
-use crate::{McpServerSettings, Paths, SecretRef, SetError};
+use crate::{McpServerSettings, NamedLimits, Paths, SecretRef, SetError};
 
 /// Longest server name, so secret names derived from it (`mcp.<name>.<field>`) stay within the
 /// 64-character limit.
@@ -46,6 +46,26 @@ pub fn save_mcp_server(
     server: &McpServerSettings,
     env: impl IntoIterator<Item = (String, String)>,
 ) -> Result<McpServerSettings, SetError> {
+    save_server(paths, name, server, env, Some(server.limits.as_ref()))
+}
+
+/// Applies a legacy connector edit while preserving the cap table held under the file lock.
+pub fn save_mcp_server_preserving_limits(
+    paths: &Paths,
+    name: &str,
+    server: &McpServerSettings,
+    env: impl IntoIterator<Item = (String, String)>,
+) -> Result<McpServerSettings, SetError> {
+    save_server(paths, name, server, env, None)
+}
+
+fn save_server(
+    paths: &Paths,
+    name: &str,
+    server: &McpServerSettings,
+    env: impl IntoIterator<Item = (String, String)>,
+    limits_edit: Option<Option<&NamedLimits>>,
+) -> Result<McpServerSettings, SetError> {
     check_name(name)?;
     if server.command.is_some() == server.url.is_some() {
         return Err(SetError::InvalidValue {
@@ -53,9 +73,18 @@ pub fn save_mcp_server(
             message: "set exactly one of command or url".into(),
         });
     }
+    server
+        .validate_limits(name)
+        .map_err(|message| SetError::InvalidValue {
+            key: format!("mcp.servers.{name}.limits"),
+            message,
+        })?;
     let config = edit_user_file(paths, env, |document| {
         let entry = server_table(document, name, true)?.expect("created");
         write_server(entry, server);
+        if let Some(limits) = limits_edit {
+            write_limits(entry, limits)?;
+        }
         Ok(())
     })?;
     loaded(&config, name)
@@ -209,6 +238,57 @@ fn write_server(table: &mut dyn TableLike, server: &McpServerSettings) {
     set_key(table, "catalog", text(&server.catalog));
 }
 
+fn write_limits(table: &mut dyn TableLike, limits: Option<&NamedLimits>) -> Result<(), String> {
+    let Some(limits) = limits else {
+        table.remove("limits");
+        return Ok(());
+    };
+    if table.get("limits").is_none() {
+        table.insert(
+            "limits",
+            Item::Value(Value::InlineTable(InlineTable::new())),
+        );
+    }
+    let table = table
+        .get_mut("limits")
+        .and_then(Item::as_table_like_mut)
+        .ok_or("limits in the user config is not a table")?;
+    set_key(
+        table,
+        "memory_mb",
+        limits.memory_mb.map(|value| Value::from(value as i64)),
+    );
+    set_key(
+        table,
+        "processes",
+        limits.processes.map(|value| Value::from(value as i64)),
+    );
+    Ok(())
+}
+
+impl McpServerSettings {
+    /// Validates the cap fields at both the settings-load and connector-write boundaries.
+    pub fn validate_limits(&self, name: &str) -> Result<(), String> {
+        let Some(limits) = &self.limits else {
+            return Ok(());
+        };
+        let key = format!("mcp.servers.{name}.limits");
+        if self.command.is_none() || self.url.is_some() {
+            return Err(format!("{key}: limits require a local stdio connector"));
+        }
+        limits.validate(&key)?;
+        for (field, value) in [
+            ("memory_mb", limits.memory_mb),
+            ("processes", limits.processes),
+        ] {
+            if value.is_some_and(|value| i64::try_from(value).is_err()) {
+                return Err(format!("{key}.{field}: exceeds the TOML integer range"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Sets or removes one key, keeping an existing value's comments and spacing.
 pub(crate) fn set_key(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
     match value {
@@ -246,6 +326,125 @@ mod tests {
 
     fn read(paths: &Paths) -> String {
         std::fs::read_to_string(paths.user_config_file()).unwrap()
+    }
+
+    #[test]
+    fn a_saved_stdio_connector_round_trips_caps_and_rejects_remote_or_invalid_caps() {
+        let (_home, paths) = home();
+        let mut server = McpServerSettings {
+            command: Some("unused-fixture".into()),
+            limits: Some(NamedLimits {
+                memory_mb: Some(128),
+                processes: Some(12),
+            }),
+            ..McpServerSettings::default()
+        };
+        assert_eq!(
+            save_mcp_server(&paths, "docs", &server, []).unwrap().limits,
+            server.limits
+        );
+        let before = read(&paths);
+        server.limits.as_mut().unwrap().processes = Some(1);
+        assert!(save_mcp_server(&paths, "docs", &server, []).is_err());
+        server.limits.as_mut().unwrap().processes = Some(12);
+        server.command = None;
+        server.url = Some("https://example.invalid".into());
+        assert!(save_mcp_server(&paths, "docs", &server, []).is_err());
+        assert_eq!(read(&paths), before);
+    }
+
+    #[test]
+    fn an_older_server_snapshot_cannot_overwrite_a_newer_cap_when_its_edit_omits_limits() {
+        let (_home, paths) = home();
+        let mut old = McpServerSettings {
+            command: Some("unused-fixture".into()),
+            limits: Some(NamedLimits {
+                memory_mb: Some(128),
+                processes: None,
+            }),
+            ..McpServerSettings::default()
+        };
+        save_mcp_server(&paths, "docs", &old, []).unwrap();
+        let mut newer = old.clone();
+        newer.limits.as_mut().unwrap().memory_mb = Some(256);
+        save_mcp_server(&paths, "docs", &newer, []).unwrap();
+        old.command = Some("edited-command".into());
+        let saved = save_mcp_server_preserving_limits(&paths, "docs", &old, []).unwrap();
+        assert_eq!(saved.command, old.command);
+        assert_eq!(saved.limits, newer.limits);
+        newer.limits = None;
+        save_mcp_server(&paths, "docs", &newer, []).unwrap();
+        let saved = save_mcp_server_preserving_limits(&paths, "docs", &old, []).unwrap();
+        assert!(saved.limits.is_none());
+    }
+
+    #[test]
+    fn lower_trust_config_layers_cannot_supply_inline_server_caps() {
+        let (_home, paths) = home();
+        let server = McpServerSettings {
+            command: Some("unused-fixture".into()),
+            limits: Some(NamedLimits {
+                memory_mb: Some(128),
+                processes: None,
+            }),
+            ..McpServerSettings::default()
+        };
+        save_mcp_server(&paths, "docs", &server, []).unwrap();
+        let loaded = crate::load(
+            &paths,
+            None,
+            [(
+                "IMPERIUM_MCP__SERVERS__DOCS__LIMITS__MEMORY_MB".into(),
+                "4096".into(),
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.settings().unwrap().mcp.servers["docs"].limits,
+            server.limits
+        );
+        assert!(
+            loaded
+                .warnings()
+                .iter()
+                .any(|line| line.contains("ignored mcp.servers.docs.limits"))
+        );
+    }
+
+    #[test]
+    fn limits_on_a_url_server_are_ignored_with_a_warning_and_the_rest_of_the_file_applies() {
+        let (_home, paths) = home();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let text = "[daemon]\nport = 7000\n\n[mcp.servers.docs]\nurl = \"https://example.com/mcp\"\nlimits = { memory_mb = 256 }\n\n[mcp.servers.local]\ncommand = \"local-server\"\nlimits = { memory_mb = 256 }\n";
+        std::fs::write(paths.user_config_file(), text).unwrap();
+        let config = crate::load(&paths, None, []).unwrap();
+        let settings = config.settings().expect("the file still loads");
+        assert_eq!(settings.daemon.port, 7000);
+        assert!(settings.mcp.servers["docs"].url.is_some());
+        assert!(settings.mcp.servers["docs"].limits.is_none());
+        assert!(settings.mcp.servers["local"].limits.is_some());
+        let ignored: Vec<_> = config
+            .warnings()
+            .iter()
+            .filter(|line| line.contains("ignored mcp.servers."))
+            .collect();
+        assert_eq!(ignored.len(), 1, "{ignored:?}");
+        assert!(
+            ignored[0].contains("mcp.servers.docs.limits"),
+            "{ignored:?}"
+        );
+        // Another edit of the same file is not refused because of it.
+        set_mcp_server_enabled(&paths, "docs", false, []).unwrap();
+        // Saving such a server on purpose is still an error.
+        let server = McpServerSettings {
+            url: Some("https://example.com/mcp".into()),
+            limits: Some(NamedLimits {
+                memory_mb: Some(128),
+                processes: None,
+            }),
+            ..McpServerSettings::default()
+        };
+        assert!(save_mcp_server(&paths, "docs", &server, []).is_err());
     }
 
     #[test]
