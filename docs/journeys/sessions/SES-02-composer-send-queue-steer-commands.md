@@ -21,13 +21,14 @@ Steps
 
 Success criteria
 
-- Queued messages run in order after the turn; steered ones appear inside the turn; nothing typed is lost on a failed send (draft and chips restored).
+- Queued messages run in order after the turn; steered ones appear inside the turn; a failed send keeps the draft and its chips available in their session.
 - Slash/mention pickers close on Esc and never swallow a plain Enter when no option is highlighted.
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
-| 1 | Offline | Send disabled, tooltip "Imperium Core is not connected" |
-| 1 | Send fails | Draft and attachment chips are restored; failure toast |
+| 1 | Offline | Send is disabled with the tooltip "Imperium Core is not connected". The draft remains available for manual sending after reconnect |
+| 1, 7 | Send fails with an empty composer | The failure toast appears and the draft returns with its attachment chips |
+| 1, 7 | Send fails while a newer draft is in the composer | The failure toast and "Failed draft saved" notice appear. The newer text and chips stay. Finish or clear that draft, then activate "Restore failed draft". Focus returns to "Message" with the first failed draft and chips. Activate Send to retry |
 | 1-8 | Another session is shown before sending | The unsent message and chips stay with their session and are there on return |
 | 1 | Settings "Send with" = Ctrl+Enter | Enter inserts newline; Ctrl+Enter sends; placeholder follows (suspected S-03: send button tooltip still says "(Enter)") |
 | 3 | Session stopped | Message waits in the queue; banner "Stopped..." |
@@ -55,4 +56,5 @@ What changed
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: the Send and Queue tooltips name the key chosen in Settings -> Chat (S-03); step 3 and the Offline branch changed.
 - 2026-12-23 BUG-730: step 10: a short scroll bar drag leaves the end; a wheel turn that cannot move the transcript, and content growing above the view, do not change following (#730).
+- 2026-12-26 APP-638 covers recovery in steps 1 and 7 when the composer already holds a newer draft.
 - 2026-12-26 APP-STAGE/COMMENT keeps the selection button and input within the window at step 9 and suspends them while Session is unavailable.

@@ -3,6 +3,8 @@
 //! through, so a write asks the user and a tool the bridge does not run is never started. No model is called (nothing listens on the
 //! model endpoint).
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,15 +32,7 @@ enabled = false
 enabled = false
 "#
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
@@ -57,15 +51,11 @@ async fn slow_model() -> String {
             )
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, i32> {
-    let frame = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 2, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)

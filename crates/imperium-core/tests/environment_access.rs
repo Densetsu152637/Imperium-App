@@ -2,6 +2,8 @@
 //! a memory entry to an environment. Nothing is added silently: the daemon refuses folders it
 //! never hands out, applies what the user's rules allow, and queues the rest for the user.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,15 +13,7 @@ use serde_json::{Value, json};
 
 fn daemon(home: &std::path::Path, extra: &str) -> Arc<DaemonState> {
     let config = format!("[workflow]\nenabled = false\n{extra}");
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
@@ -28,8 +22,7 @@ async fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)

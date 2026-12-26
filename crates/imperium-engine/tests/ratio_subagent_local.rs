@@ -3,6 +3,8 @@
 //! their own, inside the session's cap on the model, and the root keeps its claim on the model
 //! the whole time.
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -253,8 +255,6 @@ fn session_config(
     journal: &Path,
 ) -> SessionConfig {
     SessionConfig {
-        id: "s".into(),
-        workspace,
         model: Some(ResolvedModel {
             spec: "local:q".into(),
             endpoint: Endpoint {
@@ -268,37 +268,11 @@ fn session_config(
             kind: "llamacpp".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
         clients,
         local: Some(Arc::clone(runtime) as Arc<dyn LocalModels>),
-        tools: Vec::new(),
-        notices: Vec::new(),
         extensions: imperium_extensions::Extensions::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: journal.join("s.jsonl"),
+        ..common::session_config("s".into(), workspace, journal.join("s.jsonl"))
     }
 }
 

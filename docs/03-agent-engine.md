@@ -979,6 +979,13 @@ once all chunks finish, and its task id is the only one to collect. Each report 
 60 % of the reduce model's window (32,768 tokens when unknown) and marked when truncated. The
 root sees only reports.
 
+When a matching user routing rule chooses the hosted model, the session records that choice for
+each chunk agent and the reducer. After the root switches to a local model, those agents can
+receive follow-ups or resume on the chosen model. Resuming on that model after a daemon restart
+requires [kept agent state](#agent-state) and the model to still be available.
+Automatically routed hosted agents cannot receive follow-ups or resume after the switch.
+Labelled data stays local.
+
 Delegation must not burn tokens while subagents work.
 
 - `spawn_agent` (a built-in tool) creates a **Task** and returns immediately with a task ID.
@@ -1943,7 +1950,10 @@ harness), and is pinned when chosen:
   replaced, offered; profiles), `harnesses.check` (compile a name or file; with `test`, run its
   `test` blocks against Ratio's testing host) and `harnesses.source` (the files of a package).
   `imperium harness list | check | test` call them. None installs, edits or deletes a package.
-  They, and the prompt preview, pass no project, so a `project:` harness reports "not trusted" there.
+  The user's own client can pass an open `session_id` to `harnesses.check` to use that session's
+  project and settings. An unknown or closed session ID returns `SESSION_NOT_FOUND`. With
+  `session_id` omitted, the check uses user sources. Listing, source inspection and the prompt
+  preview also pass no project, so a `project:` harness reports "not trusted" there.
 - **Replaying a turn.** `harnesses.replay` (0.124) runs a recorded harness turn of a session again
   from its tape: `imperium harness replay <session> <turn>`. No model is called and no tool runs. A
   session keeps the tapes of its 20 newest harness turns. A turn recorded by another Ratio version,

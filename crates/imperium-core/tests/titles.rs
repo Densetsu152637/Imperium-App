@@ -1,70 +1,37 @@
 //! A session is titled by its model after its first exchange; the user can rename it, and both
 //! survive a restart. A generated title never replaces the user's.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::rpc::immediate_value as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
+use imperium_core::Connection;
+use imperium_protocol::jsonrpc::Outcome;
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 /// Answers a title request with a labelled, quoted title, and anything else with "Done.".
 async fn fake_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let asks_title = body["messages"][0]["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("You name chat sessions"));
-            let text = if asks_title {
-                "Title: \"Fixing the login bug.\""
-            } else {
-                "Done."
-            };
-            let chunk = json!({"choices":[{"delta":{"content": text}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
-    }
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let asks_title = body["messages"][0]["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("You name chat sessions"));
+        let text = if asks_title {
+            "Title: \"Fixing the login bug.\""
+        } else {
+            "Done."
+        };
+        let chunk = json!({"choices":[{"delta":{"content": text}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 async fn control(connection: &mut Connection, params: Value) -> Outcome {

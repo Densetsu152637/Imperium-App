@@ -803,6 +803,35 @@ async fn sessions_folders_inside_the_data_folder_are_saved_to_and_the_rest_is_no
     assert!(!data.join("made.json").exists());
 }
 
+#[tokio::test]
+async fn a_workspace_root_cannot_reopen_the_gpu_recovery_folder() {
+    let f = fixture();
+    let data = f.home.path().join("data");
+    let recovery = imperium_local::supervisor::prepare_gpu_recovery_dir(&data).unwrap();
+    let canonical = fs::canonicalize(&recovery).unwrap();
+    let session = start(&f.daemon, &canonical);
+    fs::write(recovery.join("paused.json"), "synthetic recovery record").unwrap();
+
+    let mut save = f.params("copy.json", None, "new record");
+    save.session_id = session;
+    assert!(refused(f.save(save).await).contains("GPU recovery journal"));
+
+    let workspace = Workspace::new(&canonical).unwrap();
+    let attempt = edit("synthetic recovery record", "changed", "paused.json")
+        .execute(&workspace)
+        .await
+        .unwrap_err();
+    assert!(
+        attempt.to_string().contains("GPU recovery journal"),
+        "{attempt}"
+    );
+    assert_eq!(
+        fs::read_to_string(recovery.join("paused.json")).unwrap(),
+        "synthetic recovery record"
+    );
+    assert!(!recovery.join("copy.json").exists());
+}
+
 /// `<data>` mounted under a root is refused by identity whatever it is called. Skipped where no
 /// mount can be made (it needs root).
 #[cfg(target_os = "linux")]

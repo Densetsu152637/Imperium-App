@@ -2,27 +2,22 @@
 //! person ran it now) makes its model calls even though the machine is still busy: it does not
 //! give way a second time at its first step boundary.
 
+mod common;
+
+use common::http::sse;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_api::LoadView;
 use imperium_core::ManualLoad;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// A model that plays a project agent (start a session, then acknowledge) or any other session
 /// (answer at once). `plain` counts requests from sessions other than a project agent.
 async fn fake_model(plain: Arc<AtomicUsize>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
             let plain = Arc::clone(&plain);
             async move {
                 let messages = body["messages"].as_array().cloned().unwrap_or_default();
@@ -44,12 +39,7 @@ async fn fake_model(plain: Arc<AtomicUsize>) -> String {
                 };
                 ([("content-type", "text/event-stream")], reply)
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 struct Setup {
@@ -117,15 +107,7 @@ async fn setup(extra: &str) -> Setup {
         model = fake_model(Arc::clone(&plain)).await,
         extra = extra.replace("{path}", &path),
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let load = ManualLoad::new(imperium_api::Load::Busy);

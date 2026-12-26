@@ -124,6 +124,55 @@ async fn new_session(connection: &mut Connection, folder: &std::path::Path) -> S
     created["session_id"].as_str().unwrap().to_string()
 }
 
+#[tokio::test]
+async fn a_session_scoped_harness_check_requires_an_open_session() {
+    use imperium_protocol::methods::HarnessesCheck;
+
+    let daemon = daemon();
+    let mut desktop = user(&daemon);
+    let project = tempfile::tempdir().unwrap();
+    let session_id = new_session(&mut desktop, project.path()).await;
+    let with_session = json!({"harness": "native", "session_id": session_id});
+
+    let checked = call(&mut desktop, HarnessesCheck::NAME, with_session.clone())
+        .await
+        .expect("checking with an open session succeeds");
+    assert_eq!(checked["ok"], true);
+
+    call(
+        &mut desktop,
+        SessionControl::NAME,
+        json!({"session_id": session_id, "action": "archive"}),
+    )
+    .await
+    .expect("archiving closes the session");
+
+    for invalid_id in [session_id.as_str(), "unknown-session"] {
+        let error = call(
+            &mut desktop,
+            HarnessesCheck::NAME,
+            json!({"harness": "native", "session_id": invalid_id}),
+        )
+        .await
+        .expect_err("an explicit session must be open");
+        assert_eq!(error.code, codes::SESSION_NOT_FOUND);
+        assert!(error.message.contains("no open session"));
+        assert!(error.message.contains(invalid_id));
+    }
+
+    let refused = call(&mut other(&daemon), HarnessesCheck::NAME, with_session).await;
+    assert_refused(&refused, "checking a harness as a session sees it");
+
+    let checked = call(
+        &mut desktop,
+        HarnessesCheck::NAME,
+        json!({"harness": "native"}),
+    )
+    .await
+    .expect("checking without a session succeeds");
+    assert_eq!(checked["ok"], true);
+}
+
 // 1. environments.add_folder
 
 #[tokio::test]

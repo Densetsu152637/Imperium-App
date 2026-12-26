@@ -1,6 +1,8 @@
 //! Mid-turn compaction that is skipped as not worth it (the system prompt and tools alone take
 //! most of the trigger) says so once for the agent, not on every check.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::routing::post;
@@ -38,16 +40,11 @@ async fn serve() -> String {
         ([("content-type", "text/event-stream")], stream(chunk))
     });
     let app = Router::new().route("/v1/chat/completions", chat);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    base_url
+    common::serve_chat(app).await
 }
 
 fn start(dir: &std::path::Path, base_url: String) -> Session {
     Session::spawn(SessionConfig {
-        id: "notice".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "hosted:big".into(),
             endpoint: Endpoint {
@@ -61,38 +58,15 @@ fn start(dir: &std::path::Path, base_url: String) -> Session {
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
         // Roughly 9,000 tokens by the engine's estimate (one per short word).
         instructions: Some("alpha ".repeat(9_000)),
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
         auto_compact_at: Some(0.5),
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/notice.jsonl"),
+        ..common::session_config(
+            "notice".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/notice.jsonl"),
+        )
     })
     .unwrap()
 }

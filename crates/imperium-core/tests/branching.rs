@@ -3,75 +3,40 @@
 //! `session.compare` sends one message to branches on several models, tagged with a shared
 //! comparison id; `session.compare_pick` keeps one and archives the rest.
 
-use std::path::Path;
-use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
+mod common;
 
-use axum::Router;
-use axum::routing::post;
+use common::events::replies;
+
+use common::events::after_turns;
+
+use common::config::fake_daemon as daemon;
+use common::git::unsigned as git;
+use common::rpc::reply_message_30 as call;
+
+use std::path::Path;
+use std::sync::Arc;
+
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::methods::{
     SessionBranchResult, SessionComparePickResult, SessionCompareResult,
 };
-use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
+use imperium_protocol::session::{AgentEvent, SessionEvent};
 use serde_json::{Value, json};
 
 /// A model that answers `seen:<user messages in the conversation>:<model>`.
 async fn serve() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let users = body["messages"].as_array().map_or(0, |messages| {
-                messages.iter().filter(|m| m["role"] == "user").count()
-            });
-            let model = body["model"].as_str().unwrap_or_default();
-            let chunk =
-                json!({"choices": [{"delta": {"content": format!("seen:{users}:{model}")}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let response: Response = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)
-            .await
-            .expect("a reply within 30 s"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match response.outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let users = body["messages"].as_array().map_or(0, |messages| {
+            messages.iter().filter(|m| m["role"] == "user").count()
+        });
+        let model = body["model"].as_str().unwrap_or_default();
+        let chunk = json!({"choices": [{"delta": {"content": format!("seen:{users}:{model}")}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 async fn connect(state: &Arc<DaemonState>) -> Connection {
@@ -84,47 +49,6 @@ async fn connect(state: &Arc<DaemonState>) -> Connection {
     .await
     .unwrap();
     connection
-}
-
-/// The session's events once it has finished `turns` root turns.
-async fn after_turns(state: &Arc<DaemonState>, id: &str, turns: usize) -> Vec<AgentEvent> {
-    for _ in 0..600 {
-        if let Some(session) = state.session(id) {
-            let (history, _) = session.subscribe_with_history();
-            let done = history
-                .iter()
-                .filter(|event| {
-                    event.agent_id == ROOT_AGENT
-                        && matches!(
-                            event.event,
-                            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
-                        )
-                })
-                .count();
-            if done >= turns {
-                return history;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("session {id} did not finish {turns} turns");
-}
-
-/// What the root said, turn by turn.
-fn replies(history: &[AgentEvent]) -> Vec<String> {
-    let mut said = Vec::new();
-    for event in history.iter().filter(|event| event.agent_id == ROOT_AGENT) {
-        match &event.event {
-            SessionEvent::TurnStarted { .. } => said.push(String::new()),
-            SessionEvent::TextDelta { text } => {
-                if let Some(last) = said.last_mut() {
-                    last.push_str(text);
-                }
-            }
-            _ => {}
-        }
-    }
-    said
 }
 
 fn prompts(history: &[AgentEvent]) -> Vec<String> {
@@ -340,29 +264,6 @@ async fn a_comparison_runs_each_model_on_its_own_branch_and_a_pick_archives_the_
         .await
         .is_err()
     );
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
 #[tokio::test]

@@ -3,16 +3,18 @@
 //! the daemon's start when none is left. The user's own environments are never deleted, and no
 //! file or folder is ever touched.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 
-use imperium_config::{Config, Layer, MemorySecrets, Paths};
+use imperium_config::{MemorySecrets, Paths};
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
 
 fn daemon(home: &Path) -> Arc<DaemonState> {
-    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let settings = common::config::default_settings();
     DaemonState::with_secrets(
         Paths::under(home),
         settings,
@@ -38,8 +40,7 @@ fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
 }
 
 fn try_call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Response { outcome, .. } = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         // A deferred reply (archiving waits on git and the disk): waited for here.
@@ -384,31 +385,23 @@ async fn a_start_racing_the_sweep_never_leaves_a_session_without_its_environment
 
 /// A model that answers `slow` after a second and anything else at once.
 async fn slow_model() -> String {
-    use axum::Router;
-    use axum::routing::post;
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let said = body["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .and_then(|message| message["content"].as_str())
-                .unwrap_or_default()
-                .to_string();
-            if said == "slow" {
-                tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
-            }
-            let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let said = body["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        if said == "slow" {
+            tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
+        }
+        let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 fn daemon_with_model(home: &Path, url: &str) -> Arc<DaemonState> {
@@ -416,15 +409,7 @@ fn daemon_with_model(home: &Path, url: &str) -> Arc<DaemonState> {
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false"
     );
-    let settings = Config::from_layers([
-        Layer::defaults(),
-        Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state = DaemonState::with_secrets(
         Paths::under(home),
         settings,

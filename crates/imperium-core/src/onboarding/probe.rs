@@ -4,6 +4,7 @@ use super::*;
 pub(crate) async fn test_model(
     state: Arc<DaemonState>,
     params: ModelTestParams,
+    may_retry: bool,
 ) -> Result<ModelTestResult, ErrorObject> {
     let spec = spec_of(&state, &params.model)?;
     // A test loads the model: with local models off nothing local starts, not even for a test.
@@ -39,7 +40,7 @@ pub(crate) async fn test_model(
     });
     let mut lease = None;
     let (base_url, api_key) = if resolved.local {
-        match lease_local(&state, &resolved, &mut body, &mut result).await {
+        match lease_local(&state, &resolved, &mut body, &mut result, may_retry).await {
             Some((held_lease, base)) => {
                 lease = Some(held_lease);
                 (base, None)
@@ -54,7 +55,11 @@ pub(crate) async fn test_model(
     };
     result.load_seconds = started.elapsed().as_secs_f64();
     let sent = Instant::now();
-    let Some(answer) = post_test(&base_url, api_key, &body, &mut result, sent).await else {
+    let reporter = lease
+        .as_ref()
+        .and_then(|(_, held)| held.failure_reporter.as_ref());
+    let Some(answer) = post_test(&base_url, api_key, &body, &mut result, sent, reporter).await
+    else {
         return Ok(result);
     };
     result.tokens_per_s = answer.tokens_per_s.or_else(|| {
@@ -85,6 +90,7 @@ async fn post_test(
     body: &Value,
     result: &mut ModelTestResult,
     sent: Instant,
+    reporter: Option<&imperium_api::LocalFailureReporter>,
 ) -> Option<Answer> {
     let http = reqwest::Client::new();
     let mut request = http
@@ -109,8 +115,13 @@ async fn post_test(
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        let detail: String = text.chars().take(300).collect();
-        result.message = Some(format!("the server answered {status}: {detail}"));
+        let recovery = reporter
+            .filter(|_| status.is_server_error())
+            .and_then(|report| report(&text));
+        result.message = Some(recovery.unwrap_or_else(|| {
+            let detail: String = text.chars().take(300).collect();
+            format!("the server answered {status}: {detail}")
+        }));
         return None;
     }
     let answer = match serde_json::from_str::<Value>(&text) {
@@ -144,6 +155,7 @@ async fn lease_local(
     resolved: &imperium_engine::ResolvedModel,
     body: &mut Value,
     result: &mut ModelTestResult,
+    may_retry: bool,
 ) -> Option<(
     (
         Arc<imperium_local::supervisor::Supervisor>,
@@ -160,11 +172,16 @@ async fn lease_local(
         prompt_tokens: Some(64),
         ..LocalRequest::default()
     };
-    let acquired = tokio::time::timeout(
-        TEST_TIMEOUT,
-        supervisor.acquire_with(&resolved.model, "models.test", request),
-    )
-    .await;
+    let acquire = async {
+        if may_retry {
+            supervisor.acquire_for_test(&resolved.model, request).await
+        } else {
+            supervisor
+                .acquire_with(&resolved.model, "models.test", request)
+                .await
+        }
+    };
+    let acquired = tokio::time::timeout(TEST_TIMEOUT, acquire).await;
     let held = match acquired {
         Err(_) => {
             result.message = Some(format!(

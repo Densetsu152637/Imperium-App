@@ -3,6 +3,10 @@
 //! own scratch folder with no project paths, no persistent agent, and web tools that follow the
 //! permission mode while local files outside the working folder stay out of reach.
 
+mod common;
+
+use common::http::sse;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,10 +20,6 @@ use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// What the fake model saw and does: every request's tool names, and every tool result.
 #[derive(Default)]
 struct Seen {
@@ -31,55 +31,47 @@ struct Seen {
 
 /// Calls `tool` with `arguments` once, then answers "Done."
 async fn fake_model(seen: Arc<Mutex<Seen>>, tool: &'static str, arguments: String) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let seen = Arc::clone(&seen);
-            let arguments = arguments.clone();
-            async move {
-                let names = body["tools"]
-                    .as_array()
-                    .map(|tools| {
-                        tools
-                            .iter()
-                            .filter_map(|tool| {
-                                tool["function"]["name"].as_str().map(str::to_string)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
-                let results: Vec<String> = messages
-                    .iter()
-                    .filter(|m| m["role"] == "tool")
-                    .filter_map(|m| m["content"].as_str().map(str::to_string))
-                    .collect();
-                {
-                    let mut seen = seen.lock().unwrap();
-                    seen.tool_names.push(names);
-                    seen.tool_results = results.clone();
-                    seen.system = messages
-                        .first()
-                        .and_then(|m| m["content"].as_str())
-                        .unwrap_or_default()
-                        .to_string();
-                }
-                let reply = if results.is_empty() {
-                    sse(
-                        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",
-                        "function":{"name":tool,"arguments":arguments}}]}}]}),
-                    )
-                } else {
-                    sse(json!({"choices":[{"delta":{"content":"Done."}}]}))
-                };
-                ([("content-type", "text/event-stream")], reply)
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let seen = Arc::clone(&seen);
+        let arguments = arguments.clone();
+        async move {
+            let names = body["tools"]
+                .as_array()
+                .map(|tools| {
+                    tools
+                        .iter()
+                        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let messages = body["messages"].as_array().cloned().unwrap_or_default();
+            let results: Vec<String> = messages
+                .iter()
+                .filter(|m| m["role"] == "tool")
+                .filter_map(|m| m["content"].as_str().map(str::to_string))
+                .collect();
+            {
+                let mut seen = seen.lock().unwrap();
+                seen.tool_names.push(names);
+                seen.tool_results = results.clone();
+                seen.system = messages
+                    .first()
+                    .and_then(|m| m["content"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+            let reply = if results.is_empty() {
+                sse(
+                    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",
+                        "function":{"name":tool,"arguments":arguments}}]}}]}),
+                )
+            } else {
+                sse(json!({"choices":[{"delta":{"content":"Done."}}]}))
+            };
+            ([("content-type", "text/event-stream")], reply)
+        }
+    })
+    .await
 }
 
 fn daemon(home: &Path, base_url: &str, extra: &str) -> Arc<DaemonState> {
@@ -87,15 +79,7 @@ fn daemon(home: &Path, base_url: &str, extra: &str) -> Arc<DaemonState> {
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
@@ -105,8 +89,7 @@ fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, id, method, params);
     match handled.response.expect("an immediate reply").outcome {
         Outcome::Result(value) => Ok(value),
         Outcome::Error(error) => Err(error),

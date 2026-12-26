@@ -37,6 +37,9 @@ impl Supervisor {
         };
         let place = self.placer(&model, Arc::clone(backend));
         let mut state = lock(&self.state);
+        if state.recovery_problem(id).is_some() {
+            return Availability::Unavailable;
+        }
         if let Some(entry) = state.loaded.get(id) {
             return if entry.pool.permits.available_permits() > 0 {
                 Availability::Loaded
@@ -60,6 +63,20 @@ impl Supervisor {
     }
 }
 
+impl Supervisor {
+    /// Starts or reuses a model for the user's explicit test, including one paused after a GPU
+    /// failure. Call this only after authorizing the user action.
+    pub async fn acquire_for_test(
+        &self,
+        id: &str,
+        request: LocalRequest,
+    ) -> Result<LocalLease, String> {
+        self.acquire_slot(id, "models.test", request, AcquireMode::UserTest)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
 impl LocalModels for Supervisor {
     fn availability(&self, id: &str) -> Availability {
         self.availability_of(id, None)
@@ -75,6 +92,9 @@ impl LocalModels for Supervisor {
 
     fn problem(&self, id: &str) -> Option<String> {
         let model = self.model(id)?;
+        if let Some(problem) = self.recovery_problem(id) {
+            return Some(format!("is paused. {problem}"));
+        }
         if let Some(problem) = model.info.load_problem {
             return Some(problem);
         }
@@ -199,7 +219,7 @@ impl LocalModels for Supervisor {
         request: LocalRequest,
     ) -> AcquireFuture<'a> {
         Box::pin(async move {
-            self.acquire_slot(id, holder, request, Reason::Call, true)
+            self.acquire_slot(id, holder, request, AcquireMode::Automatic(Reason::Call))
                 .await
                 .map_err(|error| error.to_string())
         })
@@ -214,7 +234,7 @@ impl LocalModels for Supervisor {
         holder: &'a str,
         request: LocalRequest,
     ) -> LoadedFuture<'a> {
-        Box::pin(self.acquire_slot(id, holder, request, Reason::Call, false))
+        Box::pin(self.acquire_slot(id, holder, request, AcquireMode::LoadedOnly))
     }
 
     fn attach(&self, model: &str, holder: &str) -> LocalPresence {

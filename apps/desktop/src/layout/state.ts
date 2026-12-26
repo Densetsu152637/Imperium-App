@@ -13,6 +13,8 @@ import { cell } from "../shared/cell.ts";
 export type Layout = {
   /** Proportions per split, by key ("columns", "stack.left", ...). */
   sizes: Record<string, number[]>;
+  /** Extra viewport capacity recorded by drags on overflowing stacks, in CSS pixels per full share. */
+  stackScrollRooms?: Record<string, number>;
   /** Which panels sit in which columns, as the panel editor left them; null for the default. */
   arrangement: Arrangement | null;
   /** Panels the user closed. */
@@ -140,5 +142,5 @@ export function updateLayout(patch: Partial<Layout>): void {
  * instead of the global one.
  */
 export function resetLayout(keep: Partial<Layout> = {}): void {
-  updateLayout({ sizes: {}, arrangement: null, hidden: [...DEFAULT_CLOSED], modules: {}, collapsed: [], detached: {}, ...keep });
+  updateLayout({ sizes: {}, stackScrollRooms: {}, arrangement: null, hidden: [...DEFAULT_CLOSED], modules: {}, collapsed: [], detached: {}, ...keep });
 }

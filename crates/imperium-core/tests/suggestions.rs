@@ -3,6 +3,10 @@
 //! it, "never" turns the setting off in the user file, and accepting starts a download whose
 //! model is then ready to switch to.
 
+mod common;
+
+use common::rpc::response_20 as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +17,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::PROTOCOL_VERSION;
-use imperium_protocol::jsonrpc::{Outcome, Response};
+use imperium_protocol::jsonrpc::Outcome;
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -71,15 +75,7 @@ async fn daemon(home: &std::path::Path, suggest: bool) -> Arc<DaemonState> {
          [hardware]\nvram_mb = 8192\nram_mb = 16384\n\
          [workflow]\nenabled = false"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state = DaemonState::new(imperium_config::Paths::under(home), settings, None);
     state.use_hub(imperium_local::hf::Hub::new(fake_hub().await, None));
     state
@@ -129,18 +125,6 @@ async fn suggestions_in_turn(events: &mut broadcast::Receiver<AgentEvent>) -> Ve
         }
     }
     seen
-}
-
-async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
 }
 
 async fn connect(state: &Arc<DaemonState>) -> Connection {

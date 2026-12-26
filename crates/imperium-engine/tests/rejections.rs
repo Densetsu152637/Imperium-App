@@ -5,6 +5,8 @@
 //! kinds the user listed reach the threshold within one turn, the hook is called once, and the
 //! task is taken over: the same conversation and model, tools never widened, at most once.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,8 +17,7 @@ use imperium_config::{HarnessMode, HarnessSettings};
 use imperium_engine::escalation::{
     Binding, BoundHook, EscalationConfig, EscalationHook, Takeover, TaskState,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::{
     AgentEvent, PermissionDecision, ROOT_AGENT, RejectionKind, SessionEvent,
 };
@@ -180,10 +181,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(url: &str, dir: &std::path::Path, escalation: Option<EscalationConfig>) -> Session {
@@ -199,52 +197,15 @@ fn start_with(
 ) -> Session {
     Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(dir).unwrap(),
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url.into(),
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            loop_guard: Default::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
+            model: Some(common::openai_model("m", url.into())),
             pre_approved: vec!["run_command".into()],
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 16,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness,
-            keep_agent_state: true,
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: dir.join(".sessions/s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir).unwrap(),
+                dir.join(".sessions/s.jsonl"),
+            )
         },
         SessionOptions {
             escalation,

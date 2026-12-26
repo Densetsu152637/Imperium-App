@@ -3,6 +3,12 @@
 //! status, one poll per pull request however many sessions follow it, rate limits, and the
 //! live poller.
 
+mod common;
+
+use common::config::unreachable_model_settings as settings;
+use common::rpc::response_20 as call;
+use common::rpc::result;
+
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,22 +24,6 @@ use tokio::sync::broadcast;
 const TOKEN: &str = "ghp_PRMONITORSENTINEL0123456789abcdef";
 const REPO: &str = "owner/repo";
 const URL: &str = "https://github.com/owner/repo/pull/7";
-
-fn settings(extra: &str) -> imperium_config::Settings {
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            format!(
-                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n{extra}"
-            )
-            .parse()
-            .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
-}
 
 /// A folder that is a git repository whose `origin` is `url`.
 fn repository(url: &str) -> tempfile::TempDir {
@@ -174,29 +164,10 @@ impl World {
     }
 }
 
-async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
-}
-
 async fn shake(connection: &mut Connection) {
     let handshake = json!({"client": {"name": "test", "version": "0"},
                            "protocol": {"major": 0, "minor": 58}});
     result(call(connection, 1, "system.handshake", handshake).await);
-}
-
-fn result(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
 }
 
 fn error(response: Response) -> (i32, String) {

@@ -10,6 +10,7 @@ import type {
   DownloadJob,
   EnvironmentListResult,
   InitiativeNotice,
+  LocalModelListResult,
   ModelResidency,
   RuntimeInstallJob,
   SessionEventParams,
@@ -117,9 +118,21 @@ const sessionCreated = (ctx: NotificationContext): NotificationHandler => (param
   window.setTimeout(() => followCreated(ctx, params as SessionSummary), 500);
 };
 
-const modelResidency = (ctx: NotificationContext): NotificationHandler => (params) => {
-  const move = params as ModelResidency;
-  ctx.setResidency((all) => applyResidency(all, move, Date.now()));
+const modelResidency = (ctx: NotificationContext): NotificationHandler => {
+  let listingRequest = 0;
+  return (params) => {
+    const move = params as ModelResidency;
+    ctx.setResidency((all) => applyResidency(all, move, Date.now()));
+    if (move.reason !== "crashed" && !(move.ok && move.action === "load" && move.reason === "request")) return;
+    const request = ++listingRequest;
+    void ctx.client.call<LocalModelListResult>("models.local").then(
+      (models) => {
+        // The daemon can finish an older read after a newer recovery snapshot.
+        if (request === listingRequest && ctx.live()) ctx.setLocalModels(models);
+      },
+      () => undefined,
+    );
+  };
 };
 
 const downloadProgress = (ctx: NotificationContext): NotificationHandler => (params) => {

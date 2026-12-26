@@ -1,6 +1,8 @@
 //! A thinking model's reasoning streams as `thinking_delta` events closed by
 //! `thinking_finished`, and stays display-only: it never goes back into a later request.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -62,8 +64,6 @@ fn spawn(thinker: Arc<Thinker>, dir: &std::path::Path) -> Session {
         Arc::clone(&thinker) as Arc<dyn ChatClient>
     });
     Session::spawn(SessionConfig {
-        id: "thinking".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "custom:model-x".into(),
             endpoint: Endpoint {
@@ -77,37 +77,13 @@ fn spawn(thinker: Arc<Thinker>, dir: &std::path::Path) -> Session {
             kind: "thinker".into(),
             reasoning: Some(true),
         }),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 3,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join("journal.jsonl"),
+        ..common::session_config(
+            "thinking".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join("journal.jsonl"),
+        )
     })
     .unwrap()
 }

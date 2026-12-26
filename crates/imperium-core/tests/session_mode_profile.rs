@@ -2,12 +2,14 @@
 //! the chat default of Home, chat named by the caller, and the chat a custom environment falls
 //! back to when code cannot run all keep the profile's tools and instructions.
 
+mod common;
+
+use common::rpc::reply_message_60 as rpc;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
@@ -31,10 +33,7 @@ async fn recording_model(requests: Requests) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 /// Writes the user's agent file `name`, narrowed to `Read`; `harness` is its extra front matter.
@@ -93,22 +92,6 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
     connection
 }
 
-async fn rpc(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Response { outcome, .. } = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)
-            .await
-            .expect("the reply arrives"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
-}
-
 async fn create(connection: &mut Connection, params: Value) -> String {
     rpc(connection, "session.create", params)
         .await
@@ -143,19 +126,7 @@ fn recorded_profile(home: &Path, id: &str) -> Value {
 async fn assert_narrowed(state: &Arc<DaemonState>, id: &str, requests: &Requests) -> Vec<String> {
     requests.lock().unwrap().clear();
     let session = state.session(id).expect("the session runs");
-    let mut events = session.subscribe();
-    session.send("hello".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends");
+    common::events::finish_turn(&session, "hello").await;
     let sent = requests.lock().unwrap().clone();
     let first = sent.first().expect("the model was called");
     let tools: Vec<&str> = first["tools"]

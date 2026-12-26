@@ -49,7 +49,7 @@ type Props = {
   /** Back to the root's transcript. */
   onBack: () => void;
   /** Messages the subagent: queued or steering while it runs, a follow-up once it has finished. */
-  onSend: (text: string, mode: SendMode, attachments: Attachment[]) => void;
+  onSend: (text: string, mode: SendMode, attachments: Attachment[]) => Promise<boolean>;
   /** Edits, removes, or steers a message waiting for the subagent. */
   onChangeQueued: (id: string, change: QueueChange) => void;
   onRespond: (requestId: number, decision: PermissionDecision) => void;
@@ -66,30 +66,15 @@ type Props = {
   /** Stops the session's work, from the subagent's status line. */
   onStop?: () => void;
   client?: DaemonClient | null;
+  offline: boolean;
   runtimeInstall?: RuntimeInstallJob | null;
   /** The latest `model.residency` move made for each local model, which the status line words. */
   residency?: Residency;
 };
 
-export function AgentView({
-  session,
-  task,
-  onBack,
-  onSend,
-  onChangeQueued,
-  onRespond,
-  onAlwaysAllow,
-  onAnswer,
-  onResume,
-  onCancel,
-  onKeep,
-  onRetire,
-  onAsk,
-  onStop,
-  client = null,
-  runtimeInstall = null,
-  residency = {},
-}: Props) {
+export function AgentView(props: Props) {
+  const { session, task, onBack, onSend, onChangeQueued, onKeep, onRetire, onAsk, client = null,
+    offline, runtimeInstall = null, residency = {} } = props;
   const settings = useSettings();
   const aliases = useModelNames();
   const [busyAction, setBusyAction] = useState(false);
@@ -114,7 +99,6 @@ export function AgentView({
           name: (id) => modelName(aliases, id),
         })
       : null;
-  const name = (id: string) => agentName(session, id);
 
   // Follows the subagent's newest output until the reader scrolls up.
   const last = task.entries.at(-1);
@@ -126,7 +110,7 @@ export function AgentView({
   });
   const send: Props["onSend"] = (text, mode, attachments) => {
     follow.resume();
-    onSend(text, mode, attachments);
+    return onSend(text, mode, attachments);
   };
 
   // Escape (outside a text field) goes back to the session.
@@ -150,111 +134,13 @@ export function AgentView({
 
   return (
     <div className="session agent-view">
-      <header className="session-top">
-        <div className="session-head">
-          <nav className="agent-crumbs" aria-label="Breadcrumb">
-            <button
-              type="button"
-              className="ghost agent-back"
-              onClick={onBack}
-              title="Back to the session (Esc)"
-              aria-label={`Back to ${sessionTitle(session)}`}
-            >
-              <ArrowLeft aria-hidden="true" />
-              <span className="agent-crumb-session">{sessionTitle(session)}</span>
-            </button>
-            <span className="agent-crumb-separator" aria-hidden="true">
-              /
-            </span>
-            <h3 className="session-title" title={`${task.title} (${task.taskId})`} aria-current="page">
-              {task.title}
-            </h3>
-          </nav>
-          <span
-            className={`badge ${status}`}
-            title={stopped && running ? "Halted while the session is stopped" : undefined}
-          >
-            {status}
-          </span>
-          {paused && onResume && !archived && (
-            <button
-              type="button"
-              className="primary small"
-              disabled={busyAction}
-              onClick={() => act(() => onResume(task.taskId, RESUME_TEXT))}
-              title="Resume from where it paused, with its saved conversation"
-            >
-              <Play aria-hidden="true" /> {busyAction ? "Working…" : "Resume"}
-            </button>
-          )}
-          {paused && onCancel && !archived && (
-            <Menu
-              label={`More for ${task.title}`}
-              items={[
-                {
-                  label: "Cancel",
-                  icon: CircleX,
-                  danger: true,
-                  disabled: busyAction,
-                  reason: busyAction ? "wait for the action in progress" : undefined,
-                  title: "End it without resuming",
-                  onSelect: () => act(() => onCancel(task.taskId)),
-                },
-              ]}
-            />
-          )}
-        </div>
-      </header>
+      <AgentHeader {...props} {...{ archived, stopped, running, paused, status, busyAction, act }} />
 
       {task.plan && <PlanView plan={task.plan} />}
 
       <KnowledgeSection session={session} task={task} onKeep={onKeep} onRetire={onRetire} onAsk={onAsk} />
 
-      <div className="conversation" aria-live="polite" ref={follow.ref}>
-        {items.map((item) =>
-          item.kind === "tools" ? (
-            <ToolGroup key={item.index} calls={item.calls} />
-          ) : item.kind === "program" ? (
-            <ProgramCard key={item.index} program={item.program} calls={item.calls} />
-          ) : (
-            <EntryView
-              key={item.index}
-              entry={item.entry}
-              rendered={settings.renderMarkdown}
-              onRespond={onRespond}
-              onAlwaysAllow={onAlwaysAllow}
-              onAnswer={onAnswer}
-              agentName={name}
-            />
-          ),
-        )}
-        {requests.map((entry, index) => (
-          <EntryView
-            key={`request-${index}`}
-            entry={entry}
-            rendered={settings.renderMarkdown}
-            onRespond={onRespond}
-            onAlwaysAllow={onAlwaysAllow}
-            onAnswer={onAnswer}
-            agentName={name}
-          />
-        ))}
-        {wait ? (
-          <WaitLine view={wait} onStop={onStop} />
-        ) : (
-          running && !stopped && <p className="working">Working…</p>
-        )}
-        {task.status === "failed" && task.report && (
-          <Notice tone="danger" className="entry-notice">
-            {task.report}
-          </Notice>
-        )}
-        {paused && (
-          <Notice tone="info" className="entry-notice">
-            Paused for a steering message to the root agent. Resume it, message it to re-brief it, or cancel it.
-          </Notice>
-        )}
-      </div>
+      <AgentTranscript {...props} {...{ items, requests, wait, userMarkdown: settings.renderMarkdown, follow, running, stopped, paused }} />
       <JumpToLatest follow={follow} />
 
       {task.queue.length > 0 && <QueueView queue={task.queue} busy={running} onChange={onChangeQueued} />}
@@ -267,18 +153,159 @@ export function AgentView({
         client={client}
         placeholder={agentComposerHint(task.title, task.status, settings.sendKey === "enter")}
         onSend={send}
+        offline={offline}
       />
 
-      <footer className="session-footer" aria-label="Subagent status">
-        <span className="muted agent-footer-id" title={task.brief}>
-          {task.taskId} · <ModelName name={task.model} />
-        </span>
-        <span className="session-footer-spacer" />
-        {elapsed !== null && <span className="muted">{formatElapsed(elapsed)}</span>}
-        <span className="session-cost muted" title="Subagent cost">
-          {formatCost(task.costUsd)}
-        </span>
-      </footer>
+      <AgentFooter task={task} elapsed={elapsed} />
     </div>
+  );
+}
+
+type AgentHeaderProps = Pick<Props, "session" | "task" | "onBack" | "onResume" | "onCancel"> & {
+  archived: boolean;
+  stopped: boolean;
+  running: boolean;
+  paused: boolean;
+  status: ReturnType<typeof shownTaskStatus>;
+  busyAction: boolean;
+  act: (action: () => Promise<unknown>) => void;
+};
+
+function AgentHeader({ session, task, onBack, onResume, onCancel, archived, stopped, running,
+  paused, status, busyAction, act }: AgentHeaderProps) {
+  return (
+    <header className="session-top">
+      <div className="session-head">
+        <nav className="agent-crumbs" aria-label="Breadcrumb">
+          <button
+            type="button"
+            className="ghost agent-back"
+            onClick={onBack}
+            title="Back to the session (Esc)"
+            aria-label={`Back to ${sessionTitle(session)}`}
+          >
+            <ArrowLeft aria-hidden="true" />
+            <span className="agent-crumb-session">{sessionTitle(session)}</span>
+          </button>
+          <span className="agent-crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <h3 className="session-title" title={`${task.title} (${task.taskId})`} aria-current="page">
+            {task.title}
+          </h3>
+        </nav>
+        <span
+          className={`badge ${status}`}
+          title={stopped && running ? "Halted while the session is stopped" : undefined}
+        >
+          {status}
+        </span>
+        {paused && onResume && !archived && (
+          <button
+            type="button"
+            className="primary small"
+            disabled={busyAction}
+            onClick={() => act(() => onResume(task.taskId, RESUME_TEXT))}
+            title="Resume from where it paused, with its saved conversation"
+          >
+            <Play aria-hidden="true" /> {busyAction ? "Working…" : "Resume"}
+          </button>
+        )}
+        {paused && onCancel && !archived && (
+          <Menu
+            label={`More for ${task.title}`}
+            items={[
+              {
+                label: "Cancel",
+                icon: CircleX,
+                danger: true,
+                disabled: busyAction,
+                reason: busyAction ? "wait for the action in progress" : undefined,
+                title: "End it without resuming",
+                onSelect: () => act(() => onCancel(task.taskId)),
+              },
+            ]}
+          />
+        )}
+      </div>
+    </header>
+  );
+}
+
+type AgentTranscriptProps = Pick<Props, "session" | "task" | "onRespond" | "onAlwaysAllow" | "onAnswer" | "onStop"> & {
+  items: ReturnType<typeof groupToolRuns<SessionState["entries"][number]>>;
+  requests: SessionState["entries"];
+  wait: ReturnType<typeof describeWait>;
+  userMarkdown: boolean;
+  follow: ReturnType<typeof useFollowScroll>;
+  running: boolean;
+  stopped: boolean;
+  paused: boolean;
+};
+
+function AgentTranscript({ session, task, onRespond, onAlwaysAllow, onAnswer, onStop,
+  items, requests, wait, userMarkdown, follow, running, stopped, paused }: AgentTranscriptProps) {
+  const name = (id: string) => agentName(session, id);
+  return (
+    <div className="conversation" aria-live="polite" ref={follow.ref}>
+      {items.map((item) =>
+        item.kind === "tools" ? (
+          <ToolGroup key={item.index} calls={item.calls} />
+        ) : item.kind === "program" ? (
+          <ProgramCard key={item.index} program={item.program} calls={item.calls} />
+        ) : (
+          <EntryView
+            key={item.index}
+            entry={item.entry}
+            rendered={userMarkdown}
+            onRespond={onRespond}
+            onAlwaysAllow={onAlwaysAllow}
+            onAnswer={onAnswer}
+            agentName={name}
+          />
+        ),
+      )}
+      {requests.map((entry, index) => (
+        <EntryView
+          key={`request-${index}`}
+          entry={entry}
+          rendered={userMarkdown}
+          onRespond={onRespond}
+          onAlwaysAllow={onAlwaysAllow}
+          onAnswer={onAnswer}
+          agentName={name}
+        />
+      ))}
+      {wait ? (
+        <WaitLine view={wait} onStop={onStop} />
+      ) : (
+        running && !stopped && <p className="working">Working…</p>
+      )}
+      {task.status === "failed" && task.report && (
+        <Notice tone="danger" className="entry-notice">
+          {task.report}
+        </Notice>
+      )}
+      {paused && (
+        <Notice tone="info" className="entry-notice">
+          Paused for a steering message to the root agent. Resume it, message it to re-brief it, or cancel it.
+        </Notice>
+      )}
+    </div>
+  );
+}
+
+function AgentFooter({ task, elapsed }: { task: TaskState; elapsed: ReturnType<typeof taskElapsed> }) {
+  return (
+    <footer className="session-footer" aria-label="Subagent status">
+      <span className="muted agent-footer-id" title={task.brief}>
+        {task.taskId} · <ModelName name={task.model} />
+      </span>
+      <span className="session-footer-spacer" />
+      {elapsed !== null && <span className="muted">{formatElapsed(elapsed)}</span>}
+      <span className="session-cost muted" title="Subagent cost">
+        {formatCost(task.costUsd)}
+      </span>
+    </footer>
   );
 }
