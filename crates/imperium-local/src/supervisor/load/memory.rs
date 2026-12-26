@@ -64,6 +64,8 @@ pub(super) struct Attempt {
     /// What the server is started with: `launch`, its pool cut when `squeezed`.
     pub(super) served: ModelLaunch,
     pub(super) squeezed: bool,
+    /// Its pool is balanced ([`ServedPool::balanced`]).
+    pub(super) balanced: bool,
     pub(super) drafting: Drafting,
     /// Where it goes and what it holds there: the memory its plan leaves free is not held.
     pub(super) placement: Placement,
@@ -75,10 +77,10 @@ impl Attempt {
         launch: ModelLaunch,
         drafting: Drafting,
         mut placement: Placement,
-        served_pool: u32,
+        pool: ServedPool,
         reserve_bytes: u64,
     ) -> Self {
-        let (served, squeezed) = squeezed_launch(model, &launch, served_pool);
+        let (served, squeezed) = squeezed_launch(model, &launch, pool);
         // The planner counts the reserve with the overhead, which is in RAM without a GPU layer.
         let side = if placement.gpu_layers == 0 {
             &mut placement.ram_bytes
@@ -91,6 +93,7 @@ impl Attempt {
             launch,
             served,
             squeezed,
+            balanced: pool.balanced,
             drafting,
             placement,
         }
@@ -128,6 +131,14 @@ impl Supervisor {
             && !self.budget().unified
             && self.cpu_slots(id).is_none()
             && !self.in_tuning_trial(id)
+    }
+
+    /// `tokens` as the pool `id` is started with.
+    pub(super) fn served_pool(&self, id: &str, tokens: u32) -> ServedPool {
+        ServedPool {
+            tokens,
+            balanced: self.balance(id).is_some(),
+        }
     }
 
     /// Whether a start of the load `boot` belongs to paused the model. The user's test of a paused
@@ -219,6 +230,7 @@ impl Supervisor {
         let launch = self.launch(&model.id);
         let drafting = self.drafting(model, &launch, launch.pool_tokens);
         let (placement, pool) = self.estimate_in(model, false)?;
+        let pool = self.served_pool(&model.id, pool);
         let attempt = Attempt::new(model, launch, drafting, placement, pool, bytes);
         (attempt.placement.vram_bytes < was.vram_bytes).then_some(attempt)
     }

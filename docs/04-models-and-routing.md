@@ -1020,7 +1020,9 @@ model and the machine allow (`imperium-local/src/context.rs`):
     swapped out (or asked to let go) before any window shrinks, under the usual
     [residency rules](#residency-controller-implemented). The same holds when the model is loaded
     for a waiting call: its pool is not cut below what that call needs while an idle model could
-    make the room. A model that is generating stays, and growing ahead of a call that has not
+    make the room. When the pool is cut to fit beside an idle model because the waiting call fits
+    there, the window stays whole: the idle model gives way at the call that needs more. A model
+    that is generating stays, and growing ahead of a call that has not
     come swaps nothing out.
   - *When a larger pool is not to be had*, because another program or a generating model holds the
     GPU memory or a larger pool did not start, **the window really is smaller**: it is the pool

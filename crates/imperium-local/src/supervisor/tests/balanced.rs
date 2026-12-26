@@ -72,7 +72,7 @@ pub(super) fn balanced() -> (Arc<Supervisor>, Arc<FakeLauncher>) {
 }
 
 /// [`balanced`] with a second model, `small`, that takes about 5 GiB of the card. The balanced one
-/// fits beside it with a pool of up to about 230,000 tokens.
+/// fits beside it with a pool of up to about 170,000 tokens.
 pub(super) fn balanced_beside_small() -> (Arc<Supervisor>, Arc<FakeLauncher>) {
     let mut settings = global_settings();
     settings

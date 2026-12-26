@@ -284,7 +284,7 @@ impl Supervisor {
             launch,
             drafting,
             placement,
-            served_pool,
+            self.served_pool(&model.id, served_pool),
             reserve_bytes,
         );
         let fixed = Fixed {
@@ -317,7 +317,7 @@ impl Supervisor {
             Arc::clone(&self.changed),
             (!cpu_pinned).then(|| self.device_failure(&model.id)),
         );
-        if self.balance(&model.id).is_some() {
+        if attempt.balanced {
             pool.turns.switch_on();
         }
         let restorable = key.map_or(0, |key| self.reserve_saved_slots(&pool, key));
@@ -457,18 +457,29 @@ struct BootFailure {
     seconds: f64,
 }
 
+/// The pool a server is started with.
+#[derive(Clone, Copy)]
+struct ServedPool {
+    tokens: u32,
+    /// It is balanced, so it can grow when a call needs more.
+    balanced: bool,
+}
+
 /// A pool cut to keep the layers on the GPU beside the loaded models: one agent may use at most
-/// all of it. `launch` stays what the settings ask, so the model is not taken for stale.
-/// Returns what the server is started with and whether the pool was cut.
+/// all of it. Not so a balanced one, which grows later when what it was cut beside gives way; it
+/// is the window only once it is found unable to ([`Loaded::window`]). `launch` stays what the
+/// settings ask, so the model is not taken for stale. Returns what the server is started with and
+/// whether the pool was cut.
 fn squeezed_launch(
     model: &LocalModel,
     launch: &ModelLaunch,
-    served_pool: u32,
+    pool: ServedPool,
 ) -> (ModelLaunch, bool) {
+    let served_pool = pool.tokens;
     let squeezed = served_pool < launch.pool_tokens;
     let served = ModelLaunch {
         pool_tokens: served_pool,
-        context: if squeezed {
+        context: if squeezed && !pool.balanced {
             launch.context.min(served_pool.max(1))
         } else {
             launch.context

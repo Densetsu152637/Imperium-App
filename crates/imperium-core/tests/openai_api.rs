@@ -183,7 +183,7 @@ fn tiny_model() -> LocalModel {
 }
 
 /// 30 GiB, of which 24 GiB are the experts of its 40 layers. The 24 GiB card holds its other
-/// weights beside a window of about 96,000 tokens, and it starts with a KV pool of about 74,000.
+/// weights beside a window of about 114,700 tokens, and it starts with a KV pool of about 79,300.
 fn moe_model() -> LocalModel {
     LocalModel {
         id: "moe".into(),
