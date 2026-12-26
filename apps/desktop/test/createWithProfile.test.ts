@@ -30,17 +30,17 @@ function connection(answer: (params: SessionCreateParams) => SessionCreateResult
 /** The daemon's `-32005` as the web client rejects with it (an `RpcError`). */
 const forbidden = (message: string) => Object.assign(new Error(message), { code: -32005 });
 
-test("a picked profile is sent as harness on the app's own connection", async () => {
+test("a picked profile is sent as profile on the app's own connection", async () => {
   const webview = connection();
   const own = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", harness: "emperor" }, false);
-  assert.deepEqual(own.sent, [{ environment_id: "env", harness: "emperor" }]);
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "emperor" }, false);
+  assert.deepEqual(own.sent, [{ environment_id: "env", profile: "emperor" }]);
   assert.deepEqual(webview.sent, []);
   assert.deepEqual(outcome, { ok: true, value: { created: CREATED, viaOwn: true, refused: null } });
 });
 
 test("native and no profile stay on the webview's connection", async () => {
-  for (const params of [{ environment_id: "env", harness: "native" }, { environment_id: "env" }]) {
+  for (const params of [{ environment_id: "env", profile: "native" }, { environment_id: "env" }]) {
     const webview = connection();
     const own = connection();
     const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, params, false);
@@ -52,18 +52,18 @@ test("native and no profile stay on the webview's connection", async () => {
 
 test("outside the desktop app the profile is an ordinary call on the webview's connection", async () => {
   const webview = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: null }, { environment_id: "env", harness: "emperor" }, false);
-  assert.deepEqual(webview.sent, [{ environment_id: "env", harness: "emperor" }]);
+  const outcome = await createWithProfile({ webview: webview.caller, own: null }, { environment_id: "env", profile: "emperor" }, false);
+  assert.deepEqual(webview.sent, [{ environment_id: "env", profile: "emperor" }]);
   assert.equal(outcome.ok && outcome.value.viaOwn, false);
 });
 
 test("refused on a connection that is not the local socket, the session runs native and the refusal is returned", async () => {
   const words = "only a process of your own on the local socket may select a session's harness";
-  const webview = connection((params) => (params.harness === "emperor" ? forbidden(words) : CREATED));
-  const outcome = await createWithProfile({ webview: webview.caller, own: null }, { environment_id: "env", harness: "emperor" }, false);
+  const webview = connection((params) => (params.profile === "emperor" ? forbidden(words) : CREATED));
+  const outcome = await createWithProfile({ webview: webview.caller, own: null }, { environment_id: "env", profile: "emperor" }, false);
   assert.deepEqual(webview.sent, [
-    { environment_id: "env", harness: "emperor" },
-    { environment_id: "env", harness: "native" },
+    { environment_id: "env", profile: "emperor" },
+    { environment_id: "env", profile: "native" },
   ]);
   assert.deepEqual(outcome, { ok: true, value: { created: CREATED, viaOwn: false, refused: words } });
 });
@@ -73,22 +73,22 @@ test("a window attached to another daemon: the app's refusal also leads to a nat
     "this window is attached to another imperium-core than the one on this computer's local socket, and the app makes these calls only to its own: nothing was sent.";
   const own = connection(() => new Error(words));
   const webview = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", harness: "consul" }, false);
-  assert.deepEqual(webview.sent, [{ environment_id: "env", harness: "native" }]);
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "consul" }, false);
+  assert.deepEqual(webview.sent, [{ environment_id: "env", profile: "native" }]);
   assert.equal(outcome.ok && outcome.value.refused, words);
 });
 
 test("the refusal shown is the daemon's own words, without the app connection's error prefix", async () => {
   const own = connection(() => new Error("imperium-core returned error -32005: nobody may select a session's harness on a daemon in server mode"));
   const webview = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", harness: "emperor" }, false);
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "emperor" }, false);
   assert.equal(outcome.ok && outcome.value.refused, "nobody may select a session's harness on a daemon in server mode");
 });
 
 test("any other refusal creates nothing, and no other profile is tried", async () => {
   const own = connection(() => new Error("imperium-core returned error -32602: user:broken does not compile"));
   const webview = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", harness: "user:broken" }, false);
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "user:broken" }, false);
   assert.equal(own.sent.length, 1);
   assert.deepEqual(webview.sent, []);
   assert.equal(outcome.ok, false);
@@ -98,9 +98,9 @@ test("any other refusal creates nothing, and no other profile is tried", async (
 test("in an environment that allows more, the native retry stays on the app's own connection and its refusal is the answer", async () => {
   const own = connection(() => forbidden("nobody may select a session's harness on a daemon in server mode"));
   const webview = connection();
-  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", harness: "emperor" }, true);
+  const outcome = await createWithProfile({ webview: webview.caller, own: own.caller }, { environment_id: "env", profile: "emperor" }, true);
   assert.deepEqual(
-    own.sent.map((params) => params.harness),
+    own.sent.map((params) => params.profile),
     ["emperor", "native"],
   );
   assert.deepEqual(webview.sent, []);

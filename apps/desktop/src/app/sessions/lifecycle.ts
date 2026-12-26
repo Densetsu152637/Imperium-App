@@ -78,7 +78,7 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
     ...(worktree ? { worktree: true } : {}),
     ...(subfolder ? { subfolder } : {}),
     ...(readOnly ? { read_only: true } : {}),
-    ...(profile !== null ? { harness: profile } : {}),
+    ...(profile !== null ? { profile } : {}),
   };
   // A session in an environment whose own permissions allow more, or on a profile other than
   // native, is the user's own call: the daemon answers it only on the app's own connection, which
@@ -91,7 +91,7 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
   if (viaOwn) await client.call<SessionSubscribeResult>("session.subscribe", { session_id: created.session_id });
   if (refused !== null && profile !== null) ctx.report(new Error(`This connection may not choose a Ratio profile, so the session runs without one. Imperium Core said: ${refused}`), `${profileLabel(profile)} was not used`);
   ctx.known.current.add(created.session_id);
-  const summary = createdSummary(ctx, created, env.folders[0], readOnly, wide, params.harness === undefined ? null : refused === null ? params.harness : NATIVE);
+  const summary = createdSummary(ctx, created, env.folders[0], readOnly, wide, params.profile === undefined ? null : refused === null ? params.profile : NATIVE);
   ctx.setSessions((all) => ({ ...all, [created.session_id]: newSession(summary, Date.now()) }));
   ctx.setSelected(created.session_id);
   ctx.setEnvId(env.id);

@@ -68,11 +68,11 @@ const userChoice = (harness: string | undefined): boolean => harness !== undefin
  */
 export async function createWithProfile(callers: Callers, params: SessionCreateParams, wide: boolean): Promise<Result<Created, unknown>> {
   const create = async (sent: SessionCreateParams, refused: string | null): Promise<Result<Created, unknown>> => {
-    const own = (wide || userChoice(sent.harness)) && callers.own !== null ? callers.own : null;
+    const own = (wide || userChoice(sent.profile)) && callers.own !== null ? callers.own : null;
     const answer = await settle((own ?? callers.webview).call<SessionCreateResult>("session.create", sent));
     return answer.ok ? { ok: true, value: { created: answer.value, viaOwn: own !== null, refused } } : answer;
   };
   const first = await create(params, null);
-  if (first.ok || !userChoice(params.harness) || !notLocalRefusal(first.error)) return first;
-  return create({ ...params, harness: NATIVE }, refusalWords(first.error));
+  if (first.ok || !userChoice(params.profile) || !notLocalRefusal(first.error)) return first;
+  return create({ ...params, profile: NATIVE }, refusalWords(first.error));
 }

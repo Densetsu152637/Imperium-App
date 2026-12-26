@@ -55,7 +55,7 @@ export function fakeHarnesses(daemon: FakeDaemon, { enabled = true, select = "na
   if (!refuseProfiles) return;
   const create = daemon.handler("session.create");
   daemon.on("session.create", (params) => {
-    const harness = (params as SessionCreateParams).harness;
+    const harness = (params as SessionCreateParams).profile;
     if (harness !== undefined && harness !== "native") {
       throw new RpcFailure(
         FORBIDDEN,

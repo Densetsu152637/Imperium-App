@@ -76,7 +76,7 @@ test("an untouched default is left to the daemon, which starts native where an e
   // The environment's own file turned Ratio off: an explicit profile is refused, the default degrades.
   const create = daemon.handler("session.create");
   daemon.on("session.create", (params) => {
-    if ((params as { harness?: string }).harness !== undefined) {
+    if ((params as { profile?: string }).profile !== undefined) {
       throw new RpcFailure(INVALID_PARAMS, "ratio.enabled is off in this environment's configuration");
     }
     return create?.(params);
@@ -97,7 +97,7 @@ test("the picker starts on the settings default, and picking another leaves the 
   await expect(page.getByRole("listbox", { name: "Profile" }).getByRole("option", { name: /^Consul/ })).toContainText("Your default");
   await page.getByRole("listbox", { name: "Profile" }).getByRole("option", { name: /^Native/ }).click();
   await session.getByRole("button", { name: "Start session" }).click();
-  await expect.poll(() => daemon.called("session.create")).toEqual([{ environment_id: "env-demo", harness: "native" }]);
+  await expect.poll(() => daemon.called("session.create")).toEqual([{ environment_id: "env-demo", profile: "native" }]);
   expect(daemon.called("config.set")).toEqual([]);
   // The native loop is no profile: nothing is named under the message box.
   await expect(session.getByText(/ profile$/)).toHaveCount(0);
@@ -119,8 +119,8 @@ test("refused on a connection that is not the local socket: the session runs nat
   await expect(toast).toContainText("only a process of your own on the local socket may select a session's harness");
   await expect(toast).not.toContainText("-32005");
   expect(daemon.called("session.create")).toEqual([
-    { environment_id: "env-demo", harness: "emperor" },
-    { environment_id: "env-demo", harness: "native" },
+    { environment_id: "env-demo", profile: "emperor" },
+    { environment_id: "env-demo", profile: "native" },
   ]);
   await expect(session.getByText("Emperor profile")).toHaveCount(0);
 });
@@ -134,7 +134,7 @@ test("any other rejection shows the daemon's error and creates no session", asyn
   await choose(page, session, "Profile", /^Emperor/);
   await session.getByRole("button", { name: "Start session" }).click();
   await expect(session.getByRole("alert").filter({ hasText: "does not compile" })).toBeVisible();
-  expect(daemon.called("session.create")).toEqual([{ environment_id: "env-demo", harness: "emperor" }]);
+  expect(daemon.called("session.create")).toEqual([{ environment_id: "env-demo", profile: "emperor" }]);
   await expect(session.getByRole("heading", { name: "New session" })).toBeVisible();
 });
 

@@ -32,6 +32,9 @@ export function covers(budget: Budget, environmentId: string | null, spec: strin
     case "source":
       // Calls that come through an entry point (the local API) are not a session's.
       return false;
+    case "agent":
+      // Per-agent budgets cannot be set yet.
+      return false;
   }
 }
 

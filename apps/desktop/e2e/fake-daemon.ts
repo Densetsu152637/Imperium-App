@@ -346,7 +346,7 @@ export class FakeDaemon {
     this.on("session.list", (): SessionListResult => ({ sessions: this.sessions }));
     // A new session in an environment: listed, announced (`session.created`) and answered.
     this.on("session.create", (params): SessionCreateResult => {
-      const { environment_id, model, harness } = params as SessionCreateParams;
+      const { environment_id, model, profile: harness } = params as SessionCreateParams;
       const environment = this.environments.find((env) => env.id === environment_id) ?? this.environments[0];
       const session: SessionSummary = {
         ...fakeSession(`s${this.sessions.length + 1}`, "", environment.folders[0]),
