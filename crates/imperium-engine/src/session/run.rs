@@ -316,7 +316,19 @@ fn restore_root(
     // kept turn was restored from has to be saved as the turn boundary it never reached.
     let (mut continued, mut again, mut unsaved) = (false, false, false);
     if let Some(held) = held {
-        let (messages, parts) = crate::stored::load(held.messages);
+        let (mut messages, parts) = crate::stored::load(held.messages);
+        // The copy a stop held has no open call. The rounds a turn kept as it ran may have one,
+        // when a tool was still running as the daemon went down: it gets a result that says
+        // what is known of it, and is not run again.
+        let unknown = close_kept_turn(shared, &mut messages, held.events);
+        if unknown > 0 {
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::Notice {
+                    message: super::recover::unknown_notice(unknown),
+                },
+            );
+        }
         root.restore_recorded(messages, parts);
         // The turn goes on without a new manifest, so what it had loaded is told here.
         shared
@@ -327,9 +339,7 @@ fn restore_root(
         let (mut messages, parts) = crate::stored::load(kept.messages);
         // A call the kept round had not finished gets a result that says what is known of it:
         // the session runs none of them again.
-        let unknown = shared
-            .emitter
-            .with_history(|history| super::recover::close_open_calls(&mut messages, history));
+        let unknown = close_kept_turn(shared, &mut messages, kept.events);
         let answered = super::recover::answered(&messages);
         root.restore_recorded(messages, parts);
         let before = shared
@@ -352,11 +362,7 @@ fn restore_root(
                 shared.emitter.emit(
                     ROOT_AGENT,
                     SessionEvent::Notice {
-                        message: format!(
-                            "{unknown} call(s) of that turn had started and have no saved \
-                             result. The model is told that their outcome is unknown; they are \
-                             not run again automatically."
-                        ),
+                        message: super::recover::unknown_notice(unknown),
                     },
                 );
             }
@@ -445,6 +451,28 @@ fn restore_root(
     }
     shared.agents.mark_interrupted(&interrupted);
     is_held || continued
+}
+
+/// Brings a kept turn's conversation in line with the journal before it is restored: every call
+/// its last round left open gets a result that says what is known of it, and calls the journal
+/// shows after the copy was written (`events`; a later keep failed) are told in a message at the
+/// end. Returns how many calls have an unknown outcome. The session runs none of them again.
+fn close_kept_turn(
+    shared: &Shared,
+    messages: &mut Vec<imperium_api::ChatMessage>,
+    events: Option<usize>,
+) -> usize {
+    shared.emitter.with_history(|history| {
+        let mut unknown = super::recover::close_open_calls(messages, history);
+        if let Some(since) = events {
+            let later = super::recover::unrecorded_calls(history, since, messages);
+            if !later.is_empty() {
+                unknown += later.len();
+                messages.push(super::recover::unrecorded_message(&later));
+            }
+        }
+        unknown
+    })
 }
 
 /// Passes the user's answer to a permission request on. An answer to a request that was taken

@@ -80,6 +80,9 @@ pub(crate) fn restore_review(
         },
     );
     if restored {
+        // Restricted in memory alone, as when it began: not kept to go on after another restart
+        // as it runs. The copy the stop holds stays, and goes on only when someone resumes it.
+        session.keep_turns(false);
         set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
         tracing::info!(agent = agent_id, "a stopped review is restricted again");
     }

@@ -125,6 +125,9 @@ fn send_review(
     agent_id: &str,
     message: String,
 ) -> Result<(), String> {
+    // The review's limits live in memory alone, so a restart lifts them: its turn must be cut
+    // off by a restart, never kept on disk and continued in the user's mode.
+    session.keep_turns(false);
     set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
     if session.send(message).is_err() {
         conclude(daemon, agent_id, Err("the agent's session closed".into()));
@@ -222,9 +225,12 @@ pub(super) fn conclude_review(
     }
     if let Some(session) = daemon.project_agents().agent(agent_id)
         && session.id() == review.session_id
-        && session.permission_mode() == imperium_api::PermissionMode::Plan
     {
-        set_review_mode(daemon, &session, review.before);
+        if session.permission_mode() == imperium_api::PermissionMode::Plan {
+            set_review_mode(daemon, &session, review.before);
+        }
+        // The review is over: the agent's own turns are kept across a restart again.
+        session.keep_turns(true);
     }
     let (reply, error) = match result {
         Ok(()) => (std::mem::take(&mut review.reply).trim().to_string(), None),

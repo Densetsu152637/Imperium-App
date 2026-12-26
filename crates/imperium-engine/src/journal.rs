@@ -33,6 +33,11 @@ impl Journal {
         line.push(b'\n');
         self.file.write_all(&line)
     }
+
+    /// Flushes every recorded line to the disk, so it is there after a power cut too.
+    pub(crate) fn sync(&mut self) -> std::io::Result<()> {
+        self.file.sync_data()
+    }
 }
 
 /// The events recorded in a journal, oldest first; unreadable lines are skipped.
@@ -71,8 +76,29 @@ pub fn messages_path(journal: &Path) -> std::path::PathBuf {
 /// file set aside). For whoever erases or moves a session's storage.
 pub fn conversation_files(journal: &Path) -> Vec<std::path::PathBuf> {
     let messages = messages_path(journal);
-    let mut files = crate::durable::siblings(&messages).to_vec();
-    files.insert(0, messages);
+    // The file, and whatever lies beside it under its name with a further suffix: a file set
+    // aside gets a name that is free, so the names are not a fixed list.
+    let copies = messages
+        .file_name()
+        .and_then(|name| name.to_str())
+        .zip(messages.parent())
+        .map(|(name, folder)| {
+            let prefix = format!("{name}.");
+            std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(&prefix))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let mut files = vec![messages];
+    files.extend(copies);
     files
 }
 

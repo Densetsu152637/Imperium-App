@@ -1445,6 +1445,13 @@ async fn a_restart_during_a_review_leaves_the_agent_in_the_users_mode() {
         !mentions(fixture._home.path(), "\"permission_mode\":\"plan\""),
         "the review's mode was written down"
     );
+    // Nor is the review's turn kept on disk to go on after a restart: a restart lifts the
+    // review's limits, so a continued turn would run in the user's mode.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        find(fixture._home.path(), "root.turn").is_none(),
+        "the review's turn was kept"
+    );
 
     // The daemon restarts mid-review: a new daemon over the same files.
     let restarted = DaemonState::new(
@@ -1471,6 +1478,17 @@ async fn a_restart_during_a_review_leaves_the_agent_in_the_users_mode() {
     .unwrap();
     assert_eq!(state["mode"], "suggest");
     assert_eq!(state["reviewing"], false, "{state}");
+    // The review's turn was cut off by the restart, not taken up again in the user's mode.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let (history, _) = again.subscribe_with_history();
+    assert!(
+        !history.iter().any(|event| matches!(
+            &event.event,
+            imperium_protocol::session::SessionEvent::Notice { message }
+                if message.contains("goes on from its last saved round")
+        )),
+        "the review's turn went on after the restart"
+    );
     review.abort();
 }
 

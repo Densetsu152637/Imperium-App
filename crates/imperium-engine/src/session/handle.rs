@@ -38,15 +38,22 @@ impl Session {
     /// # Errors
     ///
     /// When the journal cannot be opened, and when a resumed session's saved conversation
-    /// cannot be read and has no good copy: the session is not started on an empty
-    /// conversation, and the file is left exactly as it is.
+    /// cannot be read (and no kept turn stands in for it): the session is not started on an
+    /// empty conversation, and the file is left exactly as it is. [`conversation_fault`] says
+    /// what is wrong and [`recover_conversation`] applies what the user chooses to do about it.
+    ///
+    /// [`conversation_fault`]: crate::conversation_fault
+    /// [`recover_conversation`]: crate::recover_conversation
     pub fn spawn_with(mut config: SessionConfig, options: SessionOptions) -> std::io::Result<Self> {
         // Before anything of the session exists: a conversation that cannot be read starts none.
         let messages_path = crate::journal::messages_path(&config.journal_path);
-        let (conversation, fallback) = if config.resume {
-            super::emitter::read_conversation(&messages_path)?
+        let saved = if config.resume {
+            super::emitter::read_conversation(
+                &messages_path,
+                &crate::scope_store::scopes_dir(&config.journal_path),
+            )?
         } else {
-            (None, None)
+            super::emitter::Saved::default()
         };
         let spill_dir = made_spill_dir(&config);
         if let Some(dir) = &spill_dir {
@@ -73,6 +80,7 @@ impl Session {
             config.model.as_ref().map(|model| model.spec.clone()),
         ));
         let effort = SessionEffort::new(config.effort);
+        let scopes_dir = crate::scope_store::scopes_dir(&config.journal_path);
         let project_dir = config.workspace.root_display();
         let isolation = config.workspace.isolation_label();
         let workspace = config.workspace.clone();
@@ -113,19 +121,18 @@ impl Session {
             controls: Arc::clone(&controls),
             agents: Arc::clone(&agents),
             mask: Mutex::new(KeyMask::default()),
+            journal_failed: AtomicBool::new(false),
+            journal_fault: AtomicBool::new(false),
         });
         if config.resume {
             reset_after_restart(&emitter, &history);
         }
         let restart = if config.resume {
-            Restart {
-                conversation,
-                fallback,
-                ..emitter.restart(
-                    &crate::scope_store::scopes_dir(&config.journal_path),
-                    &messages_path,
-                )
-            }
+            emitter.restart(
+                &crate::scope_store::scopes_dir(&config.journal_path),
+                &messages_path,
+                saved,
+            )
         } else {
             Restart::default()
         };
@@ -180,6 +187,7 @@ impl Session {
             agents,
             shared,
             bridge,
+            scopes_dir,
             _task: task,
         })
     }
@@ -423,6 +431,47 @@ impl Session {
             .send(Command::CancelTurn { cause, reply })
             .map_err(|_| SessionClosed)?;
         answer.await.map_err(|_| SessionClosed)
+    }
+
+    /// Test hook: from here on the journal cannot be flushed to the disk, as on a full or failing
+    /// one. Compiled only with the `testing` feature.
+    #[cfg(feature = "testing")]
+    pub fn inject_journal_fault(&self) {
+        self.emitter.journal_fault.store(true, Ordering::SeqCst);
+    }
+
+    /// Says whether the root agent's turns are kept on disk as they run, to go on after a daemon
+    /// restart (they are, unless this turns it off). The daemon turns it off while it holds a
+    /// turn to limits that it keeps in memory alone, such as the read-only mode of a review: a
+    /// restart would lift them, so that turn must be cut off by it, not continued. Turned off,
+    /// the copy kept of the running turn is removed at once and none is written; a turn that a
+    /// stop holds is unaffected (it goes on only when someone resumes the session). It applies
+    /// from the next round of a running turn too.
+    pub fn keep_turns(&self, keep: bool) {
+        self.controls.set_keeps_turns(keep);
+        if !keep {
+            self.forget_running_turn();
+        }
+    }
+
+    /// Gives up the root's running turn for good, as archiving a session does: nothing of it is
+    /// kept from here on, neither as it runs nor as a stop holds it, so the session does not
+    /// take the turn up again when it is next opened. The turn is then reported as cut off, as
+    /// one with no kept copy always was.
+    pub fn abandon_kept_turn(&self) {
+        self.controls.abandon_turn();
+        self.forget_running_turn();
+        super::emitter::remove_kept_turn_in(&self.scopes_dir, super::emitter::Kept::Held);
+    }
+
+    fn forget_running_turn(&self) {
+        match self.shared.0.get() {
+            Some(shared) => shared.drop_running_turn(),
+            // Still starting: nothing ran yet, but an earlier run may have left a copy.
+            None => {
+                super::emitter::remove_kept_turn_in(&self.scopes_dir, super::emitter::Kept::Running)
+            }
+        }
     }
 
     /// Tells the root agent something the daemon did to the session's files, at the first safe

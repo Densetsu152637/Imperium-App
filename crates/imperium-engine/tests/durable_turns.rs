@@ -592,6 +592,9 @@ fn a_call_that_had_not_started_is_told_as_not_run() {
     });
 }
 
+/// A conversation file that was cut short does not load by itself as its previous copy, which
+/// is a turn older: the session says why it cannot start and that the copy is there, and
+/// loads it when the user chooses that. The unreadable file is kept.
 #[test]
 fn a_truncated_conversation_file_loads_the_previous_good_copy() {
     let world = World::new();
@@ -613,20 +616,31 @@ fn a_truncated_conversation_file_loads_the_previous_good_copy() {
     let whole = std::fs::read(&path).unwrap();
     let torn = &whole[..whole.len() / 2];
     std::fs::write(&path, torn).unwrap();
+    let journal = world.file("s.jsonl");
 
     world.daemon(async {
-        let session = world.start(true);
-        wait_for("the notice of the earlier copy", || {
-            notices(&session)
-                .iter()
-                .any(|notice| notice.contains("could not be read"))
-        })
-        .await;
-        // The unreadable file was set aside, not written over.
+        // Not started, with the reason and the choice; nothing was changed.
+        let error = Session::spawn(world.config(true)).expect_err("the session does not start");
+        assert!(
+            error.to_string().contains("previous copy can be opened"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), torn);
+        let fault = imperium_engine::conversation_fault(&journal)
+            .unwrap()
+            .expect("the conversation is at fault");
+        assert!(fault.previous_copy);
+        assert!(fault.reason.contains("s.messages.json"), "{fault:?}");
+
+        // The user opens the previous copy: the session loads it, and the torn file is kept.
+        imperium_engine::recover_conversation(&journal, imperium_engine::Recovery::PreviousCopy)
+            .unwrap();
         assert_eq!(
             std::fs::read(world.file("s.messages.json.damaged")).unwrap(),
             torn
         );
+        assert_eq!(imperium_engine::conversation_fault(&journal).unwrap(), None);
+        let session = world.start(true);
         common::turn(&session, "three").await;
         let requests = world.fake.requests();
         let sent = requests.last().unwrap()["messages"].as_array().unwrap();
@@ -635,8 +649,57 @@ fn a_truncated_conversation_file_loads_the_previous_good_copy() {
             try_read_json(&path).is_some_and(|saved| user_texts(&saved) == ["one", "three"])
         })
         .await;
-        // The good copy was not lost to the damaged file at that write.
         assert_eq!(user_texts(&read_json(&previous)), ["one"]);
+    });
+}
+
+/// The other choice: start again with an empty conversation. Every file is kept under a name
+/// of its own, and the journal (the transcript) is untouched.
+#[test]
+fn starting_again_empty_keeps_every_file() {
+    let world = World::new();
+    world.daemon(async {
+        let session = world.start(false);
+        common::turn(&session, "one").await;
+        common::turn(&session, "two").await;
+        wait_for("the second turn to be saved", || {
+            world.file("s.messages.json.prev").exists()
+        })
+        .await;
+    });
+    let path = world.file("s.messages.json");
+    let previous = std::fs::read(world.file("s.messages.json.prev")).unwrap();
+    std::fs::write(&path, "[{").unwrap();
+    let journal = world.file("s.jsonl");
+    let recorded = std::fs::read(&journal).unwrap();
+
+    world.daemon(async {
+        imperium_engine::recover_conversation(&journal, imperium_engine::Recovery::Empty).unwrap();
+        assert_eq!(
+            std::fs::read(world.file("s.messages.json.damaged")).unwrap(),
+            b"[{"
+        );
+        assert_eq!(
+            std::fs::read(world.file("s.messages.json.prev.damaged")).unwrap(),
+            previous
+        );
+        assert_eq!(std::fs::read(&journal).unwrap(), recorded);
+        assert!(
+            imperium_engine::recover_conversation(&journal, imperium_engine::Recovery::Empty)
+                .is_err(),
+            "a conversation that can be read is not emptied"
+        );
+        let session = world.start(true);
+        common::turn(&session, "afresh").await;
+        let requests = world.fake.requests();
+        let sent = requests.last().unwrap()["messages"].as_array().unwrap();
+        assert_eq!(user_texts(sent), ["afresh"]);
+        // The transcript still shows the earlier turns.
+        let started = root_events(&session)
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::TurnStarted { .. }))
+            .count();
+        assert_eq!(started, 3);
     });
 }
 
@@ -666,9 +729,15 @@ fn with_no_good_copy_the_session_does_not_start_and_the_damaged_file_is_unchange
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         let reason = error.to_string();
         assert!(
-            reason.contains("cannot be read") && reason.contains("s.messages.json"),
+            reason.contains("cannot be read")
+                && reason.contains("s.messages.json")
+                && reason.contains("no earlier copy"),
             "{reason}"
         );
+        let fault = imperium_engine::conversation_fault(&world.file("s.jsonl"))
+            .unwrap()
+            .expect("the conversation is at fault");
+        assert!(!fault.previous_copy);
         tokio::time::sleep(Duration::from_millis(200)).await;
     });
     // Nothing was written: not the damaged file, not the journal, no new file beside them.
@@ -744,5 +813,287 @@ fn a_conversation_file_written_by_the_current_release_loads_unchanged() {
             std::fs::read_to_string(world.file("s.messages.json.prev")).unwrap(),
             written
         );
+    });
+}
+
+/// Kills the daemon in the middle of `work`, after its two rounds.
+fn killed_after_two_rounds(world: &World, prepare: impl FnOnce(&Session)) {
+    world.until_killed(async {
+        let session = world.start(false);
+        prepare(&session);
+        two_rounds_done(world, &session).await;
+        (session, ())
+    });
+}
+
+/// A turn the daemon holds to limits it keeps in memory alone (a read-only review) is not kept:
+/// a restart lifts those limits, so the turn is cut off, never taken up again without them.
+#[test]
+fn a_turn_that_is_not_kept_is_cut_off_by_a_restart_not_continued() {
+    let world = World::new();
+    killed_after_two_rounds(&world, |session| session.keep_turns(false));
+    assert!(
+        !world.file("s.agents/root.turn").exists(),
+        "nothing was kept"
+    );
+    let asked = world.fake.requests().len();
+    world.daemon(async {
+        let session = world.start(true);
+        wait_for("the turn to be failed", || {
+            last_turn_end(&session).is_some()
+        })
+        .await;
+        let Some(SessionEvent::TurnFailed { message, .. }) = last_turn_end(&session) else {
+            panic!("the turn is cut off, not completed");
+        };
+        assert!(imperium_engine::cut_off_by_restart(&message), "{message}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(world.fake.requests().len(), asked, "nothing went on");
+        assert_eq!(world.tools.marks.load(Ordering::SeqCst), 2);
+    });
+}
+
+/// Keeping can be turned off while a turn runs: the copy on disk goes at once.
+#[test]
+fn turning_the_keeping_off_removes_the_kept_turn_at_once() {
+    let world = World::new();
+    world.until_killed(async {
+        let session = world.start(false);
+        two_rounds_done(&world, &session).await;
+        assert!(world.file("s.agents/root.turn").exists());
+        session.keep_turns(false);
+        assert!(!world.file("s.agents/root.turn").exists());
+        (session, ())
+    });
+    world.daemon(async {
+        let session = world.start(true);
+        wait_for("the turn to be failed", || {
+            last_turn_end(&session).is_some()
+        })
+        .await;
+        assert!(matches!(
+            last_turn_end(&session),
+            Some(SessionEvent::TurnFailed { .. })
+        ));
+    });
+}
+
+/// What archiving does: the session is stopped and its turn given up for good. Opened again
+/// (the journal then says the stop is over), the turn is reported as cut off and nothing runs.
+#[test]
+fn a_turn_given_up_for_good_does_not_start_again_when_the_session_is_opened() {
+    let world = World::new();
+    // The model never answers after the second round, so the turn is running whenever asked.
+    world.fake.always_stalls.store(true, Ordering::SeqCst);
+    world.until_killed(async {
+        let session = world.start(false);
+        two_rounds_done(&world, &session).await;
+        session.stop();
+        wait_for("the stopped turn to be held", || {
+            world.file("s.agents/root.held").exists()
+        })
+        .await;
+        session.abandon_kept_turn();
+        assert!(!world.file("s.agents/root.held").exists());
+        assert!(!world.file("s.agents/root.turn").exists());
+        // As archiving records it: the stop is over.
+        session.resume_work();
+        wait_for("the resume to be recorded", || {
+            root_events(&session)
+                .iter()
+                .any(|event| matches!(event, SessionEvent::WorkResumed {}))
+        })
+        .await;
+        (session, ())
+    });
+    let asked = world.fake.requests().len();
+    world.daemon(async {
+        let session = world.start(true);
+        wait_for("the turn to be failed", || {
+            last_turn_end(&session).is_some()
+        })
+        .await;
+        let Some(SessionEvent::TurnFailed { message, .. }) = last_turn_end(&session) else {
+            panic!("the turn does not go on");
+        };
+        assert!(imperium_engine::cut_off_by_restart(&message), "{message}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(world.fake.requests().len(), asked, "nothing was sent");
+        assert!(!world.file("s.agents/root.turn").exists());
+    });
+}
+
+/// Stopped while a tool ran, then the daemon went down: the turn never reached its hold, so no
+/// held copy exists. The rounds it had kept are not thrown away: the session comes back stopped
+/// with them, the running call is told as unknown, and the turn goes on at the resume.
+#[test]
+fn a_turn_stopped_during_a_tool_call_keeps_its_rounds_across_a_restart() {
+    let world = World::new();
+    world.until_killed(async {
+        let session = world.start(false);
+        let mut events = session.subscribe();
+        session.send("risky".into()).unwrap();
+        let asked = until(&mut events, "root", |event| {
+            matches!(event, SessionEvent::PermissionRequested { .. })
+        })
+        .await;
+        let SessionEvent::PermissionRequested { request_id, .. } = asked.last().unwrap().event
+        else {
+            unreachable!()
+        };
+        session
+            .respond(request_id, PermissionDecision::Allow)
+            .unwrap();
+        world.tools.entered.notified().await;
+        session.stop();
+        until(&mut events, "root", |event| {
+            matches!(event, SessionEvent::WorkStopped {})
+        })
+        .await;
+        (session, ())
+    });
+    assert!(!world.file("s.agents/root.held").exists(), "never held");
+    assert!(world.file("s.agents/root.turn").exists());
+
+    world.daemon(async {
+        let session = world.start(true);
+        assert!(session.is_stopped());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            last_turn_end(&session).is_none(),
+            "the turn is held, not failed: {:?}",
+            last_turn_end(&session)
+        );
+        assert_eq!(world.fake.requests().len(), 1, "nothing runs while stopped");
+        // Resumed, it goes on from its rounds, with the call told as unknown.
+        session.resume_work();
+        let fake = Arc::clone(&world.fake);
+        wait_for("the turn to go on", || fake.requests().len() >= 2).await;
+        let requests = world.fake.requests();
+        let sent = requests[1]["messages"].as_array().unwrap();
+        assert_paired(sent);
+        assert!(
+            result_of(sent, "h1").contains("Outcome unknown, check before repeating"),
+            "{sent:#?}"
+        );
+        assert_eq!(world.tools.held.load(Ordering::SeqCst), 1);
+    });
+}
+
+/// The journal cannot be flushed to the disk: a call that changes something is not run, since
+/// after a power cut nothing would show that it had started.
+#[test]
+fn a_call_with_effects_does_not_run_when_its_start_cannot_be_put_on_disk() {
+    let world = World::new();
+    // The model answers the third request at once.
+    world.fake.stalled.store(true, Ordering::SeqCst);
+    world.daemon(async {
+        let session = world.start(false);
+        // Let the session start before the fault: the hook needs nothing else.
+        session.inject_journal_fault();
+        session.send("work".into()).unwrap();
+        wait_for("the turn to end", || last_turn_end(&session).is_some()).await;
+        assert_eq!(
+            world.tools.marks.load(Ordering::SeqCst),
+            0,
+            "no call ran without its record"
+        );
+        let requests = world.fake.requests();
+        let sent = requests.last().unwrap()["messages"].as_array().unwrap();
+        assert_paired(sent);
+        assert!(result_of(sent, "c1").contains("did not run"), "{sent:#?}");
+        assert!(
+            notices(&session)
+                .iter()
+                .any(|notice| notice.contains("journal could not be written")),
+            "{:?}",
+            notices(&session)
+        );
+    });
+}
+
+/// The saved conversation cannot be parsed, but the turn that was running is kept with the
+/// whole conversation: the session starts from that, and nothing is refused.
+#[test]
+fn a_kept_turn_stands_in_for_a_conversation_file_that_cannot_be_read() {
+    let world = World::new();
+    world.daemon(async {
+        let session = world.start(false);
+        common::turn(&session, "one").await;
+        wait_for("the turn to be saved", || {
+            world.file("s.messages.json").exists()
+        })
+        .await;
+    });
+    world.until_killed(async {
+        let session = world.start(true);
+        two_rounds_done(&world, &session).await;
+        (session, ())
+    });
+    std::fs::write(world.file("s.messages.json"), "[{\"role\":\"us").unwrap();
+
+    world.daemon(async {
+        let session = world.start(true);
+        wait_for("the turn to end", || last_turn_end(&session).is_some()).await;
+        assert!(matches!(
+            last_turn_end(&session),
+            Some(SessionEvent::TurnCompleted { .. })
+        ));
+        let requests = world.fake.requests();
+        let sent = requests.last().unwrap()["messages"].as_array().unwrap();
+        assert_eq!(user_texts(sent), ["one", "work"]);
+        assert!(
+            notices(&session)
+                .iter()
+                .any(|notice| notice.contains("kept on disk with the whole conversation")),
+            "{:?}",
+            notices(&session)
+        );
+        // The unreadable file was kept, not written over.
+        assert_eq!(
+            std::fs::read_to_string(world.file("s.messages.json.damaged")).unwrap(),
+            "[{\"role\":\"us"
+        );
+    });
+}
+
+/// A kept turn that is older than the saved conversation is the trace of turns that ended
+/// since (another version of the daemon ran them): it is left out and removed, not gone on
+/// with over the newer conversation.
+#[test]
+fn a_kept_turn_older_than_the_saved_conversation_is_not_taken_up() {
+    let world = World::new();
+    killed_after_two_rounds(&world, |_| {});
+    assert!(world.file("s.agents/root.turn").exists());
+    // Later, a conversation was saved that knows nothing of the kept turn.
+    std::thread::sleep(Duration::from_millis(1_200));
+    std::fs::write(
+        world.file("s.messages.json"),
+        r#"[{"role":"user","content":"newer"},{"role":"assistant","content":"ok"}]"#,
+    )
+    .unwrap();
+    let asked = world.fake.requests().len();
+
+    world.daemon(async {
+        let session = world.start(true);
+        wait_for("the turn to be failed", || {
+            last_turn_end(&session).is_some()
+        })
+        .await;
+        assert!(matches!(
+            last_turn_end(&session),
+            Some(SessionEvent::TurnFailed { .. })
+        ));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            world.fake.requests().len(),
+            asked,
+            "the old turn did not go on"
+        );
+        assert!(!world.file("s.agents/root.turn").exists());
+        common::turn(&session, "next").await;
+        let requests = world.fake.requests();
+        let sent = requests.last().unwrap()["messages"].as_array().unwrap();
+        assert_eq!(user_texts(sent), ["newer", "next"]);
     });
 }

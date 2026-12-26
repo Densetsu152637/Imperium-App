@@ -1691,7 +1691,8 @@ is not stopped by it, and its next message starts a turn without a `resume`.
 
 - **What ends:** a model request in flight is dropped and nothing is sent again. A wait ends at
   once: for an approval (the request is taken back with `permission_withdrawn`, and the call
-  does not run), for a stopped session's resume, for a usage limit, for a quiet machine. A
+  does not run), for an answer to `ask_user`, for a stopped session's resume, for a usage limit, for a quiet
+  machine. A
   tool call that is running may finish for five seconds and keeps its result; one that has not
   finished by then is ended where it stands, as a stop ends a harness's call.
 - **The conversation:** every call the turn's last answer asked for has a result when the turn
@@ -1704,10 +1705,12 @@ is not stopped by it, and its next message starts a turn without a `resume`.
   does. A message cancelled before its turn began (while a model loaded or the conversation was
   fitted) is told as started and cancelled, and does not join the conversation.
 - **Restarts:** a cancelled turn is not kept: after a restart it is neither continued nor
-  reported as cut off. Cancelling the turn a stop holds across a restart ends that turn; the
+  reported as cut off. That holds from the request on: a daemon that goes down before the
+  turn has ended reports it as cut off and does not take it up again. Cancelling the turn a stop holds across a restart ends that turn; the
   session stays stopped and its queue waits for `resume`.
 - **What it leaves alone:** subagents the turn started go on, as they do after any turn of
-  their parent; queued messages run next; a turn a Ratio harness runs is cancelled as a stop
+  their parent, and a notice says how many are still running (stopping the session halts
+  them; there is no cancel for a running native subagent yet); queued messages run next; a turn a Ratio harness runs is cancelled as a stop
   cancels it, with every call it has open.
 
 The request is answered once the turn has ended, also when no turn was running.
@@ -1835,20 +1838,36 @@ A restart that finds a turn running goes on with it from that file:
 - **A call with no result** gets one before the request is sent, from what the journal says of
   it. A call recorded as started reads "Outcome unknown, check before repeating: …": it may
   have finished just before its result was kept, so the model is told to look at what it changed
-  first. A call that never started reads that it did not run. The session runs neither again;
-  a call the model makes again goes through the rules and is asked about again, since no
-  approval or "for this session" answer outlives a restart.
+  first. A call that may change something and has no such record reads that it did not run;
+  that is certain, because the journal is flushed to the disk before such a call runs and the
+  call is refused (with a notice) when the flush fails. A call that only reads is not flushed
+  for, and reads that it has no result. The session runs none of them again; a call the model
+  makes again goes through the rules and is asked about again, since no approval or "for this
+  session" answer outlives a restart.
+- **When a round could not be kept** (the disk was full, the file was locked), the copy of the
+  round before stays. The calls the journal shows after that copy are then told to the model
+  in a message at the end of the conversation, each with how it ended, under the same
+  "Outcome unknown, check before repeating" rule.
 - **The user is told** with a notice that the turn goes on, and how many calls are unknown.
 - **A turn is taken up twice at most.** A third restart during the same turn fails it ("the
   daemon stopped during this turn again…") with its finished rounds kept in the conversation,
   so a turn that brings the daemon down cannot do so at every start.
-- **Not kept:** a turn that runs under a limit a restart would lift (a skill's tool limit, a cap
-  for that turn only), as for a stopped turn; a turn a Ratio harness runs, whose calls are not
-  rounds of the root conversation; and a turn the restart cut off before its message joined
-  the conversation. These are reported failed ("the daemon stopped during this turn") as
-  before. A stopped turn goes on from the copy the stop kept
-  ([stopping a session](#stopping-a-session)). Subagents are not continued: they are marked
-  interrupted and resumed with a follow-up.
+- **Not kept:** a turn that runs under a limit a restart would lift, as for a stopped turn: a
+  skill's tool limit, a cap for that turn only, and limits the daemon keeps in memory alone,
+  for which it turns the keeping off (`Session::keep_turns`): the read-only review of a
+  persistent agent is never kept and never continued. Nor a turn a Ratio harness runs, whose
+  calls are not rounds of the root conversation; a turn the restart cut off before its message
+  joined the conversation; a turn that was being cancelled; and the turn of a session that was
+  archived or whose agent was retired while it worked (nothing starts again when the session
+  is unarchived or the agent switched on: the turn is reported as cut off). These are
+  reported failed ("the daemon stopped during this turn") as before. Subagents are not
+  continued: they are marked interrupted and resumed with a follow-up.
+- **A stopped turn** goes on, at the resume, from the copy the stop kept
+  ([stopping a session](#stopping-a-session)). When the daemon went down before the turn
+  reached its hold (a tool was still running), it goes on from its kept rounds in the same
+  way, with the running call told as unknown.
+- **A kept turn older than the saved conversation** is left out and removed: turns ended
+  since it was written.
 - **A turn that had ended** when the restart came, before `<id>.messages.json` was written,
   is not lost either: the kept turn is newer than the saved conversation and is read in its
   place.
@@ -1857,14 +1876,30 @@ A restart that finds a turn running goes on with it from that file:
 
 `<id>.messages.json` and the kept turns are never written in place. The new content is written
 to `<name>.tmp`, flushed to the disk and renamed over the file. For `<id>.messages.json` the
-content before is kept as `<id>.messages.json.prev`. On resume the file is read, else a whole
-`.tmp` that a crash kept from taking its place, else the previous copy; a notice says when an
-earlier copy was loaded, and the unreadable file is moved to `<id>.messages.json.damaged`
-rather than written over. When the file exists and no copy can be read, the session is not
-started: the daemon logs the reason and leaves the file exactly as it is, where it used to start
-the session on an empty conversation. A file written by an earlier version has no copies beside
-it and loads as before. A kept turn has no previous copy, because going on from an older round
-would run again what a later round did; an unreadable one is treated as absent.
+content before is kept as `<id>.messages.json.prev`.
+
+On resume the session reads, in this order: the file; a whole `.tmp` that a crash kept from
+taking its place (nothing is lost); a kept turn, which holds the whole conversation. The
+previous copy is a turn older, so it is never read unasked. When none of these can be read, the
+session is not started on an empty conversation and no file is changed. An ordinary session
+then stays in `session.list` as `needs_attention`, with the reason and the choices in
+`status_detail`, and the user decides with `session.control`:
+
+- `recover_previous` opens the previous copy in the file's place, without what the last write
+  added;
+- `recover_empty` starts again with an empty conversation. The journal, and so the transcript,
+  stays.
+
+Neither deletes anything: a file that is replaced is first moved to a name of its own
+(`<name>.damaged`, `<name>.damaged.1`, …), as is an unreadable file whenever other content
+takes its place. A persistent agent whose session cannot start records the reason as its
+start error; the two actions repair its files, and its agent starts it.
+
+Only content that does not parse counts as damage. A file that cannot be read at that moment
+(another program holds it, the disk errs) is tried again a few times; then the error is
+returned as it is and nothing is renamed. A file written by an earlier version has no copies
+beside it and loads as before. A kept turn has no previous copy, because going on from an
+older round would run again what a later round did; an unreadable one is treated as absent.
 
 On Windows a rename that another program blocks for a moment (a virus scanner or the search
 indexer holding the new file open) is tried again a few times. On Unix the directory is flushed

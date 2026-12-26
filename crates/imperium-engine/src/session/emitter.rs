@@ -14,6 +14,10 @@ pub(crate) struct Emitter {
     pub(super) agents: Arc<AgentStore>,
     /// Masks Imperium keys before an event is journaled, kept or sent.
     pub(super) mask: Mutex<KeyMask>,
+    /// Whether the last event could not be written to the journal.
+    pub(super) journal_failed: AtomicBool,
+    /// Makes every flush of the journal fail (tests only): the disk is full, or gone.
+    pub(super) journal_fault: AtomicBool,
 }
 
 /// Masks Imperium Cloud keys (`imk_live_…`, `imk_test_…`) in every event a session records, so a
@@ -131,6 +135,25 @@ impl Emitter {
         read(&self.history.lock())
     }
 
+    /// Makes sure everything recorded so far is on the disk: the last event was written to the
+    /// journal, and the journal is flushed. Called before a call that changes something runs, so
+    /// that a restart, also after a power cut, finds the call recorded as started.
+    ///
+    /// # Errors
+    ///
+    /// When the last event could not be written, or the journal cannot be flushed.
+    pub(crate) fn sync_journal(&self) -> std::io::Result<()> {
+        if self.journal_failed.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other(
+                "the last event could not be written to the journal",
+            ));
+        }
+        if self.journal_fault.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the journal cannot be flushed"));
+        }
+        lock(&self.journal).sync()
+    }
+
     /// How many events the session has recorded.
     pub(crate) fn event_count(&self) -> usize {
         self.history.lock().len()
@@ -166,7 +189,10 @@ impl Emitter {
     }
 
     pub(super) fn record_masked(&self, event: AgentEvent) {
-        if let Err(error) = lock(&self.journal).record(&event) {
+        let written = lock(&self.journal).record(&event);
+        self.journal_failed
+            .store(written.is_err(), Ordering::SeqCst);
+        if let Err(error) = written {
             tracing::warn!(session = %self.session_id, %error, "could not write the session journal");
         }
         // Record and broadcast under the history lock so subscribe_with_history sees each
@@ -447,22 +473,22 @@ impl Emitter {
     /// What a restart found of the root's last turn. Read as the session starts, before anyone
     /// can act on it (a resume would otherwise read as a turn that was running), and tells the
     /// session which message a held turn answers, which the daemon holds to limits.
-    pub(super) fn restart(&self, scopes_dir: &Path, conversation: &Path) -> Restart {
+    pub(super) fn restart(&self, scopes_dir: &Path, conversation: &Path, saved: Saved) -> Restart {
         let cut_off = self.cut_off_turn();
-        let held = (cut_off == CutOff::Stopped)
-            .then(|| read_kept_turn(scopes_dir, Kept::Held))
+        // The turn as its last round left it. It counts only when it is newer than the saved
+        // conversation: an older one is the trace of a turn that ended since (a restart came
+        // before the copy was removed, or an earlier version of the daemon ran turns that it
+        // knew nothing of), and going on from it would undo them. When the saved conversation
+        // cannot be parsed, the kept turn is all there is and stands in for it.
+        let running = (saved.kept_stands_in || running_turn_is_newer(scopes_dir, conversation))
+            .then(|| read_kept_turn(scopes_dir, Kept::Running))
             .flatten();
-        // The turn as its last round left it: to go on from when the restart cut it off as it
-        // ran, and the newest conversation when it had ended and the restart came before the
-        // conversation was saved. A stopped turn goes on from its held copy alone.
-        // A turn that ended leaves its kept copy behind only when the restart came before it was
-        // removed: the copy counts when it is newer than the conversation the turn's end saved.
-        let running = match cut_off {
-            CutOff::Stopped => None,
-            CutOff::Running => read_kept_turn(scopes_dir, Kept::Running),
-            CutOff::No => running_turn_is_newer(scopes_dir, conversation)
-                .then(|| read_kept_turn(scopes_dir, Kept::Running))
-                .flatten(),
+        // A stopped turn goes on from the copy the stop held it as. Without one (a tool was
+        // still running when the daemon went down, so the turn never reached its hold), the
+        // rounds it had kept are what it goes on from: they are not thrown away.
+        let (held, running) = match cut_off {
+            CutOff::Stopped => (read_kept_turn(scopes_dir, Kept::Held).or(running), None),
+            CutOff::Running | CutOff::No => (None, running),
         };
         let goes_on = match cut_off {
             CutOff::Stopped => held.as_ref(),
@@ -476,8 +502,8 @@ impl Emitter {
             cut_off,
             held,
             running,
-            conversation: None,
-            fallback: None,
+            conversation: saved.conversation,
+            fallback: saved.notice,
         }
     }
 }
@@ -504,6 +530,10 @@ pub(super) struct HeldTurn {
     /// What the workflow gate knew; `None` in a file of an earlier version.
     #[serde(default)]
     pub(super) gate: Option<crate::agent::GateRecord>,
+    /// How many events the session had recorded when the copy was written: what the journal
+    /// holds after them happened since. `None` in a file that does not say.
+    #[serde(default)]
+    pub(super) events: Option<usize>,
 }
 
 /// [`HeldTurn`] as it is written.
@@ -572,52 +602,197 @@ fn running_turn_is_newer(scopes_dir: &Path, conversation: &Path) -> bool {
     }
 }
 
-/// Reads the root conversation a resumed session continues, before anything of the session
-/// starts. A file that was cut short reads as its previous good copy, and `fallback` says so; the
-/// damaged file is then set aside, never written over. With no good copy the error says why, and
-/// nothing was changed: the session must not start on an empty conversation.
-pub(super) fn read_conversation(
-    path: &Path,
-) -> std::io::Result<(Option<Vec<crate::stored::StoredMessage>>, Option<String>)> {
-    use crate::durable::{Loaded, Source};
-    let parse = |bytes: &[u8]| {
-        serde_json::from_slice::<Vec<crate::stored::StoredMessage>>(bytes)
-            .map_err(|error| error.to_string())
+/// The root conversation a resumed session starts from, as [`read_conversation`] found it.
+#[derive(Debug, Default)]
+pub(super) struct Saved {
+    /// The conversation the last turn boundary saved; `None` when none was, or when the kept
+    /// turn stands in for it.
+    pub(super) conversation: Option<Vec<crate::stored::StoredMessage>>,
+    /// What the user is told of how it was read, when not simply from its file.
+    pub(super) notice: Option<String>,
+    /// The saved conversation cannot be parsed, and a kept turn can: that turn holds the whole
+    /// conversation and is read in its place, whatever their ages.
+    pub(super) kept_stands_in: bool,
+}
+
+/// What is wrong with a session's saved conversation, when the session cannot start from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationFault {
+    /// Why the file cannot be used, naming it.
+    pub reason: String,
+    /// Whether the content the file held before its last write is there and can be read: it can
+    /// be opened in the file's place ([`Recovery::PreviousCopy`]), at the cost of what the last
+    /// write added (usually the last turn).
+    pub previous_copy: bool,
+}
+
+/// What the user chose to do about a conversation that cannot be read
+/// ([`recover_conversation`]). Neither deletes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// Open the previous copy in the file's place. The unreadable file is kept beside it.
+    PreviousCopy,
+    /// Start again with an empty conversation. The unreadable file, its previous copy and any
+    /// unreadable kept turn are kept beside it under names of their own; the journal (and so
+    /// the transcript) and every file the session made stay as they are.
+    Empty,
+}
+
+fn parse_conversation(bytes: &[u8]) -> Result<Vec<crate::stored::StoredMessage>, String> {
+    serde_json::from_slice(bytes).map_err(|error| error.to_string())
+}
+
+/// Whether a kept turn of the session can be read: it holds the whole conversation.
+fn kept_turn_readable(scopes_dir: &Path) -> bool {
+    [Kept::Held, Kept::Running]
+        .into_iter()
+        .any(|kept| read_kept_turn(scopes_dir, kept).is_some())
+}
+
+/// What keeps a session from starting from its saved conversation, if anything does: the file
+/// cannot be parsed, no newer whole content lies beside it, and no kept turn stands in for it.
+/// Nothing is changed.
+///
+/// # Errors
+///
+/// When a file cannot be read at all (as opposed to holding content that does not parse).
+pub fn conversation_fault(journal: &Path) -> std::io::Result<Option<ConversationFault>> {
+    use crate::durable::Loaded;
+    let path = crate::journal::messages_path(journal);
+    Ok(match crate::durable::load(&path, parse_conversation)? {
+        Loaded::Damaged { reason, previous }
+            if !kept_turn_readable(&crate::scope_store::scopes_dir(journal)) =>
+        {
+            Some(ConversationFault {
+                reason,
+                previous_copy: previous.is_some(),
+            })
+        }
+        _ => None,
+    })
+}
+
+/// Makes a session whose saved conversation cannot be read startable again, the way the user
+/// chose. Nothing is deleted: files that are replaced are first moved to names of their own.
+///
+/// # Errors
+///
+/// When the conversation is not at fault ([`conversation_fault`] is `None`), when there is no
+/// readable previous copy to open, or when a file cannot be read, moved or written.
+pub fn recover_conversation(journal: &Path, recovery: Recovery) -> std::io::Result<()> {
+    use crate::durable::Loaded;
+    let refused = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, why.to_owned());
+    let path = crate::journal::messages_path(journal);
+    let scopes_dir = crate::scope_store::scopes_dir(journal);
+    let Loaded::Damaged { .. } = crate::durable::load(&path, parse_conversation)? else {
+        return Err(refused(
+            "the saved conversation can be read; nothing to recover",
+        ));
     };
-    match crate::durable::load(path, parse) {
-        Loaded::Missing => Ok((None, None)),
+    if kept_turn_readable(&scopes_dir) {
+        return Err(refused(
+            "a kept turn holds the conversation; the session starts from it",
+        ));
+    }
+    let previous = crate::durable::previous_of(&path);
+    match recovery {
+        Recovery::PreviousCopy => {
+            let bytes = std::fs::read(&previous)?;
+            parse_conversation(&bytes)
+                .map_err(|_| refused("there is no previous copy that can be read"))?;
+            crate::durable::set_aside(&path)?;
+            // The previous copy stays where it is: the next save keeps the same content there.
+            crate::durable::replace(&path, &bytes, false)
+        }
+        Recovery::Empty => {
+            crate::durable::set_aside(&path)?;
+            crate::durable::set_aside(&previous)?;
+            for kept in [Kept::Held, Kept::Running] {
+                crate::durable::set_aside(&kept_turn_path(&scopes_dir, kept))?;
+            }
+            crate::durable::replace(&path, b"[]", false)
+        }
+    }
+}
+
+/// Reads the root conversation a resumed session continues, before anything of the session
+/// starts. Read in this order: the file; a whole replacement a crash kept from taking its place
+/// (nothing is lost); a kept turn, which holds the whole conversation. The previous copy is
+/// older, so it is never read unasked. When none of these can be read the error says why and
+/// whether a previous copy can be opened instead ([`conversation_fault`],
+/// [`recover_conversation`]), and nothing was changed: a session never starts on an empty
+/// conversation because its file is damaged. A file that could not be parsed is moved to a name
+/// of its own once other content takes its place, never written over.
+///
+/// # Errors
+///
+/// As above, and when a file cannot be read at all: that is returned as it is, and no file is
+/// renamed because of it.
+pub(super) fn read_conversation(path: &Path, scopes_dir: &Path) -> std::io::Result<Saved> {
+    use crate::durable::Loaded;
+    Ok(match crate::durable::load(path, parse_conversation)? {
+        Loaded::Missing => Saved::default(),
         Loaded::Good {
             value,
-            source,
-            damage,
+            damage: None,
+            ..
+        } => Saved {
+            conversation: Some(value),
+            ..Saved::default()
+        },
+        Loaded::Good {
+            value,
+            damage: Some(damage),
+            ..
         } => {
-            if damage.is_some() {
-                crate::durable::set_aside(path);
-            }
-            let fallback = match (source, damage) {
-                // The file itself, or the whole replacement a crash kept from taking its place.
-                (Source::Current, _) | (Source::Unfinished, None) => None,
-                (_, Some(damage)) => Some(format!(
-                    "The saved conversation could not be read ({damage}). An earlier good copy \
-                     was loaded instead, so the last turn may be missing; the unreadable file \
-                     was kept beside it."
+            let aside = crate::durable::set_aside(path)?;
+            Saved {
+                conversation: Some(value),
+                notice: Some(format!(
+                    "The saved conversation could not be read ({damage}). A complete newer copy \
+                     that had not yet taken its place was loaded, so nothing is lost; the \
+                     unreadable file was kept{}.",
+                    kept_as(aside.as_deref())
                 )),
-                (Source::Previous, None) => Some(
-                    "The saved conversation was missing. Its previous copy was loaded instead, \
-                     so the last turn may be missing."
-                        .into(),
-                ),
-            };
-            Ok((Some(value), fallback))
+                kept_stands_in: false,
+            }
         }
-        Loaded::Damaged(damage) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "the saved conversation cannot be read and has no good copy ({damage}); the \
-                 session was not started and the file was left as it is"
-            ),
-        )),
-    }
+        Loaded::Damaged { reason, .. } if kept_turn_readable(scopes_dir) => {
+            let aside = crate::durable::set_aside(path)?;
+            Saved {
+                conversation: None,
+                notice: Some(format!(
+                    "The saved conversation could not be read ({reason}). The last turn was \
+                     kept on disk with the whole conversation and was loaded in its place; the \
+                     unreadable file was kept{}.",
+                    kept_as(aside.as_deref())
+                )),
+                kept_stands_in: true,
+            }
+        }
+        Loaded::Damaged { reason, previous } => {
+            let choice = if previous.is_some() {
+                "its previous copy can be opened in its place, without what the last write added"
+            } else {
+                "there is no earlier copy"
+            };
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "the saved conversation cannot be read ({reason}); {choice}. The session \
+                     was not started and no file was changed"
+                ),
+            ));
+        }
+    })
+}
+
+/// " as <name>" for a file that was set aside.
+fn kept_as(aside: Option<&Path>) -> String {
+    aside
+        .and_then(|path| path.file_name())
+        .map(|name| format!(" as {}", name.to_string_lossy()))
+        .unwrap_or_default()
 }
 
 /// What a turn's conversation was last kept as, so the same content is not written twice.
@@ -681,11 +856,12 @@ impl Shared {
         };
         match self.write_kept_turn(Kept::Running, messages, parts, gate, last) {
             Ok(written) => lock(&self.turn_keeping).last = Some(written),
+            // The copy of an earlier round stays: it is the last good one, and a restart reads in
+            // the journal what the turn did after it (`recover::unrecorded_calls`). The next
+            // round tries again.
             Err(error) => {
                 let path = kept_turn_path(&self.scopes_dir, Kept::Running);
                 tracing::warn!(path = %path.display(), %error, "could not keep the running turn");
-                // An older copy would run again what the turn did since.
-                self.drop_running_turn();
             }
         }
     }
@@ -718,12 +894,19 @@ impl Shared {
             messages: crate::stored::store(messages, parts),
             gate,
         };
-        let bytes = serde_json::to_vec(&turn)?;
+        let mut bytes = serde_json::to_vec(&turn)?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
         let hash = hasher.finish();
         if unless == Some(hash) {
             return Ok(hash);
+        }
+        // How far the journal had got, added after the hash: it grows with every event, also
+        // when the conversation is the same. The object is never empty, so this stays JSON.
+        if bytes.pop() == Some(b'}') {
+            bytes.extend_from_slice(
+                format!(",\"events\":{}}}", self.emitter.event_count()).as_bytes(),
+            );
         }
         std::fs::create_dir_all(agents_dir(&self.scopes_dir))?;
         crate::durable::replace(&kept_turn_path(&self.scopes_dir, kept), &bytes, false)?;
@@ -731,11 +914,16 @@ impl Shared {
     }
 
     fn remove_kept_turn(&self, kept: Kept) {
-        let path = kept_turn_path(&self.scopes_dir, kept);
-        if let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %path.display(), %error, "could not remove the kept turn");
-        }
+        remove_kept_turn_in(&self.scopes_dir, kept);
+    }
+}
+
+/// Removes a kept turn of the session whose scopes are stored at `scopes_dir`.
+pub(super) fn remove_kept_turn_in(scopes_dir: &Path, kept: Kept) {
+    let path = kept_turn_path(scopes_dir, kept);
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %error, "could not remove the kept turn");
     }
 }

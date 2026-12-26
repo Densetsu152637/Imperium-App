@@ -181,7 +181,12 @@ impl Agent {
     fn keep_turn(&self, messages: &[ChatMessage]) {
         let permissions = self.workspace.permissions();
         let capped_turn = permissions.is_capped() && !permissions.is_standing();
-        if capped_turn || self.shared.skill_limits.is_limited(&self.id) {
+        // A turn that is being cancelled is not held either: it ends.
+        if capped_turn
+            || self.shared.skill_limits.is_limited(&self.id)
+            || self.cancel_asked().is_some()
+            || self.shared.controls.turn_abandoned()
+        {
             self.shared.drop_held_turn();
         } else {
             self.shared
@@ -200,14 +205,27 @@ impl Agent {
         if self.id != ROOT_AGENT || self.fork.is_some() || !self.shared.keeps_running_turn() {
             return;
         }
-        let permissions = self.workspace.permissions();
-        let capped_turn = permissions.is_capped() && !permissions.is_standing();
-        if capped_turn || self.shared.skill_limits.is_limited(&self.id) {
-            self.shared.drop_running_turn();
-        } else {
+        if self.turn_outlives_restart() {
             self.shared
                 .keep_running_turn(&self.messages, &self.spans, self.gate_record());
+        } else {
+            self.shared.drop_running_turn();
         }
+    }
+
+    /// Whether the root's running turn may go on after a daemon restart. Not one that runs under
+    /// a limit the restart would lift: a skill's tool limit, a cap that holds for this turn only,
+    /// or limits the daemon keeps in memory alone and says so by turning the keeping off (a
+    /// read-only review, a session being archived). Nor one that is being cancelled: it has ended
+    /// for whoever asked, also when the daemon goes down before it has.
+    fn turn_outlives_restart(&self) -> bool {
+        let permissions = self.workspace.permissions();
+        let capped_turn = permissions.is_capped() && !permissions.is_standing();
+        !capped_turn
+            && !self.shared.skill_limits.is_limited(&self.id)
+            && self.shared.controls.keeps_turns()
+            && !self.shared.controls.turn_abandoned()
+            && self.cancel_asked().is_none()
     }
 
     /// [`Self::hold_while_stopped`] for a call the stop caught waiting for approval: waits for the

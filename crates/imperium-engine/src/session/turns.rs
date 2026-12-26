@@ -406,6 +406,11 @@ impl Loop<'_> {
         tokio::pin!(turn);
         loop {
             if deadline.is_none() && cancel.borrow_and_update().is_some() {
+                // From the request on the turn has ended for whoever asked: nothing of it is
+                // kept, so a daemon that goes down before the turn has ended does not take it up
+                // again (it is then reported as cut off).
+                shared.end_running_turn();
+                shared.drop_held_turn();
                 // A harness turn is cancelled as a stop cancels it, and a timed wait ends.
                 crate::ratio::cancel_root_turn(&shared.ratio_cancels);
                 shared.controls.wake_waits();
@@ -504,6 +509,21 @@ impl Loop<'_> {
         let cancelled = shared.controls.cancel_asked().is_some();
         if cancelled {
             shared.drop_held_turn();
+            // The subagents the turn started are not cancelled with it: the user is told how
+            // many go on, and how to halt them.
+            let running = shared.agents.running_subagents().len();
+            if running > 0 {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: format!(
+                            "The turn was cancelled; {running} subagent(s) it started are still \
+                             running and will report when they finish. Stop the session to halt \
+                             them."
+                        ),
+                    },
+                );
+            }
         }
         self.save(root, false);
         // The turn's rounds were kept as it ran, to go on from after a restart. The conversation

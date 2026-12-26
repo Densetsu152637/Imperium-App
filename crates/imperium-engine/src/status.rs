@@ -112,6 +112,13 @@ pub(crate) struct Controls {
     cancel: watch::Sender<Option<StopCause>>,
     /// Who waits to hear that the cancelled turn has ended.
     cancel_waiters: Mutex<Vec<oneshot::Sender<bool>>>,
+    /// Whether the root's turns are kept on disk to go on after a restart (see
+    /// `Session::keep_turns`). Off while the daemon holds a turn to limits it keeps in memory
+    /// alone, and for good once the session is given up.
+    keeps_turns: std::sync::atomic::AtomicBool,
+    /// Whether the session's running turn was given up for good (`Session::abandon_kept_turn`):
+    /// not even a stop holds it then.
+    turn_abandoned: std::sync::atomic::AtomicBool,
 }
 
 /// A model waiting for the turn boundary, and the answer sent once the session has taken it.
@@ -134,7 +141,30 @@ impl Controls {
             next_model: Mutex::new(None),
             cancel: watch::Sender::new(None),
             cancel_waiters: Mutex::new(Vec::new()),
+            keeps_turns: std::sync::atomic::AtomicBool::new(true),
+            turn_abandoned: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether the root's turns are kept to go on after a restart.
+    pub(crate) fn keeps_turns(&self) -> bool {
+        self.keeps_turns.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Whether the running turn was given up for good.
+    pub(crate) fn turn_abandoned(&self) -> bool {
+        self.turn_abandoned
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn abandon_turn(&self) {
+        self.turn_abandoned
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_keeps_turns(&self, keeps: bool) {
+        self.keeps_turns
+            .store(keeps, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Asks for the root's running turn to be cancelled; `reply` hears when it has ended. The

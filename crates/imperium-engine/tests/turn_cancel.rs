@@ -385,7 +385,21 @@ async fn a_cancel_during_a_tool_call_that_runs_on_ends_the_turn_at_the_time_limi
 
     session.send("three".into()).unwrap();
     pair.entered.notified().await;
-    let (cancelled, took) = cancel(&session).await;
+    let kept = dir.path().join(".sessions/s.agents/root.turn");
+    assert!(kept.exists(), "the running turn is kept");
+    let asked = cancel(&session);
+    tokio::pin!(asked);
+    // From the request on the turn is not kept: a daemon that dies before the turn has ended
+    // does not take it up again.
+    tokio::select! {
+        _ = &mut asked => panic!("the call runs on past this"),
+        () = tokio::time::sleep(Duration::from_secs(1)) => {}
+    }
+    assert!(
+        !kept.exists(),
+        "the kept turn goes when the cancel is asked"
+    );
+    let (cancelled, took) = asked.await;
     assert!(cancelled);
     assert!(took >= CANCEL_GRACE, "the call had its time: {took:?}");
 

@@ -12,6 +12,7 @@ mod turns;
 pub use effort::EffortSent;
 pub(crate) use effort::SessionEffort;
 use emitter::*;
+pub use emitter::{ConversationFault, Recovery, conversation_fault, recover_conversation};
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
 pub use run::cut_off_by_restart;
 use run::*;
@@ -285,6 +286,8 @@ pub struct Session {
     shared: SharedSlot,
     /// Bridged tool calls: the ones running and the results waiting to be collected.
     bridge: Arc<BridgeResults>,
+    /// Where the session's scopes are stored, beside which its kept turns lie.
+    scopes_dir: PathBuf,
     _task: JoinHandle<()>,
 }
 

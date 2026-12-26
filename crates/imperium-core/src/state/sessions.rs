@@ -84,10 +84,96 @@ impl DaemonState {
             };
             match self.resume_from_meta(&id, &meta, &journal, false) {
                 Ok(_) => resumed += 1,
-                Err(error) => tracing::warn!(session = %id, %error, "could not resume the session"),
+                Err(error) => {
+                    tracing::warn!(session = %id, %error, "could not resume the session");
+                    // A conversation that cannot be read is the user's to decide about: the
+                    // session stays listed, with the reason and the choices.
+                    self.note_unloadable(&id, &meta, &journal);
+                }
             }
         }
         resumed
+    }
+
+    /// Lists a session whose saved conversation cannot be read, so that it could not be loaded:
+    /// it is shown as needing attention, with why and what the user may choose
+    /// (`session.control` `recover_previous` or `recover_empty`). Nothing is changed on disk.
+    /// A session that failed to load for another reason is not listed here.
+    fn note_unloadable(&self, id: &str, meta: &serde_json::Value, journal: &Path) {
+        let Ok(Some(fault)) = imperium_engine::conversation_fault(journal) else {
+            return;
+        };
+        // Built as an archived session's row is, from its record; it is not archived.
+        self.remember_archived(id, meta, journal);
+        let Some(mut summary) = self.archived_map().remove(id) else {
+            return;
+        };
+        summary.archived = false;
+        summary.archived_at = None;
+        summary.status = imperium_protocol::session::SessionStatus::NeedsAttention;
+        summary.status_detail = Some(unloadable_detail(&fault));
+        self.unloadable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_string(), summary);
+    }
+
+    /// Sessions that could not be loaded, as lists show them.
+    pub fn unloadable_sessions(&self) -> Vec<SessionSummary> {
+        let mut sessions: Vec<_> = self
+            .unloadable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        sessions
+    }
+
+    /// Makes a session whose saved conversation cannot be read loadable again, the way the user
+    /// chose, and loads it. Nothing is deleted: the unreadable file is kept beside the
+    /// conversation under a name of its own. A persistent agent's session is started by its
+    /// agent afterwards, not here.
+    ///
+    /// # Errors
+    ///
+    /// When the session runs, its conversation is not at fault, the previous copy that was
+    /// asked for is not there, or the session still cannot be loaded.
+    pub fn recover_session(
+        &self,
+        id: &str,
+        recovery: imperium_engine::Recovery,
+    ) -> Result<(), String> {
+        if self.session(id).is_some() {
+            return Err("the session is running; its conversation needs no recovery".into());
+        }
+        let journal = self.journal_path(id);
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(id))
+            .map_err(|error| error.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+            .map_err(|error| format!("no record of session {id}: {error}"))?;
+        imperium_engine::recover_conversation(&journal, recovery)
+            .map_err(|error| error.to_string())?;
+        let forget = || {
+            self.unloadable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(id);
+        };
+        if meta["persistent"] == true {
+            forget();
+            return Ok(());
+        }
+        let (session, _) = self
+            .resume_from_meta(id, &meta, &journal, false)
+            .map_err(|error| error.to_string())?;
+        forget();
+        self.announce(
+            imperium_protocol::methods::SESSION_UPDATED,
+            self.summary(&session),
+        );
+        Ok(())
     }
 
     /// The session `id`, loaded from its record when it is not running (a session that was not
@@ -1191,6 +1277,21 @@ pub(super) fn copy_referenced_results(
 /// `<parent>.results`, renamed to the child's, whose copy of the files the paths now name.
 pub(super) fn rewrite_results_prefix(text: &str, parent: &str, child: &str) -> String {
     text.replace(&format!("{parent}.results"), &format!("{child}.results"))
+}
+
+/// What a list shows of a session whose saved conversation cannot be read.
+fn unloadable_detail(fault: &imperium_engine::ConversationFault) -> String {
+    let choices = if fault.previous_copy {
+        "Open its previous copy (without what the last turn added), or start again with an \
+         empty conversation; either keeps every file."
+    } else {
+        "There is no earlier copy: start again with an empty conversation, which keeps every \
+         file, or leave it as it is."
+    };
+    format!(
+        "This session could not be opened: its saved conversation cannot be read ({}). {choices}",
+        fault.reason
+    )
 }
 
 #[cfg(test)]

@@ -125,6 +125,8 @@ impl Connection {
                     .map(|session| self.state.summary(session))
                     .collect();
                 sessions.extend(self.state.archived_sessions());
+                // Sessions that could not be loaded stay listed, with the reason.
+                sessions.extend(self.state.unloadable_sessions());
                 Ok(SessionListResult { sessions })
             }),
             SessionExport::NAME => call_later::<SessionExport, _>(
@@ -1084,6 +1086,25 @@ impl Connection {
                 }
                 "unarchive" => {
                     state.unarchive(&params.session_id).map_err(archive_error)?;
+                    return Ok(SessionControlResult::default());
+                }
+                // A session whose saved conversation cannot be read is not running: the user
+                // says what becomes of it, and nobody else.
+                action @ ("recover_previous" | "recover_empty") => {
+                    if !is_user {
+                        return Err(forbidden(
+                            "only the user decides what becomes of a conversation that cannot \
+                             be read",
+                        ));
+                    }
+                    let recovery = if action == "recover_previous" {
+                        imperium_engine::Recovery::PreviousCopy
+                    } else {
+                        imperium_engine::Recovery::Empty
+                    };
+                    state
+                        .recover_session(&params.session_id, recovery)
+                        .map_err(|error| ErrorObject::new(codes::INVALID_PARAMS, error))?;
                     return Ok(SessionControlResult::default());
                 }
                 // Archived sessions can be renamed too.
