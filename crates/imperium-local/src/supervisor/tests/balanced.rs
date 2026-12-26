@@ -329,6 +329,29 @@ async fn a_long_reply_gets_a_longer_drain_and_the_others_go_on_between() {
     assert_eq!(starts(&launcher), 2);
 }
 
+/// Behind a reply that outlasts every attempt the large call fails after its 600 s, with a message
+/// that says nothing is lost; the reply and the others are not touched.
+#[tokio::test(start_paused = true)]
+async fn a_call_behind_an_endless_reply_fails_in_time_and_says_the_conversation_is_kept() {
+    let (supervisor, launcher) = balanced();
+    let started = load(&supervisor).await;
+    let long = run(&supervisor, "s/long", 60_000, 700);
+    wait_s(1).await;
+    let error = supervisor
+        .acquire_with("main", "s/large", needs(208_192))
+        .await
+        .unwrap_err();
+    assert!(error.contains("waited 600 s"), "{error}");
+    assert!(error.contains("The conversation is kept"), "{error}");
+    // Its growth went with it.
+    let (ran_on, _) = run(&supervisor, "s/small", 20_000, 1).await.unwrap();
+    assert_eq!(ran_on, started);
+    assert!(!long.is_finished());
+    assert_eq!(long.await.unwrap().0, started);
+    assert!(!supervisor.loaded()[0].stale);
+    assert_eq!(starts(&launcher), 1);
+}
+
 /// A call that fits but never finds enough tokens free among a stream of small ones gets its turn
 /// without a restart.
 #[tokio::test(start_paused = true)]
