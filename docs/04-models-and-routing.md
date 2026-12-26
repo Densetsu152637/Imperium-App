@@ -1190,11 +1190,15 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   remove the matching entry from its `paused` array too. This second file keeps an
   interrupted clearance paused. Start the service with the same data volume.
   Keep both files' versions, private permissions and all other entries. A restart
-  alone leaves the pause in place. Windows checks that only the daemon account and
-  trusted host administrators can access the journal, and that other accounts
-  cannot replace its containing path. The daemon blocks automatic loading if it
-  cannot verify the journal. If it reports a failed write, the pause stays in effect
-  for the running daemon. Restore journal access before restarting. The journal is
+  alone leaves the pause in place. On Windows the daemon uses the journal only when no
+  other account can change it, or swap one of the folders above it. Entries for SYSTEM,
+  Administrators, the daemon account and the packaged apps it runs are normal, and so
+  are other accounts' read rights. A journal that fails this check, or cannot be read,
+  never stops models from loading: the daemon logs the cause once and keeps pauses in
+  memory until it restarts. The pause message says when a pause was not saved. If a
+  successful **Test** cannot be recorded, the model loads, but the old entry can pause
+  it again after a restart. Restore journal access while the service is stopped.
+  The journal is
   protected from agent file tools and OS- or container-isolated commands.
   An operator with data-volume access, and code already trusted to run with the
   daemon account’s unrestricted filesystem rights, can edit it.

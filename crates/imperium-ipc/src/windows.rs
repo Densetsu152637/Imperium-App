@@ -16,7 +16,7 @@ pub mod replace;
 mod reveal;
 mod tcp_table;
 
-pub use admin_only::{Guard, other_user_access, other_writer, restrict_folder_to_administrators};
+pub use admin_only::{Guard, other_user_writer, other_writer, restrict_folder_to_administrators};
 pub use dll::harden_dll_search;
 pub use elevate::{Elevated, run_elevated};
 pub use hello::hello_check;
@@ -328,6 +328,16 @@ pub fn restrict_to_current_user(path: &Path) -> io::Result<()> {
 /// exists with the parent's wider list.
 pub fn restrict_folder_to_current_user(path: &Path) -> io::Result<()> {
     set_protected_dacl(path, &format!("D:P(A;OICI;FA;;;{})", current_user_sid()?))
+}
+
+/// Gives a test's own folder the access list `sddl` describes, whatever accounts it names.
+///
+/// # Errors
+///
+/// When Windows refuses the list or the change.
+#[cfg(feature = "test-support")]
+pub fn set_folder_access(path: &Path, sddl: &str) -> io::Result<()> {
+    set_protected_dacl(path, sddl)
 }
 
 fn set_protected_dacl(path: &Path, sddl: &str) -> io::Result<()> {

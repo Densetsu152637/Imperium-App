@@ -30,6 +30,9 @@ function SettingsOverlay({ app, environmentName, installedMods }: OverlayWindows
       updates={updates}
       daemon={link.daemon}
       client={client}
+      selectedServer={state.status.serverName}
+      serverStatus={state.status}
+      onSelectServer={link.selectServer}
       mods={state.data.mods}
       panels={PANELS}
       hidden={layout.shape.hidden}
@@ -63,14 +66,15 @@ function SettingsOverlay({ app, environmentName, installedMods }: OverlayWindows
 
 /** Connectors, Plugins and Settings, each while it is open. */
 export function OverlayWindows(props: OverlayWindowsProps) {
-  const { client } = props.app.state;
+  const { client, status } = props.app.state;
+  const peerKey = status.kind === "connected" ? status.serverName ?? "local" : "offline";
   const { envId } = props.app.state.envs;
   const { showConnectors, setShowConnectors, showPlugins, setShowPlugins, showSettings } = props.app.state.overlays;
   return (
     <>
       {showConnectors && (
         <ConnectorsWindow
-          client={client}
+          key={peerKey}          client={client}
           environment={envId}
           onClose={() => setShowConnectors(false)}
           onManagePlugins={() => {
@@ -79,7 +83,7 @@ export function OverlayWindows(props: OverlayWindowsProps) {
           }}
         />
       )}
-      {showPlugins && <PluginsWindow client={client} environment={envId} environmentName={props.environmentName} onClose={() => setShowPlugins(false)} />}
+      {showPlugins && <PluginsWindow key={peerKey} client={client} environment={envId} environmentName={props.environmentName} onClose={() => setShowPlugins(false)} />}
       {showSettings && <SettingsOverlay {...props} />}
     </>
   );

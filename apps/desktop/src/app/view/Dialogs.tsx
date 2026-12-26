@@ -1,9 +1,11 @@
 // The dialogs over the workspace: merging a branch, the tour and its tips, moving or deleting a
 // session, the model picker, browser and configuration, and an environment's window.
 
+import { useEffect } from "react";
+
 import { sessionTitle } from "@imperium/client";
 
-import { userCaller } from "../../daemon/userCall";
+import { isAttachedDaemon, userCaller } from "../../daemon/userCall";
 import { environmentById } from "../../environments/byId";
 import { EnvironmentWindow } from "../../environments/EnvironmentWindow";
 import { ModelBrowser } from "../../models/browser/ModelBrowser";
@@ -23,10 +25,10 @@ export type DialogsProps = { app: Pick<AppModel, "state" | "link" | "workspace" 
 
 /** Asks where a session goes, while a move is asked for and the session still exists. */
 function MoveDialog({ app }: DialogsProps) {
-  const { store, envs, overlays, setProjectOpen } = app.state;
+  const { client, store, envs, overlays, setProjectOpen } = app.state;
   const { moving, setMoving } = overlays;
   const session = moving && store.sessions[moving.sessionId];
-  if (!moving || !session) return null;
+  if (!moving || moving.client !== client || !session) return null;
   const { sessionId, to } = moving;
   return (
     <MoveSessionDialog
@@ -36,11 +38,11 @@ function MoveDialog({ app }: DialogsProps) {
       initial={to}
       onMove={async (project, accepted) => {
         const result = await app.actions.moveToProject(sessionId, project, accepted);
-        if (result.moved) setProjectOpen(project, true);
+        if (result.moved && isAttachedDaemon(moving.client)) setProjectOpen(project, true);
         return result;
       }}
-      onGone={() => focusRow(sessionId)}
-      onClose={() => setMoving(null)}
+      onGone={() => { if (isAttachedDaemon(moving.client)) focusRow(sessionId); }}
+      onClose={() => setMoving((now) => now === moving ? null : now)}
     />
   );
 }
@@ -51,12 +53,16 @@ export function SessionDialogs({ app }: DialogsProps) {
   const { isDetached, client } = state;
   const { sessions } = state.store;
   const { settings, changeSettings } = state.settingsModel;
-  const { deleting, setDeleting } = state.overlays;
+  const { deleting, setDeleting, setMoving } = state.overlays;
   const { merging, setMerging, runMerge, eraseAsked } = actions;
   const { touring, tourAuto, endTour } = app.tour;
+  useEffect(() => {
+    setMerging((now) => now?.client === client ? now : null);
+    setMoving((now) => now?.client === client ? now : null);
+  }, [client, setMerging, setMoving]);
   return (
     <>
-      {merging && sessions[merging.branch] && (
+      {merging && merging.client === client && sessions[merging.branch] && (
         <MergeDialog
           key={merging.branch}
           branchTitle={sessionTitle(sessions[merging.branch])}
@@ -64,14 +70,14 @@ export function SessionDialogs({ app }: DialogsProps) {
           error={merging.error}
           busy={merging.busy}
           onMerge={runMerge}
-          onClose={() => setMerging(null)}
+          onClose={() => setMerging((now) => now === merging ? null : now)}
         />
       )}
       {/* Tips point at features in use, so none shows over a window whose daemon is away (F-13). */}
       {!touring && !isDetached && client && <FirstUseTips settings={settings} changeSettings={changeSettings} />}
       {touring && <Tour hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
       <MoveDialog app={app} />
-      {deleting && sessions[deleting] && (
+      {state.client && state.client.daemon?.server !== true && deleting && sessions[deleting] && (
         <DeleteSessionDialog
           key={deleting}
           title={sessionTitle(sessions[deleting])}

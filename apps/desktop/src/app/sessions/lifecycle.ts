@@ -7,7 +7,7 @@ import type { SessionCreateParams, SessionCreateResult, SessionSendParams, Sessi
 import { DEFAULT_RESUME_POLICY, newSession } from "@imperium/client";
 import { viewTransition } from "@imperium/ui";
 
-import { callAsUser, userCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
+import { callAsUser, isAttachedDaemon, userCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
 import { createWithProfile } from "../../sessions/createWithProfile";
 import { NATIVE, pinnedHarness, profileLabel } from "../../sessions/profiles";
 import { environmentById } from "../../environments/byId";
@@ -82,9 +82,10 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
   };
   // A session in an environment whose own permissions allow more, or on a profile other than
   // native, is the user's own call: the daemon answers it only on the app's own connection, which
-  // does not stay subscribed, so the webview subscribes itself afterwards.
+  // does not stay subscribed, so the webview subscribes itself afterwards. A server takes it on
+  // this window's connection, which is the only one that reaches it.
   const wide = widensRules(env.permissions);
-  const outcome = await createWithProfile({ webview: client, own: isTauri() ? userCaller : null }, params, wide);
+  const outcome = await createWithProfile({ webview: client, own: isTauri() && client.daemon?.server !== true ? userCaller : null }, params, wide);
   if (!outcome.ok) throw outcome.error;
   const { created, viaOwn, refused } = outcome.value;
   if (viaOwn) await client.call<SessionSubscribeResult>("session.subscribe", { session_id: created.session_id });
@@ -122,8 +123,10 @@ export const eraseAsked = (ctx: SessionCtx) => async () => {
 
 /** Moves a session to another project, or answers what it would allow there. */
 export const moveToProject = (ctx: SessionCtx) => async (sessionId: string, project: string, accepted: string[]) => {
-  if (!ctx.client) throw notConnected();
-  const result = await moveSession(ctx.client, sessionId, project, accepted);
+  const { client } = ctx;
+  if (!client || !isAttachedDaemon(client)) throw notConnected();
+  const result = await moveSession(client, sessionId, project, accepted);
+  if (!isAttachedDaemon(client)) throw notConnected();
   // Its row moves now; the daemon's own summary follows.
   if (result.moved) patchSummary(ctx, sessionId, { environment_id: project });
   return result;

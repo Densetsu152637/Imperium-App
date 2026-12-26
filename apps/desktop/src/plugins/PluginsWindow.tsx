@@ -154,7 +154,7 @@ export function PluginsWindow({
       }
     >
       <div ref={s.bodyRef} className="connectors-body" {...tabPanelProps(s.idBase, s.tab)}>
-        <PluginsBody s={s} a={actions} connected={client !== null} environmentName={environmentName} />
+        <PluginsBody s={s} a={actions} connected={client !== null} server={client?.daemon?.server === true} environmentName={environmentName} />
       </div>
     </Dialog>
   );
