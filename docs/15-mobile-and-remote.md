@@ -152,18 +152,46 @@ On the computer that will take work run `imperium pool pair`: it shows a code th
 five minutes, and waits. On the computer that will send work run `imperium pool pair <code>` (`-`
 reads the code from standard input). A pairing goes one way; for the other direction pair again
 the other way round. `imperium pool peers` lists the paired computers and `imperium pool revoke
-<id>` takes a pairing back (`--right serves` or `--right uses` for one direction). Nothing is sent
-between them yet.
+<id>` takes a pairing back (`--right serves` or `--right uses` for one direction).
+
+**Worker mode** is whether a computer answers the paired ones that may send it work. It is off until
+its user runs `imperium pool worker on`, and `off` closes the listener and its connections. `pause`
+takes no work until `resume` but keeps the connections, and `status` shows which holds. It lasts
+while Imperium runs and comes back when the daemon starts again; a daemon that a command started
+ends, and worker mode with it, when nothing uses it. No work is sent yet: a paired computer can only
+ask for this one's status.
+
+A computer that is on takes no work, and says why, while it is paused (`paused`), while one of the
+user's own sessions has a turn running or the machine is under load (`busy`), and on battery
+(`on_battery`) unless it was turned on with `--on-battery`. Only Linux can tell whether it runs on
+battery so far; elsewhere the reason is `power_unknown` until `--on-battery` is given.
 
 The waiting computer listens on a free port on every network interface, or on `--listen
 <address>`; its firewall must let the other one in. Both the code's addresses and the other
 computer must be on a private, link-local or loopback address. The connection is TLS 1.3 to the
 remote listener's pinned key with a Noise session inside it. Each computer keeps its key in the
 secret store as `imperium.remote.noise`, the paired computers in `<data>/pool/peers.json`, and a
-log of pairings, refusals, revocations and channels in `<data>/pool/audit.jsonl`.
+log of pairings, refusals, revocations, channels and worker mode in `<data>/pool/audit.jsonl`.
 
-`pool.pair_begin`, `pool.pair_accept`, `pool.peers` and `pool.revoke` are the user's own calls:
-any other caller gets `-32005`, and so does everyone on a server.
+In worker mode the computer listens on the address given with `--listen`, or on every network
+interface and a free port, and keeps that port. The listener has the same admission bounds as the
+[remote TLS listener](02-architecture.md#remote-tls-listener). A computer that connects says who it is
+in the first message of a `Noise_IK` handshake; one that is not paired, or is paired only the other
+way round, is closed without an answer, and one that says nothing is closed after 10 seconds. The
+user's choice is in `<data>/pool/worker.json`, and the secret store holds that file's digest
+(`imperium.pool.worker`): an edited or older file turns nothing on, and no setting in `config.toml`
+does either.
+
+Over the channel a paired computer may call `pool.hello` (name, version, processor cores, memory,
+load and `unavailable`, the reason it takes no work), `pool.heartbeat` and `pool.status_subscribe`
+(then `pool.status` when that changes). `pool.infer` and `pool.session_start`, which will bring work,
+answer `-32014` with the reason while it takes none, and otherwise that this version takes none yet.
+Every other method answers `-32005`; none reaches the daemon's own dispatcher.
+
+`pool.pair_begin`, `pool.pair_accept`, `pool.peers`, `pool.revoke`, `pool.worker.enable`,
+`pool.worker.pause` and `pool.worker.status` are the user's own calls: any other caller gets
+`-32005`, and so does everyone on a server. A build without the `pool` feature answers every
+`pool.*` call with "not available in this build" and has no pool listener.
 
 ## Notifications
 

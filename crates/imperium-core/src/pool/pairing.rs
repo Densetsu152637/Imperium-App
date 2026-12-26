@@ -28,7 +28,7 @@ use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair, NoisePublicKey, Pairing
 use imperium_remote_proto::limits::MAX_NOISE_MESSAGE;
 use imperium_remote_proto::noise::{Initiator, Mode, Responder};
 use rustls::pki_types::ServerName;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 use tokio::time::timeout;
@@ -37,15 +37,15 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::audit::Event;
 use super::channel::{Client, Frames, Link, Message};
-use super::{Pool, PoolError, about, is_lan, lock};
+use super::{Pool, PoolError, about, bind_lan, is_lan, lock};
 use crate::DaemonState;
 use crate::tls_listener::{self, TlsServer};
 
 /// How long a code can be used.
 pub const CODE_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-/// The one path the pairing listener serves.
-const PATH: &str = "/pool";
+/// The one path the pool's listeners serve.
+pub(super) const PATH: &str = "/pool";
 /// How long a computer that connected has to prove it holds the code.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long one of a code's addresses is tried.
@@ -54,7 +54,7 @@ const CONNECT: Duration = Duration::from_secs(3);
 const MAX_ATTEMPTS: usize = 8;
 /// Refused connections written to the audit log for one code, so that a flood of them cannot
 /// push out the older lines.
-const MAX_AUDITED_REFUSALS: u32 = 5;
+pub(super) const MAX_AUDITED_REFUSALS: u32 = 5;
 /// Addresses a code may hold.
 const MAX_ADDRESSES: usize = 8;
 
@@ -200,7 +200,7 @@ impl Pool {
     }
 
     /// This computer's key; the secret store may ask the system's, so not on this thread.
-    async fn own_key(
+    pub(super) async fn own_key(
         self: &Arc<Self>,
         daemon: &DaemonState,
     ) -> Result<Arc<NoiseKeypair>, PoolError> {
@@ -219,8 +219,10 @@ pub async fn begin(
     lifetime: Duration,
 ) -> Result<PairingCode, PoolError> {
     let address = listen.unwrap_or(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)));
-    if !address.ip().is_unspecified() && !is_lan(address.ip()) {
-        return Err(PoolError::NotLan(address.ip()));
+    let (listener, bound) = bind_lan(address).await?;
+    let addresses = lan_addresses(bound);
+    if addresses.is_empty() {
+        return Err(PoolError::NoLanAddress);
     }
     let pool = super::of(daemon)?;
     let key = pool.own_key(daemon).await?;
@@ -231,16 +233,6 @@ pub async fn begin(
         .and_then(|pin| STANDARD.decode(pin).ok())
         .and_then(|pin| pin.try_into().ok())
         .ok_or_else(|| PoolError::Key("the TLS key has no usable pin".into()))?;
-
-    let failed = |source| PoolError::Listen { address, source };
-    let listener = TcpListener::bind(address).await.map_err(failed)?;
-    let bound = listener.local_addr().map_err(failed)?;
-    let addresses = lan_addresses(bound);
-    if addresses.is_empty() {
-        return Err(PoolError::NoLanAddress);
-    }
-    // Reachable on loopback too: keep sandboxed commands off it, as the other listeners do.
-    imperium_tools::hide_loopback_port(bound.port());
 
     let code = PairingCode {
         worker: key.public(),
@@ -275,7 +267,7 @@ pub async fn begin(
 
 /// The remote listener's generated certificate and key under `<data>/tls/`, made when there are
 /// none, so this computer has one TLS pin.
-fn own_tls(daemon: &DaemonState) -> Result<TlsServer, PoolError> {
+pub(super) fn own_tls(daemon: &DaemonState) -> Result<TlsServer, PoolError> {
     // The certificate names the remote listener's address, so that opening it here does not make
     // it again for other names.
     let settings = daemon.settings();
@@ -293,7 +285,7 @@ fn own_tls(daemon: &DaemonState) -> Result<TlsServer, PoolError> {
 }
 
 /// Where another computer on the local network finds a listener on `bound`.
-fn lan_addresses(bound: SocketAddr) -> Vec<SocketAddr> {
+pub(super) fn lan_addresses(bound: SocketAddr) -> Vec<SocketAddr> {
     if !bound.ip().is_unspecified() {
         return vec![bound];
     }
@@ -381,7 +373,7 @@ async fn record(pool: &Arc<Pool>, name: &str, mut link: Link<WebSocket>) {
     pool.audit
         .record(Event::Paired, Some(about(&peer, right)), None);
     if link.say(&Message::Paired { name: own_name() }).await {
-        pool.open_channel(peer, right, link);
+        pool.open_channel(peer, right, link, None);
         return;
     }
     // It never heard that it is paired, so it is not.
@@ -425,7 +417,7 @@ pub async fn accept(daemon: &Arc<DaemonState>, code: &str) -> Result<PoolPeer, P
     };
     pool.audit
         .record(Event::Paired, Some(about(&peer, right)), None);
-    pool.open_channel(peer.clone(), right, link);
+    pool.open_channel(peer.clone(), right, link, None);
     Ok(pool.describe(&peer))
 }
 
@@ -491,7 +483,7 @@ async fn introduce(
 }
 
 /// What this computer calls itself.
-fn own_name() -> String {
+pub(super) fn own_name() -> String {
     tidy(&sysinfo::System::host_name().unwrap_or_default())
 }
 

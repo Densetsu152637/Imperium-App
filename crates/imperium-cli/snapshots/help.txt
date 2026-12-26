@@ -15,7 +15,7 @@ Commands:
   memory       Your global memories. (An environment's notes are its Memory.md.)
   api          The OpenAI-compatible API other tools use your models through
   phone        Paired phones
-  pool         The machine pool: pair your own computers on your local network, list them and revoke them
+  pool         The machine pool: pair your own computers on your local network, list them and revoke them, and let this one take work
   cloud        Imperium Cloud: one key and one prepaid balance for hosted models (optional)
   remote       Remote hosts: over SSH, or a server's TLS listener
   server       The server package: facts about this machine's server daemon
@@ -1884,7 +1884,7 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium phone help help
 
 ===== imperium pool =====
-The machine pool: pair your own computers on your local network, list them and revoke them
+The machine pool: pair your own computers on your local network, list them and revoke them, and let this one take work
 
 Usage: imperium pool [OPTIONS] <COMMAND>
 
@@ -1892,6 +1892,7 @@ Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1955,6 +1956,135 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
+===== imperium pool worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium pool worker [OPTIONS] <COMMAND>
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool worker on [OPTIONS]
+
+Options:
+      --listen <LISTEN>
+          The address and port to listen on (default: as before, or every network interface and a free port)
+
+      --on-battery
+          Take work on battery too, or when this computer cannot tell
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker off =====
+Stop listening and close the connections
+
+Usage: imperium pool worker off [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool worker pause [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker resume =====
+Take work again
+
+Usage: imperium pool worker resume [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool worker status [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium pool worker help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool worker help [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+  help    Print this message or the help of the given subcommand(s)
+
+===== imperium pool worker help on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool worker help on
+
+===== imperium pool worker help off =====
+Stop listening and close the connections
+
+Usage: imperium pool worker help off
+
+===== imperium pool worker help pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool worker help pause
+
+===== imperium pool worker help resume =====
+Take work again
+
+Usage: imperium pool worker help resume
+
+===== imperium pool worker help status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool worker help status
+
+===== imperium pool worker help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium pool worker help help
+
 ===== imperium pool help =====
 Print this message or the help of the given subcommand(s)
 
@@ -1964,6 +2094,7 @@ Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
   help    Print this message or the help of the given subcommand(s)
 
 ===== imperium pool help pair =====
@@ -1980,6 +2111,43 @@ Usage: imperium pool help peers
 Take back a pairing: both directions, or the one named with --right
 
 Usage: imperium pool help revoke
+
+===== imperium pool help worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium pool help worker [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+
+===== imperium pool help worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium pool help worker on
+
+===== imperium pool help worker off =====
+Stop listening and close the connections
+
+Usage: imperium pool help worker off
+
+===== imperium pool help worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium pool help worker pause
+
+===== imperium pool help worker resume =====
+Take work again
+
+Usage: imperium pool help worker resume
+
+===== imperium pool help worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium pool help worker status
 
 ===== imperium pool help help =====
 Print this message or the help of the given subcommand(s)
@@ -5081,7 +5249,7 @@ Commands:
   memory       Your global memories. (An environment's notes are its Memory.md.)
   api          The OpenAI-compatible API other tools use your models through
   phone        Paired phones
-  pool         The machine pool: pair your own computers on your local network, list them and revoke them
+  pool         The machine pool: pair your own computers on your local network, list them and revoke them, and let this one take work
   cloud        Imperium Cloud: one key and one prepaid balance for hosted models (optional)
   remote       Remote hosts: over SSH, or a server's TLS listener
   server       The server package: facts about this machine's server daemon
@@ -5538,7 +5706,7 @@ Unpair a phone
 Usage: imperium help phone revoke
 
 ===== imperium help pool =====
-The machine pool: pair your own computers on your local network, list them and revoke them
+The machine pool: pair your own computers on your local network, list them and revoke them, and let this one take work
 
 Usage: imperium help pool [COMMAND]
 
@@ -5546,6 +5714,7 @@ Commands:
   pair    Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
   peers   List paired computers
   revoke  Take back a pairing: both directions, or the one named with --right
+  worker  Worker mode: whether this computer answers the paired ones that may send it work
 
 ===== imperium help pool pair =====
 Without a code: show one, on the computer that will take work, and wait for it to be used. With the code: enter it, on the computer that will send work
@@ -5561,6 +5730,43 @@ Usage: imperium help pool peers
 Take back a pairing: both directions, or the one named with --right
 
 Usage: imperium help pool revoke
+
+===== imperium help pool worker =====
+Worker mode: whether this computer answers the paired ones that may send it work
+
+Usage: imperium help pool worker [COMMAND]
+
+Commands:
+  on      Listen for the paired computers. Off until you run this
+  off     Stop listening and close the connections
+  pause   Take no work until resumed; paired computers stay connected
+  resume  Take work again
+  status  Show whether worker mode is on and whether this computer takes work now
+
+===== imperium help pool worker on =====
+Listen for the paired computers. Off until you run this
+
+Usage: imperium help pool worker on
+
+===== imperium help pool worker off =====
+Stop listening and close the connections
+
+Usage: imperium help pool worker off
+
+===== imperium help pool worker pause =====
+Take no work until resumed; paired computers stay connected
+
+Usage: imperium help pool worker pause
+
+===== imperium help pool worker resume =====
+Take work again
+
+Usage: imperium help pool worker resume
+
+===== imperium help pool worker status =====
+Show whether worker mode is on and whether this computer takes work now
+
+Usage: imperium help pool worker status
 
 ===== imperium help cloud =====
 Imperium Cloud: one key and one prepaid balance for hosted models (optional)

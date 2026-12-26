@@ -128,6 +128,9 @@ method pool.pair_accept
 method pool.pair_begin
 method pool.peers
 method pool.revoke
+method pool.worker.enable
+method pool.worker.pause
+method pool.worker.status
 method projects.list
 method projects.message
 method pull_requests.auto_merge_challenge

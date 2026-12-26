@@ -18,12 +18,12 @@
 //! socket are refused, and on a server the desktop-only ones answer `-32010`, as over loopback.
 
 pub mod admission;
+pub(crate) mod gate;
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -39,14 +39,14 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use imperium_config::{RemoteTlsInfo, RemoteTlsSettings, SecretStore};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, watch};
-use tokio::task::JoinHandle;
+use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 use tower_service::Service;
 
 use crate::tls_listener::{self, TlsServer};
 use crate::{AccessToken, Connection, DaemonState};
 pub use admission::{Action, Admission, AdmissionParams, Id};
+use gate::{Arrival, Gate, Phase, Slot, reach};
 
 /// The shortest remote token accepted, in bytes.
 pub const MIN_TOKEN_BYTES: usize = 32;
@@ -101,7 +101,7 @@ pub enum StartError {
 pub struct RemoteTls {
     address: SocketAddr,
     pin: String,
-    tasks: Vec<JoinHandle<()>>,
+    _gate: Gate,
 }
 
 impl RemoteTls {
@@ -113,14 +113,6 @@ impl RemoteTls {
     /// The certificate's pin, `sha256/<base64>`, which clients are given.
     pub fn pin(&self) -> &str {
         &self.pin
-    }
-}
-
-impl Drop for RemoteTls {
-    fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
-        }
     }
 }
 
@@ -198,31 +190,26 @@ async fn open(
     imperium_tools::hide_loopback_port(bound.port());
     write_info(daemon.data_dir(), bound, &pin);
 
-    let mut seed = [0u8; 8];
-    // A predictable seed would only let an attacker guess whom eviction picks.
-    if getrandom::fill(&mut seed).is_err() {
-        seed = u64::from(std::process::id())
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .to_le_bytes();
-    }
-    let shared = Arc::new(Shared {
-        admission: Mutex::new(Admission::new(params, u64::from_le_bytes(seed))),
-        started: tokio::time::Instant::now(),
-        phases: Mutex::new(HashMap::new()),
-        wake: Notify::new(),
-    });
     let context = Arc::new(ListenerContext {
         daemon: Arc::clone(daemon),
         token,
         certificate,
         header_timeout: params.preauth_timeout,
     });
-    let ticker = tokio::spawn(run_ticker(Arc::clone(&shared)));
-    let accepter = tokio::spawn(accept_loop(listener, shared, context));
+    let gate = Gate::open(listener, params, move |arrival: Arrival| {
+        let Arrival {
+            stream,
+            from,
+            slot,
+            phase,
+        } = arrival;
+        let addr = from.ip().to_canonical();
+        serve_connection(stream, addr, slot, phase, Arc::clone(&context))
+    });
     Ok(RemoteTls {
         address: bound,
         pin,
-        tasks: vec![accepter, ticker],
+        _gate: gate,
     })
 }
 
@@ -417,168 +404,12 @@ fn write_info(data_dir: &Path, address: SocketAddr, pin: &str) {
     }
 }
 
-/// Where a connection is in admission, as its task sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    Queued,
-    Admitted,
-    Reply,
-    Closed,
-}
-
-/// Admission and the connections' phases, shared by the accept loop, the ticker and the
-/// connections.
-struct Shared {
-    admission: Mutex<Admission>,
-    started: tokio::time::Instant,
-    phases: Mutex<HashMap<Id, watch::Sender<Phase>>>,
-    /// Wakes the ticker to look at the next deadline again.
-    wake: Notify,
-}
-
-impl Shared {
-    fn now(&self) -> Duration {
-        self.started.elapsed()
-    }
-
-    fn admission(&self) -> std::sync::MutexGuard<'_, Admission> {
-        self.admission
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Carries out `actions` (outside the admission lock).
-    fn apply(&self, actions: Vec<Action>) {
-        if actions.is_empty() {
-            return;
-        }
-        let mut phases = self.phases.lock().unwrap_or_else(PoisonError::into_inner);
-        for action in actions {
-            let (id, phase) = match action {
-                Action::Admit(id) => (id, Phase::Admitted),
-                Action::Reply(id) => (id, Phase::Reply),
-                Action::Close(id) => (id, Phase::Closed),
-            };
-            if let Some(sender) = phases.get(&id) {
-                sender.send_replace(phase);
-            }
-            if phase == Phase::Closed {
-                phases.remove(&id);
-            }
-        }
-    }
-
-    /// [`Shared::apply`], then has the ticker look at the deadlines again.
-    fn apply_and_wake(&self, actions: Vec<Action>) {
-        self.apply(actions);
-        self.wake.notify_one();
-    }
-}
-
-/// Holds a connection's place in admission until every holder is gone: the connection's task
-/// and, after an upgrade, the WebSocket's.
-struct Slot {
-    shared: Arc<Shared>,
-    id: Id,
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.shared
-            .phases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-        let actions = self.shared.admission().closed(self.shared.now(), self.id);
-        self.shared.apply_and_wake(actions);
-    }
-}
-
 /// What every connection needs.
 struct ListenerContext {
     daemon: Arc<DaemonState>,
     token: AccessToken,
     certificate: Certificate,
     header_timeout: Duration,
-}
-
-async fn run_ticker(shared: Arc<Shared>) {
-    loop {
-        let deadline = shared.admission().next_deadline();
-        let sleep = async {
-            match deadline {
-                Some(at) => tokio::time::sleep_until(shared.started + at).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            () = sleep => {}
-            () = shared.wake.notified() => {}
-        }
-        let actions = shared.admission().tick(shared.now());
-        shared.apply(actions);
-    }
-}
-
-async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, context: Arc<ListenerContext>) {
-    let mut next_id: Id = 0;
-    loop {
-        let (stream, peer) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(error) => {
-                // Out of descriptors and the like: back off rather than spin.
-                tracing::debug!(%error, "accepting a remote TLS connection failed");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            }
-        };
-        let _ = stream.set_nodelay(true);
-        next_id += 1;
-        let id = next_id;
-        let addr = peer.ip().to_canonical();
-        let (sender, phase) = watch::channel(Phase::Queued);
-        shared
-            .phases
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, sender);
-        let slot = Arc::new(Slot {
-            shared: Arc::clone(&shared),
-            id,
-        });
-        tokio::spawn(connection(stream, addr, slot, phase, Arc::clone(&context)));
-        let actions = shared.admission().arrive(shared.now(), id, addr);
-        shared.apply_and_wake(actions);
-    }
-}
-
-/// Waits until the phase is `wanted` or [`Phase::Closed`]; `true` for `wanted`.
-async fn reach(phase: &mut watch::Receiver<Phase>, wanted: Phase) -> bool {
-    match phase
-        .wait_for(|now| *now == wanted || *now == Phase::Closed)
-        .await
-    {
-        Ok(now) => *now == wanted,
-        Err(_) => false,
-    }
-}
-
-async fn connection(
-    stream: TcpStream,
-    addr: IpAddr,
-    slot: Arc<Slot>,
-    mut phase: watch::Receiver<Phase>,
-    context: Arc<ListenerContext>,
-) {
-    if !reach(&mut phase, Phase::Admitted).await {
-        return;
-    }
-    let mut closed = phase.clone();
-    let served = serve_connection(stream, addr, Arc::clone(&slot), phase, context);
-    tokio::select! {
-        () = served => {}
-        _ = closed.wait_for(|now| *now == Phase::Closed) => {}
-    }
 }
 
 async fn serve_connection(
@@ -615,9 +446,8 @@ async fn respond(
     mut phase: watch::Receiver<Phase>,
     context: Arc<ListenerContext>,
 ) -> Response {
-    let shared = Arc::clone(&slot.shared);
     if crate::server::presents_token(request.headers(), &context.token) {
-        if !shared.admission().authenticated(slot.id) {
+        if !slot.authenticated() {
             // Evicted or timed out meanwhile: the connection is being closed.
             return closing(StatusCode::SERVICE_UNAVAILABLE);
         }
@@ -635,8 +465,7 @@ async fn respond(
             Err(never) => match never {},
         };
     }
-    let (delay, actions) = shared.admission().failed(shared.now(), slot.id, addr);
-    shared.apply_and_wake(actions);
+    let delay = slot.failed(addr);
     if !delay.is_zero() && !reach(&mut phase, Phase::Reply).await {
         // Pushed out of the tarpit: closed unanswered, as the connection's task drops this.
         return std::future::pending().await;

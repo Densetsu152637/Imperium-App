@@ -29,18 +29,21 @@ const SHORTEST: usize = 8;
 
 /// The secret the `pool` module keeps this computer's key under.
 const POOL_KEY_SECRET: &str = "imperium.remote.noise";
+/// The secret the `pool` module keeps the digest of its worker mode file under.
+const POOL_WORKER_SECRET: &str = "imperium.pool.worker";
 
 /// Every secret with a fixed name that the daemon itself uses. A test collects the workspace's
 /// `*_SECRET` constants and fails when one is missing here.
-pub(super) const FIXED_NAMES: [&str; 6] = [
+pub(super) const FIXED_NAMES: [&str; 7] = [
     CLOUD_KEY_SECRET,
     GITHUB_TOKEN_SECRET,
     REMOTE_TOKEN_SECRET,
     crate::openai::TOKEN_SECRET,
     imperium_local::hf::TOKEN_SECRET,
-    // The machine pool's Noise key: made only by a build with the `pool` feature, searched for in
-    // every build.
+    // The machine pool's Noise key and worker mode digest: made only by a build with the `pool`
+    // feature, searched for in every build.
     POOL_KEY_SECRET,
+    POOL_WORKER_SECRET,
 ];
 
 /// Tokens the daemon may have been given in its own environment instead of its store.
@@ -294,7 +297,12 @@ fn names(
         .stored_names()
         .map_err(|_| RedactionError::Unreadable("the list of stored secrets".into()))?;
     // Names of Imperium's own, which do not parse.
-    let internal = [crate::openai::TOKEN_SECRET, POOL_KEY_SECRET].map(SecretName::internal);
+    let internal = [
+        crate::openai::TOKEN_SECRET,
+        POOL_KEY_SECRET,
+        POOL_WORKER_SECRET,
+    ]
+    .map(SecretName::internal);
     for name in crate::ratio_state::key_names(session)
         .chain(internal)
         .chain(listed.into_iter().flatten())

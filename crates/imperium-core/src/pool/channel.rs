@@ -1,6 +1,7 @@
 //! The connection between two paired computers: a Noise session inside one WebSocket. It says
-//! that both are there, and that a right was taken back. A message is data for this module alone;
-//! none of it reaches the daemon's dispatcher.
+//! that both are there, and that a right was taken back; one the pool listener opened also carries
+//! the other computer's requests to a [`Desk`]. A message is data for this module and the desk
+//! alone; none of it reaches the daemon's dispatcher.
 
 use std::future::Future;
 use std::time::Duration;
@@ -16,6 +17,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::{WebSocketStream, tungstenite};
 
 use super::TELL;
+use super::desk::{Desk, news};
 
 /// How often each side says it is there.
 const PING: Duration = Duration::from_secs(10);
@@ -83,6 +85,10 @@ pub(super) enum Message {
     Revoked,
     /// The answer: the receiver dropped its half.
     Dropped,
+    /// A JSON-RPC message: a request to the side that takes work, or its answer or notice.
+    Rpc {
+        message: serde_json::Value,
+    },
 }
 
 /// A WebSocket with the Noise session in it.
@@ -155,7 +161,7 @@ impl End {
         match self {
             End::Revoked => "revoked here",
             End::RevokedByPeer => "revoked by the other computer",
-            End::Replaced => "replaced by a new pairing",
+            End::Replaced => "closed here: replaced by a newer connection, or worker mode is off",
             End::Lost => "the connection ended",
         }
     }
@@ -179,10 +185,12 @@ pub(super) async fn tell_revoked<S: Frames>(
 /// Holds `link` open until `closing` says to close it, the other side does, or it falls silent.
 /// It is closed when this returns. `drop_half` runs when the other side takes the right back, and
 /// says whether this side's half is gone for good, which is what the other side is then told.
+/// Requests are answered by `desk`; on a channel without one, a request ends it.
 pub(super) async fn hold<S: Frames>(
     mut link: Link<S>,
     mut closing: oneshot::Receiver<oneshot::Sender<bool>>,
     drop_half: impl FnOnce() -> bool + Send,
+    mut desk: Option<Desk>,
 ) -> End {
     let mut ping = tokio::time::interval(PING);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -201,6 +209,16 @@ pub(super) async fn hold<S: Frames>(
             }
             message = timeout_at(heard + IDLE, link.hear()) => match message {
                 Ok(Some(Message::Ping)) => heard = Instant::now(),
+                Ok(Some(Message::Rpc { message })) => {
+                    let Some(desk) = &mut desk else {
+                        return End::Lost;
+                    };
+                    heard = Instant::now();
+                    let message = desk.answer(message);
+                    if !link.say(&Message::Rpc { message }).await {
+                        return End::Lost;
+                    }
+                }
                 Ok(Some(Message::Revoked)) => {
                     if drop_half() {
                         link.say(&Message::Dropped).await;
@@ -211,6 +229,11 @@ pub(super) async fn hold<S: Frames>(
             },
             _ = ping.tick() => {
                 if !link.say(&Message::Ping).await {
+                    return End::Lost;
+                }
+            }
+            message = news(&mut desk) => {
+                if !link.say(&Message::Rpc { message }).await {
                     return End::Lost;
                 }
             }
