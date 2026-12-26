@@ -4,6 +4,8 @@
 //! Only a message the user typed invokes a skill: one an agent or the daemon wrote reaches the
 //! model as written.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,9 +14,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_api::PermissionMode;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_extensions::Sources;
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{ExtensionKind, SessionEvent};
 use imperium_tools::Workspace;
@@ -63,10 +64,7 @@ async fn model(script: Vec<Option<(&'static str, Value)>>, seen: Arc<Mutex<Vec<S
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn write_skill(config: &Path, name: &str, front: &str, body: &str) {
@@ -146,52 +144,11 @@ fn start_in(
     });
     assert!(extensions.notices.is_empty(), "{:?}", extensions.notices);
     Session::spawn(SessionConfig {
-        id: "skills".into(),
-        workspace,
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
+        model: Some(common::openai_model("model", model_url)),
         extensions,
-        memory: None,
         context: context.map(Arc::new),
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 10,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.join(".journal.jsonl"),
+        ..common::session_config("skills".into(), workspace, project.join(".journal.jsonl"))
     })
     .unwrap()
 }

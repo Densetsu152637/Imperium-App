@@ -1,28 +1,21 @@
 //! Approval numbers across a restart of the daemon: an answer reaches only the request it was
 //! given for, and the numbers stay short.
 
+mod common;
+
+use common::rpc::immediate_result_id_1 as call;
+
 use std::path::Path;
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::PROTOCOL_VERSION;
-use imperium_protocol::jsonrpc::{ErrorObject, Outcome, codes};
-use serde_json::{Value, json};
+use imperium_protocol::jsonrpc::codes;
+use serde_json::json;
 
 fn daemon(home: &Path) -> Arc<DaemonState> {
-    let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-        .settings()
-        .unwrap();
+    let settings = common::config::default_settings();
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match handled.response.expect("an immediate reply").outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error),
-    }
 }
 
 /// The user's own client and a paired phone, both of the protocol version before this one.

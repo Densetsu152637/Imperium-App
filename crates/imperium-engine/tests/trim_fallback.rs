@@ -2,6 +2,8 @@
 //! stubbed, oldest first, with the brief and the recent turns kept; and a conversation that
 //! cannot fit its model's window even so ends the turn without a request being sent.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -74,10 +76,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start_in(
@@ -87,8 +86,6 @@ fn start_in(
     window: u64,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "a:model".into(),
             endpoint: Endpoint {
@@ -102,41 +99,18 @@ fn start_in(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 12,
-        loop_guard: Default::default(),
-        auto_compact: false,
         auto_compact_at,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             // The summary is what fails; clearing stale results first would hide the fallback.
             clear_stale_results: false,
             ..Default::default()
         },
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
 }

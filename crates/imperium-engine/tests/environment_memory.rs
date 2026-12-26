@@ -3,6 +3,10 @@
 //! (compaction never touches the system prompt); agents write to it with the `environment` scope
 //! of `memory_remember`, which keeps what the user wrote by hand.
 
+mod common;
+
+use common::turn;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,7 +17,7 @@ use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionMemory};
 use imperium_memory::Store;
 use imperium_memory::environment::EnvironmentMemory;
 use imperium_models::Endpoint;
-use imperium_protocol::session::{AgentEvent, SessionEvent};
+use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
@@ -58,10 +62,7 @@ async fn reading_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(
@@ -72,8 +73,6 @@ fn start(
     policy: WritePolicy,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "a:model".into(),
             endpoint: Endpoint {
@@ -87,13 +86,6 @@ fn start(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
         memory: Some(SessionMemory {
             store: Store::new(&dir.join("data")),
             settings: MemorySettings {
@@ -105,52 +97,15 @@ fn start(
             },
             environment: Some(EnvironmentMemory::new(memory_file.to_path_buf())),
         }),
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 14,
-        loop_guard: Default::default(),
-        auto_compact: false,
         auto_compact_at,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
-}
-
-async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
-    let mut events = session.subscribe();
-    session.send(text.into()).unwrap();
-    let mut seen = Vec::new();
-    loop {
-        let AgentEvent { event, .. } = tokio::time::timeout(Duration::from_secs(20), events.recv())
-            .await
-            .expect("an event within 20 s")
-            .unwrap();
-        let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        assert!(
-            !matches!(event, SessionEvent::TurnFailed { .. }),
-            "turn failed: {event:?}"
-        );
-        seen.push(event);
-        if done {
-            return seen;
-        }
-    }
 }
 
 #[tokio::test]
@@ -243,10 +198,7 @@ async fn saving_model_in(scope: &'static str) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 #[tokio::test]
@@ -324,10 +276,7 @@ async fn quiet_model(prompts: Arc<Mutex<Vec<String>>>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 #[tokio::test]

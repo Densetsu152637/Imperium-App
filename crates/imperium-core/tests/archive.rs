@@ -2,6 +2,10 @@
 //! request merges, and after days without activity, never touching sessions that are busy,
 //! waiting, pinned, or project agents.
 
+mod common;
+
+use common::config::unreachable_model_settings as settings;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -16,22 +20,6 @@ use imperium_protocol::session::{ROOT_AGENT, SessionEvent, SessionStatus};
 use serde_json::{Value, json};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-fn settings(extra: &str) -> imperium_config::Settings {
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            format!(
-                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n{extra}"
-            )
-            .parse()
-            .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
-}
 
 fn daemon(home: &std::path::Path, extra: &str) -> Arc<DaemonState> {
     DaemonState::new(imperium_config::Paths::under(home), settings(extra), None)
@@ -297,10 +285,7 @@ fn live(url: &str) -> String {
 }
 
 async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 struct CountDrop(Arc<AtomicUsize>);
@@ -591,8 +576,7 @@ fn rpc(
     method: &str,
     params: Value,
 ) -> impl Future<Output = Response> + Send + 'static {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     async move {
         match (handled.response, handled.deferred) {
             (Some(response), _) => response,

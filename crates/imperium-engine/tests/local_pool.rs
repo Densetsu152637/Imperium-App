@@ -2,6 +2,8 @@
 //! the lease's `max_tokens`, and retries a reply that its reservation cut short (or a pool
 //! overflow) once without a cap. The local runtime and the model are scripted fakes.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -224,8 +226,6 @@ fn start_with<P: LocalModels + 'static>(
     });
     let local: Arc<dyn LocalModels> = pool.clone();
     Session::spawn(SessionConfig {
-        id: "pool".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "llamacpp:m".into(),
             endpoint: Endpoint {
@@ -239,37 +239,15 @@ fn start_with<P: LocalModels + 'static>(
             kind: "scripted".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join("journal.jsonl"),
+        ..common::session_config(
+            "pool".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join("journal.jsonl"),
+        )
     })
     .unwrap()
 }

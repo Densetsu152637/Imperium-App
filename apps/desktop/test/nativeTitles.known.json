@@ -115,10 +115,6 @@
     "count": 2,
     "stage": "UIX/4"
   },
-  "apps/desktop/src/panels/SessionPanel.tsx": {
-    "count": 10,
-    "stage": "UIX/4"
-  },
   "apps/desktop/src/plugins/MarketplacesView.tsx": {
     "count": 1,
     "stage": "UIX/6"

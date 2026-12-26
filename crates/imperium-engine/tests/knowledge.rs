@@ -2,6 +2,8 @@
 //! kept with the context it loaded, other agents ask it questions, and each question runs in an
 //! ephemeral fork that may only read.
 
+mod common;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -266,10 +268,7 @@ async fn serve(lab: Arc<Lab>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 // ---- tools from outside the agent loop ----
@@ -391,8 +390,6 @@ fn start(url: &str, dir: &std::path::Path, options: Options) -> Session {
         .map(|runner| Arc::new(runner) as Arc<dyn imperium_script::ScriptRunner>);
     Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(dir).unwrap(),
             model: Some(if options.local.is_some() {
                 ResolvedModel {
                     spec: "llamacpp:q".into(),
@@ -414,28 +411,10 @@ fn start(url: &str, dir: &std::path::Path, options: Options) -> Session {
                 }
             }),
             catalog: options.catalog,
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
             local: options.local,
             tools: options.tools,
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
             resume: options.resume,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 8,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: imperium_config::HarnessSettings {
                 tool_loading: options.loading.unwrap_or(imperium_config::HarnessMode::Off),
                 code_mode: options.code_mode.unwrap_or(if script.is_some() {
@@ -445,13 +424,13 @@ fn start(url: &str, dir: &std::path::Path, options: Options) -> Session {
                 }),
                 ..Default::default()
             },
-            keep_agent_state: true,
-            background: None,
-            checkpoints: None,
             budget_gate: options.gate,
-            effort: Default::default(),
             knowledge: options.knowledge,
-            journal_path: dir.join(".sessions/s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir).unwrap(),
+                dir.join(".sessions/s.jsonl"),
+            )
         },
         imperium_engine::SessionOptions {
             script,

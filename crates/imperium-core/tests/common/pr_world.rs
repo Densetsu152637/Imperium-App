@@ -5,8 +5,15 @@
 
 #![allow(dead_code)]
 
+pub(crate) use crate::common::git::plain as git;
+
+use crate::common::git::review_repo as setup_repo;
+
+use crate::common::rpc::reply_result_20 as exchange;
+
+use crate::common::config::fake_daemon_with_settings as daemon;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +23,7 @@ use imperium_core::{Connection, DaemonState};
 use imperium_engine::Session;
 use imperium_github::{GitHub, HttpGitHub, StaticToken};
 use imperium_github_fake::FakeGithub;
-use imperium_protocol::jsonrpc::{Notification, Outcome};
+use imperium_protocol::jsonrpc::Notification;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -25,21 +32,6 @@ pub const TOKEN: &str = "ghp_STAGE8SENTINEL0123456789abcdefABCDEF";
 pub const REPO: &str = "owner/repo";
 pub const URL: &str = "https://github.com/owner/repo/pull/7";
 pub const REPLY_MARKER: &str = "<!-- imperium-auto-fix -->";
-
-pub fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// What the model does when its prompt is a wake (the daemon's untrusted-data envelope): the
 /// tool calls one after the other, then `reply` as its final text. Any other prompt is answered
@@ -116,76 +108,6 @@ async fn fake_model(script: Script) -> Model {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     Model { url, requests }
-}
-
-/// A bare `origin` with a pushed `feature` branch and a clone on it.
-fn setup_repo(root: &Path) -> (PathBuf, PathBuf) {
-    let origin = root.join("origin.git");
-    let clone = root.join("clone");
-    std::fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "--bare", "-q"]);
-    git(
-        root,
-        &[
-            "clone",
-            "-q",
-            origin.to_str().unwrap(),
-            clone.to_str().unwrap(),
-        ],
-    );
-    git(&clone, &["config", "user.name", "Test"]);
-    git(&clone, &["config", "user.email", "test@example.com"]);
-    git(&clone, &["checkout", "-q", "-b", "feature"]);
-    std::fs::write(clone.join("greeting.txt"), "hello").unwrap();
-    git(&clone, &["add", "-A"]);
-    git(&clone, &["commit", "-q", "-m", "add greeting"]);
-    git(&clone, &["push", "-q", "-u", "origin", "feature"]);
-    let bare = origin.display().to_string().replace('\\', "/");
-    let github = "https://github.com/owner/repo.git";
-    git(&clone, &["config", "remote.origin.url", github]);
-    git(
-        &clone,
-        &["config", &format!("url.{bare}.insteadOf"), github],
-    );
-    (origin, clone)
-}
-
-fn daemon(home: &Path, model: &str, extra: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{model}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn exchange(
-    connection: &mut Connection,
-    id: i64,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let response = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    };
-    match response.outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 /// What a run announced and asked. `approvals` are the `approval.requested` params.

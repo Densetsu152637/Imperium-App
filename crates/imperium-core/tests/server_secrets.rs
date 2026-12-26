@@ -2,14 +2,17 @@
 //! docs/10-configuration.md#directory-secrets): every secret write is refused with `-32010` and the
 //! secret's name, nothing is written anywhere, and no value appears in a reply.
 
+mod common;
+
+use common::rpc::response_id_5 as call;
+
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use imperium_config::{Config, DirectorySecrets, Layer, Paths, Settings, Source};
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{ErrorObject, Outcome, Response, codes};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const VALUE: &str = "sentinel-secret-value-9f3a";
 
@@ -40,18 +43,6 @@ fn server(secrets: &Path) -> (Arc<DaemonState>, tempfile::TempDir) {
     );
     state.migrate_plugins();
     (state, home)
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": 5, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
 }
 
 async fn connect(state: &Arc<DaemonState>) -> Connection {

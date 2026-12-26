@@ -3,6 +3,10 @@
 //! state is kept, queued messages wait, the stop survives a restart, and resuming completes
 //! the work. A turn a Ratio harness runs is cancelled instead, with every call it has open.
 
+mod common;
+
+use common::until;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,8 +19,7 @@ use imperium_api::{
 };
 use imperium_engine::bridge::BridgeWait;
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, compile};
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, PermissionDecision, SendMode, SessionEvent, SessionStatus,
 };
@@ -117,10 +120,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(url: &str, dir: &std::path::Path, resume: bool) -> Session {
@@ -129,72 +129,14 @@ fn start(url: &str, dir: &std::path::Path, resume: bool) -> Session {
 
 fn config(url: &str, dir: &std::path::Path, resume: bool) -> SessionConfig {
     SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:m".into(),
-            endpoint: Endpoint {
-                base_url: url.into(),
-                api_key: None,
-            },
-            model: "m".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
+        model: Some(common::openai_model("m", url.into())),
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
-    }
-}
-
-/// Waits for an event from `agent` matching `wanted` and returns it with the events before it.
-async fn until(
-    events: &mut broadcast::Receiver<AgentEvent>,
-    agent: &str,
-    wanted: impl Fn(&SessionEvent) -> bool,
-) -> Vec<AgentEvent> {
-    let mut seen = Vec::new();
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(15), events.recv())
-            .await
-            .expect("an event within 15 s")
-            .unwrap();
-        let done = event.agent_id == agent && wanted(&event.event);
-        seen.push(event);
-        if done {
-            return seen;
-        }
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     }
 }
 
@@ -837,10 +779,7 @@ async fn serve_calls(calls: &'static [&'static str]) -> String {
             ([("content-type", "text/event-stream")], answer)
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 /// A stop during the first call of an answer holds the others: they run on resume.

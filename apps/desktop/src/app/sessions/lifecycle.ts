@@ -18,6 +18,8 @@ import { exportSession } from "../../sessions/exportSession";
 import { moveSession } from "../../sessions/moveSession";
 import { notConnected, patchSummary, type SessionCtx } from "./context";
 import { sendWithBudget } from "./messaging";
+import { NO_CHIPS, retainFailedDraft } from "../../panels/composerSend";
+import { kept } from "../../sessions/keptDrafts";
 
 /** Whether the model `spec` (a table id or `<endpoint>:<model>`) can reason, from the model rows. */
 const modelReasons = (ctx: SessionCtx, spec: string): boolean =>
@@ -95,7 +97,10 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
   if (text) {
     // `typed`: the user wrote it, so a leading `/<skill>` is expanded.
     const first: SessionSendParams = { session_id: created.session_id, text, mode: "queue", typed: true };
-    void sendWithBudget(ctx, client, first);
+    const restore = () => retainFailedDraft(kept, created.session_id, { text, chips: NO_CHIPS });
+    void sendWithBudget(ctx, client, first).then((delivered) => {
+      if (!delivered) restore();
+    }, restore);
   }
 };
 

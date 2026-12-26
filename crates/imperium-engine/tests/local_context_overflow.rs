@@ -3,6 +3,8 @@
 //! the `n_ctx` the refusal reports as the model's window, compacts the conversation against it,
 //! and sends the call again. The local runtime and the model are fakes.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -176,35 +178,11 @@ fn start(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) ->
     });
     let local: Arc<dyn LocalModels> = runtime.clone();
     Session::spawn(SessionConfig {
-        id: "overflow".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(model),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
         auto_compact_at: Some(0.85),
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -212,10 +190,11 @@ fn start(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) ->
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join("journal.jsonl"),
+        ..common::session_config(
+            "overflow".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join("journal.jsonl"),
+        )
     })
     .unwrap()
 }

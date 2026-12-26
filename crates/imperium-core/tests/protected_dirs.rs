@@ -2,9 +2,11 @@
 //! about writing into: installed mods, `<config>/plugins`, and the user's own plugin folders
 //! (a plugin there can carry hooks that rewrite calls), and the approval stores.
 
+mod common;
+
 use std::path::Path;
 
-use imperium_config::{Config, Layer, Paths};
+use imperium_config::Paths;
 use imperium_core::DaemonState;
 use imperium_policy::permissions::{CallKind, Target, safety_floor};
 
@@ -22,7 +24,7 @@ fn floored(path: &Path) -> bool {
 fn mods_and_plugin_folders_are_guarded() {
     let home = tempfile::tempdir().unwrap();
     let own = tempfile::tempdir().unwrap();
-    let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let mut settings = common::config::default_settings();
     settings.extensions.plugin_dirs = vec![own.path().to_path_buf()];
     let paths = Paths::under(home.path());
     let _state = DaemonState::new(paths.clone(), settings, None);

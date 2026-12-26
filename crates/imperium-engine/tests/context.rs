@@ -1,6 +1,8 @@
 //! Context breakdowns against fake OpenAI-compatible servers: exact counts from a llama.cpp-style
 //! tokenizer, and calibrated or estimated ones where there is none.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -160,10 +162,7 @@ async fn serve(server: Arc<Server>, tokenizer: Tokenizer, with_usage: bool) -> S
         }
         Tokenizer::Missing => {}
     }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    base_url
+    common::serve_chat(app).await
 }
 
 /// One llama.cpp model, always loaded, served by the fake server.
@@ -184,8 +183,6 @@ impl LocalModels for FakeLocal {
 fn start(dir: &std::path::Path, base_url: String, local: bool) -> Session {
     let fake_local: Arc<dyn LocalModels> = Arc::new(FakeLocal(base_url.clone()));
     Session::spawn(SessionConfig {
-        id: "context".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: if local { "llamacpp:q" } else { "hosted:big" }.into(),
             endpoint: Endpoint {
@@ -199,37 +196,14 @@ fn start(dir: &std::path::Path, base_url: String, local: bool) -> Session {
             kind: if local { "llamacpp" } else { "openai" }.into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
         local: local.then_some(fake_local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
         instructions: Some(INSTRUCTIONS.into()),
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/context.jsonl"),
+        ..common::session_config(
+            "context".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/context.jsonl"),
+        )
     })
     .unwrap()
 }

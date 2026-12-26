@@ -3,6 +3,8 @@
 //! other tool of its universe through them, with the checks of a direct call; with it off
 //! nothing changes. The model is a script, the MCP server and the plugin are fakes.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -414,8 +416,6 @@ async fn start(options: Options) -> Setup {
     providers.extend(options.extra);
     let session = Session::spawn_with(
         SessionConfig {
-            id: "reactive".into(),
-            workspace,
             model: Some(ResolvedModel {
                 spec: "fake:model".into(),
                 endpoint: Endpoint {
@@ -429,32 +429,13 @@ async fn start(options: Options) -> Setup {
                 kind: "openai".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
             tools: providers,
-            notices: Vec::new(),
             extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
             pre_approved: options.pre_approved,
             launcher: options.launcher,
             resume: options.resume,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 20,
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
-            auto_compact_at: None,
             attended: !options.unattended,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: {
                 let mut aids = harness(options.loading);
                 if options.state_on {
@@ -462,10 +443,11 @@ async fn start(options: Options) -> Setup {
                 }
                 aids
             },
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: project.path().join(".journal.jsonl"),
+            ..common::session_config(
+                "reactive".into(),
+                workspace,
+                project.path().join(".journal.jsonl"),
+            )
         },
         SessionOptions {
             tool_edits: options.edits,
@@ -1533,40 +1515,16 @@ async fn auto_follows_the_model_between_turns_and_the_list_returns_byte_for_byte
     });
     let local: Arc<dyn LocalModels> = runtime;
     let session = Session::spawn(SessionConfig {
-        id: "auto".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(scripted("cloud:hosted", false)),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: harness(HarnessMode::Auto),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "auto".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
 
@@ -1980,40 +1938,17 @@ async fn a_review_on_a_local_model_with_auto_is_offered_the_loaders_and_refused_
     });
     let local: Arc<dyn LocalModels> = Arc::new(Runtime);
     let session = Session::spawn(SessionConfig {
-        id: "auto-review".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(scripted("llamacpp:m", true)),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
         launcher: Some(Arc::new(Review)),
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: harness(HarnessMode::Auto),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "auto-review".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     session

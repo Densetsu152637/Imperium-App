@@ -1,6 +1,10 @@
 //! Phase 5 exit criterion: a global memory saved in one session is recalled in a new
 //! session.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,16 +12,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_config::{MemorySettings, MemoryWrite, WritePolicy};
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionMemory};
+use imperium_engine::{Session, SessionConfig, SessionMemory};
 use imperium_memory::Store;
-use imperium_models::Endpoint;
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// The first session's model saves a memory; every later call answers and records the last
 /// user message it was sent.
@@ -50,10 +49,7 @@ async fn model(last_user: Arc<Mutex<String>>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(id: &str, url: &str, data: &std::path::Path, project: &std::path::Path) -> Session {
@@ -68,28 +64,7 @@ fn start_with(
     policy: WritePolicy,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: id.into(),
-        workspace: Workspace::new(project).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: url.into(),
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
+        model: Some(common::openai_model("model", url.into())),
         memory: Some(SessionMemory {
             store: Store::new(data),
             settings: MemorySettings {
@@ -101,29 +76,12 @@ fn start_with(
             },
             environment: None,
         }),
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: data.join(format!("{id}.jsonl")),
+        ..common::session_config(
+            id.into(),
+            Workspace::new(project).unwrap(),
+            data.join(format!("{id}.jsonl")),
+        )
     })
     .unwrap()
 }
