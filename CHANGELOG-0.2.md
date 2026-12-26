@@ -9,6 +9,28 @@
 - **Effort in code sessions.** The effort setting now also applies to cloud models and to servers you configure, as it already did in chat. **A higher level can cost more** on those models, and medium, the default, can cost more than before on some of them. Some Claude models ignore the setting: on Anthropic's own endpoint, Claude 4.7 and later, and Mythos Preview, decide how much to think themselves, so the levels make no difference there, and the selector says *sent as the model's default*.
 - **Stop and search.** Stop ends a running file search at once, and a stopped turn shows as stopped instead of failed.
 - **Ratio and review gates.** Ratio sessions no longer fill the Windows credential store, and a review gate keeps every unresolved finding, so a blocker cannot stay hidden.
+
+#### Changed
+
+- The effort selector says *sent as the model's default* for Claude 4.7 and later, and Mythos Preview, on Anthropic's own endpoint, which ignores the effort there: the model decides how much to think itself. The request is unchanged (#893).
+- The effort of a code session now applies to hosted models and configured servers too, as a chat session's already did; until now only Imperium's own local models got it, and the others thought as their provider has it by default. **Higher levels cost more on hosted models**, and the default, medium, can also cost more than before on a model that did not think unless asked, such as Claude 4.5 to 4.8. On Anthropic's own endpoint Claude 4.7 and later decide themselves how much to think, so there the levels make no difference between them. An effort a Ratio program asks for still wins. Set it per session beside the model, or for new sessions with `models.effort`.
+- A server that refuses a request because of its reasoning effort is sent it once more without it, instead of failing the turn.
+- A reply of a Claude model on Anthropic's own endpoint is no longer cut at 9,000 to 32,000 tokens, thinking included, when an effort is sent, in chat and code sessions: it may be as long as the model allows, or the thinking budget plus 32,000 tokens for a model Imperium does not know. A reply limit a program sets still holds.
+
+#### Fixed
+
+- Stop now ends a running file search (`glob` and `grep`) at once, and a turn you stop is shown as stopped instead of failed; a turn a time limit or Imperium itself stops says so (#877).
+- Agents are told to read the bundled workflow pack's text by reference, and are given only its Node tools meant for agents, each as a whole command, instead of the folder of all its scripts. A file tool given a path in the pack's folder is still refused, without asking, and the refusal names the reference to load or says that the file is not served (#878).
+- Workflow pack text no longer links to `workflows/*.js` scripts that only another host can run (those with an `export const meta` header). The link names the pack's Ratio orchestration of the same name, or says that the script cannot run here (#879).
+- Ratio sessions no longer fill the system's credential store, which made saving their state fail with "Windows error code 8". They made at least one entry for each session; now two entries serve all sessions, and the rest is in sealed files in the data folder. Entries of older versions are moved there, and those of deleted sessions are removed, at the first start (#880).
+- When the credential store is full, a session says so once, in clear words, instead of after every restart.
+- A remark, question or refusal from the model that names sessions is no longer used as a session title; the title is then the start of your first message (#881).
+- Consul keeps every unresolved finding through all review rounds. It no longer merges different failing inputs that share a location and wording, or cuts a new blocking finding when twelve already stand, so a review gate cannot stop or converge with a blocker hidden. Only what is shown is limited, and it says how many findings were left out (#891).
+
+### 0.2.549 (unreleased)
+
+#### What you will notice
+
 - **Local models.** A large mixture-of-experts model, or one that only lacked room for its context,
   should keep its layers on the GPU and load once. Other models too big for the card still run
   partly on the CPU. A server that runs out of GPU memory as it starts is retried
@@ -64,25 +86,6 @@
 - Updated the Rust dependencies (Tauri 2.13 with its plugins, sysinfo 0.40, windows-sys 0.101, nix 0.32, tokio 1.55 and others) and the matching Tauri npm packages. The autostart plugin stays at 2.5.1, so the login entry stays per user.
 - The project's own code is now licensed under the AGPL + No AI License (AGPL-3.0 only, plus the No AI terms). Earlier published copies keep the licence they were released under.
 - Consolidate repeated test setup for the engine and core integration suites (SIZE-2).
-- The effort selector says *sent as the model's default* for Claude 4.7 and later, and Mythos Preview, on
-  Anthropic's own endpoint, which ignores the effort there: the model decides how much to think itself. The request
-  is unchanged (#893).
-- The effort of a code session now applies to hosted models and configured servers too, as a chat
-  session's already did; until now only Imperium's own local models got it, and the others thought
-  as their provider has it by default. **Higher levels cost more on hosted models**, and the default,
-  medium, can also cost more than before on a model that did not think unless asked, such as Claude 4.5 to
-  4.8. On Anthropic's own endpoint Claude 4.7 and later decide themselves how much to think, so there
-  the levels make no difference between them.
-  An effort a Ratio program asks for still wins. Set it per session beside the model, or for new
-  sessions with `models.effort`.
-- The effort selector shows the level really sent in code sessions as well, such as *Medium effort
-  (sent as high)* (#885).
-- A server that refuses a request because of its reasoning effort is sent it once more without it,
-  instead of failing the turn.
-- A reply of a Claude model on Anthropic's own endpoint is no longer cut at 9,000 to 32,000 tokens,
-  thinking included, when an effort is sent, in chat and code sessions: it may be as long as the
-  model allows, or the thinking budget plus 32,000 tokens for a model Imperium does not know. A
-  reply limit a program sets still holds.
 
 #### Fixed
 
@@ -137,21 +140,6 @@
 - `imperium runtime ncm use` now requires the full path to the server executable. Relative paths are refused before the approval prompt.
 - The shared RPC test fixture uses a separate in-memory secret store for each connection,
   so session startup and cleanup in those tests no longer depend on the host keychain.
-- Stop now ends a running file search (`glob` and `grep`) at once, and a turn you stop is shown as stopped instead of failed; a turn a time limit or Imperium itself stops says so (#877).
-- Ratio sessions no longer fill the system's credential store, which made saving their state fail with
-  "Windows error code 8". They made at least one entry for each session; now two entries serve all sessions, and
-  the rest is in sealed files in the data folder. Entries of older versions are moved there, and those of
-  deleted sessions are removed, at the first start (#880).
-- When the credential store is full, a session says so once, in clear words, instead of after every restart.
-- A remark, question or refusal from the model that names sessions is no longer used as a session title; the title is then the start of your first message (#881).
-- Consul keeps every unresolved finding through all review rounds. It no longer merges different failing inputs that share a location and wording, or cuts a new blocking finding when twelve already stand, so a review gate cannot stop or converge with a blocker hidden. Only what is shown is limited, and it says how many findings were left out (#891).
-- Agents are told to read the bundled workflow pack's text by reference, and are given only its Node
-  tools meant for agents, each as a whole command, instead of the folder of all its scripts. A file
-  tool given a path in the pack's folder is still refused, without asking, and the refusal names the
-  reference to load or says that the file is not served (#878).
-- Workflow pack text no longer links to `workflows/*.js` scripts that only another host can run
-  (those with an `export const meta` header). The link names the pack's Ratio orchestration of the
-  same name, or says that the script cannot run here (#879).
 
 ### 0.2.548 and earlier
 
