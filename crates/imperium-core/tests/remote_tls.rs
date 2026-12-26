@@ -710,3 +710,80 @@ async fn a_correct_token_client_gets_in_through_a_flood() {
     flooder.await.unwrap();
     assert!(began.elapsed() < Duration::from_secs(60));
 }
+
+/// A session on disk, archived, for the daemon to load.
+fn archived_session(home: &Home, id: &str) {
+    let sessions = Paths::under(home.path()).data_dir().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let said = json!({"agent_id": "root", "event": {"type": "turn_started", "text": "hello"}});
+    std::fs::write(sessions.join(format!("{id}.jsonl")), format!("{said}\n")).unwrap();
+    let meta = json!({"project_dir": home.path(), "archived": true, "title": "Said hello"});
+    std::fs::write(sessions.join(format!("{id}.meta.json")), meta.to_string()).unwrap();
+}
+
+/// A session bundle made and fetched over the listener is the file on the daemon's disk, on a
+/// desktop's daemon and on a server; without the token there is no connection to ask over.
+#[tokio::test]
+async fn a_session_bundle_is_fetched_in_chunks_over_tls() {
+    use base64::Engine as _;
+    const CHUNK: u64 = 300;
+
+    for server in [false, true] {
+        let home = Home::with_token();
+        archived_session(&home, "s1");
+        let (daemon, listener) = listening(&home, server).await;
+        daemon.resume_sessions();
+        assert_eq!(status(websocket(&listener, "/rpc", None).await), 401);
+        let mut socket = websocket(&listener, "/rpc", Some(&bearer())).await.unwrap();
+        handshake(&mut socket).await;
+
+        let session = json!({"session_id": "s1"});
+        let early = call(&mut socket, 2, "session.bundle", session.clone()).await;
+        assert_eq!(early["error"]["code"], codes::INVALID_PARAMS, "{early}");
+        let preview = json!({"session_id": "s1", "dry_run": true});
+        let preview = call(&mut socket, 3, "session.bundle", preview).await;
+        assert!(preview["result"]["report"].is_object(), "{preview}");
+        assert!(preview["result"]["file"].is_null(), "{preview}");
+        let made = call(&mut socket, 4, "session.bundle", session).await;
+        let file = &made["result"]["file"];
+        let name = file["name"].as_str().unwrap_or_else(|| panic!("{made}"));
+        let on_disk = std::fs::read(file["path"].as_str().unwrap()).unwrap();
+        assert_eq!(file["size"], on_disk.len());
+        assert!(on_disk.len() as u64 > CHUNK, "more than one part");
+
+        let mut fetched = Vec::new();
+        let mut id = 10;
+        while fetched.len() < on_disk.len() {
+            let part = json!({"name": name, "offset": fetched.len(), "len": CHUNK});
+            let part = call(&mut socket, id, "session.bundle_read", part).await;
+            let data = part["result"]["data"].as_str();
+            let data = data.unwrap_or_else(|| panic!("{part}"));
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap();
+            assert!(!data.is_empty(), "the file ended early");
+            fetched.extend(data);
+            id += 1;
+        }
+        assert_eq!(fetched, on_disk);
+
+        for (name, len) in [
+            (name.to_string(), 4 * 1024 * 1024 + 1),
+            (format!("../exports/{name}"), 1),
+            (format!(r"..\exports\{name}"), 1),
+            (format!("C:{name}"), 1),
+            ("written.json".to_string(), 1),
+        ] {
+            let params = json!({"name": name, "offset": 0, "len": len});
+            let refused = call(&mut socket, 500, "session.bundle_read", params).await;
+            assert_eq!(refused["error"]["code"], codes::INVALID_PARAMS, "{refused}");
+        }
+
+        let named = json!({"name": name});
+        let removed = call(&mut socket, 600, "session.bundle_remove", named).await;
+        assert!(removed["result"].is_object(), "{removed}");
+        let gone = json!({"name": name, "offset": 0, "len": 1});
+        let gone = call(&mut socket, 601, "session.bundle_read", gone).await;
+        assert_eq!(gone["error"]["code"], codes::INVALID_PARAMS, "{gone}");
+    }
+}

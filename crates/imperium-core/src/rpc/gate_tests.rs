@@ -936,3 +936,86 @@ async fn a_server_judges_no_ssh_session() {
         assert_refused(&refused, "a user-only call on a server");
     }
 }
+
+// session bundles
+
+fn bundle_calls() -> [(&'static str, Value); 3] {
+    [
+        (
+            SessionBundle::NAME,
+            json!({"session_id": "none", "dry_run": true}),
+        ),
+        (
+            SessionBundleRead::NAME,
+            json!({"name": "a.imperium-session", "offset": 0, "len": 1}),
+        ),
+        (
+            SessionBundleRemove::NAME,
+            json!({"name": "a.imperium-session"}),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_bundle_is_refused_over_loopback_tcp() {
+    let daemon = daemon();
+    for (method, params) in bundle_calls() {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_is_refused_to_a_process_an_agent_started_and_not_to_the_user() {
+    let daemon = daemon();
+    for (method, params) in bundle_calls() {
+        {
+            let _machine = pretend(FakeMachine::at_the_terminal().marked());
+            let refused = call(&mut command(&daemon), method, params.clone()).await;
+            assert_refused(&refused, method);
+        }
+        let _machine = pretend(FakeMachine::at_the_terminal());
+        let admitted = call(&mut command(&daemon), method, params).await;
+        assert_admitted(&admitted, method);
+    }
+}
+
+/// Its scopes hold none of the methods (`tests/phone.rs`); the gate refuses it even if they did,
+/// on a server too.
+#[tokio::test]
+async fn a_bundle_is_refused_to_a_paired_phone() {
+    for server in [false, true] {
+        let daemon = daemon_with(|settings| settings.daemon.server = server);
+        let allowed = std::iter::once(Handshake::NAME)
+            .chain(bundle_calls().map(|(method, _)| method))
+            .collect();
+        let mut phone = handshaken(Connection::restricted(Arc::clone(&daemon.state), allowed));
+        for (method, params) in bundle_calls() {
+            let refused = call(&mut phone, method, params).await;
+            assert_refused(&refused, method);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_is_open_to_a_token_holder_over_the_remote_tls_listener() {
+    let daemon = daemon();
+    let mut remote = handshaken(Connection::new(Arc::clone(&daemon.state)).over_remote_tls());
+    for (method, params) in bundle_calls() {
+        let admitted = call(&mut remote, method, params).await;
+        assert_admitted(&admitted, method);
+    }
+    // The listener opens nothing else that is the user's own.
+    let refused = call(&mut remote, PhoneDevices::NAME, json!({})).await;
+    assert_refused(&refused, PhoneDevices::NAME);
+}
+
+/// On a server an agent's command cannot be told from a person, so it passes too.
+#[tokio::test]
+async fn a_bundle_is_open_to_a_token_holder_on_a_server() {
+    let daemon = daemon_with(|settings| settings.daemon.server = true);
+    for (method, params) in bundle_calls() {
+        let admitted = call(&mut other(&daemon), method, params).await;
+        assert_admitted(&admitted, method);
+    }
+}

@@ -114,6 +114,8 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
   help              Print this message or the help of the given subcommand(s)
 
@@ -216,6 +218,56 @@ Options:
   -h, --help
           Print help
 
+===== imperium session bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium session bundle [OPTIONS] <SESSION_ID>
+
+Arguments:
+  <SESSION_ID>
+          
+
+Options:
+  -o, --output <FILE>
+          Copy the bundle to this file, also from a remote daemon, instead of leaving it on the daemon's machine for a day
+
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+      --yes
+          Make the bundle; without it only the preview is shown
+
+      --include-binary <NAME>
+          Include this binary file, by its name in the preview. Binary files are not redacted
+
+      --include-memory
+          Keep the saved memories that were added to messages
+
+      --include-personal
+          Keep your name, this computer's name and email addresses
+
+      --keep <ID>
+          Leave this finding as it is, by its id in the preview (only one that merely looks like a secret)
+
+  -h, --help
+          Print help
+
+===== imperium session bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium session bundle-remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium session delete =====
 Stop and forget a session so it does not continue after a restart
 
@@ -246,6 +298,8 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
   help              Print this message or the help of the given subcommand(s)
 
@@ -273,6 +327,16 @@ Usage: imperium session help unarchive
 Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
 
 Usage: imperium session help export
+
+===== imperium session help bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium session help bundle
+
+===== imperium session help bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium session help bundle-remove
 
 ===== imperium session help delete =====
 Stop and forget a session so it does not continue after a restart
@@ -5129,6 +5193,8 @@ Commands:
   archive           Archive a session: it stops, keeps its history, and does not resume after a restart
   unarchive         Resume an archived session
   export            Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
+  bundle            Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+  bundle-remove     Delete a bundle that is still on the daemon's machine, by its file name
   delete            Stop and forget a session so it does not continue after a restart
 
 ===== imperium help session prepare-envelope =====
@@ -5155,6 +5221,16 @@ Usage: imperium help session unarchive
 Export a session's transcript (messages, tool calls, subagents, files), also an archived session's: Markdown or JSON, to a file or standard output
 
 Usage: imperium help session export
+
+===== imperium help session bundle =====
+Preview a session's redacted copy to share and, with --yes, make it: one `.imperium-session` file with secrets, this computer's folders, personal names and saved memories replaced
+
+Usage: imperium help session bundle
+
+===== imperium help session bundle-remove =====
+Delete a bundle that is still on the daemon's machine, by its file name
+
+Usage: imperium help session bundle-remove
 
 ===== imperium help session delete =====
 Stop and forget a session so it does not continue after a restart

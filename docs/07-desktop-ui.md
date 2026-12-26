@@ -2434,7 +2434,9 @@ subagent task tree with each subagent's own log under the task that started it, 
 notices, and the files attached to messages or created by agents. Subagents of an archived
 session open in the agent view like any other (read-only: no *Resume* or *Cancel*, no
 composer). The CLI does the same with `imperium session export <id> [--format md|json]
-[--no-subagents] [-o file]` ([02](02-architecture.md)).
+[--no-subagents] [-o file]` ([02](02-architecture.md)). A redacted copy to share is made with
+`imperium session bundle` only ([02](02-architecture.md#session-bundles)); the app has no button for
+it yet.
 
 ### Session search (implemented)
 
