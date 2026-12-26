@@ -133,6 +133,12 @@ impl Supervisor {
         self.changed.notify_waiters();
     }
 
+    /// Whether a model is being loaded or swapped out: its memory is then neither free nor in
+    /// what [`Supervisor::loaded`] lists.
+    pub fn moving(&self) -> bool {
+        self.swapping.try_lock().is_err()
+    }
+
     /// Completes once no model is being loaded or swapped out.
     pub async fn settled(&self) {
         drop(self.swapping.lock().await);

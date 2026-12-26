@@ -83,7 +83,7 @@ impl Supervisor {
         })
     }
 
-    pub(super) fn load_move(&self, boot: &Boot<'_>, booted: &Booted) -> Move {
+    pub(super) fn load_move(&self, boot: &Boot<'_>, launch: &ModelLaunch, booted: &Booted) -> Move {
         let restart = lock(&self.memory).restart_of(&boot.model.id);
         Move::done(boot.load_action(), boot.cause)
             .took(
@@ -93,7 +93,7 @@ impl Supervisor {
             .detail(load_detail(
                 boot.model,
                 &booted.placement,
-                boot.served.pool_tokens,
+                (boot.served.pool_tokens, launch.pool_tokens),
                 &booted.draft_used,
                 &booted.draft_notice,
                 restart,

@@ -794,3 +794,45 @@ async fn the_budget_is_refreshed_from_live_readings() {
         ]
     );
 }
+
+/// Reads the machine while a model is leaving it: the reading starts a load, so the memory it
+/// sees is neither free nor held by a loaded model.
+#[derive(Debug)]
+struct ReadDuringALoad {
+    started: std::sync::mpsc::Sender<()>,
+    loading: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    seen: Hardware,
+}
+
+impl MemoryProbe for ReadDuringALoad {
+    fn read(&self) -> Option<Hardware> {
+        self.started.send(()).ok()?;
+        self.loading.lock().unwrap().recv().ok()?;
+        Some(self.seen.clone())
+    }
+}
+
+/// The log of 24 December: 8,688 MiB read as free while the old server still held its share, and
+/// the load right after it was planned on that.
+#[tokio::test]
+async fn a_reading_taken_while_a_model_moves_is_not_used() {
+    let supervisor = start(900);
+    let (started, has_started) = std::sync::mpsc::channel();
+    let (loaded, loading) = std::sync::mpsc::channel();
+    let probe = ReadDuringALoad {
+        started,
+        loading: std::sync::Mutex::new(loading),
+        seen: machine(3, 0),
+    };
+    let controller = ResidencyController::new(&supervisor, Some(Arc::new(probe)));
+    let reading = tokio::spawn(async move { controller.refresh_budget().await });
+    tokio::task::spawn_blocking(move || has_started.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = supervisor.budget();
+    drop(supervisor.acquire("a", "s/root").await.unwrap());
+    loaded.send(()).unwrap();
+    assert!(!reading.await.unwrap());
+    assert_eq!(supervisor.budget(), before);
+}

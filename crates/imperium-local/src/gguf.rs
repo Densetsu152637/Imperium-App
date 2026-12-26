@@ -43,6 +43,11 @@ pub struct GgufInfo {
     /// (Qwen3-Next, Qwen3.5), every n-th layer is full attention and holds a KV cache that
     /// grows with the context; the others keep a small fixed state.
     pub full_attention_interval: Option<u64>,
+    /// `ssm.inner_size`, `ssm.state_size` and `ssm.conv_kernel`: the size of the state a layer
+    /// without a KV cache keeps for each sequence ([`GgufInfo::recurrent_bytes_per_slot`]).
+    pub ssm_inner_size: Option<u64>,
+    pub ssm_state_size: Option<u64>,
+    pub ssm_conv_kernel: Option<u64>,
     /// Bytes of mixture-of-experts expert tensors (`blk.<n>.ffn_*_exps.*`) per layer, indexed
     /// by layer, in this file's tensor table; empty for a dense model, or when the table was
     /// not read (it ends early, or a tensor type is unknown). A split model's parts each list
@@ -50,6 +55,10 @@ pub struct GgufInfo {
     pub expert_layer_bytes: Vec<u64>,
     /// Bytes of every tensor this file's table lists (0 when it was not read).
     pub tensor_bytes: u64,
+    /// Bytes of the tensors the runtime keeps in RAM wherever the layers go: the per-layer
+    /// token embeddings (`per_layer_token_embd`), an input lookup table llama.cpp never
+    /// offloads. The scan adds up every part of a split model.
+    pub host_tensor_bytes: u64,
     /// `general.file_type`: the dominant quantisation.
     pub file_type: Option<u32>,
     /// For split models: which part this is (0-based) and how many there are.
@@ -123,6 +132,26 @@ impl GgufInfo {
             Some(interval) if interval > 0 => layers / interval,
             _ => layers,
         })
+    }
+
+    /// Bytes of recurrent state one slot takes in a hybrid model (`full_attention_interval`):
+    /// llama.cpp reserves it for every slot when the server starts, as f32, beside the KV cache.
+    /// 0 for any other model, or when the header does not give the sizes.
+    pub fn recurrent_bytes_per_slot(&self) -> u64 {
+        let (Some(layers), Some(_), Some(inner), Some(state)) = (
+            self.block_count,
+            self.full_attention_interval,
+            self.ssm_inner_size,
+            self.ssm_state_size,
+        ) else {
+            return 0;
+        };
+        let recurrent = layers.saturating_sub(self.kv_layers().unwrap_or(layers));
+        let conv = self.ssm_conv_kernel.unwrap_or(0).saturating_sub(1);
+        recurrent
+            .saturating_mul(inner)
+            .saturating_mul(state.saturating_add(conv))
+            .saturating_mul(4)
     }
 
     /// Bytes of KV cache per token of context at the given cache element size, when the
@@ -353,6 +382,12 @@ pub fn read(reader: &mut (impl Read + Seek)) -> Result<GgufInfo, GgufError> {
         };
         if field.starts_with("ssm.") {
             info.ssm = true;
+            match field {
+                "ssm.inner_size" => info.ssm_inner_size = Some(number),
+                "ssm.state_size" => info.ssm_state_size = Some(number),
+                "ssm.conv_kernel" => info.ssm_conv_kernel = Some(number),
+                _ => {}
+            }
             continue;
         }
         let slot = match field {
@@ -384,6 +419,8 @@ pub fn read(reader: &mut (impl Read + Seek)) -> Result<GgufInfo, GgufError> {
 
 /// The most tensors a table is read for.
 const MAX_TENSORS: u64 = 1 << 20;
+/// The per-layer token embeddings, which llama.cpp reads from RAM like every input tensor.
+const PER_LAYER_EMBEDDINGS: &str = "per_layer_token_embd.weight";
 
 /// Reads the tensor table after the metadata for the expert tensors' sizes. A table that ends
 /// early (a truncated file, or a read stopped at its cap) leaves them unknown; any other
@@ -398,6 +435,7 @@ fn read_tensors(
     }
     let mut experts: Vec<u64> = Vec::new();
     let mut total = 0u64;
+    let mut host = 0u64;
     let mut known = true;
     for _ in 0..count {
         let entry = (|| -> Result<(Option<String>, Option<u64>), GgufError> {
@@ -426,6 +464,9 @@ fn read_tensors(
             continue;
         };
         total = total.saturating_add(size);
+        if name.as_deref() == Some(PER_LAYER_EMBEDDINGS) {
+            host = host.saturating_add(size);
+        }
         if let Some(layer) = name.as_deref().and_then(expert_layer) {
             let index = usize::try_from(layer).unwrap_or(usize::MAX);
             if index < 4096 {
@@ -439,6 +480,7 @@ fn read_tensors(
     if known {
         info.expert_layer_bytes = experts;
         info.tensor_bytes = total;
+        info.host_tensor_bytes = host;
     }
     Ok(())
 }
@@ -970,15 +1012,20 @@ mod tests {
             ("qwen35.attention.value_length", V::U32(256)),
             ("qwen35.full_attention_interval", V::U32(4)),
             ("qwen35.ssm.state_size", V::U32(128)),
+            ("qwen35.ssm.inner_size", V::U32(4096)),
+            ("qwen35.ssm.conv_kernel", V::U32(4)),
         ]);
         let info = read(&mut Cursor::new(hybrid)).unwrap();
         assert_eq!(info.full_attention_interval, Some(4));
         assert_eq!(info.kv_layers(), Some(8));
         // 8 layers x 4 heads x 512 x 2 bytes, not the 32 layers of a dense model.
         assert_eq!(info.kv_bytes_per_token(2.0), Some(8 * 4 * 512 * 2));
+        // The other 24 layers keep 4096 x (128 + 3) f32 values for each slot.
+        assert_eq!(info.recurrent_bytes_per_slot(), 24 * 4096 * 131 * 4);
         let mut dense = info.clone();
         dense.full_attention_interval = None;
         assert_eq!(dense.kv_bytes_per_token(2.0), Some(32 * 4 * 512 * 2));
+        assert_eq!(dense.recurrent_bytes_per_slot(), 0);
     }
 
     #[test]

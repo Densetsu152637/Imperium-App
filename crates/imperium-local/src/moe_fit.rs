@@ -30,35 +30,55 @@ pub use imperium_config::MoeContextPolicy;
 /// wins above the floor.
 pub const MOE_MIN_CONTEXT: u32 = 65_536;
 
+/// What the pool may not take GPU memory from while it is sized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    /// The expert layers of a MoE model ([`keeps_experts`]).
+    pub experts: bool,
+    /// The layers a model split between the GPU and RAM has on the GPU ([`keeps_layers`]).
+    pub layers: bool,
+}
+
 /// The largest pool in `lo..=hi` that `place` accepts, keeping every layer on the GPU when the
 /// model is wholly on it at `lo`.
 ///
-/// With `keep_experts` (a MoE model under [`MoeContextPolicy::Speed`]) the pool must also leave
+/// With [`Keep::experts`] (a MoE model under [`MoeContextPolicy::Speed`]) the pool must also leave
 /// no more expert layers in RAM than the split of the largest pool up to [`MOE_MIN_CONTEXT`]
 /// tokens (or `hi`) that the placement holds whole: the split the pool starts from, which later
 /// growth may not worsen. When even `lo` is not whole (or nothing fits) the constraint is a
 /// no-op, so the ceiling is never below what [`MoeContextPolicy::Context`] gives up to the
-/// floor. `place` is the planner's placement of the model for a pool of that many tokens.
-pub fn fit_pool(
-    lo: u32,
-    hi: u32,
-    keep_experts: bool,
-    place: impl Fn(u32) -> Option<Placement>,
-) -> u32 {
+/// floor. With [`Keep::layers`] the pool of a model that is not whole even at `lo` likewise takes
+/// no layer the GPU holds at that floor ([`layers_kept`]). `place` is the planner's placement of
+/// the model for a pool of that many tokens.
+pub fn fit_pool(lo: u32, hi: u32, keep: Keep, place: impl Fn(u32) -> Option<Placement>) -> u32 {
     let Some(base) = place(lo) else {
         return lo;
     };
     let whole = base.all_layers_on_gpu;
     let fits = |tokens: u32| place(tokens).is_some_and(|p| !whole || p.all_layers_on_gpu);
-    let experts_ram = if keep_experts {
+    let experts_ram = if keep.experts {
         let floor = largest_fitting(lo, MOE_MIN_CONTEXT.min(hi).max(lo), fits);
         place(floor).map_or(u32::MAX, |p| p.cpu_moe_layers)
     } else {
         u32::MAX
     };
+    let layers = if keep.layers && !whole {
+        layers_kept(lo, hi, &place)
+    } else {
+        0
+    };
     largest_fitting(lo, hi, |tokens| {
-        fits(tokens) && place(tokens).is_some_and(|p| p.cpu_moe_layers <= experts_ram)
+        fits(tokens)
+            && place(tokens)
+                .is_some_and(|p| p.cpu_moe_layers <= experts_ram && p.gpu_layers >= layers)
     })
+}
+
+/// The layers a model split between the GPU and RAM has on the GPU with a pool of up to
+/// [`MOE_MIN_CONTEXT`] tokens within `lo..=hi`: a larger pool may not take them.
+pub fn layers_kept(lo: u32, hi: u32, place: impl Fn(u32) -> Option<Placement>) -> u32 {
+    let floor = largest_fitting(lo, MOE_MIN_CONTEXT.min(hi).max(lo), |t| place(t).is_some());
+    place(floor).map_or(0, |p| p.gpu_layers)
 }
 
 /// Whether the experts of a model with `expert_layers` layers of them are kept first when
@@ -67,8 +87,13 @@ pub fn fit_pool(
 pub fn keeps_experts(launch: &ModelLaunch, expert_layers: u32) -> bool {
     launch.moe_context_policy == MoeContextPolicy::Speed
         && expert_layers > 0
-        && launch.context_auto
-        && !launch.pool_fixed
+        && keeps_layers(launch)
+}
+
+/// Whether the pool of `launch` gives way to the layers of a model that is split between the GPU
+/// and RAM: unless the owner set the `context` or the `pool_tokens`, which always win.
+pub fn keeps_layers(launch: &ModelLaunch) -> bool {
+    launch.context_auto && !launch.pool_fixed
 }
 
 /// How often one expert of one layer was routed to.
@@ -123,7 +148,9 @@ pub fn place_hot_experts(
 mod tests {
     use super::*;
     use crate::context::{GROW_ALIGN, MIN_FIT_TOKENS};
-    use crate::planner::{Budget, Experts, Footprint, RUNTIME_OVERHEAD_BYTES, place};
+    use crate::planner::{
+        Budget, Experts, Footprint, RUNTIME_OVERHEAD_BYTES, place, runtime_overhead,
+    };
     use imperium_config::CpuMoeLayers;
 
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -142,6 +169,7 @@ mod tests {
     /// the KV cache takes 96 KiB a token (4 KV heads of 128, K and V at f16).
     fn qwen3_coder_30b(tokens: u32) -> Footprint {
         Footprint {
+            host_bytes: 0,
             weights_bytes: 17_700 * MB,
             kv_bytes: 98_304 * u64::from(tokens),
             layers: Some(48),
@@ -161,6 +189,7 @@ mod tests {
     /// 20 KiB of KV a token (10 attention layers).
     fn qwen4_35b(tokens: u32) -> Footprint {
         Footprint {
+            host_bytes: 0,
             weights_bytes: 17_370 * MB,
             kv_bytes: 20_480 * u64::from(tokens),
             layers: Some(41),
@@ -178,8 +207,15 @@ mod tests {
 
     const MODELS: [fn(u32) -> Footprint; 2] = [qwen3_coder_30b, qwen4_35b];
 
+    fn experts(experts: bool) -> Keep {
+        Keep {
+            experts,
+            layers: false,
+        }
+    }
+
     fn ceiling(footprint: fn(u32) -> Footprint, vram_gib: u64, keep_experts: bool) -> u32 {
-        fit_pool(MIN_FIT_TOKENS, LIMIT, keep_experts, |t| {
+        fit_pool(MIN_FIT_TOKENS, LIMIT, experts(keep_experts), |t| {
             place(footprint(t), card(vram_gib))
         })
     }
@@ -225,6 +261,7 @@ mod tests {
         // 6 GiB of weights, 5 GiB of them experts: the 15 GiB card holds every expert beside a
         // long pool; the ceiling is where the first would spill.
         let small = |tokens: u32| Footprint {
+            host_bytes: 0,
             weights_bytes: 6 * GIB,
             kv_bytes: 98_304 * u64::from(tokens),
             layers: Some(48),
@@ -239,15 +276,73 @@ mod tests {
             },
         };
         let placed = |tokens| place(small(tokens), card(15));
-        let fast = fit_pool(MIN_FIT_TOKENS, LIMIT, true, placed);
+        let fast = fit_pool(MIN_FIT_TOKENS, LIMIT, experts(true), placed);
         assert_eq!(placed(fast).unwrap().cpu_moe_layers, 0);
         assert!(fast > MOE_MIN_CONTEXT);
-        assert!(fit_pool(MIN_FIT_TOKENS, LIMIT, false, placed) >= fast);
+        assert!(fit_pool(MIN_FIT_TOKENS, LIMIT, experts(false), placed) >= fast);
+    }
+
+    /// The 35B model of the log of 24 December (Q3, 41 layers) as it was counted then: its
+    /// 11.5 GB input table with the layers, 5,760 bytes of KV and 16 KiB of buffers a token.
+    fn logged_35b(tokens: u32) -> Footprint {
+        Footprint {
+            host_bytes: 0,
+            weights_bytes: 30_881_001_760,
+            kv_bytes: 5_760 * u64::from(tokens),
+            layers: Some(41),
+            max_gpu_layers: None,
+            draft: Default::default(),
+            overhead_bytes: runtime_overhead(u64::from(tokens), Some(2048), Some(248_320)),
+            experts: Experts {
+                per_layer_bytes: 16_592_666_624 / 41,
+                first_layer: 0,
+                layers: 41,
+                in_ram: CpuMoeLayers::Auto,
+            },
+        }
+    }
+
+    #[test]
+    fn the_pool_of_a_split_model_takes_no_layer_a_working_context_leaves_it() {
+        // The 16 GB card as the log read it: 13,110 MiB free, 42,387 MiB of RAM.
+        let budget = Budget {
+            vram_bytes: 13_110 * 1024 * 1024,
+            ram_bytes: 42_387 * 1024 * 1024,
+            unified: false,
+        };
+        let placed = |tokens| place(logged_35b(tokens), budget);
+        let sized = |layers| {
+            let keep = Keep {
+                experts: false,
+                layers,
+            };
+            fit_pool(MIN_FIT_TOKENS, 1 << 24, keep, placed)
+        };
+        // Sized to all the memory there is, the pool left one layer on the GPU: the logged load.
+        assert_eq!(sized(false), 739_282);
+        assert_eq!(placed(739_282).unwrap().gpu_layers, 1);
+        let pool = sized(true);
+        assert!((MOE_MIN_CONTEXT..100_000).contains(&pool), "{pool}");
+        assert_eq!(placed(pool).unwrap().gpu_layers, 15);
+        // Without a GPU there is no layer to keep: the pool is what the RAM takes, as before.
+        let cpu = Budget {
+            vram_bytes: 0,
+            ..budget
+        };
+        let on_cpu = |layers| {
+            let keep = Keep {
+                experts: false,
+                layers,
+            };
+            fit_pool(MIN_FIT_TOKENS, 1 << 24, keep, |t| place(logged_35b(t), cpu))
+        };
+        assert_eq!(on_cpu(true), on_cpu(false));
     }
 
     #[test]
     fn a_dense_model_is_sized_as_before() {
         let dense = |tokens: u32| Footprint {
+            host_bytes: 0,
             weights_bytes: 8 * GIB,
             kv_bytes: 131_072 * u64::from(tokens),
             layers: Some(32),
@@ -257,7 +352,7 @@ mod tests {
             experts: Experts::default(),
         };
         let placed = |tokens| place(dense(tokens), card(15));
-        let ceiling = fit_pool(MIN_FIT_TOKENS, LIMIT, false, placed);
+        let ceiling = fit_pool(MIN_FIT_TOKENS, LIMIT, experts(false), placed);
         assert_eq!(
             ceiling,
             largest_fitting(MIN_FIT_TOKENS, LIMIT, |t| {
@@ -308,14 +403,14 @@ mod tests {
             place(footprint, card(15))
         };
         assert_eq!(
-            fit_pool(MIN_FIT_TOKENS, LIMIT, true, pinned),
-            fit_pool(MIN_FIT_TOKENS, LIMIT, false, pinned)
+            fit_pool(MIN_FIT_TOKENS, LIMIT, experts(true), pinned),
+            fit_pool(MIN_FIT_TOKENS, LIMIT, experts(false), pinned)
         );
     }
 
     #[test]
     fn a_pool_that_does_not_fit_even_the_least_is_the_least() {
-        assert_eq!(fit_pool(1024, 4096, true, |_| None), 1024);
+        assert_eq!(fit_pool(1024, 4096, experts(true), |_| None), 1024);
     }
 
     #[test]
@@ -323,8 +418,8 @@ mod tests {
         // `hi` under the floor: the split at `hi` is the constraint, a no-op.
         let (hi, placed) = (16_384, |t| place(qwen3_coder_30b(t), card(15)));
         assert_eq!(
-            fit_pool(MIN_FIT_TOKENS, hi, true, placed),
-            fit_pool(MIN_FIT_TOKENS, hi, false, placed)
+            fit_pool(MIN_FIT_TOKENS, hi, experts(true), placed),
+            fit_pool(MIN_FIT_TOKENS, hi, experts(false), placed)
         );
     }
 

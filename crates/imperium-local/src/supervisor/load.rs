@@ -311,7 +311,7 @@ impl Supervisor {
         let server = Arc::clone(&booted.server);
         let seconds = booted.seconds;
         let bytes = booted.placement.vram_bytes + booted.placement.ram_bytes;
-        let moved = self.load_move(&boot, &booted);
+        let moved = self.load_move(&boot, &launch, &booted);
         let publication = Publication {
             id: &model.id,
             call,
@@ -715,7 +715,8 @@ fn loaded_entry(
 fn load_detail(
     model: &LocalModel,
     placement: &Placement,
-    pool_tokens: u32,
+    // The pool it runs with, and the one its settings and the machine would have given it.
+    (pool_tokens, wanted): (u32, u32),
     draft_used: &Option<String>,
     draft_notice: &Option<String>,
     restart: Option<Restart>,
@@ -725,8 +726,14 @@ fn load_detail(
         Some(Restart::Promoting) => "restarted to move it to the GPU: ",
         None => "",
     };
+    // The agents' window is at most the pool, so a cut one is said, never silent.
+    let cut = if pool_tokens < wanted {
+        format!(" (cut from {wanted} to fit the memory free now)")
+    } else {
+        String::new()
+    };
     format!(
-        "{why}{} of {} layers on the GPU, KV pool {} tokens{}",
+        "{why}{} of {} layers on the GPU, KV pool {} tokens{cut}{}",
         placement.gpu_layers,
         model
             .info

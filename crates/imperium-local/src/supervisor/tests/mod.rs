@@ -6,6 +6,7 @@ mod backends;
 mod claims;
 mod drafting;
 mod loading;
+mod logged_35b;
 mod moe_sizing;
 mod queue;
 mod recovery;

@@ -304,8 +304,9 @@ impl Supervisor {
 
     /// Whether the loaded model `id` runs (partly) on the CPU although nothing generates on any
     /// model and it would get more of its layers on the GPU once everything not generating gave
-    /// way. A CPU-lane model is only moved when no other session is working either. The runtime
-    /// check of the GPU rule: it corrects the placement by re-planning, never by failing.
+    /// way: clearly more of them, with no smaller a pool. A CPU-lane model is only moved when no
+    /// other session is working either. The runtime check of the GPU rule: it corrects the
+    /// placement by re-planning, never by failing.
     fn promotes(&self, state: &State, id: &str, holder: &str, priority: Priority) -> bool {
         let Some(entry) = state.loaded.get(id) else {
             return false;
@@ -341,8 +342,19 @@ impl Supervisor {
             }
         }
         let room = arbiter::room_after_yield(self.budget(), &others);
-        let now = entry.placement.gpu_layers;
-        self.placer_on(&model, backend, false)(room).is_some_and(|best| best.gpu_layers > now)
+        let now = entry.placement;
+        let Some(best) = self.placer_on(&model, backend, false)(room) else {
+            return false;
+        };
+        if entry.cpu_pinned {
+            return best.gpu_layers > now.gpu_layers;
+        }
+        // A reload while the call waits must be worth it, and never costs the agents on the
+        // model part of the window they work in.
+        let launch = self.launch(id);
+        let drafting = self.drafting(&model, &launch, launch.pool_tokens);
+        clearly_more_on_gpu(&model, &now, &best)
+            && self.placed_pool(&model, &launch, drafting.draft(), &best) >= entry.pool.pool_tokens
     }
 
     /// Takes a slot and tokens on `id` if it is loaded and takes this call, queues for them, or

@@ -333,16 +333,32 @@ impl ResidencyController {
     }
 
     /// Measures the free memory and moves the budget if it changed; returns whether it did.
+    /// A reading taken while a model loads or leaves is not used: a server on its way out still
+    /// holds memory that no loaded model accounts for, and the load waiting for it would be
+    /// planned as if that memory were another program's.
     pub async fn refresh_budget(&self) -> bool {
         let (Some(probe), Some(supervisor)) = (self.probe.clone(), self.supervisor.upgrade())
         else {
             return false;
         };
+        let held = |loaded: &[LoadedStatus]| -> Vec<(String, u64)> {
+            loaded
+                .iter()
+                .map(|model| (model.model_id.clone(), model.vram_bytes))
+                .collect()
+        };
+        if supervisor.moving() {
+            return false;
+        }
+        let before = held(&supervisor.loaded());
         // `nvidia-smi` and `sysinfo` block.
         let Ok(Some(fresh)) = tokio::task::spawn_blocking(move || probe.read()).await else {
             return false;
         };
         let loaded = supervisor.loaded();
+        if supervisor.moving() || held(&loaded) != before {
+            return false;
+        }
         let Some(budget) = refreshed_budget(
             supervisor.raw_budget(),
             supervisor.start_budget(),

@@ -188,6 +188,7 @@ pub struct DraftMemory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Footprint {
     pub weights_bytes: u64,
+    /// The KV cache of the pool, and a hybrid mixture-of-experts model's recurrent state.
     pub kv_bytes: u64,
     pub layers: Option<u32>,
     /// Most layers the settings let the GPU take.
@@ -199,6 +200,9 @@ pub struct Footprint {
     pub overhead_bytes: u64,
     /// Mixture-of-experts expert tensors and the setting that keeps some in RAM.
     pub experts: Experts,
+    /// The part of `weights_bytes` the runtime keeps in RAM wherever the layers go
+    /// ([`crate::gguf::GgufInfo::host_tensor_bytes`]).
+    pub host_bytes: u64,
 }
 
 /// The size of the vision projector `model` launches with, 0 when it has none or it cannot be read.
@@ -220,6 +224,7 @@ impl Footprint {
             // quantised file (`ncm_quant`) loads as it is stored. Never split by layer.
             let weights_factor = if shape.quant.is_some() { 1 } else { 2 };
             return Footprint {
+                host_bytes: 0,
                 experts: Experts::default(),
                 weights_bytes: model.size_bytes.saturating_mul(weights_factor),
                 kv_bytes: crate::ncm::cache_bytes(shape, u64::from(launch.pool_tokens), 4)
@@ -240,9 +245,21 @@ impl Footprint {
                 (model.size_bytes as f64 * UNKNOWN_KV_FRACTION) as u64,
                 |per_token| per_token * u64::from(launch.pool_tokens),
             );
+        let experts = Experts::of_info(&model.info, launch.cpu_moe_layers);
+        // Every slot of a hybrid model reserves its recurrent state. It is counted where the
+        // plan fills the GPU to the last expert layer; a dense model's pool is sized as it was,
+        // within the margin the overhead leaves.
+        let recurrent_bytes = if experts.layers > 0 {
+            model
+                .info
+                .recurrent_bytes_per_slot()
+                .saturating_mul(u64::from(launch.slots))
+        } else {
+            0
+        };
         Footprint {
             weights_bytes: model.size_bytes,
-            kv_bytes,
+            kv_bytes: kv_bytes.saturating_add(recurrent_bytes),
             layers: model
                 .info
                 .block_count
@@ -256,7 +273,8 @@ impl Footprint {
                 model.info.vocab_size,
             )
             .saturating_add(projector_bytes(model)),
-            experts: Experts::of_info(&model.info, launch.cpu_moe_layers),
+            experts,
+            host_bytes: model.info.host_tensor_bytes.min(model.size_bytes),
         }
     }
 
@@ -269,6 +287,7 @@ impl Footprint {
     /// for a header without the model's shape, and an assumed layer count.
     pub fn estimate(weights_bytes: u64) -> Self {
         Footprint {
+            host_bytes: 0,
             experts: Experts::default(),
             weights_bytes,
             kv_bytes: (weights_bytes as f64 * UNKNOWN_KV_FRACTION) as u64,
@@ -377,11 +396,13 @@ pub fn place(footprint: Footprint, budget: Budget) -> Option<Placement> {
         _ => false,
     };
     // A draft kept in RAM leaves the GPU's share of the requirement and takes RAM instead, and
-    // so do the experts of the layers `--n-cpu-moe` names.
+    // so do the weights the runtime never offloads and the experts of the layers `--n-cpu-moe`
+    // names.
     let draft_in_ram = footprint.draft.ram_bytes.min(footprint.draft.bytes);
+    let fixed_in_ram = draft_in_ram + footprint.host_bytes;
     let experts = footprint.experts;
     let whole_fits = |moe: u32| {
-        let in_ram = draft_in_ram + experts.bytes_in_first(moe);
+        let in_ram = fixed_in_ram + experts.bytes_in_first(moe);
         required - in_ram.min(required) <= budget.vram_bytes && in_ram <= budget.ram_bytes
     };
     let moe = match experts.in_ram {
@@ -394,21 +415,23 @@ pub fn place(footprint: Footprint, budget: Budget) -> Option<Placement> {
             .unwrap_or(0),
     };
     let experts_in_ram = experts.bytes_in_first(moe);
-    let gpu_required = required - (draft_in_ram + experts_in_ram).min(required);
+    let gpu_required = required - (fixed_in_ram + experts_in_ram).min(required);
     if whole_fits(moe) && !capped {
         return Some(Placement {
             gpu_layers: u32::MAX,
             all_layers_on_gpu: true,
             vram_bytes: gpu_required,
-            ram_bytes: draft_in_ram + experts_in_ram,
+            ram_bytes: fixed_in_ram + experts_in_ram,
             required_bytes: required,
             cpu_moe_layers: moe,
         });
     }
     // Partial offload needs a layer count to split by.
     let layers = footprint.layers?.max(1);
-    let per_layer = (footprint.weights_bytes.saturating_sub(experts_in_ram) + footprint.kv_bytes)
-        .div_ceil(u64::from(layers));
+    let split_weights = footprint
+        .weights_bytes
+        .saturating_sub(experts_in_ram + footprint.host_bytes);
+    let per_layer = (split_weights + footprint.kv_bytes).div_ceil(u64::from(layers));
     // A draft on the GPU is not split: it comes off the room the main model's layers share.
     let draft_on_gpu = footprint.draft.bytes - draft_in_ram;
     let gpu_room = budget
@@ -429,7 +452,7 @@ pub fn place(footprint: Footprint, budget: Budget) -> Option<Placement> {
         } else {
             0
         }
-        + draft_in_ram
+        + fixed_in_ram
         + experts_in_ram;
     (ram <= budget.ram_bytes && vram <= budget.vram_bytes).then_some(Placement {
         gpu_layers,
@@ -698,6 +721,7 @@ mod tests {
     /// A 32-layer model with 4 GiB of weights and 1 GiB of KV cache.
     fn footprint() -> Footprint {
         Footprint {
+            host_bytes: 0,
             experts: crate::planner::Experts::default(),
             weights_bytes: 4 * GIB,
             kv_bytes: GIB,
@@ -872,6 +896,46 @@ mod tests {
         assert_eq!(leading.bytes_in_first(5), 20);
         assert_eq!(leading.bytes_in_first(100), 50);
         assert_eq!(leading.last(), 8);
+    }
+
+    #[test]
+    fn weights_the_runtime_keeps_in_ram_take_no_room_on_the_gpu() {
+        // 12 GiB of weights, 8 GiB of them an input table: 4 GiB, the cache and the overhead
+        // fit a 6 GiB GPU whole.
+        let split = |vram_gib| {
+            place(
+                Footprint {
+                    weights_bytes: 12 * GIB,
+                    host_bytes: 8 * GIB,
+                    ..footprint()
+                },
+                Budget {
+                    vram_bytes: vram_gib * GIB,
+                    ram_bytes: 16 * GIB,
+                    unified: false,
+                },
+            )
+            .unwrap()
+        };
+        let whole = split(6);
+        assert!(whole.all_layers_on_gpu, "{whole:?}");
+        assert_eq!(whole.ram_bytes, 8 * GIB);
+        assert_eq!(whole.vram_bytes + whole.ram_bytes, whole.required_bytes);
+        // Split by layer, the table is no part of a layer.
+        let partial = split(3);
+        assert!(!partial.all_layers_on_gpu && partial.gpu_layers > 0);
+        assert!(partial.ram_bytes > 8 * GIB, "{partial:?}");
+        // The CPU lane holds everything in RAM either way.
+        let cpu = Budget {
+            vram_bytes: 0,
+            ram_bytes: 16 * GIB,
+            unified: false,
+        };
+        let table = Footprint {
+            host_bytes: 2 * GIB,
+            ..footprint()
+        };
+        assert_eq!(place(table, cpu), place(footprint(), cpu));
     }
 
     #[test]

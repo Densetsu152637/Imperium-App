@@ -827,6 +827,7 @@ mod tests {
     #[test]
     fn a_model_is_placed_whole_on_the_gpu_or_the_cpu_never_split() {
         let footprint = Footprint {
+            host_bytes: 0,
             experts: crate::planner::Experts::default(),
             weights_bytes: 1 << 30,
             kv_bytes: 64 << 20,

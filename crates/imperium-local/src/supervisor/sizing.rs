@@ -46,7 +46,8 @@ impl Supervisor {
     }
 
     /// The largest KV pool `model` started with `launch` fits with on an empty machine: while
-    /// every layer fits on the GPU, only pools that keep them all there, and for a MoE model
+    /// every layer fits on the GPU, only pools that keep them all there; when only some do, only
+    /// pools that leave them those a working context leaves them; and for a MoE model
     /// only pools that leave no more expert layers in RAM than the working context does
     /// ([`moe_fit`]).
     fn fit_tokens(
@@ -82,11 +83,14 @@ impl Supervisor {
         let experts = drafted_footprint(model, launch, None, cpu, factor)
             .experts
             .layers;
-        let keep_experts = !cpu && moe_fit::keeps_experts(launch, experts);
+        let keep = moe_fit::Keep {
+            experts: !cpu && moe_fit::keeps_experts(launch, experts),
+            layers: !cpu && moe_fit::keeps_layers(launch),
+        };
         moe_fit::fit_pool(
             context::MIN_FIT_TOKENS,
             context::search_limit(launch, trained),
-            keep_experts,
+            keep,
             place,
         )
     }
@@ -257,13 +261,16 @@ impl Supervisor {
             ..self.launch(id)
         };
         let static_plan = Footprint::of(&model, &launch);
-        // With experts in RAM, the GPU holds the weights less those experts.
-        let fixed = static_plan.weights_bytes
-            - static_plan
-                .experts
-                .bytes_in_first(loaded.cpu_moe_layers)
-                .min(static_plan.weights_bytes)
-            + static_plan.overhead_bytes;
+        // The GPU holds the weights less the experts in RAM and what the runtime never offloads.
+        let in_ram = static_plan
+            .experts
+            .bytes_in_first(loaded.cpu_moe_layers)
+            .saturating_add(match lane {
+                Lane::Cpu => 0,
+                _ if unified => 0,
+                Lane::Gpu | Lane::GpuExperts => static_plan.host_bytes,
+            });
+        let fixed = static_plan.weights_bytes.saturating_sub(in_ram) + static_plan.overhead_bytes;
         let measured_fixed = measured.checked_sub(static_plan.kv_bytes)?;
         let now = imperium_api::time::unix_secs();
         calibration.record(id, lane, fixed, measured_fixed, now)

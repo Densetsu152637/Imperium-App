@@ -517,7 +517,7 @@ pub(super) fn layers_on_gpu(model: &LocalModel, placement: &Placement) -> u32 {
 
 /// Whether `best` puts all of `model`'s layers on the GPU where `now` does not, or at least a
 /// quarter more layers than `now`: enough to be worth a restart.
-fn clearly_more_on_gpu(model: &LocalModel, now: &Placement, best: &Placement) -> bool {
+pub(super) fn clearly_more_on_gpu(model: &LocalModel, now: &Placement, best: &Placement) -> bool {
     if now.all_layers_on_gpu {
         return false;
     }
