@@ -5,6 +5,7 @@ use super::*;
 mod backends;
 mod balanced;
 mod balanced_day;
+mod balanced_failures;
 mod claims;
 mod drafting;
 mod loading;

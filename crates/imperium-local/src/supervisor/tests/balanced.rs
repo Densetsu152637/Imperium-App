@@ -12,7 +12,7 @@ pub(super) const WINDOW: u32 = 411_622;
 /// The reply cap every call reserves beside its prompt.
 pub(super) const REPLY: u32 = 8_192;
 
-fn global_settings() -> LlamaCppSettings {
+pub(super) fn global_settings() -> LlamaCppSettings {
     LlamaCppSettings {
         context: ContextLimit::Auto,
         initial_pool: ContextLimit::Auto,
@@ -23,7 +23,7 @@ fn global_settings() -> LlamaCppSettings {
     }
 }
 
-fn own(policy: MoeContextPolicy) -> LocalModelSettings {
+pub(super) fn own(policy: MoeContextPolicy) -> LocalModelSettings {
     LocalModelSettings {
         cache_type_k: Some("q4_0".into()),
         cache_type_v: Some("q4_0".into()),
@@ -32,7 +32,7 @@ fn own(policy: MoeContextPolicy) -> LocalModelSettings {
     }
 }
 
-fn start_on(
+pub(super) fn start_on(
     hardware: &Hardware,
     model: LocalModel,
     mut settings: LlamaCppSettings,
@@ -73,7 +73,7 @@ pub(super) fn needs(tokens: u32) -> LocalRequest {
 
 /// `holder`'s call of `tokens`, which runs for `seconds` once it has its lease; ends with the
 /// pool it ran on and when it got it.
-fn run(
+pub(super) fn run(
     supervisor: &Arc<Supervisor>,
     holder: &str,
     tokens: u32,
@@ -92,20 +92,20 @@ fn run(
     })
 }
 
-fn pool(supervisor: &Supervisor) -> u32 {
+pub(super) fn pool(supervisor: &Supervisor) -> u32 {
     supervisor.loaded()[0].pool_tokens
 }
 
-fn starts(launcher: &FakeLauncher) -> usize {
+pub(super) fn starts(launcher: &FakeLauncher) -> usize {
     launcher.launches.load(Ordering::SeqCst)
 }
 
-async fn wait_s(seconds: u64) {
+pub(super) async fn wait_s(seconds: u64) {
     tokio::time::sleep(Duration::from_secs(seconds)).await;
 }
 
 /// Loads the model for a small call and returns its starting pool.
-async fn load(supervisor: &Arc<Supervisor>) -> u32 {
+pub(super) async fn load(supervisor: &Arc<Supervisor>) -> u32 {
     run(supervisor, "s/root", 40_000, 0).await.unwrap();
     pool(supervisor)
 }

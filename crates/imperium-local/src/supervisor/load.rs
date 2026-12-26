@@ -3,7 +3,7 @@
 pub(super) use self::failures::{FailedLoad, LoadFailure};
 pub(super) use self::memory::Reserve;
 use self::memory::{Attempt, Fixed};
-use super::recovery::uses_gpu;
+use super::recovery::{RecoveryPause, uses_gpu};
 use super::recovery_load::Publication;
 use super::*;
 use crate::residency::device_lost;
@@ -269,7 +269,11 @@ impl Supervisor {
         let swapping = self
             .swap_out_detached(victims, why, Some(&model.id), swapping)
             .await?;
-        lock(&self.state).begin_boot(&model.id, mode)?;
+        let paused_before = {
+            let mut state = lock(&self.state);
+            state.begin_boot(&model.id, mode)?;
+            state.pause_of(&model.id)
+        };
         let wait = self.restart_wait(&model.id).unwrap_or(LocalWait::Loading);
         lock(&self.waits).insert(holder.to_string(), wait);
         let reserve_bytes = if cpu_pinned {
@@ -290,6 +294,7 @@ impl Supervisor {
             backend: &backend,
             cpu_pinned,
             cause,
+            paused_before,
             cache_room,
         };
         let (attempt, booted) = self.boot_within_memory(fixed, attempt).await;
@@ -421,6 +426,8 @@ struct Boot<'a> {
     cpu_pinned: bool,
     squeezed: bool,
     cause: Reason,
+    /// The pause the load began with ([`Supervisor::paused_by`]).
+    paused_before: Option<RecoveryPause>,
 }
 
 impl Boot<'_> {

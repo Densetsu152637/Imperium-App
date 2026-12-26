@@ -21,10 +21,13 @@ impl Supervisor {
         } else {
             None
         };
-        // Before another call can load it: it finds the pool to go back to.
-        let smaller_pool = recovery.is_none()
-            && !boot.cpu_pinned
-            && self.falls_back(&boot.model.id, boot.served.pool_tokens, &failure.error);
+        // Before another call can load it: it finds the pool to go back to, also when this start
+        // paused the model, which is then not started again until the user tests it.
+        let smaller_pool = !boot.cpu_pinned
+            && self.falls_back(&boot.model.id, boot.served.pool_tokens, &failure.error)
+            && !failed_device(boot, &failure.error)
+            && !self.paused_by(boot);
+        let recovery = recovery.filter(|_| !smaller_pool);
         drop(swapping);
         lock(&self.memory).load_ended(&boot.model.id, false);
         self.changed.notify_waiters();

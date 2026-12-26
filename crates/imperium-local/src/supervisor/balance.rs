@@ -538,14 +538,14 @@ impl Supervisor {
 
     /// A start of a balanced model with a pool larger than one that is known to work, or than the
     /// one it starts with, failed: it is started with that one from now on, for as long as
-    /// failed sizes are remembered. Not when the failure says something about the model or the
-    /// GPU itself.
+    /// failed sizes are remembered, also when the start paused it. Not when the runtime refused
+    /// the model itself. Whether the call that waited for it may try again.
     pub(super) fn falls_back(&self, id: &str, failed_pool: u32, error: &LaunchError) -> bool {
         let model_refused = error
             .exit_cause
             .as_deref()
             .is_some_and(|cause| crate::preflight::need_in_failure(cause).is_some());
-        if model_refused || self.recovery_problem(id).is_some() {
+        if model_refused {
             return false;
         }
         let Some(balance) = self.balance(id) else {

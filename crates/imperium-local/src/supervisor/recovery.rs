@@ -132,9 +132,13 @@ impl State {
     }
 
     pub(super) fn is_paused(&self, model: &str) -> bool {
-        self.crashes
-            .get(model)
-            .is_some_and(|crash| crash.pause.is_some())
+        self.pause_of(model).is_some()
+    }
+
+    /// Why automatic loading of `model` is paused. Compared before and after a load it tells
+    /// whether that load brought the pause on: the user's test of a paused model starts with it.
+    pub(super) fn pause_of(&self, model: &str) -> Option<RecoveryPause> {
+        self.crashes.get(model).and_then(|crash| crash.pause)
     }
 
     pub(super) fn record_crash(&mut self, model: &str, entry: &Loaded, exit: &str) {
