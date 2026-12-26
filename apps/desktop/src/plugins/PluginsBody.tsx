@@ -29,7 +29,7 @@ export interface BodyActions {
 }
 
 /** The trust view of the plugin being approved, installed or updated, while it is read. */
-function TrustBody({ s, a, trust }: { s: PluginsState; a: BodyActions; trust: TrustState }) {
+function TrustBody({ s, a, trust, server }: { s: PluginsState; a: BodyActions; trust: TrustState; server: boolean }) {
   const { installed, blocked, busy, setTrust } = s;
   const { data } = trust;
   if (!data) return <LoadingState label="Reading what this plugin runs…" />;
@@ -38,7 +38,7 @@ function TrustBody({ s, a, trust }: { s: PluginsState; a: BodyActions; trust: Tr
       preview={data.preview}
       action={trust.action}
       diff={data.diff}
-      blocked={blocked ?? platformReason(navigator.userAgent)}
+      blocked={server ? "Plugin approval is unavailable on a server." : blocked ?? platformReason(navigator.userAgent)}
       busy={busy !== null}
       onApprove={() => void a.trust.approve(trust)}
       onWithoutApproval={() => void a.trust.withoutApproval(trust, data.preview)}
@@ -87,7 +87,7 @@ function BrowseBody({ s, a }: { s: PluginsState; a: BodyActions }) {
 }
 
 /** Installed: the plugins, the skills awaiting approval, and the scope. */
-function InstalledBody({ s, a, environmentName }: { s: PluginsState; a: BodyActions; environmentName: string | null }) {
+function InstalledBody({ s, a, environmentName, server }: { s: PluginsState; a: BodyActions; environmentName: string | null; server: boolean }) {
   const { installed, skills, query, scope, environment, busy, blocked, api } = s;
   return (
     <InstalledView
@@ -98,7 +98,8 @@ function InstalledBody({ s, a, environmentName }: { s: PluginsState; a: BodyActi
       environmentName={environment ? (environmentName ?? "this environment") : null}
       onScope={a.inst.chooseScope}
       busy={busy}
-      platformReason={blocked ?? platformReason(navigator.userAgent)}
+      platformReason={server ? "Plugin approval is unavailable on a server." : blocked ?? platformReason(navigator.userAgent)}
+      server={server}
       onToggle={(p, enabled) => void a.inst.toggle(p, enabled)}
       onApprove={(p) => {
         const source = approvalSource(p);
@@ -115,10 +116,10 @@ function InstalledBody({ s, a, environmentName }: { s: PluginsState; a: BodyActi
 }
 
 /** What the open tab shows (the trust view and a connection-less notice come first). */
-export function PluginsBody({ s, a, connected, environmentName }: { s: PluginsState; a: BodyActions; connected: boolean; environmentName: string | null }) {
+export function PluginsBody({ s, a, connected, environmentName, server }: { s: PluginsState; a: BodyActions; connected: boolean; environmentName: string | null; server: boolean }) {
   const { trust, tab, busy, marketplaces, draft } = s;
   if (!connected) return <EmptyState icon={Puzzle} title="Not connected" body="Connect to Imperium Core to manage plugins." />;
-  if (trust) return <TrustBody s={s} a={a} trust={trust} />;
+  if (trust && (!server || trust.action !== "approve")) return <TrustBody s={s} a={a} trust={trust} server={server} />;
   if (tab === "browse") return <BrowseBody s={s} a={a} />;
   if (tab === "marketplaces") {
     return (
@@ -135,5 +136,5 @@ export function PluginsBody({ s, a, connected, environmentName }: { s: PluginsSt
       />
     );
   }
-  return <InstalledBody s={s} a={a} environmentName={environmentName} />;
+  return <InstalledBody s={s} a={a} environmentName={environmentName} server={server} />;
 }

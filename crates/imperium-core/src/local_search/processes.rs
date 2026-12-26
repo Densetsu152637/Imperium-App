@@ -52,7 +52,7 @@ pub(super) fn stat_start(stat: &str) -> Option<u64> {
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn start_mark(pid: u32) -> Option<String> {
-    let mut system = System::new();
+    let mut system = System::new().ok()?;
     let process = look_up(&mut system, pid, ProcessRefreshKind::nothing())?;
     if matches!(
         process.status(),
@@ -73,7 +73,9 @@ fn look_up(system: &mut System, pid: u32, what: ProcessRefreshKind) -> Option<&s
 /// process has its id now. A process counts as a child only when it did not start before its
 /// parent, so a parent id that was reused links nothing.
 pub(super) fn tree(root: &Member) -> Vec<Member> {
-    let mut system = System::new();
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
@@ -112,7 +114,9 @@ pub(super) fn tree(root: &Member) -> Vec<Member> {
 
 /// Ends those of `members` that still run, in order.
 pub(super) fn end_members(members: &[Member]) {
-    let mut system = System::new();
+    let Ok(mut system) = System::new() else {
+        return;
+    };
     for member in members {
         if start_mark(member.pid).as_ref() == Some(&member.started)
             && let Some(process) = look_up(&mut system, member.pid, ProcessRefreshKind::nothing())
@@ -158,7 +162,9 @@ impl Instance {
         {
             return false;
         }
-        let mut system = System::new();
+        let Ok(mut system) = System::new() else {
+            return false;
+        };
         let Some(process) = look_up(
             &mut system,
             self.pid,

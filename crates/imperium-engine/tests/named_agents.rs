@@ -2,6 +2,8 @@
 //! gives it instructions, may narrow its tools to those the delegator also has, and may choose
 //! its model; it never widens a tool list and never grants a permission.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -120,10 +122,7 @@ async fn model(root: Vec<Step>, sub: Vec<Step>, seen: Arc<Mutex<Vec<Seen>>>) -> 
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn write(path: &Path, text: &str) {
@@ -332,40 +331,19 @@ async fn start_local(
     });
     let hosted = resolved("fake:model");
     let session = Session::spawn(SessionConfig {
-        id: "named".into(),
-        workspace,
         model: Some(session_model),
         catalog,
         routing,
-        clients: Default::default(),
         local: runtime,
         tools: vec![Arc::new(Fetcher)],
-        notices: Vec::new(),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
         launcher,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 20,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "named".into(),
+            workspace,
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     Setup {

@@ -3,48 +3,40 @@
 //! environment's persistent agent session is listed as persistent, keeps its id with the
 //! environment, and continues its conversation after a restart.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::http::sse;
+use common::rpc::result as outcome;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::runtime::RunFuture;
 use imperium_tools::{ProcessSpec, Remote, RunOutput, Runner};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// Runs `uname` once, then answers "Done."; any other conversation gets "Hello.".
 async fn fake_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let last = messages.last().cloned().unwrap_or_default();
-            let said = last["content"].as_str().unwrap_or_default();
-            let body = if said == "run uname" {
-                sse(
-                    json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let last = messages.last().cloned().unwrap_or_default();
+        let said = last["content"].as_str().unwrap_or_default();
+        let body = if said == "run uname" {
+            sse(
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",
                     "function":{"name":"run_command","arguments":"{\"command\":\"uname\"}"}}]}}]}),
-                )
-            } else if last["role"] == "tool" {
-                sse(json!({"choices":[{"delta":{"content":"Done."}}]}))
-            } else {
-                sse(json!({"choices":[{"delta":{"content":"Hello."}}]}))
-            };
-            ([("content-type", "text/event-stream")], body)
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+            )
+        } else if last["role"] == "tool" {
+            sse(json!({"choices":[{"delta":{"content":"Done."}}]}))
+        } else {
+            sse(json!({"choices":[{"delta":{"content":"Hello."}}]}))
+        };
+        ([("content-type", "text/event-stream")], body)
+    })
+    .await
 }
 
 /// Records every process and says it worked, printing `Linux`.
@@ -71,23 +63,6 @@ impl Runner for Fake {
     }
 }
 
-fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
 fn connect(state: &Arc<DaemonState>) -> Connection {
     // These tests drive the daemon as the user would: answers, rules, profiles and modes are
     // the user's own calls now, so every caller here stands in for the user's own process.
@@ -101,16 +76,8 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
     connection
 }
 
-fn outcome(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
-}
-
 fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     outcome(
         handled
             .response
@@ -119,8 +86,7 @@ fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
 }
 
 async fn call_later(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let deferred = handled.deferred.expect("a deferred reply");
     outcome(deferred.await)
 }

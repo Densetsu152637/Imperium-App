@@ -15,7 +15,7 @@ import type {
 
 import type { NoticeTone } from "@imperium/ui";
 import type { DaemonClient } from "@imperium/client";
-import { type Caller, userCaller, callGated } from "../../daemon/userCall";
+import { type Caller, wideningCaller, callGated } from "../../daemon/userCall";
 import { checkpointLabel } from "../../review/review";
 
 /** The text of a failure, whatever was thrown. */
@@ -144,8 +144,8 @@ export function useShipActions(
   const commit = (confirmed: boolean) =>
     run(async () => {
       if (!chosenRepo) return;
-      // Confirming is the user's own call (the app's own connection); asking is anyone's.
-      const caller: Caller = confirmed ? userCaller : client!;
+      // Confirming is the user's own call (`wideningCaller`); asking is anyone's.
+      const caller: Caller = confirmed ? wideningCaller(client!) : client!;
       const result = await caller.call<SessionReviewCommitResult>("session.review_commit", {
         session_id: sessionId,
         since: review?.since ?? null,
@@ -171,7 +171,7 @@ export function useShipActions(
       if (!chosenRepo) return;
       const [title, ...body] = commitMessage.split("\n");
       // Confirming pushes and opens the pull request with the user's gh login: the user's own call.
-      const caller: Caller = confirmed ? userCaller : client!;
+      const caller: Caller = confirmed ? wideningCaller(client!) : client!;
       const result = await caller.call<SessionReviewPullRequestResult>("session.review_pull_request", {
         session_id: sessionId,
         repo: chosenRepo,

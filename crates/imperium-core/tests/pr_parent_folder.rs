@@ -2,16 +2,19 @@
 //! the pull request that session follows, without each repository being registered, and no
 //! other session of the environment (or repository under the folder) is bound by it.
 
+mod common;
+
+use common::rpc::response_id_5 as call;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
 use imperium_github::{HttpGitHub, StaticToken};
 use imperium_github_fake::FakeGithub;
-use imperium_protocol::jsonrpc::{Outcome, Response, codes};
-use serde_json::{Value, json};
+use imperium_protocol::jsonrpc::{Outcome, codes};
+use serde_json::json;
 
 const TOKEN: &str = "ghp_PARENTFOLDERSENTINEL0123456789abc";
 const REPOS: usize = 6;
@@ -47,18 +50,6 @@ fn repo(parent: &Path, name: &str) {
     git(&dir, &["init", "-q"]);
     let url = format!("https://github.com/owner/{name}.git");
     git(&dir, &["remote", "add", "origin", &url]);
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": 5, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
 }
 
 /// The repository of the pull request the session follows, if any.

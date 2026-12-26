@@ -432,11 +432,33 @@ export const J16: Journey = {
     await panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ }).first().click();
     await expect(session.getByRole("navigation", { name: "Breadcrumb" }).getByRole("heading", { name: "Check the lexer" })).toBeVisible();
     await expect(session.getByText("Reading the lexer.")).toBeVisible();
-    await messageBox(page).fill("Look at string escapes too");
-    await session.getByRole("button", { name: "Queue", exact: true }).click();
+    const subagentMessage = "Look at string escapes too";
+    const queue = session.getByRole("button", { name: "Queue", exact: true });
+    const normalSend = daemon.handler("session.send");
+    if (!normalSend) throw new Error("The live session must handle sends");
+    await messageBox(page).fill(subagentMessage);
+
+    daemon.fail("session.send", "Subagent cannot accept the message.");
+    await queue.click();
+    const sendFailure = page.getByRole("alert").filter({ hasText: "Could not send the message to the agent" });
+    await expect(sendFailure).toBeVisible();
+    await expect(messageBox(page)).toHaveValue(subagentMessage);
+    await sendFailure.getByRole("button", { name: "Dismiss" }).click();
+
+    daemon.fail("session.send", "no running agent");
+    daemon.fail("session.agent_resume", "Subagent cannot accept a follow-up.");
+    await queue.click();
+    const resumeFailure = page.getByRole("alert").filter({ hasText: "Could not resume the agent" });
+    await expect(resumeFailure).toBeVisible();
+    await expect(messageBox(page)).toHaveValue(subagentMessage);
+    await resumeFailure.getByRole("button", { name: "Dismiss" }).click();
+    expect(daemon.called("session.agent_resume")).toEqual([{ session_id: "s1", agent_id: "t1", text: subagentMessage }]);
+
+    daemon.on("session.send", normalSend);
+    await queue.click();
     await expect
       .poll(() => daemon.called<SessionSendParams>("session.send").filter((call) => call.agent_id === "t1").map((call) => call.text))
-      .toEqual(["Look at string escapes too"]);
+      .toEqual([subagentMessage, subagentMessage, subagentMessage]);
 
     await page.keyboard.press("Escape");
     await expect(session.getByRole("heading", { name: "Fix the parser" })).toBeVisible();

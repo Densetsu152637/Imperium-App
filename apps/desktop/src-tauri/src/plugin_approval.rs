@@ -822,7 +822,7 @@ pub async fn plugin_approve<R: Runtime>(
         Some("skill") => true,
         Some(_) => return Err("kind must be plugin or skill".into()),
     };
-    if let Err(reason) = crate::runtime_call::attached_daemon_is_local(&daemon) {
+    if let Err(reason) = crate::runtime_call::attached_daemon_is_local(&window, &daemon) {
         return Ok(Outcome::refused(reason));
     }
     flow(&app, &window, &name, action, environment.as_deref(), skill).await

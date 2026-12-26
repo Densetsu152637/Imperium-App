@@ -2,6 +2,8 @@
 //! and says how to get the choice back (#797). Nothing is said when nothing was replaced or when
 //! the user named the mode or the harness.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,10 +25,7 @@ async fn model() -> String {
             )
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 /// A daemon with the user's own `harness.select`, and an agent file `reader` that names no harness.
@@ -72,8 +71,7 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
 }
 
 async fn rpc(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Response { outcome, .. } = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)
@@ -98,19 +96,7 @@ async fn create(connection: &mut Connection, params: Value) -> String {
 /// its history that point at `/mode code`.
 async fn profile_notices(state: &Arc<DaemonState>, id: &str) -> Vec<String> {
     let session = state.session(id).expect("the session runs");
-    let mut events = session.subscribe();
-    session.send("hello".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends");
+    common::events::finish_turn(&session, "hello").await;
     let (history, _) = session.subscribe_with_history();
     history
         .iter()

@@ -39,32 +39,32 @@ export const resumeAgent = (ctx: SessionCtx) => (agentId: string, text: string):
  * finished or paused subagent gets the message as a follow-up (`session.agent_resume`); so
  * does one that finished between the click and the call.
  */
-export const sendToAgent = (ctx: SessionCtx) => (agentId: string, text: string, mode: SendMode, attachments: Attachment[]) => {
-  const { client, selected } = ctx;
-  if (!client || !selected) return;
-  const task = ctx.sessionsRef.current[selected]?.tasks[agentId];
-  if (!task) return;
-  const followUp = () => resumeAgent(ctx)(agentId, followUpText(text, attachments)).catch(() => {});
-  const delivery = agentDelivery(task.status, mode);
-  if (delivery.kind === "resume") {
-    void followUp();
-    return;
-  }
-  const params: SessionSendParams = {
-    session_id: selected,
-    text,
-    mode: delivery.mode,
-    agent_id: agentId,
-    typed: true,
-    ...(attachments.length > 0 ? { attachments } : {}),
+export const sendToAgent = (ctx: SessionCtx) =>
+  async (agentId: string, text: string, mode: SendMode, attachments: Attachment[]): Promise<boolean> => {
+    const { client, selected } = ctx;
+    if (!client || !selected) return false;
+    const task = ctx.sessionsRef.current[selected]?.tasks[agentId];
+    if (!task) return false;
+    const followUp = () => resumeAgent(ctx)(agentId, followUpText(text, attachments)).then(() => true, () => false);
+    const delivery = agentDelivery(task.status, mode);
+    if (delivery.kind === "resume") return followUp();
+    const params: SessionSendParams = {
+      session_id: selected,
+      text,
+      mode: delivery.mode,
+      agent_id: agentId,
+      typed: true,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
+    try {
+      await turnCaller(ctx, selected, client).call("session.send", params);
+      return true;
+    } catch (error) {
+      if (finishedMeanwhile(error)) return followUp();
+      ctx.report(error, "Could not send the message to the agent");
+      return false;
+    }
   };
-  turnCaller(ctx, selected, client)
-    .call("session.send", params)
-    .catch((error: unknown) => {
-      if (finishedMeanwhile(error)) void followUp();
-      else ctx.report(error, "Could not send the message to the agent");
-    });
-};
 
 /** Edits, removes, or steers a message waiting for a running subagent. */
 export const changeAgentQueued = (ctx: SessionCtx) => (agentId: string, id: string, change: QueueChange) => {

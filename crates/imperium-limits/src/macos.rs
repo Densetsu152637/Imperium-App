@@ -29,7 +29,10 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::{Caps, Class, Config, Limit, LimitError, Mechanism, Shared, UnitSpec, Usage};
+use crate::{
+    Caps, Class, Config, Limit, LimitError, Mechanism, Shared, UnitSpec, Usage,
+    process_identity::{Observation, retain_known, unmeasured_usage},
+};
 
 /// How often a unit's tree is polled.
 const POLL: Duration = Duration::from_millis(100);
@@ -109,6 +112,17 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    pub(crate) fn browser_tree() -> Self {
+        Self {
+            spec: UnitSpec {
+                class: Class::Browser,
+                caps: Caps::default(),
+                session: None,
+                label: "the browser".into(),
+            },
+        }
+    }
+
     pub(crate) fn spawn(self, command: &mut Command) -> Result<(Child, Arc<UnitOs>), LimitError> {
         let child = command
             .spawn()
@@ -204,6 +218,7 @@ impl UnitOs {
     pub(crate) fn monitor(self: &Arc<Self>) -> Monitor {
         Monitor {
             os: Arc::clone(self),
+            leader_start: started(self.pgid),
             known: HashMap::new(),
         }
     }
@@ -211,6 +226,7 @@ impl UnitOs {
 
 pub(crate) struct Monitor {
     os: Arc<UnitOs>,
+    leader_start: Option<u64>,
     /// Every process seen in the unit, with its start time: a descendant that left the group
     /// (`setsid`) or outlived its parent stays tracked, and a reused id is not mistaken for it.
     known: HashMap<i32, u64>,
@@ -226,14 +242,19 @@ impl Monitor {
     /// (one owned by another user, say) is still a member, with no start time: it is counted and
     /// its memory must be read, but it is not tracked across polls or signalled on its own, since
     /// a reused id could not be told from it.
-    fn members(&mut self) -> Vec<(i32, Option<u64>)> {
-        let mut seeds: Vec<i32> = group_pids(self.os.pgid);
-        seeds.extend(
-            self.known
-                .iter()
-                .filter(|&(&pid, &start)| started(pid) == Some(start))
-                .map(|(&pid, _)| pid),
-        );
+    fn members(&mut self) -> TreeSample {
+        let mut seeds = self.original_group();
+        let retained = retain_known(&mut self.known, |pid| {
+            if gone(pid) {
+                Observation::Exited
+            } else if let Some(start) = started(pid) {
+                Observation::Running(start)
+            } else {
+                Observation::Unreadable
+            }
+        });
+        let mut unresolved = retained.unresolved;
+        seeds.extend(retained.verified);
         let mut set: BTreeSet<i32> = seeds.iter().copied().collect();
         let mut queue = seeds;
         while let Some(parent) = queue.pop() {
@@ -249,17 +270,65 @@ impl Monitor {
         let members: Vec<(i32, Option<u64>)> = set
             .into_iter()
             .filter_map(|pid| member(pid, started, gone))
+            .filter(|(pid, start)| {
+                self.known.get(pid).is_none_or(|known| match start {
+                    Some(start) => start == known,
+                    None => {
+                        // A member verified for traversal can become unreadable before sampling.
+                        unresolved = true;
+                        true
+                    }
+                })
+            })
             .collect();
-        self.known = members
-            .iter()
-            .filter_map(|&(pid, start)| Some((pid, start?)))
-            .collect();
-        members
+        self.known.extend(
+            members
+                .iter()
+                .filter_map(|&(pid, start)| Some((pid, start?))),
+        );
+        TreeSample {
+            members,
+            unresolved,
+        }
+    }
+
+    fn replaced_leader(&self) -> bool {
+        started(self.os.pgid).is_some_and(|start| Some(start) != self.leader_start)
+    }
+
+    fn original_group(&self) -> Vec<i32> {
+        let group = group_pids(self.os.pgid);
+        let matches = started(self.os.pgid).map_or_else(
+            || pid_absent(self.os.pgid),
+            |start| Some(start) == self.leader_start,
+        );
+        if matches { group } else { Vec::new() }
+    }
+
+    pub(crate) fn confirmed_empty(&mut self) -> bool {
+        if !self.members().members.is_empty() || !self.known.is_empty() {
+            return false;
+        }
+        if self.replaced_leader() {
+            return true;
+        }
+        let group = self.original_group();
+        if group.is_empty() {
+            return Pid::from_raw(self.os.pgid).is_some_and(|group| {
+                rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH)
+            });
+        }
+        group.into_iter().all(gone)
     }
 
     pub(crate) fn check(&mut self) -> Option<(Limit, u64)> {
-        let members = self.members();
+        let sample = self.members();
         let caps = self.os.caps();
+        let has_polled_caps = caps.memory_bytes.is_some() || caps.processes.is_some();
+        if let Some(limit) = unmeasured_usage(sample.unresolved, has_polled_caps) {
+            return Some(limit);
+        }
+        let members = sample.members;
         let Some(memory) = total_memory(&members, caps.memory_bytes.is_some(), footprint, gone)
         else {
             return Some((Limit::Unmeasured, 0));
@@ -283,7 +352,7 @@ impl Monitor {
     /// unreaped, so the group id is still its own; each other member is signalled only while its
     /// start time still matches.
     pub(crate) fn kill(&mut self) {
-        let members = self.members();
+        let members = self.members().members;
         for signal in [Signal::STOP, Signal::KILL] {
             if let Some(pgid) = Pid::from_raw(self.os.pgid) {
                 let _ = rustix::process::kill_process_group(pgid, signal);
@@ -308,27 +377,24 @@ impl Monitor {
     /// poll's count (which still included it) is otherwise never replaced, and a command that
     /// left nothing would be reported as leaving a process behind.
     pub(crate) fn alive(&mut self) -> bool {
-        let members = self.members();
+        let members = self.members().members;
         let count = u32::try_from(members.len()).unwrap_or(u32::MAX);
         self.os
             .shared
             .processes
             .store(count, std::sync::atomic::Ordering::Relaxed);
-        !members.is_empty()
+        !members.is_empty() || !self.known.is_empty()
     }
 
     /// After the leader is reaped: kills every member whose start time still matches. Darwin has
     /// no pidfd, so a reuse between the check and the signal is a residual; a process that left
-    /// the group and was reparented before a poll saw it escapes. Members with no start
-    /// time are reached through the group, whose id stays valid while any member exists.
+    /// the group and was reparented before a poll saw it escapes. Members with no readable
+    /// start time prevent exit confirmation. The reaped leader's numeric id is never signalled.
     pub(crate) async fn kill_remaining(&mut self) {
         for _ in 0..50 {
-            let members = self.members();
-            if members.is_empty() {
+            let members = self.members().members;
+            if members.is_empty() && self.known.is_empty() {
                 break;
-            }
-            if let Some(pgid) = Pid::from_raw(self.os.pgid) {
-                let _ = rustix::process::kill_process_group(pgid, Signal::KILL);
             }
             for (pid, start) in members {
                 if let Some(start) = start {
@@ -338,6 +404,11 @@ impl Monitor {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
+}
+
+struct TreeSample {
+    members: Vec<(i32, Option<u64>)>,
+    unresolved: bool,
 }
 
 fn signal_checked(pid: i32, start: u64, signal: Signal) {
@@ -352,9 +423,12 @@ fn signal_checked(pid: i32, start: u64, signal: Signal) {
 /// user answers "not permitted", so it is not gone). A zombie has exited and holds no memory, so
 /// it counts as gone.
 fn gone(pid: i32) -> bool {
+    pid_absent(pid) || bsd_info(pid).is_some_and(|info| info.pbi_status == ZOMBIE)
+}
+
+fn pid_absent(pid: i32) -> bool {
     Pid::from_raw(pid)
         .is_none_or(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
-        || bsd_info(pid).is_some_and(|info| info.pbi_status == ZOMBIE)
 }
 
 /// The memory the members use together, or `None` when a memory cap is set and one member that is
@@ -378,7 +452,9 @@ fn total_memory(
     Some(memory)
 }
 
-/// `proc_pidinfo`'s BSD info for `pid`, or `None` when it cannot be read.
+/// `proc_pidinfo`'s BSD info for `pid`, or `None` when it cannot be read. The nonzero argument
+/// asks for zombies too: with 0 the call answers "no such process" for a child that exited and
+/// is not reaped yet, while a signal probe still finds it, so it would look unreadable.
 fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
@@ -387,7 +463,7 @@ fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
         libc::proc_pidinfo(
             pid,
             libc::PROC_PIDTBSDINFO,
-            0,
+            1,
             info.as_mut_ptr().cast(),
             size,
         )
@@ -419,8 +495,7 @@ fn member(
     started: impl Fn(i32) -> Option<u64>,
     gone: impl Fn(i32) -> bool,
 ) -> Option<(i32, Option<u64>)> {
-    let start = started(pid);
-    (start.is_some() || !gone(pid)).then_some((pid, start))
+    (!gone(pid)).then(|| (pid, started(pid)))
 }
 
 /// Lists process ids with one of libproc's listing calls into a zeroed buffer. The calls return a
@@ -545,6 +620,28 @@ mod tests {
         assert!(resident_bytes(me).is_some_and(|bytes| bytes > 0));
         let pgid = rustix::process::getpgid(None).unwrap();
         assert!(group_pids(pgid.as_raw_nonzero().get()).contains(&me));
+    }
+
+    #[test]
+    fn an_exited_child_that_is_not_reaped_is_gone_and_keeps_its_start_time() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let start = started(pid);
+        assert!(start.is_some());
+        assert!(!gone(pid));
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !gone(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (exited, absent, seen) = (gone(pid), pid_absent(pid), started(pid));
+        child.wait().unwrap();
+        assert!(exited, "an unreaped exit counts as gone");
+        assert!(!absent, "it was still a zombie");
+        assert_eq!(seen, start);
     }
 
     #[test]

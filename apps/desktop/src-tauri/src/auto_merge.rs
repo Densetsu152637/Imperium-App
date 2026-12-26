@@ -218,7 +218,7 @@ pub async fn auto_merge_enable<R: Runtime>(
     {
         return Err("the commit must be a hexadecimal id".into());
     }
-    if let Err(reason) = attached_daemon_is_local(&daemon) {
+    if let Err(reason) = attached_daemon_is_local(&window, &daemon) {
         return Ok(Outcome::refused(reason));
     }
     flow(&app, &window, &session, &head, method).await

@@ -58,7 +58,8 @@ pub trait Probe: Send {
 
 /// The real machine.
 pub struct SystemProbe {
-    system: System,
+    /// `None` when the system could not be opened: samples then carry no system figures.
+    system: Option<System>,
     /// Whether CPU counters have a previous reading to measure against.
     primed: bool,
     /// Cleared once `nvidia-smi` cannot be started, so it is not tried every few seconds.
@@ -85,7 +86,7 @@ impl Default for SystemProbe {
 impl SystemProbe {
     pub fn new() -> Self {
         SystemProbe {
-            system: System::new(),
+            system: System::new().ok(),
             primed: false,
             // Apple Silicon shares memory between GPU and CPU and has no nvidia-smi.
             nvidia: !cfg!(target_os = "macos"),
@@ -94,12 +95,14 @@ impl SystemProbe {
     }
 
     fn refresh(&mut self, pids: &[Pid]) {
-        self.system.refresh_cpu_usage();
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(pids),
-            true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
+        if let Some(system) = &mut self.system {
+            system.refresh_cpu_usage();
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(pids),
+                true,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
+        }
     }
 
     /// GPU memory per process on AMD and Intel GPUs, where the platform reports it.
@@ -110,9 +113,10 @@ impl SystemProbe {
     fn gpus(&mut self) -> (Vec<GpuSample>, Vec<(u32, u64)>) {
         let (mut gpus, apps) = self.nvidia_gpus();
         let first = u32::try_from(gpus.len()).unwrap_or(u32::MAX);
-        let others = self
-            .vendors
-            .read(self.system.total_memory(), self.system.used_memory());
+        let (total, used) = self.system.as_ref().map_or((0, 0), |system| {
+            (system.total_memory(), system.used_memory())
+        });
+        let others = self.vendors.read(total, used);
         gpus.extend(
             others
                 .into_iter()
@@ -165,8 +169,13 @@ impl Probe for SystemProbe {
             self.refresh(&wanted);
             self.primed = true;
         }
-        self.system.refresh_memory();
-        let cores = self.system.cpus().len().max(1);
+        if let Some(system) = &mut self.system {
+            system.refresh_memory();
+        }
+        let cores = self
+            .system
+            .as_ref()
+            .map_or(1, |system| system.cpus().len().max(1));
         let (gpus, apps) = self.gpus();
         // On Windows the counters cover every adapter, NVIDIA's included, so they are asked only
         // about processes `nvidia-smi` has no figure for (it has none under WDDM).
@@ -179,7 +188,7 @@ impl Probe for SystemProbe {
         let processes = wanted
             .iter()
             .filter_map(|pid| {
-                let process = self.system.process(*pid)?;
+                let process = self.system.as_ref()?.process(*pid)?;
                 let pid = pid.as_u32();
                 let vram = combine_vram(
                     figure_for(&apps, pid),
@@ -195,18 +204,18 @@ impl Probe for SystemProbe {
                 })
             })
             .collect();
+        let system = self.system.as_ref();
         Sample {
-            cpu_percent: self.system.global_cpu_usage(),
-            per_core: self
-                .system
-                .cpus()
-                .iter()
-                .map(sysinfo::Cpu::cpu_usage)
+            cpu_percent: system.map_or(0.0, System::global_cpu_usage),
+            per_core: system
+                .into_iter()
+                .flat_map(System::cpus)
+                .map(sysinfo::Cpu::usage)
                 .collect(),
-            ram_used_bytes: self.system.used_memory(),
-            ram_total_bytes: self.system.total_memory(),
-            swap_used_bytes: self.system.used_swap(),
-            swap_total_bytes: self.system.total_swap(),
+            ram_used_bytes: system.map_or(0, System::used_memory),
+            ram_total_bytes: system.map_or(0, System::total_memory),
+            swap_used_bytes: system.map_or(0, System::used_swap),
+            swap_total_bytes: system.map_or(0, System::total_swap),
             gpus,
             processes,
         }

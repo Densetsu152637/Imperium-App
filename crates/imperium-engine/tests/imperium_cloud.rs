@@ -2,6 +2,8 @@
 //!: text and a tool call, the gateway's charge as the cost,
 //! the retry rules, and a `402` as a budget stop that no escalation works around.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -193,38 +195,15 @@ fn spawn(
     gate: Option<Arc<dyn imperium_engine::BudgetGate>>,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "cloud".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(model),
         catalog,
-        clients: Default::default(),
         routing: imperium_config::RoutingSettings {
             escalation_attempts,
             ..imperium_config::RoutingSettings::default()
         },
-        local: None,
         tools,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: gate,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -232,10 +211,11 @@ fn spawn(
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join(".journal/cloud.jsonl"),
+        ..common::session_config(
+            "cloud".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join(".journal/cloud.jsonl"),
+        )
     })
     .unwrap()
 }

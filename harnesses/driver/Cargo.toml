@@ -3,7 +3,7 @@ name = "harness-driver"
 version = "0.1.0"
 edition = "2024"
 publish = false
-license = "LicenseRef-MIT-No-AI"
+license = "LicenseRef-AGPL-3.0-No-AI"
 description = "Runs the Emperor and Consul Ratio harnesses against Ratio's scripted host"
 
 [workspace]

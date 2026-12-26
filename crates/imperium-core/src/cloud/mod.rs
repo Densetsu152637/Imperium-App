@@ -364,6 +364,7 @@ fn without_url(error: &reqwest::Error) -> String {
 /// The device's name, shown on the consent page (chosen by the device, so not proof of anything).
 fn device_name() -> String {
     sysinfo::System::host_name()
+        .ok()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "this computer".to_string())
 }

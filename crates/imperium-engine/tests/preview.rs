@@ -2,6 +2,10 @@
 //! URL), non-loopback URLs are refused, the server stops with the session, and the agent's
 //! browser tools are refused while the user has taken the browser over.
 
+mod common;
+
+use common::sse;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,10 +30,6 @@ async fn serve(app: Router) -> String {
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     url
-}
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 fn call(name: &str, arguments: Value) -> String {
@@ -93,10 +93,6 @@ async fn session_with(
     ))
     .await;
     Session::spawn(SessionConfig {
-        id: "preview".into(),
-        workspace: setup
-            .workspace
-            .unwrap_or_else(|| Workspace::new(dir).unwrap()),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint: Endpoint {
@@ -110,13 +106,6 @@ async fn session_with(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
         context: setup.context,
         enforce: if setup.required_context {
             imperium_config::Enforce::RequiredBeforeAction
@@ -124,27 +113,16 @@ async fn session_with(
             imperium_config::Enforce::Warn
         },
         pre_approved: setup.pre_approved,
-        launcher: None,
         resume: setup.resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         tools,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join("journal.jsonl"),
+        ..common::session_config(
+            "preview".into(),
+            setup
+                .workspace
+                .unwrap_or_else(|| Workspace::new(dir).unwrap()),
+            dir.join("journal.jsonl"),
+        )
     })
     .unwrap()
 }

@@ -2,12 +2,16 @@
 //! id, a steering one joins the running turn, queued messages can be listed, edited, and
 //! removed, and bad targets or actions are refused.
 
+mod common;
+
+use common::config::steering_daemon as daemon;
+use common::rpc::error_code;
+use common::rpc::response_20 as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
+use imperium_core::Connection;
 use imperium_protocol::jsonrpc::{Outcome, Response, codes};
 use imperium_protocol::methods::{SessionQueueResult, SessionSendResult};
 use imperium_protocol::session::{AgentEvent, SessionEvent};
@@ -16,71 +20,29 @@ use tokio::sync::broadcast;
 
 /// Answers `slow` after a pause and anything else at once.
 async fn serve() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let said = body["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .and_then(|message| message["content"].as_str())
-                .unwrap_or_default()
-                .to_string();
-            if said == "slow" {
-                tokio::time::sleep(Duration::from_millis(1_000)).await;
-            }
-            let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let said = body["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        if said == "slow" {
+            tokio::time::sleep(Duration::from_millis(1_000)).await;
+        }
+        let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 fn result<T: serde::de::DeserializeOwned>(response: Response) -> T {
     match response.outcome {
         Outcome::Result(value) => serde_json::from_value(value).unwrap(),
         Outcome::Error(error) => panic!("{error:?}"),
-    }
-}
-
-fn error_code(response: Response) -> i32 {
-    match response.outcome {
-        Outcome::Error(error) => error.code,
-        Outcome::Result(value) => panic!("expected an error, got {value}"),
     }
 }
 

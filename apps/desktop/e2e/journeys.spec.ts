@@ -7,6 +7,7 @@ import { expectAccessible } from "./a11y.ts";
 import { expect, test } from "./fixtures.ts";
 import { JOURNEYS } from "./journeys/index.ts";
 import { captureMatrix } from "./matrix.ts";
+import { cancelledByReload } from "./reload-errors.ts";
 import { expectReducedTransparency, reduceTransparency } from "./transparency.ts";
 
 /** The app's own default arrangement, with the demo environment and its session selected. */
@@ -18,11 +19,13 @@ test.use({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
 for (const journey of JOURNEYS) {
   test.describe(journey.id, () => {
     test.use({ store: { layout: LAYOUT, ...journey.store } });
-    test(`${journey.id}: ${journey.title}`, async ({ page, daemon, native }, testInfo) => {
+    test(`${journey.id}: ${journey.title}`, async ({ page, daemon, native, browserName }, testInfo) => {
       const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(String(error)));
+      // Every error counts but the one a reload causes in WebKit, and that only while the page reloads (#844).
+      const collect = (text: string) => cancelledByReload(page, browserName, text) || errors.push(text);
+      page.on("pageerror", (error) => collect(String(error)));
       page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
+        if (message.type() === "error") collect(message.text());
       });
       await journey.run({ page, daemon, native });
       expect(errors.filter((error) => !(journey.expectedErrors ?? []).some((known) => known.test(error)))).toEqual([]);

@@ -1,12 +1,24 @@
-/**
- * Determines whether the composer should clear the draft text and chips after a send attempt.
- * 
- * @param sendResult - The result from onSend: true for success, false for failure, undefined for pending
- * @returns true if the draft should be cleared (success), false if it should be preserved (failure)
- */
-export function shouldClearDraft(sendResult: boolean | void): boolean {
-  // Only clear draft on successful send
-  return sendResult !== false;
+import type { Chip } from "../sessions/attachments.ts";
+import type { KeptStore } from "../sessions/keptDrafts.ts";
+
+export type ComposerDraft = { text: string; chips: Chip[] };
+
+export const NO_CHIPS: Chip[] = [];
+export const NO_FAILED_DRAFTS: readonly ComposerDraft[] = [];
+
+export const failedDraftsKey = (draftKey: string): string => `${draftKey}:failed`;
+
+export function isEmptyDraft({ text, chips }: ComposerDraft): boolean {
+  return text.length === 0 && chips.length === 0;
+}
+
+function readDraft(store: KeptStore, draftKey: string): ComposerDraft {
+  return { text: store.read(draftKey, ""), chips: store.read(`${draftKey}:chips`, NO_CHIPS) };
+}
+
+function writeDraft(store: KeptStore, draftKey: string, draft: ComposerDraft): void {
+  store.write(draftKey, draft.text, "");
+  store.write(`${draftKey}:chips`, draft.chips, NO_CHIPS);
 }
 
 /**
@@ -19,12 +31,24 @@ export function shouldClearDraft(sendResult: boolean | void): boolean {
 export function canSend(ready: boolean, offline: boolean): boolean {
   return ready && !offline;
 }
-/**
- * What the message box holds after a send failed: the sent message comes back only into the
- * session it was sent from, and only while nothing new was typed there (an empty value).
- */
-export function restoreAfterFailure<T extends string | readonly unknown[]>(current: T, sent: T, sameSession: boolean): T {
-  return sameSession && current.length === 0 ? sent : current;
+/** Keep a refused draft and its chips together in the composer it came from. */
+export function retainFailedDraft(store: KeptStore, draftKey: string, sent: ComposerDraft): void {
+  if (isEmptyDraft(sent)) return; // A comment-only send leaves its comments in place.
+  if (isEmptyDraft(readDraft(store, draftKey))) {
+    writeDraft(store, draftKey, sent);
+  } else {
+    store.write(failedDraftsKey(draftKey), (failed) => [...failed, sent], NO_FAILED_DRAFTS);
+  }
+}
+
+/** Move one failed draft back into an empty composer for review before retrying. */
+export function restoreFailedDraft(store: KeptStore, draftKey: string): boolean {
+  const key = failedDraftsKey(draftKey);
+  const [first, ...rest] = store.read(key, NO_FAILED_DRAFTS);
+  if (!first || !isEmptyDraft(readDraft(store, draftKey))) return false;
+  writeDraft(store, draftKey, first);
+  store.write(key, rest, NO_FAILED_DRAFTS);
+  return true;
 }
 
 /** The key that sends, as the placeholder and the Send tooltip both name it (Settings → Chat → Send with). */

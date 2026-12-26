@@ -5,6 +5,8 @@
 //! the scripted fake runner of `imperium-script`, which can also send what a real worker never
 //! would.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -206,8 +208,6 @@ async fn start(options: Options) -> Setup {
     (options.tweak)(&mut harness);
     let session = Session::spawn_with(
         SessionConfig {
-            id: "code-mode".into(),
-            workspace,
             model: Some(ResolvedModel {
                 spec: "fake:model".into(),
                 endpoint: Endpoint {
@@ -221,40 +221,18 @@ async fn start(options: Options) -> Setup {
                 kind: "openai".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
             // A local model is served by a stand-in runtime at the fake server.
             local: options
                 .local
                 .then(|| Arc::new(FakeRuntime { url: url.clone() }) as Arc<dyn LocalModels>),
-            tools: Vec::new(),
-            notices: Vec::new(),
             extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 20,
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: project.path().join(".journal.jsonl"),
+            ..common::session_config(
+                "code-mode".into(),
+                workspace,
+                project.path().join(".journal.jsonl"),
+            )
         },
         SessionOptions {
             script: Some(Arc::new(runner.clone()) as Arc<dyn ScriptRunner>),

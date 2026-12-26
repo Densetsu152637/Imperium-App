@@ -17,3 +17,8 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    ignore:
+      # Later versions write a machine-wide login entry when the app runs elevated (see
+      # apps/desktop/src-tauri/Cargo.toml).
+      - dependency-name: tauri-plugin-autostart
+        versions: [">2.5.1"]

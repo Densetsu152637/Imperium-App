@@ -136,6 +136,10 @@ pub struct LocalModelRow {
     /// a model the installed llama.cpp is too old for), with what to do about it.
     #[serde(default)]
     pub problem: Option<String>,
+    /// Why automatic loading is paused and how to retry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recovery: Option<String>,
     /// Why the model reads as one whose refusals were removed (abliterated, uncensored), such as
     /// `the file name says "abliterated"`: it never decides auto-mode permissions unless the user
     /// allows it. Absent when nothing says so.

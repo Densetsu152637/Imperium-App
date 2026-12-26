@@ -108,6 +108,7 @@ pub fn parse(
                 _ => return Err(format!("{name}: needs a command or a url")),
             };
             Ok(ServerSpec {
+                caps: Default::default(),
                 // Only the user marks a tool read-only, in their own configuration.
                 read_only: Vec::new(),
                 name,

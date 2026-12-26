@@ -22,7 +22,7 @@ rustix = { version = "1.1.6", features = ["event", "process", "termios"] }
 
 [target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
 # Lists processes to end a terminal by session on macOS (Linux reads `/proc`).
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The supervisor's self-pipe for SIGCHLD, SIGHUP and SIGTERM, and its caught-and-discarded set.
@@ -33,7 +33,7 @@ signal-hook = "0.4.6"
 # crate's own windows-sys, so the System32 folder for `taskkill` is never found through an
 # environment variable or the search path, and no other crate's windows-sys version can split
 # from this one.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 # The terminal's processes run in a Job Object that kills every process in it when closed.
 win32job = "2.1.0"
 
@@ -61,4 +61,4 @@ tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dev-dependencies]
 # Finds the leftover `ping` of a Windows terminal in the tests.
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

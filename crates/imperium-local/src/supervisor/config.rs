@@ -65,6 +65,7 @@ impl Supervisor {
             memory: Mutex::default(),
             rebalance: Mutex::default(),
             draft_failed: Mutex::default(),
+            vram_reserve: Mutex::default(),
             waits: Mutex::default(),
             events: broadcast::channel(64).0,
             moves: broadcast::channel(256).0,
@@ -91,6 +92,18 @@ impl Supervisor {
                     && model.size_bytes == failure.size_bytes
             })
         });
+        {
+            let previous = lock(&self.models);
+            lock(&self.vram_reserve).retain(|id, _| {
+                let file = |models: &[LocalModel]| {
+                    models
+                        .iter()
+                        .find(|model| model.id == *id)
+                        .map(|model| (model.path.clone(), model.size_bytes))
+                };
+                file(&previous) == file(&models)
+            });
+        }
         *lock(&self.models) = models;
         lock(&self.draft_failed).clear();
     }
@@ -131,6 +144,12 @@ impl Supervisor {
             side.ram_bytes = ram_bytes;
         }
         self.changed.notify_waiters();
+    }
+
+    /// Whether a model is being loaded or swapped out: its memory is then neither free nor in
+    /// what [`Supervisor::loaded`] lists.
+    pub fn moving(&self) -> bool {
+        self.swapping.try_lock().is_err()
     }
 
     /// Completes once no model is being loaded or swapped out.

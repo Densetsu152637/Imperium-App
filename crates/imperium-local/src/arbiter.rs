@@ -370,6 +370,7 @@ mod tests {
     fn six_gib(budget: Budget) -> Option<Placement> {
         place(
             Footprint {
+                host_bytes: 0,
                 experts: crate::planner::Experts::default(),
                 weights_bytes: 5 * GIB,
                 kv_bytes: GIB / 2,
@@ -575,6 +576,7 @@ mod tests {
         let big = |budget: Budget| {
             place(
                 Footprint {
+                    host_bytes: 0,
                     experts: crate::planner::Experts::default(),
                     weights_bytes: 14 * GIB,
                     kv_bytes: GIB / 2,
@@ -723,6 +725,7 @@ mod tests {
         let cpu = |budget| {
             place_on_cpu(
                 Footprint {
+                    host_bytes: 0,
                     experts: crate::planner::Experts::default(),
                     weights_bytes: 10 * GIB,
                     kv_bytes: GIB,

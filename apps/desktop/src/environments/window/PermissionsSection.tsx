@@ -19,6 +19,7 @@ export function PermissionsSection({ w }: { w: WindowState }) {
         onChange={setPermissions}
         presets={presets}
         remote={isRemote(runtime)}
+        onServer={w.client?.daemon?.server === true}
         disabled={disabled}
       />
     </div>

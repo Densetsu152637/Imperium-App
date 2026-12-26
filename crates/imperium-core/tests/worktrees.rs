@@ -3,29 +3,17 @@
 //! outside git is used as it is, the session keeps its worktree after a restart, and deleting it
 //! can remove the worktree while keeping the branch.
 
+mod common;
+
+use common::git::with_identity as git;
+use common::rpc::immediate_value_id_1 as call;
+
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.email=t@example.com", "-c", "user.name=t"])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 fn repository() -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
@@ -49,27 +37,8 @@ fn daemon_at(home: &Path, worktree_dir: Option<&Path>, url: &str) -> Arc<DaemonS
         let dir = dir.display().to_string().replace('\\', "/");
         config.push_str(&format!("[sessions]\nworktree_dir = \"{dir}\"\n"));
     }
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let Some(Response { outcome, .. }) = connection.handle_text(&frame.to_string()).response else {
-        panic!("no reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
-    }
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
@@ -182,8 +151,9 @@ async fn worktrees_go_under_the_configured_folder_when_set() {
 
 /// A call's error message (it must fail).
 fn call_error(connection: &mut Connection, method: &str, params: Value) -> String {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let Some(Response { outcome, .. }) = connection.handle_text(&frame.to_string()).response else {
+    let Some(Response { outcome, .. }) =
+        common::rpc::request(connection, 1, method, params).response
+    else {
         panic!("no reply to {method}");
     };
     match outcome {
@@ -499,10 +469,7 @@ async fn delegating_model() -> String {
             )
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 #[tokio::test]

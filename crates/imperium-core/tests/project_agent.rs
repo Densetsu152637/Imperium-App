@@ -2,17 +2,14 @@
 //! permission request becomes an approval request, and the session's report comes back to the
 //! agent as a message.
 
+mod common;
+
+use common::http::sse;
+
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn call(name: &str, arguments: Value) -> String {
     sse(
@@ -28,45 +25,39 @@ fn text(text: &str) -> String {
 /// The agent starts a session for a schedule and acknowledges reports; the dispatched session
 /// writes a file (needing approval) and reports.
 async fn fake_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let system = messages[0]["content"].as_str().unwrap_or_default();
-            let last = messages.last().cloned().unwrap_or_default();
-            let last_user = messages
-                .iter()
-                .rev()
-                .find(|m| m["role"] == "user")
-                .and_then(|m| m["content"].as_str())
-                .unwrap_or_default()
-                .to_string();
-            let body = if system.contains("this project's agent") {
-                if last["role"] == "tool" {
-                    text("Dispatched.")
-                } else if last_user.contains("finished") {
-                    text("Noted the report.")
-                } else {
-                    call(
-                        "start_session",
-                        json!({"brief": "Write notes.txt summarising open issues"}),
-                    )
-                }
-            } else if last["role"] == "tool" {
-                text("Wrote notes.txt with 2 open issues.")
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let system = messages[0]["content"].as_str().unwrap_or_default();
+        let last = messages.last().cloned().unwrap_or_default();
+        let last_user = messages
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let body = if system.contains("this project's agent") {
+            if last["role"] == "tool" {
+                text("Dispatched.")
+            } else if last_user.contains("finished") {
+                text("Noted the report.")
             } else {
                 call(
-                    "write_file",
-                    json!({"path": "notes.txt", "content": "2 open issues\n"}),
+                    "start_session",
+                    json!({"brief": "Write notes.txt summarising open issues"}),
                 )
-            };
-            ([("content-type", "text/event-stream")], body)
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+            }
+        } else if last["role"] == "tool" {
+            text("Wrote notes.txt with 2 open issues.")
+        } else {
+            call(
+                "write_file",
+                json!({"path": "notes.txt", "content": "2 open issues\n"}),
+            )
+        };
+        ([("content-type", "text/event-stream")], body)
+    })
+    .await
 }
 
 #[tokio::test]
@@ -92,15 +83,7 @@ async fn a_scheduled_event_wakes_the_project_agent_which_dispatches_and_hears_ba
         "#,
         model = fake_model().await
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let mut announcements = daemon.announcements();
@@ -176,15 +159,7 @@ async fn a_project_agents_session_waits_for_a_quiet_machine_and_is_a_background_
         "#,
         model = fake_model().await
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let load = imperium_core::ManualLoad::new(Load::Busy);

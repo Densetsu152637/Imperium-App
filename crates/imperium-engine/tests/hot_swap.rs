@@ -4,6 +4,8 @@
 //! the latest turn and its tool calls verbatim; a window nothing fits fails that turn and the
 //! session can switch again; and a resumed session keeps the model it switched to.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -96,10 +98,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn model(spec: &str, url: &str, context_window: Option<u64>) -> ResolvedModel {
@@ -139,40 +138,16 @@ fn start_catalog(
     catalog: Vec<CatalogModel>,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model,
         catalog,
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
         auto_compact,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
 }

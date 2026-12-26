@@ -6,6 +6,9 @@
 //! pull requests keeps its handled commits and attempts across restarts, and a spent
 //! `budget_usd_per_day` stops wakes.
 
+mod common;
+
+#[path = "common/pr_world.rs"]
 mod pr_world;
 
 use std::time::Duration;

@@ -106,7 +106,8 @@ export function useWindowLoads({ client, environment, confirmDelete = false, nam
       .then((result) => live && setPresets(result.presets))
       .catch(() => {});
     // Where worktrees go without this environment's override, for the override's placeholder.
-    if (client)
+    // A server does not tell it to a connection, so the placeholder there stays general.
+    if (client && client.daemon?.server !== true)
       callAsUser<WorktreesLocationResult>(client, "worktrees.location", {})
         .then((result) => live && setInheritedWorktreePath(result.path))
         .catch(() => {});

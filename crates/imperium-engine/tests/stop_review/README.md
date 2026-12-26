@@ -1,0 +1,11 @@
+# Scripted review replay
+
+From the repository root, run `cargo test --locked -p imperium-engine --test stop_review`. The target uses embedded inputs and canned replies, with no network, live model or external tool. With dependencies already cached, add `--offline` to Cargo. Append `replay_vectors` to run just the JSON replay and get a nonzero exit on any mismatch.
+
+[baseline.json](baseline.json) pins the App revision, Ratio revision and source digests. The Ratio tests call the shipped Consul and Emperor gate with canned replies. Consul merges distinct objections with equal wording. When twelve prior findings stand and the cap hides a fresh blocker, Emperor stops with the gate open for lack of progress. The extra direct Consul call after that stop is hypothetical. With eleven standing findings and two fresh blockers, one new finding survives the cap. The gate permits a successor review and converges after it resolves the twelve visible findings.
+
+[inputs.json](inputs.json) and [outcomes.json](outcomes.json) are versioned records. The output envelope binds the exact UTF-8 input and baseline bytes by SHA-256. Join outcome rows by task, case, subject, revision, event, variant and order. Within each case, join audit entries to the original observation IDs. Each observation identifies its source, claimed lineage, prediction and independent receipt. The host fixture records authenticated lineage separately. Receipts bind the subject, revision, artifact bytes and specific deduction, with measurements independent of reviewers' predictions.
+
+Agreement gives the counts for pass and fail predictions. The ordinary and debate rows count authenticated reports by source, exposing duplicate support. The lineage rows count shared origins once. Agreement has no effect on the verified verdict. An unchecked failure prediction leaves an evidence gap until the host supplies a fresh bound check. In both orders, the missing dissent and a stale receipt leave the isolated review incomplete even though the required attempts succeed. The current receipt clears that gap.
+
+The full reference ledger drives verdicts before either display cut and keeps historical witness dispositions when evidence is lost or withdrawn. The reference admits synthetic advice after required attempts, retries and delta. Queue units and advice loss are fixture values.

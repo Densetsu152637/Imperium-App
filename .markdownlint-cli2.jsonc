@@ -7,6 +7,16 @@
   "ignores": ["**/node_modules/**", "target/**", "policy/**", "**/skill-corpus/**"],
   "overrides": [
     {
+      // Each release repeats the same section headings (Added, Fixed, ...).
+      "filter": ["CHANGELOG-*.md"],
+      "config": {
+        "MD024": {
+          "siblings_only": true
+        }
+      },
+      "combine": "merge"
+    },
+    {
       // Changelog fragments use section-only front matter and forbid headings.
       "filter": ["changelog.d/[a-z0-9-]*.md"],
       "config": {

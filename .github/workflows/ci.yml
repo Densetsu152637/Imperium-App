@@ -223,8 +223,8 @@ jobs:
         env:
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
           IMPERIUM_REQUIRE_OS_SANDBOX: ${{ runner.os == 'Windows' && '0' || '1' }}
-          # The CAS confinement profile's tests (and Landlock's execve rule on Linux) likewise.
-          IMPERIUM_REQUIRE_CONFINE: ${{ runner.os == 'Windows' && '0' || '1' }}
+          # Require the CAS confinement profile on every Rust runner, including Windows.
+          IMPERIUM_REQUIRE_CONFINE: '1'
           IMPERIUM_REQUIRE_LANDLOCK: ${{ runner.os == 'Linux' && '1' || '0' }}
           # The throwaway sandbox's escape suite must run where it has a backend (bubblewrap,
           # Seatbelt), not skip.

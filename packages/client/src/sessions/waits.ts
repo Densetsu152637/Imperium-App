@@ -168,6 +168,7 @@ export function residencyText(move: ModelResidency, model: string, name: (id: st
   const evicted = move.action === "unload" || move.action === "save_slot";
   switch (move.reason) {
     case "crashed":
+      if (move.action === "pause") return move.detail ?? `Automatic loading of ${model} is paused.`;
       return `Restoring ${model} after a crash…`;
     case "room":
       return evicted ? `Swapping out ${other} to make room for ${model}…` : null;

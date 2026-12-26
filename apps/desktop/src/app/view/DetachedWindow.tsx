@@ -15,7 +15,7 @@ export function DetachedWindow({ app, id }: { app: Pick<AppModel, "state" | "lin
     <SettingsContext.Provider value={settings}>
       <ChangeSettingsContext.Provider value={changeSettings}>
         <div className="app app-panel" ref={app.link.appRoot} tabIndex={-1}>
-          {status.kind !== "connected" && <ConnectionBanner status={status} onConnect={app.link.connect} daemon={null} />}
+          {status.kind !== "connected" && <ConnectionBanner status={status} onConnect={app.link.connect} daemon={null} onUseLocal={() => void app.link.selectServer(null)} />}
           <PanelWindow id={id} panel={app.panels.findPanel(id) ?? null} />
           <CommandPalette detached />
         </div>

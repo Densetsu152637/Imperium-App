@@ -3,69 +3,50 @@
 //! file conflicts or a secret file would change, a checkpoint of the source comes first so a
 //! rewind undoes the merge, and the source is told.
 
+mod common;
+
+use common::events::replies;
+
+use common::events::after_turns;
+
+use common::config::fake_daemon_with_settings as daemon;
+use common::git::unsigned as git;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::methods::{SessionBranchResult, SessionMergeResult};
-use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent, SessionStatus};
+use imperium_protocol::session::{SessionEvent, SessionStatus};
 use serde_json::{Value, json};
 
 /// A model that answers `seen:<user messages in the conversation>:<model>`; a message that
 /// holds `slow` is answered after three seconds.
 async fn serve() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let users = messages.iter().filter(|m| m["role"] == "user").count();
-            let slow = messages
-                .iter()
-                .any(|m| m["role"] == "user" && m["content"].to_string().contains("slow"));
-            if slow {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-            }
-            let model = body["model"].as_str().unwrap_or_default();
-            let chunk =
-                json!({"choices": [{"delta": {"content": format!("seen:{users}:{model}")}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let users = messages.iter().filter(|m| m["role"] == "user").count();
+        let slow = messages
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"].to_string().contains("slow"));
+        if slow {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        let model = body["model"].as_str().unwrap_or_default();
+        let chunk = json!({"choices": [{"delta": {"content": format!("seen:{users}:{model}")}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)
@@ -89,70 +70,6 @@ async fn connect(state: &Arc<DaemonState>) -> Connection {
     .await
     .unwrap();
     connection
-}
-
-/// The session's events once it has finished `turns` root turns.
-async fn after_turns(state: &Arc<DaemonState>, id: &str, turns: usize) -> Vec<AgentEvent> {
-    for _ in 0..600 {
-        if let Some(session) = state.session(id) {
-            let (history, _) = session.subscribe_with_history();
-            let done = history
-                .iter()
-                .filter(|event| {
-                    event.agent_id == ROOT_AGENT
-                        && matches!(
-                            event.event,
-                            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
-                        )
-                })
-                .count();
-            if done >= turns {
-                return history;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("session {id} did not finish {turns} turns");
-}
-
-/// What the root said, turn by turn.
-fn replies(history: &[AgentEvent]) -> Vec<String> {
-    let mut said = Vec::new();
-    for event in history.iter().filter(|event| event.agent_id == ROOT_AGENT) {
-        match &event.event {
-            SessionEvent::TurnStarted { .. } => said.push(String::new()),
-            SessionEvent::TextDelta { text } => {
-                if let Some(last) = said.last_mut() {
-                    last.push_str(text);
-                }
-            }
-            _ => {}
-        }
-    }
-    said
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
 /// Every file under `dir` but git's own, by path.

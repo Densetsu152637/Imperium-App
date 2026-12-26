@@ -470,6 +470,7 @@ fn check_short_names(names: &[String], final_path: &Path, root: &Path) -> Result
 #[derive(Debug, Default)]
 pub(super) struct DaemonFolders {
     entries: std::sync::Mutex<Vec<Recorded>>,
+    gpu_recovery: std::sync::Mutex<Option<String>>,
 }
 
 #[derive(Debug)]
@@ -480,6 +481,19 @@ struct Recorded {
 }
 
 impl DaemonFolders {
+    pub(super) fn record_gpu_recovery(&self, path: &Path) {
+        let mut id = super::locked(&self.gpu_recovery);
+        if id.is_none() {
+            *id = identity_of_path(path);
+        }
+    }
+
+    fn in_gpu_recovery(&self, chain: &[String]) -> bool {
+        super::locked(&self.gpu_recovery)
+            .as_ref()
+            .is_some_and(|id| chain.contains(id))
+    }
+
     /// Takes `refused` (`<data>`, `<config>`) and `allowed` (the folders of sessions inside
     /// them: `workspaces.root`, the worktree folders) on, and identifies any not yet identified.
     pub(crate) fn record(&self, refused: &[PathBuf], allowed: &[PathBuf]) {
@@ -582,6 +596,10 @@ pub(super) fn judge(opened: &Opened, context: &Context<'_>) -> Verdict {
         .any(|part| part.eq_ignore_ascii_case(".git"))
     {
         return refused("a file in a git folder is not edited here");
+    }
+    // A workspace or worktree grant never reopens the GPU recovery journal.
+    if context.folders.in_gpu_recovery(&opened.chain) {
+        return refused("the daemon's GPU recovery journal is not edited here");
     }
     // The daemon's own folders, by identity whatever they are called.
     let refused_ids = context.folders.ids(false);

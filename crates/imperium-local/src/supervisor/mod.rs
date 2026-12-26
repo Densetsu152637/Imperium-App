@@ -69,7 +69,7 @@ use crate::context;
 use crate::elastic::{PoolMemory, PoolSample, Restart};
 use crate::hardware::Hardware;
 use crate::moe_fit;
-use crate::planner::{self, Budget, Footprint, Placement, prompt_cache_mb};
+use crate::planner::{self, Budget, Correction, Footprint, Placement, prompt_cache_mb};
 use crate::residency::{Action, LoadAsk, Move, Reason, ResidencyPolicy, Standard};
 use crate::scan::{Format, LocalModel};
 use crate::slot_files::{self, Saved, SlotFiles};
@@ -83,6 +83,10 @@ mod load;
 mod placement;
 mod presence;
 mod rebalance;
+mod recovery;
+mod recovery_load;
+mod recovery_store;
+mod recovery_writer;
 mod residents;
 mod sizing;
 mod slots;
@@ -93,9 +97,14 @@ mod swap;
 mod tests;
 mod tuned;
 
-use self::load::LoadFailure;
+use self::admit::AcquireMode;
+use self::load::{LoadFailure, Reserve};
 use self::presence::*;
 use self::rebalance::*;
+use self::recovery::{Crash, DeviceFailure, DeviceGeneration};
+use self::recovery_store::RecoveryStore;
+pub use self::recovery_store::{GPU_RECOVERY_DIR, prepare_gpu_recovery_dir};
+use self::recovery_writer::{RecoveryStorage, RecoveryWriter};
 use self::slots::*;
 pub use self::spec::*;
 pub use self::state::*;
@@ -126,9 +135,6 @@ const GROW_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// The longest an upgrade is put off after calls kept not draining: the cooldown doubles with
 /// each failed drain up to this.
 const REBALANCE_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
-/// A crash this long after the previous one starts a new streak (see
-/// [`crate::residency::crash_backoff`]).
-const CRASH_STREAK: Duration = Duration::from_secs(10 * 60);
 /// Load speed assumed for a model that has not been loaded yet, to estimate a swap.
 const ASSUMED_LOAD_BYTES_PER_S: u64 = 2 * 1024 * MIB;
 
@@ -201,6 +207,10 @@ pub struct Supervisor {
     /// Per model, the draft model its server failed to start with and why: it loads without
     /// that draft until its settings or the installed models change.
     draft_failed: Mutex<HashMap<String, (String, String)>>,
+    /// Per model, the GPU memory its plans leave free since a load of it ran out of that much
+    /// ([`Supervisor::boot_within_memory`]), until that is an hour ago, the GPU has got as much
+    /// more, or its settings or its file change.
+    vram_reserve: Mutex<HashMap<String, Reserve>>,
     /// Per model, how its last load ended when its server exited, until a load succeeds or the
     /// model or its settings change.
     load_failures: Mutex<HashMap<String, LoadFailure>>,
@@ -262,9 +272,9 @@ fn drafted_footprint(
     launch: &ModelLaunch,
     draft: Option<&Draft>,
     on_cpu: bool,
-    factor_permille: u32,
+    correction: Correction,
 ) -> Footprint {
-    let footprint = Footprint::of(model, launch).calibrated(factor_permille);
+    let footprint = Footprint::of(model, launch).corrected(correction);
     match draft {
         Some(draft) => footprint.with_draft(draft.memory(launch.pool_tokens, on_cpu)),
         None => footprint,

@@ -1,0 +1,139 @@
+meta { name: "stop_review", version: "0.1.0" }
+
+import user:consul {
+  consul, Kind, Review, CriticFinding, CriticMethod, CriticSeverity, CriticConfidence,
+  CriticBasis, CriticVerdict
+}
+import "./gate.ratio" { new_gate, gate_after, gate_holds, GateStop }
+
+const GOAL = "Match the required boundaries."
+const WARRANT_PROMPT = "does a rule actually license"
+const DELTA_PROMPT = "given your earlier critique"
+const VERIFY_PROMPT = "careful assistant called by a program"
+
+fn obtain(baseline: Json, pointer: Str) -> Json {
+  json.get(baseline, pointer).unwrap_or(json.parse("null"))
+}
+
+fn warrant_reply(baseline: Json, pointer: Str) -> ScriptedReply {
+  { when: WARRANT_PROMPT, json: obtain(baseline, pointer) }
+}
+
+fn verify_reply(baseline: Json) -> ScriptedReply {
+  { when: VERIFY_PROMPT, json: obtain(baseline, "/verify_reply") }
+}
+
+fn delta_reply(baseline: Json, pointer: Str) -> ScriptedReply {
+  { when: DELTA_PROMPT, json: obtain(baseline, pointer) }
+}
+
+test "the shipped review merges distinct inputs with equal wording" {
+  let baseline = eval.fixture("baseline")
+  let artifact = json.decode::<Str>(obtain(baseline, "/same_location/artifact"))
+  eval.script_model([
+    warrant_reply(baseline, "/same_location/warrant_reply"),
+    verify_reply(baseline),
+    verify_reply(baseline),
+  ])
+  let critique = consul(artifact, Kind.plan, GOAL, only: [CriticMethod.warrant])
+  assert_eq(critique.failed, [])
+  assert(critique.verdict is revise, "at least one blocker survives")
+  assert_eq(list.len(critique.findings), json.decode::<Int>(obtain(baseline, "/same_location/displayed")))
+}
+
+fn earlier(count: Int, high_count: Int) -> Review {
+  let findings: [CriticFinding] = [
+    {
+      id: "f{i}",
+      method: CriticMethod.warrant,
+      severity: CriticSeverity.acceptance_changing,
+      location: "Boundary {i}",
+      impact: "The boundary check failed.",
+      confidence: if i <= high_count { CriticConfidence.high } else { CriticConfidence.medium },
+      basis: CriticBasis.check,
+      fix_or_check: "Retest boundary {i}.",
+      sources: [],
+    }
+    for i in list.range(1, count + 1)
+  ]
+  {
+    verdict: CriticVerdict.revise, summary: "", findings: findings, resolved: [],
+    methods: [CriticMethod.warrant], failed: [], round: 1, improvements: [], out_of_scope: [],
+  }
+}
+
+test "the shipped review stops with an open gate when all twelve findings stand" {
+  let baseline = eval.fixture("baseline")
+  let prior = earlier(12, 2)
+  let standing = gate_after(new_gate(), prior)
+  assert(standing.open and gate_holds(standing), "the standing findings permit another review")
+
+  let artifact = json.decode::<Str>(obtain(baseline, "/standing_cap/artifact"))
+  eval.script_model([
+    warrant_reply(baseline, "/standing_cap/warrant_reply"),
+    verify_reply(baseline),
+    delta_reply(baseline, "/standing_cap/delta_reply"),
+  ])
+  let next = consul(artifact, Kind.plan, GOAL, prior: standing.prior, only: [CriticMethod.warrant])
+  assert_eq(next.failed, [])
+  assert_eq(next.resolved, [])
+  assert(next.verdict is revise, "the third high-confidence blocker fell outside the final cap")
+  assert_eq([x.id for x in next.findings], [x.id for x in prior.findings])
+
+  let stopped = gate_after(standing, next)
+  assert(stopped.open and stopped.stop is no_progress, "the gate stopped with findings open")
+  assert(not gate_holds(stopped), "Emperor does not schedule another review for this gate")
+  assert_eq(stopped.rounds, 2)
+
+  // Hypothetical direct Consul call after Emperor has stopped scheduling.
+  let fix = json.decode::<Str>(obtain(baseline, "/hypothetical_fix/artifact"))
+  eval.script_model([
+    warrant_reply(baseline, "/hypothetical_fix/warrant_reply"),
+    delta_reply(baseline, "/hypothetical_fix/delta_reply"),
+  ])
+  let hypothetical = consul(fix, Kind.plan, GOAL, prior: next, only: [CriticMethod.warrant])
+  assert_eq(hypothetical.failed, [])
+  assert_eq(list.len(hypothetical.resolved), 12)
+  assert(hypothetical.verdict is accept, "a direct review cannot recover the omitted finding")
+}
+
+test "the shipped review continues when a new blocker survives the cap" {
+  let baseline = eval.fixture("baseline")
+  let prior = earlier(11, 1)
+  let standing = gate_after(new_gate(), prior)
+  assert(standing.open and gate_holds(standing), "the standing findings permit another review")
+
+  let artifact = json.decode::<Str>(obtain(baseline, "/continued_cap/artifact"))
+  eval.script_model([
+    warrant_reply(baseline, "/continued_cap/warrant_reply"),
+    verify_reply(baseline),
+    verify_reply(baseline),
+    delta_reply(baseline, "/continued_cap/delta_reply"),
+  ])
+  let next = consul(artifact, Kind.plan, GOAL, prior: standing.prior, only: [CriticMethod.warrant])
+  assert_eq(next.failed, [])
+  assert_eq(next.resolved, [])
+  assert(next.verdict is revise, "the final cap still omits the third high-confidence blocker")
+  assert_eq([x.id for x in next.findings], list.concat([x.id for x in prior.findings], ["r2f1"]))
+  assert(list.any(next.findings, |x| x.id == "r2f1" and x.location == "Boundary 12"), "the first fresh finding survives")
+
+  let continuing = gate_after(standing, next)
+  assert(continuing.open and continuing.stop is reviewing, "the new finding is progress")
+  assert(gate_holds(continuing), "Emperor can schedule the next changed-plan review")
+  assert_eq(continuing.rounds, 2)
+
+  let fix = json.decode::<Str>(obtain(baseline, "/continued_fix/artifact"))
+  eval.script_model([
+    warrant_reply(baseline, "/continued_fix/warrant_reply"),
+    delta_reply(baseline, "/continued_fix/delta_reply"),
+  ])
+  assert(fix != artifact, "the successor reviews a changed plan")
+  let reviewed = consul(fix, Kind.plan, GOAL, prior: continuing.prior, only: [CriticMethod.warrant])
+  assert_eq(reviewed.failed, [])
+  assert_eq(reviewed.resolved, [x.id for x in next.findings])
+  assert(reviewed.verdict is accept, "all visible findings were resolved")
+  let closed = gate_after(continuing, reviewed)
+  assert(closed.stop is converged and not closed.open, "the scheduled successor converges")
+  assert_eq(closed.rounds, 3)
+  assert_eq(list.len(closed.fixed), 12)
+}

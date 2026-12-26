@@ -8,7 +8,7 @@ import type { FilesModel } from "./useFiles.ts";
 
 /** The items of the panel's ⋯ menu, for the state `model` holds. */
 export function filesMenu(
-  model: Pick<FilesModel, "shown" | "file" | "connected" | "find" | "goToLine" | "refreshAll" | "copy" | "canReveal" | "reveal"> & { tree: Pick<FilesModel["tree"], "showIgnored" | "setShowIgnored"> },
+  model: Pick<FilesModel, "shown" | "file" | "connected" | "find" | "goToLine" | "refreshAll" | "copy" | "canReveal" | "onServer" | "reveal"> & { tree: Pick<FilesModel["tree"], "showIgnored" | "setShowIgnored"> },
 ): MenuItem[] {
   const text = model.shown.kind === "file" && model.shown.view.kind === "text";
   const open = model.file !== null;
@@ -28,8 +28,8 @@ export function filesMenu(
       label: "Reveal in folder",
       icon: FolderSearch,
       onSelect: model.reveal,
-      disabled: !open || !model.canReveal || !model.connected,
-      reason: !model.canReveal ? "Only in the desktop app." : !open ? "Open a file first." : model.connected ? undefined : "The daemon is away.",
+      disabled: !open || !model.canReveal || model.onServer || !model.connected,
+      reason: !model.canReveal ? "Only in the desktop app." : model.onServer ? "The file is on the server, not on this computer." : !open ? "Open a file first." : model.connected ? undefined : "The daemon is away.",
     },
   ];
 }

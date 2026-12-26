@@ -4,7 +4,8 @@ import { useEffect } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { ModelConfigResult, ModelSetConfigParams } from "@imperium/protocol";
 
-import { callAsUser } from "../../daemon/userCall";
+import { wideningCaller } from "../../daemon/userCall";
+import { EXTRA_ARGS_ON_SERVER } from "../modelConfigDrafts";
 import { message, type Availability, type ConfigState, type Edits } from "./configState";
 
 /**
@@ -31,6 +32,11 @@ export function useSave(
       setError(message(e));
       return;
     }
+    // A server refuses the whole save when one model in it carries extra arguments.
+    if (client.daemon?.server === true && params.local.some(({ settings }) => settings.extra_args != null)) {
+      setError(EXTRA_ARGS_ON_SERVER);
+      return;
+    }
     if (params.local.length === 0 && params.table.length === 0 && params.disabled === null) {
       if (close) on.onClose();
       return;
@@ -40,10 +46,10 @@ export function useSave(
     try {
       // The new default first: the daemon refuses to switch the old one off while it is the default.
       if (defaultOff !== null && newDefault !== "") {
-        await callAsUser(client, "models.use", { model: newDefault });
+        await wideningCaller(client).call("models.use", { model: newDefault });
         switchedDefault = newDefault;
       }
-      const result = await callAsUser<ModelConfigResult>(client, "models.set_config", params);
+      const result = await wideningCaller(client).call<ModelConfigResult>("models.set_config", params);
       on.onSaved();
       if (close) {
         on.onClose();

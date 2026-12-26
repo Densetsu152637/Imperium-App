@@ -102,6 +102,7 @@ fn notices(source: &Source) -> Vec<LimitNotice> {
 
 fn bomb_spec() -> ServerSpec {
     ServerSpec {
+        caps: Default::default(),
         read_only: Vec::new(),
         name: "bomb".into(),
         launch: Launch::Stdio {
@@ -124,6 +125,10 @@ async fn an_mcp_server_past_its_cap_fails_its_call_and_is_restarted_at_most_thre
     let before = notices(source).len();
     let (servers, failed) = McpServers::connect(vec![bomb_spec()]).await;
     assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(
+        servers.runtime_status("bomb"),
+        Some(imperium_mcp::RuntimeStatus::Connected)
+    );
     assert!(
         source
             .scopes
@@ -147,6 +152,12 @@ async fn an_mcp_server_past_its_cap_fails_its_call_and_is_restarted_at_most_thre
             "{error}"
         );
         assert!(error.contains("limits.mcp.memory_mb"), "{error}");
+        assert_eq!(
+            servers
+                .runtime_status("bomb")
+                .and_then(imperium_mcp::RuntimeStatus::error),
+            Some("failed: memory limit")
+        );
     }
     // A fourth restart inside the window is not made.
     let error = servers
@@ -179,6 +190,12 @@ async fn an_mcp_server_a_cap_stops_while_starting_fails_with_the_limit_reason() 
     }
     let (servers, failed) = McpServers::connect(vec![spec]).await;
     assert_eq!(servers.tools().count(), 0);
+    assert_eq!(
+        servers
+            .runtime_status("bomb")
+            .and_then(imperium_mcp::RuntimeStatus::error),
+        Some("failed: memory limit")
+    );
     let [failure] = failed.as_slice() else {
         panic!("one server failed to start: {failed:?}");
     };

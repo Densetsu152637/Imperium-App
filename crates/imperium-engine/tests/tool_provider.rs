@@ -1,6 +1,8 @@
 //! A tool provider from outside the agent loop is offered to the model and called through the
 //! same hooks and approvals as the built-in tools.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,8 +13,7 @@ use imperium_api::{
     ContainedCall, PermissionMode, PermissionRule, RuleAction, StartFuture, ToolCheck, ToolContext,
     ToolFuture, ToolProvider, ToolSpec, parse_arguments,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
@@ -116,52 +117,14 @@ async fn a_custom_provider_is_offered_and_its_calls_need_approval() {
     let notes = Arc::new(Notes::default());
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "provider".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::clone(&notes) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "provider".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -340,52 +303,14 @@ async fn a_root_only_provider_is_not_offered_to_subagents() {
 
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "root-only".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::new(RootOnly) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "root-only".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -536,52 +461,10 @@ async fn a_deny_rule_reaches_inside_a_batch_and_a_batch_asks_every_time() {
     // Full mode: nothing asks but what is approved afresh every time.
     workspace.permissions().set_mode(PermissionMode::Full);
     let session = Session::spawn(SessionConfig {
-        id: "batch".into(),
-        workspace,
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::clone(&batcher) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 6,
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        loop_guard: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config("batch".into(), workspace, dir.path().join("journal.jsonl"))
     })
     .unwrap();
     let mut events = session.subscribe();

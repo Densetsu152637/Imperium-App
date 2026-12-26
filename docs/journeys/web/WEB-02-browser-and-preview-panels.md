@@ -14,7 +14,7 @@ Steps
 | 4 | Sign in myself | Enter credentials on the site as the user (the walk uses a test site only) | The agent never sees the values |
 | 5 | Navigate | Type an address in "Browser address", Enter | Only http and https are accepted; else "Enter an http or https address." |
 | 6 | Give back | "Give back to agent" | The banner goes; the agent resumes using the browser |
-| 7 | Preview panel | Panel "Preview" | "No preview yet" with tool name `preview_open`; field "Preview address" (placeholder <http://localhost:5173>) and "Show"; "Reload the preview" button; "Live preview" title when active |
+| 7 | Preview panel | Panel "Preview" | "No preview yet" with tool name `preview_open`; field "Preview address" (placeholder <http://localhost:5173>) and "Show" are fully visible on one row when the panel is in view, including at 860x700. When you Tab to the address or Show in a crowded rail, the rail moves just enough to show the full row. "Reload the preview" button; "Live preview" title when active |
 | 8 | Show a local app | Type the address, "Show" | The page appears inside the panel |
 | 9 | Files preview | Open a Markdown or image file in Files (WT/SHL) | Preview of the rendered file; remote images are not loaded ("Remote image not loaded: <name> (<host>)" with "Open in browser"); links ask first (dialog "Open this address?" with Address, Host, Link text; "Open in browser" / Cancel) |
 
@@ -28,6 +28,7 @@ Edge and error branches
 | 3 | Agent mid-action | Takeover waits or interrupts at the next safe point (record) |
 | 5 | Invalid or blocked URL | Inline message; page unchanged |
 | 8 | Port closed | Panel shows a load error with Reload |
+| 8 | Invalid address in a crowded rail | The address stays visible and focused alongside the wrapped error. For a long error, Tab to its text and scroll to read the rest. |
 | 9 | Unsafe HTML in Markdown | Sanitised; no scripts run |
 | any | Headless browser on | Page is rendered as screenshots or a remote view (record fidelity) |
 
@@ -46,3 +47,4 @@ What changed
 - 2026-12-22 UIX/5: "Take over" and "Give back to agent" read "Taking over…" and "Giving back…" while they work; a titled tab gives its address in a tooltip; the page's title and address wrap under the tabs instead of being cut short. Step 7: "Reload the preview" is absent until a page is shown, not disabled. Not yet walked.
 - 2026-12-22 UIX/5/walk-fix-r1: the address fields of Preview and Browser are the app's field (they were the engine's own grey box), and both panels' text and buttons are the size of the other panels'. Walked in chromium at 1440 px (Preview; Browser's field shows only while the user drives).
 - 2026-12-22 UIX/5/walk-fix-r3: Preview's address bar stays on one row at every width (the field gives way), so its stacked panel is not blank at 860 px. Walked in chromium at 860 px on the two nodes merged.
+- 2026-12-26 APP-752: step 7 covers the complete Preview address field and Show button in a short window, with keyboard focus bringing the row into view.

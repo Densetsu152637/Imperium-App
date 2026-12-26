@@ -1,5 +1,9 @@
 //! A budget gate stops spend inside a running turn: before each model call, and at a spawn.
 
+mod common;
+
+use common::text_body;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,14 +17,6 @@ use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentEvent, PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use tokio::sync::broadcast;
-
-fn text_body(text: &str) -> String {
-    let chunk = serde_json::json!({"choices":[{"delta":{"content":text}}]});
-    format!(
-        "data: {chunk}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":10}}"#
-    )
-}
 
 fn call_body(name: &str, arguments: &str) -> String {
     let call =
@@ -142,40 +138,16 @@ fn start_with(
         cpu_lane: false,
     };
     Session::spawn(SessionConfig {
-        id: "test".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(model("fake:model", endpoint)),
         catalog: vec![other],
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved,
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: Some(gate),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/test.jsonl"),
+        ..common::session_config(
+            "test".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/test.jsonl"),
+        )
     })
     .unwrap()
 }

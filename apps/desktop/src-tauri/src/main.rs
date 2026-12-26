@@ -12,6 +12,7 @@ mod browser_takeover;
 mod daemon;
 mod mod_frames;
 mod plugin_approval;
+mod remote_servers;
 mod reveal;
 mod runtime_call;
 mod session_erase;
@@ -153,6 +154,7 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     // A window that closes detaches from its terminals.
     if matches!(event, tauri::WindowEvent::Destroyed) {
         terminal::window_closed(window.app_handle(), window.label());
+        remote_servers::window_closed(window.app_handle(), window.label());
     }
     // Closing the main window quits the app, taking any detached panel windows with it
     // (they are not docked, so they reopen at the next start). Exiting here runs the
@@ -193,6 +195,7 @@ fn main() {
                 .build(),
         )
         .manage(daemon::DaemonControl::default())
+        .manage(remote_servers::RemoteServers::default())
         // The app's own environment, read at start (see `plugin_approval`).
         .manage(plugin_approval::Guard::capture())
         // The connection the Browser panel's takeover goes through (see `browser_takeover`).
@@ -215,6 +218,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             browser::open_external,
             daemon::daemon_endpoint,
+            remote_servers::remote_profiles,
+            remote_servers::remote_test,
+            remote_servers::remote_open,
+            remote_servers::remote_call,
+            remote_servers::remote_close,
             daemon::daemon_status,
             daemon::daemon_start,
             daemon::daemon_stop,

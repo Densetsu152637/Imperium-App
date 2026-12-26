@@ -50,6 +50,15 @@ impl Effort {
             Effort::Max => "max",
         }
     }
+
+    /// The effort as the request field `reasoning_effort` names it: max goes as `high`, the
+    /// highest level every server accepts.
+    pub fn field(self) -> &'static str {
+        match self {
+            Effort::Max => Effort::High.as_str(),
+            level => level.as_str(),
+        }
+    }
 }
 
 impl fmt::Display for Effort {

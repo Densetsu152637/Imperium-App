@@ -3,6 +3,8 @@
 //! during a turn holds for the next call, on the native loop, in a Ratio program and in a script.
 //! A tool of a server (`mcp__srv__flip`) makes the change, so it falls between two calls.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,11 +22,10 @@ use imperium_engine::ratio::{
     Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
 use imperium_engine::{
-    LaunchFuture, LoopGuardConfig, ResolvedModel, Session, SessionConfig, SessionLauncher,
-    SessionMemory, SessionOptions,
+    LaunchFuture, LoopGuardConfig, Session, SessionConfig, SessionLauncher, SessionMemory,
+    SessionOptions,
 };
 use imperium_memory::Store;
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{PermissionDecision, ROOT_AGENT, SessionEvent};
 use imperium_script::{Call, FakeAnswer, FakeRunner, FakeStep, MontyObject, ScriptRunner};
@@ -475,27 +476,8 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
     let watch = Arc::new(Watch::default());
     let session = Session::spawn_with(
         SessionConfig {
-            id: "rules".into(),
-            workspace,
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url,
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: Default::default(),
-            clients: Default::default(),
-            local: None,
+            model: Some(common::openai_model("m", url)),
             tools: vec![server as Arc<dyn ToolProvider>],
-            notices: Vec::new(),
             extensions: extensions(config.path(), &root),
             memory: Some(SessionMemory {
                 store: Store::new(data.path()),
@@ -512,22 +494,11 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
                 vec![Pack::load(pack.path()).unwrap()],
                 &root,
             ))),
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
             launcher: case
                 .launches
                 .then(|| Arc::new(Launcher) as Arc<dyn SessionLauncher>),
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 0,
             loop_guard: LoopGuardConfig::off(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: HarnessSettings {
                 dereference: HarnessMode::Off,
                 hints: HarnessMode::Off,
@@ -543,13 +514,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
                 },
                 ..HarnessSettings::default()
             },
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: data.path().join("journal.jsonl"),
+            ..common::session_config("rules".into(), workspace, data.path().join("journal.jsonl"))
         },
         SessionOptions {
             ratio_harness: program.map(|program| harness(program, &watch)),

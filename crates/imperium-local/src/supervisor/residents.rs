@@ -60,6 +60,7 @@ impl Supervisor {
         let mut loaded: Vec<_> = state
             .loaded
             .iter()
+            .filter(|(_, loaded)| !loaded.recovering)
             .map(|(id, loaded)| {
                 let claimed = Presence::claims(&users, id, &loaded.batch, None) != Claim::None;
                 let idle_for =
@@ -216,62 +217,55 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Takes `id`, whose server has exited on its own, out of the loaded set, so the next call
-    /// for it loads it again (after [`ResidencyPolicy::crash_backoff`] when it keeps crashing).
-    /// Calls holding a slot on it have already failed or will; nothing can be saved from it.
+    /// Retires a server that stopped serving, without waiting for calls or saving slots.
     pub(super) async fn unload_crashed(&self, id: &str) -> Result<(), String> {
         let swapping = Arc::clone(&self.swapping).lock_owned().await;
-        let (entry, exit, streak) = {
+        let victim = {
             let mut state = lock(&self.state);
             let entry = state
                 .loaded
                 .get(id)
                 .ok_or_else(|| format!("{id} is not loaded"))?;
-            let Some(exit) = entry.server.exited() else {
+            if !entry.has_crashed() {
                 return Err(format!("the server of {id} is running"));
-            };
-            let entry = state
-                .loaded
-                .remove(id)
-                .ok_or_else(|| format!("{id} is not loaded"))?;
-            let now = tokio::time::Instant::now();
-            let streak = match state.crashes.get(id) {
-                Some(last) if now.duration_since(last.at) < CRASH_STREAK => last.streak + 1,
-                _ => 1,
-            };
-            state
-                .crashes
-                .insert(id.to_string(), Crash { at: now, streak });
-            (entry, exit, streak)
+            }
+            state.loaded.remove_entry(id).into_iter().collect()
         };
+        self.swap_out_detached(victim, Reason::Crashed, None, swapping)
+            .await?;
+        Ok(())
+    }
+
+    /// A dead server may also be found while evicting, unloading or restarting it.
+    pub(super) async fn finish_crash(&self, id: String, entry: Loaded, exit: String) {
         let started = Instant::now();
-        self.shrink(id);
-        // Reaps the process; its memory is already free.
+        let paused = {
+            let mut state = lock(&self.state);
+            state.record_crash(&id, &entry, &exit);
+            state.recovery_problem(&id)
+        };
+        if paused.is_some() {
+            entry.pool.close_admission();
+        }
+        self.shrink(&id);
         entry.server.stop().await;
         drop(entry);
-        drop(swapping);
         let seconds = started.elapsed().as_secs_f64();
-        tracing::warn!(model = %id, %exit, streak, "a local model's server exited on its own; it is loaded again at its next call");
+        let detail = paused.unwrap_or(exit);
+        tracing::warn!(model = %id, %detail, "a local model's server stopped serving");
         self.record(
-            Move::done(
-                Action::Unload {
-                    model: id.to_string(),
-                },
-                Reason::Crashed,
-            )
-            .took(seconds, 0)
-            .detail(exit),
+            Move::done(Action::Unload { model: id.clone() }, Reason::Crashed)
+                .took(seconds, 0)
+                .detail(detail),
         );
         self.emit(SwapEvent {
             direction: SwapDirection::Out,
-            model_id: id.to_string(),
+            model_id: id,
             seconds,
             bytes: 0,
             slots: 0,
             reason: Reason::Crashed.swap_label(),
         });
-        self.changed.notify_waiters();
-        Ok(())
     }
 
     pub(super) fn model(&self, id: &str) -> Option<LocalModel> {

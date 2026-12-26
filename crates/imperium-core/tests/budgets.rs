@@ -2,34 +2,27 @@
 //! budget that asks refuses `session.send` until it is confirmed, one that blocks refuses it
 //! outright, an alert goes to clients once, and usage survives a restart.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{ErrorObject, Outcome, Response, codes};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 /// Answers every call with "Done." and 600 prompt plus 400 completion tokens.
 async fn fake_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            let text = json!({"choices":[{"delta":{"content":"Done."}}]});
-            let usage = json!({"choices":[],"usage":{"prompt_tokens":600,"completion_tokens":400}});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_completions(|| async {
+        let text = json!({"choices":[{"delta":{"content":"Done."}}]});
+        let usage = json!({"choices":[],"usage":{"prompt_tokens":600,"completion_tokens":400}});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
@@ -50,8 +43,7 @@ fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
 }
 
 fn request(connection: &mut Connection, id: i64, method: &str, params: Value) -> Outcome {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, id, method, params);
     let Some(Response { outcome, .. }) = handled.response else {
         panic!("no immediate reply to {method}");
     };

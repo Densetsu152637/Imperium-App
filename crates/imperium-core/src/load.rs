@@ -150,15 +150,20 @@ pub(crate) fn start_sampling(daemon: &Arc<DaemonState>) {
     let every = Duration::from_secs(daemon.settings().load.sample_s.max(1));
     let daemon: Weak<DaemonState> = Arc::downgrade(daemon);
     tokio::spawn(async move {
-        let mut system = sysinfo::System::new();
+        // Without it the samples carry no CPU or memory figure, rather than zero.
+        let mut system = sysinfo::System::new()
+            .inspect_err(|error| tracing::warn!(%error, "load: the system cannot be read"))
+            .ok();
         let mut ticks = tokio::time::interval(every);
         loop {
             ticks.tick().await;
             let Some(daemon) = daemon.upgrade() else {
                 return;
             };
-            system.refresh_cpu_usage();
-            system.refresh_memory();
+            if let Some(system) = &mut system {
+                system.refresh_cpu_usage();
+                system.refresh_memory();
+            }
             let (interactive_sessions, background_sessions) = daemon.working_sessions();
             let activity = daemon.local_activity();
             let sample = Sample {
@@ -167,8 +172,10 @@ pub(crate) fn start_sampling(daemon: &Arc<DaemonState>) {
                 interactive_calls: activity.interactive_in_use,
                 interactive_queued: activity.interactive_queued,
                 swaps_last_min: daemon.recent_swaps(),
-                cpu_pct: Some(system.global_cpu_usage()),
-                free_ram_mb: Some(system.available_memory() / (1024 * 1024)),
+                cpu_pct: system.as_ref().map(sysinfo::System::global_cpu_usage),
+                free_ram_mb: system
+                    .as_ref()
+                    .map(|system| system.available_memory() / (1024 * 1024)),
             };
             let before = monitor.level();
             let after = monitor.observe(&sample, Instant::now());

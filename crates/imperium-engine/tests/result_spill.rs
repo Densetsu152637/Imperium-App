@@ -3,6 +3,8 @@
 //! with `read_file`, it survives a restart, and a smaller result (or a session with the
 //! setting off) is left alone.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -96,10 +98,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 /// The workspace is `dir`; the journal, and so the results folder, is in `data`: a folder of
@@ -122,8 +121,6 @@ fn start_in(
     harness: imperium_config::HarnessSettings,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace,
         model: Some(ResolvedModel {
             spec: "fake:m".into(),
             endpoint: Endpoint {
@@ -137,32 +134,8 @@ fn start_in(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 6,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -170,10 +143,7 @@ fn start_in(
             clarify: imperium_config::HarnessMode::Off,
             ..harness
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: data.join("sessions/s.jsonl"),
+        ..common::session_config("s".into(), workspace, data.join("sessions/s.jsonl"))
     })
     .unwrap()
 }

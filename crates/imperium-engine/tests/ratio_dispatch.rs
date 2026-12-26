@@ -10,6 +10,8 @@
 //! the session's: the frame cases run the call from a child frame narrower than the session,
 //! where the session alone would run it, and check that the frame refused it and nothing ran.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -585,8 +587,6 @@ async fn run(case: &Case, runner: Runner) -> Seen {
     };
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace,
             model: Some(model("m", &url)),
             catalog: case
                 .verdict
@@ -601,9 +601,6 @@ async fn run(case: &Case, runner: Runner) -> Seen {
                 })
                 .into_iter()
                 .collect(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
             tools: offered
                 .map(|name| {
                     Arc::new(Outside {
@@ -613,27 +610,13 @@ async fn run(case: &Case, runner: Runner) -> Seen {
                 })
                 .into_iter()
                 .collect(),
-            notices: Vec::new(),
             extensions: if case.skill {
                 guide(config.path(), &root)
             } else {
                 Default::default()
             },
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: case.max_steps,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
             attended: runner != Runner::Emperor,
-            attachments: Default::default(),
             auto_permissions: imperium_config::AutoPermissionSettings {
                 model: case.verdict.map(|_| "guard".into()),
                 ..Default::default()
@@ -648,18 +631,13 @@ async fn run(case: &Case, runner: Runner) -> Seen {
                 }
                 settings
             },
-            background: None,
             checkpoints: (!case.changed.is_empty()).then(|| {
                 Arc::new(Changed {
                     root: root.clone(),
                     changed: case.changed,
                 }) as Arc<dyn TurnCheckpoints>
             }),
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.path().join("s.jsonl"),
+            ..common::session_config("s".into(), workspace, journal.path().join("s.jsonl"))
         },
         options,
     )

@@ -1,6 +1,10 @@
 //! The harness aids for small models: the de-reference step, the session state, and
 //! `request_clarification`, against a fake endpoint.
 
+mod common;
+
+use common::text_body;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,14 +20,6 @@ use imperium_protocol::session::{AgentEvent, SessionEvent};
 use imperium_tools::Workspace;
 use imperium_workflow::ContextIndex;
 use tokio::sync::broadcast;
-
-fn text_body(text: &str) -> String {
-    let chunk = serde_json::json!({"choices":[{"delta":{"content":text}}]});
-    format!(
-        "data: {chunk}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":10}}"#
-    )
-}
 
 fn call_body(name: &str, arguments: &str) -> String {
     let calls =
@@ -143,8 +139,6 @@ fn start(endpoint: Endpoint, dir: &std::path::Path, harness: HarnessSettings) ->
 
 fn start_with(endpoint: Endpoint, dir: &std::path::Path, options: Options) -> Session {
     Session::spawn(SessionConfig {
-        id: "test".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint,
@@ -155,39 +149,19 @@ fn start_with(endpoint: Endpoint, dir: &std::path::Path, options: Options) -> Se
             reasoning: None,
             pricing: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
         context: options
             .workflow
             .then(|| Arc::new(ContextIndex::new(Vec::new(), dir))),
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume: options.resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: options.gate,
-        auto_compact: false,
-        auto_compact_at: None,
         attended: options.attended,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: options.harness,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/test.jsonl"),
+        ..common::session_config(
+            "test".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/test.jsonl"),
+        )
     })
     .unwrap()
 }

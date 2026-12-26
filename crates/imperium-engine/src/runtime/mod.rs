@@ -15,6 +15,7 @@ mod endpoint;
 mod estimate;
 mod holders;
 mod local;
+mod recovery;
 mod telemetry;
 
 use std::sync::{Arc, Mutex};
@@ -159,6 +160,7 @@ impl ModelRuntime {
             api_key: None,
         };
         let client = endpoint::client(&self.clients, &self.http, &model.kind, endpoint)?;
+        let client = recovery::observe(client, lease.failure_reporter.clone());
         Ok(CallTicket {
             client,
             lease: Some(lease),

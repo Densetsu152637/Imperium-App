@@ -3,6 +3,8 @@
 //! with a visible notice where it does not; a tier the user set is kept with no probe and no
 //! notice, and a repository file can ask only for a stricter tier.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,21 +23,12 @@ fn daemon(home: &Path, extra: &str) -> Arc<DaemonState> {
         "[models]\ndefault = \"a:m\"\n[endpoints.a]\nbase_url = \"{NO_MODEL}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
 fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 2, method, params);
     let Some(Response { outcome, .. }) = handled.response else {
         panic!("no immediate reply to {method}");
     };

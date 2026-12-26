@@ -2,31 +2,16 @@
 //! worktree and pushed to the pull request's branch only after approval. GitHub is faked; Git
 //! is real, with a local bare repository as `origin`.
 
+mod common;
+
+use common::git::plain as git;
+
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_github::{FailingPr, GhFuture, GitHub};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 #[derive(Debug)]
 struct FakeGitHub;
@@ -48,28 +33,22 @@ impl GitHub for FakeGitHub {
 /// Calls `tool` once with `arguments`, then summarises.
 async fn fake_model(tool: &'static str, arguments: Value) -> String {
     let arguments: &'static str = Box::leak(arguments.to_string().into_boxed_str());
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| async move {
-            let fixed = body["messages"]
-                .as_array()
-                .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"));
-            let chunk = if fixed {
-                json!({"choices":[{"delta":{"content":"Added the missing trailing newline."}}]})
-            } else {
-                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w",
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| async move {
+        let fixed = body["messages"]
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"));
+        let chunk = if fixed {
+            json!({"choices":[{"delta":{"content":"Added the missing trailing newline."}}]})
+        } else {
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w",
                     "function":{"name":tool,"arguments":arguments}}]}}]})
-            };
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        };
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 /// A watched clone with a pushed `feature` branch and a daemon whose model writes `path`.
@@ -132,15 +111,7 @@ async fn fixture_with(tool: &'static str, arguments: Value, push: &str, extra: &
         "#,
         model = fake_model(tool, arguments).await
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let watch = settings.github.watch[0].clone();
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(&home), settings, None);
@@ -664,15 +635,7 @@ async fn a_listing_that_cannot_work_is_reported_to_the_user() {
          [workflow]\nenabled = false\n[[github.watch]]\nrepo = \"owner/repo\"\nproject = \"{path}\"\n\
          [github.autofix]\nenabled = true\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let mut announcements = daemon.announcements();

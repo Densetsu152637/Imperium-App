@@ -4,6 +4,10 @@
 //! reverses it, and permission rules deny or ask before a change is made. Sources are local
 //! folders and a local git repository; nothing touches the network.
 
+mod common;
+
+use common::http::sse;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -18,10 +22,6 @@ use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// One tool call per request, in order; then a reply.
 async fn fake_model(calls: Vec<(&'static str, Value)>) -> String {
     scripted_model(vec![("", calls)]).await
@@ -31,38 +31,32 @@ async fn fake_model(calls: Vec<(&'static str, Value)>) -> String {
 /// contains a script's prompt follows that script (one call per request, then a reply).
 async fn scripted_model(scripts: Vec<(&'static str, Vec<(&'static str, Value)>)>) -> String {
     let scripts = Arc::new(scripts);
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let scripts = Arc::clone(&scripts);
-            async move {
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
-                let done = messages.iter().filter(|m| m["role"] == "tool").count();
-                let prompt = messages
-                    .iter()
-                    .find(|m| m["role"] == "user")
-                    .and_then(|m| m["content"].as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let calls = scripts
-                    .iter()
-                    .find(|(key, _)| prompt.contains(key))
-                    .map(|(_, calls)| calls);
-                let body = match calls.and_then(|calls| calls.get(done)) {
-                    Some((name, arguments)) => sse(json!({"choices":[{"delta":{"tool_calls":[{
-                        "index": 0, "id": format!("c{done}"),
-                        "function": {"name": name, "arguments": arguments.to_string()}
-                    }]}}]})),
-                    None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
-                };
-                ([("content-type", "text/event-stream")], body)
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let scripts = Arc::clone(&scripts);
+        async move {
+            let messages = body["messages"].as_array().cloned().unwrap_or_default();
+            let done = messages.iter().filter(|m| m["role"] == "tool").count();
+            let prompt = messages
+                .iter()
+                .find(|m| m["role"] == "user")
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or_default()
+                .to_string();
+            let calls = scripts
+                .iter()
+                .find(|(key, _)| prompt.contains(key))
+                .map(|(_, calls)| calls);
+            let body = match calls.and_then(|calls| calls.get(done)) {
+                Some((name, arguments)) => sse(json!({"choices":[{"delta":{"tool_calls":[{
+                    "index": 0, "id": format!("c{done}"),
+                    "function": {"name": name, "arguments": arguments.to_string()}
+                }]}}]})),
+                None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
+            };
+            ([("content-type", "text/event-stream")], body)
+        }
+    })
+    .await
 }
 
 /// An MCP server offering `lookup`; counts how often it is initialised (started).
@@ -132,8 +126,7 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
 }
 
 fn rpc(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Some(Response { outcome, .. }) = handled.response else {
         panic!("no immediate reply to {method}");
     };
@@ -149,8 +142,7 @@ async fn rpc_later(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Response { outcome, .. } = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)

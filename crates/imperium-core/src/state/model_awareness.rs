@@ -59,13 +59,20 @@ pub(crate) struct Measured {
 impl Measured {
     /// Mean completion tokens per second over the calls that reported it.
     pub(crate) fn tokens_per_s(&self) -> Option<f64> {
-        (self.speed_calls > 0).then(|| self.speed_sum / self.speed_calls as f64)
+        if self.speed_calls > 0 {
+            Some(self.speed_sum / self.speed_calls as f64)
+        } else {
+            None
+        }
     }
 
     /// Mean time to the first token, in milliseconds.
     pub(crate) fn first_token_ms(&self) -> Option<f64> {
-        (self.first_token_calls > 0)
-            .then(|| self.first_token_sum_ms / self.first_token_calls as f64)
+        if self.first_token_calls > 0 {
+            Some(self.first_token_sum_ms / self.first_token_calls as f64)
+        } else {
+            None
+        }
     }
 }
 

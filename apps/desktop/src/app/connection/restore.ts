@@ -71,14 +71,19 @@ export async function loadDaemonState(
   // The models first, so notices in restored histories name models by their aliases.
   const table = await client.call<ModelListResult>("models.list");
   const local = await client.call<LocalModelListResult>("models.local");
+  if (!live()) return [];
   setModelAliases(table.models, local.models);
   const restored = await restoreSessions(client);
+  if (!live()) return [];
   knownRef.current = new Set(restored.map(([id]) => id));
   sinks.setSessions(Object.fromEntries(restored));
   sinks.setModelTable(table);
   sinks.setLocalModels(local);
-  sinks.setMods(await client.call<ModListResult>("mods.list"));
-  sinks.setApprovals((await client.call<ApprovalListResult>("approvals.list")).approvals);
+  const mods = await client.call<ModListResult>("mods.list");
+  const { approvals } = await client.call<ApprovalListResult>("approvals.list");
+  if (!live()) return [];
+  sinks.setMods(mods);
+  sinks.setApprovals(approvals);
   // Older daemons have no budgets.
   client
     .call<BudgetsResult>("budgets.get", {})
@@ -107,8 +112,8 @@ const environmentToSelect = (selected: string | null, envs: EnvironmentInfo[], r
 };
 
 /** The environments of this daemon, with the folders opened here before environments migrated the first time. */
-export const listEnvironments = (client: DaemonClient, sinks: ConnectionSinks, migrationRef: MigrationRef): Promise<EnvironmentInfo[]> =>
-  migrateProjects(client, sinks.folderIconsRef.current, migrationRef);
+export const listEnvironments = (client: DaemonClient, sinks: ConnectionSinks, migrationRef: MigrationRef, remote = false): Promise<EnvironmentInfo[]> =>
+  remote ? client.call<EnvironmentListResult>("environments.list").then(({ environments }) => environments) : migrateProjects(client, sinks.folderIconsRef.current, migrationRef);
 
 /** Puts the environments in the window and selects one; asks which of them can start on worktrees. */
 export function showEnvironments(client: DaemonClient, sinks: ConnectionSinks, envs: EnvironmentInfo[], restored: Restored, live: () => boolean): void {

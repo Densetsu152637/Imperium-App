@@ -1,7 +1,7 @@
 // Every action on sessions, bound to this render's state: what the panels, the command palette
 // and the dialogs call. The actions themselves are in the modules beside this one.
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { viewTransition } from "@imperium/ui";
 
@@ -11,18 +11,18 @@ import { branchFrom, compareModels, keepBranch, openMerge, runMerge } from "./br
 import type { Merging, SearchFocus, SessionCtx } from "./context";
 import { control, renameSession, resumeNow, setEffort, setModel, setPermissionMode, setResumePolicy, setSessionArchived, setSessionMode, setSessionPinned, stopSession } from "./controls";
 import { createSession, eraseAsked, exportSessionTranscript, moveToProject, openSearchHit, openWorktree, selectSession } from "./lifecycle";
-import { answerBudget, changeQueued, runBuiltin, send } from "./messaging";
+import { changeQueued, runBuiltin, send } from "./messaging";
+import { createBudgetDecisions } from "./sendAttempts";
 
 /** The session actions and the two pieces of view state they own (the merge dialog, the search hit). */
 export type SessionActions = ReturnType<typeof useSessionActions>;
 
 /** What `useSessionActions` takes: the action context without the state it holds itself. */
-export type SessionActionInputs = Omit<SessionCtx, "merging" | "setMerging" | "setSearchFocus">;
+export type SessionActionInputs = Omit<SessionCtx, "merging" | "setMerging" | "setSearchFocus" | "askSendBudget">;
 
 const messagingActions = (ctx: SessionCtx) => ({
   send: send(ctx),
   runBuiltin: runBuiltin(ctx),
-  answerBudget: answerBudget(ctx),
   changeQueued: changeQueued(ctx),
   respond: respond(ctx),
   alwaysAllow: alwaysAllow(ctx),
@@ -74,12 +74,15 @@ const lifecycleActions = (ctx: SessionCtx) => ({
 export function useSessionActions(inputs: SessionActionInputs) {
   const [merging, setMerging] = useState<Merging>(null);
   const [searchFocus, setSearchFocus] = useState<SearchFocus>(null);
-  const ctx: SessionCtx = { ...inputs, merging, setMerging, setSearchFocus };
+  const [budgetDecisions] = useState(() => createBudgetDecisions());
+  const budgetPrompts = useSyncExternalStore(budgetDecisions.subscribe, budgetDecisions.read);
+  const ctx: SessionCtx = { ...inputs, merging, setMerging, setSearchFocus, askSendBudget: budgetDecisions.ask };
   return {
     ...messagingActions(ctx),
     ...agentActions(ctx),
     ...controlActions(ctx),
     ...lifecycleActions(ctx),
+    budgetPrompts,
     merging,
     setMerging,
     searchFocus,

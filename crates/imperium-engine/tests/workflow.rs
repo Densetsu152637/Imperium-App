@@ -2,23 +2,23 @@
 //! same role and task, are served and load the same workflow files. Also checks the
 //! required-before-action gate.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_config::{Enforce, Location, RoutingSettings, Tier};
+use imperium_config::{Enforce, Location, Tier};
 use imperium_engine::{CatalogModel, ResolvedModel, Session, SessionConfig};
 use imperium_models::Endpoint;
 use imperium_protocol::session::{ContextItem, PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use imperium_workflow::{ContextIndex, Pack};
 use serde_json::{Value, json};
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn call(name: &str, arguments: Value) -> String {
     sse(
@@ -96,10 +96,7 @@ async fn root_model() -> String {
 }
 
 async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn model(spec: &str, url: &str) -> ResolvedModel {
@@ -165,40 +162,16 @@ async fn hosted_and_local_agents_with_the_same_role_and_task_load_the_same_files
     ];
     let context = ContextIndex::new(vec![Pack::load(pack.path()).unwrap()], project.path());
     let session = Session::spawn(SessionConfig {
-        id: "wf".into(),
-        workspace: Workspace::new(project.path()).unwrap(),
         model: Some(model("cloud:root", &root_model().await)),
         catalog,
-        clients: Default::default(),
-        routing: RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
         context: Some(Arc::new(context)),
         enforce: Enforce::RequiredBeforeAction,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "wf".into(),
+            Workspace::new(project.path()).unwrap(),
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

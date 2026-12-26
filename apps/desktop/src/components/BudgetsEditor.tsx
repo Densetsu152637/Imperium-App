@@ -21,7 +21,7 @@ import type {
 
 import { describeUsage, formatShare } from "../models/budgets";
 import { type DaemonClient, formatTokens } from "@imperium/client";
-import { userCaller } from "../daemon/userCall";
+import { wideningCaller } from "../daemon/userCall";
 import { useUnsavedEdit } from "../settings/unsavedEdits";
 import { LoadingState } from "./LoadingState";
 import { Notice } from "@imperium/ui";
@@ -90,7 +90,7 @@ function newBudget(): Budget {
   };
 }
 
-export function BudgetsSection({ client }: { client: DaemonClient }) {
+export function BudgetsSection({ client, saveOn }: { client: DaemonClient; /** The connection to save on: the current one to the same daemon. */ saveOn: DaemonClient | null }) {
   const [saved, setSaved] = useState<BudgetsResult | null>(null);
   const [draft, setDraft] = useState<BudgetSettings | null>(null);
   const [environments, setEnvironments] = useState<EnvironmentInfo[]>([]);
@@ -134,7 +134,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
     setError(null);
     setNotice(null);
     try {
-      const result = await userCaller.call<BudgetsResult>("budgets.set", draft);
+      const result = await wideningCaller(saveOn ?? client).call<BudgetsResult>("budgets.set", draft);
       setSaved(result);
       setDraft(result.settings);
       setNotice("Saved. Budgets apply at once; usage already recorded in the current windows counts.");

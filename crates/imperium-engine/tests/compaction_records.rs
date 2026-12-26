@@ -3,6 +3,8 @@
 //! and a Ratio turn is held as a native one is), and what the user really wrote. The models are
 //! scripts.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -142,8 +144,6 @@ impl Setup {
         clients.register("scripted", move |_http, _endpoint| Arc::clone(&client));
         let pack = Pack::load(self.pack.path()).unwrap();
         SessionConfig {
-            id: "records".into(),
-            workspace: Workspace::new(self.project.path()).unwrap(),
             model: Some(ResolvedModel {
                 spec: "cloud:m".into(),
                 endpoint: Endpoint {
@@ -157,32 +157,13 @@ impl Setup {
                 kind: "scripted".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
             clients,
-            routing: imperium_config::RoutingSettings::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
             extensions: Extensions::default(),
-            memory: None,
             context: Some(Arc::new(ContextIndex::new(vec![pack], self.project.path()))),
             enforce: Enforce::RequiredBeforeAction,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 60,
             loop_guard: imperium_engine::LoopGuardConfig::off(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
             auto_compact_at: Some(0.75),
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: HarnessSettings {
                 dereference: HarnessMode::Off,
                 state: HarnessMode::Off,
@@ -191,10 +172,11 @@ impl Setup {
                 tool_loading: HarnessMode::Off,
                 ..HarnessSettings::default()
             },
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: self.project.path().join(".journal/records.jsonl"),
+            ..common::session_config(
+                "records".into(),
+                Workspace::new(self.project.path()).unwrap(),
+                self.project.path().join(".journal/records.jsonl"),
+            )
         }
     }
 }

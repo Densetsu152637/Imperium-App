@@ -2,44 +2,38 @@
 //! processes, so the daemon ending the session ends it too, even while something still holds
 //! the session.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{DaemonState, SessionOptions};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
 /// Calls `preview_open` with the command and port the user's message names, then ends.
 async fn serve(command: String, port: u16) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let command = command.clone();
-            async move {
-                let tools = body["messages"]
-                    .as_array()
-                    .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
-                let delta = if tools == 0 {
-                    json!({"tool_calls": [{"index": 0, "id": "p", "function": {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let command = command.clone();
+        async move {
+            let tools = body["messages"]
+                .as_array()
+                .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+            let delta = if tools == 0 {
+                json!({"tool_calls": [{"index": 0, "id": "p", "function": {
                         "name": "preview_open",
                         "arguments": json!({"command": command, "port": port}).to_string()}}]})
-                } else {
-                    json!({"content": "Previewing."})
-                };
-                let chunk = json!({"choices": [{"delta": delta}]});
-                (
-                    [("content-type", "text/event-stream")],
-                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-                )
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+            } else {
+                json!({"content": "Previewing."})
+            };
+            let chunk = json!({"choices": [{"delta": delta}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await
 }
 
 /// Not a test of its own: the test below runs this binary again as a stand-in dev server, in a
@@ -90,15 +84,7 @@ async fn ending_a_session_stops_its_preview_server() {
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state: Arc<DaemonState> =
         DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let (session, _) = state

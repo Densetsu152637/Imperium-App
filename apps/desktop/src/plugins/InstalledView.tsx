@@ -28,6 +28,7 @@ export function InstalledView({
   onScope,
   busy,
   platformReason,
+  server = false,
   onToggle,
   onApprove,
   onApproveSkill,
@@ -49,6 +50,7 @@ export function InstalledView({
   busy: string | null;
   /** Why this platform cannot approve, shown in place of Approve. */
   platformReason: string | null;
+  server?: boolean;
   onToggle: (plugin: InstalledPlugin, enabled: boolean) => void;
   onApprove: (plugin: InstalledPlugin) => void;
   onApproveSkill: (skill: SkillInfo) => void;
@@ -200,7 +202,20 @@ export function InstalledView({
                     <Notice tone="info">This folder did not come from a marketplace. Approve lists exactly what it would run, from the folder as it is now.</Notice>
                   )}
                   {needsApproval && platformReason && <Notice tone="warn">{plain(platformReason)}</Notice>}
-                  {secretsOf === plugin.name && (
+                  {secretsOf === plugin.name && server && (
+                    <div className="plugin-secrets">
+                      <p>Mount these Docker secret files on the server:</p>
+                      <ul>
+                        {plugin.required_secrets.map((variable) => (
+                          <li key={variable}>
+                            <code>/run/secrets/plugin.{plain(plugin.name.toLowerCase())}.{plain(variable.toLowerCase())}</code>
+                            {plugin.missing_secrets.includes(variable) && <Badge tone="warn">Missing</Badge>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {secretsOf === plugin.name && !server && (
                     <SecretsForm
                       plugin={plugin}
                       disabled={busy !== null}
@@ -211,7 +226,7 @@ export function InstalledView({
                   {confirming === plugin.name && (
                     <div className="connector-confirm" role="alertdialog" aria-label={`Uninstall ${plain(plugin.name)}`}>
                       <span>Uninstall {plain(plugin.name)}? You can undo this afterwards.</span>
-                      {plugin.required_secrets.length > 0 && (
+                      {!server && plugin.required_secrets.length > 0 && (
                         <label>
                           <input type="checkbox" checked={forget} onChange={(event) => setForget(event.target.checked)} /> Also delete its saved secrets
                         </label>
@@ -221,7 +236,7 @@ export function InstalledView({
                         onClick={() => {
                           setConfirming(null);
                           document.querySelector<HTMLElement>("[role=tabpanel]")?.focus();
-                          onUninstall(plugin, plugin.required_secrets.length > 0 && forget);
+                          onUninstall(plugin, !server && plugin.required_secrets.length > 0 && forget);
                         }}
                       >
                         Uninstall

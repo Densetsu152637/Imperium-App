@@ -1,6 +1,8 @@
 //! `spawn_agent`'s `deadline_s` is checked before anything starts: a value outside 10 to 86,400
 //! seconds is refused with a message the model reads, and no subagent runs.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -79,8 +81,6 @@ async fn refused(arguments: &'static str) -> String {
         Arc::clone(&shared) as Arc<dyn ChatClient>
     });
     let session = Session::spawn(SessionConfig {
-        id: "deadline".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         effort: Effort::Medium,
         model: Some(ResolvedModel {
             spec: "custom:plain".to_string(),
@@ -95,36 +95,14 @@ async fn refused(arguments: &'static str) -> String {
             kind: "recorder".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
         keep_agent_state: false,
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "deadline".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

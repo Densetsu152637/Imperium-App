@@ -72,6 +72,30 @@ function fakePermissions(daemon: { on: (method: string, handler: (params: unknow
   });
 }
 
+test("text typed in the search right after choosing a section is kept", async ({ page, daemon }) => {
+  daemon.config = ENTRIES;
+  // The browser applies a view transition's change a frame later; a slow one shows what comes between.
+  await page.addInitScript(() => {
+    const late = document as unknown as { startViewTransition: (update: () => void) => unknown };
+    late.startViewTransition = (update) => {
+      setTimeout(update, 600);
+      return {};
+    };
+  });
+  const settings = await openSettings(page);
+  const search = settings.getByRole("searchbox", { name: "Search settings" });
+  await nav(settings).getByRole("button", { name: "Permissions" }).click();
+  await search.fill("theme");
+  await page.waitForTimeout(1_000);
+  await expect(search).toHaveValue("theme");
+  await expect(settings.getByRole("heading", { name: "Search", level: 2 })).toBeVisible();
+
+  // Choosing a section still ends a search that was there before.
+  await nav(settings).getByRole("button", { name: "Budgets" }).click();
+  await expect(search).toHaveValue("");
+  await expect(settings.getByRole("heading", { name: "Budgets", level: 2 })).toBeVisible();
+});
+
 test("an added path survives a change of pane, and closing asks: keep editing, then save and close", async ({ page, daemon, browserName }) => {
   fakePermissions(daemon);
   const settings = await openSettings(page);
@@ -361,8 +385,12 @@ test.describe("light theme", () => {
   // One test per pane: a pass over all of them in one test took 43 s of WebKit's 60 s locally
   // and timed out on CI, where WebKit is slower; apart, each pane has the whole budget.
   for (const { label } of SETTINGS_SECTIONS) {
-    test(`Settings → ${label} passes axe`, async ({ page, daemon, browserName }) => {
+    test(`Settings → ${label} passes axe`, async ({ page, daemon, native, browserName }) => {
       daemon.config = EVERY_PANE;
+      native.on("remote_profiles", () => ({
+        ssh: false,
+        profiles: [{ name: "example", target: { kind: "tls", url: "wss://example.test/rpc", pin: "sha256/example" }, credential: "remote.desktop.0123" }],
+      }));
       const settings = await openSettings(page);
       await pane(settings, label).click();
       await expect(settings.getByRole("heading", { name: label, level: 2 })).toBeVisible();

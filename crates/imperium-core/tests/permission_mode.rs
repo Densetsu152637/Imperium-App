@@ -2,12 +2,17 @@
 //! `set_permission_mode` changes it (refusing unknown modes), lists show it, and a session
 //! resumed after a restart keeps the mode it was set to.
 
+mod common;
+
+use common::rpc::response_20 as call;
+use common::rpc::result;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_api::PermissionMode;
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response, codes};
+use imperium_protocol::jsonrpc::{Outcome, codes};
 use imperium_protocol::methods::SessionControlResult;
 use serde_json::{Value, json};
 
@@ -36,35 +41,8 @@ enabled = false
 {extra}
 "#
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
-}
-
-fn result(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
 }
 
 #[tokio::test]

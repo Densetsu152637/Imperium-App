@@ -409,7 +409,7 @@ pub(crate) fn open_tls(dir: PathBuf, address: SocketAddr) -> Result<TlsServer, T
 
 /// This computer's host name, when it is one a certificate can name.
 fn certificate_host_name() -> Option<String> {
-    let host = sysinfo::System::host_name()?;
+    let host = sysinfo::System::host_name().ok()?;
     (!host.is_empty()
         && host.len() <= 63
         && host

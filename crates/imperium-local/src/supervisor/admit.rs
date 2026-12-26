@@ -3,20 +3,36 @@
 use super::*;
 use tokio::sync::TryAcquireError;
 
+/// Which admission path can load, and which can authorize recovery.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AcquireMode {
+    LoadedOnly,
+    Automatic(Reason),
+    UserTest,
+}
+
+impl AcquireMode {
+    pub(super) fn reason(self) -> Reason {
+        match self {
+            Self::LoadedOnly => Reason::Call,
+            Self::Automatic(reason) => reason,
+            Self::UserTest => Reason::Request,
+        }
+    }
+}
+
 impl Supervisor {
-    /// Takes a slot on `id` for `holder`'s call, loading the model first if needed; `cause` is
-    /// the reason reported for the load and the restore of a saved slot ([`Reason::Call`], or
-    /// [`Reason::Resume`] for an agent's context brought back ahead of its next call). Without
-    /// `may_load` the call never loads, restarts or swaps a model: it takes a slot on the model
-    /// as loaded, or fails with [`AcquireError::NotLoaded`].
+    /// Takes a slot on `id` for `holder`'s call. Only `UserTest` can restart a paused model.
+    /// `LoadedOnly` takes a slot as loaded, or fails with [`AcquireError::NotLoaded`].
     pub(super) async fn acquire_slot(
         &self,
         id: &str,
         holder: &str,
         request: LocalRequest,
-        cause: Reason,
-        may_load: bool,
+        mode: AcquireMode,
     ) -> Result<LocalLease, AcquireError> {
+        let cause = mode.reason();
+        let may_load = mode != AcquireMode::LoadedOnly;
         let model = self.loadable_model(id)?;
         self.note_agent_model(holder, id);
         let priority = request.priority;
@@ -32,7 +48,7 @@ impl Supervisor {
             model: &model,
             request: &request,
             ticket: &ticket,
-            cause,
+            mode,
             waiting: Waiting {
                 waits: &self.waits,
                 holder,
@@ -46,6 +62,11 @@ impl Supervisor {
         };
         let waiting = &adm.waiting;
         loop {
+            if matches!(mode, AcquireMode::Automatic(_))
+                && let Some(problem) = self.recovery_problem(id)
+            {
+                return Err(problem.into());
+            }
             // Listen before looking, so a change between the two is not missed.
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -119,6 +140,11 @@ impl Supervisor {
         Ok(model)
     }
 
+    fn closed_pool_error(&self, model: &str) -> String {
+        self.recovery_problem(model)
+            .unwrap_or_else(|| "the model was unloaded".into())
+    }
+
     /// Waits on the queue of a loaded model for the tokens and the slot `queued` lacks, then
     /// leases them if the model is still the one queued for (`None` when it was unloaded).
     async fn wait_queued(
@@ -149,7 +175,7 @@ impl Supervisor {
         let slot = tokio::time::timeout_at(deadline, Arc::clone(&pool.permits).acquire_owned())
             .await
             .map_err(|_| adm.too_long())?
-            .map_err(|_| "the model was unloaded".to_string())?;
+            .map_err(|_| self.closed_pool_error(adm.id))?;
         let granted = Granted {
             slot,
             tokens,
@@ -192,7 +218,7 @@ impl Supervisor {
             match Arc::clone(semaphore).try_acquire_many_owned(want) {
                 Ok(tokens) => return Ok(tokens),
                 Err(TryAcquireError::Closed) => {
-                    return Err("the model was unloaded".to_string().into());
+                    return Err(self.closed_pool_error(adm.id).into());
                 }
                 Err(TryAcquireError::NoPermits) => {}
             }
@@ -229,7 +255,9 @@ impl Supervisor {
         waited: Duration,
     ) -> Result<LoadFlow, AcquireError> {
         let priority = adm.request.priority;
-        self.note_demand(adm.id, adm.request, adm.cause);
+        let cause = adm.mode.reason();
+        self.drop_spent_reserve(adm.id);
+        self.note_demand(adm.id, adm.request, cause);
         // Behind a load or unload in flight, perhaps of another model.
         let restart = self.restart_wait(adm.id);
         adm.waiting.set(restart.unwrap_or(LocalWait::OtherModel));
@@ -237,7 +265,7 @@ impl Supervisor {
         let swapping = tokio::time::timeout_at(*deadline, swapping)
             .await
             .map_err(|_| adm.too_long())?;
-        match self.plan(adm.model, adm.holder, priority, adm.ticket)? {
+        match self.plan(adm.model, adm.holder, priority, adm.ticket, adm.mode)? {
             Plan::Retry => Ok(LoadFlow::Retry),
             Plan::Load(load) => {
                 adm.waiting.set(if load.victims.is_empty() {
@@ -252,7 +280,7 @@ impl Supervisor {
                         adm.request,
                         *load,
                         swapping,
-                        adm.cause,
+                        adm.mode,
                     )
                     .await
                     .map(|lease| lease.with_wait(waited))
@@ -277,8 +305,9 @@ impl Supervisor {
 
     /// Whether the loaded model `id` runs (partly) on the CPU although nothing generates on any
     /// model and it would get more of its layers on the GPU once everything not generating gave
-    /// way. A CPU-lane model is only moved when no other session is working either. The runtime
-    /// check of the GPU rule: it corrects the placement by re-planning, never by failing.
+    /// way ([`Supervisor::worth_moving`]). A CPU-lane model is only moved when no
+    /// other session is working either. The runtime check of the GPU rule: it corrects the
+    /// placement by re-planning, never by failing.
     fn promotes(&self, state: &State, id: &str, holder: &str, priority: Priority) -> bool {
         let Some(entry) = state.loaded.get(id) else {
             return false;
@@ -314,8 +343,17 @@ impl Supervisor {
             }
         }
         let room = arbiter::room_after_yield(self.budget(), &others);
-        let now = entry.placement.gpu_layers;
-        self.placer_on(&model, backend, false)(room).is_some_and(|best| best.gpu_layers > now)
+        let now = entry.placement;
+        let Some(best) = self.placer_on(&model, backend, false)(room) else {
+            return false;
+        };
+        if entry.cpu_pinned {
+            return best.gpu_layers > now.gpu_layers;
+        }
+        let launch = self.launch(id);
+        let drafting = self.drafting(&model, &launch, launch.pool_tokens);
+        let pool = self.placed_pool(&model, &launch, drafting.draft(), &best);
+        self.worth_moving(&model, (&now, entry.pool.pool_tokens), (&best, pool))
     }
 
     /// Takes a slot and tokens on `id` if it is loaded and takes this call, queues for them, or
@@ -333,6 +371,15 @@ impl Supervisor {
         let priority = request.priority;
         let not_loaded = || Err(AcquireError::NotLoaded(id.to_string()));
         let mut state = lock(&self.state);
+        if state.loaded.get(id).is_some_and(|entry| entry.recovering) {
+            return if may_load {
+                Err(AcquireError::Failed(
+                    "A test is already verifying this model's recovery.".into(),
+                ))
+            } else {
+                not_loaded()
+            };
+        }
         let behind = state.behind_another_model(ticket.seq, id, priority);
         if !state.loaded.contains_key(id) {
             if !may_load {
@@ -351,7 +398,7 @@ impl Supervisor {
             // it again. Told once, so waiting calls do not wake each other.
             drop(state);
             if first {
-                tracing::warn!(model = %id, "a local model's server has exited; it is loaded again");
+                tracing::warn!(model = %id, "a local model's server stopped serving");
                 self.changed.notify_waiters();
             }
             return if may_load {
@@ -371,6 +418,18 @@ impl Supervisor {
         // A growth whose running calls did not drain in time is called off first, so this call
         // and those waiting with it go on with the pool as it is.
         let called_off = self.call_off_stalled_growth(&mut state, id);
+        // A call that needs the remembered pool keeps it remembered, also one that fits the pool
+        // the model runs with; noted first, so the model is not moved to a pool it does not fit.
+        if may_load
+            && let Some(entry) = state.loaded.get(id)
+            && let Some(need) = context::demand(
+                request.prompt_tokens,
+                entry.pool.max_output_tokens.load(Ordering::SeqCst),
+                request.extra_reply,
+            )
+        {
+            lock(&self.memory).called(id, need);
+        }
         // At a request boundary, a model running on the CPU while nothing generates is moved
         // to the GPU: no agent runs on the CPU alone while the GPU is idle.
         let promote = may_load && self.promotes(&state, id, holder, priority);
@@ -446,15 +505,6 @@ impl Supervisor {
         let Some(entry) = state.loaded.get_mut(id) else {
             return Some((Step::Wait, false));
         };
-        // A call that needs the remembered pool keeps it remembered, also one that fits the
-        // pool the model runs with.
-        let max_output = entry.pool.max_output_tokens.load(Ordering::SeqCst);
-        if may_load
-            && let Some(need) =
-                context::demand(request.prompt_tokens, max_output, request.extra_reply)
-        {
-            lock(&self.memory).needed(id, need);
-        }
         // Growing or moving: nothing new starts on it, so the calls running drain, and the
         // first call waiting for it restarts it.
         if entry.growing || entry.promoting {
@@ -589,7 +639,7 @@ impl Supervisor {
         let current = state
             .loaded
             .get(id)
-            .filter(|entry| Arc::ptr_eq(&entry.pool, pool))
+            .filter(|entry| Arc::ptr_eq(&entry.pool, pool) && !entry.has_crashed())
             .map(Loaded::restore_handle);
         let Some(restore) = current else {
             state.set_admitted(seq, false);
@@ -607,8 +657,7 @@ struct Admission<'a> {
     model: &'a LocalModel,
     request: &'a LocalRequest,
     ticket: &'a Ticket<'a>,
-    /// The reason reported for the load and the restore of a saved slot.
-    cause: Reason,
+    mode: AcquireMode,
     waiting: Waiting<'a>,
     max_wait: Duration,
     /// The setting that sets `max_wait`, named in the error when the wait runs out.

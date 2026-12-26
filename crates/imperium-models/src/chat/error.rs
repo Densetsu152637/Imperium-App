@@ -34,12 +34,62 @@ pub enum ModelError {
         /// rate-limit reset header.
         retry_after_s: Option<u64>,
     },
+    /// The upstream reported an error inside a successfully opened generation stream.
+    #[error("{0}")]
+    Stream(StreamFailure),
     #[error("could not decode the model's stream: {0}")]
     Decode(String),
     /// The Imperium Cloud gateway refused or failed the call in a way the client reports as it
     /// is, rather than as an HTTP status to retry.
     #[error("{}", .0.message)]
     Cloud(CloudFailure),
+}
+
+/// A streamed upstream error. Displaying or debugging it gives only a fixed public message.
+pub struct StreamFailure {
+    diagnostic: String,
+}
+
+impl StreamFailure {
+    /// Supplies the diagnostic to local classification without putting it in logs or replies.
+    pub fn diagnostic(&self) -> &str {
+        &self.diagnostic
+    }
+}
+
+impl fmt::Display for StreamFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the model endpoint reported an error in its stream")
+    }
+}
+
+impl fmt::Debug for StreamFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamFailure").finish_non_exhaustive()
+    }
+}
+
+/// Extracts a bounded diagnostic from an OpenAI-compatible stream's error field.
+pub fn stream_failure(error: &serde_json::Value) -> Option<StreamFailure> {
+    if error.is_null() {
+        return None;
+    }
+    let detail = error.as_str().map_or_else(
+        || {
+            ["message", "code", "type"]
+                .iter()
+                .filter_map(|key| error[*key].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        },
+        str::to_owned,
+    );
+    Some(StreamFailure {
+        diagnostic: imperium_api::mask_keys(&detail)
+            .chars()
+            .take(2000)
+            .collect(),
+    })
 }
 
 /// What kind of refusal or failure the Imperium Cloud gateway gave.
@@ -254,4 +304,18 @@ pub(super) fn parse_wait(value: &str) -> Option<u64> {
         return Some(total.ceil() as u64);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_failure_never_formats_its_private_diagnostic() {
+        let error = stream_failure(&json!({"message": "synthetic private diagnostic"})).unwrap();
+        assert_eq!(error.diagnostic(), "synthetic private diagnostic");
+        let error = ModelError::Stream(error);
+        assert!(!error.to_string().contains("synthetic private diagnostic"));
+        assert!(!format!("{error:?}").contains("synthetic private diagnostic"));
+    }
 }

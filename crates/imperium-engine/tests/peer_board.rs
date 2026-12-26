@@ -2,6 +2,8 @@
 //! local runtime that grants a fixed number of slots. What the agents post and read is checked in
 //! the session's journal.
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -271,10 +273,6 @@ fn config(
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
     SessionConfig {
-        id: "board".into(),
-        workspace: Workspace::new(&project)
-            .unwrap()
-            .with_permissions(permissions),
         model: Some(ResolvedModel {
             spec: "llamacpp:m".into(),
             endpoint: Endpoint {
@@ -288,32 +286,9 @@ fn config(
             kind: "scripted".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
         clients,
-        routing: Default::default(),
         local: Some(Arc::clone(slots) as Arc<dyn LocalModels>),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: HarnessSettings {
             dereference: HarnessMode::Off,
             state: HarnessMode::Off,
@@ -322,10 +297,13 @@ fn config(
             peer_board,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join("journal.jsonl"),
+        ..common::session_config(
+            "board".into(),
+            Workspace::new(&project)
+                .unwrap()
+                .with_permissions(permissions),
+            dir.join("journal.jsonl"),
+        )
     }
 }
 

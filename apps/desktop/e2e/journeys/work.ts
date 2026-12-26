@@ -1,6 +1,6 @@
 // The work panels' journeys: J9 (Review) and J11 (Local models).
 
-import { MODEL_TABLE, fakeLocalModels, fakeReview } from "../fake-data.ts";
+import { MODEL_TABLE, fakeLocalModels, fakeReview, localModel } from "../fake-data.ts";
 import { expect } from "../fixtures.ts";
 import { openApp, panel, type Journey } from "./journey.ts";
 
@@ -114,6 +114,13 @@ export const J11: Journey = {
   title: "local models: turn on, install the runtime, download, test",
   async run({ page, daemon }) {
     const local = fakeLocalModels(daemon);
+    let receivedPausedListing = () => {};
+    const pausedListing = new Promise<void>((resolve) => { receivedPausedListing = resolve; });
+    page.on("websocket", (socket) => {
+      socket.on("framereceived", ({ payload }) => {
+        if (payload.toString().includes("older paused listing")) receivedPausedListing();
+      });
+    });
     // With a model table the panel also has its filter, under the summary.
     daemon.models = MODEL_TABLE;
     await openApp(page);
@@ -189,5 +196,28 @@ export const J11: Journey = {
     await expect(row).toContainText(/loaded · 0\/1 busy/);
     await expect(row.getByRole("button", { name: "Unload" })).toBeVisible();
     expect(local.models.map((model) => [model.id, model.loaded])).toEqual([["tiny-q4", true]]);
+
+    // A crash pauses automatic loads. A retry from another client is reflected in this dialog.
+    const recovery = "The server reported graphics device loss. Use Test to retry.";
+    local.models = [{ ...localModel("tiny-q4", false), recovery }];
+    daemon.notify("model.residency", { action: "unload", reason: "crashed", model_id: "tiny-q4", ok: true, bytes: 0, seconds: 0 });
+    await expect(models.getByText(recovery, { exact: true })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Test", exact: true })).toBeEnabled();
+    const olderRecovery = "older paused listing";
+    local.models = [{ ...localModel("tiny-q4", false), recovery: olderRecovery }];
+    const delayed = local.holdNextListing();
+    daemon.notify("model.residency", { action: "pause", reason: "crashed", model_id: "tiny-q4", ok: true, bytes: 0, seconds: 0 });
+    await delayed.started;
+    local.models = [localModel("tiny-q4", true)];
+    daemon.notify("model.residency", { action: "load", reason: "request", model_id: "tiny-q4", ok: true, bytes: 512, seconds: 0 });
+    await expect(models.getByText(recovery, { exact: true })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Unload" })).toBeVisible();
+
+    // The old reply arrives after the remote retry has already been drawn.
+    delayed.release();
+    await pausedListing;
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(models.getByText(olderRecovery, { exact: true })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Unload" })).toBeVisible();
   },
 };

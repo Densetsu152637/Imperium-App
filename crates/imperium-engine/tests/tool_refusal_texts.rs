@@ -2,22 +2,22 @@
 //! of reporting a user's decision, and the workflow gate asks only for context an agent has not
 //! loaded yet, in any turn.
 
+mod common;
+
+use common::sse;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_config::{Enforce, RoutingSettings};
+use imperium_config::Enforce;
 use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
 use imperium_models::Endpoint;
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use imperium_workflow::{ContextIndex, Pack};
 use serde_json::{Value, json};
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn call(name: &str, arguments: Value) -> String {
     sse(
@@ -73,10 +73,7 @@ fn turn(body: &Value) -> usize {
 }
 
 async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn model(url: &str) -> ResolvedModel {
@@ -102,40 +99,15 @@ fn config(
     enforce: Enforce,
 ) -> SessionConfig {
     SessionConfig {
-        id: "refusal".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(model(url)),
-        catalog: Vec::new(),
-        clients: Default::default(),
-        routing: RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
         context: context.map(Arc::new),
         enforce,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal.jsonl"),
+        ..common::session_config(
+            "refusal".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal.jsonl"),
+        )
     }
 }
 

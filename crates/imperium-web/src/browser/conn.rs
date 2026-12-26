@@ -88,7 +88,7 @@ pub(crate) struct Conn {
     shared: Arc<Shared>,
     log_path: PathBuf,
     /// Dropped with the connection, which ends the reader task.
-    _stop: oneshot::Sender<()>,
+    stop: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl std::fmt::Debug for Conn {
@@ -110,7 +110,7 @@ impl Conn {
             next_id: AtomicU64::new(1),
             shared,
             log_path,
-            _stop: stop,
+            stop: Mutex::new(Some(stop)),
         })
     }
 
@@ -121,6 +121,8 @@ impl Conn {
     /// The service is ending this browser on purpose.
     pub(crate) fn set_retired(&self) {
         self.shared.retired.store(true, Ordering::SeqCst);
+        self.shared.closed.store(true, Ordering::SeqCst);
+        drop(locked(&self.stop).take());
     }
 
     /// Whether the service ended this browser on purpose (settings changed, session ended).

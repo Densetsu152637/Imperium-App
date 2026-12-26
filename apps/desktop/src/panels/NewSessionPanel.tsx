@@ -42,6 +42,8 @@ export type NewSessionOptions = {
 };
 
 type Props = {
+  /** Which daemon the message is written for (`daemonKey`): each keeps its own unsent one. */
+  daemon: string;
   environments: EnvironmentInfo[];
   /** Ids of environments with a folder in a git repository (they can start on worktrees). */
   gitEnvironments: string[];
@@ -88,6 +90,7 @@ function useDefaultModel(client: DaemonClient | null): { model: string | null; l
 }
 
 export function NewSessionPanel({
+  daemon,
   environments,
   gitEnvironments,
   environmentId,
@@ -105,7 +108,7 @@ export function NewSessionPanel({
 }: Props) {
   const settings = useSettings();
   const changeSettings = useChangeSettings();
-  const [draft, setDraft] = useKept("new-session", "");
+  const [draft, setDraft] = useKept(`new-session:${daemon}`, "");
   // Undefined until the user picks: then the configured default applies.
   const [chosenModel, setChosenModel] = useState<string | undefined>(undefined);
   const [worktree, setWorktree] = useState(false);

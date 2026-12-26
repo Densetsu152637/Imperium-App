@@ -19,6 +19,7 @@ pub mod markdown;
 mod permissions;
 mod pricing;
 pub mod secrets;
+mod template_effort;
 pub mod time;
 mod tools;
 
@@ -30,8 +31,8 @@ pub use chat::{BillingCurrency, Charged, ChatMessage, FunctionCall, ToolCall, To
 pub use effort::{Effort, UnknownEffort, reasoning_by_name, reasoning_from_tags, template_reasons};
 pub use load::{Load, LoadView};
 pub use local::{
-    AcquireError, AcquireFuture, Availability, LoadedFuture, LocalLease, LocalModels,
-    LocalPresence, LocalRequest, LocalWait, Priority, ResumeFuture, SuspendFuture,
+    AcquireError, AcquireFuture, Availability, LoadedFuture, LocalFailureReporter, LocalLease,
+    LocalModels, LocalPresence, LocalRequest, LocalWait, Priority, ResumeFuture, SuspendFuture,
     UNUSABLE_MODEL_MARKER, holder, holder_session,
 };
 pub use permissions::{
@@ -39,6 +40,7 @@ pub use permissions::{
 };
 pub use pricing::Pricing;
 pub use secrets::{mask_keys, mask_keys_in_window};
+pub use template_effort::TemplateEfforts;
 pub use tools::{
     BrowserTabView, ContainedCall, MAX_TOOL_IMAGE_CHARS, MAX_TOOL_IMAGES, PromptArgument,
     PromptFuture, PromptInfo, Sampler, SamplingFuture, SamplingMessage, SamplingReply,

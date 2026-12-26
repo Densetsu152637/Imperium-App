@@ -12,6 +12,7 @@ import type {
   McpCatalogResult,
   McpListResult,
   McpLoginResult,
+  McpSaveParams,
   McpSaveResult,
   McpServerInfo,
   McpStatus,
@@ -86,7 +87,10 @@ export const CATALOG_SERVER: CatalogServer = {
  * Connectors: a catalogue with one server, installed with `mcp.install`, signed in with
  * `mcp.login` and switched with `mcp.set_enabled`. Returns the installed servers, as they change.
  */
-export function fakeConnectors(daemon: FakeDaemon): { servers: McpServerInfo[] } {
+export function fakeConnectors(
+  daemon: FakeDaemon,
+  testStatus: (server: McpServerInfo) => McpStatus = (server) => server.status,
+): { servers: McpServerInfo[] } {
   const state = { servers: [] as McpServerInfo[] };
   const replace = (server: McpServerInfo): McpSaveResult => {
     state.servers = [...state.servers.filter((one) => one.name !== server.name), server];
@@ -128,7 +132,21 @@ export function fakeConnectors(daemon: FakeDaemon): { servers: McpServerInfo[] }
     replace({ ...server, status: { ...server.status, state: "connected", tools: ["search_issues"], sign_in: "signed_in" } });
     return { authorization_url: "https://tracker.test/oauth/authorize" };
   });
-  daemon.on("mcp.test", (params): McpStatus => named((params as { name: string }).name).status);
+  daemon.on("mcp.save", (params): McpSaveResult => {
+    const { name, config } = params as McpSaveParams;
+    const previous = named(name);
+    const limits = config.limits === undefined ? previous.config.limits : config.limits;
+    if (config.url && limits) throw new RpcFailure(INVALID_PARAMS, "local process limits need a stdio connector");
+    const saved = { ...config };
+    if (limits === undefined) delete saved.limits;
+    else saved.limits = limits;
+    return replace({
+      name,
+      config: saved,
+      status: { ...previous.status, state: "untested", error: null },
+    });
+  });
+  daemon.on("mcp.test", (params): McpStatus => testStatus(named((params as { name: string }).name)));
   daemon.on("mcp.set_enabled", (params) => {
     const { name, enabled } = params as { name: string; enabled: boolean };
     const server = named(name);
@@ -418,31 +436,53 @@ export function localModel(id: string, loaded: boolean): LocalModelRow {
  * progress), and a test that loads it (`models.test`). Each step finishes as soon as it is asked
  * for. Returns the state, as it changes.
  */
-export function fakeLocalModels(daemon: FakeDaemon): { on: boolean; runtimeInstalled: boolean; models: LocalModelRow[] } {
-  const state = { on: false, runtimeInstalled: false, models: [] as LocalModelRow[] };
+export function fakeLocalModels(daemon: FakeDaemon) {
+  let nextListing: (() => Promise<void>) | undefined;
+  const state = {
+    on: false,
+    runtimeInstalled: false,
+    models: [] as LocalModelRow[],
+    holdNextListing: () => {
+      let captured = () => {};
+      let release = () => {};
+      const started = new Promise<void>((resolve) => { captured = resolve; });
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      nextListing = () => {
+        captured();
+        return held;
+      };
+      return { started, release };
+    },
+  };
   const RELEASE = "b6000";
   daemon.on(
     "models.local",
-    (): LocalModelListResult => ({
-      enabled: state.models.length > 0,
-      folders: ["/models"],
-      configured_folders: [],
-      default_model: null,
-      models: state.models,
-      skipped: [],
-      hardware: {
-        gpus: [],
-        ram_total_bytes: 32 * GIB,
-        ram_available_bytes: 24 * GIB,
-        cpu_cores: 8,
-        unified_memory: false,
-        overridden: false,
-        budget_vram_bytes: 0,
-        budget_ram_bytes: 24 * GIB,
-      },
-      runtime: { pack: "cpu", server_path: state.runtimeInstalled ? "/runtime/llama-server" : "", installed: state.runtimeInstalled, llama_cpp_ref: RELEASE, auto_install: false },
-      local_enabled: state.on,
-    }),
+    async (): Promise<LocalModelListResult> => {
+      const snapshot: LocalModelListResult = {
+        enabled: state.models.length > 0,
+        folders: ["/models"],
+        configured_folders: [],
+        default_model: null,
+        models: [...state.models],
+        skipped: [],
+        hardware: {
+          gpus: [],
+          ram_total_bytes: 32 * GIB,
+          ram_available_bytes: 24 * GIB,
+          cpu_cores: 8,
+          unified_memory: false,
+          overridden: false,
+          budget_vram_bytes: 0,
+          budget_ram_bytes: 24 * GIB,
+        },
+        runtime: { pack: "cpu", server_path: state.runtimeInstalled ? "/runtime/llama-server" : "", installed: state.runtimeInstalled, llama_cpp_ref: RELEASE, auto_install: false },
+        local_enabled: state.on,
+      };
+      const wait = nextListing;
+      nextListing = undefined;
+      await wait?.();
+      return snapshot;
+    },
   );
   daemon.on("config.set", (params) => {
     const { key, value } = params as { key: string; value: unknown };

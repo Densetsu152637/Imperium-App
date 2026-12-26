@@ -4,6 +4,10 @@
 //! build; the gate is armed before the harness runs, so an entry that never appends the turn is
 //! held too; and a required reference that cannot be loaded is named in the refusal.
 
+mod common;
+
+use common::sse;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,14 +15,13 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::post;
-use imperium_config::{Enforce, HarnessMode, HarnessSettings, RoutingSettings};
+use imperium_config::{Enforce, HarnessMode, HarnessSettings};
 use imperium_engine::ratio::{
     Harness, HarnessNamer, Keys, MemoryJournal, Program, SubagentHarness, SubagentHarnesses,
     compile,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionMemory, SessionOptions};
+use imperium_engine::{Session, SessionConfig, SessionMemory, SessionOptions};
 use imperium_memory::{NewEntry, Scope, Store};
-use imperium_models::Endpoint;
 use imperium_protocol::session::{
     AgentEvent, Attachment, AttachmentKind, ContextCategory, PermissionDecision, ROOT_AGENT,
     SendMode, SessionEvent,
@@ -32,10 +35,6 @@ use tokio::sync::broadcast;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 fn call(name: &str, arguments: Value) -> String {
@@ -276,52 +275,15 @@ impl Setup {
             None => workspace,
         };
         let config = SessionConfig {
-            id: "ctx".into(),
-            workspace,
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url.into(),
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            clients: Default::default(),
-            routing: RoutingSettings::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
+            model: Some(common::openai_model("m", url.into())),
             extensions: self.extensions.clone(),
             memory: self.memory.clone(),
             context: Some(Arc::new(context)),
             enforce: Enforce::RequiredBeforeAction,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
             instructions: self.instructions.clone(),
-            personality: None,
             max_steps: 6,
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: aids,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: self.journal.path().join("s.jsonl"),
+            ..common::session_config("ctx".into(), workspace, self.journal.path().join("s.jsonl"))
         };
         let options = SessionOptions {
             report_inbox: self.report_inbox.clone(),

@@ -2,6 +2,11 @@
 //! (and never makes Imperium run anything), a session can be narrowed to a subfolder or mounted
 //! read-only, and schedules and project agents attach to an environment.
 
+mod common;
+
+use common::http::sse;
+use common::rpc::immediate_result as try_call;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,15 +14,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{ErrorObject, Outcome, Response};
 use imperium_protocol::methods::EnvironmentCreateParams;
-use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// A model that makes one tool call per request, in order, then replies; every request body it
 /// receives is kept.
@@ -62,33 +61,8 @@ fn daemon(home: &Path, base_url: &str, extra: &str) -> Arc<DaemonState> {
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn try_call(
-    connection: &mut Connection,
-    id: i64,
-    method: &str,
-    params: Value,
-) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error),
-    }
 }
 
 fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
@@ -96,17 +70,7 @@ fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Va
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
-    // These tests drive the daemon as the user would: answers, rules, profiles and modes are
-    // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = Connection::new(Arc::clone(state));
-    call(
-        &mut connection,
-        1,
-        "system.handshake",
-        json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 2}}),
-    );
-    connection
+    common::rpc::user_connection(state, 2)
 }
 
 fn write(path: &Path, text: &str) {
@@ -117,22 +81,7 @@ fn write(path: &Path, text: &str) {
 /// Sends one message to a session and returns what its tools answered, `(ok, output)` each.
 async fn run_turn(state: &Arc<DaemonState>, session_id: &str) -> Vec<(bool, String)> {
     let session = state.session(session_id).unwrap();
-    let mut events = session.subscribe();
-    session.send("go".into()).unwrap();
-    let mut results = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends within 30 s");
-    results
+    common::events::tool_results(&session, "go").await
 }
 
 fn quoted(path: &Path) -> String {

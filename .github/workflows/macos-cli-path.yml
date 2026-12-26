@@ -1,0 +1,28 @@
+name: macOS CLI PATH
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-cli-path.yml
+      - apps/desktop/src-tauri/macos/**
+      - apps/desktop/src-tauri/tauri.conf.json
+      - scripts/ci/test-macos-cli-path.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-cli-path-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  login-shells:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test CLI setup and removal in fresh login shells
+        shell: bash
+        run: bash scripts/ci/test-macos-cli-path.sh

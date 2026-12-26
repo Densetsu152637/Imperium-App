@@ -317,7 +317,7 @@ fn hue(part: &str) -> Option<f64> {
     let value = number.parse::<f64>().ok()?;
     value
         .is_finite()
-        .then(|| value / per_turn * std::f64::consts::TAU)
+        .then_some(value / per_turn * std::f64::consts::TAU)
 }
 
 type Matrix = [[f64; 3]; 3];

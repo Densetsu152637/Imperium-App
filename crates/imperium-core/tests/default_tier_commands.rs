@@ -7,6 +7,9 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+mod common;
+
+#[path = "common/default_tier.rs"]
 mod default_tier_support;
 
 use std::path::Path;
@@ -66,15 +69,7 @@ async fn commands_on_the_default_tier_cannot_write_the_daemons_folders() {
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [permissions]\nmode = \"full\"\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state = DaemonState::new(paths.clone(), settings, None);
     state.resolve_isolation_default(imperium_tools::probe_os_tier);
     assert_eq!(state.settings().isolation.tier, "os");

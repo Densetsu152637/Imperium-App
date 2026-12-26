@@ -107,7 +107,8 @@ pub(super) fn identify(peer: &Peer, app: &Path) -> Result<(), String> {
 /// The executable and environment of process `pid`.
 fn check_by_pid(pid: u32, app: &Path) -> Result<(), String> {
     let pid = Pid::from_u32(pid);
-    let mut system = System::new();
+    let mut system =
+        System::new().map_err(|error| format!("cannot read the process list: {error}"))?;
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,

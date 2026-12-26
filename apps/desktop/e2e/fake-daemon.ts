@@ -626,7 +626,8 @@ export class LiveSession {
         const ok = typeof decision === "object" ? "allow_always" in decision : decision !== "deny";
         this.event({ type: "tool_finished", call_id: call, ok, output: ok ? "done" : "denied by the user" });
       }
-      return null;
+      // The protocol's empty `Accepted`, which the app checks for.
+      return {};
     });
   }
 

@@ -46,7 +46,8 @@ impl Supervisor {
     }
 
     /// The largest KV pool `model` started with `launch` fits with on an empty machine: while
-    /// every layer fits on the GPU, only pools that keep them all there, and for a MoE model
+    /// every layer fits on the GPU, only pools that keep them all there; when only some do, only
+    /// pools that leave them those a working context leaves them; and for a MoE model
     /// only pools that leave no more expert layers in RAM than the working context does
     /// ([`moe_fit`]).
     fn fit_tokens(
@@ -82,11 +83,14 @@ impl Supervisor {
         let experts = drafted_footprint(model, launch, None, cpu, factor)
             .experts
             .layers;
-        let keep_experts = !cpu && moe_fit::keeps_experts(launch, experts);
+        let keep = moe_fit::Keep {
+            experts: !cpu && moe_fit::keeps_experts(launch, experts),
+            layers: !cpu && moe_fit::keeps_layers(launch),
+        };
         moe_fit::fit_pool(
             context::MIN_FIT_TOKENS,
             context::search_limit(launch, trained),
-            keep_experts,
+            keep,
             place,
         )
     }
@@ -146,7 +150,7 @@ impl Supervisor {
             return;
         };
         if cause == Reason::Call {
-            lock(&self.memory).needed(id, need);
+            lock(&self.memory).called(id, need);
         }
         if let Some(target) = context::grow_target(launch.pool_tokens, need, launch.context) {
             self.grow_to(id, target);
@@ -200,20 +204,36 @@ impl Supervisor {
         *lock(&self.calibration) = Some(calibration);
     }
 
-    /// The factor (in thousandths of the static estimate) `id` is planned with: per split, so
-    /// a model running with some layers' experts in RAM is planned with what was measured for
-    /// that split when there is a measurement of it.
-    pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> u32 {
+    /// What `id`'s static estimate is corrected by: the factor measured for it, per split, so a
+    /// model running with some layers' experts in RAM is planned with what was measured for that
+    /// split when there is a measurement of it; and the GPU memory a load of it ran out of.
+    pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> Correction {
         let experts_in_ram = !cpu && lock(&self.experts_split).contains(id);
-        let projector = self.model(id).is_some_and(|model| model.mmproj.is_some());
-        lock(&self.calibration)
-            .as_ref()
-            .map_or(calibration::NEUTRAL_PERMILLE, |calibration| {
-                experts_in_ram
-                    .then(|| calibration.factor_in_for(id, Lane::GpuExperts, projector))
-                    .flatten()
-                    .unwrap_or_else(|| calibration.factor_permille_for(id, cpu, projector))
-            })
+        // The oldest estimate a factor may have been measured against to be right for the model.
+        let since = self.model(id).map_or(0, |model| {
+            let experts = !model.info.expert_layer_bytes.is_empty();
+            if model.info.host_tensor_bytes > 0
+                || (experts && model.info.recurrent_bytes_per_slot() > 0)
+            {
+                calibration::COUNTS_HOST_TENSORS
+            } else if model.mmproj.is_some() {
+                calibration::COUNTS_PROJECTOR
+            } else {
+                0
+            }
+        });
+        let lane = if cpu { Lane::Cpu } else { Lane::Gpu };
+        let measured = lock(&self.calibration).as_ref().and_then(|calibration| {
+            experts_in_ram
+                .then(|| calibration.correction(id, Lane::GpuExperts, since))
+                .flatten()
+                .or_else(|| calibration.correction(id, lane, since))
+        });
+        let reserve_bytes = if cpu { 0 } else { self.reserve_bytes(id) };
+        Correction {
+            reserve_bytes,
+            ..measured.unwrap_or(Correction::NONE)
+        }
     }
 
     /// Records the peak memory a loaded model's server was measured at (by a benchmark run), so
@@ -257,13 +277,16 @@ impl Supervisor {
             ..self.launch(id)
         };
         let static_plan = Footprint::of(&model, &launch);
-        // With experts in RAM, the GPU holds the weights less those experts.
-        let fixed = static_plan.weights_bytes
-            - static_plan
-                .experts
-                .bytes_in_first(loaded.cpu_moe_layers)
-                .min(static_plan.weights_bytes)
-            + static_plan.overhead_bytes;
+        // The GPU holds the weights less the experts in RAM and what the runtime never offloads.
+        let in_ram = static_plan
+            .experts
+            .bytes_in_first(loaded.cpu_moe_layers)
+            .saturating_add(match lane {
+                Lane::Cpu => 0,
+                _ if unified => 0,
+                Lane::Gpu | Lane::GpuExperts => static_plan.host_bytes,
+            });
+        let fixed = static_plan.weights_bytes.saturating_sub(in_ram) + static_plan.overhead_bytes;
         let measured_fixed = measured.checked_sub(static_plan.kv_bytes)?;
         let now = imperium_api::time::unix_secs();
         calibration.record(id, lane, fixed, measured_fixed, now)
@@ -311,7 +334,7 @@ impl Supervisor {
             }
         };
         let factor = self.memory_factor(&model.id, cpu);
-        let alone = place(Footprint::of(model, &sized).calibrated(factor));
+        let alone = place(Footprint::of(model, &sized).corrected(factor));
         let with = place(drafted_footprint(
             model,
             &sized,

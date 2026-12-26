@@ -5,6 +5,7 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Whether a local model can take work right now.
@@ -26,6 +27,9 @@ pub enum Availability {
     Unavailable,
 }
 
+/// Reports a runtime error against one local server, returning recovery instructions if needed.
+pub type LocalFailureReporter = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// A slot on a loaded local model, held for one model call. Dropping it frees the slot, so an
 /// agent takes a lease immediately before each request and drops it when the request ends, and
 /// holds none while it runs tools or waits.
@@ -42,6 +46,8 @@ pub struct LocalLease {
     /// What the agent must send as `max_tokens` (the reservation less its prompt estimate), or
     /// `None` when the reply is uncapped or the runtime has no token pool (vLLM).
     pub max_tokens: Option<u32>,
+    /// Feedback for errors from this leased server. Absent for leases that cannot report them.
+    pub failure_reporter: Option<LocalFailureReporter>,
     _release: Box<dyn Send + Sync>,
 }
 
@@ -58,6 +64,7 @@ impl LocalLease {
             slot,
             waited: Duration::ZERO,
             max_tokens,
+            failure_reporter: None,
             _release: Box::new(release),
         }
     }
@@ -282,6 +289,12 @@ pub trait LocalModels: Send + Sync + fmt::Debug {
     /// effort variable, or its settings say so), so a session's effort is sent with its calls;
     /// `None` when the runtime cannot tell.
     fn reasons(&self, _model: &str) -> Option<bool> {
+        None
+    }
+    /// The level a call on the model really carries when `effort` is asked for and its chat
+    /// template does not know that one: the nearest it does, or `default` when it knows none and
+    /// is sent nothing. `None` when the effort goes as it is, or the runtime cannot tell.
+    fn effort_sent(&self, _model: &str, _effort: crate::Effort) -> Option<String> {
         None
     }
     /// Why the model reads as one whose refusals were removed, from its file name, metadata and

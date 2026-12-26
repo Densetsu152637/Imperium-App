@@ -223,7 +223,7 @@ impl Measurement {
     /// Seconds the reference workload takes; `None` when a speed is not a positive number.
     pub fn workload_seconds(&self) -> Option<f64> {
         let usable = |speed: f64| speed.is_finite() && speed > 0.0;
-        (usable(self.prompt_tokens_per_s) && usable(self.generation_tokens_per_s)).then(|| {
+        (usable(self.prompt_tokens_per_s) && usable(self.generation_tokens_per_s)).then_some({
             WORKLOAD_PROMPT_TOKENS / self.prompt_tokens_per_s
                 + WORKLOAD_GENERATION_TOKENS / self.generation_tokens_per_s
         })

@@ -270,7 +270,7 @@ fn places(state: &DaemonState, id: &str) -> Places {
             places.add_user(&name);
         }
     }
-    if let Some(name) = sysinfo::System::host_name() {
+    if let Ok(name) = sysinfo::System::host_name() {
         places.add_computer(&name);
     }
     let paths = state.paths();

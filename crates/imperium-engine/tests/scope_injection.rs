@@ -7,6 +7,10 @@
 //! taken in defanged and ejected like any other. A stored copy changed on disk is not read back to
 //! a hosted model. What the user pinned, and what an unfinished plan step depends on, stays.
 
+mod common;
+
+use common::turn;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +20,7 @@ use imperium_api::{ToolCheck, ToolContext, ToolFuture, ToolProvider, ToolSpec};
 use imperium_config::{HarnessMode, HarnessSettings};
 use imperium_engine::{ResolvedModel, Session, SessionConfig};
 use imperium_models::Endpoint;
-use imperium_protocol::session::{AgentEvent, ScopePinParams, SessionEvent};
+use imperium_protocol::session::{ScopePinParams, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
@@ -203,16 +207,11 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(url: &str, dir: &std::path::Path, tools: Vec<Arc<dyn ToolProvider>>) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "a:model".into(),
             endpoint: Endpoint {
@@ -226,63 +225,19 @@ fn start(url: &str, dir: &std::path::Path, tools: Vec<Arc<dyn ToolProvider>>) ->
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
         tools,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 20,
-        loop_guard: Default::default(),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: HarnessSettings {
             task_scope: HarnessMode::On,
             ..HarnessSettings::default()
         },
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
-}
-
-async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
-    let mut events = session.subscribe();
-    session.send(text.into()).unwrap();
-    let mut seen = Vec::new();
-    loop {
-        let AgentEvent { event, .. } = tokio::time::timeout(Duration::from_secs(20), events.recv())
-            .await
-            .expect("an event within 20 s")
-            .unwrap();
-        let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        assert!(
-            !matches!(event, SessionEvent::TurnFailed { .. }),
-            "turn failed: {event:?}"
-        );
-        seen.push(event);
-        if done {
-            return seen;
-        }
-    }
 }
 
 fn filler(tag: &str) -> String {

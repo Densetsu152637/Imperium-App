@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import type { LocalModelConfig, ModelConfigResult } from "@imperium/protocol";
-import { FLASH, MAX_ALIAS_CHARS, MAX_CARD_CHARS, type LocalDraft } from "./modelConfigDrafts";
+import { EXTRA_ARGS_ON_SERVER, FLASH, MAX_ALIAS_CHARS, MAX_CARD_CHARS, type LocalDraft } from "./modelConfigDrafts";
 import { localEstimate, poolHint } from "./modelMemory";
 import { groupedSettings, LOCAL_GROUPS, LOCAL_SETTINGS } from "./modelSettingsTable";
 import { Notice } from "@imperium/ui";
@@ -18,6 +18,7 @@ export function LocalForm({
   preview,
   previewError,
   updating,
+  server = false,
   on,
   onSwitch,
   defaultChoice,
@@ -34,6 +35,8 @@ export function LocalForm({
   previewError: string | null;
   /** The estimate is waiting for the daemon's answer to the latest edit. */
   updating: boolean;
+  /** The window is connected to a server, which takes no extra arguments from a connection. */
+  server?: boolean;
   on: boolean;
   onSwitch: (on: boolean) => void;
   defaultChoice: ReactNode;
@@ -239,13 +242,14 @@ export function LocalForm({
     max_wait_s: text("max_wait_s", eff.max_wait_s),
     max_output_tokens: text("max_output_tokens", eff.max_output_tokens),
     extra_args: (
-      <SettingRow key="extra_args" spec={spec("extra_args")} filled={draft.extra_args !== ""} onReset={() => onChange({ extra_args: "" })}>
+      <SettingRow key="extra_args" spec={spec("extra_args")} filled={draft.extra_args !== ""} onReset={() => onChange({ extra_args: "" })} unavailable={server ? "Set on the server: these arguments start a program there." : undefined}>
         <textarea
           className="field"
           rows={3}
           aria-label={spec("extra_args").label}
           value={draft.extra_args}
           placeholder={eff.extra_args.join("\n")}
+          disabled={server}
           onChange={(e) => onChange({ extra_args: e.target.value })}
         />
       </SettingRow>
@@ -261,6 +265,7 @@ export function LocalForm({
           {model.context_length ? ` · trained for ${model.context_length.toLocaleString()} tokens` : ""}
           {` · up to ${estimate.effective.context.toLocaleString()} per agent${estimate.effective.context_auto ? " (auto)" : ""}`}
         </span>
+        {server && draft.extra_args !== "" && <Notice tone="info">{EXTRA_ARGS_ON_SERVER}</Notice>}
         {!on && <Notice tone="warn">This model is off: it is never routed to, offered or chosen. Turn it on below to use it again.</Notice>}
         {model.reload_pending && <Notice tone="warn">Loaded with other settings; the new ones apply once no session uses it.</Notice>}
         {estimate.effective.pool_clamped && (

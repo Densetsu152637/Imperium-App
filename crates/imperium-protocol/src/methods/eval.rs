@@ -741,6 +741,10 @@ pub struct EvalResult {
     pub last_request: Option<EvalRequest>,
     /// The assistant message the latest root request got back.
     pub last_reply: Option<serde_json::Value>,
+    /// The reasoning effort the latest answered root request carried as sent, which is not
+    /// always the one asked for; `None` when it named none (and from an older daemon).
+    #[serde(default)]
+    pub effort_sent: Option<String>,
     pub root: EvalLedger,
     pub subagents: EvalLedger,
     /// Calls whose endpoint reported no usage, counted from text length.

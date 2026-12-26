@@ -6,12 +6,12 @@
 //! Two cases are beside the code instead, in `export/redaction/tests.rs`: a server only the
 //! session's own events name (part of L21c), and what a sign-in's JSON record leaves readable.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::Router;
-use axum::routing::post;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use imperium_config::{
@@ -31,34 +31,28 @@ const PRINTED: &str = "printed.txt";
 
 /// A model that reads [`PRINTED`] when asked to, and then ends its turn.
 async fn model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let asked = messages.last().is_some_and(|last| {
-                last["role"] == "user"
-                    && last["content"]
-                        .as_str()
-                        .is_some_and(|text| text.trim_end().ends_with("print it"))
-            });
-            let delta = if asked {
-                let arguments = json!({"path": PRINTED}).to_string();
-                json!({"tool_calls": [{"index": 0, "id": "print",
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let asked = messages.last().is_some_and(|last| {
+            last["role"] == "user"
+                && last["content"]
+                    .as_str()
+                    .is_some_and(|text| text.trim_end().ends_with("print it"))
+        });
+        let delta = if asked {
+            let arguments = json!({"path": PRINTED}).to_string();
+            json!({"tool_calls": [{"index": 0, "id": "print",
                     "function": {"name": "read_file", "arguments": arguments}}]})
-            } else {
-                json!({"content": "printed"})
-            };
-            let chunk = json!({"choices": [{"delta": delta}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        } else {
+            json!({"content": "printed"})
+        };
+        let chunk = json!({"choices": [{"delta": delta}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 /// A daemon of its own, with a project folder for its session.
@@ -83,15 +77,7 @@ impl World {
             model().await,
             config(&folder)
         );
-        let settings = imperium_config::Config::from_layers([
-            imperium_config::Layer::defaults(),
-            imperium_config::Layer::new(
-                imperium_config::Source::User("test".into()),
-                config.parse().unwrap(),
-            ),
-        ])
-        .settings()
-        .unwrap();
+        let settings = common::config::settings(config);
         let state = DaemonState::with_secrets(Paths::under(home.path()), settings, None, secrets);
         World {
             home,

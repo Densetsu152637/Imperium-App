@@ -328,7 +328,7 @@ test("the header menu needs an open file, and a text file for search and go to l
   const noop = () => undefined;
   let ignored: boolean | null = null;
   const tree = { showIgnored: false, setShowIgnored: (show: boolean) => void (ignored = show) };
-  const base = { find: noop, goToLine: noop, refreshAll: noop, copy: noop, reveal: noop, canReveal: true, connected: true, tree };
+  const base = { find: noop, goToLine: noop, refreshAll: noop, copy: noop, reveal: noop, canReveal: true, onServer: false, connected: true, tree };
   const items = (shown: Parameters<typeof filesMenu>[0]["shown"], file: Parameters<typeof filesMenu>[0]["file"], connected = true) =>
     Object.fromEntries(filesMenu({ ...base, shown, file, connected }).map((item) => [item.label, !item.disabled]));
   assert.deepEqual(items({ kind: "none" }, null), { "Find in file": false, "Go to line": false, Refresh: true, "Show ignored files": true, "Copy path": false, "Copy relative path": false, "Reveal in folder": false });
@@ -341,6 +341,10 @@ test("the header menu needs an open file, and a text file for search and go to l
   const browser = filesMenu({ ...base, canReveal: false, shown: plain, file }).find((item) => item.label === "Reveal in folder");
   assert.equal(browser?.disabled, true);
   assert.equal(browser?.reason, "Only in the desktop app.");
+  // A server's file is in no folder of this computer.
+  const served = filesMenu({ ...base, onServer: true, shown: plain, file }).find((item) => item.label === "Reveal in folder");
+  assert.equal(served?.disabled, true);
+  assert.equal(served?.reason, "The file is on the server, not on this computer.");
   assert.equal(items(plain, file, false).Refresh, false, "offline");
   // A disabled item says why in visible text, never only in a native title.
   for (const item of filesMenu({ ...base, shown: { kind: "none" }, file: null, connected: false })) {

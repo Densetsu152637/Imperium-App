@@ -17,7 +17,7 @@ use imperium_api::{
 };
 use imperium_engine::ResolvedModel;
 use imperium_local::supervisor::Supervisor;
-use imperium_models::{DataLines, ReasoningStyle};
+use imperium_models::{DataLines, ReasoningStyle, stream_failure};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
@@ -85,6 +85,83 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
     let request = request
         .as_object()
         .ok_or_else(|| ApiError::invalid("The body must be a JSON object."))?;
+    let (served, resolved) = resolve_request(&daemon, request)?;
+    let options = RequestOptions::parse(request)?;
+    let prompt_estimate = estimate_tokens(
+        request.get("messages").unwrap_or(&Value::Null),
+        request.get("tools").unwrap_or(&Value::Null),
+    );
+    // Admitted to the budgets for what the call is expected to use, which counts against them
+    // for calls that arrive meanwhile: the API is a source of its own, so a budget can cap it,
+    // and nobody can answer an "ask" budget here, so it refuses like a "block" one.
+    let expected = Usage {
+        prompt_tokens: u64::from(prompt_estimate),
+        completion_tokens: options.client_cap.unwrap_or(DEFAULT_REPLY_RESERVE),
+        cached_tokens: 0,
+        charged: None,
+        cost_unknown: false,
+    };
+    let reservation = budgets::reserve_api_call(
+        &daemon,
+        &served.id,
+        expected.prompt_tokens + expected.completion_tokens,
+        resolved
+            .pricing
+            .map_or(0.0, |pricing| pricing.cost_usd(&expected)),
+    )
+    .map_err(ApiError::budget)?;
+    let (base_url, api_key, lease) = if resolved.local {
+        let lease = take_slot(&daemon, api, &resolved, prompt_estimate).await?;
+        (lease.base_url.clone(), None, Some(lease))
+    } else {
+        (
+            resolved.endpoint.base_url.clone(),
+            resolved.endpoint.api_key.clone(),
+            None,
+        )
+    };
+    let upstream = prepare_upstream(
+        request,
+        &resolved,
+        &options,
+        lease.as_ref(),
+        &base_url,
+        options.effort.is_some() && daemon.model_reasons(&served.id),
+    );
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let mut sending = api.http.post(url).json(&upstream);
+    if let Some(key) = &api_key {
+        sending = sending.bearer_auth(key);
+    }
+    // From here the call counts, whether it ends or the client goes away first (see `Call`).
+    let call = Call {
+        local: resolved
+            .local
+            .then(|| {
+                daemon
+                    .local_runtime()
+                    .map(|local| Arc::clone(&local.supervisor))
+            })
+            .flatten(),
+        daemon,
+        id: served.id,
+        model: resolved.model.clone(),
+        pricing: resolved.pricing,
+        prompt_estimate,
+        started: Instant::now(),
+        finished: AtomicBool::new(false),
+        _reservation: reservation,
+        _permit: permit,
+    };
+    let limit = start_limit(&call.daemon, &resolved);
+    let response = begin(&call, limit, sending.send()).await?;
+    relay_response(call, response, lease, options).await
+}
+
+fn resolve_request(
+    daemon: &DaemonState,
+    request: &Map<String, Value>,
+) -> Result<(models::Candidate, ResolvedModel), ApiError> {
     let requested = request
         .get("model")
         .and_then(Value::as_str)
@@ -101,7 +178,7 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
     if request.get("n").and_then(Value::as_u64).unwrap_or(1) != 1 {
         return Err(ApiError::invalid("Only n = 1 is supported."));
     }
-    let served = models::find(&daemon, requested)
+    let served = models::find(daemon, requested)
         .map_err(|hint| ApiError::model_not_found(requested, &hint))?;
     let resolved = daemon
         .resolve_model(Some(&served.id))
@@ -129,62 +206,57 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
             served.id
         )));
     }
-    let streaming = request
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let wants_usage = request
-        .get("stream_options")
-        .and_then(|options| options.get("include_usage"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let effort = match request.get("reasoning_effort").and_then(Value::as_str) {
-        Some(level) => Some(
-            level
-                .parse::<Effort>()
-                .map_err(|error| ApiError::invalid(error.to_string()))?,
-        ),
-        None => None,
-    };
-    let client_cap = request
-        .get("max_tokens")
-        .or_else(|| request.get("max_completion_tokens"))
-        .and_then(Value::as_u64);
+    Ok((served, resolved))
+}
 
-    let prompt_estimate = estimate_tokens(
-        request.get("messages").unwrap_or(&Value::Null),
-        request.get("tools").unwrap_or(&Value::Null),
-    );
-    // Admitted to the budgets for what the call is expected to use, which counts against them
-    // for calls that arrive meanwhile: the API is a source of its own, so a budget can cap it,
-    // and nobody can answer an "ask" budget here, so it refuses like a "block" one.
-    let expected = Usage {
-        prompt_tokens: u64::from(prompt_estimate),
-        completion_tokens: client_cap.unwrap_or(DEFAULT_REPLY_RESERVE),
-        cached_tokens: 0,
-        charged: None,
-        cost_unknown: false,
-    };
-    let reservation = budgets::reserve_api_call(
-        &daemon,
-        &served.id,
-        expected.prompt_tokens + expected.completion_tokens,
-        resolved
-            .pricing
-            .map_or(0.0, |pricing| pricing.cost_usd(&expected)),
-    )
-    .map_err(ApiError::budget)?;
-    let (base_url, api_key, lease) = if resolved.local {
-        let lease = take_slot(&daemon, api, &resolved, prompt_estimate).await?;
-        (lease.base_url.clone(), None, Some(lease))
-    } else {
-        (
-            resolved.endpoint.base_url.clone(),
-            resolved.endpoint.api_key.clone(),
-            None,
-        )
-    };
-    let mut upstream = relayed_body(request, &resolved.model, streaming);
+struct RequestOptions {
+    streaming: bool,
+    wants_usage: bool,
+    effort: Option<Effort>,
+    client_cap: Option<u64>,
+}
+
+impl RequestOptions {
+    fn parse(request: &Map<String, Value>) -> Result<Self, ApiError> {
+        let streaming = request
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let wants_usage = request
+            .get("stream_options")
+            .and_then(|options| options.get("include_usage"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let effort = match request.get("reasoning_effort").and_then(Value::as_str) {
+            Some(level) => Some(
+                level
+                    .parse::<Effort>()
+                    .map_err(|error| ApiError::invalid(error.to_string()))?,
+            ),
+            None => None,
+        };
+        let client_cap = request
+            .get("max_tokens")
+            .or_else(|| request.get("max_completion_tokens"))
+            .and_then(Value::as_u64);
+        Ok(Self {
+            streaming,
+            wants_usage,
+            effort,
+            client_cap,
+        })
+    }
+}
+
+fn prepare_upstream(
+    request: &Map<String, Value>,
+    resolved: &ResolvedModel,
+    options: &RequestOptions,
+    lease: Option<&LocalLease>,
+    base_url: &str,
+    reasons: bool,
+) -> Value {
+    let mut upstream = relayed_body(request, &resolved.model, options.streaming);
     if resolved
         .spec
         .split_once(':')
@@ -197,7 +269,7 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         // request to the cache of the prompt the holder used last.
         if let Some(cap) = lease.max_tokens {
             let cap = u64::from(cap);
-            upstream["max_tokens"] = json!(client_cap.map_or(cap, |asked| asked.min(cap)));
+            upstream["max_tokens"] = json!(options.client_cap.map_or(cap, |asked| asked.min(cap)));
         }
         if let Some(slot) = lease.slot {
             upstream["id_slot"] = json!(slot);
@@ -205,52 +277,39 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         }
     }
     if upstream.get("max_tokens").is_none()
-        && let Some(asked) = client_cap
+        && let Some(asked) = options.client_cap
     {
         upstream["max_tokens"] = json!(asked);
     }
-    if let Some(effort) = effort
-        && daemon.model_reasons(&served.id)
+    if let Some(effort) = options.effort
+        && reasons
     {
-        ReasoningStyle::for_base_url(&base_url).apply(&mut upstream, effort);
+        ReasoningStyle::for_base_url(base_url).apply(&mut upstream, effort);
     }
 
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let mut sending = api.http.post(url).json(&upstream);
-    if let Some(key) = &api_key {
-        sending = sending.bearer_auth(key);
-    }
-    // From here the call counts, whether it ends or the client goes away first (see `Call`).
-    let call = Call {
-        local: resolved
-            .local
-            .then(|| {
-                daemon
-                    .local_runtime()
-                    .map(|local| Arc::clone(&local.supervisor))
-            })
-            .flatten(),
-        daemon,
-        id: served.id,
-        model: resolved.model.clone(),
-        pricing: resolved.pricing,
-        prompt_estimate,
-        started: Instant::now(),
-        finished: AtomicBool::new(false),
-        _reservation: reservation,
-        _permit: permit,
-    };
-    let started = call.started;
-    let limit = start_limit(&call.daemon, &resolved);
-    let response = begin(&call, limit, sending.send()).await?;
+    upstream
+}
+
+async fn relay_response(
+    call: Call,
+    response: reqwest::Response,
+    lease: Option<LocalLease>,
+    options: RequestOptions,
+) -> Result<Response, ApiError> {
     let status = response.status();
     if !status.is_success() {
         call.abandon();
         let text = response.text().await.unwrap_or_default();
-        return Err(ApiError::upstream(status.as_u16(), &failure_detail(&text)));
+        let recovery = lease
+            .as_ref()
+            .and_then(|lease| lease.failure_reporter.as_ref())
+            .filter(|_| status.is_server_error())
+            .and_then(|report| report(&text));
+        let detail = recovery.unwrap_or_else(|| failure_detail(&text));
+        return Err(ApiError::upstream(status.as_u16(), &detail));
     }
-    if streaming {
-        return Ok(stream(call, response, lease, wants_usage));
+    if options.streaming {
+        return Ok(stream(call, response, lease, options.wants_usage));
     }
     let mut answer: Value = match response.json().await {
         Ok(answer) => answer,
@@ -270,7 +329,7 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         .flatten()
         .map(|choice| text_length(&choice["message"]))
         .sum();
-    call.finish(usage, reply_chars, Some(started.elapsed()));
+    call.finish(usage, reply_chars, Some(call.started.elapsed()));
     if let Some(object) = answer.as_object_mut() {
         object.insert("model".into(), json!(call.id));
         // llama.cpp's timing report is the runtime's own business.
@@ -540,6 +599,16 @@ async fn pump(
             let Ok(mut value) = serde_json::from_str::<Value>(&payload) else {
                 continue;
             };
+            if let Some(error) = stream_failure(&value["error"]) {
+                let recovery = lease
+                    .as_ref()
+                    .and_then(|lease| lease.failure_reporter.as_ref())
+                    .and_then(|report| report(error.diagnostic()));
+                let message = recovery.unwrap_or_else(|| error.to_string());
+                let failure = ApiError::upstream(502, &message);
+                deliver(&send, event(&failure.to_json())).await;
+                break 'relay;
+            }
             let carries_usage = value.get("usage").is_some_and(|usage| !usage.is_null());
             if let Some(read) = read_usage(&value) {
                 usage = Some(read);

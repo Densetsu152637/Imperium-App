@@ -4,15 +4,16 @@
 //! is refused when a rule denies it, and commits only the session's files; opening a pull
 //! request asks first too.
 
+mod common;
+
+use common::git::without_crlf as git;
+use common::rpc::reply_message_30 as call;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::methods::{
     SessionReviewCommitResult, SessionReviewHunkResult, SessionReviewPullRequestResult,
     SessionReviewResult,
@@ -20,31 +21,6 @@ use imperium_protocol::methods::{
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.autocrlf=false",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 const BEFORE: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n";
 const AFTER: &str = "1\nTWO\n3\n4\n5\n6\n7\n8\n9\n10\n11\nTWELVE\n";
@@ -69,9 +45,7 @@ fn repository() -> tempfile::TempDir {
 /// `edit` deletes `b.txt` and writes `a.txt` (two far-apart changes) and `new.txt`.
 async fn serve(repo: PathBuf) -> String {
     let repo = Arc::new(repo);
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
             let repo = Arc::clone(&repo);
             async move {
                 let messages = body["messages"].as_array().cloned().unwrap_or_default();
@@ -111,12 +85,7 @@ async fn serve(repo: PathBuf) -> String {
                     format!("data: {chunk}\n\ndata: [DONE]\n\n"),
                 )
             }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 fn daemon(home: &Path, url: &str, commit_rule: Option<&str>) -> Arc<DaemonState> {
@@ -137,32 +106,8 @@ fn daemon_with(home: &Path, url: &str, extra: &[(&str, &str)]) -> Arc<DaemonStat
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [permissions]\nrules = [{rules}]\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let response: Response = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)
-            .await
-            .expect("a reply within 30 s"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match response.outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 async fn ok<T: serde::de::DeserializeOwned>(

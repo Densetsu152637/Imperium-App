@@ -25,7 +25,7 @@ type Step =
   | { kind: "installing"; preview: ModPreview; trust: boolean }
   | { kind: "done"; summary: string };
 
-export function ModInstallDialog({ client, onInstalled, onClose }: { client: Caller | null; onInstalled: () => void; onClose: () => void }) {
+export function ModInstallDialog({ client, onInstalled, onClose, server = false }: { client: Caller | null; server?: boolean; onInstalled: () => void; onClose: () => void }) {
   const [source, setSource] = useState<ModSource>({ source: "" });
   const [step, setStep] = useState<Step>({ kind: "source" });
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function ModInstallDialog({ client, onInstalled, onClose }: { client: Cal
   const install = async (preview: ModPreview, trust: boolean) => {
     setError(null);
     setStep({ kind: "installing", preview, trust });
-    const outcome = await installMod(userCaller, source, preview, trust);
+    const outcome = await installMod(server && client ? client : userCaller, source, preview, trust && !server);
     if (outcome.kind === "installed") {
       setStep({ kind: "done", summary: installedSummary(preview, outcome.result) });
       onInstalled();
@@ -102,8 +102,8 @@ export function ModInstallDialog({ client, onInstalled, onClose }: { client: Cal
                   </Fragment>
                 ))}
               </dl>
-              {shown.main_context && <Notice tone="warn">{TRUST_WARNING}</Notice>}
-              {step.kind === "preview" && step.refused && (
+              {!server && shown.main_context && <Notice tone="warn">{TRUST_WARNING}</Notice>}
+              {!server && step.kind === "preview" && step.refused && (
                 <Notice tone="warn" title="Not trusted; nothing was installed">
                   {step.refused}
                 </Notice>
@@ -113,7 +113,7 @@ export function ModInstallDialog({ client, onInstalled, onClose }: { client: Cal
                   {shown.installed ? "Update" : "Install"}
                   {shown.main_context ? " sandboxed" : ""}
                 </button>
-                {shown.main_context && (
+                {!server && shown.main_context && (
                   <button className="primary" disabled={busy} onClick={() => void install(shown, true)}>
                     Trust and install
                   </button>
@@ -131,7 +131,7 @@ export function ModInstallDialog({ client, onInstalled, onClose }: { client: Cal
               </div>
             </>
           )}
-          {step.kind === "installing" && step.trust && <p className="muted">Waiting for your operating system's confirmation…</p>}
+          {!server && step.kind === "installing" && step.trust && <p className="muted">Waiting for your operating system's confirmation…</p>}
         </>
       )}
       {error && <Notice tone="danger">{error}</Notice>}

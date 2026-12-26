@@ -154,7 +154,7 @@ fn record(h: &Holding, acquired_at_ms: u64, image: &str, started_ms: u64) -> Str
 /// crash does not keep the record alive.
 fn identity(pid: u32) -> Option<(String, u64)> {
     let pid = sysinfo::Pid::from_u32(pid);
-    let mut system = sysinfo::System::new();
+    let mut system = sysinfo::System::new().ok()?;
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     let process = system.process(pid)?;
     let name = process.name().to_string_lossy().into_owned();

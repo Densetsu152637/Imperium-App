@@ -1,6 +1,8 @@
 //! The daemon's pet as its clients see it: a paired phone and a local client get the same
 //! `pet.state` with the daemon's clock, and requests and schedules outside any session move it.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,15 +39,7 @@ fn daemon(home: &tempfile::TempDir, sleep_after_minutes: u64, extra: &str) -> Ar
         {extra}
         "#
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home.path()), settings, None)
 }
 

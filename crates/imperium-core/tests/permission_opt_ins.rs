@@ -2,6 +2,8 @@
 //! `permissions.check_redirect_targets`, `permissions.accept_edits_commands`): off by default,
 //! and `user_only`, so only the user's own process turns one on.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,15 +20,7 @@ const KEYS: [&str; 3] = [
 fn daemon(home: &Path) -> Arc<DaemonState> {
     let config = "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \
                   \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n";
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
@@ -35,8 +29,9 @@ fn try_call(
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let Some(Response { outcome, .. }) = connection.handle_text(&frame.to_string()).response else {
+    let Some(Response { outcome, .. }) =
+        common::rpc::request(connection, 1, method, params).response
+    else {
         panic!("no reply to {method}");
     };
     match outcome {

@@ -4,12 +4,14 @@
 //! sessions in the default permission mode, and in `off` mode it does nothing on its own. Fake
 //! models stand in for every agent.
 
+mod common;
+
+use common::http::sse;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_api::Load;
 use imperium_core::{Connection, DaemonState, ManualLoad};
 use imperium_protocol::agents::EnvironmentAgent;
@@ -17,14 +19,9 @@ use imperium_protocol::initiative::{Initiative, NoticeKind, SuggestionStatus};
 use imperium_protocol::jsonrpc::{Notification, Outcome, Response};
 use imperium_protocol::methods::{EnvironmentCreateParams, EnvironmentInfo};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 const SOURCE: &str = "docs/backlog.md#next";
 const BRIEF: &str = "Start the next unfinished item of the roadmap and improve my timeline";
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn call_body(name: &str, arguments: Value) -> String {
     sse(
@@ -59,9 +56,7 @@ fn content(message: &Value) -> String {
 /// another; when a user asks it to start something it does. Every other session (one the agent
 /// started, or the user's) answers with what it was told.
 async fn fake_model(log: Log, hold: Hold, hold_reports: Hold) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
             let log = Arc::clone(&log);
             let hold = Arc::clone(&hold);
             let hold_reports = Arc::clone(&hold_reports);
@@ -364,12 +359,7 @@ async fn fake_model(log: Log, hold: Hold, hold_reports: Hold) -> String {
                 };
                 ([("content-type", "text/event-stream")], reply)
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 struct Fixture {
@@ -418,15 +408,7 @@ async fn fixture(mode: Initiative, extra: &str) -> Fixture {
         )
         .await
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon = DaemonState::new(
         imperium_config::Paths::under(home.path()),
         settings.clone(),
@@ -574,8 +556,7 @@ fn outcome(response: Response) -> Result<Value, String> {
 }
 
 fn rpc(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     outcome(handled.response.expect("an immediate reply"))
 }
 
@@ -1985,9 +1966,7 @@ fn restricted_connections_do_not_hear_about_initiative() {
     let home = tempfile::tempdir().unwrap();
     let daemon = DaemonState::new(
         imperium_config::Paths::under(home.path()),
-        imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-            .settings()
-            .unwrap(),
+        common::config::default_settings(),
         None,
     );
     let full = Connection::new(Arc::clone(&daemon));
@@ -2004,9 +1983,7 @@ fn a_subscription_narrows_initiative_notifications_but_never_reaches_a_restricte
     let home = tempfile::tempdir().unwrap();
     let daemon = DaemonState::new(
         imperium_config::Paths::under(home.path()),
-        imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-            .settings()
-            .unwrap(),
+        common::config::default_settings(),
         None,
     );
     let changed = Notification::new("initiative.changed", json!({}));

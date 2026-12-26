@@ -5,8 +5,17 @@
 //! (the checkout's `origin` names the GitHub repository and `insteadOf` reaches the bare one),
 //! and the model is a scripted server.
 
+mod common;
+
+use common::git::review_repo as setup_repo;
+
+use common::rpc::reply_result_20 as exchange;
+
+use common::config::fake_daemon_with_settings as daemon;
+
+use common::git::plain as git;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,7 +26,7 @@ use imperium_core::{Connection, DaemonState, SessionOptions};
 use imperium_engine::Session;
 use imperium_github::{HttpGitHub, StaticToken};
 use imperium_github_fake::FakeGithub;
-use imperium_protocol::jsonrpc::{Notification, Outcome};
+use imperium_protocol::jsonrpc::Notification;
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -27,21 +36,6 @@ const TOKEN: &str = "ghp_REVIEWWAKESENTINEL0123456789abcdef";
 const REPO: &str = "owner/repo";
 const URL: &str = "https://github.com/owner/repo/pull/7";
 const REPLY_MARKER: &str = "<!-- imperium-auto-fix -->";
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 fn sse(chunk: &Value) -> String {
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
@@ -133,40 +127,6 @@ async fn fake_model(wake: Vec<(&'static str, Value)>, later: Vec<(&'static str, 
     }
 }
 
-/// A bare `origin` with a pushed `feature` branch and a clone on it.
-fn setup_repo(root: &Path) -> (PathBuf, PathBuf) {
-    let origin = root.join("origin.git");
-    let clone = root.join("clone");
-    std::fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "--bare", "-q"]);
-    git(
-        root,
-        &[
-            "clone",
-            "-q",
-            origin.to_str().unwrap(),
-            clone.to_str().unwrap(),
-        ],
-    );
-    git(&clone, &["config", "user.name", "Test"]);
-    git(&clone, &["config", "user.email", "test@example.com"]);
-    git(&clone, &["checkout", "-q", "-b", "feature"]);
-    std::fs::write(clone.join("greeting.txt"), "hello").unwrap();
-    git(&clone, &["add", "-A"]);
-    git(&clone, &["commit", "-q", "-m", "add greeting"]);
-    git(&clone, &["push", "-q", "-u", "origin", "feature"]);
-    // A binding is checked against the checkout's `origin`, so it names the GitHub repository;
-    // git still reaches the bare repository through `insteadOf`.
-    let bare = origin.display().to_string().replace('\\', "/");
-    let github = "https://github.com/owner/repo.git";
-    git(&clone, &["config", "remote.origin.url", github]);
-    git(
-        &clone,
-        &["config", &format!("url.{bare}.insteadOf"), github],
-    );
-    (origin, clone)
-}
-
 /// Another clone of `origin`, for a commit that someone else pushes to `feature`.
 fn push_from_elsewhere(root: &Path, file: &str) {
     let other = root.join("other");
@@ -192,47 +152,9 @@ fn push_from_elsewhere(root: &Path, file: &str) {
     git(&other, &["push", "-q", "origin", "feature"]);
 }
 
-fn daemon(home: &Path, model: &str, extra: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{model}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
 fn attach(daemon: &Arc<DaemonState>, fake: &FakeGithub) {
     let github = HttpGitHub::new(&fake.url(), Arc::new(StaticToken::new(TOKEN))).unwrap();
     daemon.pr_monitor().attach(Arc::new(github));
-}
-
-async fn exchange(
-    connection: &mut Connection,
-    id: i64,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let response = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    };
-    match response.outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 /// What a wake announced and asked.

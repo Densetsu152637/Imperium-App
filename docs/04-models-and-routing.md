@@ -961,10 +961,24 @@ model and the machine allow (`imperium-local/src/context.rs`):
   layers to the CPU as before (a pinned `8 × 40960` pool of a 4B model on a card with 8 GB free
   used to start with 5 of 36 layers on the GPU; it now starts with all 36 and about 133k
   tokens). Only when the weights and that minimum do not fit are layers split between GPU and
-  RAM as before; `max_gpu_layers` and a CPU-lane pin are respected (the pool then fits what
-  those placements leave). The Local models page shows the layers on the GPU (*36/36 layers on
+  RAM; the pool then takes no layer from the GPU that a working context of 65,536 tokens (or the
+  model's own, if smaller) leaves there, unless a `context` or `pool_tokens` is set.
+  `max_gpu_layers` and a CPU-lane pin are respected (the pool then fits what
+  those placements leave). Two parts of a model are planned where llama.cpp really puts them:
+  the per-layer token embeddings (`per_layer_token_embd`, an input table that can be a third of
+  the file) count as RAM, never as VRAM, and the recurrent state of a hybrid mixture-of-experts
+  model counts once per slot when its header gives `full_attention_interval` and the `ssm.*`
+  sizes (other hybrids are not covered). A load that has to cut the pool below what the model was sized for says
+  so in its `model.residency` event (*cut from N to fit the memory free now*).
+  A server that runs out of GPU memory as it starts is not started the same way again: the model
+  is planned with 1 GiB of GPU memory left free, then 3 GiB (experts go to RAM, the pool is cut, or
+  layers leave the GPU), and what worked, never more than 3 GiB, is left free in later loads. It
+  does not count as memory the model holds, and the next load does without it an hour later, or once
+  the GPU has got as much more, or when the model's settings or file change. A benchmark's measured factor corrects only the memory it was measured
+  against; one stored by a version that counted those parts of the model otherwise is ignored for
+  such a model until it is measured again. The Local models page shows the layers on the GPU (*36/36 layers on
   GPU*) and says when the rest run on the CPU.
-- **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, today's behaviour) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed` stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Computed from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet, so the default stays `context` until they show `speed` better. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
+- **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, for a long memory) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed`, for users who prefer decode speed, stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Planned, not measured, from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet. Planned, not measured, for the 35B hybrid model of #876 (Q3, 41 layers) on a 16 GB card with 13,110 MiB free, with every layer on the GPU either way: `context` gives a pool of 411,622 tokens with the experts of all 41 layers in RAM, `speed` one of 82,939 tokens with the experts of 18 of them on the GPU. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
 - **Slots are not reservations.** With `--kv-unified` every sequence takes cells from the one
   pool as it needs them, so `--parallel` itself costs almost nothing (a little per-slot state).
   Models start with a high slot ceiling (`slots`, also written `max_slots`, default the larger of
@@ -1172,13 +1186,41 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   model's server gone takes no slot on it and waits; the controller (on that signal or its next
   look) unloads it with reason `crashed` (`detail` says how it ended), whoever held it, since
   nothing can be saved from a dead server; the waiting call, or the next one, loads it again. A
-  model that crashes again within 10 minutes stays down before it is reloaded:
-  0 s after the first crash, then 5 s, doubling to at most 5 minutes
-  (`ResidencyPolicy::crash_backoff`), so a server that dies as it loads does not spin. Calls
-  holding a slot when the server died fail as before.
+  model that crashes again within 10 minutes stays down before it is reloaded.
+  The first crash has no delay. The next waits 5 seconds, then the delay doubles
+  up to 5 minutes (`ResidencyPolicy::crash_backoff`).
+  A reported graphics device loss or three GPU server crashes in one minute pause
+  automatic loading. That window includes crashes before the server is ready when
+  there is no startup diagnostic. Paused models are skipped as draft models.
+  An inference stream can report device loss after
+  sending part of its answer. The model row and calls asking for it show why.
+  Once the GPU is ready, choose **Test** in Local models or run
+  `imperium models test <model>` from your own local terminal. A successful start
+  clears the pause and updates open desktops.
+- **Server operator recovery.** The daemon keeps pauses across restarts in
+  `gpu-recovery/paused.json` under its data directory. Once the GPU is ready,
+  stop the service, remove only the matching `model_id` entry from the JSON
+  file’s `paused` array. If `gpu-recovery/clearing.json` contains the same model,
+  remove the matching entry from its `paused` array too. This second file keeps an
+  interrupted clearance paused. Start the service with the same data volume.
+  Keep both files' versions, private permissions and all other entries. A restart
+  alone leaves the pause in place. On Windows the daemon uses the journal only when no
+  other account can change it, or swap one of the folders above it. Entries for SYSTEM,
+  Administrators, the daemon account and the packaged apps it runs are normal, and so
+  are other accounts' read rights. A journal that fails this check, or cannot be read,
+  never stops models from loading: the daemon logs the cause once and keeps pauses in
+  memory until it restarts. The pause message says when a pause was not saved. If a
+  successful **Test** cannot be recorded, the model loads, but the old entry can pause
+  it again after a restart. Restore journal access while the service is stopped.
+  The journal is
+  protected from agent file tools and OS- or container-isolated commands.
+  An operator with data-volume access, and code already trusted to run with the
+  daemon account’s unrestricted filesystem rights, can edit it.
 - **The budget follows the machine.** Every 30 s the controller reads the free VRAM (and, while
   no model is loaded, the available RAM) the way the start did, `[hardware]` overrides included,
-  and moves the budget when it changed by 512 MiB or more: VRAM is what is free plus what the
+  and moves the budget when it changed by 512 MiB or more. A reading taken while a model loads or
+  is swapped out is dropped and taken again on the next look, since the leaving server still holds
+  memory no loaded model accounts for. VRAM is what is free plus what the
   loaded models hold, so memory another program takes (a training run, a game) or gives back is
   planned around. RAM is not read while a model is loaded, since weights are memory-mapped and
   prompt caches fill lazily; a reading with no GPU where the start found one keeps the VRAM
@@ -1192,7 +1234,9 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   default): for each running llama.cpp model it runs the same planner a load uses, beside the
   other loaded models, on the current budget (free VRAM plus what the model already holds). If
   that puts every layer on the GPU, or at least a quarter more layers than it runs with, and
-  the KV pool does not shrink, the model is upgraded: new calls wait (*making room*) while its
+  the KV pool does not shrink (a smaller one is taken from no layer on the GPU at all, or for every
+  layer with 65,536 tokens or room for the largest call of the last hour, and never one that call
+  does not fit), the model is upgraded: new calls wait (*making room*) while its
   running calls drain, for at most 60 s (calls that outlive it end the attempt: new calls are
   served again and the next one waits the 5 minute cooldown, doubled for each failed drain in a
   row, up to 30 minutes); its saved slots are written as for any restart, the server restarts
@@ -1213,7 +1257,8 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   `holder`, `reason`, `ok`, `detail`, `seconds`, `bytes`). Reasons: `call`, `resume`, `room`,
   `more_gpu`, `swap_gain`, `gpu_rule`, `critic`, `aged`, `idle`, `config`, `grow`, `shrink`,
   `experts_to_ram`, `experts_to_gpu` (see [expert offload](#mixture-of-experts-expert-offload-implemented)), `promote`,
-  `request`, `yield`, `stopped`, `budget`, `crashed`. An eviction's `detail` names the model it made room
+  `request`, `yield`, `stopped`, `budget`, `crashed`. A `pause` action can report a device-loss
+  diagnostic that arrived after the server was retired. An eviction's `detail` names the model it made room
   for, a load's its placement. `model.swapped_out` keeps its coarser reasons (every eviction for
   a load is `room`).
 
@@ -1563,10 +1608,9 @@ listed but unavailable, as before; the `problem` text says to run the command.
 
 #### NCM models: ncm-server (implemented, stage 1)
 
-Princeps, Imperium's own local model (`princeps-ncm-250m`, a Next Concept Model, and the token
-baseline `princeps-tok-250m`), is one safetensors file served by `ncm-server` from
-Imperium-Models (`models/ncm/runtime`). Emperor and Consul are harness
-profiles over it, not models.
+Imperium serves the local Princeps models with `ncm-server`. Each model uses a single
+safetensors file, including the Next Concept Model `princeps-ncm-250m` and the token
+baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
 
 - **Detection.** A `.safetensors` file outside a Hugging Face folder is read for its header:
   the 8-byte length, then at most 1 MiB of JSON. It is an NCM model only when
@@ -1577,9 +1621,9 @@ profiles over it, not models.
   too large, runs past the file, is not JSON, names another `ncm_format`, or has an
   out-of-range number is listed with a `problem` and never loaded; so is one without
   `tokenizer.json` beside it. Hugging Face folders stay vLLM's and GGUF files llama.cpp's.
-- **The server.** There are no release builds yet. The user builds `ncm-server`
-  (`cargo build --release -p ncm-server --features cuda` in Imperium-Models `models/ncm` for an
-  NVIDIA GPU, or without `--features cuda` for a CPU-only build) and approves it with
+- **The server.** Imperium uses a build the user supplies. Run
+  `cargo build --release -p ncm-server` in the server's Cargo workspace and add
+  `--features cuda` for an NVIDIA GPU build. Approve the executable with
   `imperium runtime ncm use <path>`, at a terminal only: there is no `--yes`, and the command
   refuses to run without an interactive terminal, so a script, a pipe or an agent cannot approve
   a binary. It shows the file's path, size and SHA-256 without running it, and refuses a
@@ -1599,12 +1643,12 @@ profiles over it, not models.
   removed). `imperium runtime ncm status` shows the approved build.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
-  agent file tools in every mode, and a command line naming it asks every time;
-  `imperium runtime ncm use` is floored (it asks in every permission mode, every time, and no
-  allow rule or "always" answer lifts it) and refuses in a process an agent's command started
-  (`refuse_for_agents`, the same as `runtime vllm setup|remove`); and the daemon answers
-  `config.set` of `runtime.ncm.custom_path` and the other runtime changes only to a process of
-  the user's own. These are **guards, not boundaries**
+  agent file tools in every mode, and a command line naming it asks every time in modes that
+  permit execution. `imperium runtime ncm use` also asks every time in those modes, and the
+  CLI refuses approval from a process an agent started. Plan mode refuses execution. Agent
+  commands to set or unset `runtime.ncm.*` are refused in every mode. On a desktop daemon,
+  the `config.set` RPC requires the user's own local connection for these keys, including
+  when the value is null to unset a key. These are **guards, not boundaries**
   ([05](05-tools-and-isolation.md)). The recorded residuals: another process of the same user
   running outside Imperium's tools can write the data folder, and with it `user.json` and a
   matching copy; the command-line floor reads text, so an interpreter or script that builds the
@@ -1613,57 +1657,52 @@ profiles over it, not models.
   remains. The hash and folder checks defend against accidents, stale copies and a swapped
   file, not against a same-user process that can also rewrite the record. The only boundary is
   the OS or container isolation tier.
-- **Launch.** Every launch runs the approved copy, never the original. Its folder must hold the
-  executable and nothing else (a file dropped there, such as a DLL Windows would load from the
-  executable's folder first, refuses the launch until the build is approved again, which clears
-  the folder); the copy is re-hashed, off the async threads, through a handle held for the
-  server's life (on Windows opened without write or delete sharing, so it cannot be replaced
-  while the server runs; on Linux the server is executed from that same open descriptor,
-  `/proc/self/fd/N`, so the file that was hashed is the file that runs and a swap of the path
-  between the check and the exec changes nothing; macOS keeps that short gap); and the server's
-  working directory is that folder. A DLL left beside
-  the original binary is never loaded. The line is `--model <file> --tokenizer
-  <dir>/tokenizer.json --host 127.0.0.1 --ctx-size <context> --parallel 1 --n-gpu-layers <0|999>
-  --device <cpu|cuda> --alias <id>`, then `runtime.ncm.extra_args`, then the port. The
-  published `ncm-server` has no `--quant` or `--speculate`, so there are no `runtime.ncm.quant`
-  or `runtime.ncm.speculate` settings until it does (a quantised file loads by its own layout). `--host` and `--port` (with abbreviations and `=`
-  forms) are refused in `runtime.ncm.extra_args` when the settings load and dropped from any
-  extra arguments at launch. The child starts with an environment allowlist only: `PATH`,
-  `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` (CubeCL reads NVRTC's headers from it) and
-  `CUDA_VISIBLE_DEVICES`, plus `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`,
-  `LD_LIBRARY_PATH`, `CUDA_HOME` and `CUDA_ROOT` on Unix; every other variable, `CUBECL_*` and
-  secrets included, is dropped. Readiness is `/health` answering 200 (503 while loading); the
-  log is `<data>/logs/ncm-<id>.log`.
-- **A server that stops serving.** After an internal engine error `ncm-server` keeps running but
-  answers 503 to every request, `/health` included. A loaded server's `/health` is asked every
-  2 s, each answer allowed 2 s; a 503, or three timeouts in a row (a hung server), counts as a
-  crash: the supervisor stops the process, records the unload with reason `crashed`, and the
-  next call loads the model again. Any answer resets the count, and a refused connection is left
-  to the process check.
-- **Memory and slots.** A model goes wholly on the GPU or wholly on the CPU, never split by
-  layer. `runtime.ncm.device = "auto"` uses the GPU only when the approved build has CUDA (read
-  when the daemon starts) and the model fits there, else the CPU; `cuda` and `cpu` force one, and
-  a launch on the GPU with a build approved without CUDA is refused with what to change. The CPU
-  lane takes `ncm:` rows. The footprint is the file size twice for a dense file (its weights are
-  cast to f32 on the CPU) or once for a quantised one (`ncm_quant`), plus the cache at f32, from
-  the NCM session's published sizes (about 1 GiB at 1M tokens for the NCM, 5 GiB for the token
-  baseline, in bf16), plus the usual overhead. `ncm-server` runs one request at a time, so it
-  gets one slot and the whole context (`runtime.ncm.context`, 32768 by default); further calls,
-  the Emperor and Consul profiles' included, queue in Imperium. Every lease carries
-  `max_tokens`, because the server would otherwise generate to the end of its context.
-- **Requests.** The agent loop never sends `tool_choice`, `stop` or `response_format`. Through
-  the OpenAI-compatible API, a `tool_choice` other than `none` or `auto` falls back to `auto`,
-  and `stop` and `response_format`, which `ncm-server` does not implement, are not sent. Its
-  `reasoning_content` is read as reasoning.
-- **Not yet:** the release download and verification (stage 2b, once Imperium-Models
-  publishes releases), the `ncm-live` workflow, a held-descriptor exec on Linux (the copy is
-  run by path there, defended by the data folder), refusing a binary inside any project folder
-  (only the session workspaces, the worktree folder and the temporary folders are known to the
-  CLI), confirming CUDA from `/props` (today's `ncm-server --version` prints only `0.0.0`, so the
-  user is asked), and the catalogue rows and `princeps` tag. Tests cover
-  detection, the launch line, the allowlist, approval, the copy folder and tamper refusal, the
-  503 watch and the queueing with a fake launcher; nothing here has run against a real
-  `ncm-server`.
+- **Launch.** Imperium verifies the approved copy before each launch. Its directory must
+  contain only the executable. The launcher re-hashes the file off the async worker
+  threads and keeps the verification handle open for the life of the server. On Linux it
+  launches through `/proc/<daemon-pid>/fd/N`, so the same file the daemon hashed is
+  executed even when a resource-cap launcher starts it. On Windows the handle denies
+  writes and deletes while open. On macOS the launcher runs the copy by path, leaving
+  a short gap between verification and execution. The working directory is the copy's
+  directory. Shared-library lookup follows the platform loader and the allowed environment.
+  The adapter passes `--model <file> --tokenizer <dir>/tokenizer.json --host 127.0.0.1
+  --ctx-size <pool-tokens> --parallel 1 --n-gpu-layers <0|999> --device <cpu|cuda> --alias <id>`.
+  It appends `runtime.ncm.extra_args` followed by any per-model extra arguments, then the
+  launcher appends the chosen port. Settings validation rejects `--host` and `--port`
+  in `runtime.ncm.extra_args`, including abbreviations and `=` forms. The adapter also
+  strips those options from the combined extra arguments. The child inherits only
+  `PATH`, `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` and `CUDA_VISIBLE_DEVICES`, plus
+  `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`, `LD_LIBRARY_PATH`,
+  `CUDA_HOME` and `CUDA_ROOT` on Unix. A successful `/health` response marks the server ready.
+  The log is `<data>/logs/ncm-<id>.log`.
+- **A server that stops serving.** Imperium polls `/health` every 2 s after startup, with a
+  2 s timeout. A 503 or three consecutive timeouts while the server still accepts connections
+  counts as a crash. The supervisor stops the process, records the unload with reason
+  `crashed` and can load the model again on a later call. An HTTP response resets the
+  timeout count. The process check handles refused connections.
+- **Memory and slots.** The adapter places the model entirely on one device.
+  `runtime.ncm.device = "auto"` uses the GPU if the approved build was recorded with CUDA
+  and the model fits. Otherwise it uses the CPU. Set `runtime.ncm.device = "cpu"` to
+  require CPU execution or `"cuda"` to require the GPU. A CUDA launch with a build
+  approved as CPU-only is refused. The catalog CPU lane (`placement = "cpu"`) applies
+  to local `llamacpp:` rows. The planner budgets twice the size of a dense file or the
+  size of a quantised file (`ncm_quant`), plus an f32 cache estimate and runtime overhead.
+  Imperium plans one slot and passes the effective token pool as `--ctx-size`.
+  `runtime.ncm.context` defaults to 32768. Sizing accounts for per-model settings, the
+  model's context limit and how much fits in memory. Calls waiting for the slot queue in
+  Imperium, regardless of profile. Every lease carries a `max_tokens` cap.
+- **Requests.** The agent chat client omits `tool_choice`, `stop` and `response_format`
+  from its chat requests. The OpenAI-compatible relay drops null fields and removes
+  `tool_choice` when `tools` is explicitly an empty array. After this filtering, the
+  NCM adapter preserves `none` and `auto` for `tool_choice`, maps other remaining choices
+  to `auto`, and drops `stop` and `response_format`. The chat client reads streamed
+  `reasoning_content` as reasoning when the server returns it. These are adapter rules.
+  The options supported by a particular server build depend on its version.
+- **Validation.** The [NCM CPU fixture](11-ci-cd.md#ncm-cpu-fixture) is designed to exercise
+  the approved launch path, loopback health and one fixed chat response on Windows and Linux.
+  A live run with a real `ncm-server` build and model is a separate validation step.
+  Managed runtime downloads, release verification and CUDA detection via `/props`
+  remain follow-up work.
 
 ## Hardware awareness
 
@@ -2031,7 +2070,7 @@ its host (every endpoint speaks Chat Completions):
 | Backend | What is sent |
 |---|---|
 | OpenAI and other OpenAI-compatible services | `reasoning_effort`: `low`, `medium`, `high` (`max` is sent as `high`, the highest level every server accepts) |
-| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
+| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). No `reasoning_effort` goes beside a switch that is off, whoever set it: Qwen4's template refuses the pair (HTTP 500). A server whose template (`GET /props`) does not read the switch still gets the effort, as it is all such a model takes; a local server without `/props` (vLLM, Ollama) does not show its template and loses the effort when thinking is off. Settings an evaluation gives an endpoint on another machine are sent as written. A template may also name the levels it knows and refuse the rest: Qwen4's knows `xhigh`, `high`, `low` and `off`, and no `medium`, the default effort. When it lists them in a `reasoning_effort not in (...)` test whose branch raises an exception, a level it does not know is sent as the nearest it does (the higher of two as near, so `medium` as `high`), never as `off`. The [thinking allowance](#thinking-allowance-of-local-models) stays that of the effort chosen. Session summaries and `set_effort` answers name the level sent as `effort_sent` when it differs: for Imperium's own models at once, from the model file, and for a configured server once a call of the native loop has shown it. A session run by a Ratio harness on a configured server shows none, since only the native loop records the level. An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
 | OpenRouter (`openrouter.ai`) | `reasoning: {"effort": ...}`, `max` included |
 | Anthropic (`api.anthropic.com`, its OpenAI-compatible endpoint, which ignores `reasoning_effort`) | `thinking: {"type": "enabled", "budget_tokens": N}` with 1024, 4096, 12288 or 24000 tokens; `max_tokens` is set to the budget plus 8000 when the call sets none, and a smaller cap shrinks the budget (no thinking below 1024). Claude 5 models think adaptively whatever the budget |
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |

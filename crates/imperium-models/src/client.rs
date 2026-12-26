@@ -76,8 +76,7 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
         Box::pin(async move {
             Ok(SeamCompletion {
                 completion: self.stream_deltas(request, on_delta).await?,
-                logprobs: None,
-                enforced: None,
+                ..SeamCompletion::default()
             })
         })
     }
@@ -304,7 +303,14 @@ impl ChatClient for LlamaCpp {
         request: ChatRequest<'a>,
         on_text: &'a mut (dyn FnMut(&str) + Send),
     ) -> ChatFuture<'a> {
-        self.chat.stream(request, on_text)
+        Box::pin(async move {
+            let mut on_delta = |delta: StreamDelta<'_>| {
+                if let StreamDelta::Text(text) = delta {
+                    on_text(text);
+                }
+            };
+            self.stream_deltas(request, &mut on_delta).await
+        })
     }
 
     fn stream_deltas<'a>(
@@ -312,7 +318,12 @@ impl ChatClient for LlamaCpp {
         request: ChatRequest<'a>,
         on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
     ) -> ChatFuture<'a> {
-        self.chat.stream_deltas(request, on_delta)
+        // Through the seam, whose support marks the request as one to a llama.cpp server.
+        Box::pin(async move {
+            let seam = RequestSeam::default();
+            let sent = self.stream_seam(request, &seam, on_delta).await?;
+            Ok(sent.completion)
+        })
     }
 
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {
@@ -539,7 +550,12 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
     builder.build().ok()
 }
 
-/// Whether `base_url` points at this machine, where a llama.cpp server may answer `/tokenize`.
+/// Whether `base_url` points at this machine, where a llama.cpp server may answer.
+pub(crate) fn on_this_machine(base_url: &str) -> bool {
+    loopback_addresses(base_url, &system_resolver).is_some()
+}
+
+/// [`on_this_machine`] with the addresses `resolve` gives.
 #[cfg(test)]
 fn is_loopback(base_url: &str, resolve: Resolver<'_>) -> bool {
     loopback_addresses(base_url, resolve).is_some()

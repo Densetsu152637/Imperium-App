@@ -1,5 +1,7 @@
 # 15 — Mobile app and remote sessions
 
+For the desktop app's pinned TLS and SSH profiles, see [Desktop server connections](07-desktop-ui.md#desktop-server-connections).
+
 A phone app lets users follow and drive sessions running on their own computers. The computer
 does all the work; the phone is a client of its daemon, like the desktop app.
 

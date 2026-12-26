@@ -2,11 +2,11 @@
 //! every connected client is notified when it completes. Then the tasks clients store: they are
 //! checked, kept across a restart, and not started.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use futures_util::{SinkExt, StreamExt};
 use imperium_core::{AccessToken, Connection, DaemonState};
 use imperium_protocol::PROTOCOL_VERSION;
@@ -19,20 +19,14 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// A model that answers every request with a short report.
 async fn fake_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            let chunk = json!({"choices":[{"delta":{"content":"Triaged 3 issues."}}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_completions(|| async {
+        let chunk = json!({"choices":[{"delta":{"content":"Triaged 3 issues."}}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 #[tokio::test]
@@ -67,15 +61,7 @@ async fn schedules_run_without_a_window_and_notify_clients() {
         "#,
         model = fake_model().await
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -173,15 +159,7 @@ fn daemon_in(home: &tempfile::TempDir, extra: &str) -> Arc<DaemonState> {
         action = {{ project = "{folder}", agent = "ping" }}
         "#
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let daemon = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     daemon.start_scheduler();
     daemon

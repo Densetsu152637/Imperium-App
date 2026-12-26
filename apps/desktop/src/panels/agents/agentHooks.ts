@@ -15,7 +15,7 @@ import type {
 } from "@imperium/protocol";
 
 import { type PermissionDraft, agentDraftDirty, nameProblem, nameTaken, notStartedNotice, openSuggestions, permissionsChanged, permissionsOfDraft } from "../../sessions/agents";
-import { userCaller, callGated } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -183,9 +183,9 @@ export function useAgentActions(client: DaemonClient | null, environment: Enviro
     const saved = agents.find((agent) => agent.id === draft.id)?.model ?? "";
     const model = draft.model === saved ? undefined : draft.model;
     const outcome: { created: EnvironmentAgentCreated | null; saved: boolean } = { created: null, saved: false };
-    const done = await run(async (_c, environment_id) => {
+    const done = await run(async (c, environment_id) => {
       if (draft.id === null) {
-        outcome.created = await userCaller.call<EnvironmentAgentCreated>("environments.agent_create", {
+        outcome.created = await wideningCaller(c).call<EnvironmentAgentCreated>("environments.agent_create", {
           environment_id,
           name,
           role: draft.role.trim(),
@@ -193,7 +193,7 @@ export function useAgentActions(client: DaemonClient | null, environment: Enviro
           model,
         });
       } else {
-        outcome.created = await userCaller.call<EnvironmentAgentCreated>("environments.agent_update", {
+        outcome.created = await wideningCaller(c).call<EnvironmentAgentCreated>("environments.agent_update", {
           environment_id,
           agent_id: draft.id,
           name,

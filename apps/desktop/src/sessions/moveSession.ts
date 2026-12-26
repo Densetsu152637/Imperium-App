@@ -4,6 +4,7 @@
 // session with the reason, and when the new project allows more than the old one it moves nothing
 // and says what, which the user agrees to before the second call (`session.move`).
 
+import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentInfo, SessionMoveParams, SessionMoveResult, SessionSummary } from "@imperium/protocol";
 
 import { callAsUser, type Bridge, type Caller } from "../daemon/userCall.ts";
@@ -22,7 +23,7 @@ export const UNSORTED = "unsorted";
 export const inNoProject = (summary: Pick<SessionSummary, "environment_id">): boolean => summary.environment_id === UNSORTED;
 
 /** The move being asked about: the session, and the project it was opened from, if any. */
-export type MoveAsk = { sessionId: string; to: string | null };
+export type MoveAsk = { client: DaemonClient; sessionId: string; to: string | null };
 
 /** A project the dialog offers. */
 export type MoveTarget = { value: string; label: string; description?: string; disabled?: boolean };

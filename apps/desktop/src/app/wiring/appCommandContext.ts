@@ -8,7 +8,8 @@ import { adjacentSession, listedIds } from "../../sessions/cycle";
 import { getLayout } from "../../layout/state";
 import { approvalCounts } from "../../sessions/approvals";
 import { resolvedTheme } from "../../settings/settings";
-import { SETTINGS_SECTIONS } from "../../settings/sections";
+import { insideTauri } from "../../daemon/connection";
+import { SERVERS_SECTION, SETTINGS_SECTIONS } from "../../settings/sections";
 import { PANELS } from "../panelCatalog";
 import type { PanelSet } from "../panels/context";
 import type { SessionActions } from "../sessions/useSessionActions";
@@ -75,7 +76,8 @@ export const commandListings = (ctx: CommandCtx) => {
     modelMarks: settings.modelMarks,
     panels: panelRows(ctx),
     approvalsWaiting: approvalCounts(data.approvals).waiting,
-    settingsSections: SETTINGS_SECTIONS,
+    // Saved servers belong to the desktop app; a browser preview has no such pane.
+    settingsSections: insideTauri() ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(({ id }) => id !== SERVERS_SECTION.id),
     theme: resolvedTheme(settings.theme),
     canCheckUpdates: !!updates,
   };

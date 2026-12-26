@@ -3,73 +3,25 @@
 //! at the daemon's start, and when a session starts in an environment; a folder that no
 //! environment has is left alone until one does; and running it again changes nothing.
 
+mod common;
+
+use common::config::environment;
+
+use common::http::record_system_prompt as fake_model;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{DaemonState, SessionOptions};
-use imperium_protocol::methods::EnvironmentCreateParams;
-use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-/// Answers every request "ok" and keeps the system prompt of each.
-async fn fake_model(prompts: Arc<Mutex<Vec<String>>>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let prompts = Arc::clone(&prompts);
-            async move {
-                let system = body["messages"][0]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                prompts.lock().unwrap().push(system);
-                (
-                    [("content-type", "text/event-stream")],
-                    sse(json!({"choices":[{"delta":{"content":"ok"}}]})),
-                )
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
 
 fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn environment(state: &DaemonState, name: &str, folder: &Path) -> String {
-    state
-        .environments()
-        .create(EnvironmentCreateParams {
-            name: name.into(),
-            folders: vec![folder.display().to_string()],
-            ..EnvironmentCreateParams::default()
-        })
-        .unwrap()
-        .id
 }
 
 fn memory_file(home: &Path, environment: &str) -> PathBuf {

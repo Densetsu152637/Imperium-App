@@ -1,6 +1,8 @@
 //! The same protocol over the local socket (a Unix domain socket, or a Windows named pipe),
 //! with the same token check.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,9 +27,7 @@ async fn start(token: &str) -> Daemon {
     let data = tempfile::tempdir().unwrap();
     let listener = imperium_ipc::Listener::bind(data.path()).unwrap();
     let address = listener.address();
-    let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-        .settings()
-        .unwrap();
+    let settings = common::config::default_settings();
     let state =
         imperium_core::DaemonState::new(imperium_config::Paths::under(data.path()), settings, None);
     tokio::spawn(imperium_core::serve_ipc(

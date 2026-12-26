@@ -1,6 +1,8 @@
 //! `personalities.list` against the daemon: personalities are found whatever the workflow
 //! switches say (docs/08-agent-policy.md#personalities).
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,21 +15,12 @@ fn daemon(home: &Path, workflow: &str) -> Arc<DaemonState> {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[workflow]\n{workflow}\n[memory]\nenabled = false\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
 fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response: Response = handled.response.expect("an immediate reply");
     match response.outcome {
         Outcome::Result(value) => value,

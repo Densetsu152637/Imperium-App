@@ -2,12 +2,15 @@
 //! resumable, takes a follow-up from the user, keeps its state in the session's folder, and that
 //! state is deleted with the session.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::rpc::error_code;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
+use imperium_core::Connection;
 use imperium_protocol::jsonrpc::{Outcome, Response, codes};
 use imperium_protocol::methods::{
     SessionAgentKnowledgeResult, SessionAgentResumeResult, SessionAgentsResult,
@@ -19,56 +22,33 @@ use tokio::sync::broadcast;
 /// Root: `delegate` spawns a subagent, a spawn result awaits it, its report ends the turn.
 /// Subagent: answers `sub: <message>`.
 async fn serve() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let subagent = messages[0]["content"]
-                .as_str()
-                .is_some_and(|system| system.starts_with("You are an Imperium subagent"));
-            let last = messages.last().cloned().unwrap_or_default();
-            let said = last["content"].as_str().unwrap_or_default().to_string();
-            let tool = |id: &str, name: &str, arguments: Value| {
-                json!({"tool_calls": [{"index": 0, "id": id,
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let subagent = messages[0]["content"]
+            .as_str()
+            .is_some_and(|system| system.starts_with("You are an Imperium subagent"));
+        let last = messages.last().cloned().unwrap_or_default();
+        let said = last["content"].as_str().unwrap_or_default().to_string();
+        let tool = |id: &str, name: &str, arguments: Value| {
+            json!({"tool_calls": [{"index": 0, "id": id,
                     "function": {"name": name, "arguments": arguments.to_string()}}]})
-            };
-            let delta = if subagent {
-                json!({"content": format!("sub: {said}")})
-            } else if said == "delegate" {
-                tool("spawn", "spawn_agent", json!({"brief": "look around"}))
-            } else if said.starts_with("started ") {
-                tool("await", "await_tasks", json!({}))
-            } else {
-                json!({"content": "ok"})
-            };
-            let chunk = json!({"choices": [{"delta": delta}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
+        };
+        let delta = if subagent {
+            json!({"content": format!("sub: {said}")})
+        } else if said == "delegate" {
+            tool("spawn", "spawn_agent", json!({"brief": "look around"}))
+        } else if said.starts_with("started ") {
+            tool("await", "await_tasks", json!({}))
+        } else {
+            json!({"content": "ok"})
+        };
+        let chunk = json!({"choices": [{"delta": delta}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
@@ -83,13 +63,6 @@ fn result<T: serde::de::DeserializeOwned>(response: Response) -> T {
     match response.outcome {
         Outcome::Result(value) => serde_json::from_value(value).unwrap(),
         Outcome::Error(error) => panic!("{error:?}"),
-    }
-}
-
-fn error_code(response: Response) -> i32 {
-    match response.outcome {
-        Outcome::Error(error) => error.code,
-        Outcome::Result(value) => panic!("expected an error, got {value}"),
     }
 }
 

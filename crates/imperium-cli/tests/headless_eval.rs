@@ -476,6 +476,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
         [
             "agent",
             "compactions",
+            "effort_sent",
             "endpoint_errors",
             "engine",
             "error",
@@ -752,6 +753,25 @@ async fn a_variant_changes_what_the_model_is_sent_and_reasoning_is_passed_throug
         .map(|call| call["function"]["name"].as_str().unwrap())
         .collect();
     assert_eq!(called, ["plan"]);
+}
+
+#[tokio::test]
+async fn the_result_says_which_effort_the_model_was_sent() {
+    let daemon = Daemon::start("").await;
+    let workspace = tempfile::tempdir().unwrap();
+    for (thinking, sent) in [("on", json!("low")), ("off", Value::Null)] {
+        let (url, seen) = endpoint(vec![text_body("Done.")]).await;
+        let flags = ["--effort", "low", "--thinking", thinking];
+        let outcome = daemon
+            .run(&run_args("Answer.", workspace.path(), &url, &flags))
+            .await;
+        let out = &outcome.json;
+        assert_eq!(out["exit_reason"], "completed", "{out:#}");
+        assert_eq!(out["model"]["effort"], "low", "what was asked for");
+        assert_eq!(out["effort_sent"], sent, "thinking {thinking}");
+        let body = seen.lock().unwrap()[0].clone();
+        assert_eq!(body["reasoning_effort"], sent, "{body}");
+    }
 }
 
 #[tokio::test]

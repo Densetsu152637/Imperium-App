@@ -141,11 +141,10 @@ pub fn platform() -> String {
 pub fn free_bytes_at(path: &std::path::Path) -> Option<u64> {
     let existing = path.ancestors().find(|folder| folder.exists())?;
     let canonical = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
     disk_for(
         &canonical,
         disks
-            .list()
             .iter()
             .map(|disk| (disk.mount_point(), disk.available_space())),
     )
@@ -168,8 +167,11 @@ fn disk_for<'a>(
 }
 
 pub fn probe(overrides: &HardwareSettings) -> Hardware {
-    let mut system = sysinfo::System::new();
-    system.refresh_memory();
+    // A system that cannot be opened reports no memory, as one whose figures cannot be read does.
+    let (ram_total, ram_available) = sysinfo::System::new().map_or((0, 0), |mut system| {
+        system.refresh_memory();
+        (system.total_memory(), system.available_memory())
+    });
     let unified_memory = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     let mut gpus = if unified_memory {
         Vec::new()
@@ -179,12 +181,7 @@ pub fn probe(overrides: &HardwareSettings) -> Hardware {
     // AMD and Intel GPUs on Linux, and the Apple GPU that shares the machine's memory.
     gpus.extend(
         VendorProbe
-            .read(
-                system.total_memory(),
-                system
-                    .total_memory()
-                    .saturating_sub(system.available_memory()),
-            )
+            .read(ram_total, ram_total.saturating_sub(ram_available))
             .into_iter()
             .map(|reading| Gpu {
                 vram_free_bytes: reading.vram_free_bytes(),
@@ -196,8 +193,8 @@ pub fn probe(overrides: &HardwareSettings) -> Hardware {
     );
     let mut hardware = Hardware {
         gpus,
-        ram_total_bytes: system.total_memory(),
-        ram_available_bytes: system.available_memory(),
+        ram_total_bytes: ram_total,
+        ram_available_bytes: ram_available,
         cpu_cores: std::thread::available_parallelism().map_or(1, usize::from),
         unified_memory,
         overridden: false,

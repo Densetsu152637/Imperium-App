@@ -5,13 +5,14 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use super::cleanup::{Lifetime, Ticket};
 use super::conn::Conn;
 use super::proxy::{PreviewPorts, Proxy, ProxyConfig};
 use super::{LOAD_TIMEOUT, REQUEST_TIMEOUT, log_tail, redact};
@@ -108,7 +109,7 @@ pub(crate) struct FirstPage {
 }
 
 pub(crate) struct ProcessHost {
-    process: Mutex<Option<Process>>,
+    lifetime: Lifetime,
     pub(crate) conn: Arc<Conn>,
     /// Pages the browser lists that are not tabs of any session: the one it opened by itself
     /// and the throwaway page of the start-up warm-up.
@@ -118,9 +119,6 @@ pub(crate) struct ProcessHost {
     /// Whether the start-up warm-up opened its throwaway page. False when the browser would
     /// not open one (the first navigation then pays for the start-up work).
     pub(crate) warmed: bool,
-    profile_dir: PathBuf,
-    /// The profile folder is deleted with the process (a throwaway profile).
-    remove_profile: bool,
     /// The proxy the browser's traffic goes through; it ends with the host.
     proxy: Option<Proxy>,
     /// The loopback ports the proxy lets the browser reach.
@@ -130,48 +128,28 @@ pub(crate) struct ProcessHost {
 impl std::fmt::Debug for ProcessHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProcessHost")
-            .field("profile_dir", &self.profile_dir)
+            .field("profile_dir", &self.lifetime.path())
             .finish_non_exhaustive()
     }
 }
 
 impl Drop for ProcessHost {
     fn drop(&mut self) {
-        self.kill();
-        if self.remove_profile {
-            remove_profile_dir(&self.profile_dir);
-        }
+        self.retire();
     }
-}
-
-/// The longest ending a browser waits for it to be gone.
-const KILL_WAIT: Duration = Duration::from_secs(5);
-
-/// Removes a profile folder whose browser has been ended and waited for, so nothing writes into
-/// it any more. A few tries remain only as a fallback, for a file the operating system has not
-/// yet let go of; a folder that stays is left for the next start's sweep. Never call it for a
-/// folder a live browser uses.
-pub(crate) fn remove_profile_dir(folder: &Path) {
-    for _ in 0..20 {
-        if std::fs::remove_dir_all(folder).is_ok() || !folder.exists() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    tracing::warn!(folder = %folder.display(), "could not remove a browser profile");
 }
 
 impl ProcessHost {
     /// Starts `program` with the profile in `profile_dir` and waits until it has finished
     /// starting and refuses downloads.
-    pub(crate) async fn start(
+    pub(super) async fn start(
         launcher: &dyn Launcher,
         program: &Path,
-        profile_dir: &Path,
+        mut lifetime: Lifetime,
         headless: bool,
-        remove_profile: bool,
         proxy: &ProxyConfig,
     ) -> Result<Self, String> {
+        let profile_dir = lifetime.path();
         std::fs::create_dir_all(profile_dir).map_err(|error| error.to_string())?;
         // Defence in depth next to the debugger's refusal: should a download ever get through,
         // it lands in an empty folder of the browser's own profile, after a prompt nobody sees.
@@ -187,15 +165,16 @@ impl ProcessHost {
             .map_err(|error| format!("could not start the browser's network proxy: {error}"))?;
         let deadline = Instant::now() + START_TIMEOUT;
         let args = launch_args(profile_dir, headless, proxy_handle.address());
-        let Launched { mut process, pipe } = launcher
+        let Launched { process, pipe } = launcher
             .launch(program, &args, log)
             .map_err(|error| format!("could not start {}: {error}", program.display()))?;
+        lifetime.attach(Some(process));
         let conn = Conn::new(pipe, log_path.clone());
-        let waited = wait_for_page(&conn, deadline, || process.exited().is_some()).await;
+        let waited = wait_for_page(&conn, deadline, || lifetime.exited().is_some()).await;
         let first = match waited {
             Ok(first) => first,
             Err(reason) => {
-                let status = match process.exited() {
+                let status = match lifetime.exited() {
                     Some(status) => format!("the browser exited ({status})"),
                     None => "the browser was still running".to_string(),
                 };
@@ -206,8 +185,7 @@ impl ProcessHost {
                 ));
             }
         };
-        let mut host = ProcessHost::assemble(conn, Some(process), first, profile_dir);
-        host.remove_profile = remove_profile;
+        let mut host = ProcessHost::with_lifetime(conn, first, lifetime);
         host.proxy = Some(proxy_handle);
         host.preview = proxy.preview.clone();
         host.warm_up().await?;
@@ -217,62 +195,49 @@ impl ProcessHost {
         Ok(host)
     }
 
-    /// A host whose browser has opened `first`.
+    /// Assembles a test host around a debugger fixture.
+    #[cfg(test)]
     pub(crate) fn assemble(
         conn: Arc<Conn>,
         process: Option<Process>,
         first: FirstPage,
         profile_dir: &Path,
     ) -> Self {
+        let mut lifetime = Lifetime::new(profile_dir.to_path_buf(), false);
+        lifetime.attach(process);
+        Self::with_lifetime(conn, first, lifetime)
+    }
+
+    fn with_lifetime(conn: Arc<Conn>, first: FirstPage, lifetime: Lifetime) -> Self {
         ProcessHost {
-            process: Mutex::new(process),
+            lifetime,
             conn,
             ignored: vec![first.id],
             default_context: first.context,
             warmed: false,
-            profile_dir: profile_dir.to_path_buf(),
-            remove_profile: false,
             proxy: None,
             preview: PreviewPorts::default(),
         }
     }
 
-    /// Ends the browser process, and its helpers, and waits until it is gone.
-    pub(crate) fn kill(&self) {
-        let process = self
-            .process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+    /// Retires the debugger and requests termination once. The ticket can be awaited off Drop.
+    pub(crate) fn retire(&self) -> Ticket {
         self.conn.set_retired();
-        if let Some(mut process) = process {
-            process.kill_and_wait(KILL_WAIT);
-        }
+        self.lifetime.retire()
     }
 
     /// The browser's process id.
     pub(crate) fn process_id(&self) -> Option<u32> {
-        self.process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .and_then(Process::id)
+        self.lifetime.id()
     }
 
     pub(crate) fn profile_dir(&self) -> &Path {
-        &self.profile_dir
+        self.lifetime.path()
     }
 
     /// Whether the process is gone or its debugging pipe closed.
     pub(crate) fn is_dead(&self) -> bool {
-        if self.conn.closed() {
-            return true;
-        }
-        self.process
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_mut()
-            .is_some_and(|process| process.exited().is_some())
+        self.conn.closed() || self.lifetime.exited().is_some()
     }
 
     /// Waits until the browser answers a first page load, for at most `WARM_UP_TIMEOUT` in
@@ -853,7 +818,7 @@ mod tests {
     #[tokio::test]
     async fn a_context_of_its_own_is_told_to_refuse_downloads_by_name() {
         let (pipe, seen_params) = {
-            let seen = std::sync::Arc::new(Mutex::new(Vec::<Value>::new()));
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
             let noted = std::sync::Arc::clone(&seen);
             let (pipe, _) = mock_pipe(false, move |command| {
                 noted.lock().unwrap().push(command["params"].clone());

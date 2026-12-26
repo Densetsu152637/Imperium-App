@@ -120,11 +120,22 @@ pub(crate) fn takes_sign_in(name: &str, launch: &Launch) -> bool {
     }
 }
 
+/// The OAuth and runtime bindings for the connectors a session owns.
+pub(crate) fn oauth_sources(
+    specs: &[ServerSpec],
+    secrets: &Arc<dyn SecretStore>,
+    cache: &crate::connectors::StatusCache,
+) -> imperium_mcp::McpConnections {
+    cache
+        .runtime
+        .connections(specs, token_sources(specs, secrets, cache))
+}
+
 /// The OAuth token sources for the servers a session starts, by server name. A server nobody
 /// signed in to simply has no token to offer; starting a session never starts a sign-in. The
 /// sources are the daemon's, one per server, shared by every session (and `mcp.test`), so their
 /// refresh lock covers all of them.
-pub(crate) fn oauth_sources(
+pub(crate) fn token_sources(
     specs: &[ServerSpec],
     secrets: &Arc<dyn SecretStore>,
     cache: &crate::connectors::StatusCache,
@@ -191,6 +202,13 @@ pub(crate) fn configured(
         read_only: server.read_only_tools.clone(),
         name: name.to_string(),
         launch,
+        caps: server
+            .limits
+            .as_ref()
+            .map_or_else(Default::default, |limits| imperium_tools::McpCaps {
+                memory_mb: limits.memory_mb,
+                processes: limits.processes,
+            }),
         allow: server.allow.clone(),
         timeout: server
             .timeout_s

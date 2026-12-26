@@ -22,7 +22,7 @@ pub const MODEL_RESIDENCY: &str = "model.residency";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ModelResidency {
-    /// `load`, `unload`, `save_slot`, `restore_slot`, `resize_pool`, or `set_budget`.
+    /// `load`, `unload`, `pause`, `save_slot`, `restore_slot`, `resize_pool`, or `set_budget`.
     pub action: String,
     /// The model moved; absent for `set_budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,10 +43,10 @@ pub struct ModelResidency {
     /// nearly empty), `experts_to_ram` (its pool grows and a mixture-of-experts model keeps
     /// more layers' experts in RAM, `--n-cpu-moe`, so every layer stays on the GPU),
     /// `experts_to_gpu` (its pool shrinks and experts come back to the GPU), `promote` (it ran on the CPU while the GPU was idle), `request`
-    /// (`models.unload`), `yield` (a waiting agent gave
+    /// (`models.unload` or a model test), `yield` (a waiting agent gave
     /// its KV cells to another agent on the same model), `stopped` (the session was stopped),
-    /// `budget` (the free memory measured changed), or `crashed` (its server exited on its own:
-    /// it was taken out of memory and the next call loads it again, `detail` says how it
+    /// `budget` (the free memory measured changed), or `crashed` (its server stopped serving:
+    /// it was retired or automatic loading was paused, and `detail` says how it
     /// ended). Clients word reasons they do not know from their name.
     pub reason: String,
     /// Whether it happened; when not, `detail` says why.

@@ -383,6 +383,12 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "\"low\" | \"medium\" | \"high\" | \"max\"")]
     pub effort: Option<String>,
+    /// The level a local model is sent in place of `effort`, because its chat template does not
+    /// know that one: the nearest it does (`xhigh` may be one), or `default` when it is sent
+    /// none. Absent when `effort` goes as it is, and from daemons that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort_sent: Option<String>,
     /// How the session's calls are approved beside the permission rules (`session.control`
     /// `set_permission_mode`), kept across restarts; absent from daemons that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

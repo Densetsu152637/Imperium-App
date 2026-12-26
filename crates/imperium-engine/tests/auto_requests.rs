@@ -1,6 +1,8 @@
 //! What auto mode's classifier is told the user asked for: the user's own messages, and never the
 //! text of a review wake, which holds what other people wrote.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -95,10 +97,6 @@ fn resolved(spec: &str, url: &str) -> ResolvedModel {
 fn start(dir: &std::path::Path, fake: &Fake) -> Session {
     let session = Session::spawn_with(
         SessionConfig {
-            id: "auto-requests".into(),
-            workspace: Workspace::new(dir)
-                .unwrap()
-                .with_permissions(Permissions::default()),
             model: Some(resolved("fake:main", &fake.url)),
             catalog: vec![CatalogModel {
                 id: "guard".into(),
@@ -109,39 +107,20 @@ fn start(dir: &std::path::Path, fake: &Fake) -> Session {
                 named_only: false,
                 cpu_lane: false,
             }],
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
             enforce: imperium_config::Enforce::Off,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 10,
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
             auto_permissions: AutoPermissionSettings {
                 model: Some("guard".into()),
                 ..Default::default()
             },
-            harness: Default::default(),
             keep_agent_state: false,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: dir.join(".journal.jsonl"),
+            ..common::session_config(
+                "auto-requests".into(),
+                Workspace::new(dir)
+                    .unwrap()
+                    .with_permissions(Permissions::default()),
+                dir.join(".journal.jsonl"),
+            )
         },
         imperium_engine::SessionOptions::default(),
     )

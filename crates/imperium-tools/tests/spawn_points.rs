@@ -27,7 +27,7 @@ const RUN_CALLS: [&str; 2] = [".status()", ".output()"];
 /// the check (or the reason it needs none) before adding the line.
 const SPAWN_POINTS: &[(&str, &str, usize, &str)] = &[
     (
-        "caps.rs",
+        "caps/admission.rs",
         ".spawn()",
         2,
         "Capped::spawn, the one start of every command (plain, or in its cap unit): reached only \
@@ -36,7 +36,7 @@ const SPAWN_POINTS: &[(&str, &str, usize, &str)] = &[
          scheduler, which is no workspace's",
     ),
     (
-        "caps.rs",
+        "caps/groups.rs",
         "Command::new(",
         3,
         "quietly() (`rm -f` of a container by the ID its own run wrote, or taskkill and kill of \
@@ -45,9 +45,9 @@ const SPAWN_POINTS: &[(&str, &str, usize, &str)] = &[
          container_run is reached only from run_command and Processes::start after the flag \
          check",
     ),
-    ("caps.rs", ".status()", 1, "quietly(), as above"),
+    ("caps/groups.rs", ".status()", 1, "quietly(), as above"),
     (
-        "caps.rs",
+        "caps/groups.rs",
         ".output()",
         2,
         "the `info` probe and the `stats` poll, as above",

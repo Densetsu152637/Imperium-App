@@ -3,6 +3,8 @@
 //! command, a mod, a paired phone) is refused. This runs alone in its
 //! binary because the test switch that treats every caller as the user is process-wide.
 
+mod common;
+
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
@@ -10,8 +12,7 @@ use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
 
 async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Response { outcome, .. } = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => deferred.await,

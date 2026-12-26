@@ -3,6 +3,8 @@
 //! the desktop app may: a paired device, a mod's page, a plain token holder (an agent's command
 //! on the socket) and any caller of a server are refused before anything is looked at.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,21 +24,12 @@ fn daemon_with(home: &std::path::Path, browser: bool, extra: &str) -> Arc<Daemon
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [web]\nenabled = true\nbrowser = {browser}\nheadless = true\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
 async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, i32> {
-    let frame = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 2, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(90), deferred)
@@ -69,8 +62,7 @@ fn shake(mut connection: Connection) -> Connection {
 
 /// The error a refused call answers with: its code and its data.
 async fn refusal(connection: &mut Connection, method: &str, params: Value) -> (i32, Value) {
-    let frame = json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 3, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)

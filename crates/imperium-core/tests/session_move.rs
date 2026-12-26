@@ -3,14 +3,18 @@
 //! move one, a busy one is refused rather than stopped, and what the move would allow is said
 //! before anything changes.
 
+mod common;
+
+use common::config::environment as project;
+
+use common::config::fake_daemon as daemon;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::response::IntoResponse;
-use axum::routing::post;
 use imperium_api::PermissionMode;
 use imperium_core::{Connection, DaemonState, SessionOptions};
 use imperium_engine::Session;
@@ -25,30 +29,12 @@ use serde_json::{Value, json};
 /// An endpoint nothing listens on.
 const NOWHERE: &str = "http://127.0.0.1:9/v1";
 
-fn daemon(home: &Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
 async fn call(
     connection: &mut Connection,
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
@@ -74,18 +60,6 @@ async fn shaken(mut connection: Connection) -> Connection {
 /// The user's own connection, as the desktop app makes it.
 async fn user(state: &Arc<DaemonState>) -> Connection {
     shaken(Connection::new(Arc::clone(state)).as_desktop_app_for_tests()).await
-}
-
-fn project(state: &DaemonState, name: &str, folder: &Path) -> String {
-    state
-        .environments()
-        .create(EnvironmentCreateParams {
-            name: name.into(),
-            folders: vec![folder.display().to_string()],
-            ..EnvironmentCreateParams::default()
-        })
-        .unwrap()
-        .id
 }
 
 fn rules(state: &DaemonState, environment: &str, rules: &[(&str, &str, RuleAction)]) {
@@ -295,34 +269,28 @@ const ASK: &str = "please write it down";
 
 /// Writes a file on every message that says [`ASK`], then answers.
 async fn writing_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|axum::Json(body): axum::Json<Value>| async move {
-            let messages = body["messages"].as_array().cloned().unwrap_or_default();
-            let done = messages
-                .iter()
-                .rev()
-                .take_while(|message| !message["content"].to_string().contains(ASK))
-                .any(|message| message["role"] == "tool");
-            let delta = if done {
-                json!({"content": "Done."})
-            } else {
-                let arguments = json!({"path": "out.txt", "content": "x"}).to_string();
-                json!({"tool_calls": [{"index": 0, "id": format!("c{}", messages.len()),
+    common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let done = messages
+            .iter()
+            .rev()
+            .take_while(|message| !message["content"].to_string().contains(ASK))
+            .any(|message| message["role"] == "tool");
+        let delta = if done {
+            json!({"content": "Done."})
+        } else {
+            let arguments = json!({"path": "out.txt", "content": "x"}).to_string();
+            json!({"tool_calls": [{"index": 0, "id": format!("c{}", messages.len()),
                        "function": {"name": "write_file", "arguments": arguments}}]})
-            };
-            let chunk = json!({"choices": [{"delta": delta}]});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-            )
-                .into_response()
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        };
+        let chunk = json!({"choices": [{"delta": delta}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+            .into_response()
+    })
+    .await
 }
 
 /// Sends a message, answers what it asks with `answer`, and returns how many times it asked.

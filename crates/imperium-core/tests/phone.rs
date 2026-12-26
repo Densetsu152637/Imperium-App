@@ -4,6 +4,8 @@
 //! loopback only unless the network is allowed, guessing pairing codes is cut short, the
 //! daemon never sends a device token back, and a session followed twice sends each event once.
 
+mod common;
+
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -440,17 +442,7 @@ enabled = false"
 
 /// Settings with the phone listener on `bind`, plus `extra` TOML.
 fn settings(bind: &str, extra: &str) -> imperium_config::Settings {
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            format!("[phone]\nbind = \"{bind}\"\n{extra}")
-                .parse()
-                .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
+    common::config::settings(format!("[phone]\nbind = \"{bind}\"\n{extra}"))
 }
 
 /// The listener is unencrypted, so an address other computers can reach is refused unless

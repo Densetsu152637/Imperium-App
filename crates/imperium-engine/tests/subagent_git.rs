@@ -3,6 +3,8 @@
 //! user set `permissions.subagent_push = "ask"`, and left alone for the root agent. A command
 //! that skips a hook asks for the subagent as for the root.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,8 +12,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_api::{PermissionMode, PermissionRule, RuleAction, SubagentPush};
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{AgentEvent, PermissionDecision, ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
@@ -52,10 +53,7 @@ async fn model(root: Vec<Step>, sub: Vec<Step>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 struct Setup {
@@ -81,52 +79,13 @@ async fn start(root: Vec<Step>, sub: Vec<Step>, mode: PermissionMode, push: Suba
         .with_permissions(permissions);
     workspace.permissions().set_mode(mode);
     let session = Session::spawn(SessionConfig {
-        id: "subagent-git".into(),
-        workspace,
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
+        model: Some(common::openai_model("model", url)),
         max_steps: 20,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "subagent-git".into(),
+            workspace,
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     Setup {

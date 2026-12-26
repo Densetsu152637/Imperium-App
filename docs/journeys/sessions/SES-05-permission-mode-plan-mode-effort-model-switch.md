@@ -12,7 +12,7 @@ Steps
 | 2 | Plan first | Choose "Plan only"; send "Plan a refactor of X" | Agent reads and plans; a plan view appears above the conversation (PlanView); any write attempt is refused with a clear message |
 | 3 | Leave plan mode | Choose "Accept edits"; send "Go" | File edits run without prompts; a `run_command` still asks (SES-04) |
 | 4 | Try Full access | Choose "Full access" | A confirmation or warning is shown before it takes effect (confirm: walker records whether one exists); then no prompts |
-| 5 | Change effort | Footer select "Reasoning effort" | Options: "Low effort - Thinks briefly: fastest and cheapest. Local models: a quarter of the thinking limit", "Medium effort - The usual balance. Local models: the thinking limit set in Settings", "High effort - Thinks longer on hard problems. Local models: twice the thinking limit", "Max effort - The most the model's backend allows. Local models: four times the thinking limit" (the limit: SET-06); a change applies from the next model call; disabled with a reason if the model has no reasoning control |
+| 5 | Change effort | Footer select "Reasoning effort" | Options: "Low effort - Thinks briefly: fastest and cheapest. Local models: a quarter of the thinking limit", "Medium effort - The usual balance. Local models: the thinking limit set in Settings", "High effort - Thinks longer on hard problems. Local models: twice the thinking limit", "Max effort - The most the model's backend allows. Local models: four times the thinking limit" (the limit: SET-06); a change applies from the next model call; disabled with a reason if the model has no reasoning control; on a local model that does not know the chosen level the select names the one sent, such as "Medium effort (sent as high)" |
 | 6 | Switch model while idle | Footer "Model" select -> another model | Session continues on the new model; footer updates; a notice may say what happened to context |
 | 7 | Switch while busy | While Working, pick another model | Choice "After this turn" / "Keep the current model" offered; the switch applies after the turn |
 | 8 | Switch to a local model that needs loading | Pick a local model not loaded | Message about memory/runtime; links "Open Local models" or "Use anyway" when the model may not fit |
@@ -30,6 +30,7 @@ Edge and error branches
 | 3 | `permissions.mode` set in Settings (POL-02) | New sessions start on it; per-session choice is for that session only |
 | 4 | Capped session (review comments) | Cannot go above ask; tooltip explains |
 | 5 | Model lacks reasoning | Effort control disabled with reason text |
+| 5 | Local model's chat template does not know the level (Qwen4 and medium) | Select shows "Medium effort (sent as high)", its description says why; the turn runs |
 | 6 | Chosen model is off (`Use this model` off) | Not offered, or "Not available" with a link to enable |
 | 7 | Daemon error | Notice and the old model stays |
 | 8 | Model needs a runtime that is not installed | Link/CTA to Local models runtime card (MOD-03) |
@@ -48,3 +49,4 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: no step changed: the footer's mode names and descriptions now come from the same list as Settings -> Permissions "Permission mode" (S-18), so the two match by construction.
+- 2026-12-27 APP-EFFORT/1: step 5 names the level a local model is really sent when its template does not know the chosen one; not yet walked.

@@ -115,6 +115,9 @@ pub struct McpServerSettings {
     /// and the connector forms leave it as it is.
     #[serde(default)]
     pub read_only_tools: Vec<String>,
+    /// Process caps for this local stdio connector, from the user's configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<crate::NamedLimits>,
     /// The connector catalogue entry it was added from, if any.
     #[serde(default)]
     pub catalog: Option<String>,
@@ -135,6 +138,7 @@ impl Default for McpServerSettings {
             timeout_s: None,
             sampling: false,
             read_only_tools: Vec::new(),
+            limits: None,
             catalog: None,
         }
     }

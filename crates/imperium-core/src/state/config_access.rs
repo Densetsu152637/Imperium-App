@@ -132,7 +132,17 @@ impl DaemonState {
         let Some(started) = LocalRuntime::start(&self.paths, &self.settings()) else {
             return;
         };
-        if self.local.set(started).is_ok() {
+        let installed = {
+            let closed = self
+                .local_start_closed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *closed {
+                return;
+            }
+            self.local.set(started).is_ok()
+        };
+        if installed {
             if let Some(local) = self.local.get() {
                 local.set_runtime_hooks(crate::llama_runtime::Hooks::new(self));
                 self.apply_local_settings(local);
@@ -143,6 +153,21 @@ impl DaemonState {
             // Another download started it first, perhaps before this one's files landed.
             local.rescan(&self.paths, &self.settings());
             self.apply_local_settings(local);
+        }
+    }
+
+    /// Closes lazy runtime installation and drains accepted recovery writes at daemon shutdown.
+    pub async fn finish_local_recovery(&self) {
+        let supervisor = {
+            let mut closed = self
+                .local_start_closed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *closed = true;
+            self.local_supervisor()
+        };
+        if let Some(supervisor) = supervisor {
+            supervisor.finish_recovery_writes().await;
         }
     }
 

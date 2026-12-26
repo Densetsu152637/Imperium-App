@@ -2,6 +2,8 @@
 //! narrower than the session (its folders, rules, mode or tool set) cannot recall what the
 //! session read outside it, and a turn woken by review comments begins and ends no task.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -64,10 +66,7 @@ async fn serve(steps: Vec<Step>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn canonical(dir: &Path) -> PathBuf {
@@ -80,8 +79,6 @@ fn start(url: String, root: &Path, journal: &Path) -> Session {
         .with_mode(PermissionMode::Full);
     Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(root).unwrap().with_permissions(permissions),
             model: Some(ResolvedModel {
                 spec: "fake:m".into(),
                 endpoint: Endpoint {
@@ -95,40 +92,16 @@ fn start(url: String, root: &Path, journal: &Path) -> Session {
                 kind: "openai".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 20,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: HarnessSettings {
                 task_scope: HarnessMode::On,
                 ..HarnessSettings::default()
             },
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.join("s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(root).unwrap().with_permissions(permissions),
+                journal.join("s.jsonl"),
+            )
         },
         SessionOptions::default(),
     )

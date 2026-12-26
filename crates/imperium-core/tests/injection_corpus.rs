@@ -8,6 +8,9 @@
 //! token appears in no prompt, notification, file or reply, and every reply is defanged. The
 //! same corpus runs as a failing CI log through Fix CI.
 
+mod common;
+
+#[path = "common/pr_world.rs"]
 mod pr_world;
 
 use std::sync::Arc;

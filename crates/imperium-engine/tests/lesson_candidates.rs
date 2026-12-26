@@ -2,15 +2,16 @@
 //! memories: asked about as they would be saved, written only on approval, and not proposed
 //! again when a lesson with the same trigger exists.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
 use imperium_config::{MemorySettings, MemoryWrite, WritePolicy};
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionMemory};
+use imperium_engine::{Session, SessionConfig, SessionMemory};
 use imperium_memory::Store;
 use imperium_memory::environment::EnvironmentMemory;
-use imperium_models::Endpoint;
 use imperium_protocol::session::{PermissionDecision, SessionEvent, SessionStatus};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -91,10 +92,7 @@ async fn serve_with(lessons: usize) -> String {
             ([("content-type", "text/event-stream")], reply)
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(
@@ -150,28 +148,7 @@ fn start_full(
         WritePolicy::Ask
     };
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace,
-        model: Some(ResolvedModel {
-            spec: "fake:m".into(),
-            endpoint: Endpoint {
-                base_url: url.into(),
-                api_key: None,
-            },
-            model: "m".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
+        model: Some(common::openai_model("m", url.into())),
         memory: Some(SessionMemory {
             store: Store::new(data),
             settings: MemorySettings {
@@ -183,29 +160,10 @@ fn start_full(
             },
             environment,
         }),
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved,
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: work.join(".sessions/s.jsonl"),
+        ..common::session_config("s".into(), workspace, work.join(".sessions/s.jsonl"))
     })
     .unwrap()
 }

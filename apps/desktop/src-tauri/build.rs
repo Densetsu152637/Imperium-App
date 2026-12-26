@@ -11,6 +11,11 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "open_external",
             "daemon_endpoint",
+            "remote_profiles",
+            "remote_test",
+            "remote_open",
+            "remote_call",
+            "remote_close",
             "daemon_status",
             "daemon_start",
             "daemon_stop",

@@ -59,3 +59,21 @@ export const AGENT_SETTABLE: readonly string[] = [
  * (case and spelling are not normalised), as the daemon decides.
  */
 export const userOnlySetting = (key: string): boolean => !AGENT_SETTABLE.includes(key);
+
+/** The parts of a `runtime.*` key that name a program, its arguments or its updates (imperium-policy `runtime_binary_key`). */
+const RUNTIME_PROGRAM = ["custom_path", "command", "extra_args", "update", "auto_install", "find_existing", "backend", "version", "docker_image", "wsl_distro"];
+
+const under = (key: string, group: string): boolean => key === group || key.startsWith(`${group}.`);
+
+/**
+ * Whether a daemon in server mode refuses `config.set` of `key` to every connection: the ways into
+ * the machine (imperium-core `rpc/access.rs` `ACCESS_SETTINGS`), the terminal, the trusted projects
+ * and what a runtime starts (`rpc/config.rs`). Other settings it takes from any token holder.
+ */
+export function serverRefusesSetting(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (["phone", "api", "terminal"].some((group) => under(key, group))) return true;
+  if (lower === "mcp" || lower.startsWith("mcp.trusted_projects")) return true;
+  if (["runtime", "runtime.llamacpp", "runtime.vllm", "runtime.ncm"].includes(lower)) return true;
+  return lower.startsWith("runtime.") && RUNTIME_PROGRAM.some((part) => lower.slice("runtime".length).includes(part));
+}

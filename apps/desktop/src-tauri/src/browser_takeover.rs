@@ -102,7 +102,7 @@ pub async fn browser_control<R: Runtime>(
     daemon: String,
 ) -> Result<BrowserControlResult, String> {
     check(window.label(), &guard, &session)?;
-    attached_daemon_is_local(&daemon)?;
+    attached_daemon_is_local(&window, &daemon)?;
     takeover
         .call::<SessionBrowserControl>(
             app.package_info().version.to_string(),
@@ -127,7 +127,7 @@ pub async fn browser_act<R: Runtime>(
     daemon: String,
 ) -> Result<BrowserActResult, String> {
     check(window.label(), &guard, &session)?;
-    attached_daemon_is_local(&daemon)?;
+    attached_daemon_is_local(&window, &daemon)?;
     takeover
         .call::<SessionBrowserAct>(
             app.package_info().version.to_string(),

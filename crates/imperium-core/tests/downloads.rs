@@ -1,6 +1,8 @@
 //! `models.hf_files` and `models.download` against a fake Hugging Face Hub: the downloaded model
 //! shows up in `models.local`.
 
+mod common;
+
 use imperium_api::encoding::hex;
 use std::sync::Arc;
 
@@ -143,9 +145,7 @@ async fn start_daemon_with(
 ) -> Socket {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/rpc", listener.local_addr().unwrap());
-    let mut settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-        .settings()
-        .unwrap();
+    let mut settings = common::config::default_settings();
     adjust(&mut settings);
     // Local models are off by default, and nothing downloads while they are.
     settings.models.local.enabled = true;

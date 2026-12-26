@@ -2,6 +2,10 @@
 //! reads run ahead (`harness.parallel_reads`), and the lines an edit's result shows. The same
 //! step without the rule shows that the rule, and nothing else, made the difference.
 
+mod common;
+
+use common::sse;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -23,10 +27,6 @@ use serde_json::{Value, json};
 struct Fake {
     calls: Vec<(&'static str, &'static str, Value)>,
     requests: Mutex<Vec<Value>>,
-}
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 async fn serve(fake: Arc<Fake>) -> String {
@@ -58,10 +58,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 /// Records the path of every read run ahead.
@@ -85,8 +82,6 @@ fn start(url: &str, workspace: Workspace, gate: Arc<RanAhead>) -> Session {
     let dir = workspace.root().to_path_buf();
     Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace,
             model: Some(ResolvedModel {
                 spec: "a:model".into(),
                 endpoint: Endpoint {
@@ -100,40 +95,13 @@ fn start(url: &str, workspace: Workspace, gate: Arc<RanAhead>) -> Session {
                 kind: "openai".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 20,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
             attended: false,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: HarnessSettings {
                 parallel_reads: 4,
                 ..HarnessSettings::default()
             },
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: dir.join(".sessions/s.jsonl"),
+            ..common::session_config("s".into(), workspace, dir.join(".sessions/s.jsonl"))
         },
         SessionOptions {
             read_gate: Some(gate),

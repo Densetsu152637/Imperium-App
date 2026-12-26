@@ -12,6 +12,7 @@ import { Spinner } from "../../components/LoadingState";
 import { Tooltip } from "../../components/Tooltip";
 import { pickFile } from "../../daemon/connection";
 import { userCaller } from "../../daemon/userCall";
+import { ServerUnavailable } from "../../shared/ServerUnavailable";
 import { downloadSummary, offersOf, sizeText, updateAvailable } from "../localModels";
 import { runtimeBuildName } from "./overview";
 
@@ -180,6 +181,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
     }
   };
 
+  const onServer = client.daemon?.server === true;
   const ready = status?.runs && !status.problem;
   const installing = install?.state === "running";
   const updating = update?.state === "running";
@@ -225,13 +227,16 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
             )}
           </dl>
           {status.installed && <p>{status.summary}</p>}
-          {!status.installed && status.source === "pack" && (
+          {onServer && (
+            <ServerUnavailable>A server installs, updates and chooses its llama-server for no connection. Its state is shown here.</ServerUnavailable>
+          )}
+          {!onServer && !status.installed && status.source === "pack" && (
             <p>
               No llama.cpp runtime yet. Imperium never downloads one without your approval: install the official build for this computer (
               {status.suggested_pack}), which shows its source and size first, or choose a llama-server you already have.
             </p>
           )}
-          {offersOf(status).map((offer) => (
+          {(onServer ? [] : offersOf(status)).map((offer) => (
             <div className="runtime-update" key={offer.runtime}>
               <p>{offer.message}</p>
               {offer.runtime === "llamacpp" ? (
@@ -245,7 +250,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
               )}
             </div>
           ))}
-          {updateAvailable(status.update_check) && (
+          {!onServer && updateAvailable(status.update_check) && (
             <div className="runtime-update">
               <p className="update-warning">{updateAvailable(status.update_check)}</p>
               <button className="small" onClick={() => void ask("update")} disabled={installing || asking || checking}>
@@ -265,7 +270,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
             </div>
           )}
           {status.problem && status.installed && <Notice tone="warn">{status.problem}</Notice>}
-          {status.update && (
+          {!onServer && status.update && (
             <div className="runtime-update">
               <p className={status.update.action === "managed" ? "muted" : "update-warning"}>{status.update.message}</p>
               {status.update.action === "package_manager" && (
@@ -280,7 +285,7 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
               )}
             </div>
           )}
-          {candidates.length > 0 && (
+          {!onServer && candidates.length > 0 && (
             <div className="runtime-candidates">
               <label htmlFor="runtime-candidate" className="muted">
                 Use detected…
@@ -296,25 +301,27 @@ export function RuntimeCard({ client, onChanged }: { client: DaemonClient; onCha
               </button>
             </div>
           )}
-          <div className="models-toolbar">
-            <button
-              className={status.source === "pack" && !status.installed ? "primary small" : "small"}
-              onClick={() => void ask("install")}
-              disabled={installing || asking}
-              title="Shows what it downloads from ggml-org/llama.cpp on GitHub (source and size) and asks before downloading"
-            >
-              <Download aria-hidden="true" /> {status.installed && status.source === "pack" ? "Reinstall" : "Install"} official build (
-              {status.suggested_pack})
-            </button>
-            <button className="small" onClick={() => void choose()} disabled={checking}>
-              Choose file…
-            </button>
-            {status.source === "custom" && (
-              <button className="small" onClick={() => void useServer(null)} disabled={checking}>
-                Stop using my llama-server
+          {!onServer && (
+            <div className="models-toolbar">
+              <button
+                className={status.source === "pack" && !status.installed ? "primary small" : "small"}
+                onClick={() => void ask("install")}
+                disabled={installing || asking}
+                title="Shows what it downloads from ggml-org/llama.cpp on GitHub (source and size) and asks before downloading"
+              >
+                <Download aria-hidden="true" /> {status.installed && status.source === "pack" ? "Reinstall" : "Install"} official build (
+                {status.suggested_pack})
               </button>
-            )}
-          </div>
+              <button className="small" onClick={() => void choose()} disabled={checking}>
+                Choose file…
+              </button>
+              {status.source === "custom" && (
+                <button className="small" onClick={() => void useServer(null)} disabled={checking}>
+                  Stop using my llama-server
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
       {install && (install.state === "running" || install.state === "failed") && (

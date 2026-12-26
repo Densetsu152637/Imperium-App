@@ -16,9 +16,10 @@
 // daemon: an approval by number must never answer an unrelated request on another daemon.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { PermissionSet, SessionSummary } from "@imperium/protocol";
+import type { McpListResult, PermissionSet, SessionSummary } from "@imperium/protocol";
 
-import type { DaemonConnection } from "@imperium/client";
+import type { DaemonClient, DaemonConnection } from "@imperium/client";
+import { readInventory, type InventoryPeer } from "../connectors/inventory.ts";
 import { cell } from "../shared/cell.ts";
 
 /** The Tauri command bridge, injected so a test can stand in for it. */
@@ -39,8 +40,14 @@ const attachedClient = cell<Caller | null>(null);
 /** Records the daemon this window is attached to and its client; `null` when it disconnects. */
 export const attachDaemon = (connection: DaemonConnection | null, client: Caller | null = null) => {
   attached.set(connection);
-  attachedClient.set(connection ? client : null);
+  attachedClient.set(client);
 };
+
+/** Whether an asynchronous action still belongs to the window's connected peer. */
+export const isAttachedDaemon = (client: Caller): boolean => attachedClient.get() === client;
+
+/** The live attached caller, updated synchronously before the connection status is rendered. */
+export const attachedCaller = (): Caller | null => attachedClient.get();
 
 /** The URL of the daemon this window is attached to; empty when none. The terminal relay compares it with the local one. */
 export const attachedUrl = (): string => attached.get()?.url ?? "";
@@ -84,7 +91,12 @@ export async function callAsUser<Result>(
   daemon: string | null = attached.get()?.token ?? null,
 ): Promise<Result> {
   if (!bridge.inside) return client.call<Result>(method, params).catch(explainRefusal);
-  if (!daemon) throw new Error(NOT_CONNECTED);
+  if (!daemon) {
+    if (attachedClient.get() && !attached.get()) {
+      throw new Error("This window is attached to another imperium-core. Desktop-local calls are unavailable.");
+    }
+    throw new Error(NOT_CONNECTED);
+  }
   return (await bridge.invoke("runtime_user_call", { method, params, daemon })) as Result;
 }
 
@@ -108,6 +120,31 @@ export const makeUserCaller = (
 
 /** The window's user caller (see `makeUserCaller`). */
 export const userCaller: Caller = makeUserCaller();
+
+/** Local desktop inventory uses its bound user connection; other peers use their public client. */
+export function readConnectorInventory(client: InventoryPeer): Promise<McpListResult> {
+  const connection = attached.get();
+  const native = appBridge();
+  return readInventory(
+    client,
+    connection ? { client: attachedClient.get(), token: connection.token } : null,
+    native.inside ? (token) => callAsUser<McpListResult>(client, "mcp.list", {}, native, token).catch((error: unknown) => {
+      // The native guard rejected an explicitly connected peer before opening the local socket.
+      if (String(error).includes("this window is attached to another imperium-core")) return null;
+      throw error;
+    }) : undefined,
+  );
+}
+
+/**
+ * The connection a call goes on that a desktop daemon answers only to the user's own process and
+ * a server answers to every token holder (imperium-core `rpc/access.rs` `user_only_widening`):
+ * the captured `client` on a server, since the app's own connection reaches only the local
+ * daemon, else `userCaller`. Use it only for calls the user makes at that moment: background
+ * writes stay on `userCaller`, so they never change a shared server.
+ */
+export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): Caller =>
+  client.daemon?.server === true ? client : userCaller;
 
 /**
  * The daemon methods the app makes through `callGated`, because the daemon answers them (some only

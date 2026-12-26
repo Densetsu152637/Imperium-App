@@ -934,7 +934,11 @@ pub(crate) async fn stream_once(
 
 /// `count` per second over `time`, when both are positive.
 fn rate(count: u64, time: Duration) -> Option<f64> {
-    (count > 0 && !time.is_zero()).then(|| count as f64 / time.as_secs_f64())
+    if count > 0 && !time.is_zero() {
+        Some(count as f64 / time.as_secs_f64())
+    } else {
+        None
+    }
 }
 
 /// The summary of a model's prompts: median time to first token; prompt tokens over the time

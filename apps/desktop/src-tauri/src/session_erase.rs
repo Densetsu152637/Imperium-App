@@ -117,7 +117,7 @@ pub async fn session_erase<R: Runtime>(
     if !plain_id(&session) {
         return Err("the session id must be 1 to 256 characters of plain text".into());
     }
-    if let Err(reason) = attached_daemon_is_local(&daemon) {
+    if let Err(reason) = attached_daemon_is_local(&window, &daemon) {
         return Ok(Outcome::refused(reason));
     }
     let mut client = connect(app.package_info().version.to_string()).await?;

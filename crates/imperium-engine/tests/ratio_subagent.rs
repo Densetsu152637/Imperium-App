@@ -7,6 +7,8 @@
 //! The packages here are scripted (no model call, or one that never answers), so the path is
 //! the one a worker such as Aedile takes once Ratio's `model.loop` is pinned.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -18,8 +20,7 @@ use imperium_engine::ratio::{
     Harness, HarnessNamer, Keys, MemoryJournal, Program, SubagentHarness, SubagentHarnesses,
     compile,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
@@ -323,52 +324,11 @@ async fn start_with(spawn: Value, setup: Setup) -> Run {
     let resolver = Arc::new(Registry::default());
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace,
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url,
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
+            model: Some(common::openai_model("m", url)),
             extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
             resume,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 8,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
-            harness: Default::default(),
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.path().join("s.jsonl"),
+            ..common::session_config("s".into(), workspace, journal.path().join("s.jsonl"))
         },
         SessionOptions {
             subagent_harnesses: registry

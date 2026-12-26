@@ -1,5 +1,7 @@
 //! A `model.chat`: the conversation's request, its stream collected into a reply.
 
+use ::ratio::host::CompactorMeter;
+
 use super::call::AskAgain;
 use super::conv::Snapshot;
 use super::requests::options_of;
@@ -137,10 +139,12 @@ impl Collected {
     }
 }
 
-/// Reads a stream to its end, handing each delta to `sink`.
+/// Reads a stream to its end, handing each delta to `sink` and recording the call if a
+/// compactor meter was supplied.
 pub(super) async fn collect(
     stream: &mut models::HostStream,
     sink: Option<&Arc<dyn TextSink>>,
+    meter: Option<&CompactorMeter>,
 ) -> Result<Collected, HostError> {
     let mut text = String::new();
     loop {
@@ -154,6 +158,9 @@ pub(super) async fn collect(
                 text.push_str(&d.value);
             }
             StreamItem::End(end) => {
+                if let Some(meter) = meter {
+                    meter.record(end.usage);
+                }
                 let extras = stream.extras.lock().unwrap_or_else(PoisonError::into_inner);
                 return Ok(Collected {
                     text,
@@ -171,7 +178,12 @@ pub(super) async fn collect(
                         .collect(),
                 });
             }
-            StreamItem::Failed(e, _) => return Err(e),
+            StreamItem::Failed(error, usage) => {
+                if let Some(meter) = meter {
+                    meter.record(usage.unwrap_or_default());
+                }
+                return Err(error);
+            }
         }
     }
 }
@@ -237,7 +249,7 @@ impl ChatCall {
             .host
             .start_stream(&self.frame, self.cx.clone(), request, self.main);
         let sink = self.main.then(|| self.host.text.clone()).flatten();
-        let mut got = collect(&mut stream, sink.as_ref()).await?;
+        let mut got = collect(&mut stream, sink.as_ref(), None).await?;
         if got.end.finish == ::ratio::host::Finish::Cancelled {
             // A cancelled call adds nothing to the conversation.
             return Err(self.cancelled());

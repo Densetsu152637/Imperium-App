@@ -7,11 +7,11 @@ import { LoadingState } from "../components/LoadingState";
 import { Notice } from "@imperium/ui";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
-import { userCaller } from "../daemon/userCall";
+import { wideningCaller } from "../daemon/userCall";
 import { useUnsavedEdit } from "./unsavedEdits";
 
 /** Global path grants and permission rules (`permissions.get` / `permissions.set`), saved to the config file. */
-export function PermissionsSection({ client }: { client: DaemonClient }) {
+export function PermissionsSection({ client, saveOn }: { client: DaemonClient; /** The connection to save on: the current one to the same daemon. */ saveOn: DaemonClient | null }) {
   const [saved, setSaved] = useState<PermissionsResult | null>(null);
   const [draft, setDraft] = useState<PermissionSet>({ grants: [], rules: [] });
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,7 @@ export function PermissionsSection({ client }: { client: DaemonClient }) {
     setError(null);
     setNotice(null);
     try {
-      const result = await userCaller.call<PermissionsResult>("permissions.set", {
+      const result = await wideningCaller(saveOn ?? client).call<PermissionsResult>("permissions.set", {
         grants: draft.grants,
         rules: draft.rules.filter((rule) => rule.tool.trim()),
       });
@@ -65,7 +65,7 @@ export function PermissionsSection({ client }: { client: DaemonClient }) {
         label="Every environment"
         description="Paths and rules here apply to every session, beside its environment's own (edit an environment to add those). Environments in a container, WSL, or over SSH get only their own paths, since these are paths on this computer."
       />
-      <PermissionsEditor value={draft} onChange={setDraft} presets={saved.presets} disabled={busy} />
+      <PermissionsEditor value={draft} onChange={setDraft} presets={saved.presets} onServer={client.daemon?.server === true} disabled={busy} />
       {error && (
         <Notice tone="danger">
           {error}

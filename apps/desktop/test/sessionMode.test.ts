@@ -26,4 +26,5 @@ test("the control says why it cannot change now", () => {
   assert.equal(modeLockedHint(true, false), "The mode can change when the turn ends");
   assert.equal(modeLockedHint(false, true), "Resume the session to change its mode");
   assert.equal(modeLockedHint(true, true), "Resume the session to change its mode");
+  assert.equal(modeLockedHint(false, false, true), "A server does not let a connection change a session's mode");
 });

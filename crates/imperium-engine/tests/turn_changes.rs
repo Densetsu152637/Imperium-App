@@ -3,6 +3,8 @@
 //! of commands, subagents and MCP tools as well as the root's own `write_file`; the engine adds
 //! who made each one. It is bounded, and it leaves out what the agent could not read.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,10 +17,7 @@ use imperium_api::{
     ToolProvider, ToolSpec,
 };
 use imperium_engine::turn_changes::{ChangeSource, TOOL};
-use imperium_engine::{
-    ChangeScan, FileChange, ResolvedModel, Session, SessionConfig, TurnCheckpoints,
-};
-use imperium_models::Endpoint;
+use imperium_engine::{ChangeScan, FileChange, Session, SessionConfig, TurnCheckpoints};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
@@ -226,10 +225,7 @@ async fn serve() -> String {
             ([("content-type", "text/event-stream")], answer(&body))
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 /// The folder as the checkpoint names its files: canonical, without Windows' verbatim prefix.
@@ -243,57 +239,21 @@ fn start(url: &str, dir: &Path, journal: &Path, rules: Vec<PermissionRule>) -> S
     let permissions = Permissions::new(SharedRules::new(rules), SharedRules::default())
         .with_mode(PermissionMode::AcceptEdits);
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap().with_permissions(permissions),
-        model: Some(ResolvedModel {
-            spec: "fake:m".into(),
-            endpoint: Endpoint {
-                base_url: url.into(),
-                api_key: None,
-            },
-            model: "m".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("m", url.into())),
         tools: vec![Arc::new(Writer {
             dir: dir.to_path_buf(),
         }) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved: vec!["run_command".into()],
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 12,
-        loop_guard: Default::default(),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
         checkpoints: Some(Arc::new(Folder {
             dir: dir.to_path_buf(),
             before: Mutex::default(),
         })),
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: journal.join("s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap().with_permissions(permissions),
+            journal.join("s.jsonl"),
+        )
     })
     .unwrap()
 }

@@ -185,6 +185,7 @@ pub(super) fn summary(session: &Session) -> SessionSummary {
         effort: Some(session.effort().as_str().to_string()),
         permission_mode: Some(session.permission_mode().as_str().to_string()),
         reasoning: false,
+        effort_sent: None,
         isolation: session.isolation().to_string(),
         isolation_notice: None,
         title: session.title(),

@@ -2,6 +2,8 @@
 //! request that clients receive then shows what the call does, as one outside Ratio, with the whole
 //! of a file change, and the answer to it is for that call alone.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -10,8 +12,7 @@ use axum::Router;
 use axum::routing::post;
 use imperium_api::PermissionMode;
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, Program, compile};
-use imperium_engine::{LoopGuardConfig, ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{LoopGuardConfig, Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::permissions::PermissionRule;
 use imperium_protocol::session::{PermissionDecision, PermissionOption, ROOT_AGENT, SessionEvent};
@@ -149,10 +150,7 @@ async fn serve(calls: Calls) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn canonical(dir: &Path) -> PathBuf {
@@ -176,54 +174,16 @@ async fn run(calls: Calls, frame: Option<&str>, answer: PermissionDecision) -> S
     let permissions = Permissions::new(SharedRules::default(), SharedRules::default());
     let session = Session::spawn_with(
         SessionConfig {
-            id: "question".into(),
-            workspace: Workspace::new(&root)
-                .unwrap()
-                .with_permissions(permissions.with_mode(mode)),
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url,
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: Default::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
+            model: Some(common::openai_model("m", url)),
             max_steps: 0,
             loop_guard: LoopGuardConfig::off(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
-            harness: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: data.path().join("journal.jsonl"),
+            ..common::session_config(
+                "question".into(),
+                Workspace::new(&root)
+                    .unwrap()
+                    .with_permissions(permissions.with_mode(mode)),
+                data.path().join("journal.jsonl"),
+            )
         },
         SessionOptions {
             ratio_harness: program.map(harness),

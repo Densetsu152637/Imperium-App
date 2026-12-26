@@ -2,6 +2,8 @@
 //! after the round's tool results; for one that does not, a vision model describes them in the
 //! result, and when nothing can, the result says they were not seen.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -142,40 +144,16 @@ fn row(spec: &str, url: &str, tags: &[&str]) -> CatalogModel {
 async fn turn(catalog: Vec<CatalogModel>) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "images".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(catalog[0].model.clone()),
         catalog,
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
         tools: vec![Arc::new(Camera) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
         keep_agent_state: false,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "images".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

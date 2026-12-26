@@ -96,6 +96,7 @@ impl SlotTable {
 /// The slots of one running server, shared by its leases and waiters.
 pub(super) struct SlotPool {
     pub(super) base_url: String,
+    pub(super) device_failure: Option<DeviceFailure>,
     pub(super) slots: u32,
     /// Tokens one session may use.
     pub(super) context: u32,
@@ -136,10 +137,12 @@ impl SlotPool {
         pins_slots: bool,
         always_caps: bool,
         changed: Arc<Notify>,
+        device_failure: Option<DeviceFailure>,
     ) -> Arc<Self> {
         let slots = launch.slots;
         Arc::new(SlotPool {
             base_url,
+            device_failure,
             slots,
             context: launch.context,
             pool_tokens: launch.pool_tokens,
@@ -156,6 +159,14 @@ impl SlotPool {
             last_used: Mutex::new(Instant::now()),
             changed,
         })
+    }
+
+    /// Wake queued calls when this server has been paused and will be stopped.
+    pub(super) fn close_admission(&self) {
+        self.permits.close();
+        if let Some(tokens) = &self.tokens {
+            tokens.close();
+        }
     }
 
     pub(super) fn in_use(&self) -> u32 {
@@ -243,7 +254,7 @@ impl SlotPool {
             self.held_interactive.fetch_add(1, Ordering::SeqCst);
             *lock(&self.last_interactive) = Some(Instant::now());
         }
-        let lease = LocalLease::new(
+        let mut lease = LocalLease::new(
             self.base_url.clone(),
             self.pins_slots.then_some(index),
             max_tokens.filter(|_| tokens.is_some() || self.always_caps),
@@ -256,6 +267,10 @@ impl SlotPool {
                 _tokens: tokens,
             },
         );
+        lease.failure_reporter = self
+            .device_failure
+            .as_ref()
+            .map(|failure| Arc::clone(&failure.reporter));
         Ok((lease, intact))
     }
 

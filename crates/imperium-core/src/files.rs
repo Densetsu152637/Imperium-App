@@ -630,6 +630,9 @@ impl DaemonState {
                 .map(PathBuf::from),
         );
         self.files
+            .folders
+            .record_gpu_recovery(&data.join(imperium_local::supervisor::GPU_RECOVERY_DIR));
+        self.files
             .record_daemon_folders(&[data, self.paths().config_dir().to_path_buf()], &allowed);
     }
 

@@ -9,6 +9,10 @@
 //! local socket, which a test cannot be: `as_desktop_app_for_tests` (the `testing` feature) stands
 //! in for it.
 
+mod common;
+
+use common::rpc::response_id_5 as call;
+
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
@@ -16,30 +20,8 @@ use imperium_protocol::jsonrpc::{Outcome, Response, codes, server_features};
 use serde_json::{Value, json};
 
 fn state(extra: &str, home: &std::path::Path) -> Arc<DaemonState> {
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            extra.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(extra);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": 5, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => {
-            tokio::time::timeout(std::time::Duration::from_secs(20), deferred)
-                .await
-                .expect("an answer within 20 s")
-        }
-        (None, None) => panic!("no reply"),
-    }
 }
 
 async fn shake(connection: &mut Connection, name: &str) {

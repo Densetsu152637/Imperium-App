@@ -2,20 +2,16 @@
 //! spellings small models write (`file_path`, a quoted `limit`, a drive path with stray
 //! separators) still read the file, and a folder is pointed to `list_dir`.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::http::sse;
+use common::rpc::immediate_value as call;
+
 use std::sync::Arc;
-use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
-use imperium_protocol::session::SessionEvent;
+use imperium_core::Connection;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn read(id: &str, arguments: Value) -> String {
     sse(
@@ -26,54 +22,19 @@ fn read(id: &str, arguments: Value) -> String {
 
 /// Makes the given `read_file` calls one after another, then reports.
 async fn fake_model(calls: Vec<Value>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let calls = calls.clone();
-            async move {
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
-                let done = messages.iter().filter(|m| m["role"] == "tool").count();
-                let body = match calls.get(done) {
-                    Some(arguments) => read(&format!("c{done}"), arguments.clone()),
-                    None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
-                };
-                ([("content-type", "text/event-stream")], body)
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
-    }
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let calls = calls.clone();
+        async move {
+            let messages = body["messages"].as_array().cloned().unwrap_or_default();
+            let done = messages.iter().filter(|m| m["role"] == "tool").count();
+            let body = match calls.get(done) {
+                Some(arguments) => read(&format!("c{done}"), arguments.clone()),
+                None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
+            };
+            ([("content-type", "text/event-stream")], body)
+        }
+    })
+    .await
 }
 
 /// The file's path as a model that mangles a Windows drive path writes it, and the plain path
@@ -120,21 +81,7 @@ async fn a_model_style_read_file_call_reads_the_file_through_the_agent() {
     let session = state
         .session(created["session_id"].as_str().unwrap())
         .unwrap();
-    let mut events = session.subscribe();
-    session.send("read the notes".into()).unwrap();
-    let mut results = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends within 30 s");
+    let results = common::events::tool_results(&session, "read the notes").await;
 
     assert_eq!(results.len(), 3, "{results:?}");
     let (ok, output) = &results[0];

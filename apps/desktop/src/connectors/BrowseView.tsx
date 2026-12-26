@@ -5,10 +5,12 @@ import type { CatalogServer } from "@imperium/protocol";
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { ConnectorIcon } from "./connectorIcons";
+import { ConnectorsOnServer } from "./ConnectorsOnServer";
 import { matches } from "./common";
 
 export function BrowseView({
   entries,
+  serverMode = false,
   query,
   category,
   onCategory,
@@ -20,6 +22,7 @@ export function BrowseView({
   overrideFile,
 }: {
   entries: CatalogServer[];
+  serverMode?: boolean;
   query: string;
   category: string | null;
   onCategory: (category: string | null) => void;
@@ -51,9 +54,10 @@ export function BrowseView({
           {problem}
         </Notice>
       ))}
+      {serverMode && <ConnectorsOnServer />}
       <div className="connector-grid">
         {shown.map((entry) => (
-          <article key={entry.id} className={`card connector-card${added.has(entry.id) ? "" : " interactive"}`} onClick={added.has(entry.id) ? undefined : () => onAdd(entry)}>
+          <article key={entry.id} className={`card connector-card${added.has(entry.id) || serverMode ? "" : " interactive"}`} onClick={added.has(entry.id) || serverMode ? undefined : () => onAdd(entry)}>
             <div className="connector-card-head">
               <ConnectorIcon icon={entry.icon} />
               <div className="connector-card-title">
@@ -70,6 +74,8 @@ export function BrowseView({
                 <Badge tone="ok" icon={Check} title="Already installed">
                   Added
                 </Badge>
+              ) : serverMode ? (
+                <Badge>Added on the server</Badge>
               ) : (
                 <button
                   className="primary small"
@@ -85,7 +91,7 @@ export function BrowseView({
             </div>
           </article>
         ))}
-        {!query && !category && (
+        {!serverMode && !query && !category && (
           <article className="card interactive connector-card custom" onClick={onCustom}>
             <div className="connector-card-head">
               <ConnectorIcon icon="terminal" />

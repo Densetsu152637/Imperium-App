@@ -28,8 +28,9 @@ export type WaitHandlers = {
   onResume?: () => void;
   /** Ends a usage-limit or quiet-machine wait now. */
   onResumeNow?: () => void;
-  /** Answers a budget question: send anyway (`true`) or drop the message. */
+  /** Answers a budget question for the pending message. */
   onBudget?: (confirm: boolean) => void;
+  budgetDisabledReason?: string;
 };
 
 export type WaitLineProps = {
@@ -87,7 +88,12 @@ export function WaitLine({ view, compact = false, stopShortcut, modelAliases, ..
       )}
       {view.action === "budget" && handlers.onBudget && (
         <>
-          <button type="button" className="primary small" onClick={() => handlers.onBudget?.(true)}>
+          <button
+            type="button"
+            className="primary small"
+            disabled={!!handlers.budgetDisabledReason}
+            onClick={() => handlers.onBudget?.(true)}
+          >
             Send anyway
           </button>
           <button type="button" className="ghost small" onClick={() => handlers.onBudget?.(false)}>

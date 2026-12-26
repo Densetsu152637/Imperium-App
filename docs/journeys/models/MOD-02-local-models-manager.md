@@ -34,6 +34,7 @@ Edge and error branches
 | 4 | Corrupt GGUF | Row shows a problem message and is unusable |
 | 6 | Model off or problem | "Make default" unavailable with the reason |
 | 8 | No runtime | Test fails with "no llama.cpp runtime" and points at the runtime card |
+| 8 | Automatic loading paused after a graphics failure | The model row shows the cause and keeps Test available. Once the GPU is ready, keep Local models open and run `imperium models test <model>` from your own terminal. The pause message clears and the row shows the model as loaded, even if an older listing arrives afterward. The in-app Test action can retry it too. |
 | 9 | In use | Unload disabled, title "An agent is mid-turn on it, so it stays loaded" in Resources |
 | 12 | Model is the default | Removal asks to choose another default first (dialog "This is your default model for new sessions. Choose the one to use instead:" with select "New default model", option "choose a model...") or "No other model is on to take over." |
 | 12 | Files shared with another app (LM Studio cache) | Warning in the confirm text (record) |
@@ -60,3 +61,4 @@ What changed
 - 2026-12-22 AUTO-NOABLIT: step 5: the "refusals removed" badge, also from the repository's tags. Not yet walked.
 - 2026-12-23 RT-OPT/surface: a llama.cpp row shows its tuning state, with Tune, Re-tune and Cancel (step 11). Not yet walked.
 - 2026-12-23 LAND-547: "Use" is "Make default"; models the runtime is too old for. Not walked.
+- 2026-12-26 #839: step 8 shows the graphics recovery pause until Test has started the model and saved the clearance. Other models can load while that save is pending if they fit. The cross-client recovery journey awaits its walk.

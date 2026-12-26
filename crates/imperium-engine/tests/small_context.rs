@@ -2,6 +2,8 @@
 //! paths and the open steps while loaded reference text gives way; tools are loaded on demand up
 //! to a threshold; and the prompt names the shell that runs commands. The models are scripts.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -122,35 +124,11 @@ fn config(
     let mut clients = ChatClients::default();
     clients.register("scripted", move |_http, _endpoint| Arc::clone(&client));
     SessionConfig {
-        id: "small".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(model),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 40,
         loop_guard: imperium_engine::LoopGuardConfig::off(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
         auto_compact_at: Some(0.85),
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: HarnessSettings {
             dereference: HarnessMode::Off,
             state: HarnessMode::Off,
@@ -159,10 +137,11 @@ fn config(
             tool_loading,
             ..HarnessSettings::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/small.jsonl"),
+        ..common::session_config(
+            "small".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/small.jsonl"),
+        )
     }
 }
 

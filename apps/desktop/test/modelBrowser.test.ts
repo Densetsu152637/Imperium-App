@@ -332,7 +332,7 @@ test("while local models are off the browser says why nothing downloads and offe
   assert.equal(downloadBlock(null), null);
   const browser = browserSource();
   assert.match(browser, /setLocalEnabled\(/, "the enable action writes models.local.enabled");
-  assert.match(browser, /callAsUser\(client, method, params\)/, "through the app's own connection");
+  assert.match(browser, /wideningCaller\(client\)\.call\(method, params\)/, "as the user, on a server too");
   assert.match(browser, /Turn on local models/);
   assert.match(browser, /disabled=\{blocked \|\|/, "Download is disabled while they are off");
 });

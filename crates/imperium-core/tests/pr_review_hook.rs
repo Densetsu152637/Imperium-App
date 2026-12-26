@@ -3,6 +3,9 @@
 //! for hooks and plugins: the hook runs detached, what it answers (a block included) changes
 //! nothing, and its payload says who commented and of what kind but carries no comment text.
 
+mod common;
+
+#[path = "common/pr_world.rs"]
 mod pr_world;
 
 use std::sync::{Arc, Mutex};

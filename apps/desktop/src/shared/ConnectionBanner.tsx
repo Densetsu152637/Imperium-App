@@ -7,16 +7,29 @@ import type { DaemonClient, DaemonConnection } from "@imperium/client";
 import { insideTauri } from "../daemon/connection";
 import type { Daemon } from "./DaemonControl";
 
-export type Status = { kind: "connecting" } | { kind: "connected"; client: DaemonClient } | { kind: "failed"; message: string };
+export type Status = { kind: "connecting"; serverName?: string | null } | { kind: "connected"; client: DaemonClient; serverName?: string | null } | { kind: "failed"; message: string; serverName?: string | null };
+
+/**
+ * Which daemon the window belongs to, connected or not: the selected server's name, else `local`. A
+ * window or form that holds a draft takes it as (part of) its key, so a draft made for one daemon
+ * is dropped by a switch and never saved on another; losing the connection keeps it.
+ */
+export const daemonKey = (status: Pick<Status, "serverName">): string => (status.serverName ? `server:${status.serverName}` : "local");
 
 export function ConnectionBanner({
   status,
   onConnect,
   daemon,
+  onUseLocal,
+  onOpenServers,
 }: {
   status: Status;
   onConnect: (connection?: DaemonConnection) => void;
   daemon: Daemon | null;
+  /** Leaves the selected server for this computer's daemon. */
+  onUseLocal?: () => void;
+  /** Opens Settings on the saved servers; absent in a window without Settings. */
+  onOpenServers?: () => void;
 }) {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -35,13 +48,17 @@ export function ConnectionBanner({
         last known.
       </span>
       {daemon?.error && <Notice tone="danger" className="connection-error">{daemon.error}</Notice>}
-      {daemon?.status.can_start && !daemon.status.running && (
+      {!status.serverName && daemon?.status.can_start && !daemon.status.running && (
         <button className="primary" onClick={() => daemon.run("start")} disabled={daemon.busy !== null}>
           {daemon.busy ? "Starting…" : "Start Imperium Core"}
         </button>
       )}
       {insideTauri() ? (
-        <button onClick={() => onConnect()}>Retry</button>
+        <>
+          <button onClick={() => onConnect()}>Retry</button>
+          {status.serverName && onUseLocal && <button onClick={onUseLocal}>Use local daemon</button>}
+          {status.serverName && onOpenServers && <button onClick={onOpenServers}>Server settings</button>}
+        </>
       ) : (
         <form
           className="connection-form"

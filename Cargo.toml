@@ -6,7 +6,7 @@ members = ["crates/*", "apps/desktop/src-tauri", "apps/phone/src-tauri", "tools/
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
-license = "LicenseRef-MIT-No-AI"
+license = "LicenseRef-AGPL-3.0-No-AI"
 repository = "https://github.com/Densetsu152637/Imperium-App"
 
 [workspace.lints.rust]

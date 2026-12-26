@@ -2,6 +2,10 @@
 //! older messages with a summary before its next model call and carries on, keeping the system
 //! prompt as it was. With the threshold off, the turn is left alone.
 
+mod common;
+
+use common::turn;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,10 +87,7 @@ async fn serve(fake: Arc<Fake>, finish_on_summary: bool) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(url: &str, dir: &std::path::Path, auto_compact_at: Option<f64>) -> Session {
@@ -110,8 +111,6 @@ fn start_in(
     window: u64,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "a:model".into(),
             endpoint: Endpoint {
@@ -125,61 +124,18 @@ fn start_in(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 12,
         // These turns read the same file over and over to fill the context.
         loop_guard: imperium_engine::LoopGuardConfig::off(),
-        auto_compact: false,
         auto_compact_at,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
-}
-
-async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
-    let mut events = session.subscribe();
-    session.send(text.into()).unwrap();
-    let mut seen = Vec::new();
-    loop {
-        let AgentEvent { event, .. } = tokio::time::timeout(Duration::from_secs(20), events.recv())
-            .await
-            .expect("an event within 20 s")
-            .unwrap();
-        let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        assert!(
-            !matches!(event, SessionEvent::TurnFailed { .. }),
-            "turn failed: {event:?}"
-        );
-        seen.push(event);
-        if done {
-            return seen;
-        }
-    }
 }
 
 #[tokio::test]

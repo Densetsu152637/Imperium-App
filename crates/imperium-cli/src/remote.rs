@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use imperium_config::Paths;
+use imperium_config::ssh_server::{SshServerFolder, socket_forward_args};
 use imperium_protocol::discovery::DaemonEndpoint;
 
 /// The longest remote name.
@@ -112,32 +113,6 @@ pub fn forward_args(destination: &str, local: u16, remote: u16) -> Vec<String> {
     ]
 }
 
-/// `ssh` arguments that forward the Unix socket `local` on this machine to the daemon's socket
-/// `remote` on the host. OpenSSH creates `local` itself: the mask keeps it to this user, and the
-/// unlink option replaces one left by an earlier forward that died.
-pub fn socket_forward_args(
-    destination: &str,
-    local: &std::path::Path,
-    remote: &str,
-) -> Vec<String> {
-    vec![
-        "-N".into(),
-        "-o".into(),
-        "ExitOnForwardFailure=yes".into(),
-        "-o".into(),
-        "ServerAliveInterval=30".into(),
-        "-o".into(),
-        "StreamLocalBindMask=0177".into(),
-        "-o".into(),
-        "StreamLocalBindUnlink=yes".into(),
-        "-L".into(),
-        format!("{}:{remote}", local.display()),
-        // A destination that starts with `-` is a host name, never an option.
-        "--".into(),
-        destination.into(),
-    ]
-}
-
 fn ssh_output(destination: &str, remote_command: &str) -> anyhow::Result<std::process::Output> {
     Command::new("ssh")
         .args(["-o", "BatchMode=yes", "--", destination, remote_command])
@@ -168,50 +143,22 @@ fn remote_endpoint(destination: &str) -> anyhow::Result<DaemonEndpoint> {
     serde_json::from_slice(&output.stdout).context("the remote endpoint was not valid JSON")
 }
 
-/// The host folder of a server's socket (`--server-dir`), as it is put inside single quotes in
-/// the command run over SSH. It must be absolute and hold no character that could end the
-/// quoting or start another line: a quote of either kind, a control character (a newline among
-/// them) or a NUL. Returns it without a trailing slash.
-fn server_dir_arg(dir: &str) -> anyhow::Result<String> {
-    if !dir.starts_with('/') {
-        bail!("--server-dir must be an absolute folder on the host (starting with /), not {dir:?}");
-    }
-    if dir
-        .chars()
-        .any(|character| matches!(character, '\'' | '"' | ':') || character.is_control())
-    {
-        bail!(
-            "--server-dir must not contain a quote, a colon, a newline or another control \
-             character"
-        );
-    }
-    Ok(dir.trim_end_matches('/').to_string())
-}
-
-/// The command that prints a server's `endpoint.json` on the host: `cat`, so the host needs no
-/// `imperium`. `dir` is a result of [`server_dir_arg`], passed as one quoted argument.
-fn endpoint_read_command(dir: &str) -> String {
-    format!("cat -- '{dir}/{}'", imperium_config::SOCKET_DIR_ENDPOINT)
-}
-
-/// A server's endpoint, read from `<dir>/endpoint.json` on the host. Nothing is started there: a
-/// missing file means the stack is not running (or `dir` is not its socket folder).
-fn server_endpoint(destination: &str, dir: &str) -> anyhow::Result<DaemonEndpoint> {
-    let output = ssh_output(destination, &endpoint_read_command(dir))?;
+/// Read the host-mounted endpoint without starting any process on the remote server.
+fn server_endpoint(destination: &str, folder: &SshServerFolder) -> anyhow::Result<DaemonEndpoint> {
+    let output = Command::new("ssh")
+        .args(folder.endpoint_args(destination))
+        .stdin(Stdio::null())
+        .output()
+        .context("could not run ssh")?;
     if !output.status.success() {
         bail!(
-            "could not read {dir}/{} on {destination}: {}. Start the server stack there, and check \
-             that {dir} is the host folder mounted as its socket folder.",
-            imperium_config::SOCKET_DIR_ENDPOINT,
-            String::from_utf8_lossy(&output.stderr).trim()
+            "could not read the mounted endpoint.json on {destination}. Start the server stack there, and check the host folder and SSH configuration."
         );
     }
     let endpoint: DaemonEndpoint = serde_json::from_slice(&output.stdout)
         .context("the server's endpoint.json was not valid JSON")?;
     if endpoint.socket.is_none() {
-        bail!(
-            "{destination}'s endpoint.json names no socket; its daemon runs without daemon.socket"
-        );
+        bail!("{destination}'s endpoint.json names no socket");
     }
     Ok(endpoint)
 }
@@ -261,7 +208,14 @@ pub fn connect(
     check_name(&name)?;
     // A server in a container: its folder is on the host, `imperium` need not be (it never is
     // started there), and the socket is the folder's `daemon.sock`.
-    let server_dir = server_dir.as_deref().map(server_dir_arg).transpose()?;
+    let server_dir = server_dir
+        .as_deref()
+        .map(SshServerFolder::parse)
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    if over_socket && !cfg!(unix) {
+        bail!("--socket needs a Unix machine on this side; connect without it");
+    }
     if server_dir.is_some() && !over_socket {
         bail!("--server-dir forwards the server's socket; add --socket");
     }
@@ -273,23 +227,19 @@ pub fn connect(
     };
     let file = endpoint_file(&paths, &name)?;
     let (forwarded, args) = if over_socket {
-        let remote_socket = match (&server_dir, remote.socket.clone()) {
-            (Some(dir), _) => format!("{dir}/{}", imperium_config::SOCKET_FILE),
-            (None, Some(socket)) if socket.starts_with('/') => socket,
+        let local = file.with_extension("sock");
+        let args = match (&server_dir, remote.socket.as_deref()) {
+            (Some(folder), _) => folder.forward_args(destination, &local),
+            (None, Some(socket)) if socket.starts_with('/') => {
+                socket_forward_args(destination, &local, socket)
+            }
             (None, Some(_)) => bail!(
-                "{destination} listens on a Windows named pipe, which SSH cannot forward; \
-                 connect without --socket"
+                "{destination} listens on a Windows named pipe, which SSH cannot forward; connect without --socket"
             ),
             (None, None) => bail!(
-                "{destination} has no local socket; set daemon.socket = true there and restart its daemon, \
-                 or check its log for why the socket could not open"
+                "{destination} has no local socket; set daemon.socket = true there and restart its daemon, or check its log for why the socket could not open"
             ),
         };
-        if cfg!(windows) {
-            bail!("--socket needs a Unix machine on this side; connect without it");
-        }
-        let local = file.with_extension("sock");
-        let args = socket_forward_args(destination, &local, &remote_socket);
         // No URL: the client reaches the daemon through the forwarded socket alone.
         let forwarded = DaemonEndpoint {
             url: String::new(),
@@ -437,21 +387,6 @@ mod tests {
     }
 
     #[test]
-    fn a_server_folder_is_read_with_cat_as_one_quoted_argument() {
-        let dir = server_dir_arg("/srv/imperium/run").unwrap();
-        assert_eq!(
-            endpoint_read_command(&dir),
-            "cat -- '/srv/imperium/run/endpoint.json'"
-        );
-        // A trailing slash does not double up; spaces stay inside the quotes.
-        let dir = server_dir_arg("/srv/my stack/run/").unwrap();
-        assert_eq!(
-            endpoint_read_command(&dir),
-            "cat -- '/srv/my stack/run/endpoint.json'"
-        );
-    }
-
-    #[test]
     fn a_relative_server_folder_or_one_that_could_break_the_quoting_is_refused() {
         for bad in [
             "run",
@@ -466,31 +401,8 @@ mod tests {
             "/srv/run\0x",
             "/srv/run\t",
         ] {
-            assert!(server_dir_arg(bad).is_err(), "{bad:?} was accepted");
+            assert!(SshServerFolder::parse(bad).is_err(), "{bad:?} was accepted");
         }
-    }
-
-    #[test]
-    fn a_server_socket_forward_matches_the_host_socket_forward() {
-        let dir = server_dir_arg("/srv/imperium/run").unwrap();
-        let socket = format!("{dir}/{}", imperium_config::SOCKET_FILE);
-        let server = socket_forward_args(
-            "gpu-box",
-            std::path::Path::new("/home/me/remotes/gpu-box.sock"),
-            &socket,
-        );
-        let host = socket_forward_args(
-            "gpu-box",
-            std::path::Path::new("/home/me/remotes/gpu-box.sock"),
-            "/srv/imperium/run/daemon.sock",
-        );
-        assert_eq!(server, host);
-        assert!(server.contains(&"StreamLocalBindMask=0177".to_string()));
-        assert_eq!(
-            server.last().map(String::as_str),
-            Some("gpu-box"),
-            "the destination ends the arguments"
-        );
     }
 
     #[test]

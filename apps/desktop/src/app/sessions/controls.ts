@@ -3,7 +3,7 @@
 
 import type { ResumePolicy, SessionControlParams, SessionControlResult } from "@imperium/protocol";
 
-import { callGated, userCaller } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 import type { Effort, PermissionMode } from "../../panels/ModelSelect";
 import type { SessionMode } from "../../sessions/sessionMode";
 import { notConnected, patchSummary, turnCaller, type SessionCtx } from "./context";
@@ -21,11 +21,11 @@ export const control = (ctx: SessionCtx) => (sessionId: string, params: Partial<
     model: null,
     ...params,
   };
-  // A permission mode change is the user's own call (the app's own connection), and so are
+  // A permission mode change is the user's own call (`wideningCaller`), and so are
   // archiving and resuming a session that reaches further than a plain one; the rest is not.
   const resumes = full.action === "resume" || full.action === "resume_now" || full.action === "unarchive";
   return full.action === "set_permission_mode" || full.action === "set_mode"
-    ? userCaller.call<SessionControlResult>("session.control", full)
+    ? wideningCaller(client).call<SessionControlResult>("session.control", full)
     : resumes
       ? turnCaller(ctx, sessionId, client).call<SessionControlResult>("session.control", full)
       : full.action === "archive"
@@ -81,7 +81,7 @@ export const setModel = (ctx: SessionCtx) => async (model: string): Promise<Sess
   if (!ctx.selected) throw new Error("No session is open.");
   const id = ctx.selected;
   const result = await control(ctx)(id, { action: "set_model", model });
-  patchSummary(ctx, id, { model: result.model ?? model, reasoning: result.reasoning ?? false });
+  patchSummary(ctx, id, { model: result.model ?? model, reasoning: result.reasoning ?? false, effort_sent: result.effort_sent });
   return result;
 };
 
@@ -93,7 +93,7 @@ export const setEffort = (ctx: SessionCtx) => async (effort: Effort): Promise<Se
   if (!ctx.selected) throw new Error("No session is open.");
   const id = ctx.selected;
   const result = await control(ctx)(id, { action: "set_effort", effort });
-  patchSummary(ctx, id, { effort: result.effort ?? effort });
+  patchSummary(ctx, id, { effort: result.effort ?? effort, effort_sent: result.effort_sent });
   return result;
 };
 

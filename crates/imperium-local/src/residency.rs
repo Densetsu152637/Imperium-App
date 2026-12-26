@@ -31,6 +31,8 @@ pub enum Action {
     Load { model: String },
     /// Stop a model's server, saving the slots of agents that can come back.
     Unload { model: String },
+    /// Record a late diagnostic that paused automatic loading of an already retired model.
+    Pause { model: String },
     /// Save an agent's slot to disk and free its KV cells.
     SaveSlot { model: String, holder: String },
     /// Bring an agent's saved slot back (loading its model first if needed).
@@ -48,6 +50,7 @@ impl Action {
         match self {
             Action::Load { .. } => "load",
             Action::Unload { .. } => "unload",
+            Action::Pause { .. } => "pause",
             Action::SaveSlot { .. } => "save_slot",
             Action::RestoreSlot { .. } => "restore_slot",
             Action::ResizePool { .. } => "resize_pool",
@@ -60,6 +63,7 @@ impl Action {
         match self {
             Action::Load { model }
             | Action::Unload { model }
+            | Action::Pause { model }
             | Action::SaveSlot { model, .. }
             | Action::RestoreSlot { model, .. }
             | Action::ResizePool { model, .. } => Some(model),
@@ -121,8 +125,8 @@ pub enum Reason {
     Stopped,
     /// The free memory measured on the machine changed.
     Budget,
-    /// Its server exited on its own: it is taken out of the loaded set, and the next call for
-    /// it loads it again (after [`crash_backoff`] when it keeps crashing).
+    /// Its server stopped serving and is taken out of the loaded set. Calls may reload it
+    /// after [`crash_backoff`] unless GPU recovery requires a manual restart.
     Crashed,
     /// A knowledge agent's fork ended: its slot was saved, cells and all, to be restored if
     /// another agent takes the slot.
@@ -141,6 +145,30 @@ pub fn crash_backoff(streak: u32) -> Duration {
             .checked_mul(1 << (n - 2).min(16))
             .map_or(MOST, |wait| wait.min(MOST)),
     }
+}
+
+/// Whether an error from a runtime explicitly reports a lost graphics device.
+pub(crate) fn device_lost(error: &str) -> bool {
+    let text = error.to_ascii_lowercase();
+    [
+        "device lost",
+        "device loss",
+        "device was lost",
+        "lost device",
+        "device has been lost",
+        "device is lost",
+        "device_lost",
+        "device removed",
+        "device_removed",
+        "device_reset",
+        "errordevicelost",
+        "cuda_error_context_is_destroyed",
+        "hiperrorcontextisdestroyed",
+        "mtlcommandbuffererrordeviceremoved",
+        "gpu has fallen off the bus",
+    ]
+    .iter()
+    .any(|signature| text.contains(signature))
 }
 
 impl Reason {

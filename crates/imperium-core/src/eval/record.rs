@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use imperium_api::{ChatMessage, Pricing, ToolCall, ToolSpec, Usage};
 use imperium_engine::{BudgetGate, BudgetVerdict, ChatClient, ChatRequest, ToolWatch};
-use imperium_models::{ChatFuture, Completion, ModelError};
+use imperium_models::{
+    ChatFuture, Completion, ModelError, RequestSeam, SeamCompletion, StreamDelta,
+};
 use imperium_protocol::methods::{EvalCalled, EvalLedger, EvalRequest, EvalSearched, EvalVariant};
 
 use super::variant::{self, Placeholders};
@@ -30,6 +32,8 @@ pub(crate) struct Record {
     /// The assistant message the latest root request got back (reasoning is not kept): never the
     /// reply to an earlier request that ended later.
     pub last_reply: Option<serde_json::Value>,
+    /// The effort the latest answered root request carried as sent (`None`: it named none).
+    pub effort_sent: Option<String>,
     /// How many root requests were made: the number of the latest.
     root_requests: u64,
     pub root: EvalLedger,
@@ -330,14 +334,27 @@ impl Recorder {
             effort: request.effort,
         };
         let result = match &self.inner {
-            Some(inner) => inner.stream(sent, on_text).await,
-            None => Ok(Completion {
-                text: PREVIEW_REPLY.into(),
-                ..Completion::default()
+            // The empty seam changes nothing sent; its result says which effort was.
+            Some(inner) => {
+                let mut on_delta = |delta: StreamDelta<'_>| {
+                    if let StreamDelta::Text(text) = delta {
+                        on_text(text);
+                    }
+                };
+                inner
+                    .stream_seam(sent, &RequestSeam::default(), &mut on_delta)
+                    .await
+            }
+            None => Ok(SeamCompletion {
+                completion: Completion {
+                    text: PREVIEW_REPLY.into(),
+                    ..Completion::default()
+                },
+                ..SeamCompletion::default()
             }),
         };
-        let completion = match result {
-            Ok(completion) => completion,
+        let (completion, effort_sent) = match result {
+            Ok(answered) => (answered.completion, answered.effort),
             Err(error) => {
                 lock(&self.record).errors.push(error.to_string());
                 return Err(error);
@@ -348,7 +365,7 @@ impl Recorder {
         let priced = !self.unpriced.iter().any(|id| id == request.model);
         self.account(root, &usage, reported.is_none(), priced);
         if let Some(number) = number {
-            self.remember_reply(number, &completion);
+            self.remember_reply(number, &completion, effort_sent);
         }
         Ok(completion)
     }
@@ -389,11 +406,12 @@ impl Recorder {
     /// Keeps the reply to the root request `number` while that is the latest one. A harness may
     /// have several under way: the reply to another would be shown beside a request it does not
     /// answer, and hidden or not by that request's secrets.
-    fn remember_reply(&self, number: u64, completion: &Completion) {
+    fn remember_reply(&self, number: u64, completion: &Completion, effort_sent: Option<String>) {
         let message = assistant_message(&completion.text, &completion.tool_calls);
         let mut record = lock(&self.record);
         if record.root_requests == number {
             record.last_reply = Some(message.to_wire());
+            record.effort_sent = effort_sent;
         }
     }
 
@@ -533,7 +551,7 @@ mod tests {
                 text: text.to_owned(),
                 ..Completion::default()
             };
-            recorder.remember_reply(number, &completion);
+            recorder.remember_reply(number, &completion, None);
         };
         let labelled = ask("TOKEN=hunter2");
         let plain = ask("hello");

@@ -4,6 +4,10 @@
 //! main conversation (what a Ratio turn that read a secret leaves), so a resumed session keeps
 //! it.
 
+mod common;
+
+use common::text_body;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -15,14 +19,6 @@ use imperium_engine::{CatalogModel, ResolvedModel, Session, SessionConfig, Switc
 use imperium_models::Endpoint;
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
-
-fn text_body(text: &str) -> String {
-    let chunk = serde_json::json!({"choices":[{"delta":{"content":text}}]});
-    format!(
-        "data: {chunk}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":10}}"#
-    )
-}
 
 fn call_body(name: &str, arguments: &str) -> String {
     let call =
@@ -109,35 +105,12 @@ fn spawn_routed(
     routing: imperium_config::RoutingSettings,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "test".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(root),
         catalog,
         routing,
-        clients: Default::default(),
         local,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -145,10 +118,7 @@ fn spawn_routed(
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: journal(dir),
+        ..common::session_config("test".into(), Workspace::new(dir).unwrap(), journal(dir))
     })
     .unwrap()
 }

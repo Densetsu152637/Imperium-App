@@ -979,6 +979,13 @@ once all chunks finish, and its task id is the only one to collect. Each report 
 60 % of the reduce model's window (32,768 tokens when unknown) and marked when truncated. The
 root sees only reports.
 
+When a matching user routing rule chooses the hosted model, the session records that choice for
+each chunk agent and the reducer. After the root switches to a local model, those agents can
+receive follow-ups or resume on the chosen model. Resuming on that model after a daemon restart
+requires [kept agent state](#agent-state) and the model to still be available.
+Automatically routed hosted agents cannot receive follow-ups or resume after the switch.
+Labelled data stays local.
+
 Delegation must not burn tokens while subagents work.
 
 - `spawn_agent` (a built-in tool) creates a **Task** and returns immediately with a task ID.
@@ -1379,7 +1386,9 @@ turn. The desktop shows it in the session's *Context and outputs* section
   `model.chat` whose conversation does not fit the model's window sends a summary of the older
   messages in their place, with the user's requests, the file paths and the app's notices, as far as
   size limits allow; older requests may be dropped, long ones shortened. The summary is a model call of the same model, counts against the same budgets, and is
-  reused until the window is full again. A request that cannot be made to fit is sent as it is,
+  reused until the window is full again. A failed summary still counts as one model call, with
+  its known token usage and cost, or zero usage if neither is available. A request that cannot
+  be made to fit is sent as it is,
   and the model's own error ends the call. The references the turn requires, by the gate's
   record, are kept before every other text, also those that an earlier compaction carried over in the
   kept-context block. If one of them still does not fit, the request goes out without it, a notice says so,
@@ -1941,7 +1950,10 @@ harness), and is pinned when chosen:
   replaced, offered; profiles), `harnesses.check` (compile a name or file; with `test`, run its
   `test` blocks against Ratio's testing host) and `harnesses.source` (the files of a package).
   `imperium harness list | check | test` call them. None installs, edits or deletes a package.
-  They, and the prompt preview, pass no project, so a `project:` harness reports "not trusted" there.
+  The user's own client can pass an open `session_id` to `harnesses.check` to use that session's
+  project and settings. An unknown or closed session ID returns `SESSION_NOT_FOUND`. With
+  `session_id` omitted, the check uses user sources. Listing, source inspection and the prompt
+  preview also pass no project, so a `project:` harness reports "not trusted" there.
 - **Replaying a turn.** `harnesses.replay` (0.124) runs a recorded harness turn of a session again
   from its tape: `imperium harness replay <session> <turn>`. No model is called and no tool runs. A
   session keeps the tapes of its 20 newest harness turns. A turn recorded by another Ratio version,
@@ -2295,7 +2307,7 @@ imperium run --print-prompt --variant lean --context-tokens 32768 > prompt.json
 | `--agent <name>` | Run the agent file `agents/<name>.md` (the user's `<config>/agents/`, plugins', a trusted project's) as the root agent instead of the standard one: its instructions follow the base ones, and only the tools it lists are offered. A file that lists `tools` with nothing in the list (`tools: []`) has no tools at all, a single-turn critic. Only a root run reads the empty list this way; `spawn_agent` still treats it as not narrowed. |
 | `--root-model <url>[#<id>]`, `--model-id <id>` | The endpoint's OpenAI-compatible base URL and the model id there. `--api-key-env VAR` names the environment variable with the key; it is never printed. |
 | `--context-tokens N` | The model's context window: it drives compaction and fills `{context_tokens}` and `{context_k}` in variant text. |
-| `--effort`, `--thinking on\|off`, `--chat-template-kwargs '<json>'` | Reasoning passthrough: `reasoning_effort`, and `chat_template_kwargs` (`enable_thinking`, anything else a chat template reads) merged into every request body of the root model. |
+| `--effort`, `--thinking on\|off`, `--chat-template-kwargs '<json>'` | Reasoning passthrough: `reasoning_effort`, and `chat_template_kwargs` (`enable_thinking`, anything else a chat template reads) merged into every request body of the root model. For a server on this machine, `--thinking off` drops an effort its template may refuse ([04](04-models-and-routing.md)); `effort_sent` in the result is what went out. |
 | `--variant <name\|path>`, `--prompt-overlay <file>`, `--flag k=v` | See [variants](#harness-variants). |
 | `--subagent-replay <file>` | Answer subagents from recordings, with no model call for them. |
 | `--workflow-pack-dir <path>` | Opt in to one trusted local workflow pack for this evaluation only. Pass an absolute path on the machine running the daemon. When the CLI and daemon share a filesystem, you can use a relative path resolved from the CLI's working directory. The daemon verifies and loads the pack folder. Requires protocol 0.117 or later. `--plugin-dir` independently supplies plugin skills. |
@@ -2385,6 +2397,7 @@ Keys: `schema_version`, `mode` (`run` or `print_prompt`),
 `prompt_hash`, `system_prompt` (exactly as sent), `tools` (the schemas, OpenAI `tools` shape),
 `transcript` (the root conversation as the model last read it, then its last reply: `system`,
 `user`, `assistant` with `tool_calls`, `tool` messages; a model's reasoning text is not kept),
+`effort_sent` (the effort the last answered root request named as sent, or null),
 `agent` (the `--agent` name or null), `final_reply`, `plan` (the last `update_plan`), `subagents`
 (`task_id`, `brief`, `model`, `source` `replay` or `model`, `role` (`task`, `chunk`, `reduce`),
 `recording` (index into the file), `ok`, `report`), `replay`

@@ -2,12 +2,15 @@
 //! pinning (a changed package does not run until it is selected again), `session.control`
 //! `set_harness`, and `harnesses.list` showing the user's folder replacing the shipped package.
 
+mod common;
+
+use common::rpc::reply_message_60 as rpc;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
 
 fn daemon(home: &Path, extra: &str) -> Arc<DaemonState> {
@@ -23,15 +26,7 @@ fn daemon_with_secrets(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let paths = imperium_config::Paths::under(home);
-    std::fs::create_dir_all(paths.user_config_file().parent().unwrap()).unwrap();
-    std::fs::write(paths.user_config_file(), config).unwrap();
-    let loaded =
-        imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
-    // An in-memory secret store: the real OS keychain blocks on a headless macOS runner.
-    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets);
-    state.remember_config(&loaded);
-    state
+    common::config::configured_daemon(home, &config, secrets)
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
@@ -41,22 +36,6 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
         {"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 103}}});
     connection.handle_text(&frame.to_string());
     connection
-}
-
-async fn rpc(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Response { outcome, .. } = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)
-            .await
-            .expect("the reply arrives"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 async fn summary(connection: &mut Connection, id: &str) -> Value {
@@ -207,10 +186,7 @@ async fn recording_model(requests: Arc<std::sync::Mutex<Vec<Value>>>) -> String 
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_chat(app).await
 }
 
 fn daemon_at(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
@@ -427,22 +403,9 @@ async fn offered_tools(
     id: &str,
     requests: &Arc<std::sync::Mutex<Vec<Value>>>,
 ) -> Vec<String> {
-    use imperium_protocol::session::SessionEvent;
     requests.lock().unwrap().clear();
     let session = state.session(id).expect("the session runs");
-    let mut events = session.subscribe();
-    session.send("hello".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends");
+    common::events::finish_turn(&session, "hello").await;
     let sent = requests.lock().unwrap().clone();
     let first = sent.first().expect("the model was called");
     first["tools"]
@@ -743,7 +706,6 @@ async fn a_harness_session_with_a_secret_store_has_no_memory_only_notice() {
 /// from its tape: the same reply and no model call, refused once the package has changed.
 #[tokio::test]
 async fn a_recorded_harness_turn_is_replayed_with_no_model_call() {
-    use imperium_protocol::session::SessionEvent;
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
@@ -765,19 +727,7 @@ async fn a_recorded_harness_turn_is_replayed_with_no_model_call() {
     .expect("created");
     let id = created["session_id"].as_str().unwrap().to_owned();
     let session = state.session(&id).expect("the session runs");
-    let mut events = session.subscribe();
-    session.send("hello".into()).unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends");
+    common::events::finish_turn(&session, "hello").await;
     let called = requests.lock().unwrap().len();
     assert_eq!(called, 1, "one model call");
 

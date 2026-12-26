@@ -15,6 +15,8 @@ pub mod file_locks;
 mod files;
 pub mod internal;
 mod invocation;
+#[cfg(feature = "test-support")]
+mod landlock_test;
 mod mentions;
 mod os_probe;
 mod processes;
@@ -28,9 +30,11 @@ mod syntax_note;
 mod workspace;
 mod writer_trees;
 
+#[cfg(windows)]
+pub use caps::BrowserTree;
 pub use caps::{
-    CapClass, CapScope, CapSource, CappedOutput, EndWatch, Ended, LimitNotice, Plan, RunSpec,
-    SpawnIo, Started, Supervised, flush_container_removals, group_key as cap_group_key,
+    CapClass, CapScope, CapSource, CappedOutput, EndWatch, Ended, LimitNotice, McpCaps, Plan,
+    RunSpec, SpawnIo, Started, Supervised, flush_container_removals, group_key as cap_group_key,
     groups_changed as cap_groups_changed, install as install_cap_source, run_capped,
     start_supervised,
 };
@@ -40,6 +44,8 @@ pub use exec::{SPAWNED_MARK, program, shell};
 pub use files::HOSTED_UNKNOWN_WINDOW_TOKENS;
 pub use files::without_content;
 pub use invocation::{Access, Invocation, NOTHING_RAN, ToolError, read_literal_backslashes, specs};
+#[cfg(feature = "test-support")]
+pub use landlock_test::landlock_test_can_run;
 pub use mentions::{
     FileMatch, FileSearch, MAX_MATCHES, find_files, fuzzy_score, mention_withheld, read_remote_file,
 };

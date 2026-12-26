@@ -1,5 +1,7 @@
 //! No step cap by default, and the loop guard (`agents.max_steps`, `agents.loop_*`).
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -85,8 +87,6 @@ async fn run_with_memory(
     memory: Option<SessionMemory>,
 ) -> (Vec<String>, Result<u32, String>) {
     let config = SessionConfig {
-        id: "test".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint,
@@ -97,37 +97,14 @@ async fn run_with_memory(
             reasoning: None,
             pricing: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
         memory,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps,
         loop_guard,
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/test.jsonl"),
+        ..common::session_config(
+            "test".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal/test.jsonl"),
+        )
     };
     let session = Session::spawn(config).unwrap();
     let mut events = session.subscribe();

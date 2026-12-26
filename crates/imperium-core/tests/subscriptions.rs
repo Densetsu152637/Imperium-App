@@ -1,6 +1,8 @@
 //! `events.subscribe` and `events.unsubscribe`: a connection chooses which notification topics
 //! it receives, on top of what it may receive anyway.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,9 +20,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn daemon() -> Arc<DaemonState> {
-    let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-        .settings()
-        .unwrap();
+    let settings = common::config::default_settings();
     DaemonState::new(
         imperium_config::Paths::under(std::path::Path::new("unused")),
         settings,

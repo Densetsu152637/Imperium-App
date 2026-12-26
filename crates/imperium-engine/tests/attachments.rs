@@ -1,13 +1,14 @@
 //! Files attached to a message: what the model receives, what the journal keeps, and how the
 //! context breakdown counts them.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig};
 use imperium_protocol::session::{Attachment, AttachmentKind, SendMode, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -29,10 +30,7 @@ async fn model(last: Arc<Mutex<Value>>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn attachment(
@@ -70,52 +68,17 @@ async fn attachments_reach_the_model_and_the_journal() {
     let last = Arc::new(Mutex::new(Value::Null));
     let journal = project.path().join(".journal.jsonl");
     let session = Session::spawn(SessionConfig {
-        id: "attach".into(),
-        workspace: Workspace::new(project.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model(Arc::clone(&last)).await,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
+        model: Some(common::openai_model(
+            "model",
+            model(Arc::clone(&last)).await,
+        )),
         max_steps: 3,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
         keep_agent_state: false,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: journal.clone(),
+        ..common::session_config(
+            "attach".into(),
+            Workspace::new(project.path()).unwrap(),
+            journal.clone(),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

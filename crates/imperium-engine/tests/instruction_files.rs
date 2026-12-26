@@ -2,6 +2,10 @@
 //! gets the `AGENTS.md` and `CLAUDE.md` files of that directory and its parents, once each,
 //! outermost first. Nothing is loaded when the workflow is turned off.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +13,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_api::{PermissionRule, RuleAction};
-use imperium_config::{Enforce, RoutingSettings};
+use imperium_config::Enforce;
 use imperium_engine::{ResolvedModel, Session, SessionConfig};
 use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
@@ -17,10 +21,6 @@ use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
 use imperium_workflow::ContextIndex;
 use serde_json::{Value, json};
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn call(id: usize, name: &str, arguments: Value) -> String {
     sse(
@@ -61,10 +61,7 @@ async fn explorer(last: Arc<Mutex<Option<Value>>>, script: Script) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn model(url: &str) -> ResolvedModel {
@@ -117,40 +114,15 @@ async fn explore_with(
     let url = explorer(Arc::clone(&last), script).await;
     let context = workflow.then(|| Arc::new(ContextIndex::new(Vec::new(), project.path())));
     let session = Session::spawn(SessionConfig {
-        id: "instructions".into(),
-        workspace,
         model: Some(model(&url)),
-        catalog: Vec::new(),
-        clients: Default::default(),
-        routing: RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
         context,
         enforce: Enforce::Off,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "instructions".into(),
+            workspace,
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

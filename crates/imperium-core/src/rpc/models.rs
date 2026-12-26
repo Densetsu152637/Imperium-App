@@ -177,16 +177,7 @@ impl Connection {
                     crate::onboarding::add_endpoint(&self.state, params)
                 })
             }
-            // Testing, downloading and benchmarking load models and spend disk, memory and
-            // (for an endpoint) the user's credit: the user's own calls.
-            ModelTest::NAME => call_later::<ModelTest, _>(c.params.take(), c.later, |params| {
-                let admitted = self.user_only_widening(false, "test a model");
-                let work = crate::onboarding::test_model(Arc::clone(&self.state), params);
-                async move {
-                    admitted?;
-                    work.await
-                }
-            }),
+            ModelTest::NAME => self.handle_model_test(c),
             RuntimeStatus::NAME => call_later::<RuntimeStatus, _>(c.params.take(), c.later, |_| {
                 let state = Arc::clone(&self.state);
                 async move { Ok(crate::onboarding::runtime_status(state).await) }
@@ -367,6 +358,19 @@ impl Connection {
                 })
             }
             _ => return None,
+        })
+    }
+
+    /// Ordinary server tests still run, but retrying a GPU pause requires the local user.
+    fn handle_model_test(&self, c: &mut Dispatch<'_>) -> Result<Value, ErrorObject> {
+        call_later::<ModelTest, _>(c.params.take(), c.later, |params| {
+            let admitted = self.user_only_widening(false, "test a model");
+            let may_retry = !self.on_server() && self.is_the_user();
+            let work = crate::onboarding::test_model(Arc::clone(&self.state), params, may_retry);
+            async move {
+                admitted?;
+                work.await
+            }
         })
     }
 }

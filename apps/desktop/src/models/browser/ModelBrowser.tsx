@@ -18,7 +18,7 @@ import type { LocalModelListResult } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 
 import { Dialog } from "../../components/Dialog";
-import { callAsUser, callGated } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 import { setLocalEnabled } from "../localModels";
 import { DEFAULT_FILTERS, browserApi, downloadBlock, isSearch, recommendationItems, searchItems, type Filters, type ListItem } from "./browserModel";
 import { useDownloadJobs, useHubSearch, useListNavigation, useRecommendations } from "./browserHooks";
@@ -72,8 +72,8 @@ export function ModelBrowser({
   const enable = async () => {
     if (!client) return;
     try {
-      // `models.local.enabled` is the user's own setting: made through the app's own connection.
-      await setLocalEnabled((method, params) => callAsUser(client, method, params), true);
+      // `models.local.enabled` is the user's own setting.
+      await setLocalEnabled((method, params) => wideningCaller(client).call(method, params), true);
       changed.current();
     } catch (failure) {
       setError(message(failure));

@@ -65,7 +65,7 @@ serde = "1.0.229"
 serde_json = "1.0.154"
 similar = "3.2.1"
 sha2 = "0.11.1"
-sysinfo = { version = "0.38.4", default-features = false, features = ["network", "system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["network", "system"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
@@ -78,7 +78,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
 # The account's shell for terminals (`terminal/shell.rs`), through nix's safe `getpwuid`.
-nix = { version = "0.31.3", default-features = false, features = ["user"] }
+nix = { version = "0.32.0", default-features = false, features = ["user"] }
 
 [target.'cfg(all(unix, not(target_os = "linux")))'.dependencies]
 # `O_NOFOLLOW` for the plugin content hash (`plugin_records.rs`) on the other Unix targets.
@@ -87,7 +87,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Identifying the desktop app for plugin approvals (`app_identity/linux.rs`) without `unsafe`:
 # rustix for pidfds, SO_PEERCRED, poll and /proc; nix only for SO_PEERPIDFD, which rustix lacks.
-nix = { version = "0.31.3", default-features = false, features = ["socket"] }
+nix = { version = "0.32.0", default-features = false, features = ["socket"] }
 rustix = { version = "1.1.6", features = ["event", "fs", "net", "param", "process", "time"] }
 # The presence check of plugin approvals (`app_identity/presence/linux.rs`): polkit over the
 # system bus. Already in the lock through notify-rust; the blocking API keeps the check on the
@@ -98,7 +98,7 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io", "
 # Identifying the desktop app for plugin approvals (`app_identity/macos.rs`) without `unsafe`: nix
 # for the socket's audit token, security-framework for the code object it names.
 core-foundation = "0.10.1"
-nix = { version = "0.31.3", default-features = false, features = ["socket"] }
+nix = { version = "0.32.0", default-features = false, features = ["socket"] }
 security-framework = { version = "3.7.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

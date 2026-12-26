@@ -3,17 +3,17 @@
 //! notifications, the prompts sent to the model, or the approval text. GitHub's error reply here
 //! echoes the token (the fake does that on purpose), so the client's scrubbing is on the path.
 
+mod common;
+
+use common::git::plain as git;
+
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_github::{AutoMerge, FailingPr, GitHub, HttpGitHub, MergeMethod, StaticToken};
 use imperium_github_fake::FakeGithub;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 const SENTINEL: &str = "ghp_SENTINEL0123456789abcdefghijklmnop";
 
@@ -40,26 +40,9 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
 /// Writes `greeting.txt` on the first request and summarises on the second; keeps every request.
 async fn fake_model(requests: Arc<Mutex<Vec<String>>>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
             let requests = Arc::clone(&requests);
             async move {
                 requests.lock().unwrap().push(body.to_string());
@@ -78,12 +61,7 @@ async fn fake_model(requests: Arc<Mutex<Vec<String>>>) -> String {
                     format!("data: {chunk}\n\ndata: [DONE]\n\n"),
                 )
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 /// Every file under `dir`, as bytes.
@@ -164,15 +142,7 @@ async fn the_github_token_is_absent_from_an_auto_fix_runs_journal_notifications_
          [memory]\nenabled = false\n[[github.watch]]\nrepo = \"owner/repo\"\nproject = \"{project}\"\n\
          [github.autofix]\nenabled = true\npush = \"ask\"\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let watch = settings.github.watch[0].clone();
     let daemon =
         imperium_core::DaemonState::new(imperium_config::Paths::under(&home), settings, None);

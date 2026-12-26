@@ -6,15 +6,17 @@ mod backends;
 mod claims;
 mod drafting;
 mod loading;
+mod logged_35b;
 mod moe_sizing;
 mod queue;
+mod recovery;
 mod residency;
 mod tuned;
 
 use crate::backend::{LlamaCpp, Vllm};
 use crate::gguf::GgufInfo;
 use crate::hardware::Gpu;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -26,6 +28,11 @@ struct FakeLauncher {
     launched: Mutex<Vec<(String, Vec<String>)>>,
     /// A server given a draft model refuses to start (an incompatible draft).
     refuse_drafts: std::sync::atomic::AtomicBool,
+    start_error: Mutex<Option<String>>,
+    unexplained_start: std::sync::atomic::AtomicBool,
+    exit_reason: Arc<Mutex<Option<String>>>,
+    /// A start with fewer layers' experts in RAM than this runs out of GPU memory.
+    least_cpu_moe: AtomicU32,
     /// Every start fails.
     fail_all: std::sync::atomic::AtomicBool,
     /// The next this many starts fail (a transient failure).
@@ -40,11 +47,16 @@ struct FakeServer {
     url: String,
     running: Arc<AtomicUsize>,
     speculating: Option<bool>,
+    exit_reason: Arc<Mutex<Option<String>>>,
 }
 
 impl Server for FakeServer {
     fn base_url(&self) -> &str {
         &self.url
+    }
+
+    fn exited(&self) -> Option<String> {
+        lock(&self.exit_reason).clone()
     }
 
     fn speculating(&self) -> SpeculatingFuture<'_> {
@@ -64,6 +76,21 @@ impl Launcher for FakeLauncher {
         Box::pin(async move {
             self.launches.fetch_add(1, Ordering::SeqCst);
             lock(&self.launched).push((spec.backend.id().to_string(), spec.args()));
+            if self.unexplained_start.load(Ordering::SeqCst) {
+                return Err(LaunchError::unexplained_exit(
+                    "the server exited before it was ready".into(),
+                    "exit status: 1".into(),
+                ));
+            }
+            if spec.cpu_moe_layers < self.least_cpu_moe.load(Ordering::SeqCst) {
+                return Err(LaunchError::exited(
+                    "could not start".into(),
+                    "error loading model: unable to allocate CUDA0 buffer".into(),
+                ));
+            }
+            if let Some(reason) = lock(&self.start_error).clone() {
+                return Err(LaunchError::exited("could not start".into(), reason));
+            }
             if self.time_out.load(Ordering::SeqCst) {
                 return Err(LaunchError::timed_out(
                     "the model did not load within 600 s".to_string(),
@@ -88,6 +115,7 @@ impl Launcher for FakeLauncher {
             Ok(Box::new(FakeServer {
                 url: format!("http://fake/{}/v1", spec.model_id),
                 running: Arc::clone(&self.running),
+                exit_reason: Arc::clone(&self.exit_reason),
                 speculating: (spec.draft.is_some() && self.no_speculation.load(Ordering::SeqCst))
                     .then_some(false),
             }) as Box<dyn Server>)
@@ -175,4 +203,27 @@ fn supervisor(launcher: Arc<FakeLauncher>) -> Arc<Supervisor> {
         &hardware(),
         launcher,
     )
+}
+
+#[tokio::test]
+async fn an_effort_the_models_template_does_not_know_is_reported_as_the_one_sent() {
+    use imperium_api::{Effort, LocalModels, TemplateEfforts};
+    let supervisor = supervisor(Arc::new(FakeLauncher::default()));
+    let refusing = |list: &str| {
+        TemplateEfforts::declared(&format!(
+            "{{% if reasoning_effort not in {list} %}}{{{{ raise_exception('no') }}}}{{% endif %}}"
+        ))
+    };
+    let mut listing = model("listing", 1);
+    listing.info.template_efforts = refusing("('xhigh', 'high', 'low', 'off')");
+    let mut only_off = model("only-off", 1);
+    only_off.info.template_efforts = refusing("('off',)");
+    supervisor.set_models(vec![listing, only_off, model("free", 1)]);
+    let sent = |id: &str| Effort::ALL.map(|effort| supervisor.effort_sent(id, effort));
+    assert_eq!(sent("listing"), [None, Some("high".into()), None, None]);
+    assert_eq!(
+        sent("only-off"),
+        Effort::ALL.map(|_| Some("default".into()))
+    );
+    assert_eq!(sent("free"), Effort::ALL.map(|_| None));
 }

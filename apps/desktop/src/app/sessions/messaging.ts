@@ -2,39 +2,40 @@
 // changes to messages waiting in its queue.
 
 import type { Attachment, BuiltinCommand, SendMode, SessionSendParams } from "@imperium/protocol";
-import { markSent, updateSent, type DaemonClient } from "@imperium/client";
+import type { DaemonClient, Sent } from "@imperium/client";
 
+import { attachedCaller } from "../../daemon/userCall";
 import { budgetStop } from "../../models/budgets";
 import { queueParams, type QueueChange } from "../../sessions/queue";
 import { builtinParams } from "../../sessions/slash";
 import { changeSession, turnCaller, type SessionCtx } from "./context";
+import { deliverBudgetedSend, onOriginConnection } from "./sendAttempts";
 
-/**
- * Sends a message. One that starts a turn gets a status line under it until the agent's
- * first output (waits.ts); when a used-up budget asks first, that line asks instead and
- * [`answerBudget`] sends it again confirmed or drops it. A blocking budget is reported.
- */
-export const sendWithBudget = async (ctx: SessionCtx, daemon: DaemonClient, params: SessionSendParams): Promise<boolean> => {
-  const id = params.session_id;
-  const current = ctx.sessionsRef.current[id];
-  // A message for a busy session waits in the queue, which shows it; a new session is idle.
-  const starts = params.mode !== "steer" && (!current || !current.busy);
-  if (starts) changeSession(ctx, id, (session) => markSent(session, params.text));
-  try {
-    await turnCaller(ctx, id, daemon).call("session.send", params);
-    return true;
-  } catch (error) {
-    const stop = budgetStop(error);
-    if (stop?.action === "ask") {
-      changeSession(ctx, id, (session) => updateSent(session.sent ? session : markSent(session, params.text), stop.message));
-      // The message waits for the user's answer; it is not lost.
-      return true;
-    }
-    changeSession(ctx, id, (session) => updateSent(session, undefined));
-    if (!stop || stop.action === "block") ctx.report(error, "Could not send the message");
-    return false;
+/** Shows the optimistic message until the daemon acknowledges it or this attempt fails. */
+function showPendingSend(ctx: SessionCtx, { session_id: id, text, mode }: SessionSendParams): () => void {
+  const pending: Sent = { text, since: Date.now(), budget: null };
+  if (mode !== "steer") {
+    changeSession(ctx, id, (session) => (session.busy || session.sent ? session : { ...session, sent: pending }));
   }
-};
+  return () => changeSession(ctx, id, (session) => (session.sent === pending ? { ...session, sent: null } : session));
+}
+
+/** Keeps the original payload and composer completion pending across the budget decision. */
+export const sendWithBudget = (ctx: SessionCtx, daemon: DaemonClient, params: SessionSendParams) =>
+  deliverBudgetedSend(params, {
+    call: (request) => {
+      const dispatch = () => turnCaller(ctx, params.session_id, daemon).call("session.send", request);
+      return request.confirm_budget ? onOriginConnection(daemon, attachedCaller, dispatch) : dispatch();
+    },
+    ask: (message) => ctx.askSendBudget({
+      sessionId: params.session_id,
+      text: params.text,
+      message,
+      attachments: params.attachments,
+    }, daemon),
+    showPending: () => showPendingSend(ctx, params),
+    report: (error) => ctx.report(error, "Could not send the message"),
+  });
 
 /** Sends a message: it starts a turn, waits in the queue while one runs, or (steer) joins it. */
 export const send = (ctx: SessionCtx) => (text: string, mode: SendMode, attachments: Attachment[] = []) => {
@@ -51,41 +52,38 @@ export const send = (ctx: SessionCtx) => (text: string, mode: SendMode, attachme
 };
 
 /** A slash command (`/init`, `/code-review`, `/security-review`): the daemon sends its built-in prompt as a user turn. */
-export const runBuiltin = (ctx: SessionCtx) => (command: BuiltinCommand, args: string) => {
+export const runBuiltin = (ctx: SessionCtx) => async (command: BuiltinCommand, args: string): Promise<boolean> => {
   const { client, selected } = ctx;
-  if (!client || !selected) return;
+  if (!client || !selected) return false;
   const params = builtinParams(selected, command, args);
   const caller = turnCaller(ctx, selected, client);
-  caller.call("session.builtin", params).catch((error: unknown) => {
+  try {
+    await caller.call("session.builtin", params);
+    return true;
+  } catch (error) {
     const stop = budgetStop(error);
     // A used-up budget that asks first: go ahead only when the user confirms.
-    if (stop?.action === "ask") {
-      void ctx
-        .confirm({ title: "Run past the budget?", body: stop.message, confirmLabel: "Run anyway", cancelLabel: "Don't run" })
-        .then((yes) => yes && caller.call("session.builtin", { ...params, confirm_budget: true }).catch(ctx.fail("Could not run the command")));
-    } else if (!stop || stop.action === "block") {
-      ctx.report(error, "Could not run the command");
+    if (stop?.action !== "ask") {
+      if (!stop || stop.action === "block") ctx.report(error, "Could not run the command");
+      return false;
     }
-  });
-};
-
-/** Answers the selected session's budget question: send the waiting message anyway, or drop it. */
-export const answerBudget = (ctx: SessionCtx) => (confirm: boolean) => {
-  const { client, selected: id } = ctx;
-  const sent = id ? ctx.sessions[id]?.sent : null;
-  if (!client || !id || !sent) return;
-  if (!confirm) {
-    changeSession(ctx, id, (session) => updateSent(session, undefined));
-    return;
-  }
-  changeSession(ctx, id, (session) => updateSent(session, null));
-  const params: SessionSendParams = { session_id: id, text: sent.text, mode: "queue", confirm_budget: true, typed: true };
-  turnCaller(ctx, id, client)
-    .call("session.send", params)
-    .catch((error: unknown) => {
-      changeSession(ctx, id, (session) => updateSent(session, undefined));
-      ctx.report(error, "Could not send the message");
+    const confirmed = await ctx.confirm({
+      title: "Run past the budget?",
+      body: stop.message,
+      confirmLabel: "Run anyway",
+      cancelLabel: "Don't run",
     });
+    if (!confirmed) return false;
+    return onOriginConnection(client, attachedCaller, () =>
+      caller.call("session.builtin", { ...params, confirm_budget: true }),
+    ).then(
+      () => true,
+      (retryError: unknown) => {
+        ctx.report(retryError, "Could not run the command");
+        return false;
+      },
+    );
+  }
 };
 
 /**

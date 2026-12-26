@@ -273,6 +273,11 @@ pub struct SessionControlResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "\"low\" | \"medium\" | \"high\" | \"max\"")]
     pub effort: Option<String>,
+    /// For `set_model` and `set_effort`: the level the model is sent in place of the session's
+    /// effort (see [`SessionSummary::effort_sent`](super::SessionSummary::effort_sent)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort_sent: Option<String>,
     /// For `set_permission_mode`: the session's permission mode afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(

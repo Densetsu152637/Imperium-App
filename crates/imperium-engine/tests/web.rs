@@ -1,14 +1,17 @@
 //! Phase 8 exit criterion (first half): an agent researches with web_search and web_fetch and
 //! cites its sources; fetching an unlisted domain asks first.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::{get, post};
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig};
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use imperium_web::{BrowserSetup, Downloads, Searxng, Web, WebTools};
@@ -19,10 +22,6 @@ async fn serve(app: Router) -> String {
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     url
-}
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 fn call(name: &str, arguments: Value) -> String {
@@ -103,36 +102,7 @@ async fn agents_research_and_cite_sources() {
 
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "web".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: format!("{model}/v1"),
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
+        model: Some(common::openai_model("model", format!("{model}/v1"))),
         tools: vec![Arc::new(WebTools {
             web: Web::new(Some(Arc::new(Searxng { url: searxng }))),
             allow_domains: vec!["127.0.0.1".into()],
@@ -140,20 +110,11 @@ async fn agents_research_and_cite_sources() {
             downloads: None,
         })],
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "web".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -252,36 +213,7 @@ async fn browser_actions_are_mirrored_as_screenshots() {
     };
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "browser".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: format!("{model}/v1"),
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
+        model: Some(common::openai_model("model", format!("{model}/v1"))),
         tools: vec![Arc::new(WebTools {
             web: Web::new(None),
             allow_domains: vec!["127.0.0.1".into()],
@@ -293,20 +225,11 @@ async fn browser_actions_are_mirrored_as_screenshots() {
             downloads: None,
         })],
         max_steps: 8,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "browser".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -432,38 +355,7 @@ async fn agents_use_tabs_and_save_downloads_after_approval() {
     };
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        id: "tabs".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: format!("{model}/v1"),
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
+        model: Some(common::openai_model("model", format!("{model}/v1"))),
         tools: vec![Arc::new(WebTools {
             web: Web::new(None),
             allow_domains: vec!["127.0.0.1".into()],
@@ -479,18 +371,11 @@ async fn agents_use_tabs_and_save_downloads_after_approval() {
             }),
         })],
         max_steps: 12,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "tabs".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -629,44 +514,8 @@ async fn a_download_is_approved_afresh_every_time() {
     };
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        id: "afresh".into(),
-        workspace: {
-            let workspace = Workspace::new(dir.path()).unwrap();
-            workspace
-                .permissions()
-                .set_mode(imperium_api::PermissionMode::Full);
-            workspace
-        },
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: format!("{model}/v1"),
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
+        model: Some(common::openai_model("model", format!("{model}/v1"))),
         pre_approved: vec!["browser_download".to_string()],
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         tools: vec![Arc::new(WebTools {
             web: Web::new(None),
             allow_domains: vec!["127.0.0.1".into()],
@@ -682,18 +531,17 @@ async fn a_download_is_approved_afresh_every_time() {
             }),
         })],
         max_steps: 12,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "afresh".into(),
+            {
+                let workspace = Workspace::new(dir.path()).unwrap();
+                workspace
+                    .permissions()
+                    .set_mode(imperium_api::PermissionMode::Full);
+                workspace
+            },
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

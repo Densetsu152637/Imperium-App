@@ -4,6 +4,8 @@
 //! `mcp.trusted_projects`, nothing follows a symbolic link, and only the user's own process may
 //! save or delete.
 
+mod common;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -41,8 +43,7 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
 }
 
 fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, i32> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let Some(Response { outcome, .. }) = handled.response else {
         panic!("no immediate reply to {method}");
     };

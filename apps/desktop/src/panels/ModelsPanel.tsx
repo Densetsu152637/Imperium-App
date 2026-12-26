@@ -71,6 +71,7 @@ export function ModelsPanel({
   table,
   onConfigure,
   onAddCloudModel,
+  onServer = false,
   localOn = true,
   local = null,
   onOpenLocal,
@@ -79,6 +80,8 @@ export function ModelsPanel({
   onConfigure: () => void;
   /** Opens the Imperium Cloud model picker. */
   onAddCloudModel?: () => void;
+  /** The models are a server's, which adds Imperium Cloud models for no connection. */
+  onServer?: boolean;
   /** `models.local.enabled`: while off, the summary says so. Shown only once `local` is read. */
   localOn?: boolean;
   /** The local models listing, for the summary's count. */
@@ -102,7 +105,12 @@ export function ModelsPanel({
     return arrangeModels(sort.descending ? sorted.reverse() : sorted, (row) => row.spec, marks);
   }, [table, query, sort, marks]);
 
-  const summary = <LocalSummary local={local} on={localOn} onOpen={onOpenLocal} />;
+  const summary = (
+    <>
+      <LocalSummary local={local} on={localOn} onOpen={onOpenLocal} />
+      {onServer && <p className="muted">A server adds Imperium Cloud models for no connection. Add them on the server.</p>}
+    </>
+  );
 
   if (!table || table.models.length === 0) {
     // The summary comes after the empty state, which leads the panel. The two share one element: a

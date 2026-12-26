@@ -4,44 +4,20 @@
 //! untracked ones; ignored ones are left alone), can be undone, and forks the conversation; a
 //! turn that changes nothing leaves no checkpoint; deleting the session removes its refs.
 
+mod common;
+
+use common::git::without_crlf as git;
+use common::rpc::reply_message_30 as call;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::methods::{SessionCheckpointsResult, SessionRewindResult};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.autocrlf=false",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// A repository with two committed files, an ignored file, and an untracked one.
 fn repository() -> tempfile::TempDir {
@@ -69,65 +45,59 @@ async fn serve(repo: PathBuf) -> String {
 async fn serve_with(repo: PathBuf, second: Option<PathBuf>) -> String {
     let repo = Arc::new(repo);
     let second = Arc::new(second);
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let repo = Arc::clone(&repo);
-            let second = Arc::clone(&second);
-            async move {
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
-                let last = messages.last().cloned().unwrap_or_default();
-                let said = last["content"].as_str().unwrap_or_default().to_string();
-                let delta = if last["role"] == "tool" {
-                    // The command's work is done once the tools have run: the checkpoint of the
-                    // files before the turn is taken beside the model's first call, and no tool
-                    // runs before it is.
-                    let editing = messages
-                        .iter()
-                        .rfind(|message| message["role"] == "user")
-                        .is_some_and(|message| message["content"].as_str() == Some("edit"));
-                    if editing {
-                        let _ = std::fs::remove_file(repo.join("b.txt"));
-                        let _ = std::fs::remove_file(repo.join("notes/u.txt"));
-                        if let Some(second) = second.as_ref()
-                            && second.join("d").is_dir()
-                        {
-                            let _ = std::fs::remove_dir_all(second.join("d"));
-                            let _ = std::fs::write(second.join("d"), "in the way\n");
-                        }
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let repo = Arc::clone(&repo);
+        let second = Arc::clone(&second);
+        async move {
+            let messages = body["messages"].as_array().cloned().unwrap_or_default();
+            let last = messages.last().cloned().unwrap_or_default();
+            let said = last["content"].as_str().unwrap_or_default().to_string();
+            let delta = if last["role"] == "tool" {
+                // The command's work is done once the tools have run: the checkpoint of the
+                // files before the turn is taken beside the model's first call, and no tool
+                // runs before it is.
+                let editing = messages
+                    .iter()
+                    .rfind(|message| message["role"] == "user")
+                    .is_some_and(|message| message["content"].as_str() == Some("edit"));
+                if editing {
+                    let _ = std::fs::remove_file(repo.join("b.txt"));
+                    let _ = std::fs::remove_file(repo.join("notes/u.txt"));
+                    if let Some(second) = second.as_ref()
+                        && second.join("d").is_dir()
+                    {
+                        let _ = std::fs::remove_dir_all(second.join("d"));
+                        let _ = std::fs::write(second.join("d"), "in the way\n");
                     }
-                    json!({"content": "done"})
-                } else if last["role"] == "user" && said.trim() == "slow" {
-                    // A model that takes its time, so a turn is running while a test acts.
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                    json!({"content": "late"})
-                } else if last["role"] == "user" && said.trim() == "approve" {
-                    json!({"tool_calls": [{"index": 0, "id": "e0", "function": {
+                }
+                json!({"content": "done"})
+            } else if last["role"] == "user" && said.trim() == "slow" {
+                // A model that takes its time, so a turn is running while a test acts.
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                json!({"content": "late"})
+            } else if last["role"] == "user" && said.trim() == "approve" {
+                json!({"tool_calls": [{"index": 0, "id": "e0", "function": {
                         "name": "edit_file",
                         "arguments": json!({"path": "b.txt", "old_string": "keep",
                                             "new_string": "kept"}).to_string()}}]})
-                } else if last["role"] == "user" && said.trim() == "edit" {
-                    let call = |index: u32, path: &str, content: &str| {
-                        json!({"index": index, "id": format!("w{index}"), "function": {
+            } else if last["role"] == "user" && said.trim() == "edit" {
+                let call = |index: u32, path: &str, content: &str| {
+                    json!({"index": index, "id": format!("w{index}"), "function": {
                             "name": "write_file",
                             "arguments": json!({"path": path, "content": content}).to_string()}})
-                    };
-                    json!({"tool_calls": [call(0, "a.txt", "two\n"), call(1, "new.txt", "new\n")]})
-                } else {
-                    json!({"content": "ok"})
                 };
-                let chunk = json!({"choices": [{"delta": delta}]});
-                (
-                    [("content-type", "text/event-stream")],
-                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-                )
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+                json!({"tool_calls": [call(0, "a.txt", "two\n"), call(1, "new.txt", "new\n")]})
+            } else {
+                json!({"content": "ok"})
+            };
+            let chunk = json!({"choices": [{"delta": delta}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await
 }
 
 fn daemon(home: &Path, url: &str) -> Arc<DaemonState> {
@@ -136,32 +106,8 @@ fn daemon(home: &Path, url: &str) -> Arc<DaemonState> {
          [workflow]\nenabled = false\n[memory]\nenabled = false\n\
          [permissions]\nrules = [{{ tool = \"write_file\", action = \"allow\" }}]\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let response: Response = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(30), deferred)
-            .await
-            .expect("a reply within 30 s"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match response.outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 async fn connect(state: &Arc<DaemonState>) -> Connection {

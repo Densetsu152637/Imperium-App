@@ -4,6 +4,8 @@
 //! The built-in host is process-wide (`cloud_host::set_test_default`), so the tests here run one
 //! at a time.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -111,8 +113,7 @@ async fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(later)) => later.await,

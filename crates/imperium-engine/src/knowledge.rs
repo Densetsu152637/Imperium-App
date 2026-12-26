@@ -1360,7 +1360,7 @@ async fn run_question(
     let answered = outcome == QuestionOutcome::Answered;
     let cost = tally.cost(&shared, &target);
     let cached_ratio = (tally.usage.prompt_tokens > 0)
-        .then(|| tally.usage.cached_tokens as f64 / tally.usage.prompt_tokens as f64);
+        .then_some(tally.usage.cached_tokens as f64 / tally.usage.prompt_tokens as f64);
     // The card keeps what the question cost, answered or not.
     let model = shared.agents.model(&target);
     let updated = shared.agents.update_knowledge(&target, |card| {

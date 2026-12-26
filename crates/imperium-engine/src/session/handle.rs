@@ -172,18 +172,6 @@ impl Session {
         lock(&self.model).clone()
     }
 
-    /// How hard models that can reason think in this session.
-    pub fn effort(&self) -> Effort {
-        self.effort.get()
-    }
-
-    /// Changes the session's reasoning effort from every agent's next model call on (a
-    /// subagent spawned with its own effort keeps it). Allowed while a turn runs; models that
-    /// cannot reason are still sent nothing.
-    pub fn set_effort(&self, effort: Effort) {
-        self.effort.set(effort);
-    }
-
     /// Switches the session to `model` from its next turn, keeping the conversation, without
     /// loading or calling the model: the answer is an estimate against the window the model is
     /// expected to have. The next turn measures the conversation with the model (loading a

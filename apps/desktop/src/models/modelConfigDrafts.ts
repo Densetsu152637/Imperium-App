@@ -172,6 +172,10 @@ export function cpuMoeValue(text: string): CpuMoeLayers | undefined {
   return layers ?? undefined;
 }
 
+/** Why a model with extra arguments cannot be saved in a window connected to a server. */
+export const EXTRA_ARGS_ON_SERVER =
+  "This model has extra arguments, which start a program on the server, so a connection cannot change its settings. Edit the server's configuration instead.";
+
 /** Form to settings; throws the first client-side validation message (the server is authoritative). */
 export function localSettings(draft: LocalDraft, config: LocalModelConfig): LocalLaunchSettings {
   const contextAuto = draft.context.trim().toLowerCase() === "auto";

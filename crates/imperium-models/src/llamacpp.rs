@@ -1,6 +1,6 @@
 //! llama.cpp's server extras beside the OpenAI-compatible API: counting tokens with the loaded
-//! model's own tokenizer (`POST /tokenize`) and reading the context each request gets
-//! (`GET /props`). Both live at the server's root, not under `/v1`.
+//! model's own tokenizer (`POST /tokenize`) and reading the context each request gets and what
+//! the chat template takes (`GET /props`). Both live at the server's root, not under `/v1`.
 
 use std::time::Duration;
 
@@ -74,13 +74,22 @@ pub async fn context_window(
     http: &reqwest::Client,
     endpoint: &Endpoint,
 ) -> Result<Option<u64>, ModelError> {
+    Ok(window_from_props(&props(http, endpoint).await?))
+}
+
+/// The loaded model's chat template; `None` when the server does not show it.
+pub(crate) async fn chat_template(http: &reqwest::Client, endpoint: &Endpoint) -> Option<String> {
+    let props = props(http, endpoint).await.ok()?;
+    props["chat_template"].as_str().map(str::to_owned)
+}
+
+async fn props(http: &reqwest::Client, endpoint: &Endpoint) -> Result<Value, ModelError> {
     let url = format!("{}/props", server_root(&endpoint.base_url));
     let response = send(authorize(http.get(url), endpoint)).await?;
-    let props: Value = response
+    response
         .json()
         .await
-        .map_err(|error| ModelError::Decode(format!("props response: {error}")))?;
-    Ok(window_from_props(&props))
+        .map_err(|error| ModelError::Decode(format!("props response: {error}")))
 }
 
 fn window_from_props(props: &Value) -> Option<u64> {
