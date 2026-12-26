@@ -50,6 +50,7 @@ impl Supervisor {
             backends,
             launcher,
             start_budget: budget,
+            one_gpu: one_gpu(hardware),
             budget_now: Mutex::new(budget),
             side: Mutex::new(Side::default()),
             policy: Mutex::new(Arc::new(Standard)),
@@ -168,11 +169,26 @@ impl Supervisor {
         lock(&self.side).yielder = Some(yielder);
     }
 
-    /// The holder of the side load, when a model that cannot load now would fit without it.
+    /// The budget once the side load is given back, when its holder can be asked to.
+    pub(super) fn budget_once_yielded(&self) -> Budget {
+        let yields = lock(&self.side)
+            .yielder
+            .as_ref()
+            .is_some_and(|yielder| yielder.strong_count() > 0);
+        if yields {
+            self.raw_budget()
+        } else {
+            self.budget()
+        }
+    }
+
+    /// The holder of the side load, when the decision on a model `settles` its load without it
+    /// and not with it.
     pub(super) fn side_yielder_for(
         &self,
         decider: &dyn ResidencyPolicy,
         ask: &LoadAsk<'_>,
+        settles: impl Fn(&Decision) -> bool,
     ) -> Option<Arc<dyn SideLoad>> {
         let (yielder, vram, ram) = {
             let side = lock(&self.side);
@@ -200,7 +216,7 @@ impl Supervisor {
             waited: ask.waited,
             limits: ask.limits,
         });
-        matches!(retry, Decision::Load { .. }).then_some(yielder)
+        settles(&retry).then_some(yielder)
     }
 
     /// The memory measured when the supervisor started. Context ceilings are sized against it,

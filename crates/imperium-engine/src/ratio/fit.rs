@@ -425,12 +425,16 @@ fn required_references(call: &ChatCall) -> Vec<String> {
 }
 
 /// The conversation as the call's request carries it ([`fit`]). The agent is told which required
-/// references the request lacks before it is sent, so nothing the model answers runs without them.
+/// references the request lacks before it is sent, so nothing the model answers runs without them,
+/// and before each fit that there is one, so it can tell the user of a window that has changed.
 ///
 /// # Errors
 ///
 /// As [`fit`].
 pub(super) async fn fitted(call: &ChatCall) -> Result<Draft, HostError> {
+    if let Some(points) = &call.host.safe_points {
+        points.before_fit();
+    }
     let draft = fit(call).await?;
     let lacking = draft.lacks(call);
     if !lacking.is_empty()

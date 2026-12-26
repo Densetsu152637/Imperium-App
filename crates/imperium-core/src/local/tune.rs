@@ -691,6 +691,7 @@ impl Backend {
             priority: Priority::Background,
             prompt_tokens: Some(PROMPT_ESTIMATE),
             extra_reply: 0,
+            expected_prompt: None,
             uncapped: false,
         };
         let caller = holder("tune", &self.run_id);

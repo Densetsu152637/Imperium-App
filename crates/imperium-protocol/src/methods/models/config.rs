@@ -142,6 +142,9 @@ pub enum MoeContextPolicy {
     Speed,
     /// Context first (the default): the ceiling grows, spilling experts to RAM.
     Context,
+    /// The full context window with only the memory really used reserved, the rest left to
+    /// experts; the model restarts when a call needs more, or while idle.
+    Balanced,
 }
 
 /// `cpu_moe_layers`: `"off"`, `"auto"`, or a number of layers (0 is off).
@@ -209,7 +212,7 @@ pub struct LocalLaunchSettings {
     pub cpu_moe_layers: Option<CpuMoeLayers>,
     /// Mixture-of-experts models: `"context"` (the default) lets the KV pool and context
     /// ceiling grow by moving experts to RAM; `"speed"` stops them where the next expert layer
-    /// would move. A fixed `pool_tokens` or an explicit `context` always wins.
+    /// would move; `"balanced"` keeps the ceiling but reserves what is used. A fixed `pool_tokens` or an explicit `context` always wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moe_context_policy: Option<MoeContextPolicy>,

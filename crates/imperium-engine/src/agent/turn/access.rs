@@ -34,19 +34,17 @@ impl Agent {
         uncapped: bool,
         extra_reply: u32,
     ) -> Result<CallTicket, String> {
-        self.open_call(
-            &self.model,
-            holder,
-            Some(prompt_tokens),
+        self.open_call(CallSpec {
             uncapped,
             extra_reply,
-        )
+            ..self.call_spec(&self.model, holder, Some(prompt_tokens))
+        })
         .await
     }
 
     /// A client for one call to `model`, with the slot held on a local model until the lease
     /// is dropped. `prompt_tokens` is the call's estimated prompt; `None` reserves the whole
-    /// context (a summary or a measurement outside the turn loop). Waits for a slot when every
+    /// context. Waits for a slot when every
     /// one is busy, and loads the model first if it is not loaded.
     pub(in crate::agent) async fn client_for(
         &self,
@@ -55,33 +53,52 @@ impl Agent {
         prompt_tokens: Option<u32>,
         uncapped: bool,
     ) -> Result<CallTicket, String> {
-        self.open_call(model, holder, prompt_tokens, uncapped, 0)
-            .await
+        self.open_call(CallSpec {
+            uncapped,
+            ..self.call_spec(model, holder, prompt_tokens)
+        })
+        .await
     }
 
-    async fn open_call(
+    /// A client for a call that reserves the whole context (a summary, a measurement, a sampling
+    /// reply), whose prompt is expected to take `expected` tokens: a model that keeps its pool
+    /// below its window reserves that much instead, and grows the pool when it does not fit.
+    pub(in crate::agent) async fn client_expecting(
         &self,
         model: &ResolvedModel,
         holder: &str,
-        prompt_tokens: Option<u32>,
-        uncapped: bool,
-        extra_reply: u32,
+        expected: u32,
     ) -> Result<CallTicket, String> {
-        let priority = self.call_priority();
+        self.open_call(CallSpec {
+            expected_prompt: Some(expected),
+            ..self.call_spec(model, holder, None)
+        })
+        .await
+    }
+
+    /// A call of this agent to `model`, with nothing beyond the model's reply cap.
+    fn call_spec<'a>(
+        &'a self,
+        model: &'a ResolvedModel,
+        holder: &'a str,
+        prompt_tokens: Option<u32>,
+    ) -> CallSpec<'a> {
+        CallSpec {
+            model,
+            holder,
+            prompt_tokens,
+            uncapped: false,
+            extra_reply: 0,
+            expected_prompt: None,
+            priority: self.call_priority(),
+            agent: &self.id,
+        }
+    }
+
+    async fn open_call(&self, spec: CallSpec<'_>) -> Result<CallTicket, String> {
         self.shared
             .runtime
-            .open(
-                CallSpec {
-                    model,
-                    holder,
-                    prompt_tokens,
-                    uncapped,
-                    extra_reply,
-                    priority,
-                    agent: &self.id,
-                },
-                &|event| self.emit(event),
-            )
+            .open(spec, &|event| self.emit(event))
             .await
             .map_err(String::from)
     }

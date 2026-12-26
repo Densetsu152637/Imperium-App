@@ -21,10 +21,13 @@ use imperium_models::{DataLines, ReasoningStyle, stream_failure};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
+use self::resend::answer;
 use super::error::ApiError;
 use super::{ApiState, models};
 use crate::DaemonState;
 use crate::budgets::{self, CallUsage, SOURCE_API};
+
+mod resend;
 
 /// Request fields relayed to the model server as the client sent them. Everything else is
 /// dropped: the server-specific fields of llama.cpp (such as `id_slot` or `grammar`) are the
@@ -111,31 +114,20 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
             .map_or(0.0, |pricing| pricing.cost_usd(&expected)),
     )
     .map_err(ApiError::budget)?;
-    let (base_url, api_key, lease) = if resolved.local {
-        let lease = take_slot(&daemon, api, &resolved, prompt_estimate).await?;
-        (lease.base_url.clone(), None, Some(lease))
+    let lease = if resolved.local {
+        Some(take_slot(&daemon, api, &resolved, prompt_estimate).await?)
     } else {
-        (
-            resolved.endpoint.base_url.clone(),
-            resolved.endpoint.api_key.clone(),
-            None,
-        )
+        None
     };
-    let upstream = prepare_upstream(
+    let outgoing = Outgoing {
+        api,
         request,
-        &resolved,
-        &options,
-        lease.as_ref(),
-        &base_url,
-        options.effort.is_some() && daemon.model_reasons(&served.id),
-    );
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let mut sending = api.http.post(url).json(&upstream);
-    if let Some(key) = &api_key {
-        sending = sending.bearer_auth(key);
-    }
+        resolved: &resolved,
+        options: &options,
+        reasons: options.effort.is_some() && daemon.model_reasons(&served.id),
+    };
     // From here the call counts, whether it ends or the client goes away first (see `Call`).
-    let call = Call {
+    let mut call = Call {
         local: resolved
             .local
             .then(|| {
@@ -155,8 +147,40 @@ async fn handle(api: &ApiState, body: &[u8]) -> Result<Response, ApiError> {
         _permit: permit,
     };
     let limit = start_limit(&call.daemon, &resolved);
-    let response = begin(&call, limit, sending.send()).await?;
+    let (response, lease) = answer(&mut call, &outgoing, limit, lease).await?;
     relay_response(call, response, lease, options).await
+}
+
+/// The request as it goes to the model's server, which may be asked twice ([`answer`]).
+struct Outgoing<'a> {
+    api: &'a ApiState,
+    request: &'a Map<String, Value>,
+    resolved: &'a ResolvedModel,
+    options: &'a RequestOptions,
+    /// The model takes the effort the client asked for.
+    reasons: bool,
+}
+
+impl Outgoing<'_> {
+    /// To the server of the slot `lease`, or to the model's endpoint without one.
+    fn on(&self, lease: Option<&LocalLease>) -> reqwest::RequestBuilder {
+        let endpoint = &self.resolved.endpoint;
+        let base_url = lease.map_or(&endpoint.base_url, |lease| &lease.base_url);
+        let upstream = prepare_upstream(
+            self.request,
+            self.resolved,
+            self.options,
+            lease,
+            base_url,
+            self.reasons,
+        );
+        let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+        let sending = self.api.http.post(url).json(&upstream);
+        match endpoint.api_key.as_ref().filter(|_| lease.is_none()) {
+            Some(key) => sending.bearer_auth(key),
+            None => sending,
+        }
+    }
 }
 
 fn resolve_request(
@@ -297,18 +321,6 @@ async fn relay_response(
     lease: Option<LocalLease>,
     options: RequestOptions,
 ) -> Result<Response, ApiError> {
-    let status = response.status();
-    if !status.is_success() {
-        call.abandon();
-        let text = response.text().await.unwrap_or_default();
-        let recovery = lease
-            .as_ref()
-            .and_then(|lease| lease.failure_reporter.as_ref())
-            .filter(|_| status.is_server_error())
-            .and_then(|report| report(&text));
-        let detail = recovery.unwrap_or_else(|| failure_detail(&text));
-        return Err(ApiError::upstream(status.as_u16(), &detail));
-    }
     if options.streaming {
         return Ok(stream(call, response, lease, options.wants_usage));
     }
@@ -396,6 +408,7 @@ async fn take_slot(
         prompt_tokens: Some(prompt_estimate),
         uncapped: false,
         extra_reply: 0,
+        expected_prompt: None,
     };
     local
         .supervisor
@@ -485,6 +498,12 @@ impl Call {
     /// Gives the call up as one that used nothing (the model's server refused it).
     fn abandon(&self) {
         self.finished.store(true, Ordering::SeqCst);
+    }
+
+    /// A call given up is sent once more, with a prompt of `prompt` tokens by the server's count.
+    fn sent_again(&mut self, prompt: u32) {
+        self.prompt_estimate = prompt;
+        self.finished.store(false, Ordering::SeqCst);
     }
 
     /// Counts the call against the budgets as an `api` call, once, and, for a local model,

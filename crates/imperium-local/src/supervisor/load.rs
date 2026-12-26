@@ -1,15 +1,15 @@
 //! Planning and carrying out a load, including the swaps it needs.
 
+pub(super) use self::failures::{FailedLoad, LoadFailure};
 pub(super) use self::memory::Reserve;
 use self::memory::{Attempt, Fixed};
-use super::recovery::uses_gpu;
+use super::recovery::{RecoveryPause, uses_gpu};
 use super::recovery_load::Publication;
 use super::*;
-use crate::preflight::{self, Need};
 use crate::residency::device_lost;
-use imperium_api::UNUSABLE_MODEL_MARKER;
 
 mod boot;
+mod failures;
 mod memory;
 
 impl Supervisor {
@@ -168,38 +168,32 @@ impl Supervisor {
         let on_cpu = lane && runs_on_cpu(&residents, users, holder);
         let budget = self.budget();
         let decider = Arc::clone(&*lock(&self.policy));
-        let place = self.placer_on(model, Arc::clone(backend), on_cpu);
-        let ask = |residents: &[Resident]| {
-            decider.decide(&LoadAsk {
-                model: &model.id,
-                holder,
-                priority,
-                place: &place,
-                budget,
-                residents,
-                waited: ticket.since.elapsed(),
-                limits: policy,
-            })
+        let kept = self.kept_pool(state, model, &residents);
+        let place = self.placer_keeping(model, Arc::clone(backend), on_cpu, kept);
+        // A pool kept for a waiting call takes layers off the GPU only when nothing can give way.
+        let settles = |decision: &Decision| {
+            matches!(decision, Decision::Load { placement, .. }
+                if kept == 0 || placement.all_layers_on_gpu)
         };
-        let decision = ask(&residents);
+        let ask = LoadAsk {
+            model: &model.id,
+            holder,
+            priority,
+            place: &place,
+            budget,
+            residents: &residents,
+            waited: ticket.since.elapsed(),
+            limits: policy,
+        };
+        let decision = decider.decide(&ask);
         // A model that does not fit only because of what is held beside the models (the local
         // whisper) neither waits for room nor swaps another model out: the holder is asked to
         // give the memory back, and the call plans again once it has.
-        if !matches!(decision, Decision::Load { .. }) {
-            let again = LoadAsk {
-                model: &model.id,
-                holder,
-                priority,
-                place: &place,
-                budget,
-                residents: &residents,
-                waited: ticket.since.elapsed(),
-                limits: policy,
-            };
-            if let Some(yielder) = self.side_yielder_for(&*decider, &again) {
-                yielder.yield_now();
-                return Ok(Verdict::Done(Plan::Wait { yielded: false }));
-            }
+        if !settles(&decision)
+            && let Some(yielder) = self.side_yielder_for(&*decider, &ask, settles)
+        {
+            yielder.yield_now();
+            return Ok(Verdict::Done(Plan::Wait { yielded: false }));
         }
         let (evict, placement, why) = match decision {
             Decision::TooBig => return Err(no_room()),
@@ -215,7 +209,11 @@ impl Supervisor {
                 // what holds this load up; any other wait keeps the `max_wait_s` cap.
                 let yielded = protected && {
                     let (unprotected, _) = self.residents(state, users, None, requester);
-                    !matches!(ask(&unprotected), Decision::Wait)
+                    let unprotected = LoadAsk {
+                        residents: &unprotected,
+                        ..ask
+                    };
+                    !matches!(decider.decide(&unprotected), Decision::Wait)
                 };
                 return Ok(Verdict::Done(Plan::Wait { yielded }));
             }
@@ -250,7 +248,7 @@ impl Supervisor {
         load: Load,
         swapping: OwnedMutexGuard<()>,
         mode: AcquireMode,
-    ) -> Result<LocalLease, String> {
+    ) -> Result<LocalLease, FailedLoad> {
         let cause = mode.reason();
         let Load {
             backend,
@@ -269,7 +267,11 @@ impl Supervisor {
         let swapping = self
             .swap_out_detached(victims, why, Some(&model.id), swapping)
             .await?;
-        lock(&self.state).begin_boot(&model.id, mode)?;
+        let paused_before = {
+            let mut state = lock(&self.state);
+            state.begin_boot(&model.id, mode)?;
+            state.pause_of(&model.id)
+        };
         let wait = self.restart_wait(&model.id).unwrap_or(LocalWait::Loading);
         lock(&self.waits).insert(holder.to_string(), wait);
         let reserve_bytes = if cpu_pinned {
@@ -282,7 +284,7 @@ impl Supervisor {
             launch,
             drafting,
             placement,
-            served_pool,
+            self.served_pool(&model.id, served_pool),
             reserve_bytes,
         );
         let fixed = Fixed {
@@ -290,6 +292,7 @@ impl Supervisor {
             backend: &backend,
             cpu_pinned,
             cause,
+            paused_before,
             cache_room,
         };
         let (attempt, booted) = self.boot_within_memory(fixed, attempt).await;
@@ -314,6 +317,9 @@ impl Supervisor {
             Arc::clone(&self.changed),
             (!cpu_pinned).then(|| self.device_failure(&model.id)),
         );
+        if attempt.balanced {
+            pool.turns.switch_on();
+        }
         let restorable = key.map_or(0, |key| self.reserve_saved_slots(&pool, key));
         let lease = first_lease(&pool, request, holder, priority)?;
         // Settings changed while it loaded: it serves this call, then restarts once free.
@@ -326,15 +332,19 @@ impl Supervisor {
         let seconds = booted.seconds;
         let bytes = booted.placement.vram_bytes + booted.placement.ram_bytes;
         let moved = self.load_move(&boot, &launch, &booted);
+        let mut loaded = loaded_entry(&boot, holder, booted, pool, key, launch, stale);
+        self.note_balanced_load(&model.id, &mut loaded, request, seconds);
         let publication = Publication {
             id: &model.id,
             call,
-            loaded: loaded_entry(&boot, holder, booted, pool, key, launch, stale),
+            loaded,
             seconds,
         };
         let swapping = match self.publish_when_ready(publication, mode, swapping).await {
             Ok(swapping) => swapping,
-            Err(problem) => return Err(self.cancel_unpublished(&model.id, moved, problem)),
+            Err(problem) => {
+                return Err(self.cancel_unpublished(&model.id, moved, problem).into());
+            }
         };
         lock(&self.memory).load_ended(&model.id, true);
         self.record(moved);
@@ -363,213 +373,6 @@ impl Supervisor {
         self.record(Move::failed(moved.action, Reason::Crashed, problem.clone()));
         self.changed.notify_waiters();
         problem
-    }
-
-    /// Lets go of the swap, wakes the waiters and records the failed load; returns the error.
-    fn fail_load(
-        &self,
-        swapping: OwnedMutexGuard<()>,
-        boot: &Boot<'_>,
-        failure: BootFailure,
-    ) -> String {
-        // The next load must see the pause before it can take the swap lock.
-        let recovery = if failed_device(boot, &failure.error) {
-            Some(lock(&self.state).pause_for_device_loss(&boot.model.id))
-        } else if failure.error.unexplained_exit {
-            self.recovery_problem(&boot.model.id)
-        } else {
-            None
-        };
-        drop(swapping);
-        lock(&self.memory).load_ended(&boot.model.id, false);
-        self.changed.notify_waiters();
-        self.record(
-            Move::failed(
-                boot.load_action(),
-                if recovery.is_some() {
-                    Reason::Crashed
-                } else {
-                    boot.cause
-                },
-                recovery.as_ref().unwrap_or(&failure.error.message).clone(),
-            )
-            .took(failure.seconds, 0),
-        );
-        recovery.unwrap_or_else(|| self.note_load_failure(boot.model, failure.error))
-    }
-
-    /// Records a server that exited while loading `model` and returns what the caller is told:
-    /// once the same cause has ended two loads running, or at once when the runtime does not
-    /// know the model's kind, that the model is unusable and which one to use instead.
-    fn note_load_failure(&self, model: &LocalModel, error: LaunchError) -> String {
-        let LaunchError {
-            message,
-            exit_cause,
-            ..
-        } = error;
-        let Some(cause) = exit_cause else {
-            return message;
-        };
-        if model.format == Format::Gguf
-            && let Some(need) = preflight::need_in_failure(&cause)
-        {
-            return self.note_unsupported(model, &need, cause, &message);
-        }
-        {
-            let mut failures = lock(&self.load_failures);
-            let times = match failures.get(&model.id) {
-                Some(last) if last.cause == cause => last.times.saturating_add(1),
-                _ => 1,
-            };
-            failures.insert(
-                model.id.clone(),
-                LoadFailure {
-                    cause,
-                    times,
-                    unsupported: None,
-                    path: model.path.clone(),
-                    size_bytes: model.size_bytes,
-                },
-            );
-            if times < UNUSABLE_AFTER {
-                return message;
-            }
-        }
-        let next = self.what_instead(model);
-        format!(
-            "{message}. The model `{}` {UNUSABLE_MODEL_MARKER}: it failed to load twice with \
-             this error. {next}",
-            model.id
-        )
-    }
-
-    /// Records that the runtime refused `model` for lacking `need`: from now on the model has the
-    /// problem its header would have given it, and is not tried again until the runtime changes.
-    fn note_unsupported(
-        &self,
-        model: &LocalModel,
-        need: &Need,
-        cause: String,
-        message: &str,
-    ) -> String {
-        let problem = need.problem();
-        lock(&self.load_failures).insert(
-            model.id.clone(),
-            LoadFailure {
-                cause,
-                times: 1,
-                unsupported: Some(problem.clone()),
-                path: model.path.clone(),
-                size_bytes: model.size_bytes,
-            },
-        );
-        if let Some(listed) = lock(&self.models)
-            .iter_mut()
-            .find(|listed| listed.id == model.id)
-        {
-            listed.info.load_problem = Some(problem.clone());
-        }
-        format!(
-            "{message}. The model `{}` {UNUSABLE_MODEL_MARKER}: it {problem}. {}",
-            model.id,
-            self.what_instead(model)
-        )
-    }
-
-    /// What to use instead of `model`, in a sentence.
-    fn what_instead(&self, model: &LocalModel) -> String {
-        match self.replacement_for(model) {
-            Some(other) => format!("Switch to the local model `{other}` instead."),
-            None => "No other local model here can take its place; pick a cloud model or \
-                     download another."
-                .to_string(),
-        }
-    }
-
-    /// Gives each GGUF model the problem that llama.cpp build `build` cannot run it
-    /// ([`preflight::missing`]), or that the runtime refused it when it loaded, and takes the
-    /// problem off the others. A model with one is not loaded, nor named as a replacement. One
-    /// that is loaded runs, whatever server is used from now on, and gets none.
-    pub fn mark_support(&self, build: Option<u64>) {
-        let loaded: HashSet<String> = self.loaded().into_iter().map(|m| m.model_id).collect();
-        let refused: HashMap<String, String> = lock(&self.load_failures)
-            .iter()
-            .filter_map(|(id, failure)| Some((id.clone(), failure.unsupported.clone()?)))
-            .collect();
-        for model in lock(&self.models)
-            .iter_mut()
-            .filter(|model| model.format == Format::Gguf)
-        {
-            model.info.load_problem = if loaded.contains(&model.id) {
-                None
-            } else {
-                preflight::missing(&model.info, build)
-                    .map(|need| need.problem())
-                    .or_else(|| refused.get(&model.id).cloned())
-            };
-        }
-    }
-
-    /// Forgets which models the runtime refused: another runtime is in use, so they are tried
-    /// afresh.
-    pub fn forget_unsupported(&self) {
-        lock(&self.load_failures).retain(|_, failure| failure.unsupported.is_none());
-    }
-
-    /// The models llama.cpp is too old for, each with its problem.
-    pub fn unsupported(&self) -> Vec<(String, String)> {
-        // Nothing else gives a GGUF model a load problem.
-        lock(&self.models)
-            .iter()
-            .filter(|model| model.format == Format::Gguf)
-            .filter_map(|model| Some((model.id.clone(), model.info.load_problem.clone()?)))
-            .collect()
-    }
-
-    /// Why `id` is flagged unusable: the cause that ended its last two loads or more.
-    pub fn unusable_cause(&self, id: &str) -> Option<String> {
-        lock(&self.load_failures)
-            .get(id)
-            .filter(|failure| failure.times >= UNUSABLE_AFTER)
-            .map(|failure| failure.cause.clone())
-    }
-
-    /// The models the user switched off, which are never named as a replacement.
-    pub fn set_not_offered(&self, ids: HashSet<String>) {
-        *lock(&self.not_offered) = ids;
-    }
-
-    /// Another model to use instead of `failed`: a loaded one first, then the one closest to
-    /// it in size. Models that are switched off, have failed to load, cannot be served or
-    /// placed here, or only embed are left out.
-    fn replacement_for(&self, failed: &LocalModel) -> Option<String> {
-        let off = lock(&self.not_offered).clone();
-        let broken: HashSet<String> = lock(&self.load_failures).keys().cloned().collect();
-        let loaded: HashSet<String> = self.loaded().into_iter().map(|m| m.model_id).collect();
-        self.models()
-            .into_iter()
-            .filter(|model| {
-                let architecture = model.info.architecture.as_deref().unwrap_or_default();
-                model.id != failed.id
-                    && !off.contains(&model.id)
-                    && !broken.contains(&model.id)
-                    && model.info.load_problem.is_none()
-                    && !architecture.contains("bert")
-                    && !model.id.to_ascii_lowercase().contains("embed")
-                    && self
-                        .backends
-                        .iter()
-                        .any(|backend| backend.accepts(model.format))
-                    && (loaded.contains(&model.id) || self.placement_when_idle(model).is_some())
-            })
-            .min_by_key(|model| {
-                (
-                    !loaded.contains(&model.id),
-                    model.size_bytes.abs_diff(failed.size_bytes),
-                    model.id.clone(),
-                )
-            })
-            .map(|model| model.id)
     }
 }
 
@@ -621,6 +424,8 @@ struct Boot<'a> {
     cpu_pinned: bool,
     squeezed: bool,
     cause: Reason,
+    /// The pause the load began with ([`Supervisor::paused_by`]).
+    paused_before: Option<RecoveryPause>,
 }
 
 impl Boot<'_> {
@@ -641,21 +446,6 @@ struct Booted {
     seconds: f64,
 }
 
-/// How many loads running must end the same way for a model to be flagged unusable.
-const UNUSABLE_AFTER: u32 = 2;
-
-/// How the last loads of a model ended when its server exited.
-pub(super) struct LoadFailure {
-    cause: String,
-    /// Loads running that ended with this cause.
-    times: u32,
-    /// The model's problem when the runtime refused it for being too old for it.
-    unsupported: Option<String>,
-    /// The file that failed, so a replaced one is tried afresh.
-    pub(super) path: PathBuf,
-    pub(super) size_bytes: u64,
-}
-
 fn failed_device(boot: &Boot<'_>, error: &LaunchError) -> bool {
     !boot.cpu_pinned
         && (error.exit_cause.as_deref().is_some_and(device_lost) || device_lost(&error.message))
@@ -667,18 +457,29 @@ struct BootFailure {
     seconds: f64,
 }
 
+/// The pool a server is started with.
+#[derive(Clone, Copy)]
+struct ServedPool {
+    tokens: u32,
+    /// It is balanced, so it can grow when a call needs more.
+    balanced: bool,
+}
+
 /// A pool cut to keep the layers on the GPU beside the loaded models: one agent may use at most
-/// all of it. `launch` stays what the settings ask, so the model is not taken for stale.
-/// Returns what the server is started with and whether the pool was cut.
+/// all of it. Not so a balanced one, which grows later when what it was cut beside gives way; it
+/// is the window only once it is found unable to ([`Loaded::window`]). `launch` stays what the
+/// settings ask, so the model is not taken for stale. Returns what the server is started with and
+/// whether the pool was cut.
 fn squeezed_launch(
     model: &LocalModel,
     launch: &ModelLaunch,
-    served_pool: u32,
+    pool: ServedPool,
 ) -> (ModelLaunch, bool) {
+    let served_pool = pool.tokens;
     let squeezed = served_pool < launch.pool_tokens;
     let served = ModelLaunch {
         pool_tokens: served_pool,
-        context: if squeezed {
+        context: if squeezed && !pool.balanced {
             launch.context.min(served_pool.max(1))
         } else {
             launch.context
@@ -718,6 +519,9 @@ fn loaded_entry(
         no_growth_until: None,
         squeezed: boot.squeezed,
         promoting: false,
+        balanced: false,
+        growth: None,
+        cannot_grow: None,
         crashed: false,
         recovering: false,
         draft: booted.draft_used,
@@ -739,6 +543,9 @@ fn load_detail(
     let why = match restart {
         Some(Restart::Growing) => "restarted to grow its KV pool: ",
         Some(Restart::Promoting) => "restarted to move it to the GPU: ",
+        Some(Restart::Shrinking) => {
+            "restarted with a smaller KV pool, for more experts on the GPU: "
+        }
         None => "",
     };
     // The agents' window is at most the pool, so a cut one is said, never silent.

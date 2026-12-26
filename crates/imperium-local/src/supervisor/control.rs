@@ -17,7 +17,9 @@ impl Supervisor {
     ///   on it: at least that many to grow (a waiting call restarts it, else it restarts and is
     ///   loaded again at once), exactly that many to shrink. A shrink is refused, changing
     ///   nothing, while the model is in use, waited for, claimed by an agent mid-turn, or while
-    ///   a load or unload is in flight; it restarts the model and loads it again at once.
+    ///   a load or unload is in flight; it restarts the model and loads it again at once. The same
+    ///   holds for a balanced pool either way: a call that needs a larger one restarts the model
+    ///   itself ([`Supervisor::settle_growth`]).
     /// - [`Action::SetBudget`] replaces the memory budget.
     pub async fn execute(&self, action: Action, reason: Reason) -> Result<(), String> {
         match action {
@@ -71,6 +73,7 @@ impl Supervisor {
         let (busy, held, idle_since, previous) = {
             let mut state = lock(&self.state);
             let users = lock(&self.presence.users);
+            let called = state.calls.iter().any(|call| call.model == model);
             let Some(entry) = state.loaded.get_mut(&model) else {
                 return Err(format!("{model} is not loaded"));
             };
@@ -82,8 +85,9 @@ impl Supervisor {
             // it (between its calls), and no load or unload is in flight, so a call
             // arriving meanwhile never waits out another model's load behind it. The
             // next look decides afresh.
-            let held = if tokens < entry.pool.pool_tokens {
-                if entry.busy() || entry.stale || entry.growing || entry.promoting {
+            let held = if tokens < entry.pool.pool_tokens || entry.balanced {
+                let waited_for = entry.balanced && called;
+                if entry.busy() || entry.stale || entry.growing || entry.promoting || waited_for {
                     return Err(format!("{model} is in use, so its KV pool is not shrunk"));
                 }
                 if Presence::claims(&users, &model, &entry.batch, None) != Claim::None {
@@ -102,6 +106,9 @@ impl Supervisor {
                 None
             };
             entry.flag_growth();
+            if entry.balanced {
+                lock(&self.memory).balanced.move_idle(&model);
+            }
             let idle_since = (
                 *lock(&entry.pool.last_used),
                 *lock(&entry.pool.last_interactive),
@@ -148,6 +155,7 @@ impl Supervisor {
             prompt_tokens: Some(0),
             uncapped: false,
             extra_reply: 0,
+            expected_prompt: None,
         };
         self.acquire_slot(model, holder, request, AcquireMode::Automatic(reason))
             .await
@@ -236,6 +244,9 @@ impl Supervisor {
             let previous = lock(&self.model_settings);
             lock(&self.load_failures).retain(|id, _| previous.get(id) == settings.get(id));
             lock(&self.vram_reserve).retain(|id, _| previous.get(id) == settings.get(id));
+            lock(&self.memory)
+                .balanced
+                .retain_caps(|id| previous.get(id) == settings.get(id));
         }
         *lock(&self.model_settings) = settings;
         lock(&self.draft_failed).clear();

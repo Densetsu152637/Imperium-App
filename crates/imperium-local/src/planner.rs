@@ -154,6 +154,12 @@ impl Experts {
         self.per_layer_bytes.saturating_mul(u64::from(with))
     }
 
+    /// Layers whose experts are on the GPU when the first `in_ram` layers keep theirs in RAM.
+    pub fn on_gpu(&self, in_ram: u32) -> u32 {
+        self.layers
+            .saturating_sub(in_ram.saturating_sub(self.first_layer))
+    }
+
     /// The most layers it makes sense to count: through the last with experts.
     pub fn last(&self) -> u32 {
         self.first_layer.saturating_add(self.layers)

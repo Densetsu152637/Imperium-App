@@ -47,6 +47,9 @@ pub(crate) struct CallSpec<'a> {
     pub uncapped: bool,
     /// Tokens to reserve beyond the model's reply cap, for a call that may think for long.
     pub extra_reply: u32,
+    /// The estimated prompt of a call that reserves the whole context (`prompt_tokens` is
+    /// `None`), for a model whose KV pool grows ([`LocalModels::pool_grows`]).
+    pub expected_prompt: Option<u32>,
     /// Where the call ranks in a local model's queue.
     pub priority: Priority,
     /// The agent id events about the call carry.
@@ -111,6 +114,9 @@ pub struct ModelRuntime {
     caps: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// The holders of Ratio turns' pools, whose saved slots go when the session ends.
     pooled: Mutex<std::collections::BTreeSet<String>>,
+    /// The model and window each agent last planned with on a model whose KV pool grows, so a
+    /// window that really changed is told once.
+    windows: Mutex<std::collections::HashMap<String, (String, u64)>>,
 }
 
 impl ModelRuntime {
@@ -127,6 +133,7 @@ impl ModelRuntime {
             local,
             caps: Mutex::default(),
             pooled: Mutex::default(),
+            windows: Mutex::default(),
         }
     }
 
@@ -232,6 +239,24 @@ impl ModelRuntime {
         for name in names {
             local.drop_saved(&name);
         }
+    }
+
+    /// Notes that `agent` plans its next call to `model` with a window of `window` tokens;
+    /// returns the window it planned with before when that was another one on the same model.
+    pub(crate) fn window_was(
+        &self,
+        agent: &str,
+        model: &ResolvedModel,
+        window: u64,
+    ) -> Option<u64> {
+        let before = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(agent.to_owned(), (model.model.clone(), window));
+        before
+            .filter(|(id, was)| *id == model.model && *was != window)
+            .map(|(_, was)| was)
     }
 
     /// Whether a local `model` can be called at all: the runtime is there and knows the model.

@@ -22,6 +22,17 @@ impl Supervisor {
         backend: Arc<dyn RuntimeBackend>,
         cpu: bool,
     ) -> impl Fn(Budget) -> Option<Placement> {
+        self.placer_keeping(model, backend, cpu, 0)
+    }
+
+    /// Like [`Supervisor::placer_on`], with a pool that does not give way below `kept` tokens.
+    pub(super) fn placer_keeping(
+        &self,
+        model: &LocalModel,
+        backend: Arc<dyn RuntimeBackend>,
+        cpu: bool,
+        kept: u32,
+    ) -> impl Fn(Budget) -> Option<Placement> {
         let launch = self.launch(&model.id);
         let drafting = self.drafting(model, &launch, launch.pool_tokens);
         let draft = drafting.draft().cloned();
@@ -31,7 +42,7 @@ impl Supervisor {
         // less); the weights never give way for it.
         let floor = launch
             .pool_tokens
-            .min(context::MIN_WORKING_CONTEXT.min(launch.context))
+            .min(context::MIN_WORKING_CONTEXT.min(launch.context).max(kept))
             .max(1);
         let elastic = backend.slot_aware();
         move |budget| {

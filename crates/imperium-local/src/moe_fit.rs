@@ -13,11 +13,15 @@
 //! may grow only while no further expert layer moves to RAM. The ceiling is smaller than
 //! the memory would allow with experts spilled; [`MoeContextPolicy::Context`] keeps that larger
 //! ceiling (the rule before this module) for an owner who wants context over speed.
+//!
+//! [`MoeContextPolicy::Balanced`] keeps that larger ceiling as the agents' window and moves the pool
+//! under it instead ([`balanced_pool`]): it starts at a size that costs few experts, grows when one
+//! call needs more, and gives the memory back once nobody needs it ([`shrunk_pool`]).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::context::largest_fitting;
+use crate::context::{MIN_FIT_TOKENS, largest_fitting};
 use crate::planner::Placement;
 use imperium_config::ModelLaunch;
 pub use imperium_config::MoeContextPolicy;
@@ -96,6 +100,140 @@ pub fn keeps_layers(launch: &ModelLaunch) -> bool {
     launch.context_auto && !launch.pool_fixed
 }
 
+/// The pool several agents share under [`MoeContextPolicy::Balanced`] before one call needs more,
+/// as long as it costs at most a quarter of the expert layers a working context leaves on the GPU.
+pub const SHARED_POOL: u32 = 131_072;
+
+/// What a balanced pool is sized for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PoolDemand {
+    /// The most tokens one call needs: its prompt and its reply.
+    pub need: u32,
+    /// The most tokens wanted at once lately, by the calls running and waiting together.
+    pub crowd: u32,
+    /// The pool the model runs with; 0 when it is not loaded.
+    pub now: u32,
+}
+
+/// How far a balanced pool may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolLimits {
+    /// The context window: the most one agent may use.
+    pub ceiling: u32,
+    /// The largest pool that fits with every layer on the GPU.
+    pub room: u32,
+}
+
+/// The pool a model is started with under [`MoeContextPolicy::Balanced`]. `experts_on_gpu` is how many
+/// expert layers are on the GPU beside a pool of that many tokens, `None` when a layer would have
+/// to leave it.
+///
+/// 1. Calls that fit it share the largest pool up to [`SHARED_POOL`] (or `crowd`) that keeps at
+///    least three quarters of the expert layers a pool of [`MOE_MIN_CONTEXT`] leaves on the GPU.
+///    When that is none, there is nothing to keep: the pool is the ceiling.
+/// 2. A call that needs more gets a quarter more than it needs, and at least twice the pool the
+///    model runs with, so a growing conversation restarts it seldom. A pool close to the ceiling
+///    is the ceiling.
+/// 3. Tokens that cost no further expert layer are added.
+pub fn balanced_pool(
+    demand: PoolDemand,
+    limits: PoolLimits,
+    experts_on_gpu: impl Fn(u32) -> Option<u32>,
+) -> u32 {
+    let ceiling = limits.ceiling.min(limits.room);
+    let base = largest_fitting(MIN_FIT_TOKENS, MOE_MIN_CONTEXT.min(ceiling), |tokens| {
+        experts_on_gpu(tokens).is_some()
+    });
+    let kept = experts_on_gpu(base).unwrap_or(0);
+    if kept == 0 {
+        return ceiling;
+    }
+    let most = SHARED_POOL
+        .min(ceiling)
+        .max(demand.crowd)
+        .min(limits.room)
+        .max(base);
+    let shared = largest_fitting(base, most, |tokens| {
+        experts_on_gpu(tokens).is_some_and(|layers| layers.saturating_mul(4) >= kept * 3)
+    });
+    let pool = if demand.need > shared {
+        let grown = demand
+            .need
+            .saturating_add(demand.need / 4)
+            .max(demand.now.saturating_mul(2));
+        if grown >= ceiling - ceiling / 8 {
+            ceiling
+        } else {
+            grown
+        }
+    } else {
+        shared
+    };
+    widened(pool, ceiling, experts_on_gpu)
+}
+
+/// The largest pool up to `most` with the expert layers a pool of `pool` leaves on the GPU.
+fn widened(pool: u32, most: u32, experts_on_gpu: impl Fn(u32) -> Option<u32>) -> u32 {
+    match experts_on_gpu(pool) {
+        Some(layers) => {
+            largest_fitting(pool, most, |tokens| experts_on_gpu(tokens) == Some(layers))
+        }
+        None => pool,
+    }
+}
+
+/// The pool to restart with when a call needs more than the one the model runs with; `None` when
+/// it fits or no larger pool is allowed.
+pub fn grown_pool(
+    demand: PoolDemand,
+    limits: PoolLimits,
+    experts_on_gpu: impl Fn(u32) -> Option<u32>,
+) -> Option<u32> {
+    (demand.need > demand.now)
+        .then(|| balanced_pool(demand, limits, experts_on_gpu))
+        .filter(|&pool| pool > demand.now)
+}
+
+/// The pool to restart an idle model with because a live conversation has nearly filled its pool
+/// (above 7/8), so its next call does not have to wait for that: the size that call would get.
+pub fn early_growth(
+    demand: PoolDemand,
+    limits: PoolLimits,
+    experts_on_gpu: impl Fn(u32) -> Option<u32>,
+) -> Option<u32> {
+    if demand.need <= demand.now - demand.now / 8 {
+        return None;
+    }
+    let need = demand.need.max(demand.now.saturating_add(1));
+    grown_pool(PoolDemand { need, ..demand }, limits, experts_on_gpu)
+}
+
+/// The smaller pool an idle model may restart with, in one step: what it would start with, and
+/// twice the largest call still remembered, so that call does not grow it again. `None` when
+/// that is no smaller. Whether it is worth a restart is [`worth_shrinking`]'s to say.
+pub fn shrunk_pool(
+    demand: PoolDemand,
+    limits: PoolLimits,
+    experts_on_gpu: impl Fn(u32) -> Option<u32>,
+) -> Option<u32> {
+    let start = PoolDemand {
+        need: 0,
+        now: 0,
+        ..demand
+    };
+    let target = balanced_pool(start, limits, &experts_on_gpu)
+        .max(demand.need.saturating_mul(2))
+        .min(limits.room);
+    let target = widened(target, limits.ceiling, experts_on_gpu);
+    (target < demand.now).then_some(target)
+}
+
+/// Whether a restart that puts `then` expert layers on the GPU where `now` are is worth it: at
+/// least a quarter and at least three more.
+pub fn worth_shrinking(now: u32, then: u32) -> bool {
+    then >= now.saturating_add(3) && u64::from(then) * 4 >= u64::from(now) * 5
+}
+
 /// How often one expert of one layer was routed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpertUse {
@@ -147,7 +285,7 @@ pub fn place_hot_experts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{GROW_ALIGN, MIN_FIT_TOKENS};
+    use crate::context::GROW_ALIGN;
     use crate::planner::{
         Budget, Experts, Footprint, RUNTIME_OVERHEAD_BYTES, place, runtime_overhead,
     };
@@ -393,6 +531,240 @@ mod tests {
             ceiling(qwen3_coder_30b, 4, false)
         );
         assert!(ceiling(qwen3_coder_30b, 4, true) > MIN_FIT_TOKENS);
+    }
+
+    /// The logged 35B model as it is counted now: its 11.5 GB input table stays in RAM, and 16
+    /// slots of recurrent state take about 1 GiB beside the pool.
+    fn logged_35b_now(tokens: u32) -> Footprint {
+        Footprint {
+            host_bytes: 11_520_258_048,
+            kv_bytes: 5_760 * u64::from(tokens) + 1_064_566_784,
+            ..logged_35b(tokens)
+        }
+    }
+
+    /// A model, the longest context it was trained for and the memory free on the card.
+    struct Case {
+        footprint: fn(u32) -> Footprint,
+        budget: Budget,
+        limits: PoolLimits,
+    }
+
+    impl Case {
+        fn new(footprint: fn(u32) -> Footprint, trained: u32, vram_mib: u64) -> Self {
+            let budget = Budget {
+                vram_bytes: vram_mib * 1024 * 1024,
+                ram_bytes: 42_387 * 1024 * 1024,
+                unified: false,
+            };
+            let room = fit_pool(
+                MIN_FIT_TOKENS,
+                16 * trained.min(1 << 20),
+                experts(false),
+                |t| place(footprint(t), budget),
+            );
+            Case {
+                footprint,
+                budget,
+                limits: PoolLimits {
+                    ceiling: room.min(trained),
+                    room,
+                },
+            }
+        }
+
+        fn on_gpu(&self, tokens: u32) -> Option<u32> {
+            let footprint = (self.footprint)(tokens);
+            place(footprint, self.budget)
+                .filter(|placed| placed.all_layers_on_gpu)
+                .map(|placed| footprint.experts.on_gpu(placed.cpu_moe_layers))
+        }
+
+        fn pool(&self, need: u32, crowd: u32, now: u32) -> u32 {
+            let demand = PoolDemand { need, crowd, now };
+            balanced_pool(demand, self.limits, |t| self.on_gpu(t))
+        }
+    }
+
+    fn balanced_cases() -> Vec<Case> {
+        let models: [(fn(u32) -> Footprint, u32); 3] = [
+            (logged_35b_now, 1_048_576),
+            (qwen4_35b, LIMIT),
+            (qwen3_coder_30b, LIMIT),
+        ];
+        let cards = [8 * 1024, 13 * 1024, 13_110, 15 * 1024, 16 * 1024];
+        models
+            .into_iter()
+            .flat_map(|(model, trained)| cards.map(|vram| Case::new(model, trained, vram)))
+            .collect()
+    }
+
+    #[test]
+    fn a_balanced_pool_starts_with_most_experts_and_reaches_the_ceiling_in_few_steps() {
+        for case in balanced_cases() {
+            let PoolLimits { ceiling, .. } = case.limits;
+            let base = case.on_gpu(MOE_MIN_CONTEXT.min(ceiling)).unwrap();
+            let start = case.pool(0, 0, 0);
+            assert!(start <= ceiling, "{start} of {ceiling}");
+            if base > 0 {
+                let kept = case.on_gpu(start).unwrap();
+                assert!(kept * 4 >= base * 3, "{kept} of {base} at {start}");
+            } else {
+                assert_eq!(start, ceiling, "nothing to keep");
+            }
+            // A conversation that grows one token past its pool each time.
+            let (mut pool, mut growths) = (start, 0);
+            while pool < ceiling {
+                let grown = case.pool(pool + 1, 0, pool);
+                assert!(grown > pool, "{pool}");
+                pool = grown;
+                growths += 1;
+            }
+            assert!(growths <= 4, "{growths} growths to {ceiling}");
+            for need in (10_000..=ceiling).step_by(10_000) {
+                for now in [0, start, need - 1] {
+                    let pool = case.pool(need, need, now);
+                    assert!(
+                        (need..=ceiling).contains(&pool),
+                        "{need} from {now}: {pool}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_logged_model_starts_with_138k_tokens_and_15_expert_layers() {
+        let case = Case::new(logged_35b_now, 1_048_576, 13_110);
+        assert_eq!(case.limits.ceiling, 411_622);
+        let start = case.pool(0, 0, 0);
+        assert!((137_000..140_000).contains(&start), "{start}");
+        assert_eq!(case.on_gpu(start), Some(15));
+        // One load for a long conversation, not a doubling: 208k tokens and a quarter more.
+        let cold = case.pool(208_192, 208_192, 0);
+        assert!((260_000..270_000).contains(&cold), "{cold}");
+        assert_eq!(case.on_gpu(cold), Some(8));
+    }
+
+    #[test]
+    fn a_shrink_always_leaves_room_for_twice_what_is_needed() {
+        for case in balanced_cases() {
+            let on_gpu = |tokens| case.on_gpu(tokens);
+            for need in (0..=case.limits.ceiling).step_by(9_000) {
+                for now in [
+                    case.pool(need, 0, 0),
+                    case.pool(need, 0, need / 2),
+                    case.limits.ceiling,
+                ] {
+                    let demand = PoolDemand {
+                        need,
+                        crowd: 0,
+                        now,
+                    };
+                    let Some(small) = shrunk_pool(demand, case.limits, on_gpu) else {
+                        continue;
+                    };
+                    assert!(
+                        small < now && small >= (2 * need).min(now),
+                        "{need}: {small}"
+                    );
+                    let after = PoolDemand {
+                        now: small,
+                        ..demand
+                    };
+                    assert_eq!(grown_pool(after, case.limits, on_gpu), None);
+                    assert_eq!(early_growth(after, case.limits, on_gpu), None);
+                    assert_eq!(shrunk_pool(after, case.limits, on_gpu), None, "in one step");
+                }
+            }
+        }
+        assert!(!worth_shrinking(10, 12) && !worth_shrinking(16, 19) && worth_shrinking(8, 14));
+        assert!(worth_shrinking(0, 3));
+    }
+
+    /// Two conversations that come and go over a day, with the governor looking every minute: the
+    /// idle moves are half an hour apart, across reloads, and none is undone while its cause lives.
+    #[test]
+    fn a_balanced_pool_does_not_move_back_and_forth_over_a_day() {
+        use crate::elastic::{
+            BalancedPool, Clock, IDLE_MOVE_EVERY, ManualClock, PoolGovernor, PoolSample, ResizeKind,
+        };
+        use std::time::Duration;
+
+        let case = Case::new(logged_35b_now, 1_048_576, 13_110);
+        let on_gpu = |tokens| case.on_gpu(tokens);
+        let clock = ManualClock::default();
+        let mut governor = PoolGovernor::default();
+        let mut pool = case.pool(0, 0, 0);
+        let mut moved: Option<Duration> = None;
+        let mut early: Option<Duration> = None;
+        let mut moves = 0;
+        // What each conversation needed last and when, forgotten after an hour.
+        let mut needs = [(0u32, Duration::ZERO); 2];
+        for minute in 0..24 * 60u32 {
+            let now = clock.now();
+            let mut busy = false;
+            for (n, need) in (0u32..).zip(&mut needs) {
+                // Ten minutes of calls in every 45, or 100, each day's conversation longer.
+                let period = 45 + 55 * n;
+                if minute % period < 10 {
+                    let tokens =
+                        20_000 + (minute / period * 37_000 + 9_000 * (minute % period)) % 380_000;
+                    *need = (tokens, now);
+                    busy = true;
+                }
+                if now.saturating_sub(need.1) >= Duration::from_secs(60 * 60) {
+                    need.0 = 0;
+                }
+            }
+            let need = needs.iter().map(|(tokens, _)| *tokens).max().unwrap();
+            let demand = PoolDemand {
+                need,
+                crowd: need,
+                now: pool,
+            };
+            if busy && let Some(grown) = grown_pool(demand, case.limits, on_gpu) {
+                pool = grown;
+                // The model is away for a look.
+                governor.step(now, &[]);
+            }
+            let sample = PoolSample {
+                model: "m".into(),
+                pool_tokens: pool,
+                floor: case.limits.ceiling,
+                fill: 0.0,
+                idle: !busy,
+                queued: 0,
+                unload_in: None,
+                squeezed: false,
+                room: None,
+                balanced: Some(BalancedPool {
+                    grow_to: early_growth(demand, case.limits, on_gpu),
+                    shrink_to: shrunk_pool(demand, case.limits, on_gpu).filter(|&tokens| {
+                        worth_shrinking(on_gpu(pool).unwrap(), on_gpu(tokens).unwrap())
+                    }),
+                    moved_ago: moved.map(|at| now - at),
+                }),
+            };
+            for resize in governor.step(now, &[sample]) {
+                assert!(!busy);
+                assert!(moved.is_none_or(|at| now - at >= IDLE_MOVE_EVERY));
+                match resize.kind {
+                    ResizeKind::Grow => early = Some(now),
+                    ResizeKind::Shrink => {
+                        assert!(resize.tokens >= (2 * need).min(case.limits.ceiling));
+                        // The conversation that grew it is forgotten by then.
+                        assert!(early.is_none_or(|at| now - at >= IDLE_MOVE_EVERY));
+                    }
+                }
+                pool = resize.tokens;
+                moved = Some(now);
+                moves += 1;
+                governor.step(now, &[]);
+            }
+            clock.advance(Duration::from_secs(60));
+        }
+        assert!((1..=24).contains(&moves), "{moves}");
     }
 
     #[test]

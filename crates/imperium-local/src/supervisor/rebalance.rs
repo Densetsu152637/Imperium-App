@@ -460,6 +460,8 @@ impl Supervisor {
                 lock(&self.memory).restarting(id, Restart::Promoting);
             } else if entry.growing && !shrinks {
                 lock(&self.memory).restarting(id, Restart::Growing);
+            } else if entry.growing && entry.balanced {
+                lock(&self.memory).restarting(id, Restart::Shrinking);
             }
         }
         // Slots saved under a key the restarted server will not have could never be restored:
@@ -514,6 +516,7 @@ impl Supervisor {
         lock(&self.memory).restart_of(id).map(|why| match why {
             Restart::Growing => LocalWait::GrowingPool,
             Restart::Promoting => LocalWait::MakingRoom,
+            Restart::Shrinking => LocalWait::Loading,
         })
     }
 
@@ -524,7 +527,7 @@ impl Supervisor {
             None => restart.unwrap_or(LocalWait::OtherModel),
             // Its server exited: it is loaded again once the controller has unloaded it.
             Some(entry) if entry.crashed => LocalWait::Loading,
-            Some(entry) if entry.growing => LocalWait::GrowingPool,
+            Some(entry) if entry.growing || entry.growth.is_some() => LocalWait::GrowingPool,
             Some(entry) if entry.promoting => LocalWait::MakingRoom,
             // Stale: it restarts with new settings once free.
             Some(entry) if entry.stale => LocalWait::Loading,

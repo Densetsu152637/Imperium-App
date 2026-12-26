@@ -6,7 +6,7 @@ use super::*;
 const SESSION_IDLE_UNLOAD: Duration = Duration::from_secs(900);
 
 /// Callers named like a session agent (`<caller>/<call>`) that are not sessions, so never end.
-const NOT_SESSIONS: [&str; 2] = ["api", "bench"];
+pub(super) const NOT_SESSIONS: [&str; 2] = ["api", "bench"];
 
 impl Supervisor {
     /// Remembers that `holder`, when it is an agent of a session, uses `model`.
@@ -34,6 +34,7 @@ impl Supervisor {
                 .agent_models
                 .retain(|holder, _| holder_session(holder) != session);
         }
+        lock(&self.memory).balanced.end_session(session);
         self.changed.notify_waiters();
     }
 
@@ -83,7 +84,7 @@ impl Supervisor {
                         .map(|idle| self.idle_limit(&state, id).saturating_sub(idle)),
                     claimed,
                     cpu_pinned: loaded.cpu_pinned,
-                    context: loaded.pool.context,
+                    context: loaded.window(),
                     pool_tokens: loaded.pool.pool_tokens,
                     pool_reserved_tokens: loaded.pool.reserved_tokens(),
                     pool_elastic: loaded.pool.tokens.is_some() && !loaded.launch.pool_fixed,
@@ -145,7 +146,11 @@ impl Supervisor {
                 "reservations"
             };
             tracing::debug!(model = %model.model_id, source, cached_tokens = ?cached, reserved_tokens = model.pool_reserved_tokens, pool_tokens = model.pool_tokens, "measured a KV pool");
-            samples.extend(PoolSample::of(model, floor, cached, room));
+            let balanced = self.balanced_sample(&model.model_id);
+            samples.extend(
+                PoolSample::of(model, floor, cached, room)
+                    .map(|sample| PoolSample { balanced, ..sample }),
+            );
         }
         samples
     }
@@ -322,6 +327,17 @@ impl Supervisor {
         (residents, protected)
     }
 
+    /// What is left of `budget` once everything among `others` that may give way has: whatever is
+    /// not generating (nor protected for the user), unless nothing may be swapped out at all.
+    pub(super) fn left_once_yielded(&self, budget: Budget, mut others: Vec<Resident>) -> Budget {
+        if self.settings.max_swaps_per_min == 0 {
+            for other in &mut others {
+                other.generating = true;
+            }
+        }
+        arbiter::room_after_yield(budget, &others)
+    }
+
     pub(super) fn policy(&self, state: &mut State) -> Policy {
         Policy {
             min_residency: Duration::from_secs(self.settings.min_residency_s),
@@ -350,6 +366,7 @@ impl Supervisor {
             priority,
             admitted: false,
             slot_wait: false,
+            need: 0,
         });
         Ticket {
             supervisor: self,

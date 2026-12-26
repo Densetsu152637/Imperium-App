@@ -337,6 +337,7 @@ async fn generate(
                         prompt_tokens: Some(512),
                         uncapped: false,
                         extra_reply: 0,
+                        expected_prompt: None,
                     },
                 )
                 .await;

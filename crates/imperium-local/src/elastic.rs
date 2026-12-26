@@ -16,6 +16,10 @@
 //!   now is larger than the pool, there is demand for it (fill at or above [`GROW_ABOVE`], or a
 //!   call queued), and the pool has been as it is for [`PoolRules::grow_dwell`].
 //!
+//! A mixture-of-experts model under the `balanced` policy follows its own rule ([`BalancedPool`]):
+//! its pool is sized by what its live conversations need, not by its fill, and moves between
+//! turns only, at most once in [`IDLE_MOVE_EVERY`].
+//!
 //! The governor is pure: it is given the time ([`Clock`]) and what was measured
 //! ([`PoolSample`]), and answers with the moves to make ([`Resize`]). The residency controller
 //! reads the samples and carries the moves out; fill comes from the tokens the server's own
@@ -30,6 +34,10 @@ use std::time::{Duration, Instant};
 
 use crate::context::GROW_ALIGN;
 use crate::supervisor::LoadedStatus;
+
+mod demand;
+
+pub(crate) use self::demand::BalancedDemand;
 
 /// A pool whose fill stays below this (a quarter) is a candidate to shrink.
 pub const SHRINK_BELOW: f64 = 0.25;
@@ -48,6 +56,10 @@ pub const UNLOAD_MARGIN: Duration = Duration::from_secs(3 * 60);
 /// How long the pool a model needed is remembered after it is shrunk or unloaded: the next call
 /// that loads it within this long starts it at that size.
 pub const REMEMBER_POOL_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long a balanced model is idle before its pool grows ahead of the call that would need it.
+pub const EARLY_GROWTH_AFTER: Duration = Duration::from_secs(2 * 60);
+/// The least time between two moves of one balanced model's pool while it is idle.
+pub const IDLE_MOVE_EVERY: Duration = Duration::from_secs(30 * 60);
 /// How long a restart's reason is told to the calls waiting for the model to come back.
 const RESTART_NOTE_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -58,6 +70,8 @@ pub enum Restart {
     Growing,
     /// It moves (more of) its layers to the GPU.
     Promoting,
+    /// Its KV pool shrinks to put more experts on the GPU (a balanced model).
+    Shrinking,
 }
 
 /// What is kept about models across their restarts and unloads: the pool each recently needed,
@@ -73,6 +87,8 @@ pub struct PoolMemory {
     calls: HashMap<String, (u32, tokio::time::Instant)>,
     loads: HashMap<String, tokio::time::Instant>,
     restarts: HashMap<String, (Restart, tokio::time::Instant)>,
+    /// What the calls of balanced models need, and what became of their pools.
+    pub(crate) balanced: BalancedDemand,
 }
 
 impl Default for PoolMemory {
@@ -84,6 +100,7 @@ impl Default for PoolMemory {
             calls: HashMap::new(),
             loads: HashMap::new(),
             restarts: HashMap::new(),
+            balanced: BalancedDemand::default(),
         }
     }
 }
@@ -258,6 +275,20 @@ pub struct PoolSample {
     pub squeezed: bool,
     /// For a squeezed pool: the pool it would get if loaded now, beside the models loaded now.
     pub room: Option<u32>,
+    /// For a model under the `balanced` policy: where its pool may go while it is idle.
+    pub balanced: Option<BalancedPool>,
+}
+
+/// Where the pool of a balanced model may go while it is idle, worked out from what its live
+/// conversations need ([`crate::moe_fit`]) and the memory free now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BalancedPool {
+    /// The larger pool, when a live conversation has nearly filled the one it has.
+    pub grow_to: Option<u32>,
+    /// The smaller pool, when it puts enough more experts on the GPU to be worth a restart.
+    pub shrink_to: Option<u32>,
+    /// How long ago its pool last moved while idle, across reloads.
+    pub moved_ago: Option<Duration>,
 }
 
 impl PoolSample {
@@ -289,6 +320,7 @@ impl PoolSample {
             unload_in: status.unload_in,
             squeezed: status.squeezed,
             room: room.filter(|_| status.squeezed),
+            balanced: None,
         })
     }
 }
@@ -361,6 +393,10 @@ impl PoolGovernor {
                 };
             }
             let held = now.saturating_sub(track.since);
+            if let Some(balanced) = &sample.balanced {
+                moves.extend(balanced_move(rules, track, sample, balanced, now));
+                continue;
+            }
             let grow_dwell = if track.resized {
                 rules.min_dwell
             } else {
@@ -417,6 +453,44 @@ impl PoolGovernor {
     }
 }
 
+/// The move of a balanced model's pool, if one is due: only while the model has been idle for a
+/// while and is not about to unload, and at most one in [`IDLE_MOVE_EVERY`].
+fn balanced_move(
+    rules: PoolRules,
+    track: &mut Track,
+    sample: &PoolSample,
+    balanced: &BalancedPool,
+    now: Duration,
+) -> Option<Resize> {
+    if !sample.idle {
+        track.low_since = None;
+        return None;
+    }
+    let idle_for = now.saturating_sub(*track.low_since.get_or_insert(now));
+    let unloads_soon = sample
+        .unload_in
+        .is_some_and(|left| left < rules.unload_margin);
+    if unloads_soon || balanced.moved_ago.is_some_and(|ago| ago < IDLE_MOVE_EVERY) {
+        return None;
+    }
+    let settled = now.saturating_sub(track.since) >= rules.min_dwell;
+    let (tokens, kind) = match (balanced.grow_to, balanced.shrink_to) {
+        (Some(tokens), _) if idle_for >= EARLY_GROWTH_AFTER => (tokens, ResizeKind::Grow),
+        (None, Some(tokens)) if idle_for >= rules.shrink_after && settled => {
+            (tokens, ResizeKind::Shrink)
+        }
+        _ => return None,
+    };
+    track.low_since = None;
+    track.since = now;
+    track.resized = true;
+    Some(Resize {
+        model: sample.model.clone(),
+        tokens,
+        kind,
+    })
+}
+
 /// The pool a shrink restarts with: the least that holds the fill at [`TARGET_FILL`], at most
 /// a halving, rounded up to [`GROW_ALIGN`], never below `floor`; `None` when that is no
 /// smaller than `pool`.
@@ -451,6 +525,7 @@ mod tests {
             unload_in: None,
             squeezed: false,
             room: None,
+            balanced: None,
         }
     }
 
@@ -694,6 +769,68 @@ mod tests {
         assert!(look(&mut governor, &clock, &cut).is_empty());
         clock.advance(secs(300));
         assert_eq!(look(&mut governor, &clock, &cut).len(), 1);
+    }
+
+    #[test]
+    fn a_balanced_pool_moves_only_between_turns_and_seldom() {
+        let clock = ManualClock::default();
+        let mut governor = PoolGovernor::default();
+        // Nearly empty: a pool judged by its fill would shrink.
+        let idle = |balanced| PoolSample {
+            balanced: Some(balanced),
+            ..sample(262_144, 0.01)
+        };
+        let grow = idle(BalancedPool {
+            grow_to: Some(524_288),
+            ..BalancedPool::default()
+        });
+        let shrink = idle(BalancedPool {
+            shrink_to: Some(131_072),
+            ..BalancedPool::default()
+        });
+        for _ in 0..60 {
+            assert!(
+                look(&mut governor, &clock, &[idle(BalancedPool::default())]).is_empty(),
+                "the fill does not count"
+            );
+            clock.advance(secs(60));
+        }
+        // Used a moment ago: the wait starts now.
+        let busy = PoolSample {
+            idle: false,
+            ..grow.clone()
+        };
+        assert!(look(&mut governor, &clock, &[busy]).is_empty());
+        assert!(look(&mut governor, &clock, std::slice::from_ref(&grow)).is_empty());
+        clock.advance(secs(119));
+        assert!(look(&mut governor, &clock, std::slice::from_ref(&grow)).is_empty());
+        clock.advance(secs(1));
+        let moved = look(&mut governor, &clock, std::slice::from_ref(&grow));
+        assert_eq!(moved[0].kind, ResizeKind::Grow);
+        assert_eq!(moved[0].tokens, 524_288);
+
+        // A shrink waits five minutes of disuse, ten with the same pool, and half an hour after
+        // the last move; and is not worth it right before the idle unload.
+        assert!(look(&mut governor, &clock, std::slice::from_ref(&shrink)).is_empty());
+        clock.advance(secs(599));
+        assert!(look(&mut governor, &clock, std::slice::from_ref(&shrink)).is_empty());
+        clock.advance(secs(1));
+        let recent = |ago, unload_in| PoolSample {
+            unload_in,
+            balanced: Some(BalancedPool {
+                moved_ago: Some(ago),
+                ..shrink.balanced.unwrap()
+            }),
+            ..shrink.clone()
+        };
+        let too_soon = recent(IDLE_MOVE_EVERY - secs(1), None);
+        assert!(look(&mut governor, &clock, &[too_soon]).is_empty());
+        let leaving = recent(IDLE_MOVE_EVERY, Some(secs(179)));
+        assert!(look(&mut governor, &clock, &[leaving]).is_empty());
+        assert_eq!(
+            look(&mut governor, &clock, &[recent(IDLE_MOVE_EVERY, None)]),
+            shrink_to(131_072)
+        );
     }
 
     #[test]

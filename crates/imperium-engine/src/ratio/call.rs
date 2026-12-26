@@ -398,6 +398,7 @@ async fn open_ticket(
             .map(|tokens| tokens.saturating_add(state.extra_prompt)),
         uncapped: state.uncapped,
         extra_reply: state.extra_reply(req),
+        expected_prompt: None,
         priority: calls.priority,
         agent: &calls.agent,
     };
