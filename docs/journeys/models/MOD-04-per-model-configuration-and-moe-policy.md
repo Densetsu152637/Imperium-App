@@ -14,7 +14,7 @@ Steps
 | 4 | Edit and apply | Change "Max context per agent (tokens)" to 16384, Apply (Ctrl+S saves without closing: "Saved") | Row shows "edited"; an already-loaded model shows "reload pending" and the note "Loaded with other settings; the new ones apply once no session uses it." |
 | 5 | Reset a row | Row "Reset" link (title "Use the default", aria "Reset <label>") | Value returns to default |
 | 6 | MoE experts | Pick the MoE model; row "Experts in RAM" offers Auto ("The fewest that let the rest fit the GPU, moved as the pool changes"), Off ("Every expert on the GPU"), "A number of layers" with a number field (aria "<label>: layers") | The estimate adds "Experts in RAM" ("the first N of M" or "none: every expert on the GPU"); a dense model shows "none (a dense model)" and the row is not editable meaningfully |
-| 7 | MoE context policy | Look for a control for the policy (`runtime.llamacpp.models."<id>".moe_context_policy`, "balanced", "speed" or "context") | None exists in the dialog (gap G-1). Set it in the config file or with `models.set_config`, restart, then confirm the effective context and "Experts in RAM" estimate change when it is "speed" versus "context". Under "balanced", the default, the effective context is the one of "context" and the loaded model holds a smaller KV pool |
+| 7 | MoE context policy | Look for a control for the policy (`runtime.llamacpp.models."<id>".moe_context_policy`, "speed", "context" or "balanced") | None exists in the dialog (gap G-1). Set it in the config file or with `models.set_config`, restart, then confirm the effective context and "Experts in RAM" estimate change when it is "speed" versus "context". Under "balanced" the effective context is the one of "context" and the loaded model holds a smaller KV pool |
 | 7a | Work past the pool | Under "balanced", send a message whose conversation needs more than the loaded pool | The session shows that it waits for the model's memory to grow; the model restarts once; the reply comes with nothing compacted and the context window unchanged |
 | 8 | Weights do not fit | Choose a model larger than VRAM | Warning "The weights do not fit on the GPU: some layers run on the CPU, which is much slower." |
 | 9 | Hosted rows | "Model table" -> a hosted row | Rows Use this model, Display name, Model card, Tier, Tags (comma-separated), Context window (tokens), Input price ($/Mtok), Output price ($/Mtok); note "This row names an endpoint that is not configured." when so |
@@ -49,5 +49,5 @@ Variants
 
 What changed
 
-- 2026-12-27 APP-GPUPOOL/balanced: step 7 knows the third value, `balanced`, which is the default; step 7a and its three branches are new. Not walked: they need the real model.
+- 2026-12-27 APP-GPUPOOL/balanced: step 7 knows the third value, `balanced`; step 7a and its three branches are new. Not walked: they need the real model.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked. Gap G-1 recorded (no UI for `moe_context_policy`).

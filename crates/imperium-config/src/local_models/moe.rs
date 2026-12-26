@@ -13,12 +13,12 @@ pub enum MoeContextPolicy {
     /// layer to RAM, beyond the split at the working context: decode speed first.
     Speed,
     /// The ceiling grows as far as all layers stay on the GPU, spilling experts to RAM to make
-    /// room: context first. The whole window is reserved at once.
+    /// room: context first. The default until a measured run shows `speed` better.
+    #[default]
     Context,
     /// The ceiling of `Context`, but only a part of it reserved: the pool follows what the calls
     /// really take and the rest of the GPU goes to experts. The model restarts with a larger pool
-    /// when a call needs one, and with a smaller one while idle. The default.
-    #[default]
+    /// when a call needs one, and with a smaller one while idle.
     Balanced,
 }
 

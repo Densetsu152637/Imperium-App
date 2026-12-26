@@ -244,8 +244,8 @@ pub struct LocalModelSettings {
     pub max_gpu_layers: Option<u32>,
     /// Layers whose expert tensors stay in RAM (`--n-cpu-moe`); see [`CpuMoeLayers`].
     pub cpu_moe_layers: Option<CpuMoeLayers>,
-    /// `balanced` (the default), `speed` or `context`: what gives way for a mixture-of-experts
-    /// model's KV pool; see [`MoeContextPolicy`]. An explicit `context` or `pool_tokens` always wins.
+    /// `speed` or `context` (the default): what gives way for a mixture-of-experts model's
+    /// KV pool; see [`MoeContextPolicy`]. An explicit `context` or `pool_tokens` always wins.
     pub moe_context_policy: Option<MoeContextPolicy>,
     pub max_wait_s: Option<u64>,
     /// Most tokens one reply may generate before it is retried without a cap; 0 = no cap.
@@ -324,8 +324,7 @@ pub struct ModelLaunch {
     /// A setting fixes `pool_tokens`, so the pool never grows.
     pub pool_fixed: bool,
     /// The pool no setting fixes starts at the context ceiling (`runtime.llamacpp.initial_pool`
-    /// is `auto`), which the supervisor sizes, so no agent's call restarts the model to grow it;
-    /// under [`MoeContextPolicy::Balanced`] at a working size below it.
+    /// is `auto`), which the supervisor sizes, so no agent's call restarts the model to grow it.
     /// False when a setting fixes the pool or sets the start, which is then `pool_tokens`.
     pub pool_start_auto: bool,
     /// Most tokens the pool may grow to when several agents fill it: what fits in memory beside
