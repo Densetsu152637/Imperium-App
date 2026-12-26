@@ -119,7 +119,7 @@ async fn run_with_memory(
         match event {
             SessionEvent::Notice { message } => notices.push(message),
             SessionEvent::TurnCompleted { steps, .. } => return (notices, Ok(steps)),
-            SessionEvent::TurnFailed { message } => return (notices, Err(message)),
+            SessionEvent::TurnFailed { message, .. } => return (notices, Err(message)),
             SessionEvent::PermissionRequested {
                 request_id, tool, ..
             } => match &answer {

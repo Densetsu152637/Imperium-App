@@ -83,9 +83,19 @@ pub struct ScopePinResult {
     pub call_ids: Vec<String>,
 }
 
-/// How the `turn_failed` message starts when the user's Stop ended the turn: it was stopped,
-/// not failed, and is shown as stopped.
-pub const STOPPED_BY_USER: &str = "Stopped by the user";
+/// Who stopped the work a turn was part of: `user`, the user's Stop (the turn is shown as
+/// stopped, not failed); `timeout`, a time limit of the daemon's; `disabled`, the daemon because
+/// what was running was switched off; `other`, any other stop the daemon made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StopCause {
+    User,
+    Timeout,
+    Disabled,
+    #[default]
+    Other,
+}
 
 /// Something that happened in a session, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -335,8 +345,15 @@ pub enum SessionEvent {
         #[ts(as = "Option<bool>", optional)]
         no_file_changed: bool,
     },
-    /// The turn stopped because of an error.
-    TurnFailed { message: String },
+    /// The turn ended without an answer: because of an error, or because a stop cancelled it.
+    TurnFailed {
+        message: String,
+        /// Who stopped the turn, when a stop cancelled it. Absent for a turn that failed by
+        /// itself, and from an older daemon or journal (protocol 0.129).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stopped: Option<StopCause>,
+    },
     /// Something the user should know that is not part of a turn, such as an MCP server that
     /// could not start.
     Notice { message: String },
@@ -459,9 +476,11 @@ pub enum SessionEvent {
     },
     /// The wait ended and the turn continues.
     Resumed {},
-    /// The user stopped the session (`session.control` `stop`): the root and every subagent
-    /// halt at their next safe point (a tool call in flight finishes, a model request in
-    /// flight is cancelled and is sent again on resume), their state is kept, local models may
+    /// The session was stopped, by the user (`session.control` `stop`) or by the daemon: the
+    /// root and every subagent halt at their next safe point (a tool call in flight finishes,
+    /// but a file search ends at once; a model request in flight is cancelled and is sent
+    /// again on resume; a turn a Ratio harness runs is cancelled), their state is kept, local
+    /// models may
     /// release their slots, and queued messages wait. The status is `paused` until
     /// `work_resumed`; a restart keeps it stopped. Emitted by the root.
     WorkStopped {},

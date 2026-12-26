@@ -261,7 +261,7 @@ async fn a_plain_no_drops_the_queued_parallel_calls_of_a_ratio_turn() {
     );
     assert_eq!(written(project.path()).len(), ran_before);
     assert!(!project.path().join(ASKED).exists());
-    let Some(SessionEvent::TurnFailed { message }) = turn.after.last() else {
+    let Some(SessionEvent::TurnFailed { message, .. }) = turn.after.last() else {
         panic!("the turn went on: {:?}", turn.after);
     };
     assert!(message.contains("the turn stopped"), "{message}");
@@ -453,7 +453,7 @@ async fn a_plain_no_after_a_question_that_ran_out_of_time_still_ends_the_turn() 
         })
         .collect();
     assert_eq!(asked, ["ratio_approval", "write_file"]);
-    let Some(SessionEvent::TurnFailed { message }) = turn.after.last() else {
+    let Some(SessionEvent::TurnFailed { message, .. }) = turn.after.last() else {
         panic!("the turn went on: {:?}", turn.after);
     };
     assert!(message.contains("the turn stopped"), "{message}");

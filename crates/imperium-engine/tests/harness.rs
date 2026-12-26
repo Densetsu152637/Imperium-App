@@ -192,7 +192,7 @@ async fn turn(
                 seen.push(event);
                 return seen;
             }
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => seen.push(event),
         }
     }
@@ -552,7 +552,7 @@ async fn clarification_prompt(
                 questions[0].options.clone(),
                 questions[0].recommended.clone(),
             )),
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => None,
         };
         seen.push(event);
@@ -649,7 +649,7 @@ async fn a_blank_clarification_answer_is_not_taken_as_a_guess() {
                 assert!(output.contains("Do not guess"));
                 return;
             }
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
     }

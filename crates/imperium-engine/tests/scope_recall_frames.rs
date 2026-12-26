@@ -124,7 +124,7 @@ async fn turn(session: &Session, text: &str) -> Vec<(bool, String)> {
         match event.event {
             SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => return results,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             _ => {}
         }

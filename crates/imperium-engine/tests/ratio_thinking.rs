@@ -204,7 +204,7 @@ async fn run(session: &Session) -> Vec<SessionEvent> {
             .expect("an event within 15 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("the turn failed: {message}");
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });

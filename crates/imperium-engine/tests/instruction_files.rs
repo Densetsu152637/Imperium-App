@@ -136,7 +136,7 @@ async fn explore_with(
         match event.event {
             SessionEvent::ContextLoaded { references } => loaded.push(references),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

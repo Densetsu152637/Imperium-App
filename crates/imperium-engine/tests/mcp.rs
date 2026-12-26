@@ -150,7 +150,7 @@ async fn agents_call_mcp_tools_with_approval_rules() {
             }
             SessionEvent::ToolFinished { ok, output, .. } => finished.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

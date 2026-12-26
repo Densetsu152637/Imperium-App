@@ -12,9 +12,8 @@
 //! The results the model sees are those of a sequential run. A read whose output the run did not
 //! keep (its task panicked, or the session was stopped while the run was reading) is simply read
 //! again when its call's turn comes, exactly as without the setting (after a stop, that is once the
-//! session is resumed). A stop therefore changes nothing but time: reads still running are dropped, but a `glob` or `grep` already walking the
-//! tree on the blocking pool cannot be aborted and finishes in the background, its result
-//! discarded.
+//! session is resumed). A stop therefore changes nothing but time: reads still running are
+//! dropped, and dropping a `glob` or `grep` also ends its walk on the blocking pool.
 //!
 //! A call is run ahead only when nothing in `run_tool` could stop or change it: it is a built-in
 //! file read ([`Invocation::is_file_read`]) or a provider tool that opted in with

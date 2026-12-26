@@ -183,7 +183,7 @@ async fn turn(session: &Session, text: &str) -> (Result<String, String>, Vec<Ses
             SessionEvent::TurnCompleted { .. } => {
                 return (Ok(String::new()), seen);
             }
-            SessionEvent::TurnFailed { message } => return (Err(message), seen),
+            SessionEvent::TurnFailed { message, .. } => return (Err(message), seen),
             other => seen.push(other),
         }
     }

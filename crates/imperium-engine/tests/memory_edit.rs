@@ -116,7 +116,7 @@ async fn turn_answered(session: &Session, answer: impl Fn(u64)) -> Vec<SessionEv
             answer(*request_id);
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("{message}");
         }
         seen.push(event);

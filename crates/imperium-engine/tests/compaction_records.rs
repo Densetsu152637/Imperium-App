@@ -206,7 +206,7 @@ async fn finish(
             SessionEvent::PermissionRequested { request_id, .. } => session
                 .respond(*request_id, PermissionDecision::Allow)
                 .unwrap(),
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });

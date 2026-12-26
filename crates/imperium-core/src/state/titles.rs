@@ -59,7 +59,14 @@ const REMARK_STARTS: &[&str] = &[
     "the user's ",
     "the user message",
     "the user did",
-    "the conversation",
+    "the conversation is",
+    "the conversation has",
+    "the conversation does",
+    "the conversation only",
+    "the conversation above",
+    "the conversation below",
+    "the conversation contains",
+    "the conversation appears",
     "this conversation",
     "this chat",
     "this is a",
@@ -71,15 +78,17 @@ const REMARK_STARTS: &[&str] = &[
     "based on ",
     "there is no",
     "there's no",
-    "no title",
-    "no conversation",
-    "not enough",
+    "no title can",
+    "no title could",
+    "no title is",
+    "no title was",
+    "no conversation to",
+    "not enough context",
+    "not enough information",
     "you haven't",
     "you have not",
     "you've ",
     "your message",
-    "could you",
-    "can you",
     "please provide",
     "please share",
     "lo siento",
@@ -96,6 +105,8 @@ const REMARK_STARTS: &[&str] = &[
     "すみません",
     "죄송",
 ];
+/// Openers that are a request to the user when the answer asks them, and a title otherwise.
+const REQUEST_STARTS: &[&str] = &["can you", "could you"];
 /// Phrases that mark an answer as being about the request wherever they stand.
 const REMARK_PHRASES: &[&str] = &["a title for", "title for this", "as an ai language model"];
 /// How much of the first message and reply the model reads.
@@ -421,8 +432,10 @@ fn from_answer(text: &str) -> String {
     if lines.next().is_some() {
         return String::new();
     }
+    // Code marks go wherever they stand: a title is plain text.
+    let line = line.replace('`', "");
     let wrapping =
-        |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '*' | '#' | '“' | '”' | '。');
+        |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '*' | '#' | '“' | '”' | '。');
     let line = line.trim_matches(wrapping);
     let line = line
         .strip_prefix("Title:")
@@ -439,23 +452,28 @@ fn from_answer(text: &str) -> String {
 fn looks_like_a_title(line: &str) -> bool {
     if line.split_whitespace().count() > ANSWER_WORDS
         || line.chars().count() > ANSWER_CHARS
-        || line.starts_with('<')
+        || line.starts_with("<think")
         || line.ends_with([':', '：'])
         || line.contains('。')
     {
         return false;
     }
-    // A full stop after a word, with more following, ends a sentence. Short words before one
-    // are abbreviations ("vs.", "Dr.").
+    // A second sentence: a word of more than three letters ends one ("vs." and "Dr." do
+    // not), a capital follows, and each side has two words or more ("Yahoo! Finance" has not).
     let words: Vec<&str> = line.split_whitespace().collect();
-    let two_sentences = words.iter().rev().skip(1).any(|word| {
-        word.strip_suffix(['.', '!', '?'])
-            .is_some_and(|stem| stem.chars().filter(|c| c.is_alphabetic()).count() > 3)
+    let two_sentences = words.windows(2).enumerate().any(|(at, pair)| {
+        at >= 1
+            && at + 2 < words.len()
+            && pair[1].starts_with(char::is_uppercase)
+            && pair[0]
+                .strip_suffix(['.', '!', '?'])
+                .is_some_and(|stem| stem.chars().filter(|c| c.is_alphabetic()).count() > 3)
     });
     let lower = line.to_lowercase().replace('’', "'");
     !two_sentences
         && !REMARK_STARTS.iter().any(|start| lower.starts_with(start))
         && !REMARK_PHRASES.iter().any(|phrase| lower.contains(phrase))
+        && !(lower.ends_with('?') && REQUEST_STARTS.iter().any(|start| lower.starts_with(start)))
 }
 
 /// A title from a session's first message, for when no model writes one: its first words.
@@ -607,6 +625,24 @@ mod tests {
             assert_eq!(from_answer(title), title);
         }
         assert_eq!(from_answer("**修复登录错误。**"), "修复登录错误");
+        for (answer, title) in [
+            ("Can you run Rust on a Pi", "Can you run Rust on a"),
+            ("Could you use Rust here", "Could you use Rust here"),
+            (
+                "Not enough memory on startup",
+                "Not enough memory on startup",
+            ),
+            ("No title bar on Windows", "No title bar on Windows"),
+            (
+                "The conversation list scrolls",
+                "The conversation list scrolls",
+            ),
+            ("Acme Corp. invoice export", "Acme Corp. invoice export"),
+            ("Yahoo! Finance scraper", "Yahoo! Finance scraper"),
+            ("`<Button>` click handler", "<Button> click handler"),
+        ] {
+            assert_eq!(from_answer(answer), title, "{answer}");
+        }
     }
 
     #[test]

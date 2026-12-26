@@ -170,7 +170,7 @@ async fn a_budget_used_up_mid_turn_stops_the_next_model_call() {
     session.send("go".into()).unwrap();
     loop {
         match next(&mut events).await {
-            (_, SessionEvent::TurnFailed { message }) => {
+            (_, SessionEvent::TurnFailed { message, .. }) => {
                 assert!(message.contains("model calls are blocked"), "{message}");
                 break;
             }
@@ -240,7 +240,7 @@ async fn an_ask_budget_pauses_for_approval_then_goes_on() {
                     .unwrap();
             }
             (_, SessionEvent::TurnCompleted { .. }) => break,
-            (_, SessionEvent::TurnFailed { message }) => panic!("{message}"),
+            (_, SessionEvent::TurnFailed { message, .. }) => panic!("{message}"),
             _ => {}
         }
     }
@@ -304,7 +304,7 @@ async fn run_answering(
                 session.respond(request_id, decision.clone()).unwrap();
             }
             (_, SessionEvent::TurnCompleted { .. }) => break Ok(()),
-            (_, SessionEvent::TurnFailed { message }) => break Err(message),
+            (_, SessionEvent::TurnFailed { message, .. }) => break Err(message),
             _ => {}
         }
     };

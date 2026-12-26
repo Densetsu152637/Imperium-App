@@ -310,7 +310,7 @@ async fn turn(session: &Session, answer: PermissionDecision) -> usize {
                 session.respond(request_id, answer.clone()).unwrap();
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

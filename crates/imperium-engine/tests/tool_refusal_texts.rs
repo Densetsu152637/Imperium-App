@@ -130,7 +130,7 @@ async fn run_turn(
                 session.respond(request_id, answer.clone()).unwrap();
             }
             SessionEvent::TurnCompleted { .. } => return results,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

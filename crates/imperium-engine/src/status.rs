@@ -9,7 +9,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
 use imperium_protocol::methods::SessionHold;
 use imperium_protocol::session::{
-    AgentEvent, PauseCause, ResumePolicy, STOPPED_BY_USER, SessionEvent, SessionStatus,
+    AgentEvent, PauseCause, ResumePolicy, SessionEvent, SessionStatus, StopCause,
 };
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -92,6 +92,9 @@ pub(crate) struct Controls {
     /// Whether the user stopped the session: agents halt at their next safe point while set.
     /// Follows `work_stopped` and `work_resumed`, so a replayed journal restores it.
     stop: watch::Sender<bool>,
+    /// How many stops were made and who made the last one, so a turn a stop cancelled can
+    /// say who, also after a resume. Not journalled: a stop restored by a replay is `other`.
+    stops: Mutex<(u64, StopCause)>,
     /// Whether the session's own task has ended: a stop still set then is never lifted.
     over: watch::Sender<bool>,
     /// Agents that wait for the resume of a stopped session that is over.
@@ -118,6 +121,7 @@ impl Controls {
             wake: Notify::new(),
             run_now: RunNow::default(),
             stop: watch::Sender::new(false),
+            stops: Mutex::default(),
             over: watch::Sender::new(false),
             abandoned: watch::Sender::default(),
             turn_message: Mutex::new(None),
@@ -156,6 +160,23 @@ impl Controls {
     /// Whether the user stopped the session.
     pub(crate) fn is_stopped(&self) -> bool {
         *self.stop.borrow()
+    }
+
+    /// Records who makes a stop, before it is set.
+    pub(crate) fn note_stop(&self, cause: StopCause) {
+        let mut stops = lock(&self.stops);
+        *stops = (stops.0 + 1, cause);
+    }
+
+    /// A mark of the stops so far, for [`Controls::stopped_since`].
+    pub(crate) fn stop_mark(&self) -> u64 {
+        lock(&self.stops).0
+    }
+
+    /// Who stopped the session, if it is stopped or was stopped after `mark`.
+    pub(crate) fn stopped_since(&self, mark: u64) -> Option<StopCause> {
+        let (made, cause) = *lock(&self.stops);
+        (self.is_stopped() || made > mark).then_some(cause)
     }
 
     /// Follows the stop: `true` while the session is stopped.
@@ -241,9 +262,9 @@ impl Controls {
                 tracker.clear_asking();
                 tracker.unusable = None;
             }
-            SessionEvent::TurnFailed { message } if root => {
+            SessionEvent::TurnFailed { message, stopped } if root => {
                 // A turn the user stopped needs no attention once resumed.
-                tracker.base = Some(if message.starts_with(STOPPED_BY_USER) {
+                tracker.base = Some(if *stopped == Some(StopCause::User) {
                     SessionStatus::Idle
                 } else {
                     SessionStatus::NeedsAttention
@@ -457,6 +478,18 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn a_stops_cause_is_kept_past_the_resume() {
+        let controls = Controls::new(policy("stop"));
+        let mark = controls.stop_mark();
+        assert_eq!(controls.stopped_since(mark), None);
+        controls.note_stop(StopCause::Timeout);
+        controls.stop.send_replace(true);
+        controls.stop.send_replace(false);
+        assert_eq!(controls.stopped_since(mark), Some(StopCause::Timeout));
+        assert_eq!(controls.stopped_since(controls.stop_mark()), None);
+    }
+
     #[tokio::test]
     async fn a_wait_for_the_resume_ends_with_the_resume_or_gives_the_agent_up() {
         let controls = Controls::new(policy("stop"));
@@ -579,10 +612,12 @@ mod tests {
         assert_eq!(controls.status().0, SessionStatus::Working);
         controls.observe(&root(SessionEvent::TurnFailed {
             message: "x".into(),
+            stopped: None,
         }));
         assert_eq!(controls.status().0, SessionStatus::NeedsAttention);
         controls.observe(&root(SessionEvent::TurnFailed {
-            message: format!("{STOPPED_BY_USER} while the harness x ran."),
+            message: "stopped".into(),
+            stopped: Some(StopCause::User),
         }));
         assert_eq!(controls.status().0, SessionStatus::Watching);
     }
@@ -597,6 +632,7 @@ mod tests {
         let message = format!("`m` {}", imperium_api::UNUSABLE_MODEL_MARKER);
         controls.observe(&root(SessionEvent::TurnFailed {
             message: message.clone(),
+            stopped: None,
         }));
         assert_eq!(
             controls.status(),

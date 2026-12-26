@@ -1,6 +1,7 @@
 //! One wake: the owning session's turn or a replacement session in the pull request's own
 //! worktree, then the shared commit and push, then the replies in the review threads.
 
+use imperium_protocol::session::StopCause;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -367,7 +368,7 @@ async fn run_replacement(
         // Nobody answers its requests any more: a late "allow" must not run a call in a
         // session already reported as failed.
         if let Some(worker) = worker {
-            worker.stop();
+            worker.stop_for(StopCause::Other);
             deny_waiting(state, &worker);
         }
         voice.say("failed", session_id, summary);
@@ -378,7 +379,7 @@ async fn run_replacement(
         let failure = match settle_agents(state, &worker, Some(timeout)).await {
             Settled::Done => None,
             Settled::TimedOut => {
-                worker.stop();
+                worker.stop_for(StopCause::Timeout);
                 deny_waiting(state, &worker);
                 Some(
                     "subagents were still working when the wake ended; the session was stopped"

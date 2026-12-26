@@ -84,7 +84,7 @@ async fn run_turn(session: &Session, text: &str) -> Vec<String> {
         match event.event {
             SessionEvent::Notice { message } => notices.push(message),
             SessionEvent::TurnCompleted { .. } => return notices,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

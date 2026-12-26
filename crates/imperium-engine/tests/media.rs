@@ -122,7 +122,7 @@ async fn agents_generate_images_and_audio() {
             }
             SessionEvent::MediaCreated { path, kind, .. } => created.push((kind, path)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

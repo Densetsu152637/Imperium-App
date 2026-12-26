@@ -202,7 +202,7 @@ async fn hosted_and_local_agents_with_the_same_role_and_task_load_the_same_files
                     .unwrap();
             }
             SessionEvent::TurnCompleted { .. } if agent == "root" => break,
-            SessionEvent::TurnFailed { message } => panic!("{agent}: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{agent}: {message}"),
             _ => {}
         }
     }

@@ -433,7 +433,7 @@ impl DaemonState {
                     } => answer_with_recommendations(session, request_id, &questions),
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
-                    SessionEvent::TurnFailed { message } if root => return Err(message),
+                    SessionEvent::TurnFailed { message, .. } if root => return Err(message),
                     _ => {}
                 }
             }

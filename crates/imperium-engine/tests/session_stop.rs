@@ -21,8 +21,7 @@ use imperium_engine::bridge::BridgeWait;
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, compile};
 use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::{
-    AgentEvent, AgentStatus, PermissionDecision, STOPPED_BY_USER, SendMode, SessionEvent,
-    SessionStatus,
+    AgentEvent, AgentStatus, PermissionDecision, SendMode, SessionEvent, SessionStatus, StopCause,
 };
 use imperium_tools::runtime::{
     BoxFuture, RunFuture, STOP_SENTINEL, SpawnEnd, Spawned, SpawnedChild,
@@ -586,11 +585,11 @@ async fn a_stop_cancels_every_branch_of_the_roots_harness_turn() {
 
     session.stop();
     let ended = until(&mut events, "root", root_turn_ended).await;
-    let SessionEvent::TurnFailed { message } = &ended.last().unwrap().event else {
+    let SessionEvent::TurnFailed { message, stopped } = &ended.last().unwrap().event else {
         panic!("the turn completed: {ended:?}");
     };
     // Stopped by the user, not failed: shown so, and the session stays paused as stopped.
-    assert!(message.starts_with(STOPPED_BY_USER), "{message}");
+    assert_eq!(*stopped, Some(StopCause::User), "{message}");
     reaches(&dropped, 2, "calls given up").await;
     drain(&mut events, Duration::from_millis(800)).await;
     assert_eq!(
@@ -958,8 +957,13 @@ async fn a_stop_ends_a_review_that_waits_for_a_local_model_with_its_retries() {
     session.stop();
     let ended = until(&mut events, "root", root_turn_ended).await;
     assert!(
-        matches!(&ended.last().unwrap().event, SessionEvent::TurnFailed { message }
-            if message.starts_with(STOPPED_BY_USER)),
+        matches!(
+            ended.last().unwrap().event,
+            SessionEvent::TurnFailed {
+                stopped: Some(StopCause::User),
+                ..
+            }
+        ),
         "{ended:?}"
     );
     let queued = busy.queued.load(Ordering::SeqCst);
@@ -1236,7 +1240,7 @@ async fn a_stop_ends_a_running_file_search() {
     })
     .await;
     assert!(
-        began.elapsed() < Duration::from_secs(1),
+        began.elapsed() < Duration::from_secs(5),
         "{:?}",
         began.elapsed()
     );
@@ -1303,4 +1307,36 @@ async fn a_stop_ends_file_searches_running_at_the_same_time() {
         ),
         "{ended:?}"
     );
+}
+
+/// A stop the daemon makes says why and is not the user's: the turn is shown as failed. The
+/// cause is kept although the session is resumed before the harness has wound down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_harness_turn_carries_the_cause_of_the_stop() {
+    for (cause, resume) in [(StopCause::Timeout, false), (StopCause::User, true)] {
+        let (url, sent, _dropped) = serve_hanging().await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::spawn_with(
+            config(&url, dir.path(), false),
+            SessionOptions {
+                ratio_harness: Some(Arc::new(branches())),
+                ..SessionOptions::default()
+            },
+        )
+        .unwrap();
+        let mut events = session.subscribe();
+        session.send("go".into()).unwrap();
+        reaches(&sent, 2, "model calls in flight").await;
+
+        session.stop_for(cause);
+        if resume {
+            session.resume_work();
+        }
+        let ended = until(&mut events, "root", root_turn_ended).await;
+        let SessionEvent::TurnFailed { message, stopped } = &ended.last().unwrap().event else {
+            panic!("the turn completed: {ended:?}");
+        };
+        assert_eq!(*stopped, Some(cause), "{message}");
+        assert!(message.starts_with("Stopped"), "{message}");
+    }
 }

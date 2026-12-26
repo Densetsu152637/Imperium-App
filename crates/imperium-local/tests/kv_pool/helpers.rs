@@ -263,7 +263,7 @@ pub(crate) async fn next_event(
         .unwrap()
         .event;
     // A failed turn will send nothing more: say why now instead of timing out.
-    if let SessionEvent::TurnFailed { message } = &event {
+    if let SessionEvent::TurnFailed { message, .. } = &event {
         panic!("the turn failed: {message}");
     }
     event

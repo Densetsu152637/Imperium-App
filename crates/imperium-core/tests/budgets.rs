@@ -92,7 +92,7 @@ async fn finish_turn(
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

@@ -144,7 +144,7 @@ async fn agents_research_and_cite_sources() {
             SessionEvent::ToolFinished { ok, output, .. } => finished.push((ok, output)),
             SessionEvent::TextDelta { text } => reply.push_str(&text),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -262,7 +262,7 @@ async fn browser_actions_are_mirrored_as_screenshots() {
                 ok: false, output, ..
             } => failed.push(output),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -421,7 +421,7 @@ async fn agents_use_tabs_and_save_downloads_after_approval() {
                 ok: false, output, ..
             } => failed.push(output),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -587,7 +587,7 @@ async fn a_download_is_approved_afresh_every_time() {
                 ok: false, output, ..
             } => failed.push(output),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

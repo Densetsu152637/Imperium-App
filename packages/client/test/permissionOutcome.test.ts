@@ -87,8 +87,9 @@ test("a turn the daemon's stop cut off closes its cards, and a new request gets 
   assert.deepEqual(open(again), [1, 1_790_000_001]);
 });
 
-test("a turn the user stopped reads as stopped, not as an error", () => {
-  const ended = (message: string) => applyEvent(newSession(summary), event({ type: "turn_failed", message })).entries.at(-1);
-  assert.deepEqual(ended("Stopped by the user while the harness x ran."), { kind: "notice", message: "Stopped by the user while the harness x ran." });
-  assert.equal(ended("the harness x raised `invalid`: no")?.kind, "error");
+test("a turn the user stopped reads as stopped; another stop and an old journal as an error", () => {
+  const ended = (body: Record<string, unknown>) => applyEvent(newSession(summary), event({ type: "turn_failed", message: "m", ...body })).entries.at(-1);
+  assert.deepEqual(ended({ stopped: "user" }), { kind: "notice", message: "m", stopped: true });
+  assert.equal(ended({ stopped: "timeout" })?.kind, "error");
+  assert.equal(ended({})?.kind, "error");
 });

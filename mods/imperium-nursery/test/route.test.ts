@@ -59,6 +59,8 @@ test("session routing: denial is confusion; failure clears and fails; a subagent
   const failed = routeEvent("session", ev("t1", "turn_failed", { message: "x" }));
   expect(failed[0]!.events.slice(-2)).toEqual([{ type: "loop", source: "main", name: null }, { type: "shot", name: "failed", source: "main" }]);
   expect(failed[0]!.removeAfterMs).toBe(REMOVE_MS);
+  const stopped = routeEvent("session", ev("t1", "turn_failed", { message: "x", stopped: "user" }));
+  expect(stopped[0]!.events).not.toContainEqual({ type: "shot", name: "failed", source: "main" });
   expect(routeEvent("session", ev("root", "turn_completed", { usage: {}, steps: 1 }))[0]!.removeAfterMs).toBeUndefined();
 });
 

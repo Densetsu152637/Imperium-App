@@ -1,6 +1,7 @@
 //! The handle a caller holds on a running session.
 
 use super::*;
+use imperium_protocol::session::StopCause;
 
 /// The folder large tool results are saved in beside the journal, which every agent of a
 /// session on this machine may read; made empty here, even if nothing is ever saved. `None`
@@ -370,8 +371,15 @@ impl Session {
     /// The stop is journalled, so it survives a restart. Stopping a stopped session changes
     /// nothing.
     pub fn stop(&self) {
+        self.stop_for(StopCause::User);
+    }
+
+    /// [`Session::stop`] made by the daemon, which says why: a turn the stop cancels carries
+    /// it, and only the user's own is shown as stopped rather than failed.
+    pub fn stop_for(&self, cause: StopCause) {
         // Set before the commands end: an agent whose command was ended starts nothing more.
         if !self.controls.is_stopped() {
+            self.controls.note_stop(cause);
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkStopped {});
         }
         self.stop_processes();

@@ -121,7 +121,7 @@ async fn skills_commands_and_hooks_shape_a_turn() {
             SessionEvent::PermissionRequested { .. } => panic!("the hook should block first"),
             SessionEvent::ToolFinished { ok, output, .. } => finished.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -245,7 +245,7 @@ async fn lifecycle_events_reach_http_hooks_with_their_payloads() {
                     .unwrap();
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -394,7 +394,7 @@ async fn hooked_turn(event: &str, answer: Value) -> Rewrite {
             SessionEvent::ToolStarted { summary, .. } => seen.started.push(summary),
             SessionEvent::ToolFinished { output, .. } => seen.output = output,
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

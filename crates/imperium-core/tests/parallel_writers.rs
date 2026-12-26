@@ -258,7 +258,9 @@ async fn run(session: &Session) -> Vec<String> {
         match event.event {
             SessionEvent::Notice { message } => notices.push(message),
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => return notices,
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }
@@ -1229,7 +1231,9 @@ async fn a_daemon_session_gives_its_writers_worktrees_and_records_them() {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }

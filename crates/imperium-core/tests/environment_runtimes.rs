@@ -151,7 +151,7 @@ async fn an_ssh_environment_runs_commands_over_ssh_and_its_runtime_can_be_tested
                 }
                 SessionEvent::ToolFinished { output: text, .. } => output = Some(text),
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

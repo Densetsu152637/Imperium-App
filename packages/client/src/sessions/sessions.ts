@@ -31,9 +31,6 @@ import { applySent, applyWait, type Sent, type Waits } from "./waits.ts";
 export { taskTitle };
 
 export const ROOT = "root";
-/** How a `turn_failed` message starts when the user's Stop ended the turn (imperium-protocol
- * `STOPPED_BY_USER`): it is shown as stopped, not as an error. */
-export const STOPPED_BY_USER = "Stopped by the user";
 
 /** How a denied tool call's output begins (imperium-engine `agent/rejections.rs` DENIED). */
 const DENIED_OUTPUT = "The user denied this action.";
@@ -78,7 +75,8 @@ type EntryBody =
   | { kind: "task"; taskId: string; title: string; brief: string; model: string }
   | { kind: "turn"; usage: TokenUsage; costUsd: number | null; steps: number }
   | { kind: "error"; message: string }
-  | { kind: "notice"; message: string }
+  /** `stopped`: it ends a turn the user stopped (a `turn_failed` that is not a failure). */
+  | { kind: "notice"; message: string; stopped?: true }
   | SuggestionEntry;
 
 /** One tool call, shown as a collapsed row that opens to its arguments and result. */
@@ -364,7 +362,9 @@ function applyToEntries(
       next.push({ kind: "turn", usage: event.usage, costUsd: event.cost_usd, steps: event.steps });
       break;
     case "turn_failed":
-      next.push({ kind: event.message.startsWith(STOPPED_BY_USER) ? "notice" : "error", message: event.message });
+      next.push(
+        event.stopped === "user" ? { kind: "notice", message: event.message, stopped: true } : { kind: "error", message: event.message },
+      );
       break;
     case "notice":
       next.push({ kind: "notice", message: event.message });

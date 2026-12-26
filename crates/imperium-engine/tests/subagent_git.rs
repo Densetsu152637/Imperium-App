@@ -116,7 +116,7 @@ async fn run_turn(session: &Session, text: &str, answer: PermissionDecision) -> 
         let mut turn = seen.lock().unwrap();
         match event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested {
                 request_id,
                 tool,

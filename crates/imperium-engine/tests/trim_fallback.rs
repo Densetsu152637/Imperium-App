@@ -223,7 +223,7 @@ async fn a_conversation_that_cannot_fit_the_window_fails_the_turn_without_a_requ
     let events = turn(&session, "hello").await;
 
     let failure = events.iter().find_map(|event| match event {
-        SessionEvent::TurnFailed { message } => Some(message.clone()),
+        SessionEvent::TurnFailed { message, .. } => Some(message.clone()),
         _ => None,
     });
     let message =
@@ -315,7 +315,7 @@ async fn a_trimmable_conversation_that_still_overflows_fails_the_turn_without_a_
         "old results were trimmed first: {events:?}"
     );
     let failure = events.iter().find_map(|event| match event {
-        SessionEvent::TurnFailed { message } => Some(message.clone()),
+        SessionEvent::TurnFailed { message, .. } => Some(message.clone()),
         _ => None,
     });
     let message = failure.unwrap_or_else(|| panic!("the turn failed: {events:?}"));

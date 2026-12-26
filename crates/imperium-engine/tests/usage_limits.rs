@@ -99,7 +99,7 @@ async fn a_usage_limit_pauses_until_reset_and_resumes_early_on_request() {
         match next(&mut events).await {
             SessionEvent::Resumed {} => resumed = true,
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -124,7 +124,7 @@ async fn a_stop_policy_fails_the_turn_at_once() {
     loop {
         match next(&mut events).await {
             SessionEvent::Paused { .. } => panic!("the stop policy must not wait"),
-            SessionEvent::TurnFailed { message } => {
+            SessionEvent::TurnFailed { message, .. } => {
                 assert!(message.contains("429"), "{message}");
                 break;
             }

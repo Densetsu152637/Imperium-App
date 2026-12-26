@@ -181,3 +181,11 @@ test("a branch's tooltip names its source and says when it is one of several mod
     "One of the models compared from Fix the build",
   );
 });
+
+test("a branch the user stopped is stopped, not running", () => {
+  const run = branchRun(
+    source([{ kind: "user", text: "compare me" }, { kind: "notice", message: "Stopped by the user", stopped: true }]),
+    "compare me",
+  );
+  assert.deepEqual([run.state, run.error], ["stopped", null]);
+});

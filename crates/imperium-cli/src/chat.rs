@@ -1160,8 +1160,8 @@ impl Chat {
                 }
                 self.turn_ended();
             }
-            SessionEvent::TurnFailed { message } if root => {
-                if message.starts_with(imperium_protocol::session::STOPPED_BY_USER) {
+            SessionEvent::TurnFailed { message, stopped } if root => {
+                if stopped == Some(imperium_protocol::session::StopCause::User) {
                     println!("\n{message}");
                 } else {
                     println!("\nturn failed: {message}");
@@ -1169,7 +1169,12 @@ impl Chat {
                 self.turn_ended();
             }
             SessionEvent::TurnCompleted { .. } => {}
-            SessionEvent::TurnFailed { message } => println!("\n{tag}failed: {message}"),
+            SessionEvent::TurnFailed { message, stopped }
+                if stopped == Some(imperium_protocol::session::StopCause::User) =>
+            {
+                println!("\n{tag}{message}");
+            }
+            SessionEvent::TurnFailed { message, .. } => println!("\n{tag}failed: {message}"),
             // Saved allow rules that are not applied are a warning: standard error says so too.
             SessionEvent::Notice { message }
                 if message.starts_with(imperium_policy::permissions::RULES_NOT_APPLIED) =>

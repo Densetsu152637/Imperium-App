@@ -683,7 +683,9 @@ async fn the_root_delegates_waits_without_model_calls_and_collects_reports() {
             SessionEvent::ContextBreakdown { .. } => {
                 *breakdowns.entry(event.agent_id).or_default() += 1;
             }
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }
@@ -769,7 +771,7 @@ async fn run_single_call(sub_reply: String) -> SingleCall {
         match event.event {
             SessionEvent::TaskFinished { ok, report, .. } => result = Some((ok, report)),
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
-            SessionEvent::TurnFailed { message } if event.agent_id == "root" => {
+            SessionEvent::TurnFailed { message, .. } if event.agent_id == "root" => {
                 panic!("turn failed: {message}")
             }
             _ => {}
@@ -1113,7 +1115,9 @@ async fn a_finished_subagents_background_commands_are_released() {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }
@@ -1184,7 +1188,9 @@ async fn only_the_root_prompt_carries_the_personality_after_the_reply_rules() {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }

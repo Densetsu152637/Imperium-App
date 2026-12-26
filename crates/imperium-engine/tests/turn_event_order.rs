@@ -100,7 +100,7 @@ fn label(event: &SessionEvent) -> String {
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect();
     match event {
-        SessionEvent::Notice { message } | SessionEvent::TurnFailed { message } => {
+        SessionEvent::Notice { message } | SessionEvent::TurnFailed { message, .. } => {
             format!("{name}: {message}")
         }
         SessionEvent::ToolStarted { tool, .. } => format!("{name}: {tool}"),

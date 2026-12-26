@@ -76,7 +76,7 @@ pub(super) async fn follow(
             }
             SessionEvent::TextDelta { text } if root && *started => reply.push_str(&text),
             SessionEvent::TurnCompleted { .. } if root && *started => return Ok(false),
-            SessionEvent::TurnFailed { message } if root && *started => return Err(message),
+            SessionEvent::TurnFailed { message, .. } if root && *started => return Err(message),
             _ => {}
         }
     }

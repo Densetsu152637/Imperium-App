@@ -174,7 +174,7 @@ async fn finish(events: &mut tokio::sync::broadcast::Receiver<AgentEvent>) -> Ve
             .event;
         match &event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             _ => seen.push(event),
         }

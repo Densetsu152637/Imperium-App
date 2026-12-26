@@ -111,7 +111,7 @@ async fn sessions_continue_after_a_restart() {
         let (history, _) = after_crash.subscribe_with_history();
         closed_off = history.iter().rev().take(3).any(|event| {
             matches!(&event.event,
-            SessionEvent::TurnFailed { message } if message.contains("stopped during this turn"))
+            SessionEvent::TurnFailed { message, .. } if message.contains("stopped during this turn"))
         });
         if closed_off {
             break;
@@ -625,7 +625,7 @@ async fn a_stopped_turn_under_a_cap_of_its_own_is_not_kept() {
         let (history, _) = resumed.subscribe_with_history();
         assert!(
             history.iter().any(|event| matches!(&event.event,
-                SessionEvent::TurnFailed { message } if message.contains("could not be kept"))),
+                SessionEvent::TurnFailed { message, .. } if message.contains("could not be kept"))),
             "{at:?}"
         );
         assert_eq!(seen.lock().unwrap().len(), 1, "{at:?}: nothing is sent");

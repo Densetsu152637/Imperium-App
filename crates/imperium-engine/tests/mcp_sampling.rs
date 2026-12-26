@@ -271,7 +271,7 @@ async fn run(options: Options) -> Outcome {
             }
             SessionEvent::ToolFinished { output, .. } => tool_output = output,
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

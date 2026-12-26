@@ -151,7 +151,7 @@ async fn edited(state: &Arc<DaemonState>, dir: &Path) -> String {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
     }

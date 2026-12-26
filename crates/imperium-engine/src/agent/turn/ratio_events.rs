@@ -34,6 +34,7 @@ impl Agent {
         });
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
+            stopped: None,
         });
         self.outcome(message, false, Usage::default())
     }

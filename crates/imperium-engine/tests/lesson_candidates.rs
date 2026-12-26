@@ -214,7 +214,7 @@ async fn drive(
                 waiting.push(request_id);
             }
             SessionEvent::MemorySaved { .. } => panic!("saved before any answer"),
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
             _ => {}
         }
