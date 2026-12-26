@@ -464,6 +464,17 @@ fn missed(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The session's Ratio key is in no store entry of its own: it is read from its sealed file.
+#[test]
+fn a_sessions_sealed_ratio_key_is_known() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    state.ratio_state().session_keys("s1").unwrap();
+    let key = state.ratio_state().session_key_text("s1").unwrap().unwrap();
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    assert!(known.is_in(&format!("printed {key} here")));
+}
+
 #[test]
 fn every_secret_the_workspace_names_is_a_source() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

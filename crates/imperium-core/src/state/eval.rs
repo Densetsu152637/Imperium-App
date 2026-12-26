@@ -1,5 +1,6 @@
 //! Evaluation sessions (`session.eval_create`, `session.eval_result`, `session.prompt_preview`).
 
+use imperium_protocol::session::StopCause;
 use std::time::Duration;
 
 use imperium_protocol::methods::{PromptPreview, SessionMode};
@@ -173,7 +174,7 @@ impl DaemonState {
                 };
                 // The session stops first, then its commands (the one running too) are killed
                 // and waited for, then the copy is read back, all before the end is recorded.
-                session.stop();
+                session.stop_for(StopCause::Timeout);
                 run.end_sandbox_async(&session).await;
                 run.mark_timeout();
                 let id = session.id().to_string();
@@ -218,7 +219,10 @@ impl DaemonState {
                             imperium_protocol::session::SessionEvent::TurnCompleted { .. } => {
                                 return Ok(());
                             }
-                            imperium_protocol::session::SessionEvent::TurnFailed { message } => {
+                            imperium_protocol::session::SessionEvent::TurnFailed {
+                                message,
+                                ..
+                            } => {
                                 return Err(message);
                             }
                             _ => {}

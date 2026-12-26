@@ -120,7 +120,7 @@ pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,
-    MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal,
+    MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal, purpose_key,
 };
 pub(crate) use thinking::EffortNow;
 pub use turn::{
@@ -131,7 +131,7 @@ pub use typed::{PluginFact, SessionReads, SkillFact};
 
 use approvals::Pending;
 use frames::FrameRecords;
-pub(crate) use models::TurnOver;
+pub(crate) use models::{EffortNotes, TurnOver};
 use models::{StreamRequest, Task, sleep_until};
 
 /// The most output-only events a host keeps for its session's notices and logs.
@@ -188,7 +188,8 @@ pub struct HostConfig {
     pub observer: Option<Arc<dyn Observer>>,
     /// What waits for the next safe point (steering, background notices).
     pub safe_points: Option<Arc<dyn SafePoints>>,
-    /// The effort a local model's calls have when the program sets none.
+    /// The effort the calls of a local model, and of the agent's own model wherever it runs,
+    /// have when the program sets none.
     pub(crate) effort: Option<thinking::EffortNow>,
     /// Runs the program's tool calls through the engine's dispatch (the agent whose turn the
     /// harness runs). Without one, a tool call is checked and then answered `Unsupported`.

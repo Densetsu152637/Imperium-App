@@ -472,6 +472,25 @@ scripts and other files keep their text, apart from the plugin-root placeholder.
 Links rooted with `${CLAUDE_PLUGIN_ROOT}/` also use skill references when the destination
 is in a pack skill.
 
+A pack's `workflows/<name>.js` file that holds the header `export const meta` needs another host's
+workflow runner, so a link to one is never served as it is. Any other script there is an ordinary
+file, and its link stays a reference. When the pack declares a Ratio package of a workflow
+script's name under `[ratio.packages]`, the link names that orchestration
+(`<pack>:orchestrations/<name>/main.ratio`)
+and a note says the script cannot run here. Otherwise the link keeps only the script's path, with
+a note to follow the written steps. The pack's files are not changed.
+
+With the bundled pack active, every agent is told to read its text by reference with
+`context_load`, never by path. File tools do not open the pack's folder; when one is given a path
+in a pack's folder outside the workspace, it is refused without asking, and the refusal names the
+reference that serves the file, or says that the file is not served to that agent. The agent is
+also given the pack's Node tools meant for agents (`plan.mjs`, `ledger.mjs` and
+`changelog-assemble.mjs`), each as a whole command, or told that Node 24 or newer is not
+installed. Running one passes the same permission checks as any command, in auto mode too. The
+ledger is one file shared by every session and host on the machine, other hosts' sessions
+included, so the agent is told to change only its own items. No
+path is named in a remote or container session, where the pack does not exist.
+
 For a pack, the manifest lists the entry index and any Imperium host entry as required
 items. It lists all packs' entries before role files and task matches, so a context
 budget cut preserves the startup instructions first. `context_load` serves each entry

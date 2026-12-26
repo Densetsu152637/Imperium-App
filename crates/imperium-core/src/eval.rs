@@ -15,6 +15,7 @@ mod throwaway;
 pub(crate) mod variant;
 mod workflow;
 
+use imperium_protocol::session::StopCause;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -533,7 +534,7 @@ impl Prepared {
             turn: None,
         });
         // A run never resumes: its key and its store's journal live as long as it does
-        // (a resumable session keeps them in the secret store, `crate::ratio_state`). Its tape
+        // (a resumable session keeps them, sealed: `crate::ratio_state`). Its tape
         // names labelled values under the user's tape key, so a tape replays in another run.
         let (_, keys): ([u8; 32], Keys) = Keys::fresh()?;
         let keys = match user_tape_key {
@@ -820,7 +821,7 @@ impl EvalRun {
             SessionEvent::TurnCompleted { .. } => {
                 progress.ended.get_or_insert_with(|| end("completed", None));
             }
-            SessionEvent::TurnFailed { message } => {
+            SessionEvent::TurnFailed { message, .. } => {
                 progress
                     .ended
                     .get_or_insert_with(|| end("failed", Some(message.clone())));
@@ -932,7 +933,7 @@ impl EvalRun {
             // Commands first (the running one too): the end is recorded, and the copy may then
             // be read back, only once nothing writes it.
             if let Some(session) = weak.upgrade() {
-                session.stop();
+                session.stop_for(StopCause::Other);
                 session.stop_processes_now();
             }
             if let Some(run) = run.upgrade() {
@@ -1218,6 +1219,7 @@ mod tests {
             "t1",
             SessionEvent::TurnFailed {
                 message: "a subagent".into(),
+                stopped: None,
             },
         ));
         assert!(run.result("/w").ended.is_none());
@@ -1234,6 +1236,7 @@ mod tests {
             "root",
             SessionEvent::TurnFailed {
                 message: "later".into(),
+                stopped: None,
             },
         ));
         let ended = run.result("/w").ended.unwrap();
@@ -1325,6 +1328,7 @@ mod tests {
             "root",
             SessionEvent::TurnFailed {
                 message: "stopped".into(),
+                stopped: None,
             },
         ));
         assert_eq!(run.result("/w").ended.unwrap().reason, "timeout");

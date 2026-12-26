@@ -206,7 +206,7 @@ async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
             .event;
         match &event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             _ => seen.push(event),
         }

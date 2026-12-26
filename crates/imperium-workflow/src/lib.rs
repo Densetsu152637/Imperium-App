@@ -11,6 +11,7 @@ pub mod imports;
 mod lane;
 pub mod pack;
 pub mod personality;
+mod refusal;
 mod text;
 pub mod update;
 
@@ -589,6 +590,9 @@ impl ContextIndex {
     ///   ([`Self::with_skills`]), cut to the section when an anchor is given;
     /// - a pack file or section whose only content is `Moved to skill ...` is served as that
     ///   skill, or as its section with the same heading;
+    /// - a link to a `workflows/<name>.js` script with an `export const meta` header, which only
+    ///   another host can run, names the pack's Ratio orchestration of that name or says that the
+    ///   script cannot run here;
     /// - `${CLAUDE_PLUGIN_ROOT}/` in pack prose and links becomes `<pack>:`, so its links are
     ///   references; code spans and fences stay as written, so commands keep real paths;
     /// - a registered file follows its innermost pack's lane and role rules, whether reached

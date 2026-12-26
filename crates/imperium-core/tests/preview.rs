@@ -109,7 +109,7 @@ async fn ending_a_session_stops_its_preview_server() {
         match event.event {
             SessionEvent::PreviewChanged { url, .. } => previewed = url,
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

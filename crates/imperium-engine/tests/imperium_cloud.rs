@@ -259,7 +259,7 @@ async fn run_turn(session: &Session, message: &str, stop_after_tool: bool) -> Tu
                 turn.cost = cost_usd;
                 break;
             }
-            SessionEvent::TurnFailed { message } if from_root => {
+            SessionEvent::TurnFailed { message, .. } if from_root => {
                 turn.failure = Some(message);
                 break;
             }
@@ -417,7 +417,7 @@ async fn a_402_is_a_budget_stop_that_no_escalation_works_around() {
             .unwrap();
         match event.event {
             SessionEvent::Notice { message } => notices.push(message),
-            SessionEvent::TurnFailed { message } if event.agent_id != ROOT_AGENT => {
+            SessionEvent::TurnFailed { message, .. } if event.agent_id != ROOT_AGENT => {
                 subagent_failure = Some(message);
             }
             SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
@@ -538,7 +538,7 @@ async fn a_charged_conflict_is_booked_through_the_gate_or_the_event_never_both()
                     assert!((cost_usd.unwrap() - 0.0065).abs() < 1e-9, "{cost_usd:?}");
                     break;
                 }
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

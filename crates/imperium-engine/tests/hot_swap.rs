@@ -375,7 +375,7 @@ async fn a_window_nothing_fits_fails_the_next_turn_and_another_model_can_be_pick
             .expect("an event within 10 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = event {
+        if let SessionEvent::TurnFailed { message, .. } = event {
             break message;
         }
     };

@@ -16,6 +16,7 @@ import type { QuestionOutcome } from "./QuestionOutcome";
 import type { QueuedMessage } from "./QueuedMessage";
 import type { RejectionKind } from "./RejectionKind";
 import type { SessionStatus } from "./SessionStatus";
+import type { StopCause } from "./StopCause";
 import type { SubagentResult } from "./SubagentResult";
 import type { TokenCountMethod } from "./TokenCountMethod";
 import type { TokenUsage } from "./TokenUsage";
@@ -181,7 +182,12 @@ steps: number,
  * so no file was changed, whatever the answer says. Set by the engine for a caller
  * that is another agent (protocol 0.124).
  */
-no_file_changed?: boolean, } | { "type": "turn_failed", message: string, } | { "type": "notice", message: string, } | { "type": "harness_call_started", agent: string, harness: string, model: string, } | { "type": "harness_call_completed", agent: string, harness: string, model: string, usage: TokenUsage, finish: string, duration_ms: number, } | { "type": "conversation_labelled", conversation: number, message: number, labels: number, } | { "type": "scope_ejected", scope: string, fingerprint: string, } | { "type": "memory_used", names: Array<string>, } | { "type": "memory_saved", name: string, scope: string, } | { "type": "context_manifest", role: string, items: Array<ContextItem>, documentation: Array<ContextPointer>, } | { "type": "context_loaded", references: Array<string>, } | { "type": "extension_loaded", kind: ExtensionKind, name: string, 
+no_file_changed?: boolean, } | { "type": "turn_failed", message: string, 
+/**
+ * Who stopped the turn, when a stop cancelled it. Absent for a turn that failed by
+ * itself, and from an older daemon or journal (protocol 0.129).
+ */
+stopped?: StopCause, } | { "type": "notice", message: string, } | { "type": "harness_call_started", agent: string, harness: string, model: string, } | { "type": "harness_call_completed", agent: string, harness: string, model: string, usage: TokenUsage, finish: string, duration_ms: number, } | { "type": "conversation_labelled", conversation: number, message: number, labels: number, } | { "type": "scope_ejected", scope: string, fingerprint: string, } | { "type": "memory_used", names: Array<string>, } | { "type": "memory_saved", name: string, scope: string, } | { "type": "context_manifest", role: string, items: Array<ContextItem>, documentation: Array<ContextPointer>, } | { "type": "context_loaded", references: Array<string>, } | { "type": "extension_loaded", kind: ExtensionKind, name: string, 
 /**
  * For a plugin: the tools it added (`mcp__<server>__<tool>`).
  */

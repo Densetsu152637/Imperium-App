@@ -197,6 +197,7 @@ impl Agent {
         let message = self.refuse_oversized(tools)?;
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
+            stopped: None,
         });
         Some(self.outcome(message, false, total))
     }

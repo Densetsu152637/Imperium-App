@@ -369,7 +369,7 @@ async fn asking_to_save_environment_memory_shows_the_whole_entry() {
                     .unwrap();
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

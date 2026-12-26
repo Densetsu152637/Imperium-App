@@ -79,7 +79,7 @@ async fn sessions_are_titled_after_the_first_exchange_and_can_be_renamed() {
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

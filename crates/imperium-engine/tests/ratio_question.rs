@@ -222,7 +222,9 @@ async fn run(calls: Calls, frame: Option<&str>, answer: PermissionDecision) -> S
                 session.respond(request_id, answer.clone()).unwrap();
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}\n{asked:?}"),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("the turn failed: {message}\n{asked:?}")
+            }
             _ => {}
         }
     }

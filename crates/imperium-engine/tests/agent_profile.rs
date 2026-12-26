@@ -287,7 +287,7 @@ async fn turn(session: &Session, text: &str) -> Vec<(bool, String)> {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             SessionEvent::ToolFinished { ok, output, .. } if event.agent_id == ROOT_AGENT => {
                 results.push((ok, output));

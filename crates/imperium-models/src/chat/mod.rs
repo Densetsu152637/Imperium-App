@@ -65,20 +65,6 @@ pub enum ReasoningStyle {
     Unsupported,
 }
 
-/// Thinking budget sent to Anthropic for each effort, in tokens.
-const ANTHROPIC_BUDGETS: [(Effort, u32); 4] = [
-    (Effort::Low, 1024),
-    (Effort::Medium, 4096),
-    (Effort::High, 12_288),
-    (Effort::Max, 24_000),
-];
-/// Smallest thinking budget Anthropic accepts.
-const ANTHROPIC_MIN_BUDGET: u32 = 1024;
-/// Room for the answer after the thinking budget when the request sets no `max_tokens` (the
-/// budget must stay below it); with the largest budget it totals 32,000, the smallest output
-/// limit among the Claude models that take a budget.
-const ANTHROPIC_REPLY_ROOM: u32 = 8000;
-
 impl ReasoningStyle {
     /// The style for an endpoint, from its base URL's host.
     pub fn for_base_url(base_url: &str) -> Self {
@@ -102,8 +88,15 @@ impl ReasoningStyle {
         }
     }
 
-    /// Adds `effort` to a Chat Completions request body in this style.
+    /// Adds `effort` to a Chat Completions request body in this style. Where that needs a reply
+    /// limit the body does not have (Anthropic), it is one every model takes, for a caller that
+    /// does not send a refused request again.
     pub fn apply(self, body: &mut serde_json::Value, effort: Effort) {
+        self.apply_within(body, effort, ReplyLimit::Least);
+    }
+
+    /// [`ReasoningStyle::apply`] with the reply limit to set where one is needed.
+    fn apply_within(self, body: &mut serde_json::Value, effort: Effort, limit: ReplyLimit) {
         match self {
             ReasoningStyle::ReasoningEffort => {
                 body["reasoning_effort"] = json!(effort.field());
@@ -111,26 +104,7 @@ impl ReasoningStyle {
             ReasoningStyle::OpenRouter => {
                 body["reasoning"] = json!({ "effort": effort.as_str() });
             }
-            ReasoningStyle::AnthropicThinking => {
-                let budget = ANTHROPIC_BUDGETS
-                    .iter()
-                    .find(|(level, _)| *level == effort)
-                    .map_or(ANTHROPIC_MIN_BUDGET, |(_, budget)| *budget);
-                let cap = body.get("max_tokens").and_then(serde_json::Value::as_u64);
-                let budget = match cap {
-                    Some(cap) => {
-                        budget.min(u32::try_from(cap).unwrap_or(u32::MAX).saturating_sub(1))
-                    }
-                    None => {
-                        body["max_tokens"] = json!(budget + ANTHROPIC_REPLY_ROOM);
-                        budget
-                    }
-                };
-                // A cap too small for the least budget leaves thinking off.
-                if budget >= ANTHROPIC_MIN_BUDGET {
-                    body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
-                }
-            }
+            ReasoningStyle::AnthropicThinking => anthropic::add_thinking(body, effort, limit),
             ReasoningStyle::Unsupported => {}
         }
     }
@@ -213,60 +187,69 @@ pub struct SeamWire<'a> {
 /// probabilities and temperature it sets are written as the endpoint takes them, and what the
 /// endpoint gave back (the log probabilities, the way the schema was enforced) is returned
 /// with the completion.
+///
+/// A server that refuses the request's effort, or the reply limit that came with it, is sent the
+/// request once more without the effort, or with a lower limit (see [`refusals`]); the completion
+/// says when the effort was left out.
 pub async fn stream_chat_seam(
     http: &reqwest::Client,
     endpoint: &Endpoint,
-    request: ChatRequest<'_>,
+    mut request: ChatRequest<'_>,
     extra_body: Option<&serde_json::Value>,
     wire: Option<SeamWire<'_>>,
     mut on_delta: impl FnMut(StreamDelta<'_>),
 ) -> Result<SeamCompletion, ModelError> {
-    let url = format!(
-        "{}/chat/completions",
-        endpoint.base_url.trim_end_matches('/')
-    );
-    let has_tools = !request.tools.is_empty();
-    let model = request.model;
-    let mut body = request_body(request, ReasoningStyle::for_base_url(&endpoint.base_url));
-    let applied = match wire {
-        Some(SeamWire {
-            seam: Some(seam),
-            support,
-        }) => seam.apply(&mut body, support, model, has_tools),
-        _ => Applied::default(),
+    let (base_url, model) = (endpoint.base_url.as_str(), request.model);
+    let asked = request.effort;
+    request.effort = asked.filter(|effort| !refusals::knows_effort(base_url, model, *effort));
+    // Only Anthropic's form of an effort sets a limit, and only on a request without its own.
+    let sets_limit = request.max_tokens.is_none()
+        && ReasoningStyle::for_base_url(base_url) == ReasoningStyle::AnthropicThinking;
+    let mut limit = if sets_limit && !refusals::knows_limit(base_url, model) {
+        ReplyLimit::Most
+    } else {
+        ReplyLimit::Least
     };
-    // Claimed only when the schema was written.
-    let enforced = applied.schema;
-    let asked_logprobs = applied.logprobs;
-    if let Some(extra) = extra_body {
-        merge_extra(&mut body, extra);
+    let (mut effort_refused, mut limit_refused) = (None, false);
+    let (prepared, response) = loop {
+        let prepared = prepare(http, endpoint, request, limit, extra_body, wire).await;
+        let sent = send(http, endpoint, &prepared.body).await;
+        let error = match sent {
+            Ok(response) => break (prepared, response),
+            Err(error) => error,
+        };
+        match request.effort {
+            Some(_) if limit == ReplyLimit::Most && refusals::is_of_limit(&error) => {
+                limit = ReplyLimit::Least;
+                // One that is too high beside this prompt may do for the next.
+                limit_refused = !refusals::is_of_context(&error);
+            }
+            Some(effort) if refusals::is_of_effort(&error) => {
+                request.effort = None;
+                effort_refused = Some(effort);
+            }
+            _ => return Err(error),
+        }
+    };
+    // Learnt only now: what did not help was not the reason.
+    if let Some(effort) = effort_refused {
+        refusals::remember_effort(base_url, model, effort);
+    } else if limit_refused {
+        refusals::remember_limit(base_url, model);
     }
-    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
-    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
-    if enforced.is_some() {
-        require_parameters(&mut body, &endpoint.base_url);
-    }
-    let effort = effort_sent(&body);
+    let Prepared {
+        body: _,
+        enforced,
+        asked_logprobs,
+        effort,
+        effort_fitted,
+    } = prepared;
+    let effort_fitted = effort_fitted || request.effort != asked;
     let finish = move |assembler: Assembler| SeamCompletion {
         effort,
         effort_fitted,
         ..assembler.finish_seam(enforced, asked_logprobs)
     };
-    let mut builder = http.post(url).json(&body);
-    if let Some(key) = &endpoint.api_key {
-        builder = builder.bearer_auth(key);
-    }
-    let response = builder.send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        let retry_after_s = retry_after(response.headers());
-        let body = response.text().await.unwrap_or_default();
-        return Err(ModelError::Status {
-            status: status.as_u16(),
-            body: imperium_api::mask_keys(&body).chars().take(2000).collect(),
-            retry_after_s,
-        });
-    }
 
     let mut assembler = Assembler::default();
     let mut lines = DataLines::default();
@@ -287,6 +270,84 @@ pub async fn stream_chat_seam(
         }
     }
     Ok(finish(assembler))
+}
+
+/// A request's body as it goes out, and what was written of the options it asked for.
+struct Prepared {
+    body: serde_json::Value,
+    /// Claimed only when the schema was written.
+    enforced: Option<Enforced>,
+    asked_logprobs: bool,
+    /// The effort the body names.
+    effort: Option<String>,
+    effort_fitted: bool,
+}
+
+async fn prepare(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    request: ChatRequest<'_>,
+    limit: ReplyLimit,
+    extra_body: Option<&serde_json::Value>,
+    wire: Option<SeamWire<'_>>,
+) -> Prepared {
+    let has_tools = !request.tools.is_empty();
+    let model = request.model;
+    let style = ReasoningStyle::for_base_url(&endpoint.base_url);
+    let mut body = request_body(request, style, limit);
+    let applied = match wire {
+        Some(SeamWire {
+            seam: Some(seam),
+            support,
+        }) => seam.apply(&mut body, support, model, has_tools),
+        _ => Applied::default(),
+    };
+    if let Some(extra) = extra_body {
+        merge_extra(&mut body, extra);
+    }
+    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
+    // Anthropic's endpoint reads a thinking budget, not a level, and from Claude 4.7 on (and
+    // Mythos Preview) it ignores the budget too. The body stays as it is; the effort is only reported as not carried, so a
+    // client says the model's default is sent.
+    let ignored = request.effort.is_some()
+        && style == ReasoningStyle::AnthropicThinking
+        && anthropic::ignores_effort(model);
+    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await || ignored;
+    if applied.schema.is_some() {
+        require_parameters(&mut body, &endpoint.base_url);
+    }
+    Prepared {
+        enforced: applied.schema,
+        asked_logprobs: applied.logprobs,
+        effort: effort_sent(&body),
+        effort_fitted,
+        body,
+    }
+}
+
+/// Sends a chat request and returns its response once the server accepted it.
+async fn send(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, ModelError> {
+    let base_url = endpoint.base_url.trim_end_matches('/');
+    let mut builder = http.post(format!("{base_url}/chat/completions")).json(body);
+    if let Some(key) = &endpoint.api_key {
+        builder = builder.bearer_auth(key);
+    }
+    let response = builder.send().await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let retry_after_s = retry_after(response.headers());
+    let body = response.text().await.unwrap_or_default();
+    Err(ModelError::Status {
+        status: status.as_u16(),
+        body: imperium_api::mask_keys(&body).chars().take(2000).collect(),
+        retry_after_s,
+    })
 }
 
 /// A raw completion (no chat template) on the endpoint's `/completions` route: `prompt` as the
@@ -524,7 +585,12 @@ fn masked_messages(messages: &[ChatMessage]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> serde_json::Value {
+/// `limit` is the reply limit to set where the effort needs one the request does not have.
+pub(crate) fn request_body(
+    request: ChatRequest<'_>,
+    style: ReasoningStyle,
+    limit: ReplyLimit,
+) -> serde_json::Value {
     let mut body = json!({
         "model": request.model,
         "messages": masked_messages(request.messages),
@@ -546,7 +612,7 @@ pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> s
         body["max_tokens"] = json!(max_tokens);
     }
     if let Some(effort) = request.effort {
-        style.apply(&mut body, effort);
+        style.apply_within(&mut body, effort, limit);
         // No effort switches thinking off: `RequestSeam::thinking_off` does, on every local
         // server ([`settle_thinking`] then takes the effort back), and the engine bounds how
         // long a local model thinks at each effort.
@@ -554,11 +620,14 @@ pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> s
     body
 }
 
+mod anthropic;
 mod error;
+mod refusals;
 #[cfg(test)]
 mod tests;
 mod wire;
 
+pub(crate) use anthropic::ReplyLimit;
 #[cfg(test)]
 use error::parse_wait;
 pub(crate) use error::retry_after;

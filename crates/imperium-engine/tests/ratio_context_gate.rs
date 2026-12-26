@@ -343,7 +343,7 @@ async fn collect_turn(session: &Session, events: &mut broadcast::Receiver<AgentE
             } => seen.breakdowns.push((prompt_tokens, categories)),
             SessionEvent::Notice { message } => seen.notices.push(message),
             SessionEvent::TurnCompleted { .. } => return seen,
-            SessionEvent::TurnFailed { message } => {
+            SessionEvent::TurnFailed { message, .. } => {
                 seen.failure = Some(message);
                 return seen;
             }
@@ -1249,7 +1249,7 @@ async fn a_doctrine_root_delegates_to_a_native_leaf_and_the_aedile_harness() {
             {
                 break;
             }
-            SessionEvent::TurnFailed { message } if event.agent_id == ROOT_AGENT => {
+            SessionEvent::TurnFailed { message, .. } if event.agent_id == ROOT_AGENT => {
                 panic!("{message}")
             }
             _ => {}
@@ -1445,7 +1445,7 @@ async fn a_profile_run_subagents_turn_input_carries_the_required_items() {
                 );
             }
             SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

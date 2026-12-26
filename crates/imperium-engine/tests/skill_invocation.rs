@@ -176,7 +176,7 @@ async fn turn_from(session: &Session, text: &str, typed: bool) -> Vec<SessionEve
             .event;
         match &event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             _ => seen.push(event),
         }

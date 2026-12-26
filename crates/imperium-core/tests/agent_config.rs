@@ -209,7 +209,7 @@ async fn run_prompt(
                     session.respond(request_id, going_on(&answer)).unwrap();
                 }
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }
@@ -815,7 +815,7 @@ async fn run_in_mode(
                     session.respond(request_id, going_on(answer)).unwrap();
                 }
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }
@@ -1133,7 +1133,7 @@ async fn requests_only_the_user_may_answer_are_marked_by_the_daemon() {
                         .unwrap();
                 }
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

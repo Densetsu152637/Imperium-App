@@ -75,7 +75,8 @@ type EntryBody =
   | { kind: "task"; taskId: string; title: string; brief: string; model: string }
   | { kind: "turn"; usage: TokenUsage; costUsd: number | null; steps: number }
   | { kind: "error"; message: string }
-  | { kind: "notice"; message: string }
+  /** `stopped`: it ends a turn the user stopped (a `turn_failed` that is not a failure). */
+  | { kind: "notice"; message: string; stopped?: true }
   | SuggestionEntry;
 
 /** One tool call, shown as a collapsed row that opens to its arguments and result. */
@@ -361,7 +362,9 @@ function applyToEntries(
       next.push({ kind: "turn", usage: event.usage, costUsd: event.cost_usd, steps: event.steps });
       break;
     case "turn_failed":
-      next.push({ kind: "error", message: event.message });
+      next.push(
+        event.stopped === "user" ? { kind: "notice", message: event.message, stopped: true } : { kind: "error", message: event.message },
+      );
       break;
     case "notice":
       next.push({ kind: "notice", message: event.message });

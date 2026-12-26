@@ -718,7 +718,7 @@ async fn a_later_user_turn_is_not_capped() {
                     panic!("{tool} asked in a later turn")
                 }
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }
@@ -1111,7 +1111,7 @@ async fn user_turn_waiting(session: &Session) -> u64 {
             .event
         {
             SessionEvent::PermissionRequested { request_id, .. } => return request_id,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

@@ -154,7 +154,7 @@ async fn turn(session: &Session, steer: Option<&str>, send: impl FnOnce(&Session
                     .unwrap();
             }
             SessionEvent::Steered { .. } => steered = true,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::TurnCompleted { .. } => {
                 assert_eq!(steered, steer.is_some(), "the steering joined this turn");
                 return asked;

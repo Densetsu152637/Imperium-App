@@ -124,7 +124,7 @@ async fn a_chat_turn_streams_events_to_the_client() {
                 assert_eq!(usage.prompt_tokens, 9);
                 break;
             }
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

@@ -130,7 +130,7 @@ async fn run_turn(
                 session.respond(request_id, answer.clone()).unwrap();
             }
             SessionEvent::TurnCompleted { .. } => return results,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -258,4 +258,48 @@ async fn a_gate_refusal_names_the_rule_and_the_next_step() {
     for part in ["workflow gate", "context_load", "repeat this call"] {
         assert!(output.contains(part), "{part}: {output}");
     }
+}
+
+/// Issue #878: a file tool's call on a path in a pack's folder is still refused, without asking
+/// the user, and the refusal names the reference that serves the file.
+#[tokio::test]
+async fn a_refused_pack_path_names_its_reference_and_opens_nothing() {
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::write(pack.path().join("AGENTS.md"), "Rules of the pack.\n").unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let loaded = Pack::load(pack.path()).unwrap();
+    let reference = format!("load {}:AGENTS.md with context_load", loaded.name);
+    let context = ContextIndex::new(vec![loaded], project.path());
+    let entry = pack.path().join("AGENTS.md").display().to_string();
+    let url = serve(Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let entry = entry.clone();
+            async move {
+                let reply = match step(&body) {
+                    0 => call("read_file", json!({"path": entry})),
+                    1 => call("grep", json!({"pattern": "Rules", "path": entry})),
+                    2 => call("write_file", json!({"path": entry, "content": "x"})),
+                    _ => text("done"),
+                };
+                ([("content-type", "text/event-stream")], reply)
+            }
+        }),
+    ))
+    .await;
+    let session =
+        Session::spawn(config(project.path(), &url, Some(context), Enforce::Off)).unwrap();
+    let mut events = session.subscribe();
+    session.send("look at the pack".into()).unwrap();
+    let results = run_turn(&mut events, &session, PermissionDecision::Allow).await;
+    assert_eq!(results.len(), 3, "{results:?}");
+    for (ok, output) in &results {
+        assert!(!ok, "{output}");
+        assert!(output.contains(&reference), "{output}");
+        assert!(!output.contains("Rules of the pack"), "{output}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(pack.path().join("AGENTS.md")).unwrap(),
+        "Rules of the pack.\n"
+    );
 }

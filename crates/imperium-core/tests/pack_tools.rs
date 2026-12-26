@@ -1,6 +1,6 @@
-//! With the bundled pack active, every agent of a session, subagents included, is told where the
-//! pack's Node tools are, or that they are unavailable. How the note is worded with and without
-//! Node is tested beside it, with an injected `PATH`.
+//! With the bundled pack active, every agent of a session, subagents included, is told to read its
+//! text by reference and how to run its Node tools for agents, or that they are unavailable. How
+//! the note is worded with and without Node is tested beside it, with an injected `PATH`.
 
 mod common;
 
@@ -90,19 +90,29 @@ fn root_and_subagent(prompts: &[String]) -> [&String; 2] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_root_and_its_subagents_are_told_about_the_bundled_tools() {
+async fn the_root_and_its_subagents_are_told_how_to_use_the_bundled_pack() {
     // The pack beside the program, where a build of the app put one, or the source tree's.
-    let folder = std::path::Path::new("policy")
+    let scripts = std::path::Path::new("policy")
         .join("imperium-doctrine")
         .join("scripts");
-    let quoted = format!("{}\"", folder.display());
+    let plan = format!(
+        "{}\" ready --plan PLAN_FOLDER`",
+        scripts.join("plan.mjs").display()
+    );
     let prompts = prompts_of_a_turn("default_pack = true").await;
     for prompt in root_and_subagent(&prompts) {
+        assert!(prompt.contains("`imperium-doctrine:<path>`"), "{prompt}");
         // Whichever it is depends on whether this machine has Node.
         assert!(
-            prompt.contains(&quoted) || prompt.contains("Node 24 or newer is not installed"),
+            prompt.contains(&plan) || prompt.contains("Node 24 or newer is not installed"),
             "{prompt}"
         );
+        // The folder alone is not named, nor a script of another host.
+        assert!(
+            !prompt.contains(&format!("{}\"", scripts.display())),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("workflows/swarm"), "{prompt}");
     }
 }
 
@@ -110,6 +120,10 @@ async fn the_root_and_its_subagents_are_told_about_the_bundled_tools() {
 async fn without_the_bundled_pack_nothing_is_said() {
     let prompts = prompts_of_a_turn("default_pack = false").await;
     for prompt in root_and_subagent(&prompts) {
+        assert!(
+            !prompt.contains("workflow pack imperium-doctrine"),
+            "{prompt}"
+        );
         assert!(!prompt.contains("Node 24"), "{prompt}");
     }
 }

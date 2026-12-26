@@ -139,7 +139,9 @@ async fn delegate_chunks_keeps_a_300k_token_input_out_of_the_roots_context() {
                 assert_eq!(steps, 3);
                 break;
             }
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }

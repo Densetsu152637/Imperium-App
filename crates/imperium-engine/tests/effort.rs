@@ -167,7 +167,7 @@ async fn turn(session: &Session, text: &str) {
         }
         match event.event {
             SessionEvent::TurnCompleted { .. } => return,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

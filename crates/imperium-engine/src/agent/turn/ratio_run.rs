@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 
 use super::ratio_events::RatioEvents;
 use super::*;
+use imperium_protocol::session::StopCause;
 
 /// What a profile's report says when its loop stopped at the step cap (`agents.max_steps`).
 const STEP_LIMIT_NOTE: &str = "stopped at the step limit";
@@ -46,6 +47,8 @@ impl Agent {
             text: shown,
             attachments,
         });
+        // Before anything that can see a stop: one made from here on is this turn's.
+        let stop_mark = self.shared.controls.stop_mark();
         // A harness subagent's cancellation lasts its whole run, so one that came before this
         // turn (or between its queued turns) stops it here. A turn outside such a run, the
         // root's included, registers its own for as long as it lasts.
@@ -72,7 +75,10 @@ impl Agent {
         if shared.controls.is_stopped() {
             cancel.cancel();
         }
-        if let ControlFlow::Break(outcome) = self.ratio_preflight(harness, &cancel).await {
+        if let ControlFlow::Break(outcome) = self
+            .ratio_preflight(harness, sub.is_some(), stop_mark, &cancel)
+            .await
+        {
             return outcome;
         }
         // Before anything of the harness runs: the gate is armed here, not by its entry, against
@@ -135,12 +141,22 @@ impl Agent {
         // A turn the loop guard ended says so, and was not cancelled by anyone.
         let stopped = watch.stopped();
         let cancelled = cancel.is_cancelled();
+        let by_stop = cancelled
+            .then(|| self.shared.controls.stopped_since(stop_mark))
+            .flatten();
         let (content, spans) = preamble.message(text);
         let message = ChatMessage::User {
             content,
             images: preamble.images,
         };
-        self.settle_ratio(harness, sub, (message, spans), run, cancelled, stopped)
+        self.settle_ratio(
+            harness,
+            sub,
+            (message, spans),
+            run,
+            (cancelled, by_stop),
+            stopped,
+        )
     }
 
     /// The checks before a harness turn runs, each ending it as a failed turn: a cancellation
@@ -148,13 +164,17 @@ impl Agent {
     async fn ratio_preflight(
         &mut self,
         harness: &crate::ratio::Harness,
+        sub_turn: bool,
+        stop_mark: u64,
         cancel: &::ratio::CancelToken,
     ) -> ControlFlow<TurnOutcome> {
         if cancel.is_cancelled() {
             self.cancelled = true;
-            return ControlFlow::Break(self.fail_turn(
-                format!("Cancelled before the harness {} ran.", harness.program.name),
+            let by_stop = self.shared.controls.stopped_since(stop_mark);
+            return ControlFlow::Break(self.fail_stopped(
+                cancelled_message(sub_turn, by_stop, "before", &harness.program.name),
                 Usage::default(),
+                by_stop,
             ));
         }
         if let Some(message) = self.budget_stop().await {
@@ -292,6 +312,14 @@ impl Agent {
             // Set by the turn, which owns its cancellation.
             turn_over: Arc::new(|| false),
             effort: Arc::new(move || own_effort.unwrap_or_else(|| session.effort.get())),
+            effort_notes: {
+                let shared = Arc::clone(&self.shared);
+                Arc::new(
+                    move |model: &str, effort, sent: &imperium_models::SeamCompletion| {
+                        shared.effort.note_sent(model, effort, sent);
+                    },
+                )
+            },
             alias_models: self.alias_models(harness, model),
             local: model.local,
             mode: {
@@ -383,7 +411,7 @@ impl Agent {
         sub: Option<&SubagentRatio>,
         message: (ChatMessage, crate::breakdown::Spans),
         run: crate::ratio::HarnessRun,
-        cancelled: bool,
+        (cancelled, by_stop): (bool, Option<StopCause>),
         stopped: Option<String>,
     ) -> TurnOutcome {
         let crate::ratio::HarnessRun {
@@ -458,14 +486,14 @@ impl Agent {
                     return self.fail_unfinished(message, usage);
                 }
                 let message = if cancelled {
-                    format!("Cancelled while the harness {} ran.", harness.program.name)
+                    cancelled_message(sub.is_some(), by_stop, "while", &harness.program.name)
                 } else {
                     format!(
                         "the harness {} raised `{kind}`: {message}",
                         harness.program.name
                     )
                 };
-                self.fail_turn(message, usage)
+                self.fail_stopped(message, usage, by_stop)
             }
         }
     }
@@ -478,6 +506,24 @@ impl Agent {
             labels: self.labelled,
         });
     }
+}
+
+/// Why a cancelled harness turn ended. The root's turn says who stopped it; a subagent's
+/// report only that it was cancelled (the event carries the cause).
+fn cancelled_message(
+    subagent: bool,
+    by_stop: Option<StopCause>,
+    when: &str,
+    harness: &str,
+) -> String {
+    let how = match by_stop.filter(|_| !subagent) {
+        None => "Cancelled",
+        Some(StopCause::User) => "Stopped by the user",
+        Some(StopCause::Timeout) => "Stopped at a time limit",
+        Some(StopCause::Disabled) => "Stopped because it was switched off",
+        Some(StopCause::Other) => "Stopped by Imperium",
+    };
+    format!("{how} {when} the harness {harness} ran.")
 }
 
 /// The models of `catalog` that the harness's aliases name by id (a row's id or spec), resolved

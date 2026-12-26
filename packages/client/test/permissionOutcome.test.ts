@@ -86,3 +86,11 @@ test("a turn the daemon's stop cut off closes its cards, and a new request gets 
   const again = [event({ type: "turn_started", text: "again" }), permission(1_790_000_001)].reduce((state, one) => applyEvent(state, one), ended);
   assert.deepEqual(open(again), [1, 1_790_000_001]);
 });
+
+test("a turn the user stopped reads as stopped; another stop and an old journal as an error", () => {
+  const ended = (body: Record<string, unknown>) => applyEvent(newSession(summary), event({ type: "turn_failed", message: "m", ...body })).entries.at(-1);
+  // The entry also carries the index of the event that added it (`event: 0`, the first event).
+  assert.deepEqual(ended({ stopped: "user" }), { kind: "notice", message: "m", stopped: true, event: 0 });
+  assert.equal(ended({ stopped: "timeout" })?.kind, "error");
+  assert.equal(ended({})?.kind, "error");
+});

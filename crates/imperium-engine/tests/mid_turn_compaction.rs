@@ -350,7 +350,7 @@ async fn a_blocked_budget_stops_the_turn_before_it_compacts() {
             .unwrap()
             .event;
         match event {
-            SessionEvent::TurnFailed { message } => {
+            SessionEvent::TurnFailed { message, .. } => {
                 assert!(message.contains("blocked"), "{message}");
                 break;
             }

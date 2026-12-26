@@ -448,9 +448,9 @@ impl DaemonState {
         if let Some(environment) = &placement.environment_id {
             self.remove_session_scratch(environment, id);
         }
-        // Its Ratio key and its agents' store heads leave the secret store (only the root agent
-        // runs a harness so far), and the harness it pinned is forgotten.
-        crate::ratio_state::forget_session(self.secrets().as_ref(), id, &["root"]);
+        // So do its Ratio key and its agents' store heads (before the folder that names the
+        // agents), and the harness it pinned is forgotten.
+        self.ratio_state().forget_session(id);
         self.set_session_harness_info(id, None);
         // Its agents' kept state goes with it.
         let agents = imperium_engine::agents_dir(&sessions.join(format!("{id}.jsonl")));
@@ -569,6 +569,8 @@ impl DaemonState {
             }
             tokio::time::sleep(ERASE_SETTLE).await;
         }
+        // A turn that ended meanwhile may have saved a store head again.
+        self.ratio_state().forget_session(id);
         let mut problems = Vec::new();
         if !stopped {
             problems.push(format!(

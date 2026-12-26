@@ -64,7 +64,7 @@ async fn turn_loads_skill(events: &mut broadcast::Receiver<AgentEvent>) -> bool 
                 ..
             } if name == "deploy" => loaded = true,
             SessionEvent::TurnCompleted { .. } => return loaded,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

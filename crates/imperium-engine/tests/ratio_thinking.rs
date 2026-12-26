@@ -204,7 +204,7 @@ async fn run(session: &Session) -> Vec<SessionEvent> {
             .expect("an event within 15 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("the turn failed: {message}");
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });
@@ -362,30 +362,6 @@ async fn the_session_is_told_once_that_its_answer_is_being_checked() {
     assert!(answer < notice && notice < review, "{seen:?}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_hosted_models_calls_carry_only_what_the_program_asks() {
-    let (url, bodies, runtime) = local("yes").await;
-    let (session, _dir) = start(EFFORTS, &url, &runtime, false);
-    run(&session).await;
-    let bodies = bodies.lock().unwrap();
-    let efforts: Vec<_> = bodies
-        .iter()
-        .map(|body| body["reasoning_effort"].clone())
-        .collect();
-    assert_eq!(
-        efforts,
-        [json!("low"), json!("low"), json!("high"), Value::Null],
-        "the session's effort is not added"
-    );
-    assert!(
-        bodies.iter().all(|body| {
-            body.get("chat_template_kwargs").is_none() && body.get("max_tokens").is_none()
-        }),
-        "{bodies:?}"
-    );
-    assert!(runtime.asked.lock().unwrap().is_empty());
-}
-
 const PLAIN: &str = r#"meta { name: "thinker", version: "0.1.0", description: "session effort test" }
 
 harness plain(question: Str) -> Untrusted<Str>
@@ -478,8 +454,74 @@ async fn a_hosted_reviewer_keeps_its_thinking_and_its_reply_length() {
     let bodies = bodies.lock().unwrap();
     assert_eq!(bodies.len(), 3, "{bodies:?}");
     for body in bodies.iter() {
-        for lighter in ["chat_template_kwargs", "reasoning_effort", "max_tokens"] {
+        for lighter in ["chat_template_kwargs", "max_tokens"] {
             assert!(body.get(lighter).is_none(), "{lighter}: {body}");
         }
+        assert_eq!(body["reasoning_effort"], "medium", "the session's: {body}");
     }
+}
+
+/// The efforts the requests in `bodies` carried.
+fn efforts(bodies: &Bodies) -> Vec<Value> {
+    let bodies = bodies.lock().unwrap();
+    bodies
+        .iter()
+        .map(|body| body["reasoning_effort"].clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hosted_model_has_the_sessions_effort_where_the_program_asks_none() {
+    let (url, bodies, runtime) = local("yes").await;
+    let (session, _dir) = start(EFFORTS, &url, &runtime, false);
+    session.set_effort(Effort::Max);
+    run(&session).await;
+    // The program's own efforts win, and its "thinking off" is the least; `max` goes as `high`.
+    assert_eq!(
+        efforts(&bodies),
+        [json!("low"), json!("low"), json!("high"), json!("high")]
+    );
+    session.set_effort(Effort::Low);
+    run(&session).await;
+    assert_eq!(efforts(&bodies)[7], "low", "the next call has the new one");
+    // Nothing else is added: no switch, no reply limit, no slot.
+    let bodies = bodies.lock().unwrap();
+    assert!(
+        bodies.iter().all(|body| {
+            body.get("chat_template_kwargs").is_none() && body.get("max_tokens").is_none()
+        }),
+        "{bodies:?}"
+    );
+    assert!(runtime.asked.lock().unwrap().is_empty());
+}
+
+const CAPPED: &str = r#"meta { name: "thinker", version: "0.1.0", description: "reply cap test" }
+
+harness short(question: Str) -> Untrusted<Str>
+  with { context: none, tools: [] }
+{
+  model.generate(prompt {
+    system "Answer in one word."
+    data question as "question"
+  }, opts: { sampling: { max_tokens: 64 } })
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let answers = [short("a")]
+  { text: "{list.len(answers)} answers", status: ReplyStatus.done }
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hosted_reply_the_program_caps_is_not_made_to_think_more() {
+    let (url, bodies, runtime) = local("yes").await;
+    let (session, _dir) = start(CAPPED, &url, &runtime, false);
+    session.set_effort(Effort::High);
+    run(&session).await;
+    let body = bodies.lock().unwrap()[0].clone();
+    assert_eq!(body["max_tokens"], 64, "{body}");
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
 }

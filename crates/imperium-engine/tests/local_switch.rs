@@ -244,7 +244,7 @@ impl Lab {
                 } if root => (ok, output) = (finished, said),
                 SessionEvent::Notice { message } => notices.push(message),
                 SessionEvent::TurnCompleted { .. } if root => return (ok, output, notices),
-                SessionEvent::TurnFailed { message } if root => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } if root => panic!("{message}"),
                 _ => {}
             }
         }

@@ -225,7 +225,7 @@ async fn turn(
         match event {
             SessionEvent::Notice { message } => notices.push(message),
             SessionEvent::TurnCompleted { .. } => return notices,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

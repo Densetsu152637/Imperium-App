@@ -255,7 +255,7 @@ async fn run_turn(session: &Session, text: &str) -> Vec<Breakdown> {
                 cached_tokens,
             }),
             SessionEvent::TurnCompleted { .. } => return breakdowns,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

@@ -173,7 +173,7 @@ async fn run(session: &Session, decision: PermissionDecision) -> Turn {
             SessionEvent::ToolFinished { ok, output, .. } => turn.results.push((ok, output)),
             SessionEvent::PreviewChanged { url, .. } => turn.previews.push(url),
             SessionEvent::TurnCompleted { .. } => return turn,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

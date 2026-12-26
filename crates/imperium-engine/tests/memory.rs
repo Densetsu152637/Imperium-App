@@ -103,7 +103,7 @@ async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
                 .unwrap();
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("{message}");
         }
         seen.push(event);
@@ -219,7 +219,7 @@ async fn a_capped_turn_asks_before_saving_a_memory_even_when_the_policy_is_auto(
             }
             SessionEvent::MemorySaved { .. } => panic!("saved without approval"),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

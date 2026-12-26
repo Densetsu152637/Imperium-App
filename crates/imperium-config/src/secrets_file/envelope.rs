@@ -120,7 +120,7 @@ pub(super) fn decode(text: &str, what: &str) -> Result<Vec<u8>, SecretError> {
 }
 
 /// Fills `buffer` from the operating system's random source.
-pub(super) fn fill_random(buffer: &mut [u8]) -> Result<(), SecretError> {
+pub(crate) fn fill_random(buffer: &mut [u8]) -> Result<(), SecretError> {
     getrandom::fill(buffer)
         .map_err(|error| file_error(format!("the system's random source failed: {error}")))
 }

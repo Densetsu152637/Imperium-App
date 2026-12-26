@@ -539,11 +539,12 @@ impl Invocation {
             Invocation::Glob { pattern, scope } => {
                 let (workspace, pattern, scope) =
                     (workspace.clone(), pattern.clone(), scope.clone());
-                blocking(move || search::glob_files(&workspace, &pattern, &scope)).await
+                blocking(move |cancel| search::glob_files(&workspace, &pattern, &scope, cancel))
+                    .await
             }
             Invocation::Grep { query, scope } => {
                 let (workspace, query, scope) = (workspace.clone(), query.clone(), scope.clone());
-                blocking(move || search::grep_files(&workspace, &query, &scope)).await
+                blocking(move |cancel| search::grep_files(&workspace, &query, &scope, cancel)).await
             }
             Invocation::RunCommand {
                 command,
@@ -575,9 +576,12 @@ impl Invocation {
 
 /// Runs a filesystem walk off the async runtime's threads.
 async fn blocking(
-    work: impl FnOnce() -> Result<String, ToolError> + Send + 'static,
+    work: impl FnOnce(&search::Cancel) -> Result<String, ToolError> + Send + 'static,
 ) -> Result<String, ToolError> {
-    tokio::task::spawn_blocking(work)
+    // Dropping this future leaves the thread running: the guard tells the search to end.
+    let cancel = search::Cancel::default();
+    let _given_up = cancel.on_drop();
+    tokio::task::spawn_blocking(move || work(&cancel))
         .await
         .map_err(|error| ToolError::Io(format!("the search failed: {error}")))?
 }

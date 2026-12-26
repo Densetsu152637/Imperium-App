@@ -454,7 +454,7 @@ async fn a_model_that_thinks_on_with_thinking_off_fails_the_turn_and_says_why() 
     let mut events = session.subscribe();
     let seen = turn(&session, &mut events, "a hard one").await;
     assert!(
-        matches!(seen.last(), Some(SessionEvent::TurnFailed { message })
+        matches!(seen.last(), Some(SessionEvent::TurnFailed { message, .. })
             if message.contains("runtime.llamacpp.max_thinking_tokens")),
         "{seen:?}"
     );

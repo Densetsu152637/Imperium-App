@@ -545,7 +545,12 @@ async fn attempt(
     tokio::select! {
         biased;
         () = cx.cancel.cancelled() => Ended::Cancelled,
-        r = &mut work => Ended::Done(r),
+        r = &mut work => {
+            if let Ok(sent) = &r && !state.quiet {
+                req.note_effort(sent);
+            }
+            Ended::Done(r)
+        }
         () = over.notified() => if counts.over.load(Ordering::SeqCst) {
             Ended::Over
         } else {

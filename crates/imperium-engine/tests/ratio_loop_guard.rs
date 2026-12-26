@@ -353,7 +353,7 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
             continue;
         }
         match event.event {
-            SessionEvent::TurnFailed { message } => {
+            SessionEvent::TurnFailed { message, .. } => {
                 failed = Some(message);
                 break;
             }

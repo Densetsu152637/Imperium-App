@@ -281,7 +281,7 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
             {
                 break;
             }
-            SessionEvent::TurnFailed { message }
+            SessionEvent::TurnFailed { message, .. }
                 if event.agent_id == imperium_protocol::session::ROOT_AGENT =>
             {
                 panic!("the turn failed: {message}")

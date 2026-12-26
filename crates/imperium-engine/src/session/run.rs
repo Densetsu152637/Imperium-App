@@ -320,6 +320,7 @@ fn restore_root(
             ROOT_AGENT,
             SessionEvent::TurnFailed {
                 message: message.into(),
+                stopped: None,
             },
         );
     }

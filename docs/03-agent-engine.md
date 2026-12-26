@@ -1639,7 +1639,12 @@ outside the session's folders or one a permission rule guards is reported and no
   waits for the resume, where it is asked again; the session shows as stopped, not asking. A
   tool call in flight finishes first (reads running together in a
   [parallel run](#parallel-reads-implemented) are dropped and read again in order on resume, with
-  the same results), and the other calls of the same answer wait for the resume. A model request in
+  the same results), and the other calls of the same answer wait for the resume. A file search
+  (`glob`, `grep`) can take minutes, so it does not finish first: it ends at once and returns an
+  error saying the session was stopped. A turn a Ratio harness runs is cancelled and reports
+  `turn_failed` with `stopped`: `user` (shown as stopped, not failed, with no failure
+  notification), or `timeout`, `disabled` or `other` for a stop the daemon made, which the
+  message says and clients show as a failure. A model request in
   flight is cancelled (a notice says so) and sent again on resume. While halted, an agent
   holds no local-model slot: it is asleep to the runtime (`waiting`), which may swap the model
   out and save the slot. `hold_while_stopped` in the engine is the single place where an
@@ -1929,7 +1934,9 @@ harness), and is pinned when chosen:
   `ratio.secrets` off, as it is by default, no value is labelled.
 - **The tape key is per user.** A tape names a labelled value by its digest under the user's tape
   key (`imperium.ratio.tape-key` in the secret store, made on first use), not the session's, so a
-  digest verifies and a tape replays across runs and sessions of that user. When the secret store
+  digest verifies and a tape replays across runs and sessions of that user. The session keys and
+  store heads are files sealed under keys derived from it
+  ([10](10-configuration.md#ratio-state-in-the-secret-store-implemented)). When the secret store
   cannot be read, a run's tape uses a key of its own and replays only in that run.
 - **A package is read by handle.** A package's files are reached from its root one component at
   a time by handle: on Unix the root with `O_NOFOLLOW | O_DIRECTORY`, each folder with

@@ -105,6 +105,7 @@ fn a_key_in_any_event_is_masked() {
         },
         SessionEvent::TurnFailed {
             message: format!("401 for {KEY}"),
+            stopped: None,
         },
     ];
     for event in events {

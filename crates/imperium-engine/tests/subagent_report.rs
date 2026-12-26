@@ -178,7 +178,9 @@ async fn delegate(spawn: Value, steps: Vec<Step>) -> Outcome {
         match event.event {
             SessionEvent::TaskFinished { ok, report, .. } => finished = Some((ok, report)),
             SessionEvent::Notice { message } => notices.push(message),
-            SessionEvent::TurnFailed { message } if event.agent_id == "root" => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } if event.agent_id == "root" => {
+                panic!("{message}")
+            }
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
             _ => {}
         }

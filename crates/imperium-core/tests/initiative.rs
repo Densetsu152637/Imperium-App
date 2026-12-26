@@ -1751,7 +1751,7 @@ async fn a_stopped_review_whose_turn_is_lost_stays_restricted_after_a_restart() 
         again.subscribe_with_history().0.iter().any(|event| {
             matches!(
                 &event.event,
-                imperium_protocol::session::SessionEvent::TurnFailed { message }
+                imperium_protocol::session::SessionEvent::TurnFailed { message, .. }
                     if message.contains("could not be kept")
             )
         })

@@ -39,7 +39,7 @@ use reqwest::header::AUTHORIZATION;
 use crate::DataLines;
 use crate::chat::{
     Assembler, ChatRequest, CloudFailure, CloudFailureKind, Completion, Endpoint, ModelError,
-    ReasoningStyle, StreamChunk, StreamDelta, request_body, retry_after,
+    ReasoningStyle, ReplyLimit, StreamChunk, StreamDelta, request_body, retry_after,
 };
 use crate::client::{ChatClient, ChatFuture};
 
@@ -156,7 +156,7 @@ impl ImperiumClient {
             "{}/chat/completions",
             self.endpoint.base_url.trim_end_matches('/')
         );
-        let body = request_body(request, ReasoningStyle::OpenRouter);
+        let body = request_body(request, ReasoningStyle::OpenRouter, ReplyLimit::Least);
         // One id per call; it is reused only while no answer at all has come.
         let id = (self.options.ids)();
         let mut dropped = 0u32;

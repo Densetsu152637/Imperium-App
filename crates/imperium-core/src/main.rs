@@ -398,6 +398,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         daemon.clone(),
         wait_for_stop(stop.subscribe()),
     ));
+    // Only now: it asks the secret store about every recorded session.
+    daemon.start_moving_ratio_entries();
     // Ctrl+C, SIGTERM (`docker stop`, a service manager), or a client's `system.shutdown` (the
     // desktop app's Stop, `imperium daemon stop`).
     tokio::select! {

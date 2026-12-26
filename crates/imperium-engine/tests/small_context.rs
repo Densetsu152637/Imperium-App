@@ -461,7 +461,7 @@ async fn a_turn_whose_required_rules_never_fit_ends_and_says_so() {
             .unwrap()
             .event;
         match event {
-            SessionEvent::TurnFailed { message } => break message,
+            SessionEvent::TurnFailed { message, .. } => break message,
             SessionEvent::TurnCompleted { .. } => panic!("the turn went on without the rules"),
             _ => {}
         }
@@ -715,7 +715,7 @@ async fn a_window_too_small_for_the_core_starts_no_turn_and_says_why() {
             .unwrap()
             .event;
         match event {
-            SessionEvent::TurnFailed { message } => break message,
+            SessionEvent::TurnFailed { message, .. } => break message,
             SessionEvent::TurnCompleted { .. } => panic!("the turn ran without the rules"),
             _ => {}
         }

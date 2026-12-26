@@ -2499,6 +2499,10 @@ impl Agent {
         {
             return Err(Unrun::Said(format!("error: {error}")));
         }
+        // Nor is a file tool's path in a workflow pack's folder that its workspace does not open.
+        if let Some(why) = self.refused_pack_path(invocation) {
+            return Err(Unrun::Said(format!("error: {why}")));
+        }
         // A file tool skips any workflow pack file withheld in whole or in part by context_load.
         if invocation.access() == Access::Read
             && let Some(why) = self.withheld(invocation)
@@ -2672,6 +2676,26 @@ impl Agent {
         let index = self.shared.context.as_ref()?;
         let resolved = self.workspace.resolve(invocation.path()?).ok()?;
         index.withheld_file(&self.role, &resolved)
+    }
+
+    /// What to say of a path outside the workspace that is in a workflow pack's folder. The call
+    /// fails either way; this names the reference that serves the file.
+    fn refused_pack_path(&self, invocation: &Invocation) -> Option<String> {
+        let index = self.shared.context.as_ref()?;
+        let path = invocation.path()?;
+        // A remote runtime's paths are not this machine's.
+        if self.workspace.runtime().is_some() {
+            return None;
+        }
+        let resolved = if invocation.access() == Access::Write {
+            self.workspace.resolve_writable(path)
+        } else {
+            self.workspace.resolve(path)
+        };
+        if !matches!(resolved, Err(ToolError::OutsideWorkspace(_))) {
+            return None;
+        }
+        index.refused_pack_path(&self.role, &self.workspace.root().join(path))
     }
 
     pub(super) fn update_plan(&self, arguments: &str) -> Result<String, String> {
