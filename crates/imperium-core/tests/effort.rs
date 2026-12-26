@@ -154,7 +154,8 @@ async fn model_rows_say_which_models_can_reason() {
 }
 
 /// A configured server on this machine whose chat template knows no `medium`, called by the
-/// native loop (the one that records the level, so Ratio is off): the clients are told which level its model is sent as soon as a call has shown it.
+/// native loop (the one that records the level, so Ratio is off): the clients are told which
+/// level its model is sent as soon as a call has shown it, after a switch of model too.
 #[tokio::test]
 async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
     let bodies: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
