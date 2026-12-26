@@ -16,4 +16,24 @@ permissions?: AgentPermissions,
  * A new model (id, spec or alias); an empty string goes back to the default model, absent
  * leaves it as it is. It applies from the agent's next turn and keeps its session.
  */
-model?: string, };
+model?: string, 
+/**
+ * A permission mode, or `follow` for the global setting. Only the user sets it.
+ */
+permission_mode?: string, 
+/**
+ * An effort, or `follow` for the global setting. Only the user sets it.
+ */
+effort?: string, 
+/**
+ * 0 goes back to the default.
+ */
+request_expiry_minutes?: number, 
+/**
+ * 0 goes back to the default. Only the user raises it.
+ */
+max_concurrent?: number, 
+/**
+ * 0 goes back to the default. Only the user raises it.
+ */
+max_per_day?: number, };

@@ -5,4 +5,12 @@ export type ApprovalRespondParams = { id: number, approve: boolean,
  * With `approve`, the text to use instead of the proposed one; only for a request that
  * has `text`, and refused for any other.
  */
-text?: string, };
+text?: string, 
+/**
+ * With a decline, told to the model (protocol 0.131).
+ */
+comment?: string, 
+/**
+ * With `approve`, the answers to a `question` request, in order.
+ */
+answers?: Array<string>, };

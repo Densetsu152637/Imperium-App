@@ -3,4 +3,4 @@
 /**
  * What a notice is about.
  */
-export type NoticeKind = "suggestions" | "digest" | "started";
+export type NoticeKind = "suggestions" | "digest" | "started" | "review_failed" | "not_started" | "blocked" | "waiting_for_you" | "request_expired" | "budget" | "cannot_summarise" | "migrated";

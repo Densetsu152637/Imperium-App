@@ -177,3 +177,65 @@ mod tests {
         std::fs::write(root.join("snapshots/methods.txt"), text).expect("write the names");
     }
 }
+
+#[cfg(test)]
+mod shapes_0_131 {
+    use serde_json::json;
+
+    use crate::initiative::{InitiativeNotice, NoticeKind};
+    use crate::methods::{PhonePairParams, SessionControlParams};
+    use crate::session::{QueuedMessage, SessionEvent, TurnPriority};
+
+    #[test]
+    fn older_data_still_loads_with_the_defaults() {
+        let message: QueuedMessage =
+            serde_json::from_value(json!({"id": "q1", "text": "go", "steer": false})).unwrap();
+        assert_eq!(message.priority, TurnPriority::User);
+        assert_eq!(message.count, 0);
+        let written = serde_json::to_value(&message).unwrap();
+        assert!(written.get("priority").is_none() && written.get("count").is_none());
+
+        let notice: InitiativeNotice = serde_json::from_value(json!({
+            "environment_id": "e", "environment_name": "E", "agent_id": "a",
+            "agent_name": "A", "kind": "digest", "title": "t", "body": "b",
+        }))
+        .unwrap();
+        assert_eq!(
+            (notice.id.as_str(), notice.count, notice.read),
+            ("", 0, false)
+        );
+
+        let pair: PhonePairParams = serde_json::from_value(json!({})).unwrap();
+        assert!(pair.scopes.is_empty());
+    }
+
+    #[test]
+    fn harness_is_still_accepted_as_profile() {
+        for name in ["harness", "profile"] {
+            let mut value = json!({"session_id": "s", "action": "set_harness"});
+            value[name] = json!("native");
+            let params: SessionControlParams = serde_json::from_value(value).unwrap();
+            assert_eq!(params.harness.as_deref(), Some("native"));
+            assert_eq!(serde_json::to_value(&params).unwrap()["profile"], "native");
+        }
+    }
+
+    #[test]
+    fn waiting_items_and_new_notice_kinds_have_their_wire_names() {
+        for (event, name) in [
+            (
+                SessionEvent::PermissionResolved { request_id: 1 },
+                "permission_resolved",
+            ),
+            (
+                SessionEvent::PlanReviewResolved { request_id: 1 },
+                "plan_review_resolved",
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&event).unwrap()["type"], name);
+        }
+        assert!(NoticeKind::Started.known_to(130));
+        assert!(!NoticeKind::Blocked.known_to(130));
+        assert!(NoticeKind::Blocked.known_to(131));
+    }
+}

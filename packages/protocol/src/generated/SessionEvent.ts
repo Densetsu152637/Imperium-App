@@ -75,7 +75,7 @@ suggested_rules?: Array<PermissionRule>,
  * removal, or a write to a project's extension files, judged on the path the call
  * resolves to): a harness or other agent-driven client must not. Absent for any other.
  */
-user_only?: boolean, } | { "type": "permission_withdrawn", request_id: number, reason: string, } | { "type": "tool_finished", call_id: string, ok: boolean, output: string, 
+user_only?: boolean, } | { "type": "permission_withdrawn", request_id: number, reason: string, } | { "type": "permission_resolved", request_id: number, } | { "type": "plan_review_requested", request_id: number, plan: string, } | { "type": "plan_review_resolved", request_id: number, } | { "type": "tool_finished", call_id: string, ok: boolean, output: string, 
 /**
  * The tool's name; absent in history recorded before it was sent.
  */

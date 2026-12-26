@@ -46,7 +46,7 @@ read_only?: boolean,
  * at creation (`SessionSummary.harness`). Needs `ratio.enabled` in the user's own
  * configuration, and only the user selects one (`-32005` to anyone else). Added in 0.103.
  */
-harness?: string, 
+profile?: string, 
 /**
  * Ask for the session's caller key (`SessionCreateResult.caller_key`): the right to allow
  * this session's permission requests, and only this session's, from any later connection

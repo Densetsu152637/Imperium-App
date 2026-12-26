@@ -5,4 +5,8 @@ export type PhonePairParams = {
  * Replace the phone listener's key and certificate first (when it serves TLS): every paired
  * phone pinned the old key and must pair again.
  */
-new_certificate?: boolean, };
+new_certificate?: boolean, 
+/**
+ * Extra scopes to grant, such as `resume` (protocol 0.131).
+ */
+scopes?: Array<string>, };

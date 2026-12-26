@@ -17,7 +17,7 @@ export type SessionControlParams = { session_id: string,
  * `unarchive` (resume an archived session), `stop` (halt the root and every subagent at
  * their next safe point; queued messages wait; kept across restarts; see `work_stopped`),
  * `resume` (continue a stopped session; not to be confused with `resume_now`, which ends
- * a usage-limit wait), or `set_harness` (with `harness`: `native`, a profile, a package or
+ * a usage-limit wait), or `set_harness` (with `profile`, formerly `harness`: `native`, a profile, a package or
  * a `.ratio` file; takes effect at the next turn, refused while a turn runs with `-32006`,
  * the user's own call; added in 0.103), `release_on_idle` (the calling connection takes
  * the session over as its task, as `session.create` `release_on_idle` does: for a client
@@ -57,7 +57,7 @@ title?: string,
 /**
  * For `set_harness`: what the root agent runs from its next turn.
  */
-harness?: string, 
+profile?: string, 
 /**
  * For `set_mode`: the mode the session runs from its next turn.
  */

@@ -9,4 +9,8 @@ days: Array<UsageAmount>,
 /**
  * Largest first (by cost, then tokens).
  */
-environments: Array<UsageAmount>, endpoints: Array<UsageAmount>, models: Array<UsageAmount>, };
+environments: Array<UsageAmount>, endpoints: Array<UsageAmount>, models: Array<UsageAmount>, 
+/**
+ * Usage by persistent agent (protocol 0.131).
+ */
+agents?: Array<UsageAmount>, };

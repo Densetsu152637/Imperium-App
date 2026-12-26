@@ -14,4 +14,24 @@ permissions?: AgentPermissions,
 /**
  * The agent's model (id, spec or alias); the default model when absent or empty.
  */
-model?: string, };
+model?: string, 
+/**
+ * The permission mode the agent is fixed to; none follows the global setting.
+ */
+permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "full", 
+/**
+ * The effort the agent is fixed to; none follows the global setting.
+ */
+effort?: "low" | "medium" | "high" | "max", 
+/**
+ * Minutes before an unanswered request of an unattended turn is denied; none is the default.
+ */
+request_expiry_minutes?: number, 
+/**
+ * Sessions it may run at once; none is the default.
+ */
+max_concurrent?: number, 
+/**
+ * Sessions it may start in a day; none is the default.
+ */
+max_per_day?: number, };
