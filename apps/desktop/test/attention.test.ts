@@ -65,6 +65,8 @@ test("session events that need the user notify; others do not", () => {
   assert.equal(question?.body, "Which branch?");
   assert.equal(sessionNotice("s1", "Fix CI", "root", { type: "turn_failed", message: "rate limited" })?.kind, "failed");
   assert.equal(sessionNotice("s1", "Fix CI", "worker-2", { type: "turn_failed", message: "x" }), null);
+  // Stopped by the user: not a failure.
+  assert.equal(sessionNotice("s1", "Fix CI", "root", { type: "turn_failed", message: "Stopped by the user while the harness x ran." }), null);
   assert.equal(sessionNotice("s1", "Fix CI", "root", { type: "text_delta", text: "hi" }), null);
   assert.equal(sessionNotice("s1", "Fix CI", "root", { type: "notice", message: "hi" }), null);
 });

@@ -83,6 +83,10 @@ pub struct ScopePinResult {
     pub call_ids: Vec<String>,
 }
 
+/// How the `turn_failed` message starts when the user's Stop ended the turn: it was stopped,
+/// not failed, and is shown as stopped.
+pub const STOPPED_BY_USER: &str = "Stopped by the user";
+
 /// Something that happened in a session, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]

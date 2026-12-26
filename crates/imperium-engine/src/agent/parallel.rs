@@ -84,6 +84,10 @@ pub(super) async fn run_bounded<T: Send + 'static>(
     }
 }
 
+/// What a file search the user stopped returns.
+const SEARCH_STOPPED: &str = "the session was stopped while this search ran, so it did not \
+    finish; run it again if its result is still needed";
+
 impl Agent {
     /// How many reads may run at once for this agent (below 2 means none run ahead).
     fn read_limit(&self) -> usize {
@@ -310,13 +314,30 @@ impl Agent {
                 result.map(|output| output.text),
                 started.checked_sub(took).unwrap_or(started),
             ),
-            _ => (
-                invocation
-                    .execute_in(&self.workspace, self.tool_window())
-                    .await
-                    .map_err(|error| error.to_string()),
-                started,
-            ),
+            _ => (self.execute_until_stopped(invocation).await, started),
+        }
+    }
+
+    /// Runs `invocation`. A file search can take minutes, so unlike other calls in flight it
+    /// is given up when the session is stopped: dropping it ends the search.
+    async fn execute_until_stopped(&self, invocation: &Invocation) -> Result<String, String> {
+        let run = async {
+            invocation
+                .execute_in(&self.workspace, self.tool_window())
+                .await
+                .map_err(|error| error.to_string())
+        };
+        if !matches!(
+            invocation,
+            Invocation::Glob { .. } | Invocation::Grep { .. }
+        ) {
+            return run.await;
+        }
+        let mut stop = self.shared.controls.stop_signal();
+        tokio::select! {
+            biased;
+            result = run => result,
+            Ok(_) = stop.wait_for(|stopped| *stopped) => Err(SEARCH_STOPPED.into()),
         }
     }
 

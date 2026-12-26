@@ -56,6 +56,8 @@ pub use sandbox::{
 };
 #[cfg(feature = "test-support")]
 pub use sandbox::{forget_daemon_paths, is_daemon_path_registered, is_reopenable_registered};
+#[cfg(feature = "test-support")]
+pub use search::pace_searches_of;
 pub use search::{GrepQuery, Scope};
 pub use workspace::{
     GrantedPath, NO_HOST_PROCESSES_REASON, Workspace, WorktreeGit, is_link,

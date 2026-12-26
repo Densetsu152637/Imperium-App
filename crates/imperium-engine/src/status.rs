@@ -9,7 +9,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
 use imperium_protocol::methods::SessionHold;
 use imperium_protocol::session::{
-    AgentEvent, PauseCause, ResumePolicy, SessionEvent, SessionStatus,
+    AgentEvent, PauseCause, ResumePolicy, STOPPED_BY_USER, SessionEvent, SessionStatus,
 };
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -242,7 +242,12 @@ impl Controls {
                 tracker.unusable = None;
             }
             SessionEvent::TurnFailed { message } if root => {
-                tracker.base = Some(SessionStatus::NeedsAttention);
+                // A turn the user stopped needs no attention once resumed.
+                tracker.base = Some(if message.starts_with(STOPPED_BY_USER) {
+                    SessionStatus::Idle
+                } else {
+                    SessionStatus::NeedsAttention
+                });
                 tracker.unusable = message
                     .contains(imperium_api::UNUSABLE_MODEL_MARKER)
                     .then(|| message.clone());
@@ -576,6 +581,10 @@ mod tests {
             message: "x".into(),
         }));
         assert_eq!(controls.status().0, SessionStatus::NeedsAttention);
+        controls.observe(&root(SessionEvent::TurnFailed {
+            message: format!("{STOPPED_BY_USER} while the harness x ran."),
+        }));
+        assert_eq!(controls.status().0, SessionStatus::Watching);
     }
 
     #[test]

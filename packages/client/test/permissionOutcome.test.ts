@@ -86,3 +86,9 @@ test("a turn the daemon's stop cut off closes its cards, and a new request gets 
   const again = [event({ type: "turn_started", text: "again" }), permission(1_790_000_001)].reduce((state, one) => applyEvent(state, one), ended);
   assert.deepEqual(open(again), [1, 1_790_000_001]);
 });
+
+test("a turn the user stopped reads as stopped, not as an error", () => {
+  const ended = (message: string) => applyEvent(newSession(summary), event({ type: "turn_failed", message })).entries.at(-1);
+  assert.deepEqual(ended("Stopped by the user while the harness x ran."), { kind: "notice", message: "Stopped by the user while the harness x ran." });
+  assert.equal(ended("the harness x raised `invalid`: no")?.kind, "error");
+});

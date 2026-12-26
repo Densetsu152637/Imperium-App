@@ -527,7 +527,10 @@ async fn a_stop_before_the_second_request_starts_no_model_request() {
     })
     .await
     .expect("the stopped turn ends");
-    assert!(failed.starts_with("Cancelled"), "{failed}");
+    assert!(
+        failed.starts_with(imperium_protocol::session::STOPPED_BY_USER),
+        "{failed}"
+    );
     assert!(
         stopped.load(std::sync::atomic::Ordering::SeqCst),
         "the budget was asked"

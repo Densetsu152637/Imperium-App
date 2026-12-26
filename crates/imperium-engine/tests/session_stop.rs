@@ -7,7 +7,7 @@ mod common;
 
 use common::until;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,7 +21,8 @@ use imperium_engine::bridge::BridgeWait;
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, compile};
 use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::{
-    AgentEvent, AgentStatus, PermissionDecision, SendMode, SessionEvent, SessionStatus,
+    AgentEvent, AgentStatus, PermissionDecision, STOPPED_BY_USER, SendMode, SessionEvent,
+    SessionStatus,
 };
 use imperium_tools::runtime::{
     BoxFuture, RunFuture, STOP_SENTINEL, SpawnEnd, Spawned, SpawnedChild,
@@ -100,6 +101,13 @@ async fn answer(body: &Value) -> String {
             "run_command",
             json!({"command": "serve", "background": true}),
         ),
+        ("user", "find") => call("g", "glob", json!({"pattern": "*"})),
+        ("user", "find twice") => stream(json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "g1", "function": {"name": "glob",
+                "arguments": json!({"pattern": "*"}).to_string()}},
+            {"index": 1, "id": "g2", "function": {"name": "glob",
+                "arguments": json!({"pattern": "*.txt"}).to_string()}}
+        ]}}]})),
         ("user", "write") => call("w", "write_file", json!({"path": "b.txt", "content": "x"})),
         ("user", "slow") => {
             pause().await;
@@ -581,7 +589,8 @@ async fn a_stop_cancels_every_branch_of_the_roots_harness_turn() {
     let SessionEvent::TurnFailed { message } = &ended.last().unwrap().event else {
         panic!("the turn completed: {ended:?}");
     };
-    assert!(message.starts_with("Cancelled"), "{message}");
+    // Stopped by the user, not failed: shown so, and the session stays paused as stopped.
+    assert!(message.starts_with(STOPPED_BY_USER), "{message}");
     reaches(&dropped, 2, "calls given up").await;
     drain(&mut events, Duration::from_millis(800)).await;
     assert_eq!(
@@ -950,7 +959,7 @@ async fn a_stop_ends_a_review_that_waits_for_a_local_model_with_its_retries() {
     let ended = until(&mut events, "root", root_turn_ended).await;
     assert!(
         matches!(&ended.last().unwrap().event, SessionEvent::TurnFailed { message }
-            if message.starts_with("Cancelled")),
+            if message.starts_with(STOPPED_BY_USER)),
         "{ended:?}"
     );
     let queued = busy.queued.load(Ordering::SeqCst);
@@ -1177,4 +1186,121 @@ async fn a_stop_ends_a_bridged_foreground_command_in_the_runtime() {
     let file = held[0].split('"').nth(1).unwrap();
     assert!(file.contains("imperium-pid-"), "{}", held[0]);
     assert!(stops[0].contains(file), "{} has not {file}", stops[0]);
+}
+
+/// A folder of `files` files whose search takes 50 ms an entry while `slow` is set, and the
+/// count of entries searches have visited.
+fn slow_tree(files: usize) -> (tempfile::TempDir, Arc<AtomicUsize>, Arc<AtomicBool>) {
+    let dir = tempfile::tempdir().unwrap();
+    for index in 0..files {
+        std::fs::write(dir.path().join(format!("{index}.txt")), "x\n").unwrap();
+    }
+    let visited = Arc::new(AtomicUsize::new(0));
+    let slow = Arc::new(AtomicBool::new(true));
+    let (count, pause) = (Arc::clone(&visited), Arc::clone(&slow));
+    imperium_tools::pace_searches_of(dir.path(), move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        if pause.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    (dir, visited, slow)
+}
+
+/// The walks have ended: no entry is visited any more.
+async fn assert_no_walk(visited: &AtomicUsize) {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let seen = visited.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(visited.load(Ordering::SeqCst), seen, "a search went on");
+}
+
+/// Stop ends a running file search within a second; the turn is stopped, not failed, and goes
+/// on when resumed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_ends_a_running_file_search() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    // Twenty seconds of walking, were it not stopped.
+    let (dir, visited, _slow) = slow_tree(400);
+    let session = start(&url, dir.path(), false);
+    let mut events = session.subscribe();
+    session.send("find".into()).unwrap();
+    reaches(&visited, 3, "entries walked").await;
+
+    let requests = fake.requests().len();
+    let began = std::time::Instant::now();
+    session.stop();
+    let seen = until(&mut events, "root", |event| {
+        matches!(event, SessionEvent::ToolFinished { .. })
+    })
+    .await;
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+    let SessionEvent::ToolFinished { ok, output, .. } = &seen.last().unwrap().event else {
+        unreachable!();
+    };
+    assert!(
+        !ok && output.contains("the session was stopped"),
+        "{output}"
+    );
+    assert_no_walk(&visited).await;
+    let after = drain(&mut events, Duration::from_millis(300)).await;
+    assert!(
+        !after.iter().any(|event| root_turn_ended(&event.event)),
+        "the turn waits, neither failed nor completed: {after:?}"
+    );
+    assert!(session.is_stopped());
+    assert_eq!(
+        fake.requests().len(),
+        requests,
+        "no model call while stopped"
+    );
+
+    session.resume_work();
+    let ended = until(&mut events, "root", root_turn_ended).await;
+    assert!(
+        matches!(
+            ended.last().unwrap().event,
+            SessionEvent::TurnCompleted { .. }
+        ),
+        "{ended:?}"
+    );
+}
+
+/// The same for searches of one step that run at the same time: they are dropped with their
+/// walks, and run again after the resume.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_ends_file_searches_running_at_the_same_time() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let (dir, visited, slow) = slow_tree(400);
+    let mut config = config(&url, dir.path(), false);
+    config.harness.parallel_reads = 4;
+    let session = Session::spawn(config).unwrap();
+    let mut events = session.subscribe();
+    session.send("find twice".into()).unwrap();
+    reaches(&visited, 6, "entries walked").await;
+
+    session.stop();
+    assert_no_walk(&visited).await;
+    let after = drain(&mut events, Duration::from_millis(300)).await;
+    assert!(
+        !after.iter().any(|event| root_turn_ended(&event.event)),
+        "{after:?}"
+    );
+
+    slow.store(false, Ordering::SeqCst);
+    session.resume_work();
+    let ended = until(&mut events, "root", root_turn_ended).await;
+    assert!(
+        matches!(
+            ended.last().unwrap().event,
+            SessionEvent::TurnCompleted { .. }
+        ),
+        "{ended:?}"
+    );
 }

@@ -1161,7 +1161,11 @@ impl Chat {
                 self.turn_ended();
             }
             SessionEvent::TurnFailed { message } if root => {
-                println!("\nturn failed: {message}");
+                if message.starts_with(imperium_protocol::session::STOPPED_BY_USER) {
+                    println!("\n{message}");
+                } else {
+                    println!("\nturn failed: {message}");
+                }
                 self.turn_ended();
             }
             SessionEvent::TurnCompleted { .. } => {}

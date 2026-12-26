@@ -2831,7 +2831,8 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
 **Stop and resume (implemented):** while the agent or any subagent works, the session header
 shows **Stop**. Ctrl+. (⌘. on macOS) does the same, and on a stopped session it resumes. Stop
 halts the root and every subagent at their next safe point
-([03](03-agent-engine.md#stopping-a-session)): a tool call in flight finishes, a model request
+([03](03-agent-engine.md#stopping-a-session)): a tool call in flight finishes (a file search
+ends at once), a model request
 in flight is cancelled and sent again on resume, and local models may free the session's
 slots. The status badge reads *Paused*. The header's **Resume** and a banner above the composer
 ("Stopped. The agent and its subagents are paused where they were; messages you send wait in

@@ -31,6 +31,9 @@ import { applySent, applyWait, type Sent, type Waits } from "./waits.ts";
 export { taskTitle };
 
 export const ROOT = "root";
+/** How a `turn_failed` message starts when the user's Stop ended the turn (imperium-protocol
+ * `STOPPED_BY_USER`): it is shown as stopped, not as an error. */
+export const STOPPED_BY_USER = "Stopped by the user";
 
 /** How a denied tool call's output begins (imperium-engine `agent/rejections.rs` DENIED). */
 const DENIED_OUTPUT = "The user denied this action.";
@@ -361,7 +364,7 @@ function applyToEntries(
       next.push({ kind: "turn", usage: event.usage, costUsd: event.cost_usd, steps: event.steps });
       break;
     case "turn_failed":
-      next.push({ kind: "error", message: event.message });
+      next.push({ kind: event.message.startsWith(STOPPED_BY_USER) ? "notice" : "error", message: event.message });
       break;
     case "notice":
       next.push({ kind: "notice", message: event.message });

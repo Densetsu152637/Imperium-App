@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use imperium_pets::{Arbiter, Pet, PetEvent, Shown, discover};
 use imperium_protocol::jsonrpc::Notification;
 use imperium_protocol::methods::{PET_STATE, PetInfo, PetStateInfo, SCHEDULE_EVENT};
-use imperium_protocol::session::{AgentEvent, SessionEvent};
+use imperium_protocol::session::{AgentEvent, STOPPED_BY_USER, SessionEvent};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::DaemonState;
@@ -240,6 +240,9 @@ pub(crate) fn pet_events(event: &SessionEvent) -> Vec<PetEvent> {
         SessionEvent::TaskSpawned { .. } => vec![once("summoning")],
         SessionEvent::TaskFinished { ok, .. } => vec![once(if *ok { "jumping" } else { "failed" })],
         SessionEvent::TurnCompleted { .. } => vec![PetEvent::Clear, once("jumping")],
+        SessionEvent::TurnFailed { message } if message.starts_with(STOPPED_BY_USER) => {
+            vec![PetEvent::Clear]
+        }
         SessionEvent::TurnFailed { .. } => vec![PetEvent::Clear, once("failed")],
         SessionEvent::MemorySaved { .. } => vec![once("eating")],
         _ => Vec::new(),

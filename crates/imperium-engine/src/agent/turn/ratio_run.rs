@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 
 use super::ratio_events::RatioEvents;
 use super::*;
+use imperium_protocol::session::STOPPED_BY_USER;
 
 /// What a profile's report says when its loop stopped at the step cap (`agents.max_steps`).
 const STEP_LIMIT_NOTE: &str = "stopped at the step limit";
@@ -72,7 +73,9 @@ impl Agent {
         if shared.controls.is_stopped() {
             cancel.cancel();
         }
-        if let ControlFlow::Break(outcome) = self.ratio_preflight(harness, &cancel).await {
+        if let ControlFlow::Break(outcome) =
+            self.ratio_preflight(harness, sub.is_some(), &cancel).await
+        {
             return outcome;
         }
         // Before anything of the harness runs: the gate is armed here, not by its entry, against
@@ -143,17 +146,29 @@ impl Agent {
         self.settle_ratio(harness, sub, (message, spans), run, cancelled, stopped)
     }
 
+    /// Why a cancelled harness turn ended. The root's turn the user stopped starts with
+    /// [`STOPPED_BY_USER`], so it is shown as stopped and not as failed.
+    fn cancelled_message(&self, subagent: bool, when: &str, harness: &str) -> String {
+        let how = if !subagent && self.shared.controls.is_stopped() {
+            STOPPED_BY_USER
+        } else {
+            "Cancelled"
+        };
+        format!("{how} {when} the harness {harness} ran.")
+    }
+
     /// The checks before a harness turn runs, each ending it as a failed turn: a cancellation
     /// that came first, a used-up budget.
     async fn ratio_preflight(
         &mut self,
         harness: &crate::ratio::Harness,
+        sub_turn: bool,
         cancel: &::ratio::CancelToken,
     ) -> ControlFlow<TurnOutcome> {
         if cancel.is_cancelled() {
             self.cancelled = true;
             return ControlFlow::Break(self.fail_turn(
-                format!("Cancelled before the harness {} ran.", harness.program.name),
+                self.cancelled_message(sub_turn, "before", &harness.program.name),
                 Usage::default(),
             ));
         }
@@ -458,7 +473,7 @@ impl Agent {
                     return self.fail_unfinished(message, usage);
                 }
                 let message = if cancelled {
-                    format!("Cancelled while the harness {} ran.", harness.program.name)
+                    self.cancelled_message(sub.is_some(), "while", &harness.program.name)
                 } else {
                     format!(
                         "the harness {} raised `{kind}`: {message}",
