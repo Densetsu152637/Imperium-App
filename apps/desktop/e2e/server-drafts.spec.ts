@@ -140,7 +140,7 @@ test("picked and dropped files are not attached on a server, which says why", as
   expect(native.calls.filter(({ command }) => command === "plugin:dialog|open")).toEqual([]);
 
   await dropOnComposer(page, ["/home/me/notes.txt"]);
-  const reason = session.getByText(/Files on this computer cannot be attached on a server yet/);
+  const reason = session.getByRole("status").filter({ hasText: "Files on this computer cannot be attached on a server yet" });
   await expect(reason).toBeVisible();
   await session.getByRole("button", { name: "Dismiss" }).click();
   await expect(reason).toHaveCount(0);
