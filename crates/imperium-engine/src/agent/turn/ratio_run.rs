@@ -292,6 +292,14 @@ impl Agent {
             // Set by the turn, which owns its cancellation.
             turn_over: Arc::new(|| false),
             effort: Arc::new(move || own_effort.unwrap_or_else(|| session.effort.get())),
+            effort_notes: {
+                let shared = Arc::clone(&self.shared);
+                Arc::new(
+                    move |model: &str, effort, sent: &imperium_models::SeamCompletion| {
+                        shared.effort.note_sent(model, effort, sent);
+                    },
+                )
+            },
             alias_models: self.alias_models(harness, model),
             local: model.local,
             mode: {

@@ -82,7 +82,14 @@ impl RatioHost {
         let thinking = if req.raw {
             Thinking::default()
         } else {
-            self.thinking_for(frame, &entry, opts.as_ref(), req.thinking_cap)
+            self.thinking_for(
+                frame,
+                &entry,
+                opts.as_ref(),
+                req.thinking_cap,
+                &seam,
+                req.max_tokens,
+            )
         };
         for what in sampling_dropped {
             self.notice_unapplied(what, &entry);
