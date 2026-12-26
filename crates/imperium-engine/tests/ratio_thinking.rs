@@ -290,9 +290,9 @@ async fn a_programs_thinking_reaches_the_model_and_its_calls_ask_for_the_reply_l
     assert_eq!(
         sent,
         [
-            // Off is off; low thinks briefly; a program that asks for nothing has the
-            // session's effort.
-            (json!(false), json!("low")),
+            // Off is off, with no effort beside it, which some templates refuse; low thinks
+            // briefly; a program that asks for nothing has the session's effort.
+            (json!(false), Value::Null),
             (Value::Null, json!("low")),
             (Value::Null, json!("high")),
             (Value::Null, json!("medium")),

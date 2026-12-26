@@ -15,6 +15,8 @@ pub mod file_locks;
 mod files;
 pub mod internal;
 mod invocation;
+#[cfg(feature = "test-support")]
+mod landlock_test;
 mod mentions;
 mod os_probe;
 mod processes;
@@ -42,6 +44,8 @@ pub use exec::{SPAWNED_MARK, program, shell};
 pub use files::HOSTED_UNKNOWN_WINDOW_TOKENS;
 pub use files::without_content;
 pub use invocation::{Access, Invocation, NOTHING_RAN, ToolError, read_literal_backslashes, specs};
+#[cfg(feature = "test-support")]
+pub use landlock_test::landlock_test_can_run;
 pub use mentions::{
     FileMatch, FileSearch, MAX_MATCHES, find_files, fuzzy_score, mention_withheld, read_remote_file,
 };

@@ -1,3 +1,4 @@
+use super::fixture::private_data;
 use super::*;
 
 fn journal(data: &Path, text: &str) -> PathBuf {
@@ -11,7 +12,7 @@ fn journal(data: &Path, text: &str) -> PathBuf {
 
 #[test]
 fn only_a_missing_journal_in_a_verified_directory_counts_as_empty() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     assert!(
         RecoveryStore::open(data.path())
             .unwrap()
@@ -34,7 +35,7 @@ fn only_a_missing_journal_in_a_verified_directory_counts_as_empty() {
 #[cfg(unix)]
 #[test]
 fn a_symbolic_link_and_a_non_file_are_refused() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let valid = journal(data.path(), r#"{"version":1,"paused":[]}"#);
     let alternate = data.path().join("ordinary.json");
     fs::rename(&valid, &alternate).unwrap();
@@ -48,7 +49,7 @@ fn a_symbolic_link_and_a_non_file_are_refused() {
 
 #[test]
 fn an_ambiguous_clear_stays_paused_and_does_not_block_another_write() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
     let mut failed = false;
@@ -91,7 +92,7 @@ fn an_ambiguous_clear_stays_paused_and_does_not_block_another_write() {
 
 #[test]
 fn syncing_a_committed_clear_can_fail_without_reinterpreting_it_as_a_failed_clear() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
     let tested = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -118,7 +119,7 @@ fn a_cancelled_clear_leaves_its_intent_as_a_pause() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -141,20 +142,45 @@ fn a_cancelled_clear_leaves_its_intent_as_a_pause() {
 
 #[cfg(windows)]
 #[test]
-fn a_recovery_directory_readable_by_other_accounts_is_unavailable() {
-    let data = tempfile::tempdir().unwrap();
-    let recovery = prepare_gpu_recovery_dir(data.path()).unwrap();
-    // Only this empty fixture is changed. The Administrators preset grants Users read access.
-    imperium_ipc::restrict_folder_to_administrators(&recovery).unwrap();
-    let denied = RecoveryStore::open(data.path()).is_err();
-    imperium_ipc::restrict_folder_to_current_user(&recovery).unwrap();
-    assert!(denied);
-    assert!(RecoveryStore::open(data.path()).is_ok());
+fn only_an_account_that_can_change_the_journal_makes_it_unusable() {
+    use super::fixture::{CAPABILITY, MODIFY, OTHER_ACCOUNT, grant};
+
+    for (sid, rights, usable) in [
+        (CAPABILITY, "FA", true),
+        (OTHER_ACCOUNT, "FRFX", true),
+        (OTHER_ACCOUNT, MODIFY, false),
+        (OTHER_ACCOUNT, "FA", false),
+    ] {
+        // On a folder above the data folder, which inherits it.
+        let above = private_data();
+        grant(above.path(), sid, rights);
+        let data = above.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let opened = RecoveryStore::open(&data);
+        assert_eq!(opened.is_ok(), usable, "above: {sid} {rights}");
+        if let Ok(mut store) = opened {
+            store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
+            let reopened = RecoveryStore::open(&data).unwrap();
+            assert!(reopened.records().contains_key("a"), "{sid} {rights}");
+        } else {
+            assert!(!data.join(GPU_RECOVERY_DIR).exists(), "nothing was made");
+        }
+
+        // On the journal folder itself.
+        let data = private_data();
+        let recovery = prepare_gpu_recovery_dir(data.path()).unwrap();
+        grant(&recovery, sid, rights);
+        let opened = RecoveryStore::open(data.path());
+        assert_eq!(opened.is_ok(), usable, "journal: {sid} {rights}");
+        if let Err(error) = opened {
+            assert!(error.to_string().contains(sid), "{error}");
+        }
+    }
 }
 
 #[test]
 fn a_post_install_validation_failure_preserves_the_pause_through_later_clears() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
     let mut fail_once = true;
@@ -199,7 +225,7 @@ fn a_post_install_validation_failure_preserves_the_pause_through_later_clears() 
 
 #[test]
 fn a_failed_intent_promotion_survives_reopen_and_an_independent_clear() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     let first_pause = BTreeMap::from([("first".into(), RecoveryPause::DeviceLost)]);
     let second_pause = BTreeMap::from([("second".into(), RecoveryPause::CrashBurst)]);

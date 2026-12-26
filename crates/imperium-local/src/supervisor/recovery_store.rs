@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::recovery::RecoveryPause;
 
+#[cfg(test)]
+pub(super) mod fixture;
 mod paths;
 #[cfg(test)]
 mod tests;

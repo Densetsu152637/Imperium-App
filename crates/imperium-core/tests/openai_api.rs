@@ -5,6 +5,9 @@
 //! non-loopback bind, serves hosted models only when opted in, and never writes its token to
 //! the config or the logs.
 
+#[path = "common/private_home.rs"]
+mod private_home;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +29,8 @@ use imperium_local::supervisor::{
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+
+use private_home::private_home;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -433,7 +438,7 @@ async fn a_server_token_can_test_an_ordinary_model_but_cannot_clear_a_pause() {
 async fn server_token_shutdown_retains_a_pause_until_the_stopped_service_operator_clears_it() {
     use imperium_api::LocalModels;
 
-    let home = tempfile::tempdir().unwrap();
+    let home = private_home();
     let config = "[models.local]\nenabled = true\n";
     let remote = |fixture: &mut Fixture| {
         let mut agent = Connection::new(Arc::clone(&fixture.state));

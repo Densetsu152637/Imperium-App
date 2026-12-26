@@ -1,5 +1,6 @@
 //! Speculative drafting tests.
 
+use super::super::recovery_store::fixture::private_data;
 use super::*;
 
 /// `main` (6 GiB) with `small` (1 GiB) configured as its draft, on 10 GiB of VRAM.
@@ -571,7 +572,7 @@ fn a_draft_that_would_push_the_models_layers_off_the_gpu_is_skipped() {
 
 #[tokio::test(start_paused = true)]
 async fn an_automatically_loaded_parent_skips_a_paused_draft() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_data();
     let launcher = Arc::new(FakeLauncher::default());
     let models = vec![model("main", 6), model("small", 1)];
     let supervisor = drafting_supervisor(launcher.clone(), models, "small");

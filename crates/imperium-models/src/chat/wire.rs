@@ -353,6 +353,7 @@ impl Assembler {
             completion: self.finish(),
             logprobs: (asked_logprobs && !logprobs.is_empty()).then_some(logprobs),
             enforced,
+            effort: None,
         }
     }
 }

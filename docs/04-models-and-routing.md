@@ -1190,11 +1190,15 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   remove the matching entry from its `paused` array too. This second file keeps an
   interrupted clearance paused. Start the service with the same data volume.
   Keep both files' versions, private permissions and all other entries. A restart
-  alone leaves the pause in place. Windows checks that only the daemon account and
-  trusted host administrators can access the journal, and that other accounts
-  cannot replace its containing path. The daemon blocks automatic loading if it
-  cannot verify the journal. If it reports a failed write, the pause stays in effect
-  for the running daemon. Restore journal access before restarting. The journal is
+  alone leaves the pause in place. On Windows the daemon uses the journal only when no
+  other account can change it, or swap one of the folders above it. Entries for SYSTEM,
+  Administrators, the daemon account and the packaged apps it runs are normal, and so
+  are other accounts' read rights. A journal that fails this check, or cannot be read,
+  never stops models from loading: the daemon logs the cause once and keeps pauses in
+  memory until it restarts. The pause message says when a pause was not saved. If a
+  successful **Test** cannot be recorded, the model loads, but the old entry can pause
+  it again after a restart. Restore journal access while the service is stopped.
+  The journal is
   protected from agent file tools and OS- or container-isolated commands.
   An operator with data-volume access, and code already trusted to run with the
   daemon account’s unrestricted filesystem rights, can edit it.
@@ -2048,7 +2052,7 @@ its host (every endpoint speaks Chat Completions):
 | Backend | What is sent |
 |---|---|
 | OpenAI and other OpenAI-compatible services | `reasoning_effort`: `low`, `medium`, `high` (`max` is sent as `high`, the highest level every server accepts) |
-| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
+| llama.cpp, vLLM, Ollama (local servers) | the same `reasoning_effort`; llama.cpp hands it to the chat template, so templates without levels only see that reasoning is on. llama.cpp has no per-request thinking budget (only the server's `--reasoning-budget`), so none is sent; Imperium [ends the thinking itself](#thinking-allowance-of-local-models). What it ends at follows the effort, so `low` thinks briefly. No effort switches thinking off; a call that must not think sends `chat_template_kwargs: {"enable_thinking": false}`, which works in templates that have the switch (others ignore it). No `reasoning_effort` goes beside a switch that is off, whoever set it: Qwen4's template refuses the pair (HTTP 500). A server whose template (`GET /props`) does not read the switch still gets the effort, as it is all such a model takes; a local server without `/props` (vLLM, Ollama) does not show its template and loses the effort when thinking is off. Settings an evaluation gives an endpoint on another machine are sent as written. An evaluation's explicit `--chat-template-kwargs` is merged over it (its keys win), and `--thinking` sets `enable_thinking` itself |
 | OpenRouter (`openrouter.ai`) | `reasoning: {"effort": ...}`, `max` included |
 | Anthropic (`api.anthropic.com`, its OpenAI-compatible endpoint, which ignores `reasoning_effort`) | `thinking: {"type": "enabled", "budget_tokens": N}` with 1024, 4096, 12288 or 24000 tokens; `max_tokens` is set to the budget plus 8000 when the call sets none, and a smaller cap shrinks the budget (no thinking below 1024). Claude 5 models think adaptively whatever the budget |
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |

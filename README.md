@@ -203,6 +203,6 @@ The Emperor, Consul and worker harnesses (Ratio packages over the one local mode
 
 ## Licence
 
-MIT + No AI License. The full text is in [LICENSE](LICENSE).
+AGPL + No AI License. The full text is in [LICENSE](LICENSE).
 
 One exception: the SearXNG launcher, [runtimes/searxng/imperium_searxng.py](runtimes/searxng/imperium_searxng.py), stays under plain MIT ([LICENSE-MIT](runtimes/searxng/LICENSE-MIT)), because it runs in process with AGPL-3.0 code.

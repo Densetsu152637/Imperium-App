@@ -162,7 +162,8 @@ fn protect_gpu_recovery(paths: &Paths, hidden: &mut Vec<PathBuf>) {
         "this folder holds the daemon's GPU recovery journal; only the service operator can edit it",
     );
     let dir = prepare_gpu_recovery_dir(paths.data_dir()).unwrap_or_else(|error| {
-        tracing::warn!(kind = ?error.kind(), "could not prepare the GPU recovery directory");
+        // The local model runtime warns when it falls back to pauses kept in memory.
+        tracing::debug!(%error, "could not prepare the GPU recovery directory");
         path
     });
     // Even an unusable existing journal must remain hidden until an operator repairs it.
