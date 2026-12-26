@@ -1,15 +1,15 @@
 {
   "schema": "stop-review-baseline/1",
   "task": "H-STOP-REVIEW",
-  "revision": "cfaa240d94da4b1735544aa75a452619414f9cbc",
+  "revision": "9ff3cbf569b4c2790f0843bbe02cda6884720d2f",
   "ratio_version": "0.10.0",
   "ratio_revision": "694384d324858c212b5753ce1b83d2ec0718858e",
   "source_sha256": {
-    "harnesses/consul/main.ratio": "8250b0519e153530688dcaacaed7eba60b3e6e49a3fde0fd43e54bc6a8d8db3d",
-    "harnesses/consul/review.ratio": "b29718fe00625b30ba76518827bee18c3dc3f64e92a991584cd85cde3f3c2ddc",
-    "harnesses/consul/methods.ratio": "d45b7aa48b98dcde1775f943ed5e4067e42765031377bc4ed51d8d67d16884b3",
+    "harnesses/consul/main.ratio": "e1cefbab1f76a6b171e07cfd2b5105c022f8629ea866acab9ac717565df2810f",
+    "harnesses/consul/review.ratio": "0ea40a7d201b0e1b2609a297d83ae9b3188a3652bfc54ac3e9ec4bb877ff9d72",
+    "harnesses/consul/methods.ratio": "2874632d7fa8345a41866bf9b99c38f0a832f5d5f7970987f72b0c865075f6b1",
     "harnesses/consul/shots.ratio": "adcfe8437353cdcff82d8db487678fcb42045efecb88c37d478d03e86f3387a9",
-    "harnesses/emperor/gate.ratio": "e63851bf157c1e21a9b1f3698b3c845c781e6c52fa2acd6110dc2f15feee9175"
+    "harnesses/emperor/gate.ratio": "fb6de2965191fe975e25a7ded805403512963ca01a9af16ee4d0553701a59192"
   },
   "verify_reply": {
     "status": "unknown",

@@ -64,13 +64,16 @@ fn earlier(count: Int, high_count: Int) -> Review {
   }
 }
 
-/// One review of the baseline's `event` against `prior`, with one verify reply for each of `fresh`
+/// The replies to one review of the baseline's `event`, with one verify reply for each of `fresh`
 /// findings.
-fn review_event(baseline: Json, event: Str, prior: Review?, fresh: Int) -> Review {
+fn replies(baseline: Json, event: Str, fresh: Int) -> [ScriptedReply] {
+  let first = list.push(list.repeat(verify_reply(baseline), fresh), delta_reply(baseline, "/{event}/delta_reply"))
+  list.concat([warrant_reply(baseline, "/{event}/warrant_reply")], first)
+}
+
+/// The review of the baseline's `event` against `prior`. The test scripts its `replies` first.
+fn review_event(baseline: Json, event: Str, prior: Review?) -> Review {
   let artifact = json.decode::<Str>(obtain(baseline, "/{event}/artifact"))
-  eval.script_model([warrant_reply(baseline, "/{event}/warrant_reply")])
-  eval.script_model(list.repeat(verify_reply(baseline), fresh))
-  eval.script_model([delta_reply(baseline, "/{event}/delta_reply")])
   consul(artifact, Kind.plan, GOAL, prior: prior, only: [CriticMethod.warrant])
 }
 
@@ -80,7 +83,8 @@ test "the shipped review keeps a new blocker when twelve findings stand" {
   let standing = gate_after(new_gate(), prior)
   assert(standing.open and gate_holds(standing), "the standing findings permit another review")
 
-  let next = review_event(baseline, "standing_cap", standing.prior, 1)
+  eval.script_model(replies(baseline, "standing_cap", 1))
+  let next = review_event(baseline, "standing_cap", standing.prior)
   assert_eq(next.failed, [])
   assert_eq(next.resolved, [])
   assert(next.verdict is reject, "the third high-confidence blocker counts")
@@ -93,7 +97,8 @@ test "the shipped review keeps a new blocker when twelve findings stand" {
   assert_eq(continuing.rounds, 2)
 
   // Fixing the first twelve does not close the gate: the thirteenth still stands.
-  let partial = review_event(baseline, "standing_fix", continuing.prior, 0)
+  eval.script_model(replies(baseline, "standing_fix", 0))
+  let partial = review_event(baseline, "standing_fix", continuing.prior)
   assert_eq(partial.failed, [])
   assert_eq(list.len(partial.resolved), 12)
   assert_eq([x.id for x in partial.findings], ["r2f1"])
@@ -101,7 +106,8 @@ test "the shipped review keeps a new blocker when twelve findings stand" {
   let waiting = gate_after(continuing, partial)
   assert(waiting.open and waiting.stop is reviewing, "the gate waits for the thirteenth")
 
-  let clean = review_event(baseline, "standing_closed", waiting.prior, 0)
+  eval.script_model(replies(baseline, "standing_closed", 0))
+  let clean = review_event(baseline, "standing_closed", waiting.prior)
   assert_eq(clean.resolved, ["r2f1"])
   assert(clean.verdict is accept, "every finding was resolved")
   let closed = gate_after(waiting, clean)
@@ -116,7 +122,8 @@ test "the shipped review does not converge while one of two new blockers is unre
   let standing = gate_after(new_gate(), prior)
   assert(standing.open and gate_holds(standing), "the standing findings permit another review")
 
-  let next = review_event(baseline, "continued_cap", standing.prior, 2)
+  eval.script_model(replies(baseline, "continued_cap", 2))
+  let next = review_event(baseline, "continued_cap", standing.prior)
   assert_eq(next.failed, [])
   assert_eq(next.resolved, [])
   assert(next.verdict is reject, "the third high-confidence blocker counts")
@@ -129,7 +136,8 @@ test "the shipped review does not converge while one of two new blockers is unre
   assert(gate_holds(continuing), "Emperor can schedule the next changed-plan review")
   assert_eq(continuing.rounds, 2)
 
-  let partial = review_event(baseline, "continued_fix", continuing.prior, 0)
+  eval.script_model(replies(baseline, "continued_fix", 0))
+  let partial = review_event(baseline, "continued_fix", continuing.prior)
   assert_eq(partial.failed, [])
   assert_eq(list.len(partial.resolved), 12)
   assert_eq([x.id for x in partial.findings], ["r2f2"])
@@ -138,7 +146,8 @@ test "the shipped review does not converge while one of two new blockers is unre
   assert(waiting.open and waiting.stop is reviewing, "the gate does not converge yet")
   assert_eq(waiting.rounds, 3)
 
-  let clean = review_event(baseline, "continued_closed", waiting.prior, 0)
+  eval.script_model(replies(baseline, "continued_closed", 0))
+  let clean = review_event(baseline, "continued_closed", waiting.prior)
   assert_eq(clean.resolved, ["r2f2"])
   assert(clean.verdict is accept, "every finding was resolved")
   let closed = gate_after(waiting, clean)
