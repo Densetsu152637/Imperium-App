@@ -11,8 +11,8 @@ use super::*;
 use crate::residency::device_lost;
 
 const DEVICE_LOSS: &str = "the server reported graphics device loss";
-const STORAGE_UNAVAILABLE: &str = "Automatic local loading is paused because the GPU recovery journal could not be read. Restore the journal files under gpu-recovery in the data directory while the daemon is stopped.";
-const STORAGE_WRITE_FAILED: &str = "The change to the GPU recovery journal could not be saved. The live pause is still active. Restore access to the journal before relying on a restart.";
+pub(super) const STOPPING: &str = "The local model runtime is stopping.";
+const NOT_SAVED: &str = "This pause could not be saved, so it may end when the daemon restarts. To keep pauses across restarts, check that gpu-recovery in the data directory is readable and that no other account can change it or the folders above it; the daemon log names the cause.";
 const CRASH_STREAK: Duration = Duration::from_secs(10 * 60);
 const GPU_CRASH_WINDOW: Duration = Duration::from_secs(60);
 const GPU_CRASH_LIMIT: usize = 3;
@@ -32,12 +32,17 @@ impl RecoveryPause {
         }
     }
 
-    fn message(self, model: &str) -> String {
+    fn message(self, model: &str, saved: bool) -> String {
+        let storage = if saved {
+            "In server mode, an operator must clear this model's entry in paused.json and, \
+             if present, clearing.json under gpu-recovery while the daemon is stopped."
+        } else {
+            NOT_SAVED
+        };
         format!(
             "Automatic loading of {model} is paused because {}. Once the GPU is ready, \
              choose Test in Local models or run `imperium models test` from your own terminal. \
-             In server mode, an operator must clear this model's entry in paused.json and, \
-             if present, clearing.json under gpu-recovery while the daemon is stopped.",
+             {storage}",
             self.cause()
         )
     }
@@ -82,26 +87,17 @@ impl Crash {
 
 impl State {
     pub(super) fn recovery_problem(&self, model: &str) -> Option<String> {
-        if self.recovery_storage.unavailable() {
-            return Some(STORAGE_UNAVAILABLE.to_owned());
-        }
         let crash = self.crashes.get(model)?;
-        let mut message = crash.pause?.message(model);
-        if crash.storage_failed {
-            message.push(' ');
-            message.push_str(STORAGE_WRITE_FAILED);
-        }
-        Some(message)
+        let saved = !crash.storage_failed && !self.recovery_storage.refused();
+        Some(crash.pause?.message(model, saved))
     }
 
     pub(super) fn authorize_boot(&self, model: &str, mode: AcquireMode) -> Result<bool, String> {
         if self.recovery_storage.closing() {
-            return Err("The local model runtime is stopping.".to_owned());
+            return Err(STOPPING.to_owned());
         }
         match self.recovery_problem(model) {
-            Some(_) if mode == AcquireMode::UserTest && !self.recovery_storage.unavailable() => {
-                Ok(true)
-            }
+            Some(_) if mode == AcquireMode::UserTest => Ok(true),
             Some(problem) => Err(problem),
             None => Ok(false),
         }
@@ -117,18 +113,15 @@ impl State {
         match self.recovery_storage.pause(model, pause) {
             Ok(true) => crash.writing_pause = Some(pause),
             Ok(false) => {}
-            Err(error) => {
-                self.note_write_error(model, &error);
-            }
+            Err(error) => self.note_unsaved_pause(model, &error),
         }
     }
 
-    pub(super) fn note_write_error(&mut self, model: &str, error: &std::io::Error) -> String {
+    fn note_unsaved_pause(&mut self, model: &str, error: &std::io::Error) {
         if let Some(crash) = self.crashes.get_mut(model) {
             crash.storage_failed = true;
         }
-        tracing::warn!(model, kind = ?error.kind(), "could not save the GPU recovery journal");
-        STORAGE_WRITE_FAILED.to_owned()
+        tracing::warn!(model, %error, "could not save a pause in the GPU recovery journal");
     }
 
     pub(super) fn is_paused(&self, model: &str) -> bool {
@@ -215,7 +208,7 @@ impl State {
             self.queue_pause(model, pause);
         }
         self.recovery_problem(model)
-            .unwrap_or_else(|| pause.message(model))
+            .unwrap_or_else(|| pause.message(model, true))
     }
 }
 
@@ -242,8 +235,8 @@ impl DeviceFailure {
 }
 
 impl Supervisor {
-    /// Loads the daemon's recovery journal before admitting requests. If it cannot be verified,
-    /// model starts stay blocked for this supervisor until the operator repairs it.
+    /// Loads the daemon's recovery journal before admitting requests. If it cannot be trusted
+    /// or read, models still load, and this supervisor keeps its pauses in memory only.
     pub fn use_recovery_store(&self, data: &Path) {
         self.install_recovery_store(RecoveryStore::open(data));
     }
@@ -265,8 +258,12 @@ impl Supervisor {
                     RecoveryStorage::Ready(RecoveryWriter::new(store, self.me.clone()));
             }
             Err(error) => {
-                tracing::warn!(kind = ?error.kind(), "could not read the GPU recovery journal");
-                state.recovery_storage = RecoveryStorage::Unavailable;
+                tracing::warn!(
+                    %error,
+                    "cannot use the GPU recovery journal; a model paused after a GPU failure \
+                     stays paused only until the daemon restarts"
+                );
+                state.recovery_storage = RecoveryStorage::Refused;
             }
         }
     }
@@ -305,7 +302,7 @@ impl Supervisor {
         };
         crash.writing_pause = None;
         if let Err(error) = saved {
-            state.note_write_error(model, &error);
+            state.note_unsaved_pause(model, &error);
             let problem = state.recovery_problem(model);
             drop(state);
             if let Some(problem) = problem {

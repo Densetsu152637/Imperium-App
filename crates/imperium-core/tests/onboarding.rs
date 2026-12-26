@@ -2,6 +2,9 @@
 //! config.toml and scanned at once), `models.use`, `models.test`, and `runtime.status` /
 //! `runtime.set_server`.
 
+#[path = "common/private_home.rs"]
+mod private_home;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -16,6 +19,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use private_home::private_home;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -683,7 +688,7 @@ async fn downloads_and_the_choice_of_binary_are_a_persons_own_call() {
 #[tokio::test]
 async fn the_first_rescan_loads_the_durable_pause_before_offering_a_model() {
     let _serial = USER_SWITCH.lock().await;
-    let home = tempfile::tempdir().unwrap();
+    let home = private_home();
     let models = tempfile::tempdir().unwrap();
     std::fs::write(models.path().join("tiny.gguf"), gguf()).unwrap();
 

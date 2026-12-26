@@ -116,10 +116,11 @@ fn private_mode(_meta: &fs::Metadata) -> bool {
 
 #[cfg(windows)]
 fn check_access(path: &Path, guard: imperium_ipc::Guard) -> io::Result<()> {
-    if imperium_ipc::other_user_access(path, guard)?.is_some() {
-        return Err(invalid(
-            "GPU recovery storage permissions allow another local account access",
-        ));
+    match imperium_ipc::other_user_writer(path, guard)? {
+        Some(who) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("another account ({who}) can change {}", path.display()),
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }

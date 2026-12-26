@@ -1,5 +1,6 @@
 //! Device loss and bounded crash recovery, with no running model or GPU.
 
+use super::super::recovery_store::fixture::private_data;
 use super::*;
 
 async fn retire(supervisor: &Supervisor) {
@@ -207,7 +208,7 @@ async fn ordinary_launcher_errors_and_cpu_startup_exits_keep_trying() {
 #[tokio::test(start_paused = true)]
 async fn accepted_loss_observations_and_crash_bursts_survive_supervisor_restart() {
     for source in ["startup", "process", "buffered", "burst"] {
-        let data = tempfile::tempdir().unwrap();
+        let data = private_data();
         let launcher = Arc::new(FakeLauncher::default());
         let first = supervisor(launcher.clone());
         first.use_recovery_store(data.path());
@@ -254,7 +255,7 @@ async fn accepted_loss_observations_and_crash_bursts_survive_supervisor_restart(
 
 #[tokio::test(start_paused = true)]
 async fn a_successful_user_test_clears_only_its_durable_pause() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let launcher = Arc::new(FakeLauncher::default());
     let first = supervisor(launcher.clone());
     first.use_recovery_store(data.path());
@@ -283,9 +284,21 @@ async fn a_successful_user_test_clears_only_its_durable_pause() {
     assert!(verified.recovery_problem("b").is_some());
 }
 
+/// The journal holds the pause, but a folder in its place makes it unusable.
+fn block_journal(data: &std::path::Path) -> impl FnOnce() + use<> {
+    let journal = data.join(GPU_RECOVERY_DIR).join("paused.json");
+    let preserved = journal.with_extension("saved");
+    std::fs::rename(&journal, &preserved).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+    move || {
+        std::fs::remove_dir(&journal).unwrap();
+        std::fs::rename(preserved, &journal).unwrap();
+    }
+}
+
 #[tokio::test(start_paused = true)]
-async fn failed_durable_clear_stops_the_replacement_and_leaves_the_pause() {
-    let data = tempfile::tempdir().unwrap();
+async fn a_tested_model_loads_when_the_journal_cannot_record_it() {
+    let data = private_data();
     let launcher = Arc::new(FakeLauncher::default());
     let runtime = supervisor(launcher.clone());
     runtime.use_recovery_store(data.path());
@@ -294,35 +307,76 @@ async fn failed_durable_clear_stops_the_replacement_and_leaves_the_pause() {
     *lock(&launcher.start_error) = None;
     runtime.flush_recovery_writes().await;
 
-    let journal = data.path().join(GPU_RECOVERY_DIR).join("paused.json");
-    let preserved = journal.with_extension("saved");
-    std::fs::rename(&journal, &preserved).unwrap();
-    std::fs::create_dir(&journal).unwrap();
-    let error = runtime
-        .acquire_for_test("a", LocalRequest::default())
-        .await
-        .unwrap_err();
-    assert!(error.contains("could not be saved"), "{error}");
-    assert!(
+    let restore = block_journal(data.path());
+    drop(
         runtime
-            .recovery_problem("a")
-            .unwrap()
-            .contains("live pause")
+            .acquire_for_test("a", LocalRequest::default())
+            .await
+            .unwrap(),
     );
-    assert!(runtime.loaded().is_empty());
-    assert_eq!(launcher.running.load(Ordering::SeqCst), 0);
+    assert!(runtime.recovery_problem("a").is_none());
+    drop(runtime.acquire("a", "agent").await.unwrap());
+    assert_eq!(launcher.running.load(Ordering::SeqCst), 1);
 
-    std::fs::remove_dir(&journal).unwrap();
-    std::fs::rename(preserved, &journal).unwrap();
+    // What the journal still says pauses the model after a restart; it never fails open.
+    restore();
     drop(runtime);
     let restarted = supervisor(Arc::new(FakeLauncher::default()));
     restarted.use_recovery_store(data.path());
     assert!(restarted.recovery_problem("a").is_some());
 }
 
+/// Loads, pauses after a lost device without loading again, says the pause is not saved, and
+/// loads after the user's test.
+async fn expect_a_pause_for_this_run(data: &std::path::Path) {
+    let launcher = Arc::new(FakeLauncher::default());
+    let runtime = supervisor(launcher.clone());
+    runtime.use_recovery_store(data);
+    let lease = runtime.acquire("a", "agent").await.unwrap();
+    assert!(runtime.recovery_problem("a").is_none());
+    let report = lease.failure_reporter.as_ref().unwrap();
+    assert!(report("VK_ERROR_DEVICE_LOST").is_some());
+    drop(lease);
+    retire(&runtime).await;
+
+    let launched = launcher.launches.load(Ordering::SeqCst);
+    expect_paused(&runtime, "may end when the daemon restarts").await;
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), launched);
+    drop(
+        runtime
+            .acquire_for_test("a", LocalRequest::default())
+            .await
+            .unwrap(),
+    );
+    drop(runtime.acquire("a", "agent").await.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_journal_keeps_pauses_in_memory() {
+    let data = private_data();
+    let journal = prepare_gpu_recovery_dir(data.path())
+        .unwrap()
+        .join("paused.json");
+    std::fs::write(&journal, "{").unwrap();
+    expect_a_pause_for_this_run(data.path()).await;
+    assert_eq!(std::fs::read_to_string(&journal).unwrap(), "{");
+}
+
+#[cfg(windows)]
+#[tokio::test(start_paused = true)]
+async fn a_folder_another_account_can_change_keeps_pauses_in_memory() {
+    use super::super::recovery_store::fixture::{MODIFY, OTHER_ACCOUNT, grant};
+
+    let above = private_data();
+    grant(above.path(), OTHER_ACCOUNT, MODIFY);
+    let data = above.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    expect_a_pause_for_this_run(&data).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_failed_pause_write_still_blocks_the_live_supervisor() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let launcher = Arc::new(FakeLauncher::default());
     let runtime = supervisor(launcher.clone());
     runtime.use_recovery_store(data.path());
@@ -333,7 +387,7 @@ async fn a_failed_pause_write_still_blocks_the_live_supervisor() {
     assert!(runtime.acquire("a", "agent").await.is_err());
     runtime.flush_recovery_writes().await;
     let error = runtime.recovery_problem("a").unwrap();
-    assert!(error.contains("live pause"), "{error}");
+    assert!(error.contains("could not be saved"), "{error}");
     *lock(&launcher.start_error) = None;
     assert!(runtime.acquire("a", "different/agent").await.is_err());
     assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
@@ -341,7 +395,7 @@ async fn a_failed_pause_write_still_blocks_the_live_supervisor() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_or_cancelled_user_test_keeps_the_durable_pause() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let launcher = Arc::new(FakeLauncher::default());
     let runtime = supervisor(launcher.clone());
     runtime.use_recovery_store(data.path());
@@ -384,7 +438,7 @@ async fn a_stalled_pause_write_leaves_other_models_available_and_shutdown_drains
     use super::super::recovery::RecoveryPause;
     use super::super::recovery_store::SnapshotName;
 
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     let (held, writing) = tokio::sync::oneshot::channel();
     let (release, resume) = std::sync::mpsc::channel();
@@ -442,7 +496,7 @@ async fn a_stalled_recovery_clear_does_not_claim_the_swap_gate() {
     use super::super::recovery::RecoveryPause;
     use super::super::recovery_store::SnapshotName;
 
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store
         .pause("a".to_owned(), RecoveryPause::DeviceLost)
@@ -512,7 +566,7 @@ async fn cancellation_or_backend_exit_before_intent_removal_keeps_the_pause() {
     use super::super::recovery_store::Boundary;
 
     for abort in [true, false] {
-        let data = tempfile::tempdir().unwrap();
+        let data = private_data();
         let mut store = RecoveryStore::open(data.path()).unwrap();
         store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
         let (entered, prepared) = tokio::sync::oneshot::channel();
@@ -566,11 +620,11 @@ async fn cancellation_or_backend_exit_before_intent_removal_keeps_the_pause() {
 }
 
 #[tokio::test]
-async fn a_replacement_validation_error_fails_the_test_and_survives_restart() {
+async fn a_replacement_validation_error_loads_the_model_and_the_pause_survives_restart() {
     use super::super::recovery::RecoveryPause;
     use super::super::recovery_store::{Boundary, SnapshotName};
 
-    let data = tempfile::tempdir().unwrap();
+    let data = private_data();
     let mut store = RecoveryStore::open(data.path()).unwrap();
     store.pause("a".into(), RecoveryPause::DeviceLost).unwrap();
     store.boundary = Some(Box::new(|boundary| {
@@ -585,14 +639,14 @@ async fn a_replacement_validation_error_fails_the_test_and_survives_restart() {
     let launcher = Arc::new(FakeLauncher::default());
     let runtime = supervisor(Arc::clone(&launcher));
     runtime.install_recovery_store(Ok(store));
-    let error = runtime
-        .acquire_for_test("a", LocalRequest::default())
-        .await
-        .unwrap_err();
-    assert!(error.contains("could not be saved"), "{error}");
-    assert!(runtime.recovery_problem("a").is_some());
-    assert!(runtime.loaded().is_empty());
-    assert_eq!(launcher.running.load(Ordering::SeqCst), 0);
+    drop(
+        runtime
+            .acquire_for_test("a", LocalRequest::default())
+            .await
+            .unwrap(),
+    );
+    assert!(runtime.recovery_problem("a").is_none());
+    assert_eq!(launcher.running.load(Ordering::SeqCst), 1);
     runtime.finish_recovery_writes().await;
     assert_eq!(
         RecoveryStore::open(data.path()).unwrap().records().get("a"),
