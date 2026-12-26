@@ -682,6 +682,91 @@ mod tests {
         assert!(worth_shrinking(0, 3));
     }
 
+    /// Two conversations that come and go over a day, with the governor looking every minute: the
+    /// idle moves are half an hour apart, across reloads, and none is undone while its cause lives.
+    #[test]
+    fn a_balanced_pool_does_not_move_back_and_forth_over_a_day() {
+        use crate::elastic::{
+            BalancedPool, Clock, IDLE_MOVE_EVERY, ManualClock, PoolGovernor, PoolSample, ResizeKind,
+        };
+        use std::time::Duration;
+
+        let case = Case::new(logged_35b_now, 1_048_576, 13_110);
+        let on_gpu = |tokens| case.on_gpu(tokens);
+        let clock = ManualClock::default();
+        let mut governor = PoolGovernor::default();
+        let mut pool = case.pool(0, 0, 0);
+        let mut moved: Option<Duration> = None;
+        let mut early: Option<Duration> = None;
+        let mut moves = 0;
+        // What each conversation needed last and when, forgotten after an hour.
+        let mut needs = [(0u32, Duration::ZERO); 2];
+        for minute in 0..24 * 60u32 {
+            let now = clock.now();
+            let mut busy = false;
+            for (n, need) in (0u32..).zip(&mut needs) {
+                // Ten minutes of calls in every 45, or 100, each day's conversation longer.
+                let period = 45 + 55 * n;
+                if minute % period < 10 {
+                    let tokens =
+                        20_000 + (minute / period * 37_000 + 9_000 * (minute % period)) % 380_000;
+                    *need = (tokens, now);
+                    busy = true;
+                }
+                if now.saturating_sub(need.1) >= Duration::from_secs(60 * 60) {
+                    need.0 = 0;
+                }
+            }
+            let need = needs.iter().map(|(tokens, _)| *tokens).max().unwrap();
+            let demand = PoolDemand {
+                need,
+                crowd: need,
+                now: pool,
+            };
+            if busy && let Some(grown) = grown_pool(demand, case.limits, on_gpu) {
+                pool = grown;
+                // The model is away for a look.
+                governor.step(now, &[]);
+            }
+            let sample = PoolSample {
+                model: "m".into(),
+                pool_tokens: pool,
+                floor: case.limits.ceiling,
+                fill: 0.0,
+                idle: !busy,
+                queued: 0,
+                unload_in: None,
+                squeezed: false,
+                room: None,
+                balanced: Some(BalancedPool {
+                    grow_to: early_growth(demand, case.limits, on_gpu),
+                    shrink_to: shrunk_pool(demand, case.limits, on_gpu).filter(|&tokens| {
+                        worth_shrinking(on_gpu(pool).unwrap(), on_gpu(tokens).unwrap())
+                    }),
+                    moved_ago: moved.map(|at| now - at),
+                }),
+            };
+            for resize in governor.step(now, &[sample]) {
+                assert!(!busy);
+                assert!(moved.is_none_or(|at| now - at >= IDLE_MOVE_EVERY));
+                match resize.kind {
+                    ResizeKind::Grow => early = Some(now),
+                    ResizeKind::Shrink => {
+                        assert!(resize.tokens >= (2 * need).min(case.limits.ceiling));
+                        // The conversation that grew it is forgotten by then.
+                        assert!(early.is_none_or(|at| now - at >= IDLE_MOVE_EVERY));
+                    }
+                }
+                pool = resize.tokens;
+                moved = Some(now);
+                moves += 1;
+                governor.step(now, &[]);
+            }
+            clock.advance(Duration::from_secs(60));
+        }
+        assert!((1..=24).contains(&moves), "{moves}");
+    }
+
     #[test]
     fn a_pinned_expert_count_never_changes_with_the_pool() {
         let pinned = |tokens| {

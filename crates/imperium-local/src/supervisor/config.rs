@@ -50,6 +50,7 @@ impl Supervisor {
             backends,
             launcher,
             start_budget: budget,
+            one_gpu: one_gpu(hardware),
             budget_now: Mutex::new(budget),
             side: Mutex::new(Side::default()),
             policy: Mutex::new(Arc::new(Standard)),

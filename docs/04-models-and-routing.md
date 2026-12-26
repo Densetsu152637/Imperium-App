@@ -979,6 +979,57 @@ model and the machine allow (`imperium-local/src/context.rs`):
   such a model until it is measured again. The Local models page shows the layers on the GPU (*36/36 layers on
   GPU*) and says when the rest run on the CPU.
 - **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, for a long memory) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed`, for users who prefer decode speed, stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Planned, not measured, from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet. Planned, not measured, for the 35B hybrid model of #876 (Q3, 41 layers) on a 16 GB card with 13,110 MiB free, with every layer on the GPU either way: `context` gives a pool of 411,622 tokens with the experts of all 41 layers in RAM, `speed` one of 82,939 tokens with the experts of 18 of them on the GPU. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
+- **Balanced: the whole window, and only the memory that is used
+  (`moe_context_policy = "balanced"`).** Agents plan with the window `context` gives, before a
+  load, after it and through every change of the pool; what moves is the pool the server
+  reserves. It starts at a working size, grows when one call needs more, and gives the memory
+  back to experts while nobody uses the model. The policy counts for a llama.cpp model with
+  `context`, `pool_tokens`, `initial_pool` and `cpu_moe_layers` left to Imperium, on a machine
+  with exactly one GPU of 2 GiB or more and memory of its own, whose layers all fit the GPU
+  beside the whole window while some experts do not. Everything else (a dense model, one that
+  fits whole, the CPU lane, unified memory, vLLM, a tuned profile or a tuning run) is launched
+  as under `context`.
+  - *Start.* The largest pool up to 131,072 tokens that keeps at least three quarters of the
+    expert layers a pool of 65,536 leaves on the GPU, then as many tokens as cost no further
+    expert layer (`moe_fit::balanced_pool`). Planned, not measured: the 35B model above starts
+    with 138,195 tokens and 15 of 41 expert layers on the GPU, for a window of 411,622. A model
+    loaded for a call that needs more starts with a quarter more than that call needs: a history
+    of 200,000 tokens loads it once, with about 266,000. Calls that arrive while it loads are
+    counted before the load is planned, and do not change it after.
+  - *One call larger than the pool* restarts the model with at least twice the pool. The running
+    calls finish first; everyone else waits outside the queue meanwhile, **also calls that would
+    fit**, because llama-server cannot resize its cache while it runs. The running calls get 30,
+    60, 120 and then 240 seconds; for 15 seconds between these every call is let through, since
+    a running call may be waiting for one that is held back. The call itself never runs on the
+    pool it does not fit. **Limit:** beside replies that run past all four attempts it waits its
+    `max_wait_s` (600 s by default) and fails with a message that says so; the conversation is
+    kept, and sending the message again starts over.
+  - *Several calls that fit one by one but not together* never restart it. They queue for tokens,
+    and a call that has waited 60 seconds gets its turn: nobody else takes tokens during the
+    same four attempts.
+  - *While the model is idle* (no call, nothing queued, no agent in a turn, and at least 3
+    minutes before its idle unload) its pool moves at most once in 30 minutes: up after 2
+    minutes, when a conversation of the last hour has filled more than 7/8 of it, so that its
+    next message does not wait for the growth; down after 5 minutes, when the pool is at least
+    10 minutes old and a smaller one puts at least a quarter and at least three more expert
+    layers on the GPU. A shrink keeps twice the largest call of the last hour whose session has
+    not ended, so it is not undone by the next message. **Limit:** a message sent during such a
+    reload waits for it (the session shows the model loading, or its memory growing).
+  - *When a larger pool is not to be had*, because another program holds the GPU memory or a
+    larger pool did not start, **the window really is smaller**: it is the pool there is, the
+    agents compact to it, and each is told once: "The context window of X is now N tokens (was
+    M), because of the memory free now." The memory is looked at again after a minute, and the
+    same notice tells of the window coming back. A size that did not start is not tried again
+    for an hour or until the model's settings change; the model goes back to the last pool that
+    ran, the waiting call goes on, and the failure does not count towards calling the model
+    unusable.
+  - *A prompt the server refuses* at the size of the pool (the estimate was too low) is sent
+    again once with the size the server counted, which grows the pool; nothing is compacted. A
+    refusal at the window compacts as before. The context breakdown shows the window
+    (`context_window`) and the server's pool (`allocated_context`) as separate numbers.
+  - The log has a line at every sizing, growth, fallback and load (`sized the balanced KV pool`,
+    `loaded with a balanced KV pool`) with the pool, what it was sized for and the seconds;
+    `model.residency` events carry the reasons.
 - **Slots are not reservations.** With `--kv-unified` every sequence takes cells from the one
   pool as it needs them, so `--parallel` itself costs almost nothing (a little per-slot state).
   Models start with a high slot ceiling (`slots`, also written `max_slots`, default the larger of
@@ -1032,6 +1083,8 @@ model and the machine allow (`imperium-local/src/context.rs`):
     a minute (10 minutes after a growth that did not take). It restarts with the pool it would be
     loaded with now (swap reason `grow`): the queued call restarts it, or with none queued it is
     loaded again at once.
+  - A model under the `balanced` policy (above) follows that rule instead of its fill, which
+    counts the slots of sessions that have ended.
   - The thresholds are constants in `imperium_local::elastic`; no setting changes them. A pool
     fixed by `pool_tokens`, and vLLM's own cache, are never resized this way. A model that is
     unloaded or has its pool shrunk is remembered with the pool it needed ([idle unload](#idle-unload)).
@@ -1791,7 +1844,7 @@ scheduler decides it as part of its plan:
   `expert_first_layer`); `models.hf_files` and `models.recommend` give the fit
   `gpu_experts_in_ram` with `cpu_moe_layers` when the model fits only that way, ranked between
   `gpu` and `partial`.
-- **Setting `moe_context_policy`.** Per model, beside `cpu_moe_layers` (`"context"`, the default, or `"speed"`; `LocalLaunchSettings.moe_context_policy` in `models.set_config`, reported in effect by `models.config`): what gives way when the KV pool and the experts compete for VRAM; see "Mixture-of-experts: experts first, then context" above.
+- **Setting `moe_context_policy`.** Per model, beside `cpu_moe_layers` (`"context"`, the default, `"speed"` or `"balanced"`; `LocalLaunchSettings.moe_context_policy` in `models.set_config`, reported in effect by `models.config`): what gives way when the KV pool and the experts compete for VRAM; see "Mixture-of-experts: experts first, then context" above.
 
 ### Memory estimate calibration (implemented)
 

@@ -128,6 +128,8 @@ pub(super) struct SlotPool {
     pub(super) last_used: Mutex<Instant>,
     /// The supervisor's change signal, raised when a slot is released.
     pub(super) changed: Arc<Notify>,
+    /// Whose turn it is for tokens; switched on for a balanced pool.
+    pub(super) turns: Turns,
 }
 
 impl SlotPool {
@@ -158,6 +160,7 @@ impl SlotPool {
             always_caps,
             last_used: Mutex::new(Instant::now()),
             changed,
+            turns: Turns::default(),
         })
     }
 
@@ -182,7 +185,15 @@ impl SlotPool {
     }
 
     /// What a call of `request` reserves from the pool, and the `max_tokens` it must send.
+    ///
+    /// A balanced pool is smaller than the context, so a call that says only how much it is
+    /// expected to read reserves that, not the whole pool.
     pub(super) fn reservation(&self, request: &LocalRequest) -> Reservation {
+        let expected = request.expected_prompt.filter(|_| self.turns.is_on());
+        let request = &LocalRequest {
+            prompt_tokens: request.prompt_tokens.or(expected),
+            ..*request
+        };
         let whole = self.context.min(self.pool_tokens).max(1);
         let max_output_tokens = match self.max_output_tokens.load(Ordering::SeqCst) {
             // No cap: there is nothing to add to.

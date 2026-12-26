@@ -1,6 +1,6 @@
 //! Planning and carrying out a load, including the swaps it needs.
 
-pub(super) use self::failures::LoadFailure;
+pub(super) use self::failures::{FailedLoad, LoadFailure};
 pub(super) use self::memory::Reserve;
 use self::memory::{Attempt, Fixed};
 use super::recovery::uses_gpu;
@@ -250,7 +250,7 @@ impl Supervisor {
         load: Load,
         swapping: OwnedMutexGuard<()>,
         mode: AcquireMode,
-    ) -> Result<LocalLease, String> {
+    ) -> Result<LocalLease, FailedLoad> {
         let cause = mode.reason();
         let Load {
             backend,
@@ -314,6 +314,9 @@ impl Supervisor {
             Arc::clone(&self.changed),
             (!cpu_pinned).then(|| self.device_failure(&model.id)),
         );
+        if self.balance(&model.id).is_some() {
+            pool.turns.switch_on();
+        }
         let restorable = key.map_or(0, |key| self.reserve_saved_slots(&pool, key));
         let lease = first_lease(&pool, request, holder, priority)?;
         // Settings changed while it loaded: it serves this call, then restarts once free.
@@ -326,15 +329,19 @@ impl Supervisor {
         let seconds = booted.seconds;
         let bytes = booted.placement.vram_bytes + booted.placement.ram_bytes;
         let moved = self.load_move(&boot, &launch, &booted);
+        let mut loaded = loaded_entry(&boot, holder, booted, pool, key, launch, stale);
+        self.note_balanced_load(&model.id, &mut loaded, request, seconds);
         let publication = Publication {
             id: &model.id,
             call,
-            loaded: loaded_entry(&boot, holder, booted, pool, key, launch, stale),
+            loaded,
             seconds,
         };
         let swapping = match self.publish_when_ready(publication, mode, swapping).await {
             Ok(swapping) => swapping,
-            Err(problem) => return Err(self.cancel_unpublished(&model.id, moved, problem)),
+            Err(problem) => {
+                return Err(self.cancel_unpublished(&model.id, moved, problem).into());
+            }
         };
         lock(&self.memory).load_ended(&model.id, true);
         self.record(moved);
@@ -496,6 +503,9 @@ fn loaded_entry(
         no_growth_until: None,
         squeezed: boot.squeezed,
         promoting: false,
+        balanced: false,
+        growth: None,
+        cannot_grow: None,
         crashed: false,
         recovering: false,
         draft: booted.draft_used,
@@ -517,6 +527,9 @@ fn load_detail(
     let why = match restart {
         Some(Restart::Growing) => "restarted to grow its KV pool: ",
         Some(Restart::Promoting) => "restarted to move it to the GPU: ",
+        Some(Restart::Shrinking) => {
+            "restarted with a smaller KV pool, for more experts on the GPU: "
+        }
         None => "",
     };
     // The agents' window is at most the pool, so a cut one is said, never silent.

@@ -95,6 +95,12 @@ pub(super) struct Loaded {
     pub(super) crashed: bool,
     /// Ready but waiting for its qualified Test to durably clear the pause.
     pub(super) recovering: bool,
+    /// Its pool is balanced: it grows for one call only ([`Supervisor::settle_growth`]).
+    pub(super) balanced: bool,
+    /// The growth of its balanced pool that a call waits for.
+    pub(super) growth: Option<Growth>,
+    /// When its balanced pool was last found unable to grow; the pool is the window until it can.
+    pub(super) cannot_grow: Option<tokio::time::Instant>,
     /// The draft model it runs with, if any.
     pub(super) draft: Option<String>,
     /// Why a configured draft is not in use.
@@ -127,9 +133,10 @@ impl Loaded {
     /// One call that does not fit grows the pool towards the context ceiling; a call that fits
     /// but finds the pool filled by the others (past the high-water mark: it would have to
     /// wait) grows it towards what fits in memory, so the pool follows how many agents work at
-    /// once. A pool squeezed beside other models does not grow until it is next loaded.
+    /// once. A pool squeezed beside other models does not grow until it is next loaded. A
+    /// balanced one has its own rule ([`Supervisor::settle_growth`]).
     pub(super) fn growth(&self, request: &LocalRequest) -> Option<u32> {
-        if self.pool.tokens.is_none() || self.launch.pool_fixed || self.squeezed {
+        if self.balanced || self.pool.tokens.is_none() || self.launch.pool_fixed || self.squeezed {
             return None;
         }
         if self
@@ -248,6 +255,9 @@ pub(super) struct Call {
     pub(super) admitted: bool,
     /// A background call waiting, in order, for a slot on its loaded model.
     pub(super) slot_wait: bool,
+    /// The most tokens it takes of its model's balanced pool; 0 when the pool is not balanced,
+    /// the call may not load the model, or its size is not known.
+    pub(super) need: u32,
 }
 
 #[derive(Default)]
@@ -332,6 +342,12 @@ impl State {
             if !admitted {
                 call.slot_wait = false;
             }
+        }
+    }
+
+    pub(super) fn set_need(&mut self, seq: u64, need: u32) {
+        if let Some(call) = self.calls.iter_mut().find(|call| call.seq == seq) {
+            call.need = need;
         }
     }
 

@@ -471,7 +471,7 @@ Found while reading the code; none has been seen in the running app. Each says w
 
 ### Gaps: config the desktop cannot edit
 
-- G-1: `runtime.llamacpp.models."<id>".moe_context_policy` (speed or context) has a daemon and protocol field (`LocalLaunchSettings.moe_context_policy`) and docs (docs/04) but no control in the Model configuration dialog (`modelSettingsTable.ts` has "Experts in RAM" only). MOD-04 step 7.
+- G-1: `runtime.llamacpp.models."<id>".moe_context_policy` (speed, context or balanced) has a daemon and protocol field (`LocalLaunchSettings.moe_context_policy`) and docs (docs/04) but no control in the Model configuration dialog (`modelSettingsTable.ts` has "Experts in RAM" only). MOD-04 step 7.
 - G-2: no in-app way to remove or edit a hosted endpoint (`endpoints.<id>`) or its secret. MOD-05 step 10.
 - G-3: no pairing button, QR code or paired-device list for the phone; pairing is `imperium phone pair` only. REM-02.
 - G-4: `api.openai_compatible.max_concurrent` has no row: the API pane draws only its own controls and hides the generic rows. REM-03 step 10.

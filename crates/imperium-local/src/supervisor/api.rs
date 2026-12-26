@@ -8,6 +8,7 @@ impl Supervisor {
         if !self.has_model(id) {
             return None;
         }
+        self.look_at_growth_again(id);
         // A loaded server's context, else what the model would be started with.
         let context = self
             .loaded()
@@ -15,6 +16,13 @@ impl Supervisor {
             .find(|loaded| loaded.model_id == id)
             .map_or_else(|| self.launch(id).context, |loaded| loaded.context);
         (context > 0).then_some(u64::from(context))
+    }
+
+    /// Which server of the balanced model `id` runs, by when it was loaded; `None` for any other.
+    fn balanced_server(&self, id: &str) -> Option<Instant> {
+        let state = lock(&self.state);
+        let entry = state.loaded.get(id).filter(|entry| entry.balanced)?;
+        Some(entry.loaded_at)
     }
 
     /// The model's reply cap, 0 for none: a loaded server's (settings apply without a restart),
@@ -127,7 +135,11 @@ impl LocalModels for Supervisor {
         let planned = self.raw_planned_context(id)?;
         let refused = lock(&self.refused_context).get(id).copied();
         let window = match refused {
-            Some((limit, then)) if then == planned => planned.min(limit),
+            Some(refused)
+                if refused.planned == planned && refused.server == self.balanced_server(id) =>
+            {
+                planned.min(refused.limit)
+            }
             _ => planned,
         };
         (window > 0).then_some(window)
@@ -140,13 +152,30 @@ impl LocalModels for Supervisor {
         if limit == 0 || limit >= planned {
             return;
         }
+        let server = self.balanced_server(id);
         let mut refused = lock(&self.refused_context);
-        let lower = refused
-            .get(id)
-            .is_none_or(|(known, then)| *then != planned || limit < *known);
+        let lower = refused.get(id).is_none_or(|known| {
+            known.planned != planned || known.server != server || limit < known.limit
+        });
         if lower {
-            refused.insert(id.to_owned(), (limit, planned));
+            refused.insert(
+                id.to_owned(),
+                RefusedContext {
+                    limit,
+                    planned,
+                    server,
+                },
+            );
         }
+    }
+
+    fn pool_grows(&self, id: &str) -> bool {
+        let loaded = lock(&self.state).loaded.get(id).map(|entry| entry.balanced);
+        loaded.unwrap_or_else(|| self.balance(id).is_some())
+    }
+
+    fn context_refused(&self, id: &str, limit: u64, prompt: Option<u64>) -> bool {
+        self.refused_at_pool(id, limit, prompt)
     }
 
     fn reply_reserve(&self, id: &str) -> Option<u64> {

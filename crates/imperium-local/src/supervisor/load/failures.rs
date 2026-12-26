@@ -5,13 +5,14 @@ use crate::preflight::{self, Need};
 use imperium_api::UNUSABLE_MODEL_MARKER;
 
 impl Supervisor {
-    /// Lets go of the swap, wakes the waiters and records the failed load; returns the error.
+    /// Lets go of the swap, wakes the waiters and records the failed load; returns the error, and
+    /// whether the model is started again with a smaller balanced pool.
     pub(super) fn fail_load(
         &self,
         swapping: OwnedMutexGuard<()>,
         boot: &Boot<'_>,
         failure: BootFailure,
-    ) -> String {
+    ) -> FailedLoad {
         // The next load must see the pause before it can take the swap lock.
         let recovery = if failed_device(boot, &failure.error) {
             Some(lock(&self.state).pause_for_device_loss(&boot.model.id))
@@ -20,6 +21,10 @@ impl Supervisor {
         } else {
             None
         };
+        // Before another call can load it: it finds the pool to go back to.
+        let smaller_pool = recovery.is_none()
+            && !boot.cpu_pinned
+            && self.falls_back(&boot.model.id, boot.served.pool_tokens, &failure.error);
         drop(swapping);
         lock(&self.memory).load_ended(&boot.model.id, false);
         self.changed.notify_waiters();
@@ -35,7 +40,18 @@ impl Supervisor {
             )
             .took(failure.seconds, 0),
         );
-        recovery.unwrap_or_else(|| self.note_load_failure(boot.model, failure.error))
+        let message = recovery.unwrap_or_else(|| {
+            if smaller_pool {
+                // The size failed, not the model.
+                failure.error.message
+            } else {
+                self.note_load_failure(boot.model, failure.error)
+            }
+        });
+        FailedLoad {
+            message,
+            smaller_pool,
+        }
     }
 
     /// Records a server that exited while loading `model` and returns what the caller is told:
@@ -210,6 +226,23 @@ impl Supervisor {
                 )
             })
             .map(|model| model.id)
+    }
+}
+
+/// A load that gave no slot.
+pub(in crate::supervisor) struct FailedLoad {
+    /// What the caller is told.
+    pub(in crate::supervisor) message: String,
+    /// It failed with a balanced pool that has a smaller one to go back to: try again.
+    pub(in crate::supervisor) smaller_pool: bool,
+}
+
+impl From<String> for FailedLoad {
+    fn from(message: String) -> Self {
+        FailedLoad {
+            message,
+            smaller_pool: false,
+        }
     }
 }
 
