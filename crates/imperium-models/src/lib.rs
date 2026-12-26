@@ -14,8 +14,8 @@ mod sse;
 
 pub use chat::{
     ChatRequest, CloudFailure, CloudFailureKind, Completion, Endpoint, ModelError, RawRequest,
-    ReasoningStyle, SeamWire, StreamDelta, stream_chat, stream_chat_deltas, stream_chat_seam,
-    stream_chat_with, stream_completion,
+    ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,
+    stream_chat_seam, stream_chat_with, stream_completion, stream_failure,
 };
 pub use client::{
     ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,

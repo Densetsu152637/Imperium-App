@@ -32,6 +32,7 @@ impl Supervisor {
             Action::Unload { model } if reason == Reason::Crashed => {
                 self.unload_crashed(&model).await
             }
+            Action::Pause { .. } => Err("a recovery pause requires a runtime failure".into()),
             Action::Unload { model } => self
                 .unload_for(&model, reason)
                 .await
@@ -148,7 +149,7 @@ impl Supervisor {
             uncapped: false,
             extra_reply: 0,
         };
-        self.acquire_slot(model, holder, request, reason, true)
+        self.acquire_slot(model, holder, request, AcquireMode::Automatic(reason))
             .await
             .map(drop)
             .map_err(|error| error.to_string())

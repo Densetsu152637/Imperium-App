@@ -16,7 +16,7 @@ pub mod replace;
 mod reveal;
 mod tcp_table;
 
-pub use admin_only::{Guard, other_writer, restrict_folder_to_administrators};
+pub use admin_only::{Guard, other_user_access, other_writer, restrict_folder_to_administrators};
 pub use dll::harden_dll_search;
 pub use elevate::{Elevated, run_elevated};
 pub use hello::hello_check;

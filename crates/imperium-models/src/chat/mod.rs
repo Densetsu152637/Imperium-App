@@ -271,8 +271,7 @@ pub async fn stream_chat_seam(
             if payload == "[DONE]" {
                 return Ok(assembler.finish_seam(enforced, asked_logprobs));
             }
-            let chunk: StreamChunk = serde_json::from_str(&payload)
-                .map_err(|error| ModelError::Decode(format!("{error} in {payload}")))?;
+            let chunk: StreamChunk = wire::decode_chunk(&payload)?;
             let fragments = assembler.apply(chunk);
             if let Some(thinking) = &fragments.thinking {
                 on_delta(StreamDelta::Thinking(thinking));
@@ -353,8 +352,7 @@ pub async fn stream_completion(
             if payload == "[DONE]" {
                 return Ok(assembler.finish_seam(None, asked_logprobs));
             }
-            let chunk: CompletionChunk = serde_json::from_str(&payload)
-                .map_err(|error| ModelError::Decode(format!("{error} in {payload}")))?;
+            let chunk: CompletionChunk = wire::decode_chunk(&payload)?;
             if let Some(text) = assembler.apply_completion(chunk) {
                 on_text(&text);
             }
@@ -475,6 +473,8 @@ mod wire;
 #[cfg(test)]
 use error::parse_wait;
 pub(crate) use error::retry_after;
-pub use error::{CloudFailure, CloudFailureKind, Completion, ModelError};
+pub use error::{
+    CloudFailure, CloudFailureKind, Completion, ModelError, StreamFailure, stream_failure,
+};
 use wire::*;
 pub(crate) use wire::{Assembler, StreamChunk};
