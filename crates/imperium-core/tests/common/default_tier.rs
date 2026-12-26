@@ -1,53 +1,41 @@
 //! A scripted model and a turn runner for the default-tier command tests. Each of those tests is
 //! its own test process: the guarded folders are process-wide, and a test's are deleted with it.
 
+use crate::common::http::sse;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// A model that makes one `run_command` call per request, in order, then replies.
 pub async fn fake_model(commands: Vec<String>) -> String {
     let commands = Arc::new(commands);
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let commands = Arc::clone(&commands);
-            async move {
-                let done = body["messages"].as_array().map_or(0, |messages| {
-                    messages.iter().filter(|m| m["role"] == "tool").count()
-                });
-                let body = match commands.get(done) {
-                    Some(command) => sse(json!({"choices":[{"delta":{"tool_calls":[{
-                        "index": 0, "id": format!("c{done}"),
-                        "function": {"name": "run_command",
-                                     "arguments": json!({"command": command}).to_string()}
-                    }]}}]})),
-                    None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
-                };
-                ([("content-type", "text/event-stream")], body)
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    crate::common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let commands = Arc::clone(&commands);
+        async move {
+            let done = body["messages"].as_array().map_or(0, |messages| {
+                messages.iter().filter(|m| m["role"] == "tool").count()
+            });
+            let body = match commands.get(done) {
+                Some(command) => sse(json!({"choices":[{"delta":{"tool_calls":[{
+                    "index": 0, "id": format!("c{done}"),
+                    "function": {"name": "run_command",
+                                 "arguments": json!({"command": command}).to_string()}
+                }]}}]})),
+                None => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
+            };
+            ([("content-type", "text/event-stream")], body)
+        }
+    })
+    .await
 }
 
 pub async fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = crate::common::rpc::request(connection, 2, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)

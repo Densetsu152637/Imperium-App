@@ -6,6 +6,11 @@
   "permissions": [
     "allow-open-external",
     "allow-daemon-endpoint",
+    "allow-remote-profiles",
+    "allow-remote-test",
+    "allow-remote-open",
+    "allow-remote-call",
+    "allow-remote-close",
     "allow-daemon-status",
     "allow-daemon-start",
     "allow-daemon-stop",

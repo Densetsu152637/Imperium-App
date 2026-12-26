@@ -4,6 +4,8 @@
 //! inside the folders, a profile never grants what the session denies, and subagents are held
 //! to it too.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,10 +17,9 @@ use imperium_api::{
     PermissionMode, PermissionRule, RuleAction, ToolCheck, ToolContext, ToolFuture, ToolProvider,
     ToolSpec,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_extensions::Sources;
 use imperium_mcp::{Launch, McpTools, ServerSpec};
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_policy::{AgentProfile, Allowlist, ProfileRules};
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
@@ -254,52 +255,15 @@ async fn start_with(
         server("beta", mcp_server("beta").await),
     ]);
     let session = Session::spawn(SessionConfig {
-        id: "profile".into(),
-        workspace,
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", url)),
         tools: vec![Arc::new(mcp), Arc::new(Fetcher)],
-        notices: Vec::new(),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 20,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "profile".into(),
+            workspace,
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     Setup {

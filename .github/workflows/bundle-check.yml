@@ -10,7 +10,8 @@ name: Bundle check
 # On a pull request into experimental it builds the two x86-64 bundles (Linux and Windows): the
 # owner's merge rule of 2026-12-20 puts release builds after the merge, and the Experimental
 # workflow builds Linux and Windows, arm included, on each push (macOS ships from main only). A pull
-# request into main, and a manual run, build the full set. Draft pull requests build nothing.
+# request into main builds the full set. A manual run can build all platforms or macOS only.
+# Draft pull requests build nothing.
 on:
   pull_request:
     # edited: a base change, such as leaving a release train, builds the bundles the new base needs.
@@ -24,6 +25,7 @@ on:
       - scripts/ci/install-linux-deps.sh
       - scripts/ci/check-linux-packages.sh
       - scripts/ci/check-nsis-hooks.sh
+      - scripts/ci/test-macos-cli-path.sh
       - scripts/ci/check-doctrine-pack.sh
       - scripts/ci/test-check-doctrine-pack.sh
       - scripts/pin-doctrine.sh
@@ -35,6 +37,12 @@ on:
       - policy/**
       - pets/**
   workflow_dispatch:
+    inputs:
+      os:
+        description: Which platforms to build
+        type: choice
+        options: [all, macos]
+        default: all
 
 permissions:
   contents: read
@@ -77,5 +85,5 @@ jobs:
     with:
       channel: bundle-check
       version: 0.0.0-bundle-check
-      os: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'all' || 'linux,windows' }}
+      os: ${{ github.event_name == 'workflow_dispatch' && inputs.os || github.base_ref == 'main' && 'all' || 'linux,windows' }}
       arch: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'all' || 'x64' }}

@@ -4,6 +4,7 @@ import type { CatalogServer, McpServerInfo } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { EmptyState } from "@imperium/ui";
 import { AgentFilesView } from "../agentFiles/AgentFilesView";
+import type { Caller } from "../daemon/userCall";
 import { AddForm } from "./AddForm";
 import { BrowseView } from "./BrowseView";
 import { CustomForm } from "./CustomForm";
@@ -18,13 +19,16 @@ export type View =
   | { kind: "custom"; editing: McpServerInfo | null };
 
 export function ConnectorContent({
-  client, environment, tab, view, query, category, setCategory, setView, setTab, saved,
+  client, caller, serverMode, environment, tab, view, query, category, setCategory, setView, setTab, saved,
   inventory: { installed, catalog },
   actions: { signIn, signOut, signInAddress, setSignInAddress, setEnabled, remove, setPluginEnabled },
   manualTest: { test, testing },
   onManagePlugins,
 }: {
   client: DaemonClient | null;
+  /** The connection that adds and changes connectors on this daemon. */
+  caller: Caller;
+  serverMode: boolean;
   environment: string | null;
   tab: Tab;
   view: View;
@@ -49,10 +53,12 @@ export function ConnectorContent({
   if (!client) {
     return <EmptyState icon={Plug} title="Not connected" body="Connect to Imperium Core to manage connectors." />;
   }
-  if (view.kind === "add") {
+  // A server takes no secrets from here, so an entry that needs one is not offered.
+  if (view.kind === "add" && !(serverMode && view.entry.fields.some((field) => field.kind === "secret"))) {
     return (
       <AddForm
         entry={view.entry}
+        caller={caller}
         taken={new Set(installed?.servers.map((s) => s.name))}
         onBack={() => setView({ kind: "list" })}
         onSaved={saved}
@@ -63,6 +69,8 @@ export function ConnectorContent({
     return (
       <CustomForm
         editing={view.editing}
+        caller={caller}
+        serverMode={serverMode}
         taken={new Set(installed?.servers.map((s) => s.name))}
         onBack={() => setView({ kind: "list" })}
         onSaved={saved}
@@ -76,6 +84,7 @@ export function ConnectorContent({
     return (
       <BrowseView
         entries={entries}
+        serverMode={serverMode}
         query={query}
         category={category}
         onCategory={setCategory}
@@ -91,6 +100,7 @@ export function ConnectorContent({
   return (
     <InstalledView
       installed={installed}
+      serverMode={serverMode}
       query={query}
       byId={byId}
       testing={testing}

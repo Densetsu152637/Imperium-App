@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ConfigSetResult, McpCatalogResult, McpListResult, McpLoginResult, McpLogoutResult, McpRemoveResult, McpSaveResult, McpServerInfo, McpStatus, PluginInfo } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
-import { readConnectorInventory, userCaller } from "../daemon/userCall";
+import { isAttachedDaemon, readConnectorInventory, userCaller, type Caller } from "../daemon/userCall";
 import { openExternal } from "../shared/openExternal";
 import { message } from "./common";
 import { inventoryRequests, testConnector } from "./inventory";
@@ -56,6 +56,7 @@ export function useConnectorInventory(client: DaemonClient | null) {
 type Inventory = ReturnType<typeof useConnectorInventory>;
 export function useConnectorActions(
   client: DaemonClient | null,
+  caller: Caller,
   { installed, refresh, setError, setInstalled }: Inventory,
 ) {
   const [restartNeeded, setRestartNeeded] = useState(false);
@@ -75,6 +76,7 @@ export function useConnectorActions(
     if (!client) return;
     try {
       const { authorization_url } = await userCaller.call<McpLoginResult>("mcp.login", { name });
+      if (!isAttachedDaemon(client)) return;
       setSignInAddress({ name, url: authorization_url });
       await refresh();
       await openExternal(authorization_url);
@@ -97,7 +99,7 @@ export function useConnectorActions(
   const setEnabled = async (name: string, enabled: boolean) => {
     if (!client) return;
     try {
-      replaceServer((await userCaller.call<McpSaveResult>("mcp.set_enabled", { name, enabled })).server);
+      replaceServer((await caller.call<McpSaveResult>("mcp.set_enabled", { name, enabled })).server);
     } catch (failure) {
       setError(message(failure));
     }
@@ -106,7 +108,7 @@ export function useConnectorActions(
   const remove = async (name: string, forgetSecrets: boolean) => {
     if (!client) return;
     try {
-      await userCaller.call<McpRemoveResult>("mcp.remove", { name, forget_secrets: forgetSecrets });
+      await caller.call<McpRemoveResult>("mcp.remove", { name, forget_secrets: forgetSecrets });
       setInstalled((current) => current && { ...current, servers: current.servers.filter((s) => s.name !== name) });
     } catch (failure) {
       setError(message(failure));
@@ -117,7 +119,7 @@ export function useConnectorActions(
     if (!client || !installed) return;
     const disabled = installed.plugins.filter((p) => (p.name === plugin.name ? !enabled : !p.enabled)).map((p) => p.name);
     try {
-      const result = await userCaller.call<ConfigSetResult>("config.set", {
+      const result = await caller.call<ConfigSetResult>("config.set", {
         key: "extensions.disabled_plugins",
         value: disabled.length > 0 ? disabled : null,
       });
@@ -143,6 +145,7 @@ type TestResult = { name: string; status: McpStatus };
 /** A manual result is displayed on its own. The row remains a view of the current listing. */
 export function useConnectorTest(
   client: DaemonClient | null,
+  caller: Caller,
   { setError, refresh, activeSelection }: Inventory,
 ) {
   const [pending, setPending] = useState<{ client: DaemonClient; current: () => boolean; names: Set<string> } | null>(null);
@@ -151,7 +154,7 @@ export function useConnectorTest(
   const result = output?.client === client && output.current() ? output.result : null;
 
   const test = async (name: string) => {
-    if (!client) return;
+    if (!client || !isAttachedDaemon(client)) return;
     const current = activeSelection();
     setOutput(null);
     setPending((previous) => ({
@@ -160,7 +163,7 @@ export function useConnectorTest(
       names: new Set(previous?.client === client && previous.current() ? previous.names : []).add(name),
     }));
     try {
-      await testConnector(userCaller, name, current, (status) => setOutput({ client, current, result: { name, status } }), refresh);
+      await testConnector(caller, name, current, (status) => setOutput({ client, current, result: { name, status } }), refresh);
     } catch (failure) {
       if (current()) setError(message(failure));
     } finally {

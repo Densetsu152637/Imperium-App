@@ -8,13 +8,14 @@ import type { EnvironmentInfo, LocalModelListResult, ModelListResult, SessionMer
 import type { DaemonClient, SessionState } from "@imperium/client";
 import type { ConfirmOptions } from "@imperium/ui";
 
-import { turnCallerFor, userCaller } from "../../daemon/userCall";
+import { turnCallerFor, wideningCaller } from "../../daemon/userCall";
 import type { Report } from "../useFailures";
+import type { BudgetPrompt } from "./sendAttempts";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
 /** The merge dialog's state: the branch, the daemon's dry run (then the merge's own result) and why it refused. */
-export type Merging = { branch: string; result: SessionMergeResult | null; error: string | null; busy: boolean } | null;
+export type Merging = { client: DaemonClient; branch: string; result: SessionMergeResult | null; error: string | null; busy: boolean } | null;
 
 /** The session search hit to scroll to, until another session is chosen. */
 export type SearchFocus = { sessionId: string; index: number; nonce: number } | null;
@@ -45,6 +46,7 @@ export type SessionCtx = {
   setSearchFocus: Setter<SearchFocus>;
   /** Asks the user a yes/no question in the app's own dialog. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
+  askSendBudget: (prompt: BudgetPrompt, source: DaemonClient) => Promise<boolean>;
   report: Report;
   fail: (title: string) => (error: unknown) => void;
 };
@@ -54,11 +56,11 @@ export const notConnected = () => new Error("Imperium Core is not connected.");
 
 /**
  * The connection a turn in `sessionId` is started or steered on (`turnCallerFor`): the app's own
- * (`userCaller`) when the daemon's summary says the session reaches further than a plain one,
- * else the webview's.
+ * when the daemon's summary says the session reaches further than a plain one, else the
+ * webview's. On a server both are the window's connection (`wideningCaller`).
  */
-export const turnCaller = (ctx: SessionCtx, sessionId: string, daemon: Pick<DaemonClient, "call">) =>
-  turnCallerFor(ctx.sessionsRef.current[sessionId]?.summary, userCaller, daemon);
+export const turnCaller = (ctx: SessionCtx, sessionId: string, daemon: Pick<DaemonClient, "call" | "daemon">) =>
+  turnCallerFor(ctx.sessionsRef.current[sessionId]?.summary, wideningCaller(daemon), daemon);
 
 /** Changes one session's state here, if it is listed. */
 export const changeSession = (ctx: SessionCtx, id: string, change: (session: SessionState) => SessionState) =>

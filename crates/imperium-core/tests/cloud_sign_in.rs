@@ -4,13 +4,14 @@
 //! The built-in host is process-wide (`cloud_host::set_test_default`), so the tests here run one
 //! at a time.
 
+mod common;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::routing::post;
 use imperium_cloud_client::routes;
 use imperium_cloud_fake::{AuthorizeOutcome, DeviceOutcome, FakeCloud};
 use imperium_config::{CloudSecret, CloudSecrets, MemorySecrets, Paths, SecretStore};
@@ -129,8 +130,7 @@ async fn call(
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(later)) => later.await,
@@ -927,9 +927,7 @@ fn hides_body(text: &str) -> bool {
 /// A model that first runs `run_command` with `arguments` (JSON) and then answers with `key`
 /// split across two pieces of text; it keeps what it was sent.
 async fn scripted_model(arguments: String, key: String, bodies: Arc<Mutex<Vec<String>>>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |body: Bytes| {
+    common::http::serve_completions(move |body: Bytes| {
             let key = key.clone();
             let arguments = arguments.clone();
             let bodies = Arc::clone(&bodies);
@@ -955,12 +953,7 @@ async fn scripted_model(arguments: String, key: String, bodies: Arc<Mutex<Vec<St
                 text.push_str("data: [DONE]\n\n");
                 ([("content-type", "text/event-stream")], text)
             }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 /// A daemon whose default model is the scripted one at `url`.

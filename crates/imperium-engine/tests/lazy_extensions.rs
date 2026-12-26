@@ -3,6 +3,8 @@
 //! `activate_plugin` (not before), a resumed session restores both, and eager settings load
 //! them up front.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,9 +12,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_extensions::Sources;
-use imperium_models::Endpoint;
 use imperium_protocol::session::{ExtensionKind, SessionEvent};
 use imperium_tools::Workspace;
 use imperium_workflow::{ContextIndex, Pack};
@@ -177,52 +178,17 @@ fn start_with_pack(
         Arc::new(ContextIndex::new(vec![pack], project).with_skills(Arc::new(loader)))
     });
     Session::spawn(SessionConfig {
-        id: "lazy".into(),
-        workspace: Workspace::new(project).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
+        model: Some(common::openai_model("model", model_url)),
         extensions,
-        memory: None,
         context,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved: vec![LOOKUP.into()],
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 10,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.join(".journal.jsonl"),
+        ..common::session_config(
+            "lazy".into(),
+            Workspace::new(project).unwrap(),
+            project.join(".journal.jsonl"),
+        )
     })
     .unwrap()
 }

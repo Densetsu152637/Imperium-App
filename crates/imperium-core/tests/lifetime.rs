@@ -4,6 +4,8 @@
 //! These run an in-process daemon with a short grace period, and ask `shutdown_requested`
 //! whether it decided to exit; the last test starts the real `imperium-core` binary.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,9 +227,7 @@ async fn an_enabled_schedule_holds_the_daemon_and_a_disabled_one_does_not() {
 
 /// A model that answers after `delay`, so a turn is running for a while.
 async fn slow_model(delay: Duration) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move || async move {
+    common::http::serve_completions(move || async move {
             tokio::time::sleep(delay).await;
             (
                 [("content-type", "text/event-stream")],
@@ -237,12 +237,7 @@ async fn slow_model(delay: Duration) -> String {
                     "data: [DONE]\n\n",
                 ),
             )
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 #[tokio::test]

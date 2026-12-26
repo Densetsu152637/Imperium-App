@@ -5,6 +5,8 @@
 //! Every session here runs in `full` mode with an ask rule for [`ASKED`]: that write asks, and
 //! every other write runs without a question.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,9 +17,8 @@ use axum::{Json, Router};
 use imperium_api::{PermissionMode, PermissionRule, RuleAction};
 use imperium_config::{HarnessMode, HarnessSettings};
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, compile};
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_extensions::{ConfiguredHook, Extensions, Sources};
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{PermissionDecision, ROOT_AGENT, SessionEvent};
 use imperium_script::{Call, FakeAnswer, FakeRunner, FakeStep, MontyObject, ScriptRunner};
@@ -149,44 +150,9 @@ fn start_with(
         .with_permissions(permissions);
     Session::spawn_with(
         SessionConfig {
-            id: "plain-no".into(),
-            workspace,
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url,
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
+            model: Some(common::openai_model("m", url)),
             extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 20,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: HarnessSettings {
                 dereference: HarnessMode::Off,
                 state: HarnessMode::Off,
@@ -195,13 +161,7 @@ fn start_with(
                 code_mode: HarnessMode::On,
                 ..HarnessSettings::default()
             },
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.join("s.jsonl"),
+            ..common::session_config("plain-no".into(), workspace, journal.join("s.jsonl"))
         },
         options,
     )

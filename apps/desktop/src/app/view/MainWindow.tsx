@@ -20,7 +20,8 @@ export function MainWindow({ app, view }: { app: AppModel; view: WorkspaceView }
   const { status, client, isDetached, confirmDialog } = state;
   const { settings, changeSettings } = state.settingsModel;
   const { failureToasts, dismissFailureToast } = state.failures;
-  const { connect, daemon, appRoot } = link;
+  const { connect, selectServer, daemon, appRoot } = link;
+  const { setSettingsRequest, setShowSettings } = state.overlays;
   const installedMods = (state.data.mods?.mods ?? []).map((mod) => mod.id);
   const environmentName = environmentById(state.envs.environments, state.envs.envId)?.name ?? null;
   return (
@@ -33,7 +34,18 @@ export function MainWindow({ app, view }: { app: AppModel; view: WorkspaceView }
           <SessionDialogs app={app} />
           <ModelDialogs app={app} />
           <EnvironmentDialog app={app} />
-          {status.kind !== "connected" && <ConnectionBanner status={status} onConnect={connect} daemon={daemon} />}
+          {status.kind !== "connected" && (
+            <ConnectionBanner
+              status={status}
+              onConnect={connect}
+              daemon={daemon}
+              onUseLocal={() => void selectServer(null)}
+              onOpenServers={() => {
+                setSettingsRequest({ section: "servers" });
+                setShowSettings(true);
+              }}
+            />
+          )}
           <FailureToasts toasts={failureToasts} onDismiss={dismissFailureToast}>
             {/* Every model download, wherever it started, until it ends (models/downloads). */}
             {!isDetached && <DownloadTray client={client} />}

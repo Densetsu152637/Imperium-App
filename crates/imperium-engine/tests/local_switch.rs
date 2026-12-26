@@ -1,6 +1,8 @@
 //! A choice of a hosted model counts only for the task it was made for: after a session is
 //! switched to a local model, nothing new goes to a subagent that runs hosted without one.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -103,10 +105,7 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, chat.merge(measurement)).await });
-    url
+    common::serve_chat(chat.merge(measurement)).await
 }
 
 #[derive(Debug)]
@@ -202,8 +201,6 @@ fn start_session(dir: &std::path::Path, url: &str, rule: RoutingRule, resume: bo
         }
     };
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(root_model),
         catalog: vec![row],
         routing: imperium_config::RoutingSettings {
@@ -211,35 +208,14 @@ fn start_session(dir: &std::path::Path, url: &str, rule: RoutingRule, resume: bo
             rules: vec![rule],
             ..Default::default()
         },
-        clients: Default::default(),
         local: Some(Arc::new(Runtime(url.into())) as Arc<dyn LocalModels>),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
 }

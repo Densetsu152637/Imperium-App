@@ -1,17 +1,19 @@
 //! Permission requests and questions after a daemon restart: an answer to one from before it is
 //! refused, and a new request has an id of its own.
 
-use std::path::Path;
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::rpc::immediate_result_id_1 as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
+use imperium_core::Connection;
 use imperium_engine::Session;
-use imperium_protocol::jsonrpc::{ErrorObject, Outcome, codes};
+use imperium_protocol::jsonrpc::codes;
 use imperium_protocol::session::SessionEvent;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// A model that always asks to write a file.
 async fn writing_model() -> String {
@@ -19,40 +21,10 @@ async fn writing_model() -> String {
     let chunk = json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1",
         "function": {"name": "write_file", "arguments": arguments}}]}}]});
     let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move || async move { ([("content-type", "text/event-stream")], body) }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match handled.response.expect("an immediate reply").outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error),
-    }
+    common::http::serve_completions(move || async move {
+        ([("content-type", "text/event-stream")], body)
+    })
+    .await
 }
 
 /// Sends a message and waits for the id of the request its file write raises.

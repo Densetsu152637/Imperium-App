@@ -3,6 +3,11 @@
 //! saved with the old single persistent session gets it back as an agent, history and all; and
 //! the deprecated `persistent_agent` field still works for one protocol minor.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::http::sse;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,10 +21,6 @@ use tokio::net::TcpListener;
 
 type Log = Arc<Mutex<Vec<Value>>>;
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// Opens (`send(true)`) the sessions the fake model holds back.
 type Gate = Arc<tokio::sync::watch::Sender<bool>>;
 
@@ -30,9 +31,7 @@ async fn fake_model(log: Log) -> String {
 }
 
 async fn fake_model_gated(log: Log, gate: Gate) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
             let log = Arc::clone(&log);
             let gate = Arc::clone(&gate);
             async move {
@@ -63,34 +62,11 @@ async fn fake_model_gated(log: Log, gate: Gate) -> String {
                 };
                 ([("content-type", "text/event-stream")], reply)
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
+        }).await
 }
 
 fn try_call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     match handled.response {
         Some(Response {
             outcome: Outcome::Result(value),
@@ -1053,15 +1029,7 @@ fn daemon_with(home: &std::path::Path, base_url: &str, extra: &str) -> Arc<Daemo
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
@@ -1263,15 +1231,7 @@ async fn an_agent_that_failed_to_start_says_why_and_starts_once_a_default_model_
     let file = paths.user_config_file();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, &config).unwrap();
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state = DaemonState::new(paths, settings, None);
     let mut connection = connect(&state);
     let id = new_environment(&mut connection, folder.path());

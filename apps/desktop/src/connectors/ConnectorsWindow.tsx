@@ -12,6 +12,7 @@ import { Notice } from "@imperium/ui";
 import { Dialog } from "../components/Dialog";
 import { IconButton } from "../components/IconButton";
 import { Tabs, tabPanelProps } from "../components/Tabs";
+import { isAttachedDaemon, userCaller, wideningCaller } from "../daemon/userCall";
 import { ConnectorContent, type Tab, type View } from "./ConnectorContent";
 import { useConnectorActions, useConnectorInventory, useConnectorTest } from "./useConnectorInventory";
 
@@ -30,15 +31,18 @@ export function ConnectorsWindow({
   /** Opens the Plugins window (marketplaces and plugin browse), which this one leaves. */
   onManagePlugins?: () => void;
 }) {
+  // A server answers connector changes on this window's own connection; the app's reaches only the local daemon.
+  const serverMode = client?.daemon?.server === true;
+  const connectorCaller = client ? wideningCaller(client) : userCaller;
   const [tab, setTab] = useState<Tab>(initialTab);
   const [view, setView] = useState<View>({ kind: "list" });
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const inventory = useConnectorInventory(client);
-  const actions = useConnectorActions(client, inventory);
+  const actions = useConnectorActions(client, connectorCaller, inventory);
   const { installed, error, setError } = inventory;
   const { replaceServer, restartNeeded } = actions;
-  const manualTest = useConnectorTest(client, inventory);
+  const manualTest = useConnectorTest(client, connectorCaller, inventory);
   const idBase = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -57,6 +61,8 @@ export function ConnectorsWindow({
 
   /** After a save: show it as installed and check that it starts. */
   const saved = (server: McpServerInfo) => {
+    // The window may have moved to another daemon while this one saved.
+    if (!client || !isAttachedDaemon(client)) return;
     replaceServer(server);
     setView({ kind: "list" });
     setTab("installed");
@@ -100,6 +106,8 @@ export function ConnectorsWindow({
       <div ref={bodyRef} className="connectors-body" {...tabPanelProps(idBase, tab)}>
         <ConnectorContent
           client={client}
+          caller={connectorCaller}
+          serverMode={serverMode}
           environment={environment}
           view={view}
           tab={tab}

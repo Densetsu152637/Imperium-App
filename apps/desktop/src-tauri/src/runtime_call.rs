@@ -70,7 +70,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: &[&str] = &[
+const METHODS: [&str; 88] = [
     "runtime.install",
     "runtime.update",
     "runtime.set_server",
@@ -285,7 +285,7 @@ pub async fn runtime_user_call<R: Runtime>(
     // names the one it is attached to (its per-launch token), which may be another (a URL and
     // token typed in). A call meant for another daemon is refused, never made here: an approval
     // by number would answer an unrelated request.
-    attached_daemon_is_local(&daemon)?;
+    attached_daemon_is_local(&window, &daemon)?;
     let mut client = connect(app.package_info().version.to_string()).await?;
     match tokio::time::timeout(limit(&method, &params), client.call_value(&method, params)).await {
         Ok(Ok(value)) => Ok(value),
@@ -300,7 +300,11 @@ pub async fn runtime_user_call<R: Runtime>(
 /// it first (`runtime_user_call`, `session_erase`, `plugin_approve`, `auto_merge_enable`,
 /// `browser_control`, `browser_act`, `mod_load_trusted`), so a session, plugin, pull request or
 /// mod named for another daemon is never acted on here.
-pub(crate) fn attached_daemon_is_local(daemon: &str) -> Result<(), String> {
+pub(crate) fn attached_daemon_is_local<R: Runtime>(
+    window: &WebviewWindow<R>,
+    daemon: &str,
+) -> Result<(), String> {
+    crate::remote_servers::refuse_local(window)?;
     let local = local_endpoint()?;
     attached_to_local(daemon, &local.token)
 }
@@ -441,7 +445,8 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                text.matches("attached_daemon_is_local(&daemon)").count(),
+                text.matches("attached_daemon_is_local(&window, &daemon)")
+                    .count(),
                 commands,
                 "{file}"
             );

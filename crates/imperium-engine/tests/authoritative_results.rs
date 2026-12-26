@@ -2,6 +2,10 @@
 //! line. Text never earns the mark, outside providers cannot set it, and it changes nothing
 //! about permissions, hooks or approvals.
 
+mod common;
+
+use common::sse;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -131,10 +135,6 @@ async fn serve(app: Router) -> String {
     url
 }
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// A model that makes `calls` in its first step, then answers. Every request is kept.
 async fn model(calls: Vec<(&'static str, Value)>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let requests: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -201,8 +201,6 @@ async fn turn(
     let (base_url, requests) = model(calls).await;
     let permissions = Permissions::new(SharedRules::new(setup.rules), SharedRules::default());
     let session = Session::spawn(SessionConfig {
-        id: "authority".into(),
-        workspace: Workspace::new(dir).unwrap().with_permissions(permissions),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint: Endpoint {
@@ -216,40 +214,18 @@ async fn turn(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
         tools,
-        notices: Vec::new(),
         extensions: setup.extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: HarnessSettings {
             parallel_reads: setup.parallel_reads,
             ..HarnessSettings::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "authority".into(),
+            Workspace::new(dir).unwrap().with_permissions(permissions),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

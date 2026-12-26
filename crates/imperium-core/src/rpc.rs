@@ -807,14 +807,48 @@ fn to_value(result: &impl Serialize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperium_config::{Config, Layer, Paths};
+    use imperium_config::{Config, Layer, MemorySecrets, Paths};
     use imperium_protocol::jsonrpc::Outcome;
 
     fn connection() -> Connection {
+        connection_with_memory_secrets().0
+    }
+
+    fn connection_with_memory_secrets() -> (Connection, Arc<MemorySecrets>) {
         let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
         // Environments are saved in the data folder, so each connection gets its own.
         let home: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-        Connection::new(DaemonState::new(Paths::under(home.path()), settings, None))
+        let secrets = Arc::new(MemorySecrets::new());
+        let connection = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            secrets.clone(),
+        ));
+        (connection, secrets)
+    }
+
+    #[test]
+    fn fixture_connections_keep_secrets_in_separate_memory_stores() {
+        use imperium_config::{SecretName, SecretStore};
+
+        let (first, first_memory) = connection_with_memory_secrets();
+        let (second, second_memory) = connection_with_memory_secrets();
+        let first_memory: Arc<dyn SecretStore> = first_memory;
+        let second_memory: Arc<dyn SecretStore> = second_memory;
+        let first_store = first.state.secrets();
+        let second_store = second.state.secrets();
+        // Confirm both backends before doing any secret I/O.
+        assert!(Arc::ptr_eq(first_store, &first_memory));
+        assert!(Arc::ptr_eq(second_store, &second_memory));
+
+        let name: SecretName = "rpc-fixture-isolation".parse().unwrap();
+        first_store.store(&name, "first connection").unwrap();
+        assert_eq!(
+            first_store.load(&name).unwrap().as_deref(),
+            Some("first connection")
+        );
+        assert_eq!(second_store.load(&name).unwrap(), None);
     }
 
     fn result_of(handled: &Handled) -> Value {

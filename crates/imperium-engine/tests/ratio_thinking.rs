@@ -3,6 +3,8 @@
 //! session's; a hosted model's calls carry what they always did; and what the
 //! session is told when a profile goes on after the answer.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -155,8 +157,6 @@ fn start(
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(dir.path()).unwrap(),
             model: Some(ResolvedModel {
                 spec: "llamacpp:m".into(),
                 endpoint: Endpoint {
@@ -170,37 +170,13 @@ fn start(
                 kind: "llamacpp".into(),
                 reasoning: Some(true),
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
             local: Some(Arc::clone(runtime) as Arc<dyn LocalModels>),
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 8,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
-            harness: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: dir.path().join(".sessions/s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir.path()).unwrap(),
+                dir.path().join(".sessions/s.jsonl"),
+            )
         },
         SessionOptions {
             ratio_harness: Some(Arc::new(harness)),

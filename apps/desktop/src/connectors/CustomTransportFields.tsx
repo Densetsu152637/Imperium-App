@@ -107,7 +107,7 @@ export function SecretEnvironmentFields({ base, secretRows, setSecretRows, probl
 
 export function RemoteUrlFields({
   base, urlField: [url, setUrl], headersField: [headers, setHeaders],
-  bearerField: [bearer, setBearer], clearBearer, setClearBearer, existingBearer, problems, clear,
+  bearerField: [bearer, setBearer], clearBearer, setClearBearer, existingBearer, serverMode, problems, clear,
 }: {
   base: string;
   urlField: TextField;
@@ -116,6 +116,7 @@ export function RemoteUrlFields({
   clearBearer: boolean;
   setClearBearer: (clear: boolean) => void;
   existingBearer?: string | null;
+  serverMode: boolean;
   problems: FieldProblems;
   clear: (key: string) => void;
 }) {
@@ -134,7 +135,7 @@ export function RemoteUrlFields({
           spellCheck={false}
         />
       </Field>
-      <Field
+      {!serverMode && <Field
         label="Bearer token"
         hint={
           <>
@@ -150,8 +151,8 @@ export function RemoteUrlFields({
           placeholder={existingBearer ? "Saved · type to replace" : "optional"}
           onChange={(event) => setBearer(event.target.value)}
         />
-      </Field>
-      {existingBearer && (
+      </Field>}
+      {!serverMode && existingBearer && (
         <label className="inline-check">
           <input type="checkbox" checked={clearBearer} onChange={(event) => setClearBearer(event.target.checked)} /> Don't send the saved token
         </label>

@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import type { McpSaveResult, McpServerConfig, McpServerInfo } from "@imperium/protocol";
 import { Field } from "../components/Field";
 import { Select } from "../components/Select";
-import { userCaller } from "../daemon/userCall";
+import { userCaller, type Caller } from "../daemon/userCall";
 import { message, missingSecretIndex, nameProblem, urlProblem } from "./common";
 import { FormShell, focusField } from "./FormParts";
 
@@ -124,12 +124,17 @@ function validateConnector({
 
 export function CustomForm({
   editing,
+  caller = userCaller,
+  serverMode = false,
   taken,
   onBack,
   onSaved,
 }: {
   editing: McpServerInfo | null;
   taken: Set<string>;
+  caller?: Caller;
+  /** A server keeps its own secrets: none can be entered or cleared from here. */
+  serverMode?: boolean;
   onBack: () => void;
   onSaved: (server: McpServerInfo) => void;
 }) {
@@ -167,7 +172,7 @@ export function CustomForm({
     });
     setBusy(true);
     try {
-      const result = await userCaller.call<McpSaveResult>("mcp.save", { name, config: next, secrets, create: !editing });
+      const result = await caller.call<McpSaveResult>("mcp.save", { name, config: next, secrets, create: !editing });
       onSaved(result.server);
     } catch (failure) {
       setError(message(failure));
@@ -200,13 +205,13 @@ export function CustomForm({
             base={base} commandField={[command, setCommand]} argsField={[args, setArgs]}
             envField={[env, setEnv]} problems={problems} clear={clear}
           />
-          <SecretEnvironmentFields {...{ base, secretRows, setSecretRows, problems, clear }} />
+          {!serverMode && <SecretEnvironmentFields {...{ base, secretRows, setSecretRows, problems, clear }} />}
         </>
       ) : (
         <RemoteUrlFields
           base={base} urlField={[url, setUrl]} headersField={[headers, setHeaders]}
           bearerField={[bearer, setBearer]} clearBearer={clearBearer} setClearBearer={setClearBearer}
-          existingBearer={config?.bearer_secret} problems={problems} clear={clear}
+          existingBearer={config?.bearer_secret} serverMode={serverMode} problems={problems} clear={clear}
         />
       )}
       <ConnectorOptions {...{ base, allow, setAllow, timeout, setTimeoutSeconds, problems, clear }} />

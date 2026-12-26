@@ -1,6 +1,10 @@
 //! An MCP server's sampling request during a tool call: refused unless the server's config
 //! allows it, then always asked of the user, then answered by the session's model.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -62,10 +66,6 @@ async fn mcp_server(replies: Arc<Mutex<Vec<Value>>>) -> String {
         }),
     );
     format!("{}/mcp", serve(app).await)
-}
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
 /// The session's model: calls `work`, writes "teal" when asked without tools (the sampled
@@ -199,8 +199,6 @@ async fn run(options: Options) -> Outcome {
     let replies = Arc::new(Mutex::new(Vec::new()));
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "sampling".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint: Endpoint {
@@ -218,10 +216,6 @@ async fn run(options: Options) -> Outcome {
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
         tools: vec![Arc::new(McpTools::new(vec![ServerSpec {
             caps: Default::default(),
             read_only: Vec::new(),
@@ -235,21 +229,8 @@ async fn run(options: Options) -> Outcome {
             timeout: Duration::from_secs(5),
             sampling,
         }]))],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved,
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: match (budget_blocks, remaining_usd) {
             (true, _) => Some(Arc::new(BlockAfterApproval(Arc::clone(&armed)))
                 as Arc<dyn imperium_engine::BudgetGate>),
@@ -258,16 +239,12 @@ async fn run(options: Options) -> Outcome {
             }
             (false, None) => None,
         },
-        auto_compact: false,
-        auto_compact_at: None,
-        keep_agent_state: true,
         attended,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "sampling".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

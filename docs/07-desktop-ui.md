@@ -485,6 +485,48 @@ is read again when the connection returns.
   to the source at the slide's line. Links and images follow the preview's rules.
 - The panel is built in: mods cannot wrap or replace it, and it takes no modules.
 
+## Desktop server connections
+
+Open **Settings → Servers** to add, test, connect to, or remove a saved server profile. **Use local
+daemon** returns the workspace to the daemon on this computer. The app remembers the selected
+profile name and opens a fresh authenticated connection after restart or Retry.
+
+- For pinned TLS, use the listener's `wss://` address and the key pin printed by
+  `imperium server info`. After you add the server, its row shows the
+  `imperium secret set remote.desktop.…` command for its bearer. Run it on the desktop computer
+  before testing and enter the bearer at its hidden prompt. The secret's name is derived from the
+  profile name, address and key pin together, so a bearer is never looked up for another address
+  or key: a profile with either changed needs its own. The desktop reads the native store each
+  time it connects. A malformed or mismatched pin stops the connection before an authenticated
+  upgrade.
+- On Unix, **SSH socket** uses a destination from OpenSSH and the absolute host folder that
+  contains `endpoint.json` and `daemon.sock`. Set up the known host and SSH agent first.
+  The app and CLI use the same server argument builders. The app reads the endpoint and opens
+  its own private forward without starting the server. It stores no bearer. On Windows use
+  pinned TLS.
+- Profile files under the desktop configuration directory contain the name, transport and
+  address or folder, with the TLS key pin when applicable. Removing a profile deletes its
+  TLS bearer from the native store and then that metadata. If the store refuses, the profile stays
+  listed and Settings shows the error.
+
+The native connection holds the bearer and relays RPC and notifications to its window through
+an opaque handle. The **Server** badge comes from the authenticated daemon handshake. A server
+offers session archiving and turning existing auto-merge off. The desktop omits permanent session
+erasure, moves between projects, browser takeover, auto-merge enable and method selection,
+plugin and skill approval, mod trust, connector sign-in, and the container isolation tier.
+Branch merge previews and confirmations go to the selected server, and so do new sessions,
+messages, permission answers with their saved rules, approvals, mode changes, and confirmed
+commits and pull requests. Permissions, Budgets and the daemon settings only the user may change
+are shown read-only with the reason, since the desktop saves them on this computer's daemon alone.
+While a server cannot be reached, the banner offers Retry, **Use local daemon** and **Server
+settings**.
+
+In the server package, an agent command in the default isolation tier cannot read
+`/run/secrets`, the daemon's data folder, `/run/imperium/endpoint.json` or the credential files
+`~/.ssh/id_*`, `~/.config/gh/hosts.yml` and `~/.git-credentials`. The operator mounts secrets
+read-only on the server. The Plugins window lists the required Docker secret paths and their
+availability.
+
 ## Shell
 
 Tauri 2 with a React + TypeScript + Vite frontend. The Tauri Rust side is thin: it attaches to a
@@ -1793,7 +1835,8 @@ App settings, the layout (panel sizes, closed panels, the selected environment a
 and the last-known sessions are files in `desktop/` inside Imperium's config folder, beside the
 daemon's `config.toml`, so they persist across updates and reinstalls. The workspace is always
 shown: while the daemon is away, a bar above it offers to start or reach it and the lists show
-the sessions as last seen.
+the sessions as last seen. Send is disabled with the reason “Imperium Core is not connected.”
+The draft stays in the composer and can be sent manually when the connection returns.
 
 ### Installing a mod (implemented)
 
@@ -1971,9 +2014,13 @@ meter in the session footer, a small gauge mark shows when a budget over the ses
 its environment, or its model's endpoint or model) is past an alert threshold: amber with the
 share, red once used up; its tooltip lists each such budget, its usage, when it resets, and
 whether new turns ask or are blocked. Sending a message while a budget that asks is used up opens
-a confirmation; *Send anyway* sends it (`confirm_budget`), and a / command run past such a budget
-asks in a ConfirmDialog (*Run anyway* or *Don't run*). A blocked turn says which budget blocks
-it and when it resets.
+an inline confirmation for that message. *Send anyway* resubmits the original message, mode and
+attachments with `confirm_budget`. *Don't send* returns the draft for editing. A refused confirmed
+send also returns the draft, using *Restore failed draft* if the composer already contains new input.
+Each decision belongs to the message that prompted it, even when several messages are waiting.
+If the connection changes, return the pending draft to the composer and send it again.
+A / command run past such a budget asks in a ConfirmDialog (*Run anyway* or *Don't run*).
+A blocked turn says which budget blocks it and when it resets.
 
 ## Environments and sessions (implemented)
 
@@ -2088,8 +2135,9 @@ repository (`environments.list` and `environments.changed` name those in `git`).
 or Ctrl+Enter, as set in Settings) creates the session with `session.create` (`environment_id`,
 `model`, `worktree`, `harness`) and sends the message to it; the send button alone starts it without one.
 An environment with no folders, or none at all, disables sending with the reason beside the
-options, and a refused `session.create` shows the daemon's explanation above the box. A
-session started without a model keeps its message queued until one is picked
+options, and a refused `session.create` shows the daemon's explanation above the box. If the session
+opens but the first send fails, its draft is available in that session's composer. A session
+started without a model keeps its message queued until one is picked
 ([worktrees](14-projects-and-automation.md#worktrees)).
 
 **Ratio profile picker (implemented, PROFILE-PICK).** The new-session footer's *Profile* select
@@ -2810,6 +2858,13 @@ The list follows `queue_changed`, so every window, detached panels included, sho
 queue, and it empties as messages are delivered. In the transcript a steered message is a user
 bubble with an accent edge where the agent read it, labelled *Steered*, or *Steered — N
 subagents paused* when it paused any.
+
+If the daemon refuses a message or a built-in slash command fails, the app shows the error
+and returns the draft and its attachment chips to the same session's empty composer. A subagent's
+composer follows the same offline and recovery behavior for messages and follow-ups. If newer text
+or attachments already occupy the composer, they stay in place and a notice
+offers **Restore failed draft** once the composer is empty. The action fills the composer
+for review. Use Send to retry. Failed drafts last for the life of the window.
 
 **Context breakdown (implemented):** the footer's context meter shows how full the root
 agent's context was on its latest model call, as a slim bar (amber from 70%, red from 90%) and

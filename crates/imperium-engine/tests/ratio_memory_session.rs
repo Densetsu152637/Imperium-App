@@ -3,6 +3,8 @@
 //! the user is asked, what ran, and what the program was told. No model is called: every program
 //! is a `@turn` entry that makes the calls itself.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,12 +18,11 @@ use imperium_engine::ratio::{
     Harness, HarnessTape, HarnessTurn, HarnessWatch, Keys, MemoryJournal, compile,
 };
 use imperium_engine::{
-    BranchedSession, CheckpointError, ResolvedModel, Session, SessionConfig, SessionMemory,
-    SessionOptions, TurnCheckpoints,
+    BranchedSession, CheckpointError, Session, SessionConfig, SessionMemory, SessionOptions,
+    TurnCheckpoints,
 };
 use imperium_memory::environment::EnvironmentMemory;
 use imperium_memory::{NewEntry, Scope, Store};
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, Secrecy, SharedRules};
 use imperium_protocol::session::{PermissionDecision, ROOT_AGENT, SessionEvent};
 use imperium_script::{Call, FakeAnswer, FakeRunner, FakeStep, MontyObject, ScriptRunner};
@@ -341,57 +342,23 @@ pub harness turn(turn: Turn) -> Reply
     };
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(&root).unwrap().with_permissions(permissions),
             // Called by a subagent only.
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: setup.model_url.clone(),
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
+            model: Some(common::openai_model("m", setup.model_url.clone())),
             tools: vec![Arc::new(Install(Arc::clone(&installed))) as Arc<dyn ToolProvider>],
-            notices: Vec::new(),
-            extensions: Default::default(),
             memory: Some(SessionMemory {
                 store: store.clone(),
                 settings: imperium_config::MemorySettings::default(),
                 environment,
             }),
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: setup.max_steps,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
             attended: setup.attended,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness,
-            background: None,
             checkpoints: files.clone().map(|files| files as Arc<dyn TurnCheckpoints>),
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: data.path().join("s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(&root).unwrap().with_permissions(permissions),
+                data.path().join("s.jsonl"),
+            )
         },
         options,
     )

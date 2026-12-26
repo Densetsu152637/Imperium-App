@@ -5,9 +5,13 @@
 //! and SIGTERM runs the daemon's shutdown. Auto-merge's refusal is tested with the fake GitHub in
 //! `pr_automerge.rs`, the nested-PID-namespace rule in `peer.rs` and `app_identity`.
 
+mod common;
+
+use common::rpc::response_id_5 as call;
+use common::rpc::result;
+
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use imperium_config::{Config, Layer, Paths, Settings, Source};
 use imperium_core::{Connection, DaemonState};
@@ -42,31 +46,12 @@ fn daemon_with(change: impl FnOnce(&mut Settings)) -> (Arc<DaemonState>, tempfil
     (state, home)
 }
 
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": 5, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
-}
-
 async fn connect(state: &Arc<DaemonState>) -> (Connection, Value) {
     let mut connection = Connection::new(Arc::clone(state));
     let handshake = json!({"client": {"name": "test", "version": "0"},
                            "protocol": imperium_protocol::PROTOCOL_VERSION});
     let shaken = result(call(&mut connection, "system.handshake", handshake).await);
     (connection, shaken)
-}
-
-fn result(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
 }
 
 /// Asserts `-32010` with `feature` in the error's data, and answers the message.
@@ -445,6 +430,7 @@ async fn without_server_mode_the_calls_are_judged_as_before() {
 #[test]
 fn sigterm_runs_the_shutdown_and_removes_the_endpoint_and_the_socket() {
     use std::process::{Command, Stdio};
+    use std::time::Duration;
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path());
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_imperium-core"))

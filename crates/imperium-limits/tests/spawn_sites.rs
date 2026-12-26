@@ -33,12 +33,13 @@ const BROWSER: &str = "Unix uses the browser cap unit. Windows adopts the real s
 const ALLOWED: &[(&str, usize, &str)] = &[
     ("apps/desktop/src-tauri/src/browser.rs", 5, ONE_SHOT),
     ("apps/desktop/src-tauri/src/daemon.rs", 2, USER),
+    ("apps/desktop/src-tauri/src/remote_servers/ssh.rs", 2, USER),
     ("apps/desktop/src-tauri/src/reveal.rs", 7, ONE_SHOT),
     ("crates/imperium-cli/src/autostart.rs", 2, USER),
     ("crates/imperium-cli/src/pack.rs", 1, USER),
     // `stty`, for the keys of `imperium pet` in the user's own terminal.
     ("crates/imperium-cli/src/pet.rs", 1, USER),
-    ("crates/imperium-cli/src/remote.rs", 3, USER),
+    ("crates/imperium-cli/src/remote.rs", 4, USER),
     ("crates/imperium-client/src/launch.rs", 3, USER),
     (
         "crates/imperium-core/src/autofix/git_fixture.rs",

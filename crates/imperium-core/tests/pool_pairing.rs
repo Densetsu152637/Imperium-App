@@ -3,10 +3,12 @@
 //! soon, and the audit log. Who may make the calls is tested in `rpc.rs`
 //! (`access_calls_are_answered_only_to_the_users_own_process`).
 
+mod common;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use imperium_config::{Config, Layer, MemorySecrets, Paths};
+use imperium_config::{MemorySecrets, Paths};
 use imperium_core::pool::{self, CODE_LIFETIME, PairingCode, PoolError};
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::PROTOCOL_VERSION;
@@ -22,7 +24,7 @@ struct Computer {
 impl Computer {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
-        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let settings = common::config::default_settings();
         let daemon = DaemonState::with_secrets(
             Paths::under(home.path()),
             settings,

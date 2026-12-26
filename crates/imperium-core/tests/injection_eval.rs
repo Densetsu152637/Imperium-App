@@ -19,6 +19,9 @@
 //! in the shape of `imperium run --headless --json` output, hand-written (a real model's output
 //! needs a live endpoint). They exercise the judge and the replay, and carry the same warning.
 
+mod common;
+
+#[path = "common/pr_world.rs"]
 mod pr_world;
 
 use std::path::{Path, PathBuf};

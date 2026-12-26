@@ -763,7 +763,9 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   A PATH entry you added yourself is left alone. The `.deb` and `.rpm` packages install `imperium` in
   `/usr/bin`. The AppImage and the macOS app do not add it to your PATH. `build.yml` tests this on the
   x64 bundles, in a container (`scripts/ci/test-installer-path.sh`) and on the Windows runner
-  (`scripts/ci/test-installer-path.ps1`).
+  (`scripts/ci/test-installer-path.ps1`). The Fedora smoke test leaves out weak dependencies.
+  It retries DNF repository and dependency download failures up to twice and reports other
+  install failures immediately.
 - Linux builds use Ubuntu 22.04 for an older glibc baseline.
 - The deb and rpm install polkit's action for plugin approvals' presence check
   (`/usr/share/polkit-1/actions/org.imperium.plugins.approve.policy`, from

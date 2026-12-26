@@ -3,6 +3,8 @@
 //! after repeated fallbacks, stays on this machine for a local session, and journals every
 //! decision.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -271,43 +273,24 @@ fn start_with_configured_workspace(
     let workspace = configure(Workspace::new(dir).unwrap().with_permissions(permissions));
     let session = Session::spawn_with(
         SessionConfig {
-            id: format!("auto-{number}"),
-            workspace,
             model: Some(setup.model),
             catalog: setup.catalog,
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
             local: setup.local,
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
             context: setup.context,
             enforce: imperium_config::Enforce::Off,
-            pre_approved: Vec::new(),
-            launcher: None,
             resume: setup.resume.is_some(),
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 10,
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            auto_compact: false,
-            auto_compact_at: None,
             attended: setup.attended,
-            attachments: Default::default(),
             auto_permissions: setup.settings,
-            harness: Default::default(),
             keep_agent_state: false,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: setup
-                .resume
-                .clone()
-                .unwrap_or_else(|| dir.join(format!(".journal-{number}.jsonl"))),
+            ..common::session_config(
+                format!("auto-{number}"),
+                workspace,
+                setup
+                    .resume
+                    .clone()
+                    .unwrap_or_else(|| dir.join(format!(".journal-{number}.jsonl"))),
+            )
         },
         imperium_engine::SessionOptions {
             permission_envelope,

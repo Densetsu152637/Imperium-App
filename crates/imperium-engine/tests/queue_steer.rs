@@ -6,13 +6,16 @@
 //! running subagents, which can then be resumed from their saved state or cancelled. The user
 //! can also steer and queue for a running subagent directly, as the desktop's agent view does.
 
+mod common;
+
+use common::until;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
 use imperium_engine::{QueueError, ResolvedModel, Session, SessionConfig};
-use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentEvent, AgentStatus, QueuedMessage, SendMode, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -147,86 +150,25 @@ async fn serve(fake: Arc<Fake>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn model(url: &str) -> ResolvedModel {
-    ResolvedModel {
-        spec: "fake:m".into(),
-        endpoint: Endpoint {
-            base_url: url.into(),
-            api_key: None,
-        },
-        model: "m".into(),
-        pricing: None,
-        local: false,
-        context_window: None,
-        kind: "openai".into(),
-        reasoning: None,
-    }
+    common::openai_model("m", url.into())
 }
 
 fn start(url: &str, dir: &std::path::Path, resume: bool) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(model(url)),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 8,
-        loop_guard: Default::default(),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
-}
-
-/// Waits for an event from `agent` matching `wanted` and returns it with the events before it.
-async fn until(
-    events: &mut broadcast::Receiver<AgentEvent>,
-    agent: &str,
-    wanted: impl Fn(&SessionEvent) -> bool,
-) -> Vec<AgentEvent> {
-    let mut seen = Vec::new();
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(15), events.recv())
-            .await
-            .expect("an event within 15 s")
-            .unwrap();
-        let done = event.agent_id == agent && wanted(&event.event);
-        seen.push(event);
-        if done {
-            return seen;
-        }
-    }
 }
 
 fn root_turn_ended(event: &SessionEvent) -> bool {

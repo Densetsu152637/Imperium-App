@@ -3,14 +3,20 @@
 //! after a restart keeps the model it switched to. A local model is checked against the model
 //! folders but not loaded when it is selected; the first message loads it.
 
+mod common;
+
+use common::rpc::error_code;
+use common::rpc::response_20 as call;
+use common::rpc::result;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response, codes};
+use imperium_protocol::jsonrpc::codes;
 use imperium_protocol::methods::SessionControlResult;
 use imperium_protocol::session::SessionEvent;
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn daemon(home: &std::path::Path) -> Arc<DaemonState> {
     // Nothing listens on these endpoints; no model call is made.
@@ -20,42 +26,8 @@ fn daemon(home: &std::path::Path) -> Arc<DaemonState> {
                   [[models.catalog]]\nid = \"newer\"\nspec = \"b:new\"\nlocation = \"cloud\"\n\
                   tier = \"standard\"\n\
                   [workflow]\nenabled = false";
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)
-            .await
-            .expect("an answer within 20 s"),
-        (None, None) => panic!("no reply"),
-    }
-}
-
-fn result(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
-}
-
-fn error_code(response: Response) -> i32 {
-    match response.outcome {
-        Outcome::Error(error) => error.code,
-        Outcome::Result(value) => panic!("expected an error, got {value}"),
-    }
 }
 
 #[tokio::test]
@@ -176,15 +148,7 @@ async fn a_local_model_is_checked_but_not_loaded_until_the_session_sends_to_it()
         models.path().display(),
         server.display()
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let paths = imperium_config::Paths::under(home.path());
     let local = imperium_core::LocalRuntime::start(&paths, &settings).expect("a model folder");
     let state = DaemonState::new(paths, settings, Some(local));

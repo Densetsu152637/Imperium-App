@@ -37,3 +37,6 @@ if GITHUB_OUTPUT=/dev/null bash "$script" macos universal x64 > /dev/null 2>&1; 
   exit 1
 fi
 echo "ok: an empty selection is refused"
+
+# Run the package smoke-test regression alongside the bundle matrix checks in hosted CI.
+bash "$(dirname "$script")/test-fedora-installer-retry.sh"
