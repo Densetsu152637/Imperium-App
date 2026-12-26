@@ -11,8 +11,8 @@ meta {
 
 import "./review.ratio" as mod_review {
   ArtifactKind, Severity, Confidence, Basis, Verdict, Method, Finding, ConsulCritique, Abilities,
-  Improvement, Reviewed, features, triage, skipped, merge, verdict, summary, method_name, same_finding,
-  covers, with_basis, displayed, converged, report_artifact
+  Improvement, Reviewed, features, triage, skipped, merge, verdict, summary, method_name, restates,
+  covers, with_basis, displayed, limited, converged, report_artifact
 }
 import "./methods.ratio" as m
 
@@ -285,14 +285,14 @@ pub fn settled(c: ConsulCritique) -> Bool {
   converged(c)
 }
 
-/// Whether two findings are the same finding (`same_finding`: the same words of the artifact, place,
-/// impact and fix), for callers that look for findings that come back after a revision resolved them.
+/// Whether `a` sounds like `b` (`restates`: the same place, nearly the same impact), for gates that look
+/// for progress. Two such findings may still be distinct, so neither is ever dropped for it.
 pub fn repeats(a: Finding, b: Finding) -> Bool {
-  same_finding(a, b)
+  restates(a, b)
 }
 
-/// A critique as a caller shows it to a model or the user: bounded, with every blocker, and saying how
-/// many findings it leaves out. A gate keeps the critique itself.
+/// A critique as a caller shows it to a model: bounded, with every blocker, and saying what it leaves
+/// out or clips. A gate keeps the critique itself.
 pub fn shown_critique(c: ConsulCritique) -> ConsulCritique {
   displayed(c)
 }
@@ -439,6 +439,11 @@ fn goals_of(artifact: Untrusted<Str>) -> Untrusted<Str> {
   text.trim(marked.unwrap_or(list.first(lines).unwrap_or(artifact)))
 }
 
+/// The reply of a headless run: the critique as one JSON object within CRITIQUE_SCHEMA's limit.
+pub fn reply_text(c: ConsulCritique) -> Untrusted<Str> {
+  json.stringify(limited(c))
+}
+
 /// Consul as a root harness, for headless runs (eval H2): one turn is one review, and the reply
 /// is the critique as one JSON object in the format of `consul/schema.py`. The persona is on
 /// unless the headless task's `persona` field is false.
@@ -460,12 +465,7 @@ pub harness turn(turn: Turn) -> Reply
     let names = text.join([method_name(x) for x in c.failed], ", ")
     raise fail("consul_incomplete", "Consul's review is incomplete: these methods failed: {names}")
   }
-  // The reply is for the user and the H2 scorer: a bounded view, without the quotes, which
-  // CRITIQUE_SCHEMA does not have.
-  let view = displayed(c)
-  let bare: [Finding] = [{ ..f, quote: none } for f in view.findings]
-  let shown: ConsulCritique = { ..view, findings: bare }
-  let reply = json.stringify(shown)
+  let reply = reply_text(c)
   context.append_assistant(conv, reply)
   { text: reply, status: ReplyStatus.done }
 }

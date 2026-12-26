@@ -84,9 +84,9 @@ pub type Improvement = {
 
 /// Consul's critique. `findings` is the complete set of unresolved findings, never cut: the verdict,
 /// the gates and the next delta review read all of it, and only what a model or the user is shown is
-/// bounded (`displayed`). It has the shape of CRITIQUE_SCHEMA, plus the methods that ran, the methods that
-/// failed (a critique with a failed method is incomplete and never accepts) and the review round
-/// (1 for a first review, then one more per delta review). `improvements` and `out_of_scope` are
+/// bounded (`displayed`, `limited`). It has the shape of CRITIQUE_SCHEMA, plus the methods that ran, the
+/// methods that failed (a critique with a failed method is incomplete and never accepts) and the review
+/// round (1 for a first review, then one more per delta review). `improvements` and `out_of_scope` are
 /// empty except after an improvement pass (`improve`); the H2 scorer ignores them.
 pub type ConsulCritique = {
   verdict: Verdict,
@@ -120,8 +120,8 @@ pub type ImprovementOut = {
 pub const MAX_IMPROVEMENTS = 3
 pub const MAX_OUT_OF_SCOPE = 5
 
-/// The most findings one view of a critique shows (schema.py MAX_FINDINGS), unless more than that
-/// block acceptance: those are all shown.
+/// The most findings the H2 reply holds (schema.py MAX_FINDINGS, `limited`), and the most a model is
+/// shown in full (`in_view`).
 pub const MAX_FINDINGS = 12
 
 /// Above this many characters the debate of rival hypotheses is skipped: it costs four model
@@ -255,6 +255,14 @@ pub fn same_finding(a: Finding, b: Finding) -> Bool {
     and a.quote == b.quote
 }
 
+/// Whether `x` sounds like `y`: the same place and nearly the same impact. They may still come from
+/// different inputs, so this never merges or drops a finding. It only tells a gate that a reworded
+/// finding is no progress.
+pub fn restates(x: Finding, y: Finding) -> Bool {
+  text.lower(text.trim(x.location)) == text.lower(text.trim(y.location))
+    and text.similarity(x.impact, y.impact) >= 0.8
+}
+
 /// Whether `held` already says all that `x` says: the same finding, at least as serious. A blocker is
 /// never covered by a copy that does not block.
 pub fn covers(held: Finding, x: Finding) -> Bool {
@@ -284,31 +292,67 @@ pub fn merge(found: [Finding], round: Int = 1) -> [Finding] {
   list.map_indexed(unique, |i, x| { ..with_basis(x), id: "{prefix}{i + 1}" })
 }
 
-/// The part of a set of findings that is shown, and how many findings it leaves out.
-pub type View = { findings: [Finding], left_out: Int }
+/// The part of a set of findings that is shown, how many findings it leaves out, and how many of
+/// those it shows have their text clipped.
+pub type View = { findings: [Finding], left_out: Int, clipped: Int }
 
-/// What a model or the user is shown of `found`: the most serious first, at most MAX_FINDINGS, but
-/// always every acceptance-changing finding, so only findings that do not block are left out. A quote
-/// is shown only where another finding shown has the same place and impact, to tell them apart; the
-/// rest would cost tokens and repeat the artifact.
+/// The most characters of an impact, and of a fix, that a view shows past its first MAX_FINDINGS.
+pub const CLIPPED_CHARS = 160
+
+fn clip(x: Finding) -> Finding {
+  { ..x, impact: text.truncate(x.impact, CLIPPED_CHARS), fix_or_check: text.truncate(x.fix_or_check, CLIPPED_CHARS), quote: none }
+}
+
+fn clips(x: Finding) -> Bool {
+  text.len(x.impact) > CLIPPED_CHARS or text.len(x.fix_or_check) > CLIPPED_CHARS
+}
+
+/// What a model is shown of `found`: the most serious first, at most MAX_FINDINGS, but always every
+/// acceptance-changing finding, so only findings that do not block are left out. Past the first
+/// MAX_FINDINGS a blocker keeps its id, place and severity, while its impact and fix are clipped to
+/// CLIPPED_CHARS each and its quote is dropped, so one more blocker costs little. A quote is shown only
+/// where another finding shown has the same place and impact, to tell them apart; the rest would cost
+/// tokens and repeat the artifact.
 pub fn in_view(found: [Finding]) -> View {
   let ranked = list.sort_by(found, |x| severity_rank(x.severity))
   let blocking = list.count(ranked, _.severity is acceptance_changing)
   let kept = list.take(ranked, if blocking > MAX_FINDINGS { blocking } else { MAX_FINDINGS })
   let alike = |x: Finding| list.count(kept, |y| y.location == x.location and y.impact == x.impact) > 1
+  let whole: [Finding] = [if alike(x) { x } else { { ..x, quote: none } } for x in list.take(kept, MAX_FINDINGS)]
+  let rest = list.drop(kept, MAX_FINDINGS)
   {
-    findings: [if alike(x) { x } else { { ..x, quote: none } } for x in kept],
+    findings: list.concat(whole, list.map(rest, clip)),
     left_out: list.len(ranked) - list.len(kept),
+    clipped: list.count(rest, clips),
   }
 }
 
-/// The critique as a model or the user is shown it (`in_view`), its summary saying how many findings
-/// were left out. The verdict stays that of the complete set. Never the critique a gate keeps or a
+/// What a view says of what it does not show in full, empty when it shows everything.
+pub fn view_note(v: View) -> Str {
+  let out = if v.left_out == 0 { "" } else { " Not shown: {v.left_out} more finding(s), none of them acceptance-changing." }
+  let cut = if v.clipped == 0 { "" } else { " Text clipped: {v.clipped} acceptance-changing finding(s) after the first {MAX_FINDINGS}." }
+  "{out}{cut}"
+}
+
+/// The critique as a model is shown it (`in_view`), its summary saying what is not shown in full
+/// (`view_note`). The verdict stays that of the complete set. Never the critique a gate keeps or a
 /// delta review starts from.
 pub fn displayed(c: ConsulCritique) -> ConsulCritique {
   let view = in_view(c.findings)
-  let note = if view.left_out == 0 { "" } else { " Not shown: {view.left_out} more finding(s), none of them acceptance-changing." }
-  { ..c, findings: view.findings, summary: "{c.summary}{note}" }
+  { ..c, findings: view.findings, summary: "{c.summary}{view_note(view)}" }
+}
+
+/// The critique as one CRITIQUE_SCHEMA object, whose limit is hard: at most MAX_FINDINGS findings, the
+/// most serious and then the most certain first, without the quotes, which the schema does not have.
+/// The summary says how many are not shown and how many of those are acceptance-changing. The verdict
+/// stays that of the complete set.
+pub fn limited(c: ConsulCritique) -> ConsulCritique {
+  let ranked = list.sort_by(c.findings, |x| severity_rank(x.severity) * 10 + confidence_rank(x.confidence))
+  let hidden = list.drop(ranked, MAX_FINDINGS)
+  let blocking = list.count(hidden, _.severity is acceptance_changing)
+  let note = if list.is_empty(hidden) { "" } else { " Not shown: {list.len(hidden)} more finding(s), {blocking} of them acceptance-changing." }
+  let shown: [Finding] = [{ ..x, quote: none } for x in list.take(ranked, MAX_FINDINGS)]
+  { ..c, findings: shown, summary: "{c.summary}{note}" }
 }
 
 /// The verdict follows the findings: accept with no acceptance-changing finding; reject when three
@@ -571,6 +615,47 @@ test "a view leaves out only findings that do not block, and says how many" {
   assert_eq(list.len(many.findings), 14)
   assert_eq(many.left_out, 12)
   assert(list.all(many.findings, _.severity is acceptance_changing), "every blocker is shown")
+}
+
+test "every blocker keeps its id, place and severity while the text past the first twelve is clipped" {
+  let long = text.repeat("The boundary check failed. ", 100)
+  let many = [{ ..boundary(n, Severity.acceptance_changing), impact: long, fix_or_check: long } for n in list.range(1, 41)]
+  let view = in_view(many)
+  assert_eq([x.id for x in view.findings], [x.id for x in many])
+  assert_eq([x.location for x in view.findings], [x.location for x in many])
+  assert(list.all(view.findings, _.severity is acceptance_changing), "each still blocks")
+  assert_eq(view.findings[11].impact, long)
+  assert_eq(text.len(view.findings[12].impact), CLIPPED_CHARS)
+  assert_eq(view.clipped, 28)
+  assert_eq(view_note(view), " Text clipped: 28 acceptance-changing finding(s) after the first 12.")
+  // The whole view: the first twelve as they are, then at most 600 characters for each further one.
+  let first = text.len(json.stringify(in_view(list.take(many, MAX_FINDINGS)).findings))
+  let all = text.len(json.stringify(view.findings))
+  assert(all <= first + 28 * 600, "each blocker past the twelfth costs at most 600 characters")
+}
+
+test "a limited critique holds twelve findings, the most certain blockers first, and counts the rest" {
+  let unsure = [{ ..boundary(n, Severity.acceptance_changing), confidence: Confidence.medium } for n in list.range(1, 4)]
+  let sure = [boundary(n, Severity.acceptance_changing) for n in list.range(4, 15)]
+  let minor = [boundary(n, Severity.improvement) for n in list.range(15, 17)]
+  let c: ConsulCritique = {
+    verdict: Verdict.reject, summary: "16 findings.", findings: list.concat(minor, list.concat(unsure, sure)),
+    resolved: [], methods: [], failed: [], round: 1, improvements: [], out_of_scope: [],
+  }
+  let out = limited(c)
+  assert_eq([x.id for x in out.findings], list.concat([x.id for x in sure], ["f1"]))
+  assert(list.all(out.findings, _.quote == none), "the schema has no quote")
+  assert(out.verdict is reject, "the verdict is the complete set's")
+  assert_eq(out.summary, "16 findings. Not shown: 4 more finding(s), 2 of them acceptance-changing.")
+}
+
+test "a finding is restated by near-equal words at the same place only" {
+  let a = { ..boundary(1, Severity.acceptance_changing), impact: "Copying while writes continue loses rows." }
+  let reworded = { ..a, impact: "Copying while writes continue loses some rows.", quote: "Other words." }
+  assert(restates(reworded, a), "nearly the same impact")
+  assert(not same_finding(reworded, a), "yet not the same finding")
+  assert(not restates({ ..reworded, location: "Boundary 2" }, a), "another place")
+  assert(not restates({ ..a, impact: "The row counts are never compared." }, a), "another impact")
 }
 
 test "a view shows a quote only where it tells two findings apart" {

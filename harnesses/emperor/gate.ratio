@@ -46,10 +46,11 @@ pub fn gate_holds(g: Gate) -> Bool {
 }
 
 /// The gate after a complete review `c`, decided on every unresolved finding: `c` holds them all, and
-/// the gate keeps `c` itself for the next delta review, never the bounded view a model is shown. It converges when `c` holds no acceptance-changing
-/// finding; it stops on no progress when a delta round resolves nothing and adds no new
-/// acceptance-changing finding, or only brings back findings an earlier revision resolved; it stops
-/// at the budget; otherwise it keeps reviewing.
+/// the gate keeps `c` itself for the next delta review, never the bounded view a model is shown. It
+/// converges when `c` holds no acceptance-changing finding; it stops on no progress when a delta round
+/// resolves nothing and adds no new acceptance-changing finding, or only brings back findings an
+/// earlier revision resolved (a reworded finding is not new, `stalled`); it stops at the budget;
+/// otherwise it keeps reviewing.
 pub fn gate_after(g: Gate, c: Review) -> Gate {
   let rounds = g.rounds + 1
   let earlier: [CriticFinding] = if let p = g.prior { p.findings } else { [] }
@@ -57,7 +58,7 @@ pub fn gate_after(g: Gate, c: Review) -> Gate {
   let fixed = list.concat(g.fixed, [x for x in earlier if list.contains(c.resolved, x.id)])
   let stop = if settled(c) {
     GateStop.converged
-  } else if g.prior != none and stalled(added, c.resolved, g.fixed) {
+  } else if g.prior != none and stalled(added, earlier, c.resolved, g.fixed) {
     GateStop.no_progress
   } else if rounds >= GATE_ROUND_BUDGET {
     GateStop.budget
@@ -76,12 +77,14 @@ pub fn gate_after(g: Gate, c: Review) -> Gate {
   }
 }
 
-/// No progress (workflow triage stop b). Consul's delta review already drops a new finding that is
-/// the same as a standing one, and never cuts a new one, so what is left to catch is a round that resolves nothing and adds
-/// nothing that blocks, and findings that oscillate: every new blocking finding is one an earlier
-/// revision resolved.
-fn stalled(added: [CriticFinding], resolved: [Untrusted<Str>], fixed: [CriticFinding]) -> Bool {
-  let blocking = [x for x in added if x.severity is acceptance_changing]
+/// No progress (workflow triage stop b). Consul keeps a new finding that only sounds like an earlier
+/// one, since it may be another input, but it is no progress here (`repeats`): a blocker that restates
+/// one still standing is not counted. What is left to catch is a round that resolves nothing and adds
+/// nothing that blocks, and findings that oscillate: every new blocking finding restates one an earlier
+/// revision resolved. The gate then stops open, with every finding listed.
+fn stalled(added: [CriticFinding], earlier: [CriticFinding], resolved: [Untrusted<Str>], fixed: [CriticFinding]) -> Bool {
+  let standing = [x for x in earlier if x.severity is acceptance_changing and not list.contains(resolved, x.id)]
+  let blocking = [x for x in added if x.severity is acceptance_changing and not list.any(standing, repeats(x, _))]
   if list.is_empty(blocking) {
     list.is_empty(resolved)
   } else {

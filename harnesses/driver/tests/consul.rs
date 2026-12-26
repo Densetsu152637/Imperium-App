@@ -330,7 +330,7 @@ fn a_delta_review_shows_a_bounded_list_and_keeps_every_finding() {
     assert!(request.contains("The blocker comes last."), "a blocker is always shown: {request}");
     assert!(request.contains("Improvement number 11."), "{request}");
     assert!(!request.contains("Improvement number 12."), "twelve findings are shown: {request}");
-    assert!(request.contains("holds 3 more finding(s) that are not shown"), "{request}");
+    assert!(request.contains("Not shown: 3 more finding(s), none of them acceptance-changing."), "{request}");
     let c = ran.json();
     assert_eq!(c["resolved"], serde_json::json!(["f1"]));
     let ids: Vec<&str> = findings(&c).iter().map(|f| f["id"].as_str().unwrap()).collect();
@@ -351,6 +351,15 @@ fn a_finding_two_methods_word_differently_is_kept_twice() {
     let replies = [(WARRANT, zero.as_str()), (VERIFY, SUPPORTED), (DEFEAT, zero.as_str()), (VERIFY, SUPPORTED)];
     let c = run_when("clean_plan", &plan_replies(&replies)).json();
     assert_eq!(findings(&c).len(), 1, "{c}");
+}
+
+#[test]
+fn a_headless_reply_holds_at_most_twelve_findings_and_counts_the_blockers_it_leaves_out() {
+    let c = run("long_reply", &[]).json();
+    assert_eq!(findings(&c).len(), 12, "{c}");
+    let summary = c["summary"].as_str().unwrap();
+    assert!(summary.contains("Not shown: 2 more finding(s), 2 of them acceptance-changing."), "{c}");
+    assert!(findings(&c).iter().all(|f| f.get("quote").is_none()), "the schema has no quote: {c}");
 }
 
 /// The H2 path: the runner's message is parsed and the critique validates against the H2

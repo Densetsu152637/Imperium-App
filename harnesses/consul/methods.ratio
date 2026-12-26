@@ -8,7 +8,7 @@
 
 import "./review.ratio" {
   ArtifactKind, Severity, Confidence, Basis, Method, RawFinding, MethodFindings, Finding, Reviewed,
-  ConsulCritique, Improvement, ImprovementOut, in_view, tag, kind_name, source_urls, cited_urls, location_of,
+  ConsulCritique, Improvement, ImprovementOut, in_view, view_note, tag, kind_name, source_urls, cited_urls, location_of,
   ranked, deferred
 }
 import "./shots.ratio" { clean_shots, nothing_wrong }
@@ -766,8 +766,9 @@ type DeltaOut = { findings: [RawFinding], resolved: [Str] "Ids of earlier findin
 
 /// Delta review: the earlier critique against the revision. Returns new findings and the ids of
 /// the earlier findings the revision resolves. The prompt shows a bounded list of the earlier findings
-/// that holds every blocker (`in_view`) and says how many it leaves out. Those stay unresolved: only a
-/// finding the reviewer was shown can be resolved.
+/// that holds every blocker (`in_view`) and says what it leaves out or clips. Findings left out stay
+/// unresolved: only a finding the reviewer was shown can be resolved. A set still too large for the
+/// model fails this method, and the critique is then incomplete and resolves nothing.
 pub harness delta(b: Brief, prior: ConsulCritique) -> (Reviewed, [Untrusted<Str>])
   with { context: none, tools: [], permissions: { mode: plan }, title: "consul: delta review" }
 {
@@ -775,8 +776,8 @@ pub harness delta(b: Brief, prior: ConsulCritique) -> (Reviewed, [Untrusted<Str>
   let out = model.generate_as::<DeltaOut>(prompt {
     system DELTA_SYSTEM
     system FINDING_RULES
-    if view.left_out > 0 {
-      instruct "Your earlier critique holds {view.left_out} more finding(s) that are not shown. None of them is acceptance-changing, and they all still stand."
+    if view.left_out > 0 or view.clipped > 0 {
+      instruct "Your earlier findings are not all shown in full.{view_note(view)} They all still stand."
     }
     data b.goals as "goals"
     data json.stringify(view.findings) as "your earlier findings"
