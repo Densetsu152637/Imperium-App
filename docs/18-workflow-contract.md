@@ -474,8 +474,9 @@ is in a pack skill.
 
 A pack's `workflows/<name>.js` file that holds the header `export const meta` needs another host's
 workflow runner, so a link to one is never served as it is. Any other script there is an ordinary
-file, and its link stays a reference. For a workflow script, when the pack declares a Ratio package of that name under
-`[ratio.packages]`, the link names that orchestration (`<pack>:orchestrations/<name>/main.ratio`)
+file, and its link stays a reference. When the pack declares a Ratio package of a workflow
+script's name under `[ratio.packages]`, the link names that orchestration
+(`<pack>:orchestrations/<name>/main.ratio`)
 and a note says the script cannot run here. Otherwise the link keeps only the script's path, with
 a note to follow the written steps. The pack's files are not changed.
 
