@@ -1929,7 +1929,9 @@ harness), and is pinned when chosen:
   `ratio.secrets` off, as it is by default, no value is labelled.
 - **The tape key is per user.** A tape names a labelled value by its digest under the user's tape
   key (`imperium.ratio.tape-key` in the secret store, made on first use), not the session's, so a
-  digest verifies and a tape replays across runs and sessions of that user. When the secret store
+  digest verifies and a tape replays across runs and sessions of that user. The session keys and
+  store heads are files sealed under keys derived from it
+  ([10](10-configuration.md#ratio-state-in-the-secret-store-implemented)). When the secret store
   cannot be read, a run's tape uses a key of its own and replays only in that run.
 - **A package is read by handle.** A package's files are reached from its root one component at
   a time by handle: on Unix the root with `O_NOFOLLOW | O_DIRECTORY`, each folder with

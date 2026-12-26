@@ -25,11 +25,13 @@ mod mcp_servers;
 mod paths;
 mod permissions;
 mod registry;
+mod sealed;
 mod secret_owners;
 mod secrets;
 mod secrets_bounded;
 mod secrets_dir;
 mod secrets_file;
+mod secrets_limited;
 mod settings;
 
 pub mod ssh_server;
@@ -80,6 +82,7 @@ pub use registry::{
     describe_key, migrate_local_switch, move_legacy_worktree_dir, set_user_setting,
     set_user_settings, setting, sync_class, sync_direction, sync_unit, team_unit,
 };
+pub use sealed::{open_sealed, seal, write_sealed_file};
 pub use secret_owners::{
     CLOUD_KEY_SECRET, RESERVED_SECRET_PREFIX, SecretUser, cloud_secret, connector_owns,
     foreign_reference, reserved_secret,
@@ -94,6 +97,7 @@ pub use secrets_file::{
     AutoSecrets, FileSecrets, KeySource, MigrationReport, PASSPHRASE_FILE_ENV, SecretBackend,
     directory_backend_recorded, forget_directory_backend, record_directory_backend,
 };
+pub use secrets_limited::LimitedSecrets;
 pub use settings::CONTAINER_TIER_ON_SERVER;
 pub use settings::{AFTERBURNER_DEFAULT_PATH, GPU_PROFILE_SLOTS, GpuBackend, GpuSettings};
 pub use settings::{

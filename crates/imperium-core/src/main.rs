@@ -312,6 +312,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.migrate_memory();
     // Before any session loads plugins: records what is installed so nothing that runs today stops.
     daemon.migrate_plugins();
+    // Before a resumed session reads its Ratio state.
+    daemon.move_legacy_ratio_entries();
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
     let resumed = daemon.resume_sessions();

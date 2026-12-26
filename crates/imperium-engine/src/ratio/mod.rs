@@ -120,7 +120,7 @@ pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,
-    MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal,
+    MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal, purpose_key,
 };
 pub(crate) use thinking::EffortNow;
 pub use turn::{

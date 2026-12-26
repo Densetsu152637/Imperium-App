@@ -31,6 +31,31 @@ pub(crate) const MEMORY_ONLY_NOTICE: &str = "This session's Ratio state is kept 
 pub(crate) const TAPE_KEY_NOTICE: &str = "This session's Ratio tapes use a key kept in memory only \
     (no secret store is available), so they can be replayed only in this session.";
 
+/// The notice for a session whose Ratio state is kept in memory because the secret store takes no
+/// new entry.
+pub(crate) const STORE_FULL_NOTICE: &str = "This session's Ratio state is kept in memory only: \
+    the system's credential store is full, so the state cannot be resumed after Imperium restarts. \
+    Remove credentials you no longer need from it (on Windows: Control Panel, Credential Manager), \
+    then restart Imperium.";
+
+/// Adds `notice` to `notices`, unless the session's journal says it already: a session is told
+/// once, not after every restart.
+fn push_once(notices: &mut Vec<String>, notice: &str, journal: Option<&Path>) {
+    let said = journal.is_some_and(|journal| {
+        imperium_engine::journal_events(journal)
+            .iter()
+            .any(|event| {
+                matches!(
+                    &event.event,
+                    imperium_protocol::session::SessionEvent::Notice { message } if message == notice
+                )
+            })
+    });
+    if !said {
+        notices.push(notice.to_owned());
+    }
+}
+
 /// The meta key of the profile a session started with, kept apart from [`META_KEY`] so a later
 /// `set_harness` cannot remove its narrowing.
 pub(crate) const ROOT_PROFILE_KEY: &str = "root_profile";
@@ -378,15 +403,27 @@ impl DaemonState {
         }
     }
 
-    /// The engine's harness for an interactive session: its key and store journal in the
-    /// secret store and beside its journal (`crate::ratio_state`), the root model under the
+    /// Where this daemon's sessions keep their Ratio state.
+    pub(crate) fn ratio_state(&self) -> crate::ratio_state::RatioState {
+        crate::ratio_state::RatioState::new(self.paths.data_dir(), Arc::clone(self.secrets()))
+    }
+
+    /// Moves what older versions kept of the sessions' Ratio state in the secret store. Called
+    /// once at start, before any session resumes.
+    pub fn move_legacy_ratio_entries(&self) {
+        self.ratio_state().move_legacy_entries();
+    }
+
+    /// The engine's harness for an interactive session: its key and store journal in the data
+    /// folder, sealed (`crate::ratio_state`), the root model under the
     /// names a package uses for it, no caps beyond the session's budgets.
     ///
     /// # Errors
     ///
     /// When the session's Ratio key cannot be read or made.
     ///
-    /// With no secret store the state is kept in memory and one notice is added to `notices`.
+    /// With no secret store, or a full one, the state is kept in memory and one notice is added to
+    /// `notices`, unless the session's journal has it already.
     pub(crate) fn session_harness(
         &self,
         notices: &mut Vec<String>,
@@ -398,21 +435,22 @@ impl DaemonState {
     ) -> Result<Harness, String> {
         let mut noted = false;
         let remembered = match journal {
-            Some(journal) => match crate::ratio_state::session_keys(self.secrets().as_ref(), id) {
+            Some(_) => match self.ratio_state().session_keys(id) {
                 Ok(keys) => Some((
                     keys,
-                    Arc::new(crate::ratio_state::SessionJournal::new(
-                        id,
-                        journal,
-                        Arc::clone(self.secrets()),
-                    )) as Arc<dyn StoreJournal>,
+                    Arc::new(self.ratio_state().journal(id)) as Arc<dyn StoreJournal>,
                 )),
-                // No usable secret store (no Secret Service on a headless Linux host): the
+                // No usable secret store (no Secret Service on a headless Linux host, a full one): the
                 // session keeps its Ratio state in memory, as an unremembered one does, and
                 // cannot resume it after a restart. Any other failure still refuses the start.
                 Err(error) if error.is_store_unavailable() => {
                     tracing::warn!(%error, session = id, "the session's Ratio state is kept in memory");
-                    notices.push(MEMORY_ONLY_NOTICE.to_owned());
+                    let notice = if error.is_store_full() {
+                        STORE_FULL_NOTICE
+                    } else {
+                        MEMORY_ONLY_NOTICE
+                    };
+                    push_once(notices, notice, journal);
                     noted = true;
                     None
                 }

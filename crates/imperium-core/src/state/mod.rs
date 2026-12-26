@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use imperium_api::{LoadView, LocalModels, ToolProvider};
 use imperium_config::{
-    Config, EnvironmentConfig, EnvironmentSettings, IsolationSettings, KeychainSecrets, Layer,
-    ModelPlacement, Paths, SecretStore, Settings,
+    Config, EnvironmentConfig, EnvironmentSettings, IsolationSettings, Layer, ModelPlacement,
+    Paths, SecretStore, Settings,
 };
 use imperium_engine::{
     Background, CatalogModel, ChatClients, ModelError, ResolvedModel, Session, SessionConfig,
@@ -420,9 +420,16 @@ pub enum CreateError {
 
 impl DaemonState {
     /// `local` is the local model runtime, when `models.folders` are configured
-    /// ([`LocalRuntime::start`]). Secrets come from the OS keychain.
+    /// ([`LocalRuntime::start`]). Secrets are held in memory for the life of this state, for tests:
+    /// the daemon passes the user's own store to [`DaemonState::with_secrets`], and nothing that
+    /// runs in a folder of its own may leave entries behind in the user's keychain.
     pub fn new(paths: Paths, settings: Settings, local: Option<LocalRuntime>) -> Arc<Self> {
-        DaemonState::with_secrets(paths, settings, local, Arc::new(KeychainSecrets))
+        DaemonState::with_secrets(
+            paths,
+            settings,
+            local,
+            Arc::new(imperium_config::MemorySecrets::new()),
+        )
     }
 
     /// Like [`DaemonState::new`], reading every secret from `secrets`.

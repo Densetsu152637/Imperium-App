@@ -436,9 +436,9 @@ pub use auto::{
 use envelope::MIN_MEMORY_KIB;
 use envelope::{
     DEFAULT_KDF, Envelope, FORMAT_VERSION, KEY_LEN, KdfCost, KdfHeader, NONCE_LEN, SALT_LEN,
-    decode, derive_key, fill_random, parse_envelope,
+    decode, derive_key, parse_envelope,
 };
-use private_file::{
-    create_private_dir, file_error, io_error, read_key_file, read_private_file,
-    write_private_atomically,
-};
+use private_file::{io_error, read_key_file, read_private_file};
+
+pub(crate) use envelope::fill_random;
+pub(crate) use private_file::{create_private_dir, file_error, write_private_atomically};

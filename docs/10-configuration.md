@@ -562,8 +562,42 @@ offered by `config.set`.
 - **GitHub.** With `github.token_source = "secret"` the daemon's own GitHub requests use the
   secret `github.token` (and no `gh` login or `GH_TOKEN`); the default `gh` is unchanged. Agents'
   commands never receive it.
-- **Not built.** Ratio's per-session keys and heads are written through the secret store and are
-  not available over this store; nothing the daemon mints (such as MCP sign-in tokens) is kept.
+- **Not built.** Ratio's own key and anchor ([below](#ratio-state-in-the-secret-store-implemented))
+  are written through the secret store and are not available over this store; nothing the daemon mints (such as MCP sign-in tokens) is kept.
+
+### Ratio state in the secret store (implemented)
+
+A session that runs a Ratio harness keeps state that resumes after a restart. The secret store
+holds two entries for all of it, however many sessions and subagents there are:
+
+| Entry | Holds |
+| ----- | ----- |
+| `imperium.ratio.tape-key` | The user's Ratio key, made on first use. The keys that seal the files below are derived from it (HMAC-SHA-256, one per purpose) |
+| `imperium.ratio.anchor.<id>` | The SHA-256 of the newest version of the data folder's sealed table of store heads, so an older copy of the table that is put back is not accepted. Made when a harness first saves state |
+
+The data folder holds the rest, sealed with XChaCha20-Poly1305: each session's secret key in
+`sessions/<id>.agents/ratio-key.sealed`, and every session's store heads in `ratio-heads.sealed`.
+Without the user's key none of it opens: a session then starts with a new key and empty harness
+state, and says so when it had any. The same happens to the store heads of every session when the
+data folder is restored from a backup without the secret store.
+
+- **Why so few.** Windows Credential Manager holds at most 2560 bytes in one entry, and a limited
+  total for each user that Microsoft does not document, shared by every program. When it is
+  full, a write fails with error 8, "not enough memory resources". Versions up to 0.2.557 made an
+  entry for each session (`imperium.ratio.key.<session>`) and one for each agent's head
+  (`imperium.ratio.head.<session>.<agent>`).
+- **Older entries.** The first start of a newer version moves the entries of the sessions it has,
+  archived ones included, into the files, and removes those of its deleted sessions (a journal
+  without a record). When one fails, the next start tries again. An entry of a session the data
+  folder does not know stays, because it may belong to an installation with another data folder. Once
+  every installation of yours has started in a newer version, the `imperium.ratio.key.…` and
+  `imperium.ratio.head.…` entries that are left belong to no session and can be removed in
+  Credential Manager. An older version that opens the data folder again does not find the moved
+  state and starts it empty.
+- **A deleted session** takes its sealed key and its store heads with it. An archived one keeps
+  them, in the files only.
+- **A full store** is named in one notice in each session it affects, not again after a restart.
+  The state is then kept in memory until there is room.
 
 ### Encrypted file fallback (implemented)
 
