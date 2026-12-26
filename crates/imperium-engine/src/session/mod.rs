@@ -16,6 +16,7 @@ pub use run::cut_off_by_restart;
 use run::*;
 pub(crate) use shared::Shared;
 use shared::*;
+pub use turns::CANCEL_GRACE;
 use turns::*;
 
 use std::collections::{HashMap, HashSet};
@@ -220,6 +221,12 @@ enum Command {
     },
     /// A tool call an outside caller sent through the MCP bridge: it runs between turns.
     RunTool(BridgedRun),
+    /// End the root agent's running turn now. `reply` hears whether there was one, once it has
+    /// ended and its conversation is saved.
+    CancelTurn {
+        cause: imperium_protocol::session::StopCause,
+        reply: oneshot::Sender<bool>,
+    },
 }
 
 /// A bridged tool call, queued for the root agent. Its result goes to the session's

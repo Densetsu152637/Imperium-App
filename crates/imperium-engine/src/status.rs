@@ -107,6 +107,11 @@ pub(crate) struct Controls {
     /// The model the root agent takes at its next turn boundary, with who waits for it to be
     /// taken (see `Session::set_model_from_next_turn`). The latest choice replaces the others.
     next_model: Mutex<Option<NextModel>>,
+    /// Who asked for the root's running turn to be cancelled, from the request until that turn
+    /// has ended (see `Session::cancel_turn`).
+    cancel: watch::Sender<Option<StopCause>>,
+    /// Who waits to hear that the cancelled turn has ended.
+    cancel_waiters: Mutex<Vec<oneshot::Sender<bool>>>,
 }
 
 /// A model waiting for the turn boundary, and the answer sent once the session has taken it.
@@ -127,7 +132,46 @@ impl Controls {
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
+            cancel: watch::Sender::new(None),
+            cancel_waiters: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Asks for the root's running turn to be cancelled; `reply` hears when it has ended. The
+    /// first cause stays when the turn is asked to end twice.
+    pub(crate) fn ask_cancel(&self, cause: StopCause, reply: oneshot::Sender<bool>) {
+        lock(&self.cancel_waiters).push(reply);
+        self.cancel.send_if_modified(|asked| {
+            if asked.is_some() {
+                return false;
+            }
+            *asked = Some(cause);
+            true
+        });
+    }
+
+    /// Who asked for the root's running turn to be cancelled, while it has not ended.
+    pub(crate) fn cancel_asked(&self) -> Option<StopCause> {
+        *self.cancel.borrow()
+    }
+
+    /// Follows [`Controls::cancel_asked`].
+    pub(crate) fn cancel_signal(&self) -> watch::Receiver<Option<StopCause>> {
+        self.cancel.subscribe()
+    }
+
+    /// The turn a cancel was asked for has ended (`cancelled`), or there was none to end: the
+    /// request is forgotten and everyone who waited for it is told.
+    pub(crate) fn end_cancel(&self, cancelled: bool) {
+        self.cancel.send_replace(None);
+        for waiter in lock(&self.cancel_waiters).drain(..) {
+            let _ = waiter.send(cancelled);
+        }
+    }
+
+    /// Ends the timed waits of a turn (a usage limit's), so a cancelled turn sees its cancel.
+    pub(crate) fn wake_waits(&self) {
+        self.wake.notify_waiters();
     }
 
     pub(crate) fn set_next_model(&self, next: NextModel) {
@@ -409,6 +453,16 @@ impl Controls {
     }
 }
 
+/// What a turn that was cancelled says of itself, by who cancelled it.
+pub(crate) fn cancelled_text(cause: StopCause) -> &'static str {
+    match cause {
+        StopCause::User => "Cancelled by the user.",
+        StopCause::Timeout => "Cancelled at a time limit.",
+        StopCause::Disabled => "Cancelled because it was switched off.",
+        StopCause::Other => "Cancelled by Imperium.",
+    }
+}
+
 /// When to try again after a usage limit, or `None` to stop. `attempt` counts the waits so
 /// far in this turn (0 for the first); `waited` is how long they took.
 pub fn next_attempt(
@@ -456,6 +510,23 @@ fn next_local(now: DateTime<Local>, time: NaiveTime) -> Option<DateTime<Local>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_is_asked_once_and_everyone_waiting_hears_its_end() {
+        let controls = Controls::new(policy("stop"));
+        assert_eq!(controls.cancel_asked(), None);
+        let (first, mut heard_first) = oneshot::channel();
+        let (second, mut heard_second) = oneshot::channel();
+        controls.ask_cancel(StopCause::Timeout, first);
+        controls.ask_cancel(StopCause::User, second);
+        // The first cause stays.
+        assert_eq!(controls.cancel_asked(), Some(StopCause::Timeout));
+        assert!(heard_first.try_recv().is_err());
+        controls.end_cancel(true);
+        assert_eq!(controls.cancel_asked(), None);
+        assert_eq!(heard_first.try_recv(), Ok(true));
+        assert_eq!(heard_second.try_recv(), Ok(true));
+    }
 
     fn policy(mode: &str) -> ResumePolicy {
         ResumePolicy {

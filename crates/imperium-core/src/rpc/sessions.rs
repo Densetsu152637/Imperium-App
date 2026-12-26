@@ -1122,6 +1122,20 @@ impl Connection {
                     session.stop();
                     None
                 }
+                // Ends the running turn; the session stays as it is and takes its next message.
+                // It narrows what runs, as `stop` does, so any caller that reaches the session
+                // may ask; only the user's own call is told as theirs.
+                "cancel_turn" => {
+                    let cause = if is_user {
+                        imperium_protocol::session::StopCause::User
+                    } else {
+                        imperium_protocol::session::StopCause::Other
+                    };
+                    session.cancel_turn(cause).await.map_err(|_| {
+                        ErrorObject::new(codes::SESSION_NOT_FOUND, "the session has ended")
+                    })?;
+                    None
+                }
                 "resume" => {
                     session.resume_work();
                     None

@@ -42,8 +42,10 @@ impl Agent {
                 ahead_until = index + self.prefetch_reads(&calls[index..]).await;
             }
             // Stopped between two calls of the answer: the rest wait for the resume, and are
-            // judged only then.
-            self.wait_while_stopped().await;
+            // judged only then. A cancelled turn waits for nothing: its other calls do not run.
+            if self.cancel_asked().is_none() {
+                self.wait_while_stopped().await;
+            }
             self.run_one_call(&mut run.guard, call, close, window, &mut touched)
                 .await;
         }
@@ -59,6 +61,10 @@ impl Agent {
         }
         // A safe point: every tool call has its result.
         self.checkpoint();
+        // A cancelled turn ends here, whatever the loop guard would say of the round.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // The user's bare No ends the turn, whatever the loop guard would say of the round.
         if self.turn_declined() {
             return ControlFlow::Continue(());
@@ -81,13 +87,19 @@ impl Agent {
     ) {
         self.last_tool_ok.store(false, Ordering::SeqCst);
         *lock(&self.refused_by) = None;
-        let output = if self.turn_declined() {
-            let refused = DECLINED_BEFORE_RUNNING.to_owned();
+        let not_run = if self.turn_declined() {
+            Some(DECLINED_BEFORE_RUNNING)
+        } else if self.cancel_asked().is_some() {
+            Some(super::cancel::CANCELLED_BEFORE_RUNNING)
+        } else {
+            None
+        };
+        let output = if let Some(refused) = not_run {
             self.tool_finished(
                 call,
                 &effective_call(call).function.name,
                 false,
-                refused,
+                refused.to_owned(),
                 None,
             )
         } else {

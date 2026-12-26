@@ -1682,6 +1682,35 @@ outside the session's folders or one a permission rule guards is reported and no
   request closes, and the inactivity check archives it only after
   `sessions.auto_archive_after_days`, like an idle one (still not with queued messages).
 
+### Cancelling the running turn
+
+`session.control` with `action: "cancel_turn"` ends the root agent's running turn, where `stop`
+only holds it. It is for a caller that wants the session free for other work now: the session
+is not stopped by it, and its next message starts a turn without a `resume`.
+
+- **What ends:** a model request in flight is dropped and nothing is sent again. A wait ends at
+  once: for an approval (the request is taken back with `permission_withdrawn`, and the call
+  does not run), for a stopped session's resume, for a usage limit, for a quiet machine. A
+  tool call that is running may finish for five seconds and keeps its result; one that has not
+  finished by then is ended where it stands, as a stop ends a harness's call.
+- **The conversation:** every call the turn's last answer asked for has a result when the turn
+  ends: its own, that it was not run because the turn was cancelled, or, for a call ended
+  while it ran, that its outcome is unknown and must be checked before it is repeated. The
+  conversation is saved before the request is answered.
+- **The end of the turn:** one `turn_failed`, whose `stopped` names who cancelled it (`user`
+  for the user's own call, a daemon cause otherwise), with the text "Cancelled by the
+  user." and its like. A turn the user cancelled leaves the session idle, as a turn they stopped
+  does. A message cancelled before its turn began (while a model loaded or the conversation was
+  fitted) is told as started and cancelled, and does not join the conversation.
+- **Restarts:** a cancelled turn is not kept: after a restart it is neither continued nor
+  reported as cut off. Cancelling the turn a stop holds across a restart ends that turn; the
+  session stays stopped and its queue waits for `resume`.
+- **What it leaves alone:** subagents the turn started go on, as they do after any turn of
+  their parent; queued messages run next; a turn a Ratio harness runs is cancelled as a stop
+  cancels it, with every call it has open.
+
+The request is answered once the turn has ended, also when no turn was running.
+
 ## Agent state
 
 **Implemented:** every agent of a session (the root and each subagent) keeps its state, so a

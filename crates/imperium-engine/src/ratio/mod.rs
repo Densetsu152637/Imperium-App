@@ -399,6 +399,13 @@ pub(crate) fn cancel_runs(runs: &RunEntries) {
     }
 }
 
+/// Cancels the root's harness turn, if one runs, and no subagent's run.
+pub(crate) fn cancel_root_turn(runs: &RunEntries) {
+    if let Some(run) = lock(runs).get(ROOT_TURN) {
+        run.token.cancel();
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }

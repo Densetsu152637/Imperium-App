@@ -203,10 +203,14 @@ pub struct SessionControlParams {
     /// a `.ratio` file; takes effect at the next turn, refused while a turn runs with `-32006`,
     /// the user's own call; added in 0.103), `release_on_idle` (the calling connection takes
     /// the session over as its task, as `session.create` `release_on_idle` does: for a client
-    /// that connected again; added in 0.110), or `set_mode` (with `mode`: `chat` or `code`; the
-    /// same switch seen as a mode; added in 0.120).
+    /// that connected again; added in 0.110), `set_mode` (with `mode`: `chat` or `code`; the
+    /// same switch seen as a mode; added in 0.120), or `cancel_turn` (end the running turn now,
+    /// where `stop` holds it: its open calls get a result, it ends with one `turn_failed` whose
+    /// `stopped` says who cancelled it, and the session takes its next message without a
+    /// `resume`; answered once the turn has ended, also when none was running; a daemon that
+    /// does not know the action refuses it as invalid).
     #[ts(
-        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\""
+        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\" | \"cancel_turn\""
     )]
     pub action: String,
     #[serde(default)]

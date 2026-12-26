@@ -1054,6 +1054,10 @@ impl Agent {
         let summary = summary.as_str();
         // Asked again when a stop took the request back while it waited.
         let (request_id, (decision, capped_when_asked)) = loop {
+            // The turn was cancelled: nothing more is asked, and the call does not run.
+            if self.cancel_asked().is_some() {
+                return Approval::TimedOut;
+            }
             let (request_id, answer) = self.shared.broker.request();
             if let Some(outcome) = self
                 .ask_once(request_id, answer, tool, summary, offer.clone())
@@ -1178,6 +1182,17 @@ impl Agent {
                 }
             } => {
                 self.withdraw_request(request_id, &mut answer);
+                Some(Reply::Unanswered)
+            }
+            // The turn was cancelled while the request waited: it is taken back unanswered, so a
+            // late answer is refused as expired and the call never runs.
+            () = self.cancelled() => {
+                if self.shared.broker.cancel(request_id) {
+                    self.emit(SessionEvent::PermissionWithdrawn {
+                        request_id,
+                        reason: "the turn was cancelled".into(),
+                    });
+                }
                 Some(Reply::Unanswered)
             }
         };

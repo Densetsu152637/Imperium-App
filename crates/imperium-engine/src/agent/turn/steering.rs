@@ -156,11 +156,18 @@ impl Agent {
         if let Some(local) = self.local_models() {
             local.suspend(&self.model.model, holder).await;
         }
-        self.shared.controls.until_resumed(&self.id).await;
+        // A cancel ends the wait as a resume does: the turn then ends instead of going on.
+        tokio::select! {
+            () = self.shared.controls.until_resumed(&self.id) => {}
+            () = self.cancelled() => {}
+        }
         if keeps {
             self.shared.drop_held_turn();
         }
         drop(asleep);
+        if self.cancel_asked().is_some() {
+            return;
+        }
         *attached = self
             .local_models()
             .map(|local| local.attach(&self.model.model, holder));
@@ -212,7 +219,10 @@ impl Agent {
         let _asleep = self
             .local_models()
             .map(|local| local.waiting(&self.model.model, &self.holder()));
-        self.shared.controls.until_resumed(&self.id).await;
+        tokio::select! {
+            () = self.shared.controls.until_resumed(&self.id) => {}
+            () = self.cancelled() => {}
+        }
         if round.is_some() {
             self.shared.drop_held_turn();
         }
@@ -271,7 +281,11 @@ impl Agent {
             cause: PauseCause::Load,
         });
         *attached = None;
-        crate::wait_for_quiet(&*background.load, run_now, None).await;
+        // A cancelled turn does not wait for a quiet machine: it ends at the safe point.
+        tokio::select! {
+            () = crate::wait_for_quiet(&*background.load, run_now, None) => {}
+            () = self.cancelled() => {}
+        }
         *attached = self
             .local_models()
             .map(|local| local.attach(&self.model.model, holder));

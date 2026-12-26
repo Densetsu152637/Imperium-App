@@ -113,6 +113,10 @@ impl Agent {
         step: u32,
         retries: &Retries,
     ) -> ControlFlow<TurnOutcome, Option<Sent>> {
+        // A cancelled turn sends nothing more (a request the cancel ended comes back here).
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // A used-up budget stops spend here, before each call, mid-turn included.
         if let Some(message) = self.budget_stop().await {
             return ControlFlow::Break(self.fail_turn(message, run.total));
@@ -140,6 +144,8 @@ impl Agent {
         let opened = tokio::select! {
             biased;
             Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+            // Cancelled while it waited for a slot: it leaves the queue, as for a stop.
+            () = self.cancelled() => None,
             opened = self.client(&run.holder, prompt_tokens, retries.uncapped, extra_reply) => Some(opened),
         };
         let ticket = match opened {
@@ -148,8 +154,11 @@ impl Agent {
             // Stopped while it waited for a slot (or for room in the KV pool): it leaves the
             // queue, nothing was sent, and it asks again on resume.
             None => {
-                self.hold_while_stopped(&mut run.attached, &run.holder)
-                    .await;
+                // A cancel is seen as the request is tried again; only a stop is waited out.
+                if self.cancel_asked().is_none() {
+                    self.hold_while_stopped(&mut run.attached, &run.holder)
+                        .await;
+                }
                 return ControlFlow::Continue(None);
             }
         };
@@ -168,6 +177,10 @@ impl Agent {
             Streamed::Done(result) => result,
             Streamed::Paused => {
                 return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
+            }
+            // The turn was cancelled, not the session stopped: the request is not sent again.
+            Streamed::Stopped if self.cancel_asked().is_some() => {
+                return ControlFlow::Continue(None);
             }
             Streamed::Stopped => {
                 self.emit(SessionEvent::Notice {
@@ -274,6 +287,9 @@ impl Agent {
             }
         };
         let mut stop = self.shared.controls.stop_signal();
+        // Only the root's own turn is cancelled this way.
+        let cancellable = self.id == ROOT_AGENT && self.fork.is_none();
+        let mut cancel = self.shared.controls.cancel_signal();
         let streamed = tokio::select! {
             result = ticket.client.stream_seam(request, &seam, &mut on_delta) => {
                 if let (Ok(sent), Some(effort), None) = (&result, plan.effort, resume) {
@@ -285,6 +301,8 @@ impl Agent {
             () = thought_out.notified() => Streamed::Done(Ok(no_answer())),
             () = maybe_signalled(self.pause.as_mut()) => Streamed::Paused,
             Ok(_) = stop.wait_for(|stopped| *stopped) => Streamed::Stopped,
+            // Dropping the request ends the generation here too; the turn then ends.
+            Ok(_) = cancel.wait_for(|cause| cause.is_some()), if cancellable => Streamed::Stopped,
         };
         Streaming {
             streamed,

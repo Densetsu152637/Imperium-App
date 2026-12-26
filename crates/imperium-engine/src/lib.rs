@@ -93,8 +93,8 @@ pub use runtime::ModelRuntime;
 pub use scope_keys::KEYS_DIR;
 pub use scope_store::{inherit_scopes, scopes_dir};
 pub use session::{
-    BridgeError, EffortSent, Session, SessionClosed, SessionConfig, SessionMemory, SessionOptions,
-    cut_off_by_restart, new_session_id,
+    BridgeError, CANCEL_GRACE, EffortSent, Session, SessionClosed, SessionConfig, SessionMemory,
+    SessionOptions, cut_off_by_restart, new_session_id,
 };
 pub use skill_invocation::BUILTIN_SLASH_COMMANDS;
 pub use spill::{RESULT_LIKE_DIRS, SAVED_TO, SPILL_MARKER, is_result_like, results_dir};

@@ -96,6 +96,15 @@ pub(super) async fn run(
                 }
                 continue;
             }
+            // Between turns only a turn that a stop holds across a restart is there to cancel.
+            Next::Cancel(cause, reply) => {
+                let cancelled = std::mem::take(&mut held);
+                if cancelled {
+                    idle.cancel_held_turn(&root, cause);
+                }
+                let _ = reply.send(cancelled);
+                continue;
+            }
             Next::Again => continue,
             Next::End(reason) => return session_ended(&shared, &settings.id, reason),
         };
@@ -404,6 +413,8 @@ pub(super) fn serve_busy(
             false,
             "error: the session is running a turn; call the tool again when it ends".into(),
         ),
+        // The turn (or what runs before it) sees the request and ends; `reply` hears of it then.
+        Some(Command::CancelTurn { cause, reply }) => shared.controls.ask_cancel(cause, reply),
         // Every handle is gone and the session is stopped: its agents would wait forever, so
         // the turn is dropped (a restart reports it as cut off).
         None if shared.controls.is_stopped() => return true,
@@ -503,6 +514,10 @@ pub(super) async fn run_bridged_calls(
                         Some(Command::ApplyNextModel) => {}
                         Some(Command::SetHarness { reply, .. }) => {
                             let _ = reply.send(Err(SwitchError::Busy));
+                        }
+                        // A bridged call is no turn: there is none to cancel.
+                        Some(Command::CancelTurn { reply, .. }) => {
+                            let _ = reply.send(false);
                         }
                         // Every handle is gone: nobody can answer, so deny what is pending.
                         None => {
@@ -626,6 +641,9 @@ pub(super) async fn wait_for_model(
                 false,
                 "error: this session has no model yet, so it cannot run tools".into(),
             ),
+            Command::CancelTurn { reply, .. } => {
+                let _ = reply.send(false);
+            }
         }
     }
 }

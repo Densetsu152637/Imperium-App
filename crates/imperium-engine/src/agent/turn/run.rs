@@ -479,6 +479,10 @@ impl Agent {
     /// one waits, a pause or steering is taken, a used-up budget stops the turn, and finished
     /// work leaves the context (or it is compacted) before the next call.
     async fn safe_point(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
+        // A cancelled turn ends here: every call of its last answer has a result.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         // A background session gives way here, between model calls, holding no slot.
         self.yield_to_user(&mut run.attached, &run.holder).await;
         // The safe point for steering: the last model response's tool calls all have
@@ -486,6 +490,10 @@ impl Agent {
         // A session the user stopped halts here, holding no slot, until resumed.
         self.hold_while_stopped(&mut run.attached, &run.holder)
             .await;
+        // Cancelled while it gave way or was held: it ends, and is not held any longer.
+        if let Some(cause) = self.cancel_asked() {
+            return ControlFlow::Break(self.cancel_turn(cause, run.total));
+        }
         if self.pause_requested() {
             return ControlFlow::Break(self.pause_turn(run.total, step - 1, &run.reply));
         }

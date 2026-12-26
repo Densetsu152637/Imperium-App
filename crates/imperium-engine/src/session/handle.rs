@@ -357,7 +357,7 @@ impl Session {
     /// queued messages wait. A turn a Ratio harness runs, the root's or a subagent's, has no
     /// safe point to go on from: it is cancelled, with every call it has open, and reports so.
     /// The stop is journalled, so it survives a restart. Stopping a stopped session changes
-    /// nothing.
+    /// nothing. To end the running turn instead of holding it, see [`Session::cancel_turn`].
     pub fn stop(&self) {
         self.stop_for(StopCause::User);
     }
@@ -376,6 +376,33 @@ impl Session {
         if let Some(shared) = self.shared.0.get() {
             crate::ratio::cancel_runs(&shared.ratio_cancels);
         }
+    }
+
+    /// Cancels the root agent's running turn: the turn ends, instead of halting to go on later
+    /// as a stopped one does. A model request in flight is dropped and an approval or any other
+    /// wait ends at once; a tool call that runs may finish for [`CANCEL_GRACE`], and one that
+    /// has not by then is ended where it stands. Every call the turn's last answer asked for
+    /// gets a result (its own, that it was not run, or that its outcome is unknown), the turn
+    /// ends with one `turn_failed` that carries `cause` as who stopped it, and the conversation
+    /// is saved. The session then takes its next message without a resume; a turn cancelled
+    /// while the session is stopped ends too, and the session stays stopped. A cancelled turn is
+    /// not kept to go on after a restart. Subagents are not cancelled with it.
+    ///
+    /// Resolves once the turn has ended and its conversation is saved, with whether there was a
+    /// turn to cancel: a message the session had taken off its queue counts, as does a turn that
+    /// a stop holds.
+    ///
+    /// # Errors
+    ///
+    /// Once the session has ended.
+    ///
+    /// [`CANCEL_GRACE`]: crate::CANCEL_GRACE
+    pub async fn cancel_turn(&self, cause: StopCause) -> Result<bool, SessionClosed> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::CancelTurn { cause, reply })
+            .map_err(|_| SessionClosed)?;
+        answer.await.map_err(|_| SessionClosed)
     }
 
     /// Tells the root agent something the daemon did to the session's files, at the first safe
