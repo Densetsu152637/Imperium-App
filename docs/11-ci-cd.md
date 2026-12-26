@@ -13,6 +13,7 @@ updates.
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
 | `nightly.yml`       | Daily, manual run | The resource-cap and script-worker measurements and the relay protocol fuzz run (informational) |
+| `ncm-fixture.yml`   | Release-train pull requests into `experimental` or `main` that touch the NCM fixture or its runtime dependencies | Synthetic NCM runtime launch and chat on Windows and Linux |
 | `presence-e2e.yml`  | Called by `ci.yml` when plugin approval changes and on temporary merge-train pushes, manual run | Plugin approval end to end with the OS presence check |
 | `advisories.yml`    | Weekly, manual run, pull requests that change it | `cargo deny check advisories` over the whole lock file, and an issue for each new GitHub security advisory on a Monty crate |
 | `github-live.yml`   | Weekly, manual run, same-repository pull requests that change it | Read-only check of the GitHub client against the real API (informational) |
@@ -171,6 +172,17 @@ gates, macOS included.
 
 A security change that goes straight to `experimental` or `main`, outside a train, keeps the full
 requirement described below.
+
+### NCM CPU fixture
+
+The NCM fixture workflow checks out the event's merge commit and builds the fixture checked
+into that revision. Cargo uses the workspace lockfile. The workflow has read-only repository
+access and uses no secrets. A CPU-only fixture must answer the launcher's loopback
+`/health` check and one chat request using synthetic input. The server reports the copy's
+executable and working directory. On Windows the test checks file sharing before and after
+shutdown. A native library lookup on Windows and Linux checks that the fixture resolves a
+sentinel beside the original executable and cannot resolve it from the approved copy.
+The runtime and policy unit tests run in the regular Rust suite.
 
 ### Merge rule on a pull request into `experimental`
 

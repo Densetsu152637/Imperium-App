@@ -1586,10 +1586,9 @@ listed but unavailable, as before; the `problem` text says to run the command.
 
 #### NCM models: ncm-server (implemented, stage 1)
 
-Princeps, Imperium's own local model (`princeps-ncm-250m`, a Next Concept Model, and the token
-baseline `princeps-tok-250m`), is one safetensors file served by `ncm-server` from
-Imperium-Models (`models/ncm/runtime`). Emperor and Consul are harness
-profiles over it, not models.
+Imperium serves the local Princeps models with `ncm-server`. Each model uses a single
+safetensors file, including the Next Concept Model `princeps-ncm-250m` and the token
+baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
 
 - **Detection.** A `.safetensors` file outside a Hugging Face folder is read for its header:
   the 8-byte length, then at most 1 MiB of JSON. It is an NCM model only when
@@ -1600,9 +1599,9 @@ profiles over it, not models.
   too large, runs past the file, is not JSON, names another `ncm_format`, or has an
   out-of-range number is listed with a `problem` and never loaded; so is one without
   `tokenizer.json` beside it. Hugging Face folders stay vLLM's and GGUF files llama.cpp's.
-- **The server.** There are no release builds yet. The user builds `ncm-server`
-  (`cargo build --release -p ncm-server --features cuda` in Imperium-Models `models/ncm` for an
-  NVIDIA GPU, or without `--features cuda` for a CPU-only build) and approves it with
+- **The server.** Imperium uses a build the user supplies. Run
+  `cargo build --release -p ncm-server` in the server's Cargo workspace and add
+  `--features cuda` for an NVIDIA GPU build. Approve the executable with
   `imperium runtime ncm use <path>`, at a terminal only: there is no `--yes`, and the command
   refuses to run without an interactive terminal, so a script, a pipe or an agent cannot approve
   a binary. It shows the file's path, size and SHA-256 without running it, and refuses a
@@ -1622,12 +1621,12 @@ profiles over it, not models.
   removed). `imperium runtime ncm status` shows the approved build.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
-  agent file tools in every mode, and a command line naming it asks every time;
-  `imperium runtime ncm use` is floored (it asks in every permission mode, every time, and no
-  allow rule or "always" answer lifts it) and refuses in a process an agent's command started
-  (`refuse_for_agents`, the same as `runtime vllm setup|remove`); and the daemon answers
-  `config.set` of `runtime.ncm.custom_path` and the other runtime changes only to a process of
-  the user's own. These are **guards, not boundaries**
+  agent file tools in every mode, and a command line naming it asks every time in modes that
+  permit execution. `imperium runtime ncm use` also asks every time in those modes, and the
+  CLI refuses approval from a process an agent started. Plan mode refuses execution. Agent
+  commands to set or unset `runtime.ncm.*` are refused in every mode. On a desktop daemon,
+  the `config.set` RPC requires the user's own local connection for these keys, including
+  when the value is null to unset a key. These are **guards, not boundaries**
   ([05](05-tools-and-isolation.md)). The recorded residuals: another process of the same user
   running outside Imperium's tools can write the data folder, and with it `user.json` and a
   matching copy; the command-line floor reads text, so an interpreter or script that builds the
@@ -1636,57 +1635,52 @@ profiles over it, not models.
   remains. The hash and folder checks defend against accidents, stale copies and a swapped
   file, not against a same-user process that can also rewrite the record. The only boundary is
   the OS or container isolation tier.
-- **Launch.** Every launch runs the approved copy, never the original. Its folder must hold the
-  executable and nothing else (a file dropped there, such as a DLL Windows would load from the
-  executable's folder first, refuses the launch until the build is approved again, which clears
-  the folder); the copy is re-hashed, off the async threads, through a handle held for the
-  server's life (on Windows opened without write or delete sharing, so it cannot be replaced
-  while the server runs; on Linux the server is executed from that same open descriptor,
-  `/proc/self/fd/N`, so the file that was hashed is the file that runs and a swap of the path
-  between the check and the exec changes nothing; macOS keeps that short gap); and the server's
-  working directory is that folder. A DLL left beside
-  the original binary is never loaded. The line is `--model <file> --tokenizer
-  <dir>/tokenizer.json --host 127.0.0.1 --ctx-size <context> --parallel 1 --n-gpu-layers <0|999>
-  --device <cpu|cuda> --alias <id>`, then `runtime.ncm.extra_args`, then the port. The
-  published `ncm-server` has no `--quant` or `--speculate`, so there are no `runtime.ncm.quant`
-  or `runtime.ncm.speculate` settings until it does (a quantised file loads by its own layout). `--host` and `--port` (with abbreviations and `=`
-  forms) are refused in `runtime.ncm.extra_args` when the settings load and dropped from any
-  extra arguments at launch. The child starts with an environment allowlist only: `PATH`,
-  `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` (CubeCL reads NVRTC's headers from it) and
-  `CUDA_VISIBLE_DEVICES`, plus `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`,
-  `LD_LIBRARY_PATH`, `CUDA_HOME` and `CUDA_ROOT` on Unix; every other variable, `CUBECL_*` and
-  secrets included, is dropped. Readiness is `/health` answering 200 (503 while loading); the
-  log is `<data>/logs/ncm-<id>.log`.
-- **A server that stops serving.** After an internal engine error `ncm-server` keeps running but
-  answers 503 to every request, `/health` included. A loaded server's `/health` is asked every
-  2 s, each answer allowed 2 s; a 503, or three timeouts in a row (a hung server), counts as a
-  crash: the supervisor stops the process, records the unload with reason `crashed`, and the
-  next call loads the model again. Any answer resets the count, and a refused connection is left
-  to the process check.
-- **Memory and slots.** A model goes wholly on the GPU or wholly on the CPU, never split by
-  layer. `runtime.ncm.device = "auto"` uses the GPU only when the approved build has CUDA (read
-  when the daemon starts) and the model fits there, else the CPU; `cuda` and `cpu` force one, and
-  a launch on the GPU with a build approved without CUDA is refused with what to change. The CPU
-  lane takes `ncm:` rows. The footprint is the file size twice for a dense file (its weights are
-  cast to f32 on the CPU) or once for a quantised one (`ncm_quant`), plus the cache at f32, from
-  the NCM session's published sizes (about 1 GiB at 1M tokens for the NCM, 5 GiB for the token
-  baseline, in bf16), plus the usual overhead. `ncm-server` runs one request at a time, so it
-  gets one slot and the whole context (`runtime.ncm.context`, 32768 by default); further calls,
-  the Emperor and Consul profiles' included, queue in Imperium. Every lease carries
-  `max_tokens`, because the server would otherwise generate to the end of its context.
-- **Requests.** The agent loop never sends `tool_choice`, `stop` or `response_format`. Through
-  the OpenAI-compatible API, a `tool_choice` other than `none` or `auto` falls back to `auto`,
-  and `stop` and `response_format`, which `ncm-server` does not implement, are not sent. Its
-  `reasoning_content` is read as reasoning.
-- **Not yet:** the release download and verification (stage 2b, once Imperium-Models
-  publishes releases), the `ncm-live` workflow, a held-descriptor exec on Linux (the copy is
-  run by path there, defended by the data folder), refusing a binary inside any project folder
-  (only the session workspaces, the worktree folder and the temporary folders are known to the
-  CLI), confirming CUDA from `/props` (today's `ncm-server --version` prints only `0.0.0`, so the
-  user is asked), and the catalogue rows and `princeps` tag. Tests cover
-  detection, the launch line, the allowlist, approval, the copy folder and tamper refusal, the
-  503 watch and the queueing with a fake launcher; nothing here has run against a real
-  `ncm-server`.
+- **Launch.** Imperium verifies the approved copy before each launch. Its directory must
+  contain only the executable. The launcher re-hashes the file off the async worker
+  threads and keeps the verification handle open for the life of the server. On Linux it
+  launches through `/proc/<daemon-pid>/fd/N`, so the same file the daemon hashed is
+  executed even when a resource-cap launcher starts it. On Windows the handle denies
+  writes and deletes while open. On macOS the launcher runs the copy by path, leaving
+  a short gap between verification and execution. The working directory is the copy's
+  directory. Shared-library lookup follows the platform loader and the allowed environment.
+  The adapter passes `--model <file> --tokenizer <dir>/tokenizer.json --host 127.0.0.1
+  --ctx-size <pool-tokens> --parallel 1 --n-gpu-layers <0|999> --device <cpu|cuda> --alias <id>`.
+  It appends `runtime.ncm.extra_args` followed by any per-model extra arguments, then the
+  launcher appends the chosen port. Settings validation rejects `--host` and `--port`
+  in `runtime.ncm.extra_args`, including abbreviations and `=` forms. The adapter also
+  strips those options from the combined extra arguments. The child inherits only
+  `PATH`, `TEMP`, `TMP`, `HOME`, `LANG`, `CUDA_PATH` and `CUDA_VISIBLE_DEVICES`, plus
+  `SYSTEMROOT`, `WINDIR` and `USERPROFILE` on Windows and `TMPDIR`, `LD_LIBRARY_PATH`,
+  `CUDA_HOME` and `CUDA_ROOT` on Unix. A successful `/health` response marks the server ready.
+  The log is `<data>/logs/ncm-<id>.log`.
+- **A server that stops serving.** Imperium polls `/health` every 2 s after startup, with a
+  2 s timeout. A 503 or three consecutive timeouts while the server still accepts connections
+  counts as a crash. The supervisor stops the process, records the unload with reason
+  `crashed` and can load the model again on a later call. An HTTP response resets the
+  timeout count. The process check handles refused connections.
+- **Memory and slots.** The adapter places the model entirely on one device.
+  `runtime.ncm.device = "auto"` uses the GPU if the approved build was recorded with CUDA
+  and the model fits. Otherwise it uses the CPU. Set `runtime.ncm.device = "cpu"` to
+  require CPU execution or `"cuda"` to require the GPU. A CUDA launch with a build
+  approved as CPU-only is refused. The catalog CPU lane (`placement = "cpu"`) applies
+  to local `llamacpp:` rows. The planner budgets twice the size of a dense file or the
+  size of a quantised file (`ncm_quant`), plus an f32 cache estimate and runtime overhead.
+  Imperium plans one slot and passes the effective token pool as `--ctx-size`.
+  `runtime.ncm.context` defaults to 32768. Sizing accounts for per-model settings, the
+  model's context limit and how much fits in memory. Calls waiting for the slot queue in
+  Imperium, regardless of profile. Every lease carries a `max_tokens` cap.
+- **Requests.** The agent chat client omits `tool_choice`, `stop` and `response_format`
+  from its chat requests. The OpenAI-compatible relay drops null fields and removes
+  `tool_choice` when `tools` is explicitly an empty array. After this filtering, the
+  NCM adapter preserves `none` and `auto` for `tool_choice`, maps other remaining choices
+  to `auto`, and drops `stop` and `response_format`. The chat client reads streamed
+  `reasoning_content` as reasoning when the server returns it. These are adapter rules.
+  The options supported by a particular server build depend on its version.
+- **Validation.** The [NCM CPU fixture](11-ci-cd.md#ncm-cpu-fixture) is designed to exercise
+  the approved launch path, loopback health and one fixed chat response on Windows and Linux.
+  A live run with a real `ncm-server` build and model is a separate validation step.
+  Managed runtime downloads, release verification and CUDA detection via `/props`
+  remain follow-up work.
 
 ## Hardware awareness
 
