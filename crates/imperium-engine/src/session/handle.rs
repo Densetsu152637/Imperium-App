@@ -1,7 +1,7 @@
 //! The handle a caller holds on a running session.
 
 use super::*;
-use imperium_protocol::session::StopCause;
+use imperium_protocol::session::{StopCause, TurnPriority};
 
 /// The folder large tool results are saved in beside the journal, which every agent of a
 /// session on this machine may read; made empty here, even if nothing is ever saved. `None`
@@ -363,6 +363,17 @@ impl Session {
     /// Ends [`Session::defer`].
     pub fn undefer(&self) {
         self.emitter.emit(ROOT_AGENT, SessionEvent::Resumed {});
+    }
+
+    /// Who the session's turns are for: the user unless the daemon set otherwise.
+    pub fn turn_priority(&self) -> TurnPriority {
+        self.controls.turn_priority()
+    }
+
+    /// Sets who the session's turns are for. For the daemon only: no client request sets it,
+    /// and it never changes the permission mode.
+    pub fn set_turn_priority(&self, priority: TurnPriority) {
+        self.controls.set_turn_priority(priority);
     }
 
     /// Released when a person says to run the session now, whatever the load.

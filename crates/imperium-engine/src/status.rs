@@ -9,7 +9,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
 use imperium_protocol::methods::SessionHold;
 use imperium_protocol::session::{
-    AgentEvent, PauseCause, ResumePolicy, SessionEvent, SessionStatus, StopCause,
+    AgentEvent, PauseCause, ResumePolicy, SessionEvent, SessionStatus, StopCause, TurnPriority,
 };
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -99,6 +99,9 @@ pub(crate) struct Controls {
     over: watch::Sender<bool>,
     /// Agents that wait for the resume of a stopped session that is over.
     abandoned: watch::Sender<HashSet<String>>,
+    /// Who the session's turns are for. Only the daemon sets it; it never changes the
+    /// permission mode.
+    turn_priority: Mutex<TurnPriority>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
@@ -136,6 +139,7 @@ impl Controls {
             stops: Mutex::default(),
             over: watch::Sender::new(false),
             abandoned: watch::Sender::default(),
+            turn_priority: Mutex::default(),
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
@@ -294,6 +298,14 @@ impl Controls {
     /// Why background work is waiting for a quiet machine, if it is.
     pub(crate) fn hold(&self) -> Option<SessionHold> {
         lock(&self.tracker).hold.clone()
+    }
+
+    pub(crate) fn turn_priority(&self) -> TurnPriority {
+        *lock(&self.turn_priority)
+    }
+
+    pub(crate) fn set_turn_priority(&self, priority: TurnPriority) {
+        *lock(&self.turn_priority) = priority;
     }
 
     pub(crate) fn run_now(&self) -> &RunNow {

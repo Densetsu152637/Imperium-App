@@ -145,6 +145,7 @@ impl DaemonState {
                     journal,
                 )))
             });
+        let marks = super::SessionMarks::read(meta);
         let summary = SessionSummary {
             session_id: id.to_string(),
             project_dir: project,
@@ -193,10 +194,10 @@ impl DaemonState {
                     .as_str()
                     .and_then(|env| self.environments().get(env))
                     .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions)),
-            kind: None,
-            workflow: None,
-            imported_from: None,
-            away: None,
+            kind: marks.kind,
+            workflow: marks.workflow,
+            imported_from: marks.imported_from,
+            away: marks.away,
         };
         self.archived_map().insert(id.to_string(), summary);
     }

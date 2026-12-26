@@ -816,6 +816,12 @@ impl DaemonState {
             comparison_id: None,
             read_only: options.read_only,
             started_by: options.started_by.clone(),
+            marks: super::SessionMarks {
+                schedule: options.schedule.clone(),
+                kind: options.kind.clone(),
+                imported_from: options.imported_from.clone(),
+                ..Default::default()
+            },
         };
         // A remote runtime's folders are not on this machine: project files (instructions,
         // skills, project memory) are not read from them.
@@ -1047,6 +1053,14 @@ impl DaemonState {
                 serde_json::from_value(meta["base"].clone()).unwrap_or_default();
             placement.comparison_id = meta["comparison_id"].as_str().map(str::to_string);
             placement.started_by = serde_json::from_value(meta["started_by"].clone()).ok();
+            let recorded = super::SessionMarks::read(&meta);
+            let given = placement.marks;
+            placement.marks = super::SessionMarks {
+                schedule: given.schedule.or(recorded.schedule),
+                kind: given.kind.or(recorded.kind),
+                imported_from: given.imported_from.or(recorded.imported_from),
+                ..recorded
+            };
         }
         // Older project memory of the environment's folder is in its Memory.md before the
         // session reads it (a no-op once merged).
@@ -1575,7 +1589,7 @@ impl DaemonState {
         // Ordinary and persistent agent sessions are remembered so they continue after a
         // restart; project agents start afresh with the daemon.
         if remember {
-            let meta = serde_json::json!({
+            let mut meta = serde_json::json!({
                 "project_dir": project_dir,
                 "model": model_spec,
                 "background": options.background,
@@ -1605,6 +1619,9 @@ impl DaemonState {
                 // `super::harness::ROOT_PROFILE_KEY`.
                 "root_profile": start_profile,
             });
+            if let Some(record) = meta.as_object_mut() {
+                placement.marks.write_into(record);
+            }
             let path = self.meta_path(&id);
             if let Err(error) = write_meta(&path, &meta.to_string()) {
                 tracing::warn!(path = %path.display(), %error, "could not record the session");

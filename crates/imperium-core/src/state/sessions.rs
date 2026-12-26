@@ -896,6 +896,40 @@ impl DaemonState {
         Ok(())
     }
 
+    /// What else a session is (see [`SessionMarks`](super::SessionMarks)): as held while it
+    /// runs, else as its record says; unset for a session that has neither.
+    pub fn session_marks(&self, id: &str) -> super::SessionMarks {
+        let held = self
+            .placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .map(|placement| placement.marks.clone());
+        held.unwrap_or_else(|| {
+            std::fs::read_to_string(self.meta_path(id))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|meta| super::SessionMarks::read(&meta))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Changes a session's marks, in memory and in its record. A session that is not
+    /// remembered keeps them only while it runs.
+    pub fn update_session_marks(&self, id: &str, change: impl FnOnce(&mut super::SessionMarks)) {
+        let mut marks = self.session_marks(id);
+        change(&mut marks);
+        if let Some(placement) = self
+            .placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(id)
+        {
+            placement.marks = marks.clone();
+        }
+        self.update_meta(id, |meta| marks.write_into(meta));
+    }
+
     /// A session as lists show it, with its environment and folders.
     pub fn summary(&self, session: &Session) -> SessionSummary {
         let placement = self
@@ -918,6 +952,10 @@ impl DaemonState {
             comparison_id: placement.comparison_id,
             read_only: placement.read_only,
             started_by: placement.started_by,
+            kind: placement.marks.kind,
+            workflow: placement.marks.workflow,
+            imported_from: placement.marks.imported_from,
+            away: placement.marks.away,
             pull_request_url: self.pr_monitor.url_of(session.id()),
             capped: session
                 .workspace()

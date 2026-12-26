@@ -85,6 +85,7 @@ use helpers::{
     bundled_packs, environment_text, idle_ms, lock_pending, recorded_unattended, same_path,
     sandbox_for, session_attended, summary,
 };
+pub use meta::SessionMarks;
 pub(crate) use meta::sweep_stale_meta_temps;
 use meta::write_meta;
 use protect::{hide_credentials_from_os_tier, protect_extension_dirs};
@@ -120,6 +121,14 @@ pub struct SessionOptions {
     pub instructions: Option<String>,
     /// Started by a schedule or a project agent: it gives way to the user's own sessions.
     pub background: bool,
+    /// The schedule run a new session is ([`SessionMarks::schedule`]); a resumed session keeps
+    /// what it recorded when none is given.
+    pub schedule: Option<imperium_protocol::methods::ScheduleRunRef>,
+    /// The session kind ([`SessionMarks::kind`]), kept the same way.
+    pub kind: Option<String>,
+    /// The bundle a new session was made from ([`SessionMarks::imported_from`]), kept the same
+    /// way.
+    pub imported_from: Option<imperium_protocol::methods::ImportedFrom>,
     /// A background session that must not give way to the load: a person ran it now, or it
     /// waited out its `max_defer`.
     pub run_now: bool,
@@ -237,6 +246,8 @@ struct Placement {
     read_only: bool,
     /// Started by a persistent agent (or from one of its suggestions).
     started_by: Option<imperium_protocol::initiative::StartedBy>,
+    /// What else the session is; recorded in the meta file.
+    marks: SessionMarks,
 }
 
 /// State shared by every connection: configuration and the running sessions.
