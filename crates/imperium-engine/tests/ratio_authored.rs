@@ -1,18 +1,20 @@
 //! RatioHost stage 10, in part: a model writes a Ratio harness with `write_harness` and runs it
-//! contained with `run_harness`. The session's model is a fake endpoint: a request that offers
+//! with `run_harness`, contained or, once the user approved it, with its own authority. The session's model is a fake endpoint: a request that offers
 //! tools is the agent's own, and one that offers none is the harness's.
 
 mod common;
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
 use imperium_api::PermissionMode;
+use imperium_config::ProviderTools;
 use imperium_engine::ratio::AuthoredConfig;
 use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
-use imperium_protocol::session::SessionEvent;
+use imperium_protocol::session::{HarnessDecision, PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
 
@@ -117,9 +119,45 @@ impl Seen {
     }
 }
 
-/// Runs a turn on the model `model`, which makes `rounds` of calls and then answers. A harness's
-/// own request is answered `yes`.
-async fn run(model: &str, on: bool, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
+/// The user's answer to a permission request, and what they do just before they give it.
+type Answer = Box<dyn Fn(&Session) -> PermissionDecision>;
+
+fn answer(decision: PermissionDecision) -> Answer {
+    Box::new(move |_| decision.clone())
+}
+
+/// A session and its one turn.
+struct Case {
+    model: &'static str,
+    /// `ratio.authored.enabled`.
+    on: bool,
+    /// What the user's configuration says of the provider's own tools.
+    provider_tools: ProviderTools,
+    mode: PermissionMode,
+    attended: bool,
+    /// The answers to the permission requests, in order; past them the answer is no.
+    answers: Vec<Answer>,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Case {
+            model: "m",
+            on: true,
+            provider_tools: ProviderTools {
+                endpoints: [("fake".to_owned(), false)].into(),
+                ..Default::default()
+            },
+            mode: PermissionMode::Full,
+            attended: true,
+            answers: Vec::new(),
+        }
+    }
+}
+
+/// Runs a turn of `case`, whose model makes `rounds` of calls and then answers. A harness's own
+/// request is answered `yes`.
+async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
     let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
     let script: Vec<Value> = rounds.iter().map(|round| calls(round)).collect();
     let script = Arc::new(Mutex::new(script.into_iter()));
@@ -143,26 +181,53 @@ async fn run(model: &str, on: bool, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
     let project = dir.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("kept.txt"), "kept words").unwrap();
-    let permissions = Permissions::new(SharedRules::default(), SharedRules::default())
-        .with_mode(PermissionMode::Full);
+    let permissions =
+        Permissions::new(SharedRules::default(), SharedRules::default()).with_mode(case.mode);
     let workspace = Workspace::new(&project)
         .unwrap()
         .with_permissions(permissions);
     let session = Session::spawn_with(
         SessionConfig {
-            model: Some(common::openai_model(model, url)),
+            model: Some(common::openai_model(case.model, url)),
+            attended: case.attended,
             ..common::session_config("s".into(), workspace, dir.path().join("s.jsonl"))
         },
         SessionOptions {
-            authored: on.then(|| AuthoredConfig {
+            authored: case.on.then(|| AuthoredConfig {
                 budget: Default::default(),
                 limits: ratio::Limits::default(),
+                provider_tools: case.provider_tools.clone(),
             }),
             ..SessionOptions::default()
         },
     )
     .unwrap();
-    let events = common::turn(&session, "go").await;
+    let mut answers = case.answers.into_iter();
+    let mut stream = session.subscribe();
+    session.send("go".into()).unwrap();
+    let mut events = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), stream.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no event within 20 s: {events:?}"))
+            .unwrap()
+            .event;
+        if let SessionEvent::PermissionRequested { request_id, .. } = &event {
+            let decision = match answers.next() {
+                Some(answer) => answer(&session),
+                None => PermissionDecision::deny_with("not asked for"),
+            };
+            session.respond(*request_id, decision).unwrap();
+        }
+        let done = matches!(
+            event,
+            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
+        );
+        events.push(event);
+        if done {
+            break;
+        }
+    }
     session.stop();
     let requests = lock(&bodies).clone();
     Seen {
@@ -184,10 +249,23 @@ fn ask(name: &str, arguments: Value) -> (&'static str, Value) {
     ("run_harness", json!({"name": name, "arguments": arguments}))
 }
 
+/// Runs `authored:session/reach.<harness>` with the agent's own authority.
+fn as_caller(harness: &str) -> (&'static str, Value) {
+    let name = format!("authored:session/reach.{harness}");
+    (
+        "run_harness",
+        json!({"name": name, "arguments": {}, "authority": "caller"}),
+    )
+}
+
 /// Without the user's switch a session has neither tool, and a call of one does nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn neither_tool_exists_unless_the_user_turns_them_on() {
-    let seen = run("m", false, vec![vec![write("vote", VOTE)]]).await;
+    let case = Case {
+        on: false,
+        ..Case::default()
+    };
+    let seen = run(case, vec![vec![write("vote", VOTE)]]).await;
     assert!(!seen.offered("write_harness") && !seen.offered("run_harness"));
     assert!(!seen.results("write_harness")[0].0);
     assert!(!seen.dir.path().join("s.harnesses").exists());
@@ -197,18 +275,7 @@ async fn neither_tool_exists_unless_the_user_turns_them_on() {
 /// session's own model; what it returned comes back framed as data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_written_harness_is_journalled_and_runs_on_the_callers_model() {
-    let seen = run(
-        "m",
-        true,
-        vec![
-            vec![write("vote", VOTE)],
-            vec![ask(
-                "authored:session/vote",
-                json!({"question": "Is it on?"}),
-            )],
-        ],
-    )
-    .await;
+    let seen = run(Case::default(), vote()).await;
     assert!(seen.offered("write_harness") && seen.offered("run_harness"));
     let authored: Vec<_> = seen
         .events
@@ -262,7 +329,7 @@ async fn a_contained_harness_cannot_act_read_see_secrets_or_choose_a_model() {
         .iter()
         .map(|name| ask(&format!("authored:session/reach.{name}"), json!({})))
         .collect();
-    let seen = run("m", true, vec![vec![write("reach", REACHING)], runs]).await;
+    let seen = run(Case::default(), vec![vec![write("reach", REACHING)], runs]).await;
     let stored = seen.results("write_harness");
     assert!(stored[0].1.contains("Its closure is"), "{stored:?}");
     let results = seen.results("run_harness");
@@ -283,25 +350,258 @@ async fn a_contained_harness_cannot_act_read_see_secrets_or_choose_a_model() {
     );
 }
 
-/// A provider that runs tools of its own cannot be told not to, so nothing is sent to it.
+/// Writes the vote and runs it.
+fn vote() -> Vec<Vec<(&'static str, Value)>> {
+    let question = json!({"question": "Is it on?"});
+    vec![
+        vec![write("vote", VOTE)],
+        vec![ask("authored:session/vote", question)],
+    ]
+}
+
+/// A provider that may run tools of its own cannot be told not to, so nothing is sent to it: a
+/// model known to search, and one whose name says nothing until the user's configuration does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_model_that_searches_by_itself_runs_no_harness() {
+async fn a_hosted_model_runs_no_harness_until_the_user_rules_out_its_own_tools() {
+    let row = |tools| ProviderTools {
+        models: [("fake:team-default".to_owned(), tools)].into(),
+        ..Default::default()
+    };
+    for (model, provider_tools, runs) in [
+        ("vendor/m:online", Case::default().provider_tools, false),
+        ("team-default", ProviderTools::default(), false),
+        ("team-default", row(true), false),
+        ("team-default", row(false), true),
+    ] {
+        let what = format!("{model} {provider_tools:?}");
+        let case = Case {
+            model,
+            provider_tools,
+            ..Case::default()
+        };
+        let seen = run(case, vote()).await;
+        let results = seen.results("run_harness");
+        assert_eq!(results[0].0, runs, "{what}: {results:?}");
+        assert_eq!(seen.from_harness().len(), usize::from(runs), "{what}");
+        assert!(
+            runs || results[0].1.contains("the harness was refused"),
+            "{what}: {results:?}"
+        );
+    }
+}
+
+impl Seen {
+    /// The questions asked about a harness.
+    fn questions(&self) -> Vec<&str> {
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::PermissionRequested {
+                    tool,
+                    summary,
+                    user_only,
+                    ..
+                } if tool == "run_harness" => {
+                    assert_eq!(*user_only, Some(true), "only the user answers it");
+                    Some(summary.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Each `harness_approved`: the version, the closure hash, the mode it was approved in and
+    /// the decision.
+    fn approved(&self) -> Vec<(Option<u32>, &str, &str, HarnessDecision)> {
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::HarnessApproved {
+                    name,
+                    version,
+                    closure_hash,
+                    authority,
+                    decision,
+                } => {
+                    assert_eq!(name, "authored:session/reach");
+                    assert!(authority.tools.iter().any(|tool| tool == "read_file"));
+                    assert!(!authority.tools.iter().any(|tool| tool == "run_harness"));
+                    assert!(!authority.folders.is_empty());
+                    Some((
+                        *version,
+                        closure_hash.as_str(),
+                        authority.mode.as_str(),
+                        *decision,
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The closure hash of each stored version.
+    fn hashes(&self) -> Vec<&str> {
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::HarnessAuthored { closure_hash, .. } => closure_hash.as_deref(),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// With the user's approval a harness has the agent's own tools. One for the session holds for
+/// the version it was given for: a changed one asks again, with its whole source.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_version_asks_again() {
+    let changed = REACHING.replace("kept.txt", "./kept.txt");
+    let case = Case {
+        answers: vec![
+            answer(PermissionDecision::AllowForSession),
+            answer(PermissionDecision::Allow),
+        ],
+        ..Case::default()
+    };
     let seen = run(
-        "vendor/m:online",
-        true,
+        case,
         vec![
-            vec![write("vote", VOTE)],
-            vec![ask(
-                "authored:session/vote",
-                json!({"question": "Is it on?"}),
-            )],
+            vec![write("reach", REACHING)],
+            vec![as_caller("reads")],
+            vec![as_caller("reads")],
+            vec![write("reach", &changed)],
+            vec![as_caller("reads")],
         ],
     )
     .await;
     let results = seen.results("run_harness");
+    assert_eq!(results.len(), 3, "{results:?}");
+    for (ok, output) in &results {
+        assert!(*ok && output.contains("kept words"), "{output}");
+        assert!(output.contains("with your own authority"), "{output}");
+        assert!(output.contains("<data"), "{output}");
+    }
+    let hashes = seen.hashes();
+    assert_ne!(hashes[0], hashes[1]);
+    assert_eq!(
+        seen.approved(),
+        [
+            (Some(1), hashes[0], "full", HarnessDecision::Session),
+            (Some(2), hashes[1], "full", HarnessDecision::Once),
+        ]
+    );
+    let questions = seen.questions();
+    assert_eq!(questions.len(), 2, "{questions:?}");
+    assert!(questions[0].contains(hashes[0]) && questions[1].contains(hashes[1]));
     assert!(
-        !results[0].0 && results[0].1.contains("the harness was refused"),
+        questions[1].contains("| ") && questions[1].contains("./kept.txt"),
+        "{}",
+        questions[1]
+    );
+}
+
+/// A yes for one run is no yes for the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_for_one_run_asks_again() {
+    let case = Case {
+        answers: vec![
+            answer(PermissionDecision::Allow),
+            answer(PermissionDecision::deny_with("no more")),
+        ],
+        ..Case::default()
+    };
+    let seen = run(
+        case,
+        vec![
+            vec![write("reach", REACHING)],
+            vec![as_caller("reads")],
+            vec![as_caller("reads")],
+        ],
+    )
+    .await;
+    let results = seen.results("run_harness");
+    assert!(results[0].0, "{results:?}");
+    assert!(
+        !results[1].0 && results[1].1.contains("no more"),
         "{results:?}"
     );
-    assert!(seen.from_harness().is_empty());
+    let decisions: Vec<_> = seen.approved().into_iter().map(|a| a.3).collect();
+    assert_eq!(decisions, [HarnessDecision::Once, HarnessDecision::Denied]);
+}
+
+/// An approval for the session is for the authority that was shown: once the session is in a more
+/// permissive mode, the same version asks again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wider_authority_asks_again() {
+    let case = Case {
+        mode: PermissionMode::Default,
+        answers: vec![
+            Box::new(|session: &Session| {
+                session.set_permission_mode(PermissionMode::Full);
+                PermissionDecision::AllowForSession
+            }),
+            answer(PermissionDecision::AllowForSession),
+        ],
+        ..Case::default()
+    };
+    let seen = run(
+        case,
+        vec![
+            vec![write("reach", REACHING)],
+            vec![as_caller("reads")],
+            vec![as_caller("reads")],
+            vec![as_caller("reads")],
+        ],
+    )
+    .await;
+    let modes: Vec<_> = seen.approved().into_iter().map(|a| (a.0, a.2)).collect();
+    assert_eq!(modes, [(Some(1), "default"), (Some(1), "full")]);
+    assert_eq!(seen.questions().len(), 2);
+}
+
+/// An approved harness does what the agent may and no more: its write is refused in plan mode,
+/// and it runs no other harness.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_harness_never_exceeds_its_caller() {
+    let nested = REACHING.replace(
+        r#"tools.call_tool("read_file", json.encode({ path: "kept.txt" }))"#,
+        r#"tools.call_tool("run_harness", json.encode({ name: "authored:session/reach.reads" }))"#,
+    );
+    for (mode, source, harness, wrote) in [
+        (PermissionMode::Full, REACHING, "writes", true),
+        (PermissionMode::Plan, REACHING, "writes", false),
+        (PermissionMode::Full, nested.as_str(), "reads", false),
+    ] {
+        let case = Case {
+            mode,
+            answers: vec![answer(PermissionDecision::Allow)],
+            ..Case::default()
+        };
+        let rounds = vec![vec![write("reach", source)], vec![as_caller(harness)]];
+        let seen = run(case, rounds).await;
+        let results = seen.results("run_harness");
+        assert_eq!(seen.wrote, wrote, "{mode:?} {harness}: {results:?}");
+        assert_eq!(results.last().unwrap().0, wrote, "{mode:?}: {results:?}");
+        assert_eq!(seen.questions().len(), 1, "{mode:?} {harness}");
+    }
+}
+
+/// Where nobody attends, nobody is asked: the harness runs contained, and the model is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unattended_session_runs_it_contained() {
+    let case = Case {
+        attended: false,
+        ..Case::default()
+    };
+    let seen = run(
+        case,
+        vec![vec![write("reach", REACHING)], vec![as_caller("writes")]],
+    )
+    .await;
+    let results = seen.results("run_harness");
+    assert!(
+        !results[0].0 && results[0].1.contains("nobody attends"),
+        "{results:?}"
+    );
+    assert!(!seen.wrote && seen.questions().is_empty() && seen.approved().is_empty());
 }

@@ -471,15 +471,30 @@ fn routed(kind: &str, model: &str, local: bool) -> crate::ResolvedModel {
     }
 }
 
-/// Only a route known to have no provider-side tools passes; an unknown client is not.
+/// Nothing but the user's own word lets a hosted model through, whatever its name says, and not
+/// even that one known to run tools or reached by an unknown client.
 #[test]
 fn a_route_whose_provider_may_run_tools_is_refused() {
-    for (kind, model, local) in [
-        ("openai", "gpt-5", false),
-        ("llamacpp", "qwen", false),
-        ("anything", "sonar", true),
+    let silent = imperium_config::ProviderTools::default();
+    let said = imperium_config::ProviderTools {
+        endpoints: [("e".to_owned(), false)].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_tools_off(&routed("anything", "sonar", true), &silent),
+        Ok(())
+    );
+    for (kind, model) in [
+        ("openai", "gpt-5"),
+        ("openai", "team-default"),
+        ("openai", "openrouter/auto"),
+        ("llamacpp", "qwen"),
+        ("imperium", "m"),
     ] {
-        assert_eq!(provider_tools_off(&routed(kind, model, local)), Ok(()));
+        let route = routed(kind, model, false);
+        let why = provider_tools_off(&route, &silent).unwrap_err();
+        assert!(why.contains("provider_tools = false"), "{model}: {why}");
+        assert_eq!(provider_tools_off(&route, &said), Ok(()), "{model}");
     }
     for (kind, model) in [
         ("openai", "vendor/model:online"),
@@ -488,7 +503,26 @@ fn a_route_whose_provider_may_run_tools_is_refused() {
         ("openai", "o3-deep-research"),
         ("some_agent", "gpt-5"),
     ] {
-        let why = provider_tools_off(&routed(kind, model, false)).unwrap_err();
+        let why = provider_tools_off(&routed(kind, model, false), &said).unwrap_err();
         assert!(why.contains("refused"), "{kind} {model}: {why}");
     }
+}
+
+/// One's own harness, run with one's own authority, may do nothing its caller may not.
+#[test]
+fn a_caller_scope_is_within_its_callers_and_runs_no_harness() {
+    for mut parent in parents() {
+        let own = caller_scope(&parent).unwrap();
+        assert_eq!(within(&parent, &own), Ok(()), "{parent:?}");
+        assert_eq!(own.tools, parent.tools);
+        assert_eq!(own.mode, parent.mode);
+        assert_eq!(own.sees, Sees::NONE);
+        assert_eq!(own.context, Context::Fresh);
+        assert!(!own.memory_writes);
+        parent.tools = tools(&["read_file", "write_harness", "run_harness"]);
+        assert_eq!(caller_scope(&parent).unwrap().tools, tools(&["read_file"]));
+    }
+    let mut deepest = narrow();
+    deepest.depth = deepest.max_depth;
+    assert!(caller_scope(&deepest).is_err());
 }

@@ -523,6 +523,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
             authored: Some(AuthoredConfig {
                 budget: Default::default(),
                 limits: ratio::Limits::default(),
+                provider_tools: Default::default(),
             }),
             script: Some(Arc::new(case.script) as Arc<dyn ScriptRunner>),
             ..SessionOptions::default()

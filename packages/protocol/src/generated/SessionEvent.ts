@@ -5,6 +5,8 @@ import type { ContextCategory } from "./ContextCategory";
 import type { ContextItem } from "./ContextItem";
 import type { ContextPointer } from "./ContextPointer";
 import type { ExtensionKind } from "./ExtensionKind";
+import type { HarnessAuthority } from "./HarnessAuthority";
+import type { HarnessDecision } from "./HarnessDecision";
 import type { KnowledgeCard } from "./KnowledgeCard";
 import type { LocalWaitReason } from "./LocalWaitReason";
 import type { PauseCause } from "./PauseCause";
@@ -181,7 +183,7 @@ steps: number,
  * so no file was changed, whatever the answer says. Set by the engine for a caller
  * that is another agent (protocol 0.124).
  */
-no_file_changed?: boolean, } | { "type": "turn_failed", message: string, } | { "type": "notice", message: string, } | { "type": "harness_call_started", agent: string, harness: string, model: string, } | { "type": "harness_call_completed", agent: string, harness: string, model: string, usage: TokenUsage, finish: string, duration_ms: number, } | { "type": "conversation_labelled", conversation: number, message: number, labels: number, } | { "type": "harness_authored", name: string, version: number, closure_hash: string | null, description: string, source: string, imports: Array<string>, diagnostics: Array<string>, untrusted: boolean, } | { "type": "scope_ejected", scope: string, fingerprint: string, } | { "type": "memory_used", names: Array<string>, } | { "type": "memory_saved", name: string, scope: string, } | { "type": "context_manifest", role: string, items: Array<ContextItem>, documentation: Array<ContextPointer>, } | { "type": "context_loaded", references: Array<string>, } | { "type": "extension_loaded", kind: ExtensionKind, name: string, 
+no_file_changed?: boolean, } | { "type": "turn_failed", message: string, } | { "type": "notice", message: string, } | { "type": "harness_call_started", agent: string, harness: string, model: string, } | { "type": "harness_call_completed", agent: string, harness: string, model: string, usage: TokenUsage, finish: string, duration_ms: number, } | { "type": "conversation_labelled", conversation: number, message: number, labels: number, } | { "type": "harness_authored", name: string, version: number, closure_hash: string | null, description: string, source: string, imports: Array<string>, diagnostics: Array<string>, untrusted: boolean, } | { "type": "harness_approved", name: string, version: number | null, closure_hash: string, authority: HarnessAuthority, decision: HarnessDecision, } | { "type": "scope_ejected", scope: string, fingerprint: string, } | { "type": "memory_used", names: Array<string>, } | { "type": "memory_saved", name: string, scope: string, } | { "type": "context_manifest", role: string, items: Array<ContextItem>, documentation: Array<ContextPointer>, } | { "type": "context_loaded", references: Array<string>, } | { "type": "extension_loaded", kind: ExtensionKind, name: string, 
 /**
  * For a plugin: the tools it added (`mcp__<server>__<tool>`).
  */

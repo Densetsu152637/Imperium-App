@@ -1048,6 +1048,7 @@ impl Agent {
             Err(error) => return (false, format!("error: {error}")),
         };
         self.last_tool_ok.store(false, Ordering::SeqCst);
+        self.forget_dispatch();
         let bridged = marks::Raised::new(&self.bridged);
         let output = self.run_tool(&call).await;
         drop(bridged);

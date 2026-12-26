@@ -2275,7 +2275,7 @@ loop, whatever the root agent runs.
 
 ## Harnesses a model writes (implemented in part)
 
-RatioHost stage 10, its contained half. Off by default: with `ratio.authored.enabled = true` in the
+RatioHost stage 10, without its environment area. Off by default: with `ratio.authored.enabled = true` in the
 user's own configuration (an environment cannot set it), the root agent has two more tools. An
 evaluation session never has them, and neither does a subagent.
 
@@ -2288,29 +2288,46 @@ evaluation session never has them, and neither does a subagent.
   runs in its place. At most 64 KiB a package, 32 versions a name, 16 names and 4 MiB a session. The
   folder is closed to file tools as a scope store is, is deleted with the session, and is read again
   when the session resumes.
-- **`run_harness(name, arguments)`** runs one `pub` harness of `authored:session/<package>` or of a
+- **`run_harness(name, arguments, authority)`** runs one `pub` harness of `authored:session/<package>` or of a
   package `harness.offered` lists. `<package>.<harness>` picks one when there are several; a bare
   name is never an authored package. Every argument is decoded through its parameter's type as
   untrusted, whatever the package's source. A harness that a model may not run (private, an entry,
   or with a parameter that holds trusted text) is refused by its name.
-- **Contained.** Every run has no tool at all, plan mode, a conversation of its own, nobody to ask,
+- **Contained.** By default a run has no tool at all, plan mode, a conversation of its own, nobody to ask,
   and nothing of the session to see: no secrets, folders, memory, plan or settings. The one model it
   can name is the caller's. Its budget is `ratio.authored.contained_budget`, within what a calling
   harness frame has left. Its scope is met with the caller's in every dimension, so running one's own
   harness never does more than the caller could. Ratio also allows a contained harness the read
   tools; Imperium does not give it those yet, and an offered package that needs a tool fails there.
-- **The provider's own tools.** Imperium asks no provider for a hosted tool. A model known by its
-  name to search or run code by itself (`:online`, `sonar`, `search`, `compound`, `deep-research`,
-  `grounded`), and an endpoint kind Imperium does not know, are refused, since nothing can turn those
-  tools off. The names are a list: a hosted model with tools of its own that is not on it is not
-  recognised.
+- **With the caller's own authority.** `authority: "caller"` asks for the agent's own tools. The user
+  is asked first, whatever the rules, the permission mode and earlier answers say, and only the user
+  may answer. The question shows the closure hash, what Ratio's checker says the closure may do, the
+  tools, mode, folders and budget it would have, and the whole source of every authored package in
+  the closure (over 128 KiB it is refused, not cut). A yes is for this run, or for the session. One
+  for the session is kept by closure hash and authority: a changed closure, or an authority wider in
+  any way (a tool, a folder, a more permissive mode, a larger budget), asks again, and a narrower one
+  does not. It is not saved, so a resumed session asks again.
+- **What an approved run may do.** Its scope is the caller's in every dimension, less the session's
+  own state and secrets, `write_harness` and `run_harness`. Each tool call goes back through the
+  agent: the rules, the mode, the safety floor, hooks and approvals decide it as they would the
+  agent's own. Tools that run other tools (`call_tool`, `run_script`, `spawn_agent`) and MCP tools not
+  marked read-only are refused, as in any frame with fewer tools than the session. Where nobody
+  attends, and in a turn whose calls are each the user's to allow (a bridged call, a turn woken by
+  review comments), it runs contained and the model is told why.
+- **The provider's own tools.** Imperium asks no provider for a hosted tool, but a model or a router
+  may have its own, and its name need not say so. A contained run on a hosted model is therefore
+  refused unless your own configuration says there are none: `provider_tools = false` on the model's
+  `[[models.catalog]]` row, else on its endpoint. Even then a model known by its name to search or run
+  code by itself (`:online`, `sonar`, `search`, `compound`, `deep-research`, `grounded`), and an
+  endpoint kind Imperium does not know, are refused. A model on this machine needs nothing.
 - **What comes back** is JSON framed as data, an error's text included. A conversation that holds
   labelled (secret) data neither writes nor runs a harness.
 - **Events.** Each stored version is journalled as `harness_authored`: name, version, closure hash,
   description, source, the authored packages it imports with their versions, and the findings, with
-  `untrusted: true`. Clients show that text as plain text.
-- **Not yet.** The caller tier (a harness with the caller's own tools) with its approval by closure
-  hash and authority and the `harness_approved` event; the environment's area (`authored:env/`);
+  `untrusted: true`. Clients show that text as plain text. Each answer about an authority is
+  journalled as `harness_approved`: the package, its version, the closure hash, the authority and the
+  decision (`once`, `session` or `denied`). A run that an earlier answer covers has no event.
+- **Not yet.** A diff from the version approved before; the environment's area (`authored:env/`);
   `spawn_agent` with an authored package; and `meta.harness` and `meta.author`, which answer
   `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
   `meta.harness` returns.

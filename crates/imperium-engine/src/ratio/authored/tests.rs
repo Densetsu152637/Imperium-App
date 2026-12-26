@@ -21,6 +21,7 @@ fn store(dir: &Path) -> AuthoredStore {
         AuthoredConfig {
             budget: imperium_config::RatioContainedBudget::default(),
             limits: Limits::default(),
+            provider_tools: Default::default(),
         },
         &dir.join("s.jsonl"),
     )
@@ -63,6 +64,15 @@ fn a_change_anywhere_in_the_closure_gives_a_new_closure_hash() {
     assert_eq!(first.diagnostics, Vec::<String>::new());
     let ran = authored(&store, "authored:session/vote").unwrap();
     assert_eq!(Some(ran.closure_hash), first.closure_hash);
+    // What the user is shown to approve: every source of the closure, with its version.
+    assert_eq!(ran.version, Some(1));
+    assert_eq!(
+        ran.sources,
+        [
+            ("authored:session/tally@1".to_owned(), TALLY.to_owned()),
+            ("authored:session/vote@1".to_owned(), VOTE.to_owned()),
+        ]
+    );
 
     // The same source again is a new version of the same closure; a new import is not.
     let again = write(&store, "vote", VOTE);

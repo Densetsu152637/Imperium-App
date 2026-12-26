@@ -1527,6 +1527,10 @@ impl DaemonState {
                     .then(|| imperium_engine::ratio::AuthoredConfig {
                         budget: self.settings().ratio.authored.contained_budget.clone(),
                         limits: crate::harnesses::limits(&settings.ratio.limits),
+                        provider_tools: imperium_config::ProviderTools::of(
+                            &self.settings().models.catalog,
+                            &self.settings().endpoints,
+                        ),
                     }),
                 // An evaluation session is given no runner (code mode there waits for the
                 // throwaway sandbox); for the rest, a runner exists only when code mode is on or

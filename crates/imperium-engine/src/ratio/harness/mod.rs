@@ -80,16 +80,18 @@ pub enum HarnessTape {
 /// The agent a session's harness runs as.
 pub(crate) const ROOT: &str = "root";
 
+mod called;
 mod cancel;
 mod carve;
-mod contained;
 mod run;
 mod scope;
 mod subagent;
 
+pub(crate) use called::{
+    CalledRun, CallerSide, Tier, caller_scope, contained_scope, provider_tools_off, run_called,
+};
 pub(crate) use cancel::{CancelEntry, RunEntries};
 pub use carve::{Carve, FrameLedger, RunFrame};
-pub(crate) use contained::{Contained, contained_scope, provider_tools_off, run_contained};
 pub(crate) use run::run;
 pub(crate) use scope::authority;
 pub use subagent::{

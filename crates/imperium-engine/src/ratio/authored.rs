@@ -9,10 +9,12 @@
 //! **Naming.** An authored package's source is where the registry holds it, never what its text
 //! says, and it is reached only as `authored:session/<name>`: a bare name is `std`, then `user`.
 //!
-//! What runs, and with which authority, is `harness/contained.rs`.
+//! What runs, and with which authority, is `harness/called.rs`; what the user let run with the
+//! caller's own is `authored/approval.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ::ratio::authored::{MAX_AUTHORED_BYTES, check_authored, validate};
@@ -26,6 +28,11 @@ use ::ratio::{
 use serde::{Deserialize, Serialize};
 
 use super::{Program, lock};
+
+mod approval;
+
+use approval::Approvals;
+pub(crate) use approval::Authority;
 
 /// The tool that stores a version of an authored package.
 pub(crate) const WRITE_HARNESS: &str = "write_harness";
@@ -62,6 +69,9 @@ pub struct AuthoredConfig {
     pub budget: imperium_config::RatioContainedBudget,
     /// The interpreter's limits for a run (`ratio.limits`).
     pub limits: Limits,
+    /// What the user's configuration says of the tools providers run by themselves: a contained
+    /// run on a hosted model needs it to say there are none.
+    pub provider_tools: imperium_config::ProviderTools,
 }
 
 /// One version of a package, as its file holds it.
@@ -99,6 +109,11 @@ pub(crate) struct AuthoredStore {
     dir: PathBuf,
     /// Read from the folder at the first use, so a resumed session has them again.
     packages: Mutex<Option<Packages>>,
+    /// The versions the user let run with the caller's own authority. Not kept on disk: a resumed
+    /// session asks again.
+    pub(crate) approvals: Approvals,
+    /// How many runs made calls of their own, which numbers them.
+    runs: AtomicU64,
 }
 
 impl AuthoredStore {
@@ -107,7 +122,14 @@ impl AuthoredStore {
             config,
             dir: harnesses_dir(journal),
             packages: Mutex::new(None),
+            approvals: Approvals::default(),
+            runs: AtomicU64::new(0),
         }
+    }
+
+    /// The number of the next run that makes calls of its own, from 1.
+    pub(crate) fn next_run(&self) -> u64 {
+        self.runs.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Stores `source` as the next version of `authored:session/<name>` and checks it.
@@ -195,6 +217,9 @@ impl AuthoredStore {
             };
             let prepared = ::ratio::prepare(program).map_err(|e| format!("{}: {e}", check.name))?;
             Ok(Callee {
+                version: Some(version_of(packages, name)),
+                can: Some(check.summary.describe()),
+                sources: sources(packages, &check),
                 package: check.name,
                 harness: harness.map(str::to_owned),
                 closure_hash,
@@ -320,20 +345,16 @@ fn checked(packages: &Packages, package: &PackageName) -> ::ratio::authored::Aut
 /// What storing the newest version of `package` found.
 fn written(packages: &Packages, package: &PackageName) -> Written {
     let check = checked(packages, package);
-    let versions = |name: &str| packages.get(name).map_or(0, Vec::len);
-    let imports: BTreeSet<String> = check
-        .loaded
-        .modules
-        .iter()
-        .map(|module| &module.package)
-        .filter(|id| id.source == AREA && id.name != *package)
-        .map(|id| format!("{id}@{}", versions(id.name.as_str())))
+    let imports = closure_of(&check)
+        .into_iter()
+        .filter(|name| *name != package.as_str())
+        .map(|name| versioned(packages, name))
         .collect();
     Written {
         name: check.name.clone(),
-        version: u32::try_from(versions(package.as_str())).unwrap_or(u32::MAX),
+        version: version_of(packages, package.as_str()),
         closure_hash: check.closure_hash_hex(),
-        imports: imports.into_iter().collect(),
+        imports,
         diagnostics: bounded(check.diagnostics()),
         harnesses: check
             .offers
@@ -341,6 +362,38 @@ fn written(packages: &Packages, package: &PackageName) -> Written {
             .map(|offer| (offer.name, offer.runnable_by_models))
             .collect(),
     }
+}
+
+/// The version of the newest source of `name`: how many there are.
+fn version_of(packages: &Packages, name: &str) -> u32 {
+    u32::try_from(packages.get(name).map_or(0, Vec::len)).unwrap_or(u32::MAX)
+}
+
+/// `name` with its newest version: `authored:session/tally@2`.
+fn versioned(packages: &Packages, name: &str) -> String {
+    format!("{AREA_PREFIX}{name}@{}", version_of(packages, name))
+}
+
+/// The names of the area's packages that the checked one is made of, itself included, sorted.
+fn closure_of(check: &::ratio::authored::AuthoredCheck) -> BTreeSet<&str> {
+    let modules = check.loaded.modules.iter();
+    modules
+        .map(|module| &module.package)
+        .filter(|id| id.source == AREA)
+        .map(|id| id.name.as_str())
+        .collect()
+}
+
+/// The source of every package of the area that the checked one is made of, by its name and
+/// version.
+fn sources(packages: &Packages, check: &::ratio::authored::AuthoredCheck) -> Vec<(String, String)> {
+    closure_of(check)
+        .into_iter()
+        .filter_map(|name| {
+            let newest = packages.get(name)?.last()?;
+            Some((versioned(packages, name), newest.source.clone()))
+        })
+        .collect()
 }
 
 /// The first diagnostics, each shortened.
@@ -367,6 +420,12 @@ pub(crate) struct Callee {
     pub(crate) package: String,
     harness: Option<String>,
     pub(crate) closure_hash: String,
+    /// An authored package's version; an offered one has none here.
+    pub(crate) version: Option<u32>,
+    /// What an authored package's closure may do, as Ratio's checker says it.
+    pub(crate) can: Option<String>,
+    /// The source of every authored package of the closure, by its name and version.
+    pub(crate) sources: Vec<(String, String)>,
     pub(crate) prepared: Arc<Prepared>,
 }
 
@@ -406,6 +465,9 @@ pub(crate) fn callee(
         match offered(package) {
             Ok(program) => {
                 return Ok(Callee {
+                    version: None,
+                    can: None,
+                    sources: Vec::new(),
                     package: program.name,
                     harness: harness.map(str::to_owned),
                     closure_hash: program.closure_hash,

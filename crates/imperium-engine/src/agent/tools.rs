@@ -56,6 +56,18 @@ fn approval_options(
     .collect()
 }
 
+/// The user's answer about a version of a harness ([`Agent::ask_about_version`]).
+pub(super) enum VersionAnswer {
+    /// This run.
+    Once,
+    /// Every run of this version within what was shown, for the session.
+    Session,
+    /// A person said no: what the model is told.
+    No(String),
+    /// Nobody answered: what the model is told.
+    Unanswered(String),
+}
+
 /// What a permission request offers beside the question itself.
 #[derive(Clone)]
 struct Offer {
@@ -1221,6 +1233,57 @@ impl Agent {
             Reply::Decided(_) => Approval::Declined(None),
             Reply::Unanswered => Approval::TimedOut,
         })
+    }
+
+    /// Asks the user, and nobody else, whether a version of a harness may run as `question` says:
+    /// once, for the session, or not. No rule, mode, allowance or pre-approval answers it, and
+    /// what "for the session" covers is the caller's to keep, not the tool's session allowance. A
+    /// bare No ends the turn, as it does for any call.
+    pub(super) async fn ask_about_version(&self, tool: &str, question: &str) -> VersionAnswer {
+        let offer = Offer {
+            options: vec![
+                PermissionOption::Allow,
+                PermissionOption::AllowForSession,
+                PermissionOption::Deny,
+                PermissionOption::DenyWithComment,
+            ],
+            rules: Vec::new(),
+            user_only: true,
+        };
+        // Asked again when a stop took the request back while it waited.
+        let (request_id, reply) = loop {
+            let (request_id, answer) = self.shared.broker.request();
+            if let Some((reply, _)) = self
+                .ask_once(request_id, answer, tool, question, offer.clone())
+                .await
+            {
+                break (request_id, reply);
+            }
+            self.hold_call_while_stopped().await;
+        };
+        let by_program = self.shared.broker.take_by_program(request_id);
+        let no = |approval: Approval| self.denied(DeniedBy::User, self.denial_text(&approval));
+        match reply {
+            // Only the user's own yes counts, and a client may only give what was offered.
+            Reply::Decided(decision) if by_program && decision.allows() => {
+                VersionAnswer::Unanswered(no(Approval::TimedOut))
+            }
+            Reply::Decided(PermissionDecision::AllowForSession) => VersionAnswer::Session,
+            Reply::Decided(
+                PermissionDecision::Allow
+                | PermissionDecision::AllowAlways { .. }
+                | PermissionDecision::AllowAndSwitchMode,
+            ) => VersionAnswer::Once,
+            Reply::Decided(PermissionDecision::Deny) => {
+                self.note_bare_no();
+                VersionAnswer::No(no(Approval::Declined(None)))
+            }
+            Reply::Decided(PermissionDecision::DenyWithComment { comment }) => {
+                let comment = truncate(comment.trim(), DENIAL_COMMENT_CHARS);
+                VersionAnswer::No(no(Approval::Declined(Some(comment))))
+            }
+            Reply::Unanswered => VersionAnswer::Unanswered(no(Approval::TimedOut)),
+        }
     }
 
     /// Runs a provider's tool: its check, then `tool.before` hooks, the required-context rule,
@@ -2848,7 +2911,7 @@ fn file_change(invocation: &Invocation) -> Option<serde_json::Value> {
 
 /// `text` with each character that `unsafe_to_show` names written as `\uXXXX` (two of them for one
 /// above U+FFFF), so a terminal or an app shows the character instead of obeying it.
-fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
+pub(super) fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if unsafe_to_show(c) {

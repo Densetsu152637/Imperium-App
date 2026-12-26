@@ -52,6 +52,10 @@ pub struct CatalogEntry {
     /// knowledge agent's cost estimate uses (docs/21); unset, 5 minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_lifetime_s: Option<u32>,
+    /// Whether the provider runs tools by itself (a hosted web search, code execution) when this
+    /// model is called. Unset, the endpoint's `provider_tools` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_tools: Option<bool>,
     /// False leaves the row out of routing.
     #[serde(default = "default_enabled")]
     pub enabled: bool,

@@ -380,6 +380,17 @@ pub enum SessionEvent {
         diagnostics: Vec<String>,
         untrusted: bool,
     },
+    /// The user answered whether a harness a model named may run with its caller's own authority,
+    /// not contained (`run_harness`, protocol 0.129). `name` is the package and `version` an
+    /// authored package's (null for one the user offers); the answer is for `closure_hash` at
+    /// `authority` and nothing wider. A run that an earlier `session` answer covers has no event.
+    HarnessApproved {
+        name: String,
+        version: Option<u32>,
+        closure_hash: String,
+        authority: HarnessAuthority,
+        decision: HarnessDecision,
+    },
     /// One of the agent's task scopes was ejected: its tool results left the conversation for
     /// the scope store (`harness.task_scope`). `scope` names it as its summary block does (`7`,
     /// or `t1/7` for a subagent's) and `fingerprint` is the stored copy's. A resumed session reads
@@ -772,6 +783,30 @@ pub struct Question {
     #[serde(default)]
     pub options: Vec<String>,
     pub recommended: String,
+}
+
+/// The authority a harness would run with, as the user is asked about it: the tools it may call,
+/// the permission mode and folders those calls are held to, and its caps, null where it has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessAuthority {
+    pub tools: Vec<String>,
+    pub mode: String,
+    pub folders: Vec<String>,
+    #[ts(type = "number | null")]
+    pub tokens: Option<u64>,
+    pub cost_usd: Option<f64>,
+}
+
+/// The user's answer about a harness at its caller's authority: this run, every run of the same
+/// version within that authority for the session, or no.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HarnessDecision {
+    Once,
+    Session,
+    Denied,
 }
 
 /// An instruction file or section in a context manifest.
