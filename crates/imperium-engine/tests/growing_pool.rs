@@ -7,14 +7,21 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use imperium_api::Usage;
-use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels, LocalRequest};
-use imperium_engine::{ChatClient, ChatClients, ResolvedModel, Session, SessionConfig};
+use imperium_api::{
+    AcquireFuture, Availability, FunctionCall, LocalLease, LocalModels, LocalRequest, ToolCall,
+    Usage,
+};
+use imperium_engine::ratio::{Harness, Keys, MemoryJournal, Program, compile};
+use imperium_engine::{
+    ChatClient, ChatClients, ResolvedModel, Session, SessionConfig, SessionOptions,
+};
 use imperium_models::{
     ChatFuture, ChatRequest, Completion, Endpoint, ModelError, TokenFuture, Tokenizer,
 };
 use imperium_protocol::session::{AgentEvent, SessionEvent};
 use imperium_tools::Workspace;
+use ratio::frame::{Card, Structured};
+use ratio::{MemoryRegistry, PackageId, PackageName, RelPath, Source};
 use serde_json::Value;
 use tokio::sync::broadcast::Receiver;
 
@@ -28,7 +35,7 @@ const DENSE_TOKENS: u64 = 20_000;
 /// A runtime that grows its server's pool to the window for a call that does not fit it.
 #[derive(Debug)]
 struct Runtime {
-    window: AtomicU64,
+    window: Arc<AtomicU64>,
     pool: Arc<AtomicU64>,
     requests: Mutex<Vec<LocalRequest>>,
 }
@@ -36,7 +43,7 @@ struct Runtime {
 impl Runtime {
     fn new(window: u64) -> Arc<Self> {
         Arc::new(Runtime {
-            window: AtomicU64::new(window),
+            window: Arc::new(AtomicU64::new(window)),
             pool: Arc::new(AtomicU64::new(POOL)),
             requests: Mutex::default(),
         })
@@ -97,6 +104,9 @@ struct Script {
     summaries: AtomicUsize,
     /// Whether the server counts tokens when asked.
     tokenizes: bool,
+    /// The window there is once the next reply is given, which then calls a tool, so its turn goes
+    /// on; 0 for a reply that ends the turn.
+    window_after: AtomicU64,
 }
 
 /// One server of the model.
@@ -104,6 +114,7 @@ struct Script {
 struct Server {
     root: String,
     pool: Arc<AtomicU64>,
+    window: Arc<AtomicU64>,
     script: Arc<Script>,
 }
 
@@ -140,9 +151,23 @@ impl ChatClient for Server {
             } else {
                 "done"
             };
+            let window_after = self.script.window_after.swap(0, Ordering::SeqCst);
+            let mut tool_calls = Vec::new();
+            if window_after > 0 {
+                self.window.store(window_after, Ordering::SeqCst);
+                tool_calls.push(ToolCall {
+                    id: "c1".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "no_such_tool".into(),
+                        arguments: "{}".into(),
+                    },
+                });
+            }
             on_text(reply);
             Ok(Completion {
                 text: reply.into(),
+                tool_calls,
                 usage: Some(Usage {
                     prompt_tokens: counted,
                     completion_tokens: 1,
@@ -180,6 +205,80 @@ impl Tokenizer for Server {
 }
 
 fn start(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) -> Session {
+    start_with(runtime, script, dir, SessionOptions::default())
+}
+
+/// [`start`], with every turn run by a Ratio harness.
+fn start_ratio(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) -> Session {
+    let harness = Harness {
+        program: model_loop(),
+        source: "user".into(),
+        aliases: Default::default(),
+        settings: Default::default(),
+        headless: false,
+        cost_cap: None,
+        token_cap: None,
+        card: Card {
+            max_output: Some(4_000),
+            window: Some(WINDOW),
+            prices: None,
+            local: true,
+            structured: Structured::None,
+            logprobs: false,
+            thinking_cap: false,
+            reasoning_stream: false,
+        },
+        watch: None,
+        keys: Keys::derive(&[7; 32]),
+        journal: Arc::new(MemoryJournal::default()),
+        tape: None,
+        store: Arc::default(),
+        limits: ratio::Limits::default(),
+    };
+    let options = SessionOptions {
+        ratio_harness: Some(Arc::new(harness)),
+        ..SessionOptions::default()
+    };
+    start_with(runtime, script, dir, options)
+}
+
+/// A harness that calls the model until it answers with no tool call.
+fn model_loop() -> Program {
+    let source = r#"meta { name: "window_probe", version: "0.1.0", description: "window test loop" }
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  loop {
+    let reply = model.chat(conv)
+    if list.is_empty(reply.tool_calls) {
+      break { text: reply.text, status: ReplyStatus.done }
+    }
+    let results = tools.dispatch_all(conv, reply.tool_calls)
+  }
+}
+"#;
+    let mut registry = MemoryRegistry::new();
+    let name = PackageName::parse("window_probe").expect("a package name");
+    let package = PackageId::new(Source::User, name);
+    let path = RelPath::parse("main.ratio").unwrap();
+    registry.set_entry(&package, path.clone());
+    registry.add_file(&package, path, source.as_bytes().to_vec());
+    match compile(&registry, "user:window_probe") {
+        Ok(program) => program,
+        Err(error) => panic!("the loop does not compile: {error:?}"),
+    }
+}
+
+fn start_with(
+    runtime: &Arc<Runtime>,
+    script: &Arc<Script>,
+    dir: &std::path::Path,
+    options: SessionOptions,
+) -> Session {
     let model = ResolvedModel {
         spec: "llamacpp:m".into(),
         endpoint: Endpoint {
@@ -195,15 +294,17 @@ fn start(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) ->
     };
     let mut clients = ChatClients::default();
     let (pool, shared) = (Arc::clone(&runtime.pool), Arc::clone(script));
+    let window = Arc::clone(&runtime.window);
     clients.register("scripted", move |_http, endpoint| {
         Arc::new(Server {
             root: endpoint.base_url,
             pool: Arc::clone(&pool),
+            window: Arc::clone(&window),
             script: Arc::clone(&shared),
         }) as Arc<dyn ChatClient>
     });
     let local: Arc<dyn LocalModels> = runtime.clone();
-    Session::spawn(SessionConfig {
+    let config = SessionConfig {
         id: "growing".into(),
         workspace: Workspace::new(dir).unwrap(),
         model: Some(model),
@@ -244,8 +345,8 @@ fn start(runtime: &Arc<Runtime>, script: &Arc<Script>, dir: &std::path::Path) ->
         effort: Default::default(),
         knowledge: Default::default(),
         journal_path: dir.join("journal.jsonl"),
-    })
-    .unwrap()
+    };
+    Session::spawn_with(config, options).unwrap()
 }
 
 /// Sends `text` and returns every event up to the end of the turn.
@@ -401,6 +502,36 @@ async fn a_window_that_really_changes_is_told_once_each_way() {
         [
             "The context window of m is now 40000 tokens (was 65536), because of the memory free now.",
             "The context window of m is now 65536 tokens (was 40000), because of the memory free now.",
+        ]
+    );
+}
+
+/// A Ratio harness's turn tells it as well: before it starts, and before the next request when the
+/// window changes between two of its own.
+#[tokio::test]
+async fn a_ratio_turn_tells_a_window_that_changes_before_it_and_during_it() {
+    let runtime = Runtime::new(WINDOW);
+    let script = Arc::new(Script::default());
+    let dir = tempfile::tempdir().unwrap();
+    let session = start_ratio(&runtime, &script, dir.path());
+    let mut events = session.subscribe();
+
+    let mut told = Vec::new();
+    // The window before each turn, and after its first reply (0 for no change).
+    for (before, after) in [(WINDOW, 0), (40_000, 0), (40_000, 50_000), (50_000, 0)] {
+        runtime.window.store(before, Ordering::SeqCst);
+        script.window_after.store(after, Ordering::SeqCst);
+        let seen = run_turn(&session, &mut events, "hello".into()).await;
+        assert!(completed(&seen), "{seen:?}");
+        told.push(window_notices(&seen).join(" "));
+    }
+    assert_eq!(
+        told,
+        [
+            "",
+            "The context window of m is now 40000 tokens (was 65536), because of the memory free now.",
+            "The context window of m is now 50000 tokens (was 40000), because of the memory free now.",
+            "",
         ]
     );
 }

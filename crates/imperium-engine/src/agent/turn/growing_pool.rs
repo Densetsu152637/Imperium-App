@@ -6,15 +6,39 @@ use imperium_models::ModelError;
 
 use super::*;
 
+/// [`Agent::growing_window`], where only the session's shared parts are at hand.
+fn growing_window(shared: &Shared, model: &ResolvedModel) -> Option<u64> {
+    let local = shared.local.as_deref().filter(|_| model.local)?;
+    if !local.pool_grows(&model.model) {
+        return None;
+    }
+    crate::runtime::local_first_window(model.context_window, local.planned_context(&model.model))
+}
+
+/// The notice, given once, that the window of `model`, whose KV pool grows, is no longer the one
+/// `agent` last planned with: other programs or models took or gave back the memory it needs.
+/// Asked for before every request is sized, by the native loop and by a Ratio harness's turn alike.
+pub(super) fn window_change(
+    shared: &Shared,
+    agent: &str,
+    model: &ResolvedModel,
+) -> Option<SessionEvent> {
+    let window = growing_window(shared, model)?;
+    let was = shared.runtime.window_was(agent, model, window)?;
+    Some(SessionEvent::Notice {
+        message: format!(
+            "The context window of {} is now {window} tokens (was {was}), because of the memory \
+             free now.",
+            model.model
+        ),
+    })
+}
+
 impl Agent {
     /// The window to plan `model` with when its KV pool grows, in place of the size its server
     /// reports; `None` for every other model.
     pub(in crate::agent) fn growing_window(&self, model: &ResolvedModel) -> Option<u64> {
-        let local = self.shared.local.as_deref().filter(|_| model.local)?;
-        if !local.pool_grows(&model.model) {
-            return None;
-        }
-        crate::runtime::local_first_window(model.context_window, self.planned_for(model))
+        growing_window(&self.shared, model)
     }
 
     /// `breakdown` with this agent's window beside the pool the server holds now.
@@ -27,24 +51,10 @@ impl Agent {
         breakdown
     }
 
-    /// Says once when the window of a model whose KV pool grows is no longer the one this agent
-    /// last planned with: other programs took or gave back the memory it needs.
+    /// Tells the user of a [`window_change`] of this agent's model.
     pub(super) fn tell_window_change(&self) {
-        let Some(window) = self.growing_window(&self.model) else {
-            return;
-        };
-        if let Some(was) = self
-            .shared
-            .runtime
-            .window_was(&self.id, &self.model, window)
-        {
-            self.emit(SessionEvent::Notice {
-                message: format!(
-                    "The context window of {} is now {window} tokens (was {was}), because of the \
-                     memory free now.",
-                    self.model.model
-                ),
-            });
+        if let Some(notice) = window_change(&self.shared, &self.id, &self.model) {
+            self.emit(notice);
         }
     }
 

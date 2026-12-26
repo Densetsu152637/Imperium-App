@@ -75,6 +75,7 @@ impl Agent {
         if let ControlFlow::Break(outcome) = self.ratio_preflight(harness, &cancel).await {
             return outcome;
         }
+        self.tell_window_change();
         // Before anything of the harness runs: the gate is armed here, not by its entry, against
         // the conversation the harness is seeded with, and the required context goes in the
         // message itself.
@@ -99,12 +100,7 @@ impl Agent {
         // between the harness's steps.
         let (calls, mut jobs) = tokio::sync::mpsc::unbounded_channel();
         let (turn_cancel, forward) = turn_token(&cancel);
-        let watch = Arc::new(RatioLoopWatch::new(
-            self.shared.loop_guard,
-            turn_cancel.clone(),
-            // The gate was armed as the turn's parts were built.
-            lock(&self.required).clone(),
-        ));
+        let watch = Arc::new(self.ratio_watch(&model, turn_cancel.clone()));
         let mut side = self.ratio_side(
             harness,
             sub,
