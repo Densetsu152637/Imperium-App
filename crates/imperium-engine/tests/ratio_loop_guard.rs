@@ -5,6 +5,8 @@
 //! in this loop as in the native one. So are a local model's calls written as text, and calls to
 //! tools that do not exist.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -317,8 +319,6 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
     };
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace,
             model: Some(ResolvedModel {
                 spec: "fake:m".into(),
                 endpoint: Endpoint {
@@ -332,37 +332,11 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
                 kind: "openai".into(),
                 reasoning: None,
             }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
             local: local.then(|| Arc::new(runtime) as Arc<dyn LocalModels>),
-            tools: Vec::new(),
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 0,
             loop_guard,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness,
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.path().join("s.jsonl"),
+            ..common::session_config("s".into(), workspace, journal.path().join("s.jsonl"))
         },
         options,
     )

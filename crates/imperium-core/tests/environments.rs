@@ -2,20 +2,18 @@
 //! reads a file in the environment's second folder and is refused one outside all folders. The
 //! session records its environment, and survives a restart in it.
 
+mod common;
+
+use common::config::fake_daemon as daemon;
+use common::http::sse;
+use common::rpc::immediate_value as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
-use imperium_protocol::session::SessionEvent;
+use imperium_core::Connection;
+use imperium_protocol::jsonrpc::Outcome;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 fn read(id: &str, path: &str) -> String {
     sse(
@@ -26,55 +24,20 @@ fn read(id: &str, path: &str) -> String {
 
 /// Reads `inside`, then `outside`, then reports.
 async fn fake_model(inside: String, outside: String) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let (inside, outside) = (inside.clone(), outside.clone());
-            async move {
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
-                let tool_results = messages.iter().filter(|m| m["role"] == "tool").count();
-                let body = match tool_results {
-                    0 => read("a", &inside),
-                    1 => read("b", &outside),
-                    _ => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
-                };
-                ([("content-type", "text/event-stream")], body)
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
-}
-
-fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
-    }
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let (inside, outside) = (inside.clone(), outside.clone());
+        async move {
+            let messages = body["messages"].as_array().cloned().unwrap_or_default();
+            let tool_results = messages.iter().filter(|m| m["role"] == "tool").count();
+            let body = match tool_results {
+                0 => read("a", &inside),
+                1 => read("b", &outside),
+                _ => sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
+            };
+            ([("content-type", "text/event-stream")], body)
+        }
+    })
+    .await
 }
 
 #[tokio::test]
@@ -96,16 +59,7 @@ async fn a_session_uses_every_folder_of_its_environment_and_nothing_else() {
     .await;
 
     let state = daemon(home.path(), &url);
-    // These tests drive the daemon as the user would: answers, rules, profiles and modes are
-    // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = Connection::new(Arc::clone(&state));
-    call(
-        &mut connection,
-        1,
-        "system.handshake",
-        json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 2}}),
-    );
+    let mut connection = common::rpc::user_connection(&state, 2);
     let env = call(
         &mut connection,
         2,
@@ -128,19 +82,7 @@ async fn a_session_uses_every_folder_of_its_environment_and_nothing_else() {
     let session = state.session(&session_id).unwrap();
     let mut events = session.subscribe();
     session.send("read both".into()).unwrap();
-    let mut results = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends within 30 s");
+    let results = common::events::collect_tool_results(&mut events).await;
     assert_eq!(results.len(), 2, "{results:?}");
     assert!(
         results[0].0 && results[0].1.contains("kept in the second folder"),
@@ -158,16 +100,7 @@ async fn a_session_uses_every_folder_of_its_environment_and_nothing_else() {
     drop(state);
     let state = daemon(home.path(), &url);
     assert_eq!(state.resume_sessions(), 1);
-    // These tests drive the daemon as the user would: answers, rules, profiles and modes are
-    // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = Connection::new(Arc::clone(&state));
-    call(
-        &mut connection,
-        1,
-        "system.handshake",
-        json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 2}}),
-    );
+    let mut connection = common::rpc::user_connection(&state, 2);
     let listed = call(&mut connection, 2, "session.list", json!({}));
     assert_eq!(listed["sessions"][0]["environment_id"], env_id.as_str());
     assert_eq!(
@@ -181,16 +114,7 @@ async fn a_bare_project_folder_becomes_an_environment() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let state = daemon(home.path(), "http://127.0.0.1:9/v1");
-    // These tests drive the daemon as the user would: answers, rules, profiles and modes are
-    // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = Connection::new(Arc::clone(&state));
-    call(
-        &mut connection,
-        1,
-        "system.handshake",
-        json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 2}}),
-    );
+    let mut connection = common::rpc::user_connection(&state, 2);
     let first = call(
         &mut connection,
         2,
@@ -326,16 +250,7 @@ async fn environment_grants_open_paths_and_rules_deny_calls() {
     .await;
 
     let state = daemon(home.path(), &url);
-    // These tests drive the daemon as the user would: answers, rules, profiles and modes are
-    // the user's own calls now, so every caller here stands in for the user's own process.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = Connection::new(Arc::clone(&state));
-    call(
-        &mut connection,
-        1,
-        "system.handshake",
-        json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 5}}),
-    );
+    let mut connection = common::rpc::user_connection(&state, 5);
     let env = call(
         &mut connection,
         2,
@@ -360,21 +275,7 @@ async fn environment_grants_open_paths_and_rules_deny_calls() {
     let session = state
         .session(created["session_id"].as_str().unwrap())
         .unwrap();
-    let mut events = session.subscribe();
-    session.send("read both".into()).unwrap();
-    let mut results = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            match events.recv().await.unwrap().event {
-                SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
-                SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("the turn ends within 30 s");
+    let results = common::events::tool_results(&session, "read both").await;
     assert!(
         results[0].0 && results[0].1.contains("from the cache"),
         "{results:?}"

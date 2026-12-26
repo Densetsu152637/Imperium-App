@@ -1,3 +1,5 @@
+mod common;
+
 use futures_util::{SinkExt, StreamExt};
 use imperium_core::AccessToken;
 use imperium_protocol::PROTOCOL_VERSION;
@@ -10,9 +12,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 async fn start_server(token: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/rpc", listener.local_addr().unwrap());
-    let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
-        .settings()
-        .unwrap();
+    let settings = common::config::default_settings();
     let daemon = imperium_core::DaemonState::new(
         imperium_config::Paths::under(std::path::Path::new("unused")),
         settings,

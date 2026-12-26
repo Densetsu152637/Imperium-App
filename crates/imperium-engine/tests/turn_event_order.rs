@@ -2,6 +2,8 @@
 //! rounds, a usage-limit pause, the loop guard, mid-turn compaction and a stop. Clients depend
 //! on this order, so a refactor of the loop must leave it as it is.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,10 +53,7 @@ async fn serve(script: Arc<Script>) -> String {
             async move { script(index, &body) }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn sse(body: String) -> axum::response::Response {
@@ -68,8 +67,6 @@ fn start(
     auto_compact_at: Option<f64>,
 ) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "a:model".into(),
             endpoint: Endpoint {
@@ -83,37 +80,14 @@ fn start(
             kind: "openai".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 12,
         loop_guard,
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
         auto_compact_at,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     })
     .unwrap()
 }

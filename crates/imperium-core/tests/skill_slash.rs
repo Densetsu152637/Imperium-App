@@ -2,12 +2,14 @@
 //! marks the message `typed` (a person typed it); without the flag the text reaches the model
 //! as written and no skill counts as loaded.
 
+mod common;
+
+use common::config::steering_daemon as daemon;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
-use imperium_core::{Connection, DaemonState};
+use imperium_core::Connection;
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::{AgentEvent, ExtensionKind, SessionEvent};
 use serde_json::{Value, json};
@@ -15,46 +17,22 @@ use tokio::sync::broadcast;
 
 /// A model that answers every request at once, recording each request's messages as JSON text.
 async fn serve(seen: Arc<Mutex<Vec<String>>>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let seen = Arc::clone(&seen);
-            async move {
-                seen.lock().unwrap().push(body["messages"].to_string());
-                let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
-                (
-                    [("content-type", "text/event-stream")],
-                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-                )
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn daemon(home: &std::path::Path, url: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let seen = Arc::clone(&seen);
+        async move {
+            seen.lock().unwrap().push(body["messages"].to_string());
+            let chunk = json!({"choices": [{"delta": {"content": "ok"}}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await
 }
 
 async fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, id, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(20), deferred)

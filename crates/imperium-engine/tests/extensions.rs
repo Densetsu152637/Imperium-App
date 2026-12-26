@@ -1,21 +1,20 @@
 //! Skills, slash commands, and hooks in a running session.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_extensions::{ConfiguredHook, Sources};
-use imperium_models::Endpoint;
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
 
 /// Loads the skill, tries a command (blocked by a hook), then answers. Records the system
 /// prompt it was given.
@@ -46,10 +45,7 @@ async fn model(system: Arc<Mutex<String>>) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 #[tokio::test]
@@ -96,52 +92,17 @@ async fn skills_commands_and_hooks_shape_a_turn() {
 
     let system = Arc::new(Mutex::new(String::new()));
     let session = Session::spawn(SessionConfig {
-        id: "ext".into(),
-        workspace: Workspace::new(project.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model(Arc::clone(&system)).await,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
+        model: Some(common::openai_model(
+            "model",
+            model(Arc::clone(&system)).await,
+        )),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "ext".into(),
+            Workspace::new(project.path()).unwrap(),
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -220,10 +181,7 @@ async fn asking_model() -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 #[tokio::test]
@@ -262,52 +220,14 @@ async fn lifecycle_events_reach_http_hooks_with_their_payloads() {
     });
     assert!(extensions.notices.is_empty(), "{:?}", extensions.notices);
     let session = Session::spawn(SessionConfig {
-        id: "life".into(),
-        workspace: Workspace::new(project.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: asking_model().await,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
+        model: Some(common::openai_model("model", asking_model().await)),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "life".into(),
+            Workspace::new(project.path()).unwrap(),
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -434,52 +354,15 @@ async fn hooked_turn(event: &str, answer: Value) -> Rewrite {
     });
     assert!(extensions.notices.is_empty(), "{:?}", extensions.notices);
     let session = Session::spawn(SessionConfig {
-        id: "rewrite".into(),
-        workspace: Workspace::new(project.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: asking_model().await,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
+        model: Some(common::openai_model("model", asking_model().await)),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
         pre_approved: vec!["run_command".into()],
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        keep_agent_state: true,
-        effort: Default::default(),
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.path().join(".journal.jsonl"),
+        ..common::session_config(
+            "rewrite".into(),
+            Workspace::new(project.path()).unwrap(),
+            project.path().join(".journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

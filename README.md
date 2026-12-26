@@ -143,6 +143,11 @@ pnpm install && bash scripts/check-web.sh   # TypeScript packages
 
 Set `IMPERIUM_HOME` to keep a development daemon's files apart from your own.
 
+Rust integration tests in [engine](crates/imperium-engine/tests/common/mod.rs)
+and [core](crates/imperium-core/tests/common/mod.rs) share fixtures through `mod common;`.
+Keep test-specific settings, scripted responses and assertions in the individual tests.
+Keep temporary paths and any loopback server scoped to the test.
+
 To chat with an agent, add an endpoint to your config file (see
 [configuration](docs/10-configuration.md#implemented-settings)) and restart the daemon:
 

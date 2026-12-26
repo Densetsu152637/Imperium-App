@@ -3,12 +3,15 @@
 //! Ratio is on), `session.create` `mode` and `session.control` `set_mode` name one, and a mode
 //! and a harness named together must agree.
 
+mod common;
+
+use common::rpc::reply_message_60 as rpc;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
 
 fn daemon(home: &Path, extra: &str) -> Arc<DaemonState> {
@@ -33,15 +36,7 @@ fn daemon_at(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let paths = imperium_config::Paths::under(home);
-    std::fs::create_dir_all(paths.user_config_file().parent().unwrap()).unwrap();
-    std::fs::write(paths.user_config_file(), config).unwrap();
-    let loaded =
-        imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
-    // An in-memory secret store: the real OS keychain blocks on a headless macOS runner.
-    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets);
-    state.remember_config(&loaded);
-    state
+    common::config::configured_daemon(home, &config, secrets)
 }
 
 fn connect(state: &Arc<DaemonState>) -> Connection {
@@ -51,22 +46,6 @@ fn connect(state: &Arc<DaemonState>) -> Connection {
         {"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 115}}});
     connection.handle_text(&frame.to_string());
     connection
-}
-
-async fn rpc(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Response { outcome, .. } = match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)
-            .await
-            .expect("the reply arrives"),
-        (None, None) => panic!("no reply to {method}"),
-    };
-    match outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error.message),
-    }
 }
 
 async fn summary(connection: &mut Connection, id: &str) -> Value {
@@ -367,10 +346,7 @@ fn touch_journal(home: &Path, id: &str) {
 
 /// A model that answers after `delay`, so a turn is running for a while.
 async fn slow_model(delay: Duration) -> String {
-    use axum::{Router, routing::post};
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move || async move {
+    common::http::serve_completions(move || async move {
             tokio::time::sleep(delay).await;
             (
                 [("content-type", "text/event-stream")],
@@ -380,12 +356,7 @@ async fn slow_model(delay: Duration) -> String {
                     "data: [DONE]\n\n",
                 ),
             )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 #[tokio::test]

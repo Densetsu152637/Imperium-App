@@ -6,13 +6,15 @@
 //! "on-merge"` and the worktrees an archive's background cleanup keeps. Every call is the user's
 //! own: a token holder gets `-32005`.
 
+mod common;
+
+use common::config::fake_daemon_with_settings as daemon;
+use common::git::unsigned as git;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState, GitWriterTrees};
 use imperium_protocol::jsonrpc::{Outcome, Response, codes};
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent, SessionStatus};
@@ -23,71 +25,25 @@ use tokio::sync::watch;
 /// A model that answers every turn with `done`; a conversation that holds `slow` is answered
 /// only while nothing holds it back, so a turn can be caught running.
 async fn serve(hold: watch::Receiver<bool>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let mut hold = hold.clone();
-            async move {
-                let slow = body["messages"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|m| m["role"] == "user" && m["content"].to_string().contains("slow"));
-                if slow {
-                    hold.wait_for(|held| !*held).await.unwrap();
-                }
-                let chunk = json!({"choices": [{"delta": {"content": "done"}}]});
-                (
-                    [("content-type", "text/event-stream")],
-                    format!("data: {chunk}\n\ndata: [DONE]\n\n"),
-                )
+    common::http::serve_completions(move |axum::Json(body): axum::Json<Value>| {
+        let mut hold = hold.clone();
+        async move {
+            let slow = body["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|m| m["role"] == "user" && m["content"].to_string().contains("slow"));
+            if slow {
+                hold.wait_for(|held| !*held).await.unwrap();
             }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-fn daemon(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
-    let config = format!(
-        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
-         [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
-    );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
-    DaemonState::new(imperium_config::Paths::under(home), settings, None)
+            let chunk = json!({"choices": [{"delta": {"content": "done"}}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await
 }
 
 /// One call, waiting for a deferred answer; the error carries its code.
@@ -96,8 +52,7 @@ async fn call_code(
     method: &str,
     params: Value,
 ) -> Result<Value, (i32, String)> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
+    let handled = common::rpc::request(connection, 1, method, params);
     let response: Response = match (handled.response, handled.deferred) {
         (Some(response), _) => response,
         (None, Some(deferred)) => tokio::time::timeout(Duration::from_secs(60), deferred)

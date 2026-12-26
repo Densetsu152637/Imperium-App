@@ -3,6 +3,10 @@
 //! boundary holding no slot and spending no tokens, and carries on when the machine is quiet.
 //! A person can also run it now, which ends the wait and stops it giving way again.
 
+mod common;
+
+use common::sse;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +20,7 @@ use imperium_engine::{Background, ResolvedModel, Session, SessionConfig};
 use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentEvent, PauseCause, SessionEvent, SessionStatus};
 use imperium_tools::Workspace;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::{Semaphore, broadcast};
 
 /// A load view the test sets.
@@ -103,10 +107,6 @@ impl LocalModels for OneSlot {
     }
 }
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// Two calls: a plan update (a tool call, so a second call follows), then the answer. Counts
 /// requests and, on the first, turns the machine busy.
 async fn model_server(requests: Arc<AtomicUsize>, load: Option<Arc<Manual>>) -> String {
@@ -137,16 +137,11 @@ async fn model_server(requests: Arc<AtomicUsize>, load: Option<Arc<Manual>>) -> 
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(local: Arc<OneSlot>, load: Arc<Manual>, dir: &std::path::Path) -> Session {
     Session::spawn(SessionConfig {
-        id: "background-1".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "llamacpp:q".into(),
             endpoint: Endpoint {
@@ -160,32 +155,9 @@ fn start(local: Arc<OneSlot>, load: Arc<Manual>, dir: &std::path::Path) -> Sessi
             kind: "llamacpp".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 6,
-        loop_guard: Default::default(),
         background: Some(Background { load }),
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -193,10 +165,11 @@ fn start(local: Arc<OneSlot>, load: Arc<Manual>, dir: &std::path::Path) -> Sessi
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal.jsonl"),
+        ..common::session_config(
+            "background-1".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal.jsonl"),
+        )
     })
     .unwrap()
 }

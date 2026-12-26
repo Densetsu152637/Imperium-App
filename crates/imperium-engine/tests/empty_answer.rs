@@ -4,6 +4,8 @@
 //! assistant message, as llama.cpp does. The second request counts against the turn's limits
 //! like any other, and is not sent when one of them leaves no room for it.
 
+mod common;
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,10 +16,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::post;
 use imperium_engine::ratio::{Harness, Keys, MemoryJournal, Program, compile};
-use imperium_engine::{
-    BudgetGate, BudgetVerdict, ResolvedModel, Session, SessionConfig, SessionOptions,
-};
-use imperium_models::Endpoint;
+use imperium_engine::{BudgetGate, BudgetVerdict, Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
 use ratio::frame::{Card, Prices};
@@ -240,52 +239,15 @@ fn start_with(url: &str, dir: &Path, ratio: bool, resume: bool, limits: Limits) 
         ..SessionOptions::default()
     };
     let config = SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:m".into(),
-            endpoint: Endpoint {
-                base_url: url.into(),
-                api_key: None,
-            },
-            model: "m".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
+        model: Some(common::openai_model("m", url.into())),
         resume,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: limits.max_steps,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: limits.gate,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".sessions/s.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".sessions/s.jsonl"),
+        )
     };
     Session::spawn_with(config, options).unwrap()
 }

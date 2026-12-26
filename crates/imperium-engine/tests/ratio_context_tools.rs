@@ -3,6 +3,8 @@
 //! so what is checked here is what the user is asked, what ran, and the record the program was
 //! given. No model is called: every program is a `@turn` entry that makes the calls itself.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,8 +19,7 @@ use imperium_engine::ratio::{
     HarnessTurn, HarnessWatch, HostConfig, Keys, MemoryJournal, Program, RatioHost, TurnInput,
     compile, run_turn,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{PermissionDecision, ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
@@ -225,53 +226,18 @@ async fn run_program(setup: Setup, program: Program) -> Seen {
     };
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(&root).unwrap().with_permissions(permissions),
             // Never called.
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: "http://127.0.0.1:9/v1".into(),
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
+            model: Some(common::openai_model("m", "http://127.0.0.1:9/v1".into())),
             tools: vec![Arc::clone(&fixed) as Arc<dyn ToolProvider>],
-            notices: Vec::new(),
             extensions: setup.extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 6,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
             attended: setup.attended,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
             harness: imperium_config::HarnessSettings::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: data.path().join("s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(&root).unwrap().with_permissions(permissions),
+                data.path().join("s.jsonl"),
+            )
         },
         options,
     )

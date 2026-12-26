@@ -8,28 +8,18 @@
 //! in for it. Every other connection here is what another local process or a page reaching the
 //! daemon over loopback looks like to the daemon: not the desktop app.
 
+mod common;
+
+use common::config::unreachable_model_settings as settings;
+use common::rpc::response_id_5 as call;
+use common::rpc::result;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState, SessionOptions};
 use imperium_protocol::jsonrpc::{Outcome, Response, codes, server_features};
 use serde_json::{Value, json};
-
-fn settings(extra: &str) -> imperium_config::Settings {
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            format!(
-                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n{extra}"
-            )
-            .parse()
-            .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
-}
 
 struct World {
     daemon: Arc<DaemonState>,
@@ -135,31 +125,10 @@ impl World {
     }
 }
 
-async fn call(connection: &mut Connection, method: &str, params: Value) -> Response {
-    let frame = json!({"jsonrpc": "2.0", "id": 5, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    match (handled.response, handled.deferred) {
-        (Some(response), _) => response,
-        (None, Some(deferred)) => {
-            tokio::time::timeout(std::time::Duration::from_secs(20), deferred)
-                .await
-                .expect("an answer within 20 s")
-        }
-        (None, None) => panic!("no reply"),
-    }
-}
-
 async fn shake(connection: &mut Connection, name: &str) {
     let handshake = json!({"client": {"name": name, "version": "0"},
                            "protocol": {"major": 0, "minor": 67}});
     result(call(connection, "system.handshake", handshake).await);
-}
-
-fn result(response: Response) -> Value {
-    match response.outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{error:?}"),
-    }
 }
 
 fn error(response: Response) -> (i32, String, Option<Value>) {
