@@ -51,6 +51,8 @@ export type RunEntry = {
   usage?: TokenUsage;
   costUsd?: number | null;
   message?: string | null;
+  /** Set on a notice that ends a turn the user stopped (see the client's session entries). */
+  stopped?: true;
 };
 
 /** The part of a session the comparison reads. */

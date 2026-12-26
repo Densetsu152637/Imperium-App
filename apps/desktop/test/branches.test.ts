@@ -189,3 +189,15 @@ test("a branch the user stopped is stopped, not running", () => {
   );
   assert.deepEqual([run.state, run.error], ["stopped", null]);
 });
+
+test("a stopped turn keeps the reply it had streamed, and is not shown as failed", () => {
+  const run = branchRun(
+    source([
+      { kind: "user", text: "compare me" },
+      { kind: "assistant", text: "Partly through" },
+      { kind: "notice", message: "Stopped by the user", stopped: true },
+    ]),
+    "compare me",
+  );
+  assert.deepEqual([run.state, run.text, run.error], ["stopped", "Partly through", null]);
+});
