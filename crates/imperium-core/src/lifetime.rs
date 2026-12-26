@@ -34,8 +34,9 @@ const LABEL_CHARS: usize = 120;
 /// only catches one that hangs or dies with the socket left open.
 pub(crate) fn process_alive(pid: u32) -> bool {
     let pid = sysinfo::Pid::from_u32(pid);
+    // Without the process list nothing is known to have ended, so the lease is kept.
     let Ok(mut system) = sysinfo::System::new() else {
-        return false;
+        return true;
     };
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
     system.process(pid).is_some_and(|process| {

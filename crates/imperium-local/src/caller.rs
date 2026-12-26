@@ -65,8 +65,9 @@ pub fn verdict_and_ssh() -> (Verdict, bool) {
 /// process list, so neither a moved data folder nor a daemon that does not answer makes it look
 /// absent.
 pub fn daemon_running() -> bool {
+    // A list that cannot be read may hide one, so a caller that cannot be placed stays refused.
     let Ok(mut system) = System::new() else {
-        return false;
+        return true;
     };
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
