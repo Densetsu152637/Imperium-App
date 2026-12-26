@@ -1379,7 +1379,9 @@ turn. The desktop shows it in the session's *Context and outputs* section
   `model.chat` whose conversation does not fit the model's window sends a summary of the older
   messages in their place, with the user's requests, the file paths and the app's notices, as far as
   size limits allow; older requests may be dropped, long ones shortened. The summary is a model call of the same model, counts against the same budgets, and is
-  reused until the window is full again. A request that cannot be made to fit is sent as it is,
+  reused until the window is full again. A failed summary still counts as one model call, with
+  its known token usage and cost, or zero usage if neither is available. A request that cannot
+  be made to fit is sent as it is,
   and the model's own error ends the call. The references the turn requires, by the gate's
   record, are kept before every other text, also those that an earlier compaction carried over in the
   kept-context block. If one of them still does not fit, the request goes out without it, a notice says so,
