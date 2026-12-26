@@ -641,11 +641,14 @@ impl Supervisor {
             };
             (demand, memory.balanced.moved_ago(id))
         };
-        // Growing ahead of a call that may never come swaps nothing out.
+        // Growing ahead of a call that may never come swaps nothing out, and restarts nothing
+        // for a pool that would not hold the conversation it is for.
         let left = self.left_beside(&state, id);
         let on_gpu = |tokens| balance.experts_on_gpu(tokens, self.start_budget);
-        let grow_to = moe_fit::early_growth(demand, balance.limits, on_gpu)
-            .and_then(|_| self.growth_target(&state, id, now.saturating_add(1), left));
+        let grow_to = moe_fit::early_growth(demand, balance.limits, on_gpu).and_then(|_| {
+            let need = demand.need.max(now.saturating_add(1));
+            self.growth_target(&state, id, need, left)
+        });
         let experts_now = balance.experts.on_gpu(entry.placement.cpu_moe_layers);
         let shrink_to = moe_fit::shrunk_pool(demand, balance.limits, on_gpu).filter(|&tokens| {
             balance

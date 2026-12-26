@@ -1010,7 +1010,8 @@ model and the machine allow (`imperium-local/src/context.rs`):
   - *While the model is idle* (no call, nothing queued, no agent in a turn, and at least 3
     minutes before its idle unload) its pool moves at most once in 30 minutes: up after 2
     minutes, when a conversation of the last hour has filled more than 7/8 of it, so that its
-    next message does not wait for the growth; down after 5 minutes, when the pool is at least
+    next message does not wait for the growth (not when no pool that fits now would hold that
+    conversation); down after 5 minutes, when the pool is at least
     10 minutes old and a smaller one puts at least a quarter and at least three more expert
     layers on the GPU. A shrink keeps twice the largest call of the last hour whose session has
     not ended, so it is not undone by the next message. **Limit:** a message sent during such a
