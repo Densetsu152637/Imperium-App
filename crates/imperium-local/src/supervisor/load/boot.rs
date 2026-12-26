@@ -1,6 +1,7 @@
 //! Starting the server for a model's chosen placement.
 
 use super::*;
+use crate::preflight;
 
 impl Supervisor {
     /// Starts the server for `boot` with the placement the plan chose and the prompt cache sized
