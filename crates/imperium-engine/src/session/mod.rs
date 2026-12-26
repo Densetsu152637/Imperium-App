@@ -1,3 +1,4 @@
+mod effort;
 mod emitter;
 mod handle;
 mod pins;
@@ -7,6 +8,8 @@ mod shared;
 mod tests;
 mod turns;
 
+pub use effort::EffortSent;
+pub(crate) use effort::SessionEffort;
 use emitter::*;
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
 pub use run::cut_off_by_restart;
@@ -286,25 +289,6 @@ impl std::fmt::Debug for SharedSlot {
         f.debug_struct("SharedSlot")
             .field("started", &self.0.get().is_some())
             .finish()
-    }
-}
-
-/// A session's reasoning effort, read by every agent at each model call, so a change applies
-/// from the next call on.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SessionEffort(Arc<Mutex<Effort>>);
-
-impl SessionEffort {
-    fn new(effort: Effort) -> Self {
-        SessionEffort(Arc::new(Mutex::new(effort)))
-    }
-
-    pub(crate) fn get(&self) -> Effort {
-        *lock(&self.0)
-    }
-
-    fn set(&self, effort: Effort) {
-        *lock(&self.0) = effort;
     }
 }
 

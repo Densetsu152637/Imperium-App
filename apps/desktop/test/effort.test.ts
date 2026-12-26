@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { effortHint, effortToSend, NO_REASONING_HINT, reasoningAvailable } from "../src/sessions/effort.ts";
+import { effortHint, effortToSend, NO_REASONING_HINT, optionsWithSent, reasoningAvailable } from "../src/sessions/effort.ts";
 
 test("a model that reasons enables the effort control", () => {
   assert.equal(reasoningAvailable({ model: "deepseek", reasoning: true }), true);
@@ -28,4 +28,16 @@ test("the tooltip says why the control is greyed out", () => {
 test("with no model at all the hint says to choose one", () => {
   assert.equal(effortHint(false), "Choose a model first");
   assert.equal(effortHint(true), NO_REASONING_HINT);
+});
+
+test("the chosen level names the one the model is really sent", () => {
+  const options = [
+    { value: "low", label: "Low effort" },
+    { value: "medium", label: "Medium effort", description: "The usual balance." },
+  ];
+  const labels = (sent?: string) => optionsWithSent(options, "medium", sent).map((option) => option.label);
+  assert.deepEqual(labels(), ["Low effort", "Medium effort"]);
+  assert.deepEqual(labels("high"), ["Low effort", "Medium effort (sent as high)"]);
+  assert.deepEqual(labels("default"), ["Low effort", "Medium effort (sent as the model's default)"]);
+  assert.match(optionsWithSent(options, "medium", "high")[1]?.description ?? "", /sent high\. The usual balance\.$/);
 });

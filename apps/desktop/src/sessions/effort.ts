@@ -20,3 +20,25 @@ export function effortToSend<E extends string>(canReason: boolean, current: E | 
   if (!canReason || next === current) return null;
   return next;
 }
+
+/**
+ * The options with `current` named together with the level the model really gets (`sent`, the
+ * session summary's `effort_sent`), when its chat template does not know the chosen one.
+ */
+export function optionsWithSent<O extends { value: string; label: string; description?: string }>(
+  options: readonly O[],
+  current: string | undefined,
+  sent: string | undefined,
+): O[] {
+  if (sent === undefined) return [...options];
+  const level = sent === "default" ? "the model's default" : sent;
+  return options.map((option) =>
+    option.value === current
+      ? {
+          ...option,
+          label: `${option.label} (sent as ${level})`,
+          description: `This model does not know this level, so it is sent ${level}. ${option.description ?? ""}`.trim(),
+        }
+      : option,
+  );
+}

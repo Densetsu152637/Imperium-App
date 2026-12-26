@@ -81,7 +81,7 @@ export const setModel = (ctx: SessionCtx) => async (model: string): Promise<Sess
   if (!ctx.selected) throw new Error("No session is open.");
   const id = ctx.selected;
   const result = await control(ctx)(id, { action: "set_model", model });
-  patchSummary(ctx, id, { model: result.model ?? model, reasoning: result.reasoning ?? false });
+  patchSummary(ctx, id, { model: result.model ?? model, reasoning: result.reasoning ?? false, effort_sent: result.effort_sent });
   return result;
 };
 
@@ -93,7 +93,7 @@ export const setEffort = (ctx: SessionCtx) => async (effort: Effort): Promise<Se
   if (!ctx.selected) throw new Error("No session is open.");
   const id = ctx.selected;
   const result = await control(ctx)(id, { action: "set_effort", effort });
-  patchSummary(ctx, id, { effort: result.effort ?? effort });
+  patchSummary(ctx, id, { effort: result.effort ?? effort, effort_sent: result.effort_sent });
   return result;
 };
 

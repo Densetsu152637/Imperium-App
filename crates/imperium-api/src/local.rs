@@ -291,6 +291,12 @@ pub trait LocalModels: Send + Sync + fmt::Debug {
     fn reasons(&self, _model: &str) -> Option<bool> {
         None
     }
+    /// The level a call on the model really carries when `effort` is asked for and its chat
+    /// template does not know that one: the nearest it does, or `default` when it knows none and
+    /// is sent nothing. `None` when the effort goes as it is, or the runtime cannot tell.
+    fn effort_sent(&self, _model: &str, _effort: crate::Effort) -> Option<String> {
+        None
+    }
     /// Why the model reads as one whose refusals were removed, from its file name, metadata and
     /// repository; `None` when nothing says so or the runtime cannot tell. Such a model never
     /// decides auto-mode permissions on its own.

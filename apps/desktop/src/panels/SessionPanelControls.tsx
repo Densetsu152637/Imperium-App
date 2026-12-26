@@ -148,6 +148,7 @@ export function SessionFooter({ session, models, localModels, localRuntime = nul
         <EffortSelect
           key={`effort-${session.summary.session_id}`}
           current={session.summary.effort}
+          sent={session.summary.effort_sent}
           reasons={reasoningAvailable(session.summary)}
           hasModel={session.summary.model !== null}
           disabled={archived}

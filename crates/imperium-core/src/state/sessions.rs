@@ -736,21 +736,6 @@ impl DaemonState {
             .join(format!("{id}.meta.json"))
     }
 
-    /// Sets a session's reasoning effort from its agents' next model calls on, records it with
-    /// the session so it survives a restart, and tells every client.
-    pub fn set_effort(&self, session: &Session, effort: imperium_api::Effort) {
-        session.set_effort(effort);
-        // Sessions that are not remembered (project agents) have no meta file; their effort
-        // lasts until the daemon stops.
-        self.update_meta(session.id(), |meta| {
-            meta.insert("effort".into(), effort.as_str().into());
-        });
-        self.announce(
-            imperium_protocol::methods::SESSION_UPDATED,
-            self.summary(session),
-        );
-    }
-
     /// Sets a session's permission mode from its agents' next calls on, records it with the
     /// session so it survives a restart, and tells every client. An evaluation session is held to
     /// `default` for its whole life, not only when it is made: a wider mode becomes `default`.
@@ -852,6 +837,7 @@ impl DaemonState {
             reasoning: session
                 .model()
                 .is_some_and(|model| self.model_reasons(&model)),
+            effort_sent: self.effort_sent(session),
             isolation_notice: self.isolation_notice(session.workspace()),
             ..summary(session)
         }

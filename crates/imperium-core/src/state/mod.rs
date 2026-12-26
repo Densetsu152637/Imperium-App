@@ -53,6 +53,7 @@ mod archive;
 mod branch;
 mod caller_keys;
 mod create;
+mod effort;
 mod envelopes;
 mod environments;
 mod eval;

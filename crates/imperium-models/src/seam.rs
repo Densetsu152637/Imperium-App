@@ -273,6 +273,9 @@ pub struct SeamCompletion {
     /// The reasoning effort the request named as it was sent, which is not always the one asked
     /// for; `None` when it named none, or the client does not say.
     pub effort: Option<String>,
+    /// Whether the effort asked for was changed because the model's chat template does not know
+    /// it: `effort` is then the level sent instead, `None` when none was.
+    pub effort_fitted: bool,
 }
 
 #[cfg(test)]

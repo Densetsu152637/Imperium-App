@@ -3,7 +3,8 @@ use std::time::Instant;
 
 use futures_util::StreamExt;
 use imperium_api::{
-    BillingCurrency, Charged, ChatMessage, Effort, FunctionCall, ToolCall, ToolSpec, Usage,
+    BillingCurrency, Charged, ChatMessage, Effort, FunctionCall, TemplateEfforts, ToolCall,
+    ToolSpec, Usage,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -105,11 +106,7 @@ impl ReasoningStyle {
     pub fn apply(self, body: &mut serde_json::Value, effort: Effort) {
         match self {
             ReasoningStyle::ReasoningEffort => {
-                let level = match effort {
-                    Effort::Max => Effort::High,
-                    level => level,
-                };
-                body["reasoning_effort"] = json!(level.as_str());
+                body["reasoning_effort"] = json!(effort.field());
             }
             ReasoningStyle::OpenRouter => {
                 body["reasoning"] = json!({ "effort": effort.as_str() });
@@ -245,13 +242,14 @@ pub async fn stream_chat_seam(
         merge_extra(&mut body, extra);
     }
     let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
-    settle_thinking(http, endpoint, support, &mut body).await;
+    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
     if enforced.is_some() {
         require_parameters(&mut body, &endpoint.base_url);
     }
     let effort = effort_sent(&body);
     let finish = move |assembler: Assembler| SeamCompletion {
         effort,
+        effort_fitted,
         ..assembler.finish_seam(enforced, asked_logprobs)
     };
     let mut builder = http.post(url).json(&body);
@@ -420,41 +418,74 @@ pub(crate) fn merge_extra(body: &mut serde_json::Value, extra: &serde_json::Valu
 /// as it does the field `reasoning_effort`.
 const TEMPLATE_EFFORT: &str = "/chat_template_kwargs/reasoning_effort";
 
-/// Takes the effort, in either of its places, out of a request whose template options switch
-/// thinking off, whichever caller set them: chat templates may refuse the pair (Qwen4's raises an
-/// exception, which llama.cpp answers with HTTP 500), and with thinking off an effort says
-/// nothing. A server that shows a template (`/props`) which does not read the switch keeps the
-/// effort, since it is then all that makes the model think less (gpt-oss).
+/// Fits the effort of a request to the model's chat template, which may raise an exception on
+/// one it does not take (llama.cpp then answers HTTP 500).
 ///
-/// The switch is the engine's own where the endpoint has it ([`SeamSupport::thinking_switch`]).
-/// On any other endpoint the user configured it, and a request that leaves this machine is sent
-/// as they wrote it.
+/// - Beside switched-off thinking (`enable_thinking: false`) the effort goes, in either of its
+///   places, whichever caller set them: Qwen4's template refuses the pair, and with thinking off
+///   an effort says nothing. A template that does not read the switch keeps the effort, since it
+///   is then all that makes the model think less (gpt-oss).
+/// - An effort the template does not list among those it knows becomes the nearest it does
+///   ([`TemplateEfforts`]): Qwen4's knows no `medium`.
+///
+/// The template is the server's own answer (`/props`). A request that leaves this machine is sent
+/// as the user configured it, except to a server whose switch the engine itself sets
+/// ([`SeamSupport::thinking_switch`]).
+///
+/// Returns whether a level was changed to fit (not whether one went with switched-off thinking).
 async fn settle_thinking(
     http: &reqwest::Client,
     endpoint: &Endpoint,
     support: SeamSupport,
     body: &mut serde_json::Value,
-) {
+) -> bool {
+    // The request itself and its template options: the effort can stand in either.
+    const PLACES: [&str; 2] = ["", "/chat_template_kwargs"];
+    let named = body.get("reasoning_effort").is_some() || body.pointer(TEMPLATE_EFFORT).is_some();
+    if !named || !(support.thinking_switch || crate::client::on_this_machine(&endpoint.base_url)) {
+        return false;
+    }
+    let template = crate::llamacpp::chat_template(http, endpoint).await;
     let switch = body.pointer("/chat_template_kwargs/enable_thinking");
     let off = switch.and_then(serde_json::Value::as_bool) == Some(false);
-    let effort = body.get("reasoning_effort").is_some() || body.pointer(TEMPLATE_EFFORT).is_some();
-    if !off || !effort {
-        return;
+    let reads_switch = |template: &String| template.contains("enable_thinking");
+    let mut places = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>) -> bool| {
+        PLACES
+            .into_iter()
+            .filter(|place| {
+                let object = body.pointer_mut(place);
+                object
+                    .and_then(serde_json::Value::as_object_mut)
+                    .is_some_and(change)
+            })
+            .count()
+    };
+    if off && template.as_ref().is_none_or(reads_switch) {
+        places(&|fields| fields.remove("reasoning_effort").is_some());
+        return false;
     }
-    if !support.thinking_switch && !crate::client::on_this_machine(&endpoint.base_url) {
-        return;
-    }
-    if crate::llamacpp::template_reads_switch(http, endpoint).await == Some(false) {
-        return;
-    }
-    for object in ["", "/chat_template_kwargs"] {
-        let fields = body
-            .pointer_mut(object)
-            .and_then(serde_json::Value::as_object_mut);
-        if let Some(fields) = fields {
-            fields.remove("reasoning_effort");
-        }
-    }
+    let Some(known) = template.as_deref().and_then(TemplateEfforts::declared) else {
+        return false;
+    };
+    places(&|fields| fit_effort(fields, &known)) > 0
+}
+
+/// Moves the effort among `fields` to the nearest level in `known`, or takes it out when there
+/// is none; whether that changed it.
+fn fit_effort(
+    fields: &mut serde_json::Map<String, serde_json::Value>,
+    known: &TemplateEfforts,
+) -> bool {
+    let asked = fields.get("reasoning_effort").and_then(|it| it.as_str());
+    let Some(asked) = asked.map(str::to_owned) else {
+        return false;
+    };
+    match known.nearest(&asked) {
+        Some(level) if level == asked => return false,
+        Some(level) => fields.insert("reasoning_effort".into(), json!(level)),
+        None => fields.remove("reasoning_effort"),
+    };
+    true
 }
 
 /// The effort a request names, wherever its endpoint takes it; `None` when it names none (a

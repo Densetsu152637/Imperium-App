@@ -32,6 +32,12 @@ model: string | null,
  */
 effort?: "low" | "medium" | "high" | "max", 
 /**
+ * The level a local model is sent in place of `effort`, because its chat template does not
+ * know that one: the nearest it does (`xhigh` may be one), or `default` when it is sent
+ * none. Absent when `effort` goes as it is, and from daemons that predate it.
+ */
+effort_sent?: string, 
+/**
  * How the session's calls are approved beside the permission rules (`session.control`
  * `set_permission_mode`), kept across restarts; absent from daemons that predate it.
  */

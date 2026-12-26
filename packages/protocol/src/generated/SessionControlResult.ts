@@ -22,6 +22,11 @@ mode?: SessionMode, previous_mode?: SessionMode,
  */
 effort?: "low" | "medium" | "high" | "max", 
 /**
+ * For `set_model` and `set_effort`: the level the model is sent in place of the session's
+ * effort (see [`SessionSummary::effort_sent`](super::SessionSummary::effort_sent)).
+ */
+effort_sent?: string, 
+/**
  * For `set_permission_mode`: the session's permission mode afterwards.
  */
 permission_mode?: "ask" | "default" | "auto" | "accept_edits" | "plan" | "full", 
