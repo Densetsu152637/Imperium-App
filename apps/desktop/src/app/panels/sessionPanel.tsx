@@ -46,7 +46,7 @@ const compareBody = ({ state, actions }: PanelCtx, compareView: string): ReactNo
 
 /** A subagent's log in place of its session's transcript. */
 const agentBody = ({ state, actions }: PanelCtx, session: SessionState, viewedTask: Task): ReactNode => {
-  const { client } = state;
+  const { client, status } = state;
   const { runtimeInstall, residency } = state.data;
   const { showAgent, sendToAgent, changeAgentQueued, respond, alwaysAllow, answer, resumeAgent, cancelAgent, keepAgent, askAgent, stopSession } = actions;
   return (
@@ -67,6 +67,7 @@ const agentBody = ({ state, actions }: PanelCtx, session: SessionState, viewedTa
       onAsk={client ? askAgent : undefined}
       onStop={client ? () => stopSession(true) : undefined}
       client={client}
+      offline={status.kind !== "connected"}
       runtimeInstall={runtimeInstall}
       residency={residency}
     />
@@ -80,7 +81,7 @@ const openSessionBody = ({ state, actions }: PanelCtx, session: SessionState): R
   const { modelTable, localModels, budgets, runtimeInstall, residency } = state.data;
   const { openLocalModels } = state.overlays;
   const { send, runBuiltin, changeQueued, respond, alwaysAllow, answer, setResumePolicy, resumeNow, stopSession, setModel, setEffort, setSessionMode, setPermissionMode } = actions;
-  const { setSessionArchived, searchFocus, answerBudget, showAgent, branchFrom, compareModels, selectSession, openMerge } = actions;
+  const { setSessionArchived, searchFocus, budgetPrompts, showAgent, branchFrom, compareModels, selectSession, openMerge } = actions;
   return (
     <SessionPanel
       session={session}
@@ -109,7 +110,7 @@ const openSessionBody = ({ state, actions }: PanelCtx, session: SessionState): R
       runtimeInstall={runtimeInstall}
       residency={residency}
       toolEffects={state.toolEffectsOf(session.summary.session_id)}
-      onBudget={answerBudget}
+      budgetPrompts={budgetPrompts.filter((prompt) => prompt.sessionId === session.summary.session_id)}
       onOpenAgent={showAgent}
       onBranch={client ? branchFrom : undefined}
       onCompare={client ? compareModels : undefined}

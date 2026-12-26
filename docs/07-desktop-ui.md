@@ -1793,7 +1793,8 @@ App settings, the layout (panel sizes, closed panels, the selected environment a
 and the last-known sessions are files in `desktop/` inside Imperium's config folder, beside the
 daemon's `config.toml`, so they persist across updates and reinstalls. The workspace is always
 shown: while the daemon is away, a bar above it offers to start or reach it and the lists show
-the sessions as last seen.
+the sessions as last seen. Send is disabled with the reason “Imperium Core is not connected.”
+The draft stays in the composer and can be sent manually when the connection returns.
 
 ### Installing a mod (implemented)
 
@@ -1971,9 +1972,13 @@ meter in the session footer, a small gauge mark shows when a budget over the ses
 its environment, or its model's endpoint or model) is past an alert threshold: amber with the
 share, red once used up; its tooltip lists each such budget, its usage, when it resets, and
 whether new turns ask or are blocked. Sending a message while a budget that asks is used up opens
-a confirmation; *Send anyway* sends it (`confirm_budget`), and a / command run past such a budget
-asks in a ConfirmDialog (*Run anyway* or *Don't run*). A blocked turn says which budget blocks
-it and when it resets.
+an inline confirmation for that message. *Send anyway* resubmits the original message, mode and
+attachments with `confirm_budget`. *Don't send* returns the draft for editing. A refused confirmed
+send also returns the draft, using *Restore failed draft* if the composer already contains new input.
+Each decision belongs to the message that prompted it, even when several messages are waiting.
+If the connection changes, return the pending draft to the composer and send it again.
+A / command run past such a budget asks in a ConfirmDialog (*Run anyway* or *Don't run*).
+A blocked turn says which budget blocks it and when it resets.
 
 ## Environments and sessions (implemented)
 
@@ -2088,8 +2093,9 @@ repository (`environments.list` and `environments.changed` name those in `git`).
 or Ctrl+Enter, as set in Settings) creates the session with `session.create` (`environment_id`,
 `model`, `worktree`, `harness`) and sends the message to it; the send button alone starts it without one.
 An environment with no folders, or none at all, disables sending with the reason beside the
-options, and a refused `session.create` shows the daemon's explanation above the box. A
-session started without a model keeps its message queued until one is picked
+options, and a refused `session.create` shows the daemon's explanation above the box. If the session
+opens but the first send fails, its draft is available in that session's composer. A session
+started without a model keeps its message queued until one is picked
 ([worktrees](14-projects-and-automation.md#worktrees)).
 
 **Ratio profile picker (implemented, PROFILE-PICK).** The new-session footer's *Profile* select
@@ -2810,6 +2816,13 @@ The list follows `queue_changed`, so every window, detached panels included, sho
 queue, and it empties as messages are delivered. In the transcript a steered message is a user
 bubble with an accent edge where the agent read it, labelled *Steered*, or *Steered — N
 subagents paused* when it paused any.
+
+If the daemon refuses a message or a built-in slash command fails, the app shows the error
+and returns the draft and its attachment chips to the same session's empty composer. A subagent's
+composer follows the same offline and recovery behavior for messages and follow-ups. If newer text
+or attachments already occupy the composer, they stay in place and a notice
+offers **Restore failed draft** once the composer is empty. The action fills the composer
+for review. Use Send to retry. Failed drafts last for the life of the window.
 
 **Context breakdown (implemented):** the footer's context meter shows how full the root
 agent's context was on its latest model call, as a slim bar (amber from 70%, red from 90%) and

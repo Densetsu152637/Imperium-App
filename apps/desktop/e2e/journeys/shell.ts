@@ -263,22 +263,50 @@ export const J15: Journey = {
     await banner.getByRole("button", { name: "Retry" }).click();
     await expect(banner).toHaveCount(0);
     await expect(header.getByText("Imperium Core 0.0.0-fake")).toBeVisible();
-    // Reconnected, but the core refuses the send: the failure is a toast in the app (never a
-    // native dialog) that says what failed and stays until dismissed.
-    await expect(messageBox(page)).toHaveValue("Are you there?");
-    daemon.fail("session.send", "The session could not take the message.");
-    await send.click();
+    const original = "Are you there?";
+    const refusal = "The session could not take the message.";
+    const box = messageBox(page);
     const toast = page.getByRole("alert").filter({ hasText: "Could not send the message" });
-    await expect(toast).toContainText("The session could not take the message.");
+    const attempt = expect.objectContaining({ session_id: "s1", text: original });
+    await expect(box).toHaveValue(original);
+    expect(daemon.called("session.send")).toEqual([]);
+
+    // An empty box gets the refused draft back, and the failure is reported in the app.
+    daemon.fail("session.send", refusal);
+    await send.click();
+    await expect(toast).toContainText(refusal);
+    await expect(box).toHaveValue(original);
     await toast.getByRole("button", { name: "Dismiss" }).click();
     await expect(toast).toHaveCount(0);
 
-    // Retry: the core takes it now.
-    const tried = daemon.called("session.send").length;
+    // Hold the next refusal until a different draft occupies the composer.
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    daemon.on("session.send", async () => {
+      await held;
+      throw new Error(refusal);
+    });
+    try {
+      await send.click();
+      await expect.poll(() => daemon.called("session.send")).toEqual([attempt, attempt]);
+      await box.fill("A newer draft");
+    } finally {
+      release();
+    }
+    await expect(toast).toContainText(refusal);
+    const restore = panel(page, "Session").getByRole("button", { name: "Restore failed draft" });
+    await expect(restore).toBeDisabled();
+    await expect(box).toHaveValue("A newer draft");
+
+    await box.clear();
+    await restore.click();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(original);
+    expect(daemon.called("session.send")).toEqual([attempt, attempt]);
+
     daemon.live("s1");
-    await messageBox(page).fill("Are you there?");
     await send.click();
-    await expect.poll(() => daemon.called("session.send").length).toBe(tried + 1);
+    await expect.poll(() => daemon.called("session.send")).toEqual([attempt, attempt, attempt]);
     await expect(panel(page, "Session").getByRole("button", { name: "Stop" })).toBeVisible();
   },
 };

@@ -32,6 +32,7 @@ Edge and error branches
 | 7 | Folder not a git repo | Worktree switch absent |
 | 7 | `worktrees.mode` = per-session or off | Confirm whether the switch reflects the setting (suspected issue S-12) |
 | 8 | Session create fails (profile refused -32005, model off) | Notice with the daemon message; draft kept |
+| 8 | The session opens but its first send fails | The error appears in the app. The original text is available to retry in the newly opened session's composer |
 | 8 | Empty message | Start works with an empty message (tooltip "Start the session"), session waits for input |
 
 Accessibility per step
@@ -50,3 +51,4 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-26 APP-638 adds first-message recovery after session creation in step 8.
