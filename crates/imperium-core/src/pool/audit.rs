@@ -1,5 +1,5 @@
-//! `<data>/pool/audit.jsonl`: one JSON line for each pairing, refusal, right taken away and
-//! channel. It names computers and rights, never a code or a key.
+//! `<data>/pool/audit.jsonl`: one JSON line for each pairing, refusal, right taken away,
+//! channel and change of worker mode. It names computers and rights, never a code or a key.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,11 +19,15 @@ const MAX_BYTES: u64 = 1024 * 1024;
 pub(super) enum Event {
     CodeMade,
     PairingRefused,
+    /// A computer that is not paired to send work here tried to connect.
+    ConnectionRefused,
     Paired,
     Revoked,
     RevokedByPeer,
     ChannelOpened,
     ChannelClosed,
+    WorkerOn,
+    WorkerOff,
 }
 
 /// The other computer, and the right the event is about.

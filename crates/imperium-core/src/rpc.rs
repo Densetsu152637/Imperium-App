@@ -164,6 +164,8 @@ mod local_search;
 mod models;
 mod pets;
 mod policy;
+#[cfg(feature = "pool")]
+mod pool;
 mod pull_requests;
 mod schedules;
 mod sessions;
@@ -1950,7 +1952,10 @@ mod tests {
 
     /// The user-only access calls: each hands out or changes a way into this machine.
     fn user_only_calls() -> Vec<(&'static str, Value)> {
-        use imperium_protocol::methods::{PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke};
+        use imperium_protocol::methods::{
+            PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolWorkerEnable,
+            PoolWorkerPause, PoolWorkerStatus,
+        };
         vec![
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
@@ -1989,6 +1994,13 @@ mod tests {
             (PoolPairAccept::NAME, json!({"code": "imperium-pool-1:x"})),
             (PoolPeers::NAME, json!({})),
             (PoolRevoke::NAME, json!({"id": "d1"})),
+            // Whether this machine takes work at all.
+            (
+                PoolWorkerEnable::NAME,
+                json!({"enabled": true, "listen": "127.0.0.1:0"}),
+            ),
+            (PoolWorkerPause::NAME, json!({"paused": false})),
+            (PoolWorkerStatus::NAME, json!({})),
         ]
     }
 

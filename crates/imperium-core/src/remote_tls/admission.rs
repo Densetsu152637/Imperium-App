@@ -141,6 +141,8 @@ pub struct Admission {
     started_total: VecDeque<Duration>,
     started_by_addr: HashMap<IpAddr, VecDeque<Duration>>,
     failures: HashMap<IpAddr, Failures>,
+    /// The listener is gone: see [`Admission::shut`].
+    shut: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -178,6 +180,7 @@ impl Admission {
             started_total: VecDeque::new(),
             started_by_addr: HashMap::new(),
             failures: HashMap::new(),
+            shut: false,
         }
     }
 
@@ -208,6 +211,9 @@ impl Admission {
     /// A connection `id` from `addr` was accepted at `now`: it waits in the queue, and is
     /// admitted at once when the rate and the pools allow.
     pub fn arrive(&mut self, now: Duration, id: Id, addr: IpAddr) -> Vec<Action> {
+        if self.shut {
+            return vec![Action::Close(id)];
+        }
         let mut actions = Vec::new();
         self.expire_queue(now, &mut actions);
         if self.queue.len() >= self.params.queue_cap
@@ -268,6 +274,20 @@ impl Admission {
         self.authenticated.remove(&id);
         self.admit_waiting(now, &mut actions);
         actions
+    }
+
+    /// The listener is gone: closes every connection that has not passed the token check, and each
+    /// one that still [arrives](Admission::arrive). Authenticated ones stay.
+    pub fn shut(&mut self) -> Vec<Action> {
+        self.shut = true;
+        let queued = self.queue.drain(..).map(|waiting| waiting.id);
+        let preauth = self.preauth.drain(..).map(|(id, _)| id);
+        let tarpit = self.tarpit.drain(..).map(|(id, _)| id);
+        queued
+            .chain(preauth)
+            .chain(tarpit)
+            .map(Action::Close)
+            .collect()
     }
 
     /// Time passed to `now`: queue entries and handshakes past their time are closed, delayed
@@ -581,6 +601,34 @@ mod tests {
             assert!(attempts <= 30, "seed {seed}: not in after 30 attempts");
         }
         panic!("seed {seed}: the run ended before the owner got in");
+    }
+
+    #[test]
+    fn shutting_closes_everyone_but_the_authenticated_and_whoever_arrives_after() {
+        let params = AdmissionParams {
+            free_failures: 0,
+            ..AdmissionParams::default()
+        };
+        let mut admission = Admission::new(params, 7);
+        // The rate lets 16 in; the other two wait in the queue.
+        for id in 1..=18 {
+            admission.arrive(Duration::ZERO, id, OWNER);
+        }
+        assert!(admission.authenticated(1));
+        let (delay, _) = admission.failed(Duration::ZERO, 2, OWNER);
+        assert!(!delay.is_zero());
+        assert_eq!(admission.queue_len(), 2);
+        assert_eq!(admission.preauth_len(), 14);
+        assert_eq!(admission.tarpit_len(), 1);
+
+        let mut shut = closed(&admission.shut());
+        shut.sort_unstable();
+        assert_eq!(shut, (2..=18).collect::<Vec<_>>());
+        assert_eq!(admission.authenticated_len(), 1);
+        assert_eq!(admission.next_deadline(), None);
+        // The accept loop may have taken one more connection just before it ended.
+        assert_eq!(admission.arrive(ms(1), 19, OWNER), [Action::Close(19)]);
+        assert!(!admission.authenticated(19));
     }
 
     #[test]

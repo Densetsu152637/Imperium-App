@@ -104,6 +104,15 @@ impl Peers {
             .any(|peer| peer.id == id && peer.has(right))
     }
 
+    /// The computer with `key`, when it may send work to this one.
+    pub(super) fn serving(&self, key: &NoisePublicKey) -> Option<Peer> {
+        let id = id_of(key);
+        self.lock()
+            .iter()
+            .find(|peer| peer.id == id && peer.serves)
+            .cloned()
+    }
+
     /// Gives the computer with `key` the one `right`, leaving the other as it was. Nothing is
     /// granted when it cannot be saved.
     pub(super) fn grant(

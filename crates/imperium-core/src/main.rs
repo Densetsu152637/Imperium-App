@@ -355,6 +355,13 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         .await
         .ok()
         .flatten();
+    // Off unless the user turned worker mode on.
+    #[cfg(feature = "pool")]
+    match imperium_core::pool::resume(&daemon).await {
+        Ok(Some(address)) => tracing::info!(%address, "paired computers can connect"),
+        Ok(None) => {}
+        Err(error) => tracing::error!(%error, "worker mode did not start"),
+    }
     daemon.start_load_monitor();
     daemon.start_project_agents();
     daemon.start_initiative();

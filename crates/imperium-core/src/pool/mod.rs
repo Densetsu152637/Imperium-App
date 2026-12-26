@@ -8,15 +8,22 @@
 //! name, and what is agreed is kept in `<data>/pool/` ([`peers`], [`audit`]).
 //!
 //! The connection a pairing was made over stays open as its channel ([`channel`]) until either
-//! side takes the right away, the network drops it or a daemon stops. It carries only
-//! that: no call of the daemon's protocol can arrive on it, so a paired computer cannot act on
-//! this one through it. Nothing here opens a connection by itself, and nothing goes past the
-//! local network ([`is_lan`]).
+//! side takes the right away, the network drops it or a daemon stops. It carries only that.
+//!
+//! With worker mode on ([`worker`], off until the user turns it on) this computer listens for the
+//! paired ones with the right `serves` ([`listener`]) and answers their few `pool.*` requests
+//! ([`desk`]). No call of the daemon's protocol can arrive on any channel, so a paired computer
+//! cannot act on this one through it. Nothing here opens a connection by itself, and nothing goes
+//! past the local network ([`is_lan`]).
 
 mod audit;
+mod availability;
 mod channel;
+mod desk;
+mod listener;
 mod pairing;
 mod peers;
+mod worker;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -28,13 +35,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use imperium_config::{SecretError, SecretName, SecretStore};
 use imperium_protocol::methods::{PoolPeer, PoolRight};
 use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair};
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::DaemonState;
 use crate::tls_listener::TlsError;
 use audit::{About, Audit, Event};
+use desk::Desk;
 pub use pairing::{CODE_LIFETIME, PairingCode, accept, begin};
 use peers::{Peer, Peers};
+pub use worker::{enable, pause, resume, status};
 
 /// The secret that holds this computer's Noise private key.
 const KEY_SECRET: &str = "imperium.remote.noise";
@@ -66,6 +76,8 @@ pub enum PoolError {
     },
     #[error("this computer's key, the secret `imperium.remote.noise`: {0}")]
     Key(String),
+    #[error("worker mode could not be saved with the secret `imperium.pool.worker`: {0}")]
+    Worker(String),
     #[error("the listener's certificate: {0}")]
     Certificate(#[from] TlsError),
     #[error("the pool's records in {path}: {source}")]
@@ -99,6 +111,19 @@ fn is_lan(ip: IpAddr) -> bool {
     }
 }
 
+/// Listens on `address`, which must be on a local network (or every interface); also where.
+async fn bind_lan(address: SocketAddr) -> Result<(TcpListener, SocketAddr), PoolError> {
+    if !address.ip().is_unspecified() && !is_lan(address.ip()) {
+        return Err(PoolError::NotLan(address.ip()));
+    }
+    let failed = |source| PoolError::Listen { address, source };
+    let listener = TcpListener::bind(address).await.map_err(failed)?;
+    let bound = listener.local_addr().map_err(failed)?;
+    // Reachable on loopback too: keep sandboxed commands off it, as the other listeners do.
+    imperium_tools::hide_loopback_port(bound.port());
+    Ok((listener, bound))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -116,6 +141,8 @@ struct OpenChannel {
     number: u64,
     peer: String,
     right: PoolRight,
+    /// It came in through the pool listener, so it ends with worker mode.
+    through_listener: bool,
     close: oneshot::Sender<oneshot::Sender<bool>>,
 }
 
@@ -128,6 +155,7 @@ pub struct Pool {
     offer: Mutex<Option<pairing::OpenOffer>>,
     channels: Mutex<Vec<OpenChannel>>,
     last_number: Mutex<u64>,
+    worker: worker::Worker,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -149,6 +177,7 @@ pub fn of(daemon: &Arc<DaemonState>) -> Result<Arc<Pool>, PoolError> {
         offer: Mutex::new(None),
         channels: Mutex::new(Vec::new()),
         last_number: Mutex::new(0),
+        worker: worker::Worker::default(),
     });
     pools.push((owner, Arc::clone(&pool)));
     Ok(pool)
@@ -269,15 +298,24 @@ impl Pool {
         Some(channels.swap_remove(at))
     }
 
-    /// Keeps `link` open as the channel of `peer` for `right`, in place of an earlier one.
+    /// Closes the channels that came in through the pool listener.
+    fn close_listeners_channels(&self) {
+        // Dropping a channel's `close` ends it.
+        lock(&self.channels).retain(|channel| !channel.through_listener);
+    }
+
+    /// Keeps `link` open as the channel of `peer` for `right`, in place of an earlier one. One
+    /// from the pool listener has a `desk`, which answers its requests.
     ///
     /// The channel is listed before the right is looked at, and [`Pool::revoke`] takes the right
-    /// before it looks at the list, so a revocation at the same moment always closes it.
+    /// before it looks at the list, so a revocation at the same moment always closes it. Turning
+    /// worker mode off does the same.
     fn open_channel<S: channel::Frames>(
         self: &Arc<Self>,
         peer: Peer,
         right: PoolRight,
         link: channel::Link<S>,
+        desk: Option<Desk>,
     ) {
         let number = self.next_number();
         let (close, closing) = oneshot::channel();
@@ -287,18 +325,21 @@ impl Pool {
             number,
             peer: peer.id.clone(),
             right,
+            through_listener: desk.is_some(),
             close,
         });
         let pool = Arc::clone(self);
         tokio::spawn(async move {
             let audit = |event, note| pool.audit.record(event, Some(about(&peer, right)), note);
             audit(Event::ChannelOpened, None);
-            let end = if pool.peers.has(&peer.id, right) {
-                let drop_half = || pool.revoked_by_peer(&peer, right);
-                channel::hold(link, closing, drop_half).await
-            } else {
+            let end = if !pool.peers.has(&peer.id, right) {
                 // Revoked while the pairing was finishing: the other side has its half by now.
                 channel::tell_revoked(link, closing).await
+            } else if desk.is_some() && !pool.worker.is_on() {
+                channel::End::Replaced
+            } else {
+                let drop_half = || pool.revoked_by_peer(&peer, right);
+                channel::hold(link, closing, drop_half, desk).await
             };
             audit(Event::ChannelClosed, Some(end.as_str()));
             lock(&pool.channels).retain(|channel| channel.number != number);
@@ -357,6 +398,7 @@ mod tests {
             offer: Mutex::new(None),
             channels: Mutex::new(Vec::new()),
             last_number: Mutex::new(0),
+            worker: worker::Worker::default(),
         }
     }
 
@@ -434,7 +476,7 @@ mod tests {
             matches!(heard, Some(channel::Message::Revoked))
         });
 
-        pool.open_channel(peer, PoolRight::Serves, ours);
+        pool.open_channel(peer, PoolRight::Serves, ours, None);
         let revoked = pool.revoke("peer", Some(PoolRight::Serves)).await.unwrap();
 
         assert!(revoked.found && revoked.peer_told);

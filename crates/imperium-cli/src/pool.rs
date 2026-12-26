@@ -1,5 +1,5 @@
 //! `imperium pool`: pair this computer with another of the user's own on the local network, list
-//! the paired ones, and revoke them. Only in a build with the `pool` feature.
+//! the paired ones, revoke them, and turn worker mode on or off. Only in a build with the `pool` feature.
 
 use std::io::Read;
 use std::net::SocketAddr;
@@ -10,7 +10,9 @@ use clap::{Subcommand, ValueEnum};
 use imperium_cli::client::Client;
 use imperium_protocol::methods::{
     PoolPairAccept, PoolPairAcceptParams, PoolPairBegin, PoolPairBeginParams, PoolPeer, PoolPeers,
-    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeParams, PoolRight,
+    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeParams, PoolRight, PoolUnavailable,
+    PoolWorker, PoolWorkerEnable, PoolWorkerEnableParams, PoolWorkerPause, PoolWorkerPauseParams,
+    PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -50,6 +52,32 @@ pub(crate) enum PoolCommand {
         #[arg(long, value_enum)]
         right: Option<Right>,
     },
+    /// Worker mode: whether this computer answers the paired ones that may send it work.
+    Worker {
+        #[command(subcommand)]
+        command: WorkerCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum WorkerCommand {
+    /// Listen for the paired computers. Off until you run this.
+    On {
+        /// The address and port to listen on (default: as before, or every network interface and a free port).
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+        /// Take work on battery too, or when this computer cannot tell.
+        #[arg(long)]
+        on_battery: bool,
+    },
+    /// Stop listening and close the connections.
+    Off,
+    /// Take no work until resumed; paired computers stay connected.
+    Pause,
+    /// Take work again.
+    Resume,
+    /// Show whether worker mode is on and whether this computer takes work now.
+    Status,
 }
 
 /// Runs one `imperium pool` subcommand.
@@ -61,6 +89,7 @@ pub(crate) fn run(command: PoolCommand) -> anyhow::Result<()> {
         PoolCommand::Pair { code: None, listen } => show(listen),
         PoolCommand::Peers => peers(),
         PoolCommand::Revoke { id, right } => revoke(id, right),
+        PoolCommand::Worker { command } => worker(command),
     }
 }
 
@@ -197,6 +226,69 @@ fn revoke(id: String, right: Option<Right>) -> anyhow::Result<()> {
     })
 }
 
+fn worker(command: WorkerCommand) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let worker = match command {
+            WorkerCommand::On { listen, on_battery } => {
+                let params = PoolWorkerEnableParams {
+                    enabled: true,
+                    listen: listen.map(|listen| listen.to_string()),
+                    on_battery: Some(on_battery),
+                };
+                client.call::<PoolWorkerEnable>(params).await?
+            }
+            WorkerCommand::Off => {
+                let params = PoolWorkerEnableParams {
+                    enabled: false,
+                    listen: None,
+                    on_battery: None,
+                };
+                client.call::<PoolWorkerEnable>(params).await?
+            }
+            WorkerCommand::Pause => pause(&mut client, true).await?,
+            WorkerCommand::Resume => pause(&mut client, false).await?,
+            WorkerCommand::Status => {
+                client
+                    .call::<PoolWorkerStatus>(PoolWorkerStatusParams {})
+                    .await?
+            }
+        };
+        println!("{}", describe(&worker));
+        Ok(())
+    })
+}
+
+async fn pause(client: &mut Client, paused: bool) -> anyhow::Result<PoolWorker> {
+    let params = PoolWorkerPauseParams { paused };
+    Ok(client.call::<PoolWorkerPause>(params).await?)
+}
+
+/// What `imperium pool worker` prints.
+fn describe(worker: &PoolWorker) -> String {
+    if !worker.enabled {
+        return "Worker mode is off: this computer answers no paired computer.".into();
+    }
+    let now = match worker.unavailable {
+        None => "It is free for work.",
+        Some(PoolUnavailable::Off) => "It takes no work: worker mode is off.",
+        Some(PoolUnavailable::Paused) => "It takes no work: you paused it.",
+        Some(PoolUnavailable::Busy) => "It takes no work now: your own work comes first.",
+        Some(PoolUnavailable::OnBattery) => {
+            "It takes no work on battery (`imperium pool worker on --on-battery` changes that)."
+        }
+        Some(PoolUnavailable::PowerUnknown) => {
+            "It takes no work: it cannot tell whether it runs on battery (`imperium pool worker \
+             on --on-battery` takes work anyway)."
+        }
+    };
+    format!(
+        "Worker mode is on while Imperium runs here, listening on {}.\n{now}\nThis version can \
+         be asked for its status only; it is sent no work yet.",
+        worker.addresses.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -239,6 +331,26 @@ mod tests {
     }
 
     #[test]
+    fn worker_mode_is_described_with_the_reason_it_takes_no_work() {
+        let mut worker = PoolWorker {
+            enabled: false,
+            addresses: Vec::new(),
+            paused: false,
+            on_battery: false,
+            unavailable: Some(PoolUnavailable::Off),
+        };
+        assert!(describe(&worker).starts_with("Worker mode is off"));
+        worker.enabled = true;
+        worker.addresses = vec!["192.168.1.20:7700".into()];
+        worker.unavailable = Some(PoolUnavailable::Busy);
+        let text = describe(&worker);
+        assert!(text.contains("192.168.1.20:7700"), "{text}");
+        assert!(text.contains("your own work comes first"), "{text}");
+        worker.unavailable = None;
+        assert!(describe(&worker).contains("free for work"));
+    }
+
+    #[test]
     fn a_code_and_an_address_to_wait_on_exclude_each_other() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).is_ok();
         assert!(parse(&["imperium", "pool", "pair"]));
@@ -261,5 +373,15 @@ mod tests {
         assert!(parse(&[
             "imperium", "pool", "revoke", "a", "--right", "serves"
         ]));
+        assert!(parse(&[
+            "imperium",
+            "pool",
+            "worker",
+            "on",
+            "--listen",
+            "192.168.1.20:7700",
+            "--on-battery"
+        ]));
+        assert!(!parse(&["imperium", "pool", "worker"]));
     }
 }

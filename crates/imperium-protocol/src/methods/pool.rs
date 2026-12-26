@@ -131,3 +131,91 @@ pub struct PoolRevokeResult {
     /// not connected), its own list still shows the pairing, which this computer refuses.
     pub peer_told: bool,
 }
+
+/// Why this computer takes no work from a paired one now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PoolUnavailable {
+    /// Worker mode is off.
+    Off,
+    /// The user paused it.
+    Paused,
+    /// The user's own sessions are working, or the machine is under load.
+    Busy,
+    /// It runs on battery.
+    OnBattery,
+    /// Whether it runs on battery is not known here.
+    PowerUnknown,
+}
+
+/// Worker mode: whether this computer answers the paired ones that may send it work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorker {
+    pub enabled: bool,
+    /// Where it listens for them; empty when it does not.
+    pub addresses: Vec<String>,
+    pub paused: bool,
+    /// Whether it also takes work on battery.
+    pub on_battery: bool,
+    /// Why it would take no work now; absent when it would.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unavailable: Option<PoolUnavailable>,
+}
+
+/// `pool.worker.enable`: turn worker mode on or off. Off until the user turns it on.
+#[derive(Debug)]
+pub struct PoolWorkerEnable;
+
+impl Method for PoolWorkerEnable {
+    const NAME: &'static str = "pool.worker.enable";
+    type Params = PoolWorkerEnableParams;
+    type Result = PoolWorker;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorkerEnableParams {
+    pub enabled: bool,
+    /// The address and port to listen on; absent for the one used before or, the first time,
+    /// every network interface and a free port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub listen: Option<String>,
+    /// Take work on battery too; absent keeps what was chosen before (no, the first time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub on_battery: Option<bool>,
+}
+
+/// `pool.worker.pause`: take no work until resumed, without closing the connections.
+#[derive(Debug)]
+pub struct PoolWorkerPause;
+
+impl Method for PoolWorkerPause {
+    const NAME: &'static str = "pool.worker.pause";
+    type Params = PoolWorkerPauseParams;
+    type Result = PoolWorker;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorkerPauseParams {
+    pub paused: bool,
+}
+
+/// `pool.worker.status`: worker mode as it is.
+#[derive(Debug)]
+pub struct PoolWorkerStatus;
+
+impl Method for PoolWorkerStatus {
+    const NAME: &'static str = "pool.worker.status";
+    type Params = PoolWorkerStatusParams;
+    type Result = PoolWorker;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorkerStatusParams {}
