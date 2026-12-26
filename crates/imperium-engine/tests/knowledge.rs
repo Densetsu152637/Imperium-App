@@ -2044,6 +2044,7 @@ async fn a_hosted_estimate_prices_the_whole_prefix_once_the_provider_cache_has_e
                 input_usd_per_mtok: 10.0,
                 output_usd_per_mtok: 20.0,
                 cached_input_usd_per_mtok: Some(1.0),
+                cache_write_usd_per_mtok: None,
             }),
             knowledge: KnowledgeConfig {
                 cache_lifetime_s: HashMap::from([("fake:m".to_string(), 3)]),

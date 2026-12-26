@@ -256,6 +256,7 @@ fn finish_turn(
             prompt_tokens: spent.input_tokens,
             completion_tokens: spent.output_tokens,
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         },

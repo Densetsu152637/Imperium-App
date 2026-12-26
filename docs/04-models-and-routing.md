@@ -2110,7 +2110,12 @@ kind = "anthropic"
 - `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
   limit or effort is retried once lower or without, as above.
 - The key is sent in `Authorization` to the configured host only; redirects are not followed.
-- Prompt caching is not used yet, so long tool loops cost more than they will.
+- A request with tools asks for prompt caching: the whole request (`cache_control` at the top)
+  and the system prompt. A call without tools asks for none. Cache writes and reads count in the
+  prompt tokens. With `input` and `output` prices set, a write is priced at 1.25 times the input
+  price and a read at 0.1 times (0.05 on Claude Opus and Sonnet 5.5 and 5.6, 0.025 on Fable and
+  Mythos 5.1 and 5.2) unless `cache_write_usd_per_mtok` or `cached_input_usd_per_mtok` says
+  otherwise. Claude Haiku 5.5's higher price above 100,000 prompt tokens is not modelled.
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn

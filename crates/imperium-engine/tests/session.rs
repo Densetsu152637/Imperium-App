@@ -98,6 +98,7 @@ fn config(endpoint: Endpoint, dir: &std::path::Path, workspace: Workspace) -> Se
                 input_usd_per_mtok: 1.0,
                 output_usd_per_mtok: 2.0,
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
         }),
         max_steps: 5,

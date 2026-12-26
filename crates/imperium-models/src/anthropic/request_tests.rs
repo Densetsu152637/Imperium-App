@@ -63,8 +63,9 @@ fn expected_common(model: &str, max_tokens: u32, choice: &str) -> Value {
         "stream": true,
         "system": [
             { "type": "text", "text": "You are terse." },
-            { "type": "text", "text": "Be brief." },
+            { "type": "text", "text": "Be brief.", "cache_control": { "type": "ephemeral" } },
         ],
+        "cache_control": { "type": "ephemeral" },
         "messages": [
             { "role": "user", "content": [
                 { "type": "image", "source": {
@@ -397,6 +398,20 @@ fn budget_thinking_is_left_out_while_a_tool_loop_goes_on() {
     )
     .unwrap();
     assert_eq!(sent.body["thinking"], adaptive());
+}
+
+#[test]
+fn only_a_request_with_tools_is_cached() {
+    let messages = history();
+    let body = build(
+        request("claude-opus-5-6", &messages, &[], None),
+        None,
+        ReplyLimit::Most,
+        None,
+    )
+    .unwrap()
+    .body;
+    assert!(!body.to_string().contains("cache_control"), "{body}");
 }
 
 #[test]

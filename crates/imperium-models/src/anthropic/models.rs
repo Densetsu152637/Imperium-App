@@ -3,6 +3,8 @@
 //! .../build-with-claude/thinking/reference/configuration and
 //! .../agents-and-tools/tool-use/define-tools, read on 2026-12-27.
 
+use imperium_api::Pricing;
+
 /// How a model is asked to think.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Thinking {
@@ -140,6 +142,28 @@ pub(crate) fn max_output(model: &str) -> Option<u32> {
     }
 }
 
+/// `pricing` with the cache prices it leaves out set from Anthropic's multipliers of the input
+/// price (platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing): a 5-minute write
+/// 1.25 times; a read 0.025 times on Fable and Mythos 5.1 and 5.2, 0.05 times on Opus and Sonnet
+/// 5.5 and 5.6, else 0.1 times. A price the user set stays.
+pub fn anthropic_cache_pricing(model: &str, pricing: Pricing) -> Pricing {
+    let id = model.to_ascii_lowercase();
+    let mut parts = id.strip_prefix("claude-").unwrap_or_default().split('-');
+    let family = parts.next().unwrap_or_default();
+    let major = parts.next().and_then(|part| part.parse::<u32>().ok());
+    let read = match (family, major, minor(parts.next())) {
+        ("fable" | "mythos", Some(5), 1 | 2) => 0.025,
+        ("opus" | "sonnet", Some(5), 5 | 6) => 0.05,
+        _ => 0.1,
+    };
+    let input = pricing.input_usd_per_mtok;
+    Pricing {
+        cached_input_usd_per_mtok: pricing.cached_input_usd_per_mtok.or(Some(input * read)),
+        cache_write_usd_per_mtok: pricing.cache_write_usd_per_mtok.or(Some(input * 1.25)),
+        ..pricing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +223,43 @@ mod tests {
         ] {
             assert_eq!(row(id), (false, false, false, false, true), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod price_tests {
+    use super::*;
+
+    #[test]
+    fn cache_prices_left_out_follow_the_models_multipliers() {
+        let plain = Pricing {
+            input_usd_per_mtok: 4.0,
+            output_usd_per_mtok: 20.0,
+            cached_input_usd_per_mtok: None,
+            cache_write_usd_per_mtok: None,
+        };
+        // The documented prices per million tokens of input at $4, $10 and $3.
+        for (model, input, read, write) in [
+            ("claude-opus-5-6", 4.0, 0.2, 5.0),
+            ("claude-fable-5-1", 10.0, 0.25, 12.5),
+            ("claude-sonnet-4-6", 3.0, 0.3, 3.75),
+        ] {
+            let priced = anthropic_cache_pricing(
+                model,
+                Pricing {
+                    input_usd_per_mtok: input,
+                    ..plain
+                },
+            );
+            let near = |price: Option<f64>, want: f64| (price.unwrap() - want).abs() < 1e-9;
+            assert!(near(priced.cached_input_usd_per_mtok, read), "{model}");
+            assert!(near(priced.cache_write_usd_per_mtok, write), "{model}");
+        }
+        let own = Pricing {
+            cached_input_usd_per_mtok: Some(1.0),
+            cache_write_usd_per_mtok: Some(2.0),
+            ..plain
+        };
+        assert_eq!(anthropic_cache_pricing("claude-opus-5-6", own), own);
     }
 }

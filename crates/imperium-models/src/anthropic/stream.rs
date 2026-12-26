@@ -71,6 +71,7 @@ impl Tokens {
                 prompt_tokens: count(self.input) + count(self.cache_write) + count(self.cache_read),
                 completion_tokens: count(self.output),
                 cached_tokens: count(self.cache_read),
+                cache_write_tokens: count(self.cache_write),
                 charged: None,
                 cost_unknown: false,
             }

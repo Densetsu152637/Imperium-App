@@ -233,6 +233,7 @@ fn question_cost(
         prompt_tokens: context + TYPICAL_QUESTION_TOKENS,
         completion_tokens: TYPICAL_ANSWER_TOKENS,
         cached_tokens: cached,
+        cache_write_tokens: 0,
         charged: None,
         cost_unknown: false,
     };

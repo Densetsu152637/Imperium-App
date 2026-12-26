@@ -87,6 +87,7 @@ mod cost_tests {
             input_usd_per_mtok: 1.0,
             output_usd_per_mtok: 2.0,
             cached_input_usd_per_mtok: None,
+            cache_write_usd_per_mtok: None,
         };
         let local_call = Usage {
             prompt_tokens: 1_000_000,

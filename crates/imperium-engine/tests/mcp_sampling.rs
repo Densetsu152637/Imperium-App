@@ -210,6 +210,7 @@ async fn run(options: Options) -> Outcome {
                 input_usd_per_mtok: 1.0,
                 output_usd_per_mtok: 10.0,
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
             local: false,
             context_window: None,

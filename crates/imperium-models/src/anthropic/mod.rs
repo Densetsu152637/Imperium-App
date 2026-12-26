@@ -18,6 +18,8 @@ mod request;
 mod stream;
 mod thinking;
 
+pub use models::anthropic_cache_pricing;
+
 /// The beta that lets a request say what happens to a thinking block that fails the prefix
 /// check (platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
 const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";

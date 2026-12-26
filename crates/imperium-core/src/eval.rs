@@ -282,6 +282,7 @@ impl Prepared {
                 input_usd_per_mtok: input.unwrap_or(0.0),
                 output_usd_per_mtok: output.unwrap_or(0.0),
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
         };
         if options.cost_ceiling_usd.is_some() && pricing.is_none() {

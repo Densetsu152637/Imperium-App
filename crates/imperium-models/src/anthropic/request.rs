@@ -51,7 +51,7 @@ pub(super) fn build(
 ) -> Result<Built, ModelError> {
     let model = models::lookup(request.model);
     let Conversation {
-        system,
+        mut system,
         mut messages,
         replies,
     } = conversation(request.messages, replay_from)?;
@@ -65,6 +65,16 @@ pub(super) fn build(
         "max_tokens": max_tokens(&request, &model, limit),
         "stream": true,
     });
+    // Prompt caching (platform.claude.com/docs/en/build-with-claude/prompt-caching) only where
+    // tools are offered: an agent loop sends its prefix again, while a title or a classifier
+    // would pay the write and never read it.
+    let cached = !request.tools.is_empty();
+    if cached {
+        body["cache_control"] = json!({ "type": "ephemeral" });
+    }
+    if cached && let Some(last) = system.last_mut() {
+        last["cache_control"] = json!({ "type": "ephemeral" });
+    }
     if !system.is_empty() {
         body["system"] = Value::Array(system);
     }

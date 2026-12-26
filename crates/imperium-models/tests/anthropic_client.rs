@@ -130,6 +130,7 @@ fn usage(prompt_tokens: u64, completion_tokens: u64, cached_tokens: u64) -> Opti
         prompt_tokens,
         completion_tokens,
         cached_tokens,
+        cache_write_tokens: 0,
         charged: None,
         cost_unknown: false,
     })
@@ -251,7 +252,13 @@ async fn a_refusal_says_so_and_runs_no_tool() {
 #[tokio::test]
 async fn cached_tokens_count_in_the_prompt() {
     let reply = decoded(include_str!("fixtures/anthropic/cached_usage.sse")).await;
-    assert_eq!(reply.completion.usage, usage(1_150, 42, 1_000));
+    assert_eq!(
+        reply.completion.usage,
+        usage(1_150, 42, 1_000).map(|usage| Usage {
+            cache_write_tokens: 100,
+            ..usage
+        })
+    );
 }
 
 #[tokio::test]

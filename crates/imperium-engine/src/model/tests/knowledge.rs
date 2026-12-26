@@ -14,6 +14,7 @@ fn row(id: &str, tier: Tier, location: Location, price: f64) -> CatalogModel {
                 input_usd_per_mtok: price,
                 output_usd_per_mtok: price,
                 cached_input_usd_per_mtok: None,
+                cache_write_usd_per_mtok: None,
             }),
             local: false,
             context_window: None,

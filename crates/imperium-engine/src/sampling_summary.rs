@@ -54,6 +54,7 @@ pub(crate) fn cost_ceiling(pricing: Option<&Pricing>, request: &SamplingRequest)
             prompt_tokens: prompt_tokens(request),
             completion_tokens: u64::from(request.max_tokens),
             cached_tokens: 0,
+            cache_write_tokens: 0,
             charged: None,
             cost_unknown: false,
         })
@@ -116,6 +117,7 @@ mod tests {
             input_usd_per_mtok: 1.0,
             output_usd_per_mtok: 10.0,
             cached_input_usd_per_mtok: None,
+            cache_write_usd_per_mtok: None,
         };
         let text = summary("fake:model", Some(&pricing), &request());
         assert!(text.contains("MCP server w asks fake:model"), "{text}");

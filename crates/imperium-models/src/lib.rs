@@ -13,7 +13,7 @@ pub mod llamacpp;
 mod seam;
 mod sse;
 
-pub use anthropic::AnthropicMessages;
+pub use anthropic::{AnthropicMessages, anthropic_cache_pricing};
 pub use chat::{
     ChatRequest, CloudFailure, CloudFailureKind, Completion, Endpoint, ModelError, RawRequest,
     ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,
