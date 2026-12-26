@@ -6,6 +6,7 @@ mod backends;
 mod claims;
 mod drafting;
 mod loading;
+mod logged_35b;
 mod moe_sizing;
 mod queue;
 mod recovery;
@@ -15,7 +16,7 @@ mod tuned;
 use crate::backend::{LlamaCpp, Vllm};
 use crate::gguf::GgufInfo;
 use crate::hardware::Gpu;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -30,6 +31,8 @@ struct FakeLauncher {
     start_error: Mutex<Option<String>>,
     unexplained_start: std::sync::atomic::AtomicBool,
     exit_reason: Arc<Mutex<Option<String>>>,
+    /// A start with fewer layers' experts in RAM than this runs out of GPU memory.
+    least_cpu_moe: AtomicU32,
     /// Every start fails.
     fail_all: std::sync::atomic::AtomicBool,
     /// The next this many starts fail (a transient failure).
@@ -77,6 +80,12 @@ impl Launcher for FakeLauncher {
                 return Err(LaunchError::unexplained_exit(
                     "the server exited before it was ready".into(),
                     "exit status: 1".into(),
+                ));
+            }
+            if spec.cpu_moe_layers < self.least_cpu_moe.load(Ordering::SeqCst) {
+                return Err(LaunchError::exited(
+                    "could not start".into(),
+                    "error loading model: unable to allocate CUDA0 buffer".into(),
                 ));
             }
             if let Some(reason) = lock(&self.start_error).clone() {

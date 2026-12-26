@@ -49,6 +49,14 @@ impl Supervisor {
         self.mark_stale();
     }
 
+    /// Whether a tuning run is measuring `id` now.
+    pub(super) fn in_tuning_trial(&self, id: &str) -> bool {
+        lock(&self.tuned)
+            .trial
+            .as_ref()
+            .is_some_and(|(trial, _)| trial == id)
+    }
+
     /// Ends the tuning trial of `id`, so it loads as the settings say again.
     pub fn end_tuning_trial(&self, id: &str) {
         {

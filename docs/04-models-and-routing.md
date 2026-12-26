@@ -961,10 +961,24 @@ model and the machine allow (`imperium-local/src/context.rs`):
   layers to the CPU as before (a pinned `8 × 40960` pool of a 4B model on a card with 8 GB free
   used to start with 5 of 36 layers on the GPU; it now starts with all 36 and about 133k
   tokens). Only when the weights and that minimum do not fit are layers split between GPU and
-  RAM as before; `max_gpu_layers` and a CPU-lane pin are respected (the pool then fits what
-  those placements leave). The Local models page shows the layers on the GPU (*36/36 layers on
+  RAM; the pool then takes no layer from the GPU that a working context of 65,536 tokens (or the
+  model's own, if smaller) leaves there, unless a `context` or `pool_tokens` is set.
+  `max_gpu_layers` and a CPU-lane pin are respected (the pool then fits what
+  those placements leave). Two parts of a model are planned where llama.cpp really puts them:
+  the per-layer token embeddings (`per_layer_token_embd`, an input table that can be a third of
+  the file) count as RAM, never as VRAM, and the recurrent state of a hybrid mixture-of-experts
+  model counts once per slot when its header gives `full_attention_interval` and the `ssm.*`
+  sizes (other hybrids are not covered). A load that has to cut the pool below what the model was sized for says
+  so in its `model.residency` event (*cut from N to fit the memory free now*).
+  A server that runs out of GPU memory as it starts is not started the same way again: the model
+  is planned with 1 GiB of GPU memory left free, then 3 GiB (experts go to RAM, the pool is cut, or
+  layers leave the GPU), and what worked, never more than 3 GiB, is left free in later loads. It
+  does not count as memory the model holds, and the next load does without it an hour later, or once
+  the GPU has got as much more, or when the model's settings or file change. A benchmark's measured factor corrects only the memory it was measured
+  against; one stored by a version that counted those parts of the model otherwise is ignored for
+  such a model until it is measured again. The Local models page shows the layers on the GPU (*36/36 layers on
   GPU*) and says when the rest run on the CPU.
-- **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, today's behaviour) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed` stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Computed from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet, so the default stays `context` until they show `speed` better. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
+- **Mixture-of-experts: experts first, then context (MOE-PERF/S1a, `moe_context_policy`).** The rule above holds for a dense model, whose layers all stay on the GPU. For a MoE model "every layer on the GPU" is true even when `--n-cpu-moe N` leaves the experts of the first `N` layers in RAM, and every expert layer left there is CPU work on each token. Growing the pool therefore costs experts, not layers: on the owner's card the logged loads of Qwen3-Coder-30B-A3B (`loading local model`, 15-16 December) show `cpu_moe_layers=48` (every expert in RAM) at pools of 102k to 111k tokens and about 16 tokens per second decoding. Each expert layer is worth about 3,600 tokens of KV on that model. The per-model setting `moe_context_policy` chooses: `context` (the default, for a long memory) lets the ceiling grow as far as all layers stay on the GPU, spilling experts to make room; `speed`, for users who prefer decode speed, stops the ceiling where the next token of context would move another expert layer to RAM beyond the split at 65,536 tokens (`moe_fit::MOE_MIN_CONTEXT`, capped by the model's own context). On a card where 65,536 tokens do not fit with the layers whole, `speed` holds nothing back and gives what `context` gives. The context is one pool shared by every slot (agents share it), so the floor is the pool, not each agent's share. An explicit `context` or a fixed `pool_tokens` always wins over the policy and is never clamped by it. Planned, not measured, from planner fixtures (15 GiB free VRAM, 40 GB RAM): Qwen3-Coder-30B-A3B Q4_K_M ceiling 150,964 tokens with 48 expert layers in RAM under `context`, against 68,344 with 25 under `speed`; Qwen4-35B-A3B Q3_K_M 262,144 with 19, against 79,564 with 9 (see the `moe_fit` tests). The fixture is optimistic: the owner's logged Qwen3-Coder loads put all 48 layers' experts in RAM at 106k, where the fixture says 37. Measured on the owner's RTX 5080 (llama-bench b12180, `-ngl 99`, 64 generated tokens, empty context, 2 runs, high variance): Qwen3-Coder-30B-A3B Q4_K_XL decodes 30.5 +- 7.2 tokens per second with `--n-cpu-moe 48` (what the planner chose at a 106k pool) and 54.7 +- 13.5 with 25 (the `speed` split at 68k). This measures the expert split only, not the daemon with a loaded context; GPU and CPU utilisation and the end-to-end run under the daemon are not recorded yet. Planned, not measured, for the 35B hybrid model of #876 (Q3, 41 layers) on a 16 GB card with 13,110 MiB free, with every layer on the GPU either way: `context` gives a pool of 411,622 tokens with the experts of all 41 layers in RAM, `speed` one of 82,939 tokens with the experts of 18 of them on the GPU. The desktop model settings dialog has no row for it yet (set it in the config file or through `models.config`).
 - **Slots are not reservations.** With `--kv-unified` every sequence takes cells from the one
   pool as it needs them, so `--parallel` itself costs almost nothing (a little per-slot state).
   Models start with a high slot ceiling (`slots`, also written `max_slots`, default the larger of
@@ -1204,7 +1218,9 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   daemon account’s unrestricted filesystem rights, can edit it.
 - **The budget follows the machine.** Every 30 s the controller reads the free VRAM (and, while
   no model is loaded, the available RAM) the way the start did, `[hardware]` overrides included,
-  and moves the budget when it changed by 512 MiB or more: VRAM is what is free plus what the
+  and moves the budget when it changed by 512 MiB or more. A reading taken while a model loads or
+  is swapped out is dropped and taken again on the next look, since the leaving server still holds
+  memory no loaded model accounts for. VRAM is what is free plus what the
   loaded models hold, so memory another program takes (a training run, a game) or gives back is
   planned around. RAM is not read while a model is loaded, since weights are memory-mapped and
   prompt caches fill lazily; a reading with no GPU where the start found one keeps the VRAM
@@ -1218,7 +1234,9 @@ loop over one vocabulary (`imperium-local::residency`): actions `load`, `unload`
   default): for each running llama.cpp model it runs the same planner a load uses, beside the
   other loaded models, on the current budget (free VRAM plus what the model already holds). If
   that puts every layer on the GPU, or at least a quarter more layers than it runs with, and
-  the KV pool does not shrink, the model is upgraded: new calls wait (*making room*) while its
+  the KV pool does not shrink (a smaller one is taken from no layer on the GPU at all, or for every
+  layer with 65,536 tokens or room for the largest call of the last hour, and never one that call
+  does not fit), the model is upgraded: new calls wait (*making room*) while its
   running calls drain, for at most 60 s (calls that outlive it end the attempt: new calls are
   served again and the next one waits the 5 minute cooldown, doubled for each failed drain in a
   row, up to 30 minutes); its saved slots are written as for any restart, the server restarts

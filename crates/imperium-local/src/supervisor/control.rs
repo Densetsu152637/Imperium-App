@@ -235,6 +235,7 @@ impl Supervisor {
         {
             let previous = lock(&self.model_settings);
             lock(&self.load_failures).retain(|id, _| previous.get(id) == settings.get(id));
+            lock(&self.vram_reserve).retain(|id, _| previous.get(id) == settings.get(id));
         }
         *lock(&self.model_settings) = settings;
         lock(&self.draft_failed).clear();
