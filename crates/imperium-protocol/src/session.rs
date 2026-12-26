@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use crate::escalation::RejectionKind;
+use crate::escalation::{
+    CriticOutcome, EscalationHandback, EscalationQuestion, EscalationSkipped, EscalationTakeover,
+};
 use crate::subagent_result::SubagentResult;
 
 /// Notification method carrying [`SessionEventParams`].
@@ -330,7 +334,35 @@ pub enum SessionEvent {
         kind: RejectionKind,
         count: u32,
         threshold: u32,
+        /// What the task was asked to do, which a task spawned again with the same brief shares:
+        /// `count` is the lineage's. Empty in journals written before protocol 0.129.
+        #[serde(default)]
+        lineage: String,
+        /// The session's root turn it was counted in, from 1; 0 in journals written before
+        /// protocol 0.129.
+        #[serde(default)]
+        turn: u32,
     },
+    /// The engine started `task_id` as a critic of the task `critiques` (only while escalation is
+    /// bound).
+    CriticStarted { task_id: String, critiques: String },
+    /// The critic `task_id` finished, and this is the verdict its structured result holds on the
+    /// task `critiques`. The engine records it, whatever the dispatcher reports.
+    CriticVerdict {
+        task_id: String,
+        critiques: String,
+        /// The lineage of the task it reviewed.
+        lineage: String,
+        outcome: CriticOutcome,
+    },
+    /// A task that kept being rejected is taken over as the profile the user bound.
+    EscalationTakeover(EscalationTakeover),
+    /// A takeover ended and its task is back with the dispatcher.
+    EscalationHandback(EscalationHandback),
+    /// A takeover is unsure and asks its dispatcher.
+    EscalationQuestion(EscalationQuestion),
+    /// A task reached the threshold and was not taken over.
+    EscalationSkipped(EscalationSkipped),
     /// The agent finished the turn.
     TurnCompleted {
         usage: TokenUsage,
@@ -706,41 +738,6 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub preview: Option<String>,
-}
-
-/// Why a subagent task's work was rejected (`agent_rejected`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum RejectionKind {
-    /// The user declined an approval the task asked for.
-    ApprovalDeclined,
-    /// A tool did not run, or returned an error status (an exit code the task expects is no
-    /// error).
-    ToolFailed,
-    /// A critic the engine started for the task refused its result.
-    CriticRejected,
-}
-
-impl RejectionKind {
-    /// The kind's name as `escalation.kinds` and `agent_rejected` spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RejectionKind::ApprovalDeclined => "approval_declined",
-            RejectionKind::ToolFailed => "tool_failed",
-            RejectionKind::CriticRejected => "critic_rejected",
-        }
-    }
-
-    /// The kind named `name`, `None` for any other text.
-    pub fn parse(name: &str) -> Option<RejectionKind> {
-        match name {
-            "approval_declined" => Some(RejectionKind::ApprovalDeclined),
-            "tool_failed" => Some(RejectionKind::ToolFailed),
-            "critic_rejected" => Some(RejectionKind::CriticRejected),
-            _ => None,
-        }
-    }
 }
 
 /// What an attachment is, which decides how the model receives it.

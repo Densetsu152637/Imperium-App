@@ -11,6 +11,11 @@
 //! `imperium-config`), and with nothing bound the ledger records nothing, emits nothing and the
 //! engine behaves as it did before this module existed.
 //!
+//! **The ledger is the journal's.** Counts and the once-only takeover belong to a task's
+//! [lineage](Escalation::lineage), not to its id, so a task spawned again with the same brief
+//! inherits both. Everything the ledger holds is also a session event, and a session that is
+//! resumed, forked or branched rebuilds it from the events it starts with.
+//!
 //! What counts: only the kinds the binding lists. A `critic_rejected` counts only when the
 //! verdict comes from a task the engine itself started as a critic for that task (the
 //! `critiques` argument of `spawn_agent`), read from the critic's structured result; text in a
@@ -23,7 +28,15 @@ use std::sync::{Arc, Mutex};
 use imperium_api::PermissionMode;
 use imperium_config::EscalationSettings;
 use imperium_extensions::AgentDef;
-use imperium_protocol::session::RejectionKind;
+use imperium_protocol::escalation::{CriticOutcome, EscalationProfile};
+use imperium_protocol::session::{AgentEvent, ROOT_AGENT, RejectionKind, SessionEvent};
+use imperium_protocol::subagent_result::SubagentResult;
+use sha2::{Digest, Sha256};
+
+use crate::agents::AgentStore;
+
+/// The deepest delegation a lineage follows; a journal could name a task as its own parent.
+const MAX_LINEAGE_DEPTH: usize = 32;
 
 /// What the user bound: the profile that takes over, the kinds that count and the threshold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,19 +156,23 @@ pub struct EscalationConfig {
 /// A counted rejection, as the ledger saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Counted {
-    /// The task's counted rejections in the running turn, this one included.
+    /// What the task was asked to do; the count is this lineage's.
+    pub lineage: String,
+    /// The root turn it was counted in.
+    pub turn: u32,
+    /// The lineage's counted rejections in that turn, this one included.
     pub count: u32,
     pub threshold: u32,
     /// Set when this rejection reached the threshold: the kinds counted so far.
     pub fire: Option<Vec<RejectionKind>>,
 }
 
+/// What the ledger holds. Tasks are keyed by lineage, except `pending` and `critics`, which name
+/// the one task that waits or reviews.
 #[derive(Default)]
 struct State {
-    /// The running root turn, counted from 1; a task's count belongs to one turn.
-    turn: u64,
-    tasks: HashMap<String, Entry>,
-    /// Tasks that have been taken over (or have a takeover waiting): never again.
+    counts: HashMap<String, Entry>,
+    /// Lineages that have been taken over (or have a takeover waiting): never again.
     taken: HashSet<String>,
     pending: HashMap<String, Takeover>,
     /// The engine's critics: critic task id -> the task it critiques. Only `spawn_agent` writes
@@ -163,14 +180,75 @@ struct State {
     critics: HashMap<String, String>,
 }
 
+impl State {
+    /// What `history` left: the inverse of the events the engine emits as it records.
+    /// `lineage` names a task's lineage where an older journal does not.
+    fn replay(
+        history: &[AgentEvent],
+        kinds: &[RejectionKind],
+        lineage: impl Fn(&str) -> String,
+    ) -> State {
+        let mut state = State::default();
+        let mut root_turns: u32 = 0;
+        for AgentEvent { agent_id, event } in history {
+            match event {
+                SessionEvent::TurnStarted { .. } if agent_id == ROOT_AGENT => root_turns += 1,
+                SessionEvent::AgentRejected {
+                    task_id,
+                    kind,
+                    lineage: named,
+                    turn,
+                    ..
+                } if kinds.contains(kind) => {
+                    let key = if named.is_empty() {
+                        lineage(task_id)
+                    } else {
+                        named.clone()
+                    };
+                    let turn = if *turn == 0 { root_turns } else { *turn };
+                    let entry = state.counts.entry(key).or_default();
+                    // Two tasks of a lineage may have emitted out of order at a turn's start;
+                    // the later turn's count stands.
+                    if turn >= entry.turn {
+                        entry.count(turn, *kind);
+                    }
+                }
+                SessionEvent::CriticStarted { task_id, critiques } => {
+                    state.critics.insert(task_id.clone(), critiques.clone());
+                }
+                SessionEvent::EscalationTakeover(takeover) => {
+                    state.taken.insert(takeover.lineage.clone());
+                }
+                _ => {}
+            }
+        }
+        state
+    }
+}
+
+/// A lineage's counted rejections in the latest turn that had one.
+#[derive(Default)]
 struct Entry {
-    turn: u64,
+    turn: u32,
     kinds: Vec<RejectionKind>,
+}
+
+impl Entry {
+    /// Counts `kind` in `turn`; a later turn than the last one starts the count again.
+    fn count(&mut self, turn: u32, kind: RejectionKind) {
+        if turn > self.turn {
+            self.turn = turn;
+            self.kinds.clear();
+        }
+        self.kinds.push(kind);
+    }
 }
 
 /// The session's escalation state: the binding, the ledger and the takeovers waiting to run.
 pub(crate) struct Escalation {
     config: Option<EscalationConfig>,
+    /// The session's agents: a task's brief and parent, and the root's turns.
+    agents: Arc<AgentStore>,
     state: Mutex<State>,
 }
 
@@ -183,11 +261,30 @@ impl fmt::Debug for Escalation {
 }
 
 impl Escalation {
-    pub(crate) fn new(config: Option<EscalationConfig>) -> Self {
+    /// The state of a session whose agents are `agents` and whose events so far are `history`
+    /// (empty for a new one).
+    pub(crate) fn new(
+        config: Option<EscalationConfig>,
+        agents: Arc<AgentStore>,
+        history: &[AgentEvent],
+    ) -> Self {
+        let state = config.as_ref().map_or_else(State::default, |config| {
+            State::replay(history, &config.binding.kinds, |task| {
+                lineage_in(&agents, task)
+            })
+        });
         Escalation {
             config,
-            state: Mutex::new(State::default()),
+            agents,
+            state: Mutex::new(state),
         }
+    }
+
+    /// What `task` was asked to do: a hash over its brief and those of the tasks that delegated
+    /// it, down from the root. A task spawned again by the same delegator with the same brief
+    /// (whatever its spacing) has the same one; a different brief has another.
+    pub(crate) fn lineage(&self, task: &str) -> String {
+        lineage_in(&self.agents, task)
     }
 
     /// Whether the user bound escalation. With no binding the ledger is inert.
@@ -201,53 +298,45 @@ impl Escalation {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The root agent began a turn: counts are per turn, so every task's count starts again.
-    pub(crate) fn begin_turn(&self) {
-        if self.config.is_some() {
-            self.lock().turn += 1;
-        }
-    }
-
     /// Records a rejection of `task`. `None` when it does not count: nothing is bound, the kind
-    /// is not one the user listed, or the task was already taken over (the takeover's own
-    /// rejections never escalate again).
+    /// is not one the user listed, or its lineage was already taken over (the
+    /// takeover's own rejections never escalate again).
     pub(crate) fn record(&self, task: &str, kind: RejectionKind) -> Option<Counted> {
         let config = self.config.as_ref()?;
         if !config.binding.kinds.contains(&kind) {
             return None;
         }
+        let lineage = self.lineage(task);
+        // The root's turns are counted from its `turn_started` events, live and replayed alike.
+        let running = self.agents.summary(ROOT_AGENT).map_or(0, |root| root.turns);
         let mut state = self.lock();
-        if state.taken.contains(task) {
+        if state.taken.contains(&lineage) {
             return None;
         }
-        let turn = state.turn;
-        let entry = state.tasks.entry(task.to_string()).or_insert(Entry {
-            turn,
-            kinds: Vec::new(),
-        });
-        if entry.turn != turn {
-            entry.turn = turn;
-            entry.kinds.clear();
-        }
-        entry.kinds.push(kind);
+        let entry = state.counts.entry(lineage.clone()).or_default();
+        entry.count(running, kind);
         let count = u32::try_from(entry.kinds.len()).unwrap_or(u32::MAX);
         let threshold = config.binding.threshold;
-        // The hook fires when the count reaches the threshold, once for the turn.
-        let fire = (count == threshold).then(|| entry.kinds.clone());
         Some(Counted {
+            lineage,
+            turn: entry.turn,
             count,
             threshold,
-            fire,
+            // The hook fires when the count reaches the threshold, once for the turn.
+            fire: (count == threshold).then(|| entry.kinds.clone()),
         })
     }
 
-    /// Notes that `critic` is a critic the engine started for `target`.
-    pub(crate) fn register_critic(&self, critic: &str, target: &str) {
-        if self.config.is_some() {
-            self.lock()
-                .critics
-                .insert(critic.to_string(), target.to_string());
+    /// Notes that `critic` is a critic the engine started for `target`; `false` when nothing is
+    /// bound, so there is nothing to note.
+    pub(crate) fn register_critic(&self, critic: &str, target: &str) -> bool {
+        if self.config.is_none() {
+            return false;
         }
+        self.lock()
+            .critics
+            .insert(critic.to_string(), target.to_string());
+        true
     }
 
     /// The task the engine's critic `critic` critiques, `None` for any other task.
@@ -256,14 +345,15 @@ impl Escalation {
     }
 
     /// Asks the hook about a task that reached the threshold. A takeover it asks for is kept
-    /// for [`Escalation::take_pending`] and the task is marked: it is never offered again.
+    /// for [`Escalation::take_pending`] and its lineage is marked: it is never offered again.
     /// Returns what happened, for a notice. `profile` finds a profile of the allowed list.
     pub(crate) fn offer(&self, task: &TaskState) -> Offered {
         let Some(config) = &self.config else {
             return Offered::Continue;
         };
+        let lineage = self.lineage(&task.task_id);
         let mut state = self.lock();
-        if state.taken.contains(&task.task_id) {
+        if state.taken.contains(&lineage) {
             return Offered::Continue;
         }
         let takeover = match &config.hook {
@@ -273,19 +363,19 @@ impl Escalation {
         let Some(takeover) = takeover else {
             return Offered::Continue;
         };
-        if !config
+        let Some(profile) = config
             .profiles
             .iter()
-            .any(|profile| profile.name == takeover.profile)
-        {
+            .find(|profile| profile.name == takeover.profile)
+        else {
             return Offered::Refused(format!(
                 "escalation: the profile {:?} is not one of your own agent files or a built-in \
                  profile, so {} was not taken over",
                 takeover.profile, task.task_id
             ));
-        }
-        state.taken.insert(task.task_id.clone());
-        let profile = takeover.profile.clone();
+        };
+        state.taken.insert(lineage);
+        let profile = profile_identity(profile);
         state.pending.insert(task.task_id.clone(), takeover);
         Offered::Takeover(profile)
     }
@@ -314,10 +404,68 @@ impl Escalation {
         Some((takeover, profile))
     }
 
-    /// Whether `task` has been taken over.
+    /// Whether `task`'s lineage has been taken over.
     #[cfg(test)]
     pub(crate) fn taken_over(&self, task: &str) -> bool {
-        self.lock().taken.contains(task)
+        self.lock().taken.contains(&self.lineage(task))
+    }
+}
+
+/// See [`Escalation::lineage`]. A task the store does not know is its own lineage.
+fn lineage_in(agents: &AgentStore, task: &str) -> String {
+    let mut briefs = Vec::new();
+    let mut at = task.to_string();
+    while at != ROOT_AGENT && briefs.len() < MAX_LINEAGE_DEPTH {
+        let Some(summary) = agents.summary(&at) else {
+            break;
+        };
+        briefs.push(summary.task);
+        at = summary.parent.unwrap_or_else(|| ROOT_AGENT.to_string());
+    }
+    if briefs.is_empty() {
+        return task.to_string();
+    }
+    briefs.iter().rev().fold(String::new(), |above, brief| {
+        let words: Vec<&str> = brief.split_whitespace().collect();
+        // `above` is hex or empty, so the line break keeps it apart from the brief.
+        let mut hash = sha256(&format!("{above}\n{}", words.join(" ")));
+        hash.truncate(32);
+        hash
+    })
+}
+
+/// The SHA-256 of `text`, in hex.
+fn sha256(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `profile` as events name it: where it comes from and a hash of what a takeover takes from it.
+fn profile_identity(profile: &AgentDef) -> EscalationProfile {
+    let said = serde_json::json!([
+        profile.harness,
+        profile.no_tools,
+        profile.tools,
+        profile.prompt
+    ]);
+    EscalationProfile {
+        name: profile.name.clone(),
+        source: profile.origin.clone(),
+        hash: sha256(&said.to_string()),
+    }
+}
+
+/// What a critic's structured result says of the task it reviewed, never its prose.
+pub(crate) fn critic_outcome(result: Option<&SubagentResult>) -> CriticOutcome {
+    let verdicts = result.map_or(&[][..], |result| result.verdicts.as_slice());
+    if verdicts.iter().any(|verdict| verdict.pass == Some(false)) {
+        CriticOutcome::Rejected
+    } else if !verdicts.is_empty() && verdicts.iter().all(|verdict| verdict.pass == Some(true)) {
+        CriticOutcome::Accepted
+    } else {
+        CriticOutcome::Unclear
     }
 }
 
@@ -327,7 +475,7 @@ pub(crate) enum Offered {
     /// The task goes on as it was.
     Continue,
     /// A takeover as this profile was queued.
-    Takeover(String),
+    Takeover(EscalationProfile),
     /// The hook asked for a takeover the engine refuses; the text says why.
     Refused(String),
 }
@@ -352,228 +500,4 @@ pub(crate) fn narrowed_tools(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn binding(kinds: &[RejectionKind], threshold: u32) -> EscalationConfig {
-        EscalationConfig {
-            binding: Binding {
-                profile: "consul".into(),
-                kinds: kinds.to_vec(),
-                threshold,
-            },
-            profiles: imperium_extensions::builtin_profiles(&["consul", "emperor"]),
-            hook: None,
-        }
-    }
-
-    fn state(task: &str, rejections: &[RejectionKind]) -> TaskState {
-        TaskState {
-            task_id: task.into(),
-            rejections: rejections.to_vec(),
-            tools: vec!["read_file".into(), "grep".into()],
-            mode: PermissionMode::Default,
-            local: false,
-        }
-    }
-
-    #[test]
-    fn nothing_is_bound_by_default_and_the_ledger_is_inert() {
-        assert!(Binding::from_settings(&EscalationSettings::default()).is_none());
-        let ledger = Escalation::new(None);
-        assert!(!ledger.bound());
-        ledger.begin_turn();
-        for kind in [
-            RejectionKind::ApprovalDeclined,
-            RejectionKind::ToolFailed,
-            RejectionKind::CriticRejected,
-        ] {
-            assert_eq!(ledger.record("t1", kind), None);
-        }
-        ledger.register_critic("c1", "t1");
-        assert_eq!(ledger.critic_target("c1"), None);
-        assert_eq!(ledger.offer(&state("t1", &[])), Offered::Continue);
-        assert!(!ledger.due("t1"));
-    }
-
-    #[test]
-    fn a_binding_defaults_to_critic_rejections_and_two() {
-        let settings = EscalationSettings {
-            profile: "consul".into(),
-            ..EscalationSettings::default()
-        };
-        let binding = Binding::from_settings(&settings).unwrap();
-        assert_eq!(binding.kinds, [RejectionKind::CriticRejected]);
-        assert_eq!(binding.threshold, 2);
-    }
-
-    #[test]
-    fn two_counted_rejections_of_one_task_fire_once_and_one_each_of_two_tasks_fire_nothing() {
-        let ledger = Escalation::new(Some(binding(&[RejectionKind::CriticRejected], 2)));
-        ledger.begin_turn();
-        let first = ledger.record("t1", RejectionKind::CriticRejected).unwrap();
-        assert_eq!((first.count, first.fire), (1, None));
-        // Another task's rejection does not add to t1's count.
-        let other = ledger.record("t2", RejectionKind::CriticRejected).unwrap();
-        assert_eq!((other.count, other.fire), (1, None));
-        let second = ledger.record("t1", RejectionKind::CriticRejected).unwrap();
-        assert_eq!(second.count, 2);
-        assert_eq!(
-            second.fire,
-            Some(vec![
-                RejectionKind::CriticRejected,
-                RejectionKind::CriticRejected
-            ])
-        );
-        // A third rejection counts but does not fire again.
-        let third = ledger.record("t1", RejectionKind::CriticRejected).unwrap();
-        assert_eq!((third.count, third.fire), (3, None));
-    }
-
-    #[test]
-    fn only_the_listed_kinds_count() {
-        let ledger = Escalation::new(Some(binding(&[RejectionKind::CriticRejected], 2)));
-        ledger.begin_turn();
-        assert_eq!(ledger.record("t1", RejectionKind::ToolFailed), None);
-        assert_eq!(ledger.record("t1", RejectionKind::ApprovalDeclined), None);
-        assert!(ledger.record("t1", RejectionKind::CriticRejected).is_some());
-        let all = Escalation::new(Some(binding(
-            &[
-                RejectionKind::ApprovalDeclined,
-                RejectionKind::ToolFailed,
-                RejectionKind::CriticRejected,
-            ],
-            2,
-        )));
-        all.begin_turn();
-        all.record("t1", RejectionKind::ApprovalDeclined).unwrap();
-        let mixed = all.record("t1", RejectionKind::ToolFailed).unwrap();
-        assert_eq!(mixed.fire.map(|kinds| kinds.len()), Some(2));
-    }
-
-    #[test]
-    fn a_count_belongs_to_its_turn() {
-        let ledger = Escalation::new(Some(binding(&[RejectionKind::ToolFailed], 2)));
-        ledger.begin_turn();
-        ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        ledger.begin_turn();
-        let again = ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        assert_eq!((again.count, again.fire), (1, None));
-    }
-
-    #[test]
-    fn a_takeover_happens_once_and_the_takeovers_own_rejections_never_escalate() {
-        let ledger = Escalation::new(Some(binding(&[RejectionKind::ToolFailed], 2)));
-        ledger.begin_turn();
-        ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        let fired = ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        let rejections = fired.fire.unwrap();
-        assert_eq!(
-            ledger.offer(&state("t1", &rejections)),
-            Offered::Takeover("consul".into())
-        );
-        assert!(ledger.due("t1"));
-        assert!(ledger.taken_over("t1"));
-        // Offered again (a second hook call): nothing.
-        assert_eq!(ledger.offer(&state("t1", &rejections)), Offered::Continue);
-        // Its later rejections, in this turn or the next, count for nothing.
-        assert_eq!(ledger.record("t1", RejectionKind::ToolFailed), None);
-        ledger.begin_turn();
-        assert_eq!(ledger.record("t1", RejectionKind::ToolFailed), None);
-        let (takeover, profile) = ledger.take_pending("t1").unwrap();
-        assert_eq!(takeover.profile, "consul");
-        assert_eq!(profile.name, "consul");
-        assert!(!ledger.due("t1"));
-        assert!(ledger.take_pending("t1").is_none());
-        // Another task is unaffected.
-        assert!(ledger.record("t2", RejectionKind::ToolFailed).is_some());
-    }
-
-    #[derive(Debug)]
-    struct Names(&'static str);
-    impl EscalationHook for Names {
-        fn on_threshold(&self, task: &TaskState) -> Option<Takeover> {
-            Some(Takeover {
-                profile: self.0.into(),
-                brief: takeover_brief(task, self.0),
-            })
-        }
-    }
-
-    #[test]
-    fn a_hook_can_only_name_a_profile_of_the_users_own_or_the_built_in_ones() {
-        let mut config = binding(&[RejectionKind::ToolFailed], 1);
-        config.hook = Some(Arc::new(Names("from-a-plugin")));
-        let ledger = Escalation::new(Some(config));
-        ledger.begin_turn();
-        let fired = ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        let outcome = ledger.offer(&state("t1", &fired.fire.unwrap()));
-        assert!(matches!(outcome, Offered::Refused(_)), "{outcome:?}");
-        assert!(!ledger.due("t1"));
-        assert!(!ledger.taken_over("t1"));
-    }
-
-    #[test]
-    fn a_hook_that_declines_leaves_the_task_alone() {
-        #[derive(Debug)]
-        struct Never;
-        impl EscalationHook for Never {
-            fn on_threshold(&self, _: &TaskState) -> Option<Takeover> {
-                None
-            }
-        }
-        let mut config = binding(&[RejectionKind::ToolFailed], 1);
-        config.hook = Some(Arc::new(Never));
-        let ledger = Escalation::new(Some(config));
-        ledger.begin_turn();
-        let fired = ledger.record("t1", RejectionKind::ToolFailed).unwrap();
-        assert_eq!(
-            ledger.offer(&state("t1", &fired.fire.unwrap())),
-            Offered::Continue
-        );
-        assert!(!ledger.due("t1"));
-    }
-
-    #[test]
-    fn only_the_engines_own_critics_are_known() {
-        let ledger = Escalation::new(Some(binding(&[RejectionKind::CriticRejected], 2)));
-        ledger.register_critic("t5", "t1");
-        assert_eq!(ledger.critic_target("t5").as_deref(), Some("t1"));
-        assert_eq!(ledger.critic_target("t6"), None);
-    }
-
-    #[test]
-    fn a_takeover_never_widens_the_tools() {
-        let current: Vec<String> = ["read_file", "grep"].map(String::from).to_vec();
-        // The profile lists a tool the task lacks: it is not added.
-        let listed: Vec<String> = ["read_file", "run_command"].map(String::from).to_vec();
-        assert_eq!(
-            narrowed_tools(&current, Some(&listed)),
-            Some(vec!["read_file".to_string()])
-        );
-        // Claude Code's names map to ours, still only among the task's own.
-        let claude: Vec<String> = ["Read", "Bash"].map(String::from).to_vec();
-        assert_eq!(
-            narrowed_tools(&current, Some(&claude)),
-            Some(vec!["read_file".to_string()])
-        );
-        // A profile that lists none keeps the task's tools.
-        assert_eq!(narrowed_tools(&current, None), None);
-        // An empty list narrows to nothing.
-        assert_eq!(narrowed_tools(&current, Some(&[])), Some(Vec::new()));
-    }
-
-    #[test]
-    fn the_brief_holds_structured_fields_only() {
-        let task = state(
-            "t1",
-            &[RejectionKind::CriticRejected, RejectionKind::ToolFailed],
-        );
-        let brief = takeover_brief(&task, "consul");
-        assert!(brief.contains("task: t1"));
-        assert!(brief.contains("counted_rejections: 2"));
-        assert!(brief.contains("critic_rejected 1"));
-        assert!(brief.contains("tool_failed 1"));
-        assert!(brief.contains("stays denied"));
-    }
-}
+mod tests;

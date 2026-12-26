@@ -4,6 +4,11 @@ import type { BrowserTab } from "./BrowserTab";
 import type { ContextCategory } from "./ContextCategory";
 import type { ContextItem } from "./ContextItem";
 import type { ContextPointer } from "./ContextPointer";
+import type { CriticOutcome } from "./CriticOutcome";
+import type { EscalationHandback } from "./EscalationHandback";
+import type { EscalationQuestion } from "./EscalationQuestion";
+import type { EscalationSkipped } from "./EscalationSkipped";
+import type { EscalationTakeover } from "./EscalationTakeover";
 import type { ExtensionKind } from "./ExtensionKind";
 import type { KnowledgeCard } from "./KnowledgeCard";
 import type { LocalWaitReason } from "./LocalWaitReason";
@@ -168,7 +173,21 @@ text: string, model: string,
 /**
  * When it happened, in milliseconds since the Unix epoch; absent in older journals.
  */
-at_ms?: number, } | { "type": "agent_rejected", task_id: string, kind: RejectionKind, count: number, threshold: number, } | { "type": "turn_completed", usage: TokenUsage, 
+at_ms?: number, } | { "type": "agent_rejected", task_id: string, kind: RejectionKind, count: number, threshold: number, 
+/**
+ * What the task was asked to do, which a task spawned again with the same brief shares:
+ * `count` is the lineage's. Empty in journals written before protocol 0.129.
+ */
+lineage: string, 
+/**
+ * The session's root turn it was counted in, from 1; 0 in journals written before
+ * protocol 0.129.
+ */
+turn: number, } | { "type": "critic_started", task_id: string, critiques: string, } | { "type": "critic_verdict", task_id: string, critiques: string, 
+/**
+ * The lineage of the task it reviewed.
+ */
+lineage: string, outcome: CriticOutcome, } | { "type": "escalation_takeover" } & EscalationTakeover | { "type": "escalation_handback" } & EscalationHandback | { "type": "escalation_question" } & EscalationQuestion | { "type": "escalation_skipped" } & EscalationSkipped | { "type": "turn_completed", usage: TokenUsage, 
 /**
  * Absent when the model has no configured prices.
  */

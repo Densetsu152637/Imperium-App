@@ -556,6 +556,84 @@ mod tests {
         assert_eq!(read(report.clone()), Ok(report));
     }
 
+    /// The checked-in schema of the `escalation` object accepts what the engine's events fold
+    /// to, bound and unbound, and nothing with a field missing, unknown or misspelt.
+    #[test]
+    fn the_escalation_report_matches_its_schema_bound_and_unbound() {
+        use imperium_protocol::escalation::{
+            EscalationCap, EscalationCapScope, EscalationHandback, EscalationProfile,
+            EscalationReport, EscalationSkipReason, EscalationSkipped, EscalationTakeover,
+            HandbackStatus, REPORT_SCHEMA_JSON,
+        };
+        use imperium_protocol::methods::SessionMode;
+        use imperium_protocol::session::{AgentEvent, RejectionKind, SessionEvent};
+
+        let schema: Value = serde_json::from_str(REPORT_SCHEMA_JSON).unwrap();
+        // The schema uses only keywords that are enforced here, so passing means something.
+        check_schema(&schema, "escalation", 0).unwrap();
+        let read = |report: &Value| read_report(&schema, &json!({"report": report}).to_string());
+
+        let unbound = EscalationReport::from_events(false, Some(SessionMode::Chat), []);
+        let unbound = serde_json::to_value(unbound).unwrap();
+        assert_eq!(read(&unbound), Ok(unbound.clone()));
+
+        let (task_id, lineage) = ("t1".to_string(), "ab12".to_string());
+        let events = [
+            SessionEvent::AgentRejected {
+                task_id: task_id.clone(),
+                kind: RejectionKind::ToolFailed,
+                count: 1,
+                threshold: 1,
+                lineage: lineage.clone(),
+                turn: 1,
+            },
+            SessionEvent::EscalationTakeover(EscalationTakeover {
+                task_id: task_id.clone(),
+                lineage: lineage.clone(),
+                turn: 1,
+                rejections: vec![RejectionKind::ToolFailed],
+                profile: EscalationProfile {
+                    name: "consul".into(),
+                    source: "user".into(),
+                    hash: "00ff".into(),
+                },
+            }),
+            SessionEvent::EscalationHandback(EscalationHandback {
+                task_id: task_id.clone(),
+                lineage: lineage.clone(),
+                status: HandbackStatus::Finished,
+                cost_usd: Some(0.25),
+            }),
+            SessionEvent::EscalationSkipped(EscalationSkipped {
+                task_id,
+                lineage,
+                reason: EscalationSkipReason::Cap,
+                cap: Some(EscalationCap {
+                    scope: EscalationCapScope::Turn,
+                    limit: 2,
+                    used: 2,
+                }),
+            }),
+        ]
+        .map(|event| AgentEvent {
+            agent_id: "t1".into(),
+            event,
+        });
+        let bound = EscalationReport::from_events(true, Some(SessionMode::Code), &events);
+        let bound = serde_json::to_value(bound).unwrap();
+        assert_eq!(read(&bound), Ok(bound.clone()));
+
+        let mut missing = unbound;
+        missing.as_object_mut().unwrap().remove("enabled");
+        assert!(read(&missing).is_err());
+        let mut unknown = bound.clone();
+        unknown["takeovers"][0]["verdict"] = json!("fine");
+        assert!(read(&unknown).is_err());
+        let mut misspelt = bound;
+        misspelt["handbacks"][0]["status"] = json!("done");
+        assert!(read(&misspelt).is_err());
+    }
+
     #[test]
     fn every_violation_names_its_place() {
         let problem = read(json!({

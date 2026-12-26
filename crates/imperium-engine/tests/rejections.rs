@@ -18,6 +18,7 @@ use imperium_engine::escalation::{
     Binding, BoundHook, EscalationConfig, EscalationHook, Takeover, TaskState,
 };
 use imperium_engine::{Session, SessionConfig, SessionOptions};
+use imperium_protocol::escalation::EscalationSkipReason;
 use imperium_protocol::session::{
     AgentEvent, PermissionDecision, ROOT_AGENT, RejectionKind, SessionEvent,
 };
@@ -298,6 +299,7 @@ fn rejections(seen: &[AgentEvent]) -> Vec<(String, RejectionKind, u32, u32)> {
                 kind,
                 count,
                 threshold,
+                ..
             } => {
                 assert_eq!(&event.agent_id, task_id);
                 Some((task_id.clone(), *kind, *count, *threshold))
@@ -359,6 +361,13 @@ async fn unbound_nothing_is_recorded_or_emitted() {
     let session = start(&url, dir.path(), None);
     let seen = run(&session, PermissionDecision::Allow, never_settled).await;
     assert!(rejections(&seen).is_empty());
+    assert!(!seen.iter().any(|event| matches!(
+        &event.event,
+        SessionEvent::CriticStarted { .. }
+            | SessionEvent::CriticVerdict { .. }
+            | SessionEvent::EscalationTakeover(_)
+            | SessionEvent::EscalationSkipped(_)
+    )));
     assert!(
         !notices(&seen)
             .iter()
@@ -754,6 +763,9 @@ async fn a_profile_outside_the_users_own_is_refused() {
         "{:?}",
         notices(&seen)
     );
+    assert!(seen.iter().any(|event| matches!(&event.event,
+        SessionEvent::EscalationSkipped(skipped)
+            if skipped.task_id == "t1" && skipped.reason == EscalationSkipReason::Unavailable)));
     assert_eq!(reports(&seen, "t1"), ["gave up"]);
     assert_eq!(fake.subagent_requests().len(), 3);
 }

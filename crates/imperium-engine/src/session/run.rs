@@ -146,6 +146,10 @@ fn build_shared(
         .then(|| crate::spill::results_dir(&config.journal_path))
         .filter(|dir| !crate::spill::is_link(dir) && dir.is_dir());
     let emitter = started.emitter;
+    // The rejections and takeovers an earlier run (or the session this one branched from) left.
+    let escalation = emitter.with_history(|history| {
+        crate::escalation::Escalation::new(started.escalation, Arc::clone(&started.agents), history)
+    });
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),
@@ -216,7 +220,7 @@ fn build_shared(
         permission_envelope: started.permission_envelope,
         headless: started.headless,
         ratio_harness: Mutex::new(started.ratio_harness),
-        escalation: crate::escalation::Escalation::new(started.escalation),
+        escalation,
         subagent_harnesses: started.subagent_harnesses,
         subagent_ratio: Mutex::new(HashMap::new()),
         ratio_cancels: Mutex::new(HashMap::new()),
