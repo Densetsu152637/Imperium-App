@@ -327,6 +327,17 @@ impl Supervisor {
         (residents, protected)
     }
 
+    /// What is left of `budget` once everything among `others` that may give way has: whatever is
+    /// not generating (nor protected for the user), unless nothing may be swapped out at all.
+    pub(super) fn left_once_yielded(&self, budget: Budget, mut others: Vec<Resident>) -> Budget {
+        if self.settings.max_swaps_per_min == 0 {
+            for other in &mut others {
+                other.generating = true;
+            }
+        }
+        arbiter::room_after_yield(budget, &others)
+    }
+
     pub(super) fn policy(&self, state: &mut State) -> Policy {
         Policy {
             min_residency: Duration::from_secs(self.settings.min_residency_s),

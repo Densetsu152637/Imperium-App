@@ -168,38 +168,32 @@ impl Supervisor {
         let on_cpu = lane && runs_on_cpu(&residents, users, holder);
         let budget = self.budget();
         let decider = Arc::clone(&*lock(&self.policy));
-        let place = self.placer_on(model, Arc::clone(backend), on_cpu);
-        let ask = |residents: &[Resident]| {
-            decider.decide(&LoadAsk {
-                model: &model.id,
-                holder,
-                priority,
-                place: &place,
-                budget,
-                residents,
-                waited: ticket.since.elapsed(),
-                limits: policy,
-            })
+        let kept = self.kept_pool(state, model, &residents);
+        let place = self.placer_keeping(model, Arc::clone(backend), on_cpu, kept);
+        // A pool kept for a waiting call takes layers off the GPU only when nothing can give way.
+        let settles = |decision: &Decision| {
+            matches!(decision, Decision::Load { placement, .. }
+                if kept == 0 || placement.all_layers_on_gpu)
         };
-        let decision = ask(&residents);
+        let ask = LoadAsk {
+            model: &model.id,
+            holder,
+            priority,
+            place: &place,
+            budget,
+            residents: &residents,
+            waited: ticket.since.elapsed(),
+            limits: policy,
+        };
+        let decision = decider.decide(&ask);
         // A model that does not fit only because of what is held beside the models (the local
         // whisper) neither waits for room nor swaps another model out: the holder is asked to
         // give the memory back, and the call plans again once it has.
-        if !matches!(decision, Decision::Load { .. }) {
-            let again = LoadAsk {
-                model: &model.id,
-                holder,
-                priority,
-                place: &place,
-                budget,
-                residents: &residents,
-                waited: ticket.since.elapsed(),
-                limits: policy,
-            };
-            if let Some(yielder) = self.side_yielder_for(&*decider, &again) {
-                yielder.yield_now();
-                return Ok(Verdict::Done(Plan::Wait { yielded: false }));
-            }
+        if !settles(&decision)
+            && let Some(yielder) = self.side_yielder_for(&*decider, &ask, settles)
+        {
+            yielder.yield_now();
+            return Ok(Verdict::Done(Plan::Wait { yielded: false }));
         }
         let (evict, placement, why) = match decision {
             Decision::TooBig => return Err(no_room()),
@@ -215,7 +209,11 @@ impl Supervisor {
                 // what holds this load up; any other wait keeps the `max_wait_s` cap.
                 let yielded = protected && {
                     let (unprotected, _) = self.residents(state, users, None, requester);
-                    !matches!(ask(&unprotected), Decision::Wait)
+                    let unprotected = LoadAsk {
+                        residents: &unprotected,
+                        ..ask
+                    };
+                    !matches!(decider.decide(&unprotected), Decision::Wait)
                 };
                 return Ok(Verdict::Done(Plan::Wait { yielded }));
             }

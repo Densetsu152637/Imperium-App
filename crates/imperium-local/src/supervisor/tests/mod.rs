@@ -6,6 +6,7 @@ mod backends;
 mod balanced;
 mod balanced_day;
 mod balanced_failures;
+mod balanced_room;
 mod claims;
 mod drafting;
 mod loading;

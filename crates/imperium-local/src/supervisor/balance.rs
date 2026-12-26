@@ -11,7 +11,7 @@
 //!
 //! Calls that fit one by one but not together queue for tokens and never restart it. A pool that
 //! cannot grow, because the memory is not there or a larger one did not start, becomes the window
-//! until it can, and the agents are told.
+//! until it can, and the agents are told. A model nobody generates on gives way before that.
 
 use super::*;
 use crate::elastic::BalancedPool;
@@ -306,10 +306,54 @@ impl Supervisor {
         })
     }
 
-    /// The pool the loaded balanced model `id` would restart with for a call of `need` tokens:
-    /// one that holds it, fits the memory free now and is not known to fail. `None` when there
-    /// is none.
-    fn growth_target(&self, state: &State, id: &str, need: u32) -> Option<u32> {
+    /// The memory `id` can be loaded again on for a call that waits for it: beside the models that
+    /// generate, with every other one and what is held beside the models out of the way, as the
+    /// load itself has them give way ([`Supervisor::kept_pool`]). Without a call it is what the
+    /// next one would find.
+    fn left_for_a_call(&self, state: &State, id: &str) -> Budget {
+        // Background calls alone do not move a model the user used lately.
+        let mut waiting = state
+            .calls
+            .iter()
+            .filter(|call| call.model == id)
+            .peekable();
+        let background =
+            waiting.peek().is_some() && waiting.all(|call| call.priority == Priority::Background);
+        let protect = background.then(|| lock(&self.background).hold);
+        let users = lock(&self.presence.users);
+        let (residents, _) = self.residents(state, &users, protect, None);
+        drop(users);
+        let others = residents.into_iter().filter(|r| r.id != id).collect();
+        self.left_once_yielded(self.budget_once_yielded(), others)
+    }
+
+    /// The pool a load of `model` is not cut below when that is balanced: what the largest call
+    /// waiting for it needs, or as much of it as fits the GPU once everything among `residents`
+    /// that may give way has. So an idle model is swapped out before the window shrinks. 0 for
+    /// every other model, and when no call waits.
+    pub(super) fn kept_pool(
+        &self,
+        state: &State,
+        model: &LocalModel,
+        residents: &[Resident],
+    ) -> u32 {
+        let (_, need) = state.wanted(&model.id);
+        if need == 0 {
+            return 0;
+        }
+        let Some(balance) = self.balance(&model.id) else {
+            return 0;
+        };
+        let left = self.left_once_yielded(self.budget_once_yielded(), residents.to_vec());
+        let fits = |tokens| balance.experts_on_gpu(tokens, left).is_some();
+        let least = context::MIN_WORKING_CONTEXT.min(need);
+        let kept = context::largest_fitting(least, need.min(balance.limits.ceiling), fits);
+        if fits(kept) { kept } else { 0 }
+    }
+
+    /// The pool the loaded balanced model `id` would restart with on `left` for a call of `need`
+    /// tokens: one that holds it, fits there and is not known to fail. `None` when there is none.
+    fn growth_target(&self, state: &State, id: &str, need: u32, left: Budget) -> Option<u32> {
         let balance = self.balance(id)?;
         let now = state.loaded.get(id)?.pool.pool_tokens;
         let (demand, cap) = {
@@ -333,7 +377,6 @@ impl Supervisor {
         if target < need || target <= now {
             return None;
         }
-        let left = self.left_beside(state, id);
         let fits = |tokens| balance.experts_on_gpu(tokens, left).is_some();
         let pool = context::largest_fitting(need.max(now.saturating_add(1)), target, fits);
         fits(pool).then_some(pool)
@@ -372,7 +415,8 @@ impl Supervisor {
         let growth = match entry.growth.filter(|growth| growth.owner == owner) {
             Some(growth) => growth,
             None => {
-                let Some(to) = self.growth_target(state, id, need) else {
+                let left = self.left_for_a_call(state, id);
+                let Some(to) = self.growth_target(state, id, need, left) else {
                     self.block_growth(state, id, need);
                     return true;
                 };
@@ -482,7 +526,8 @@ impl Supervisor {
         let before = {
             let mut state = lock(&self.state);
             state.drained_growth(id).map(|(need, pool, loaded_at)| {
-                if let Some(to) = self.growth_target(&state, id, need) {
+                let left = self.left_for_a_call(&state, id);
+                if let Some(to) = self.growth_target(&state, id, need, left) {
                     lock(&self.grown).insert(id.to_string(), to);
                 } else {
                     self.block_growth(&mut state, id, need);
@@ -515,8 +560,9 @@ impl Supervisor {
         else {
             return;
         };
+        let left = self.left_for_a_call(&state, id);
         let grows = self
-            .growth_target(&state, id, pool.saturating_add(1))
+            .growth_target(&state, id, pool.saturating_add(1), left)
             .is_some();
         if let Some(entry) = state.loaded.get_mut(id) {
             entry.cannot_grow = (!grows).then(Clocked::now);
@@ -543,7 +589,8 @@ impl Supervisor {
             .unwrap_or(u32::MAX)
             .max(pool.saturating_add(1))
             .min(entry.pool.context);
-        let grows = self.growth_target(&state, id, need).is_some();
+        let left = self.left_for_a_call(&state, id);
+        let grows = self.growth_target(&state, id, need, left).is_some();
         if !grows {
             self.block_growth(&mut state, id, need);
         }
@@ -594,10 +641,11 @@ impl Supervisor {
             };
             (demand, memory.balanced.moved_ago(id))
         };
+        // Growing ahead of a call that may never come swaps nothing out.
+        let left = self.left_beside(&state, id);
         let on_gpu = |tokens| balance.experts_on_gpu(tokens, self.start_budget);
         let grow_to = moe_fit::early_growth(demand, balance.limits, on_gpu)
-            .and_then(|_| self.growth_target(&state, id, now.saturating_add(1)));
-        let left = self.left_beside(&state, id);
+            .and_then(|_| self.growth_target(&state, id, now.saturating_add(1), left));
         let experts_now = balance.experts.on_gpu(entry.placement.cpu_moe_layers);
         let shrink_to = moe_fit::shrunk_pool(demand, balance.limits, on_gpu).filter(|&tokens| {
             balance

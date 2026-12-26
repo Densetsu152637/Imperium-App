@@ -366,14 +366,8 @@ impl Supervisor {
         }
         let protect = (priority == Priority::Background).then(|| lock(&self.background).hold);
         let (residents, _) = self.residents(state, &users, protect, Some(session));
-        let mut others: Vec<Resident> = residents.into_iter().filter(|r| r.id != id).collect();
-        if self.settings.max_swaps_per_min == 0 {
-            // Nothing may be swapped out for it: only the room left as it is counts.
-            for other in &mut others {
-                other.generating = true;
-            }
-        }
-        let room = arbiter::room_after_yield(self.budget(), &others);
+        let others = residents.into_iter().filter(|r| r.id != id).collect();
+        let room = self.left_once_yielded(self.budget(), others);
         let now = entry.placement;
         let Some(best) = self.placer_on(&model, backend, false)(room) else {
             return false;

@@ -12,7 +12,7 @@ pub(super) const WINDOW: u32 = 411_622;
 /// The reply cap every call reserves beside its prompt.
 pub(super) const REPLY: u32 = 8_192;
 
-pub(super) fn global_settings() -> LlamaCppSettings {
+fn global_settings() -> LlamaCppSettings {
     LlamaCppSettings {
         context: ContextLimit::Auto,
         initial_pool: ContextLimit::Auto,
@@ -23,7 +23,7 @@ pub(super) fn global_settings() -> LlamaCppSettings {
     }
 }
 
-pub(super) fn own(policy: MoeContextPolicy) -> LocalModelSettings {
+fn own(policy: MoeContextPolicy) -> LocalModelSettings {
     LocalModelSettings {
         cache_type_k: Some("q4_0".into()),
         cache_type_v: Some("q4_0".into()),
@@ -32,16 +32,24 @@ pub(super) fn own(policy: MoeContextPolicy) -> LocalModelSettings {
     }
 }
 
-pub(super) fn start_on(
+fn start_on(
     hardware: &Hardware,
     model: LocalModel,
     mut settings: LlamaCppSettings,
     own: LocalModelSettings,
 ) -> (Arc<Supervisor>, Arc<FakeLauncher>) {
     settings.models.insert("main".into(), own);
+    start_all(hardware, vec![model], settings)
+}
+
+fn start_all(
+    hardware: &Hardware,
+    models: Vec<LocalModel>,
+    settings: LlamaCppSettings,
+) -> (Arc<Supervisor>, Arc<FakeLauncher>) {
     let launcher = Arc::new(FakeLauncher::default());
     let supervisor = Supervisor::start(
-        vec![model],
+        models,
         settings,
         Runtimes {
             vllm_available: true,
@@ -61,6 +69,40 @@ pub(super) fn balanced() -> (Arc<Supervisor>, Arc<FakeLauncher>) {
         global_settings(),
         own(MoeContextPolicy::Balanced),
     )
+}
+
+/// [`balanced`] with a second model, `small`, that takes about 5 GiB of the card. The balanced one
+/// fits beside it with a pool of up to about 230,000 tokens.
+pub(super) fn balanced_beside_small() -> (Arc<Supervisor>, Arc<FakeLauncher>) {
+    let mut settings = global_settings();
+    settings
+        .models
+        .insert("main".into(), own(MoeContextPolicy::Balanced));
+    settings.models.insert(
+        "small".into(),
+        LocalModelSettings {
+            context: Some(ContextLimit::Tokens(4_096)),
+            pool_tokens: Some(4_096),
+            ..LocalModelSettings::default()
+        },
+    );
+    start_all(
+        &logged_card(13_110),
+        vec![logged_model(), model("small", 4)],
+        settings,
+    )
+}
+
+/// The ids of the loaded models, in order.
+pub(super) fn loaded_ids(supervisor: &Supervisor) -> Vec<String> {
+    let loaded = supervisor.loaded();
+    loaded.into_iter().map(|model| model.model_id).collect()
+}
+
+/// The balanced model as it is loaded.
+pub(super) fn main_model(supervisor: &Supervisor) -> Option<LoadedStatus> {
+    let loaded = supervisor.loaded();
+    loaded.into_iter().find(|model| model.model_id == "main")
 }
 
 /// A call that takes `tokens` of the pool, its reply included.
@@ -93,7 +135,7 @@ pub(super) fn run(
 }
 
 pub(super) fn pool(supervisor: &Supervisor) -> u32 {
-    supervisor.loaded()[0].pool_tokens
+    main_model(supervisor).expect("it is loaded").pool_tokens
 }
 
 pub(super) fn starts(launcher: &FakeLauncher) -> usize {
