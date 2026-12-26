@@ -9,10 +9,15 @@ const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
 const CUT_OFF_STOPPED: &str =
     "this stopped turn could not be kept across the restart; send the message again";
 
+/// How a turn is failed that restarts cut off more often than it is taken up again.
+const CUT_OFF_AGAIN: &str = "the daemon stopped during this turn again, after the turn had gone \
+     on from an earlier restart; it is not taken up another time. What it had finished is in the \
+     conversation: send a message to go on";
+
 /// Whether a turn's failure `message` says that a restart cut the turn off, rather than that the
 /// turn ran and failed.
 pub fn cut_off_by_restart(message: &str) -> bool {
-    [CUT_OFF_RUNNING, CUT_OFF_STOPPED].contains(&message)
+    [CUT_OFF_RUNNING, CUT_OFF_STOPPED, CUT_OFF_AGAIN].contains(&message)
 }
 
 /// What a session's task starts with besides its configuration.
@@ -74,8 +79,15 @@ pub(super) async fn run(
         return session_ended(&shared, &settings.id, "closed");
     };
     let messages_path = crate::journal::messages_path(&settings.journal_path);
-    // A turn a stop halted before the restart goes on once the session is resumed.
-    let mut held = settings.resume && restore_root(&shared, &mut root, &messages_path, restart);
+    // A turn a stop halted before the restart goes on once the session is resumed, and one the
+    // restart cut off as it ran goes on at once, from the last round it kept.
+    let mut held = settings.resume
+        && restore_root(
+            &shared,
+            &mut root,
+            (settings.journal_path.as_path(), messages_path.as_path()),
+            restart,
+        );
     let queue = shared.inboxes.open(ROOT_AGENT);
     let mut stop = shared.controls.stop_signal();
     let mut idle = Loop {
@@ -239,6 +251,7 @@ fn build_shared(
         // Task ids continue after those of earlier runs, whose state is kept.
         next_task: AtomicU32::new(started.agents.last_task_number()),
         agents: started.agents,
+        turn_keeping: Mutex::default(),
     });
     let _ = started.slot.0.set(Arc::clone(&shared));
     (shared, started.bridge, started.root_agent)
@@ -278,15 +291,30 @@ async fn open_root(
 }
 
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
-/// a turn the user had stopped is held, to go on when the session is resumed.
+/// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
+/// off as it ran, at once. `paths` are the journal and the saved conversation.
 fn restore_root(
     shared: &Shared,
     root: &mut Agent,
-    messages_path: &std::path::Path,
+    paths: (&std::path::Path, &std::path::Path),
     restart: Restart,
 ) -> bool {
-    let Restart { cut_off, held } = restart;
+    let Restart {
+        cut_off,
+        held,
+        running,
+        conversation,
+        fallback,
+    } = restart;
+    if let Some(message) = fallback {
+        shared
+            .emitter
+            .emit(ROOT_AGENT, SessionEvent::Notice { message });
+    }
     let is_held = held.is_some();
+    // Whether the turn the restart cut off as it ran goes on, and whether the conversation a
+    // kept turn was restored from has to be saved as the turn boundary it never reached.
+    let (mut continued, mut again, mut unsaved) = (false, false, false);
     if let Some(held) = held {
         let (messages, parts) = crate::stored::load(held.messages);
         root.restore_recorded(messages, parts);
@@ -294,12 +322,54 @@ fn restore_root(
         shared
             .emitter
             .with_history(|history| root.restore_gate(held.gate, history));
+    } else if let Some(kept) = running {
+        shared.drop_held_turn();
+        let (mut messages, parts) = crate::stored::load(kept.messages);
+        // A call the kept round had not finished gets a result that says what is known of it:
+        // the session runs none of them again.
+        let unknown = shared
+            .emitter
+            .with_history(|history| super::recover::close_open_calls(&mut messages, history));
+        let answered = super::recover::answered(&messages);
+        root.restore_recorded(messages, parts);
+        let before = shared
+            .emitter
+            .with_history(super::recover::continued_so_far);
+        if cut_off == CutOff::Running && !answered && before < super::recover::MAX_CONTINUES {
+            continued = true;
+            shared
+                .emitter
+                .with_history(|history| root.restore_gate(kept.gate, history));
+            // Told on its own: the times a turn went on are counted by this notice
+            // (`recover::continued_so_far`).
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::Notice {
+                    message: super::recover::CONTINUED.to_owned(),
+                },
+            );
+            if unknown > 0 {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: format!(
+                            "{unknown} call(s) of that turn had started and have no saved \
+                             result. The model is told that their outcome is unknown; they are \
+                             not run again automatically."
+                        ),
+                    },
+                );
+            }
+        } else {
+            // The turn ended (or is not taken up again): its rounds are the conversation now.
+            again = cut_off == CutOff::Running && !answered;
+            unsaved = true;
+            shared.controls.set_turn_message(None);
+        }
     } else {
         shared.drop_held_turn();
-        if let Some(messages) = std::fs::read_to_string(messages_path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-        {
+        shared.drop_running_turn();
+        if let Some(messages) = conversation {
             let (messages, parts) = crate::stored::load(messages);
             root.restore_recorded(messages, parts);
         }
@@ -320,6 +390,8 @@ fn restore_root(
     // A turn the restart cut off never finished; say so, so clients stop waiting for it. A
     // stopped turn whose conversation was kept has not ended: it goes on.
     let failure = match cut_off {
+        CutOff::Running if continued => None,
+        CutOff::Running if again => Some(CUT_OFF_AGAIN),
         CutOff::Running => Some(CUT_OFF_RUNNING),
         CutOff::Stopped if !is_held => Some(CUT_OFF_STOPPED),
         CutOff::Stopped | CutOff::No => None,
@@ -332,6 +404,19 @@ fn restore_root(
                 stopped: None,
             },
         );
+    }
+    // After the turn's end is told, as a turn that ends by itself is saved.
+    if unsaved {
+        let (journal, messages_path) = paths;
+        save_messages(
+            shared,
+            journal,
+            messages_path,
+            root.messages(),
+            root.spans(),
+            false,
+        );
+        shared.drop_running_turn();
     }
     // A resume that no turn followed leaves no status behind.
     if cut_off == CutOff::No
@@ -359,7 +444,7 @@ fn restore_root(
         );
     }
     shared.agents.mark_interrupted(&interrupted);
-    is_held
+    is_held || continued
 }
 
 /// Passes the user's answer to a permission request on. An answer to a request that was taken

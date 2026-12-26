@@ -447,15 +447,38 @@ impl Emitter {
     /// What a restart found of the root's last turn. Read as the session starts, before anyone
     /// can act on it (a resume would otherwise read as a turn that was running), and tells the
     /// session which message a held turn answers, which the daemon holds to limits.
-    pub(super) fn restart(&self, scopes_dir: &Path) -> Restart {
+    pub(super) fn restart(&self, scopes_dir: &Path, conversation: &Path) -> Restart {
         let cut_off = self.cut_off_turn();
         let held = (cut_off == CutOff::Stopped)
-            .then(|| read_held_turn(scopes_dir))
+            .then(|| read_kept_turn(scopes_dir, Kept::Held))
             .flatten();
-        if let Some(held) = &held {
-            self.controls.set_turn_message(held.message_id.clone());
+        // The turn as its last round left it: to go on from when the restart cut it off as it
+        // ran, and the newest conversation when it had ended and the restart came before the
+        // conversation was saved. A stopped turn goes on from its held copy alone.
+        // A turn that ended leaves its kept copy behind only when the restart came before it was
+        // removed: the copy counts when it is newer than the conversation the turn's end saved.
+        let running = match cut_off {
+            CutOff::Stopped => None,
+            CutOff::Running => read_kept_turn(scopes_dir, Kept::Running),
+            CutOff::No => running_turn_is_newer(scopes_dir, conversation)
+                .then(|| read_kept_turn(scopes_dir, Kept::Running))
+                .flatten(),
+        };
+        let goes_on = match cut_off {
+            CutOff::Stopped => held.as_ref(),
+            CutOff::Running => running.as_ref(),
+            CutOff::No => None,
+        };
+        if let Some(turn) = goes_on {
+            self.controls.set_turn_message(turn.message_id.clone());
         }
-        Restart { cut_off, held }
+        Restart {
+            cut_off,
+            held,
+            running,
+            conversation: None,
+            fallback: None,
+        }
     }
 }
 
@@ -497,17 +520,113 @@ pub(super) struct Restart {
     pub(super) cut_off: CutOff,
     /// The conversation of a stopped turn, when it was kept.
     pub(super) held: Option<HeldTurn>,
+    /// The conversation of the last turn as its last round left it, when it was kept and no
+    /// stop holds the turn.
+    pub(super) running: Option<HeldTurn>,
+    /// The root conversation as the last turn boundary saved it; `None` when it was never saved.
+    pub(super) conversation: Option<Vec<crate::stored::StoredMessage>>,
+    /// Why the saved conversation was read from another copy than the file itself, to tell.
+    pub(super) fallback: Option<String>,
+}
+
+/// Which copy of the root's running turn a file keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kept {
+    /// As a stop halted it: written when the turn halts, removed when it goes on.
+    Held,
+    /// As its last round left it: written at every round of a turn, removed when the turn ends.
+    Running,
 }
 
 /// Beside the subagents' conversations, so it is deleted with the session. Not `.json`, which
 /// is read as a subagent's record.
-fn held_turn_path(scopes_dir: &Path) -> PathBuf {
-    agents_dir(scopes_dir).join("root.held")
+fn kept_turn_path(scopes_dir: &Path, kept: Kept) -> PathBuf {
+    agents_dir(scopes_dir).join(match kept {
+        Kept::Held => "root.held",
+        Kept::Running => "root.turn",
+    })
 }
 
-fn read_held_turn(scopes_dir: &Path) -> Option<HeldTurn> {
-    let bytes = std::fs::read(held_turn_path(scopes_dir)).ok()?;
+/// A kept turn, or `None` when there is none or it cannot be read. A turn file has no previous
+/// copy to fall back on: going on from an older round would run again what a later round did.
+fn read_kept_turn(scopes_dir: &Path, kept: Kept) -> Option<HeldTurn> {
+    let bytes = std::fs::read(kept_turn_path(scopes_dir, kept)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// Whether the kept running turn was written after `conversation` was last saved (or that was
+/// never saved): its rounds are then newer than the saved conversation.
+fn running_turn_is_newer(scopes_dir: &Path, conversation: &Path) -> bool {
+    let written = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|file| file.modified())
+            .ok()
+    };
+    match (
+        written(&kept_turn_path(scopes_dir, Kept::Running)),
+        written(conversation),
+    ) {
+        (Some(turn), Some(saved)) => turn > saved,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// Reads the root conversation a resumed session continues, before anything of the session
+/// starts. A file that was cut short reads as its previous good copy, and `fallback` says so; the
+/// damaged file is then set aside, never written over. With no good copy the error says why, and
+/// nothing was changed: the session must not start on an empty conversation.
+pub(super) fn read_conversation(
+    path: &Path,
+) -> std::io::Result<(Option<Vec<crate::stored::StoredMessage>>, Option<String>)> {
+    use crate::durable::{Loaded, Source};
+    let parse = |bytes: &[u8]| {
+        serde_json::from_slice::<Vec<crate::stored::StoredMessage>>(bytes)
+            .map_err(|error| error.to_string())
+    };
+    match crate::durable::load(path, parse) {
+        Loaded::Missing => Ok((None, None)),
+        Loaded::Good {
+            value,
+            source,
+            damage,
+        } => {
+            if damage.is_some() {
+                crate::durable::set_aside(path);
+            }
+            let fallback = match (source, damage) {
+                // The file itself, or the whole replacement a crash kept from taking its place.
+                (Source::Current, _) | (Source::Unfinished, None) => None,
+                (_, Some(damage)) => Some(format!(
+                    "The saved conversation could not be read ({damage}). An earlier good copy \
+                     was loaded instead, so the last turn may be missing; the unreadable file \
+                     was kept beside it."
+                )),
+                (Source::Previous, None) => Some(
+                    "The saved conversation was missing. Its previous copy was loaded instead, \
+                     so the last turn may be missing."
+                        .into(),
+                ),
+            };
+            Ok((Some(value), fallback))
+        }
+        Loaded::Damaged(damage) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "the saved conversation cannot be read and has no good copy ({damage}); the \
+                 session was not started and the file was left as it is"
+            ),
+        )),
+    }
+}
+
+/// What a turn's conversation was last kept as, so the same content is not written twice.
+#[derive(Debug, Default)]
+pub(super) struct Keeping {
+    /// Whether the root runs a turn of the native loop, whose rounds are kept.
+    on: bool,
+    /// A hash of the content last written as the running turn.
+    last: Option<u64>,
 }
 
 impl Shared {
@@ -518,21 +637,8 @@ impl Shared {
         parts: &HashMap<usize, crate::breakdown::Spans>,
         gate: crate::agent::GateRecord,
     ) {
-        let held = KeptTurn {
-            message_id: self.controls.turn_message(),
-            messages: crate::stored::store(messages, parts),
-            gate,
-        };
-        let path = held_turn_path(&self.scopes_dir);
-        let written = serde_json::to_vec(&held)
-            .map_err(std::io::Error::from)
-            .and_then(|bytes| {
-                std::fs::create_dir_all(agents_dir(&self.scopes_dir))?;
-                let partial = path.with_extension("held.tmp");
-                std::fs::write(&partial, bytes)?;
-                std::fs::rename(&partial, &path)
-            });
-        if let Err(error) = written {
+        if let Err(error) = self.write_kept_turn(Kept::Held, messages, parts, gate, None) {
+            let path = kept_turn_path(&self.scopes_dir, Kept::Held);
             tracing::warn!(path = %path.display(), %error, "could not keep the stopped turn");
             // An older copy would repeat work already done.
             self.drop_held_turn();
@@ -540,11 +646,96 @@ impl Shared {
     }
 
     pub(crate) fn drop_held_turn(&self) {
-        let path = held_turn_path(&self.scopes_dir);
+        self.remove_kept_turn(Kept::Held);
+    }
+
+    /// The root starts (or goes on with) a turn of the native loop: its rounds are kept from
+    /// here until [`Shared::end_running_turn`].
+    pub(crate) fn begin_running_turn(&self) {
+        *lock(&self.turn_keeping) = Keeping {
+            on: true,
+            last: None,
+        };
+    }
+
+    /// Whether the root runs a turn whose rounds are kept.
+    pub(crate) fn keeps_running_turn(&self) -> bool {
+        lock(&self.turn_keeping).on
+    }
+
+    /// Keeps the running turn's conversation as it stands, so a daemon restart goes on from it:
+    /// written whole beside the old copy, flushed, and renamed over it. Content that is already
+    /// on disk is not written again. Nothing is kept outside a turn of the native loop.
+    pub(crate) fn keep_running_turn(
+        &self,
+        messages: &[imperium_api::ChatMessage],
+        parts: &HashMap<usize, crate::breakdown::Spans>,
+        gate: crate::agent::GateRecord,
+    ) {
+        let last = {
+            let keeping = lock(&self.turn_keeping);
+            if !keeping.on {
+                return;
+            }
+            keeping.last
+        };
+        match self.write_kept_turn(Kept::Running, messages, parts, gate, last) {
+            Ok(written) => lock(&self.turn_keeping).last = Some(written),
+            Err(error) => {
+                let path = kept_turn_path(&self.scopes_dir, Kept::Running);
+                tracing::warn!(path = %path.display(), %error, "could not keep the running turn");
+                // An older copy would run again what the turn did since.
+                self.drop_running_turn();
+            }
+        }
+    }
+
+    /// Removes the kept running turn; the next round writes it afresh.
+    pub(crate) fn drop_running_turn(&self) {
+        lock(&self.turn_keeping).last = None;
+        self.remove_kept_turn(Kept::Running);
+    }
+
+    /// The root's turn has ended and its conversation is saved: nothing is kept of it.
+    pub(crate) fn end_running_turn(&self) {
+        *lock(&self.turn_keeping) = Keeping::default();
+        self.remove_kept_turn(Kept::Running);
+    }
+
+    /// Writes a kept turn and returns the hash of its content; `unless` is the hash of what the
+    /// file already holds, which is then left alone.
+    fn write_kept_turn(
+        &self,
+        kept: Kept,
+        messages: &[imperium_api::ChatMessage],
+        parts: &HashMap<usize, crate::breakdown::Spans>,
+        gate: crate::agent::GateRecord,
+        unless: Option<u64>,
+    ) -> std::io::Result<u64> {
+        use std::hash::{Hash, Hasher};
+        let turn = KeptTurn {
+            message_id: self.controls.turn_message(),
+            messages: crate::stored::store(messages, parts),
+            gate,
+        };
+        let bytes = serde_json::to_vec(&turn)?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let hash = hasher.finish();
+        if unless == Some(hash) {
+            return Ok(hash);
+        }
+        std::fs::create_dir_all(agents_dir(&self.scopes_dir))?;
+        crate::durable::replace(&kept_turn_path(&self.scopes_dir, kept), &bytes, false)?;
+        Ok(hash)
+    }
+
+    fn remove_kept_turn(&self, kept: Kept) {
+        let path = kept_turn_path(&self.scopes_dir, kept);
         if let Err(error) = std::fs::remove_file(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(path = %path.display(), %error, "could not remove the stopped turn");
+            tracing::warn!(path = %path.display(), %error, "could not remove the kept turn");
         }
     }
 }

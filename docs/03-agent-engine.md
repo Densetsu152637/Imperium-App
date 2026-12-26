@@ -1671,7 +1671,8 @@ outside the session's folders or one a permission rule guards is reported and no
   call did not finish, and a call it makes again is asked again. If the turn could not be kept (for
   example a tool was still running when the daemon stopped, or the turn ran under a limit that holds
   for that turn only), the session says so and you send the
-  message again. A turn a restart cut off without a stop is reported failed, and subagents that were
+  message again. A turn a restart cut off without a stop goes on from the last round it kept
+  ([a turn cut off by a restart](#a-turn-cut-off-by-a-restart)), and subagents that were
   working are marked interrupted
   ([agent state](#agent-state)). If every handle to a stopped session is dropped mid-turn,
   that turn is abandoned rather than left waiting forever.
@@ -1814,9 +1815,60 @@ so clients that attach later replay them. Sessions continue after a daemon resta
 link, switches and last status when it has one) and, after every root turn,
 `<id>.messages.json` (the root's conversation); on start the daemon re-opens sessions whose
 journal changed within `agents.resume_days`, replays the journal so clients see the transcript,
-restores the conversation under the current instructions, and reports a turn the restart cut
-off as failed. Subagents keep their state in `<id>.agents/` and can be resumed with a
+restores the conversation under the current instructions, and goes on with a turn the restart
+cut off ([below](#a-turn-cut-off-by-a-restart)). Subagents keep their state in `<id>.agents/` and can be resumed with a
 follow-up ([agent state](#agent-state)); project-agent sessions start afresh. Every client is told about new sessions (`session.created`), whoever started them.
+
+### A turn cut off by a restart
+
+While the root agent's turn runs in the native loop, its conversation is also kept in
+`<id>.agents/root.turn`: when the message has joined the conversation, before every model
+request (so after a compaction, a trim, an ejection or a steering message), before the calls of
+an answer run, and after each call's result. The file is removed when the turn ends and
+`<id>.messages.json` holds the turn. The journal records a call as started (`tool_started`)
+before the call runs.
+
+A restart that finds a turn running goes on with it from that file:
+
+- **Finished rounds are in the first request** after the restart, with the turn's message once;
+  nothing the turn had finished is run again by the session.
+- **A call with no result** gets one before the request is sent, from what the journal says of
+  it. A call recorded as started reads "Outcome unknown, check before repeating: …": it may
+  have finished just before its result was kept, so the model is told to look at what it changed
+  first. A call that never started reads that it did not run. The session runs neither again;
+  a call the model makes again goes through the rules and is asked about again, since no
+  approval or "for this session" answer outlives a restart.
+- **The user is told** with a notice that the turn goes on, and how many calls are unknown.
+- **A turn is taken up twice at most.** A third restart during the same turn fails it ("the
+  daemon stopped during this turn again…") with its finished rounds kept in the conversation,
+  so a turn that brings the daemon down cannot do so at every start.
+- **Not kept:** a turn that runs under a limit a restart would lift (a skill's tool limit, a cap
+  for that turn only), as for a stopped turn; a turn a Ratio harness runs, whose calls are not
+  rounds of the root conversation; and a turn the restart cut off before its message joined
+  the conversation. These are reported failed ("the daemon stopped during this turn") as
+  before. A stopped turn goes on from the copy the stop kept
+  ([stopping a session](#stopping-a-session)). Subagents are not continued: they are marked
+  interrupted and resumed with a follow-up.
+- **A turn that had ended** when the restart came, before `<id>.messages.json` was written,
+  is not lost either: the kept turn is newer than the saved conversation and is read in its
+  place.
+
+### How the conversation files are written
+
+`<id>.messages.json` and the kept turns are never written in place. The new content is written
+to `<name>.tmp`, flushed to the disk and renamed over the file. For `<id>.messages.json` the
+content before is kept as `<id>.messages.json.prev`. On resume the file is read, else a whole
+`.tmp` that a crash kept from taking its place, else the previous copy; a notice says when an
+earlier copy was loaded, and the unreadable file is moved to `<id>.messages.json.damaged`
+rather than written over. When the file exists and no copy can be read, the session is not
+started: the daemon logs the reason and leaves the file exactly as it is, where it used to start
+the session on an empty conversation. A file written by an earlier version has no copies beside
+it and loads as before. A kept turn has no previous copy, because going on from an older round
+would run again what a later round did; an unreadable one is treated as absent.
+
+On Windows a rename that another program blocks for a moment (a virus scanner or the search
+indexer holding the new file open) is tried again a few times. On Unix the directory is flushed
+after the rename.
 
 **Checkpoints (implemented):** the engine tells the daemon when each root turn starts (after
 any compaction, before the message joins the conversation) and ends, through

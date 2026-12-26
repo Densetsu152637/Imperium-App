@@ -2,6 +2,7 @@ mod effort;
 mod emitter;
 mod handle;
 mod pins;
+mod recover;
 mod run;
 mod shared;
 #[cfg(test)]

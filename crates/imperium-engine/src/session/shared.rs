@@ -139,6 +139,9 @@ pub(crate) struct Shared {
     /// What ran in the running turn that could write files (`turn.changes`).
     pub activity: crate::turn_changes::TurnActivity,
     pub(super) next_task: AtomicU32,
+    /// What the root's running turn was last kept as on disk (see
+    /// [`Shared::keep_running_turn`]).
+    pub(super) turn_keeping: Mutex<Keeping>,
 }
 
 /// Opens the checkpoint gate when dropped, so a checkpoint that panics cannot hold tools up.
@@ -523,7 +526,9 @@ pub(super) fn save_messages(
     shared.agents.save_conversation(ROOT_AGENT, messages);
     match serde_json::to_vec(&crate::stored::store(messages, parts)) {
         Ok(bytes) => {
-            if let Err(error) = std::fs::write(path, bytes) {
+            // Written beside the file and renamed over it, with the content before kept as a
+            // copy: a crash during the write leaves a conversation to continue, never a torn one.
+            if let Err(error) = crate::durable::replace(path, &bytes, true) {
                 tracing::warn!(path = %path.display(), %error, "could not save the conversation");
             } else {
                 // Where the conversation stood, so a branch can start from this point.

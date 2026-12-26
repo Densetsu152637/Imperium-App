@@ -105,6 +105,10 @@ impl Agent {
                 ControlFlow::Break(outcome) => return outcome,
                 ControlFlow::Continue(kept) => kept,
             };
+        // The native loop runs the turn: the root's rounds are kept from here on.
+        if self.id == ROOT_AGENT && self.fork.is_none() {
+            self.shared.begin_running_turn();
+        }
         self.start_native_turn(text, attachments, context).await;
         self.run_steps().await
     }
@@ -129,6 +133,8 @@ impl Agent {
             );
         }
         self.refresh_loader_text();
+        // It goes on as a turn of the native loop: its rounds are kept again.
+        self.shared.begin_running_turn();
         self.run_steps().await
     }
 
@@ -463,6 +469,9 @@ impl Agent {
         if calls.is_empty() || self.single_call {
             return ControlFlow::Break(self.finish_turn(run, step).await);
         }
+        // The answer's calls are on disk before the first of them runs: a restart then knows
+        // what the round was, and the journal which of its calls had started.
+        self.keep_progress();
         self.tool_round(run, calls, &offered, &text).await?;
         // The user answered one of the calls with a bare No: they say what to do next, not the
         // model.

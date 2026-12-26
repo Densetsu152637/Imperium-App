@@ -17,6 +17,7 @@ pub mod bridge;
 mod budget_gate;
 mod checkpoints;
 mod compact;
+mod durable;
 pub mod escalation;
 mod harness;
 mod instructions;
@@ -73,7 +74,9 @@ pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, 
 pub use compact::SwitchError;
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
-pub use journal::{journalled_model, messages_path, read_events as journal_events};
+pub use journal::{
+    conversation_files, journalled_model, messages_path, read_events as journal_events,
+};
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
 pub use loop_guard::LoopGuardConfig;

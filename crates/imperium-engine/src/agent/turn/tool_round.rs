@@ -151,6 +151,8 @@ impl Agent {
         if effective_call(call).function.name == "await_tasks" {
             self.scope_reports();
         }
+        // A result is on disk before the next call runs: no call that has one is run again.
+        self.keep_progress();
     }
 
     /// The folder a call that worked opened, and whether the call was a `tool_search`. Only a

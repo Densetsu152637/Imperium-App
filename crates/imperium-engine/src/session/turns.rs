@@ -373,6 +373,7 @@ impl Loop<'_> {
     /// conversation, and its checkpoint was taken when it began.
     pub(super) async fn finish_held_turn(&mut self, root: &mut Agent) -> Result<(), &'static str> {
         let shared = self.shared;
+        // The copy a stop held it as; the rounds it goes on with are kept as it runs.
         shared.drop_held_turn();
         shared.activity.reset();
         shared.escalation.begin_turn();
@@ -487,6 +488,7 @@ impl Loop<'_> {
         );
         shared.controls.set_turn_message(None);
         self.save(root, false);
+        shared.end_running_turn();
     }
 
     /// What follows every turn: it is saved and what it changed is recorded.
@@ -504,6 +506,10 @@ impl Loop<'_> {
             shared.drop_held_turn();
         }
         self.save(root, false);
+        // The turn's rounds were kept as it ran, to go on from after a restart. The conversation
+        // just saved holds them all, so the copy goes; a restart between the two finds a copy
+        // that is no newer than the conversation and leaves it out.
+        shared.end_running_turn();
         // Whoever cancelled it hears of it once the conversation is saved.
         shared.controls.end_cancel(true);
         if let Some(checkpoints) = checkpoints {

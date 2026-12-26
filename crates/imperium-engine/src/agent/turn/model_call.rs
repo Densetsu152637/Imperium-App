@@ -121,6 +121,9 @@ impl Agent {
         if let Some(message) = self.budget_stop().await {
             return ControlFlow::Break(self.fail_turn(message, run.total));
         }
+        // What the request is about to read is on disk first: the conversation as steering, a
+        // compaction, a trim or an ejection left it.
+        self.keep_progress();
         // A local model's slot is held for this one request, not for the turn: tool
         // calls, `await_tasks`, and usage-limit pauses run without one. The model is
         // loaded here if needed.

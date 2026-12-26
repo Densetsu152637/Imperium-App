@@ -605,11 +605,11 @@ impl DaemonState {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => failed.push(format!("{}: {error}", path.display())),
         };
-        for path in [
-            journal.clone(),
-            sessions.join(format!("{id}.messages.json")),
-            sessions.join(format!("{id}.turns.jsonl")),
-        ] {
+        // The conversation with the copies its replacement leaves beside it: an erased
+        // session keeps none of them.
+        let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
+        files.extend(imperium_engine::conversation_files(&journal));
+        for path in files {
             note(&path, std::fs::remove_file(&path));
         }
         for path in [

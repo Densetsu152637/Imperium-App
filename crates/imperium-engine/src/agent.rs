@@ -993,10 +993,13 @@ impl Agent {
     }
 
     /// Saves a subagent's conversation, so it can be resumed later (after a restart too). The
-    /// root's conversation is saved by its session after every turn. What its request began
+    /// root's conversation is saved by its session after every turn, and its running turn is
+    /// kept here meanwhile ([`Self::keep_progress`]). What its request began
     /// with (the system message and the tools offered) is noted too, for promotion to a
     /// knowledge agent.
     fn checkpoint(&self) {
+        // The root's running turn is kept by its own rule, to go on from after a restart.
+        self.keep_progress();
         if !self.can_delegate && self.fork.is_none() {
             if let Some(ChatMessage::System { content }) = self.messages.first() {
                 self.shared.agents.note_run(

@@ -66,6 +66,16 @@ pub fn messages_path(journal: &Path) -> std::path::PathBuf {
     journal.with_extension("messages.json")
 }
 
+/// Every file a session may keep its root conversation in, beside its journal: the file itself
+/// and the copies its replacement leaves (an unfinished write, the previous content, a damaged
+/// file set aside). For whoever erases or moves a session's storage.
+pub fn conversation_files(journal: &Path) -> Vec<std::path::PathBuf> {
+    let messages = messages_path(journal);
+    let mut files = crate::durable::siblings(&messages).to_vec();
+    files.insert(0, messages);
+    files
+}
+
 /// The model a session's journal last switched its root agent to, if it was ever switched, so
 /// a resumed session keeps it.
 pub fn journalled_model(journal: &Path) -> Option<String> {

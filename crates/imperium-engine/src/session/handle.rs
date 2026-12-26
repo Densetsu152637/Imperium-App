@@ -34,7 +34,20 @@ impl Session {
     }
 
     /// [`Session::spawn`] with [`SessionOptions`]: hooks only an evaluation harness uses.
+    ///
+    /// # Errors
+    ///
+    /// When the journal cannot be opened, and when a resumed session's saved conversation
+    /// cannot be read and has no good copy: the session is not started on an empty
+    /// conversation, and the file is left exactly as it is.
     pub fn spawn_with(mut config: SessionConfig, options: SessionOptions) -> std::io::Result<Self> {
+        // Before anything of the session exists: a conversation that cannot be read starts none.
+        let messages_path = crate::journal::messages_path(&config.journal_path);
+        let (conversation, fallback) = if config.resume {
+            super::emitter::read_conversation(&messages_path)?
+        } else {
+            (None, None)
+        };
         let spill_dir = made_spill_dir(&config);
         if let Some(dir) = &spill_dir {
             config.workspace = config.workspace.with_results_dir(dir);
@@ -105,7 +118,14 @@ impl Session {
             reset_after_restart(&emitter, &history);
         }
         let restart = if config.resume {
-            emitter.restart(&crate::scope_store::scopes_dir(&config.journal_path))
+            Restart {
+                conversation,
+                fallback,
+                ..emitter.restart(
+                    &crate::scope_store::scopes_dir(&config.journal_path),
+                    &messages_path,
+                )
+            }
         } else {
             Restart::default()
         };
