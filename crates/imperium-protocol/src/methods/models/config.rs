@@ -140,10 +140,10 @@ pub struct LocalModelConfig {
 pub enum MoeContextPolicy {
     /// Decode speed first: the context ceiling stops before more experts move to RAM.
     Speed,
-    /// Context first (the default): the ceiling grows, spilling experts to RAM.
+    /// Context first: the ceiling grows, spilling experts to RAM, and is reserved whole.
     Context,
-    /// The full context window with only the memory really used reserved, the rest left to
-    /// experts; the model restarts when a call needs more, or while idle.
+    /// The default: the full context window with only the memory really used reserved, the rest
+    /// left to experts; the model restarts when a call needs more, or while idle.
     Balanced,
 }
 
@@ -210,9 +210,9 @@ pub struct LocalLaunchSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cpu_moe_layers: Option<CpuMoeLayers>,
-    /// Mixture-of-experts models: `"context"` (the default) lets the KV pool and context
+    /// Mixture-of-experts models: `"context"` lets the KV pool and context
     /// ceiling grow by moving experts to RAM; `"speed"` stops them where the next expert layer
-    /// would move; `"balanced"` keeps the ceiling but reserves what is used. A fixed `pool_tokens` or an explicit `context` always wins.
+    /// would move; `"balanced"` (the default) keeps the ceiling but reserves what is used. A fixed `pool_tokens` or an explicit `context` always wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moe_context_policy: Option<MoeContextPolicy>,
@@ -285,7 +285,7 @@ pub struct LocalLaunchEffective {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cpu_moe_layers: Option<CpuMoeLayers>,
-    /// `moe_context_policy` in effect (`context` by default).
+    /// `moe_context_policy` in effect (`balanced` by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moe_context_policy: Option<MoeContextPolicy>,

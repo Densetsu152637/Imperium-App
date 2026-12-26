@@ -8,7 +8,7 @@
 //! trades speed for context without saying so: a large ceiling pushes experts to the CPU and
 //! the GPU idles while the CPU works.
 //!
-//! [`MoeContextPolicy::Speed`] (an owner setting; `context` is the default) prices that trade: the experts are placed first,
+//! [`MoeContextPolicy::Speed`] (an owner setting; `balanced` is the default) prices that trade: the experts are placed first,
 //! at [`MOE_MIN_CONTEXT`] tokens, and the pool
 //! may grow only while no further expert layer moves to RAM. The ceiling is smaller than
 //! the memory would allow with experts spilled; [`MoeContextPolicy::Context`] keeps that larger
