@@ -94,7 +94,8 @@ pub(super) fn close_open_calls(messages: &mut Vec<ChatMessage>, history: &[Agent
         .map(|call| {
             (
                 call.id.clone(),
-                crate::bridge::READ_TOOLS.contains(&call.function.name.as_str()),
+                crate::bridge::READ_TOOLS
+                    .contains(&crate::agent::effective_call(call).function.name.as_str()),
             )
         })
         .collect();

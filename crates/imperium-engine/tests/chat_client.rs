@@ -162,7 +162,7 @@ async fn an_unknown_endpoint_kind_fails_the_turn() {
             pricing: None,
             local: false,
             context_window: None,
-            kind: "anthropic".into(),
+            kind: "unheard-of".into(),
             reasoning: None,
         }),
         max_steps: 3,
@@ -182,7 +182,7 @@ async fn an_unknown_endpoint_kind_fails_the_turn() {
             .unwrap()
             .event;
         if let SessionEvent::TurnFailed { message, .. } = event {
-            assert_eq!(message, r#"no model client for endpoint kind "anthropic""#);
+            assert_eq!(message, r#"no model client for endpoint kind "unheard-of""#);
             break;
         }
     }

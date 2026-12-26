@@ -131,9 +131,9 @@ pub struct PoolLimits {
 /// 1. Calls that fit it share the largest pool up to [`SHARED_POOL`] (or `crowd`) that keeps at
 ///    least three quarters of the expert layers a pool of [`MOE_MIN_CONTEXT`] leaves on the GPU.
 ///    When that is none, there is nothing to keep: the pool is the ceiling.
-/// 2. A call that needs more gets a quarter more than it needs, and at least twice the pool the
-///    model runs with, so a growing conversation restarts it seldom. A pool close to the ceiling
-///    is the ceiling.
+/// 2. A call that needs more, or more than the pool the model runs with, gets a quarter more than
+///    it needs, and at least twice the pool the model runs with, so a growing conversation
+///    restarts it seldom. A pool close to the ceiling is the ceiling.
 /// 3. Tokens that cost no further expert layer are added.
 pub fn balanced_pool(
     demand: PoolDemand,
@@ -156,7 +156,10 @@ pub fn balanced_pool(
     let shared = largest_fitting(base, most, |tokens| {
         experts_on_gpu(tokens).is_some_and(|layers| layers.saturating_mul(4) >= kept * 3)
     });
-    let pool = if demand.need > shared {
+    // A restart for a call is a growth also when the calls could now share a pool that holds it:
+    // that one may end just above the call, and the next one would restart the model again.
+    let outgrown = demand.now > 0 && demand.need > demand.now;
+    let pool = if demand.need > shared || outgrown {
         let grown = demand
             .need
             .saturating_add(demand.need / 4)
@@ -164,7 +167,7 @@ pub fn balanced_pool(
         if grown >= ceiling - ceiling / 8 {
             ceiling
         } else {
-            grown
+            grown.max(shared)
         }
     } else {
         shared
@@ -645,6 +648,17 @@ mod tests {
         let cold = case.pool(208_192, 208_192, 0);
         assert!((260_000..270_000).contains(&cold), "{cold}");
         assert_eq!(case.on_gpu(cold), Some(8));
+    }
+
+    #[test]
+    fn a_growth_that_the_shared_pool_would_hold_still_doubles() {
+        let case = Case::new(logged_35b_now, 1_048_576, 13_110);
+        let start = case.pool(0, 0, 0);
+        // Two calls at once let the shared pool reach past 150,000 tokens.
+        let (need, crowd) = (150_000, 196_664);
+        assert!(case.pool(0, crowd, 0) >= need);
+        let grown = case.pool(need, crowd, start);
+        assert!(grown >= 2 * start, "{grown} from {start}");
     }
 
     #[test]

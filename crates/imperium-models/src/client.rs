@@ -872,7 +872,7 @@ mod tests {
         );
         assert!(
             clients
-                .build("anthropic", &http, endpoint("https://x"))
+                .build("unheard-of", &http, endpoint("https://x"))
                 .is_none()
         );
         assert_eq!(

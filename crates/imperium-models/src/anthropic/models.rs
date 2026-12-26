@@ -78,6 +78,7 @@ fn kind(id: &str) -> Model {
     let version = parts.next();
     // Claude 5 and later think unless told not to.
     let five = Model {
+        preserves_thinking: false,
         forced_tool_ok: true,
         ..NEWER
     };
