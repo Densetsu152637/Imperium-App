@@ -150,7 +150,7 @@ impl Supervisor {
             return;
         };
         if cause == Reason::Call {
-            lock(&self.memory).needed(id, need);
+            lock(&self.memory).called(id, need);
         }
         if let Some(target) = context::grow_target(launch.pool_tokens, need, launch.context) {
             self.grow_to(id, target);
@@ -204,20 +204,40 @@ impl Supervisor {
         *lock(&self.calibration) = Some(calibration);
     }
 
-    /// The factor (in thousandths of the static estimate) `id` is planned with: per split, so
-    /// a model running with some layers' experts in RAM is planned with what was measured for
-    /// that split when there is a measurement of it.
-    pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> u32 {
+    /// What `id`'s static estimate is corrected by: the factor measured for it, per split, so a
+    /// model running with some layers' experts in RAM is planned with what was measured for that
+    /// split when there is a measurement of it; and the GPU memory a load of it ran out of.
+    pub(super) fn memory_factor(&self, id: &str, cpu: bool) -> Correction {
         let experts_in_ram = !cpu && lock(&self.experts_split).contains(id);
-        let projector = self.model(id).is_some_and(|model| model.mmproj.is_some());
-        lock(&self.calibration)
-            .as_ref()
-            .map_or(calibration::NEUTRAL_PERMILLE, |calibration| {
-                experts_in_ram
-                    .then(|| calibration.factor_in_for(id, Lane::GpuExperts, projector))
-                    .flatten()
-                    .unwrap_or_else(|| calibration.factor_permille_for(id, cpu, projector))
-            })
+        // The oldest estimate a factor may have been measured against to be right for the model.
+        let since = self.model(id).map_or(0, |model| {
+            let experts = !model.info.expert_layer_bytes.is_empty();
+            if model.info.host_tensor_bytes > 0
+                || (experts && model.info.recurrent_bytes_per_slot() > 0)
+            {
+                calibration::COUNTS_HOST_TENSORS
+            } else if model.mmproj.is_some() {
+                calibration::COUNTS_PROJECTOR
+            } else {
+                0
+            }
+        });
+        let lane = if cpu { Lane::Cpu } else { Lane::Gpu };
+        let measured = lock(&self.calibration).as_ref().and_then(|calibration| {
+            experts_in_ram
+                .then(|| calibration.correction(id, Lane::GpuExperts, since))
+                .flatten()
+                .or_else(|| calibration.correction(id, lane, since))
+        });
+        let reserve_bytes = if cpu {
+            0
+        } else {
+            lock(&self.vram_reserve).get(id).copied().unwrap_or(0)
+        };
+        Correction {
+            reserve_bytes,
+            ..measured.unwrap_or(Correction::NONE)
+        }
     }
 
     /// Records the peak memory a loaded model's server was measured at (by a benchmark run), so
@@ -318,7 +338,7 @@ impl Supervisor {
             }
         };
         let factor = self.memory_factor(&model.id, cpu);
-        let alone = place(Footprint::of(model, &sized).calibrated(factor));
+        let alone = place(Footprint::of(model, &sized).corrected(factor));
         let with = place(drafted_footprint(
             model,
             &sized,

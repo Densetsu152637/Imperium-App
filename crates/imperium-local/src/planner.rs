@@ -214,6 +214,26 @@ fn projector_bytes(model: &LocalModel) -> u64 {
         .map_or(0, |meta| meta.len())
 }
 
+/// What earlier loads of a model showed its static estimate to be off by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Correction {
+    /// Measured over planned memory, in thousandths.
+    pub factor_permille: u32,
+    /// The planned memory the factor was measured against; `None` for the footprint's own
+    /// weights and overhead.
+    pub base_bytes: Option<u64>,
+    /// GPU memory kept free because a load ran out of it.
+    pub reserve_bytes: u64,
+}
+
+impl Correction {
+    pub const NONE: Correction = Correction {
+        factor_permille: crate::calibration::NEUTRAL_PERMILLE,
+        base_bytes: None,
+        reserve_bytes: 0,
+    };
+}
+
 impl Footprint {
     /// What `model` needs started with `launch`: the KV cache is one pool of `pool_tokens`,
     /// whatever the slots.
@@ -298,15 +318,28 @@ impl Footprint {
         }
     }
 
-    /// The same footprint with its runtime overhead moved by `factor_permille` of the model's
-    /// fixed memory (weights plus overhead; 1000 is the static estimate). The KV cache and the
+    /// [`Footprint::corrected`] by `factor_permille` of all the model's fixed memory (weights plus
+    /// overhead).
+    pub fn calibrated(self, factor_permille: u32) -> Self {
+        self.corrected(Correction {
+            factor_permille,
+            ..Correction::NONE
+        })
+    }
+
+    /// The same footprint with its runtime overhead moved by what was measured: by the factor's
+    /// share of the memory it was measured against (1000 is the static estimate), which leaves
+    /// out what that measurement did not see, such as weights in RAM. The KV cache and the
     /// draft are left as computed, so the correction does not move with the pool the model is
     /// sized to. The factor is bounded by [`crate::calibration::clamp_factor`] and the overhead
     /// never falls below half the static one, so a model is not planned much tighter than the
-    /// static estimate whatever was measured.
-    pub fn calibrated(self, factor_permille: u32) -> Self {
-        let factor = u128::from(crate::calibration::clamp_factor(factor_permille));
-        let base = u128::from(self.weights_bytes) + u128::from(self.overhead_bytes);
+    /// static estimate whatever was measured. The reserve comes on top.
+    pub fn corrected(self, correction: Correction) -> Self {
+        let factor = u128::from(crate::calibration::clamp_factor(correction.factor_permille));
+        let base = correction.base_bytes.map_or_else(
+            || u128::from(self.weights_bytes) + u128::from(self.overhead_bytes),
+            u128::from,
+        );
         let target = base * factor / 1000;
         let overhead = if target >= base {
             u128::from(self.overhead_bytes) + (target - base)
@@ -315,7 +348,9 @@ impl Footprint {
                 .max(u128::from(RUNTIME_OVERHEAD_BYTES / 2))
         };
         Footprint {
-            overhead_bytes: u64::try_from(overhead).unwrap_or(u64::MAX),
+            overhead_bytes: u64::try_from(overhead)
+                .unwrap_or(u64::MAX)
+                .saturating_add(correction.reserve_bytes),
             ..self
         }
     }

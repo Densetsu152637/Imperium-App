@@ -72,6 +72,32 @@ impl Supervisor {
         started
     }
 
+    /// Whether restarting `model` from `now` to `best` (each a placement and its pool) is worth
+    /// it: clearly more of its layers on the GPU, with a pool that is no smaller. A smaller one
+    /// is taken where staying would leave the model on the CPU: from no layer on the GPU at all,
+    /// or to all of them when it holds a working context or the largest recent call. Never one
+    /// the largest recent call does not fit, which its agent could not go on with.
+    pub(super) fn worth_moving(
+        &self,
+        model: &LocalModel,
+        (now, now_pool): (&Placement, u32),
+        (best, best_pool): (&Placement, u32),
+    ) -> bool {
+        if !clearly_more_on_gpu(model, now, best) {
+            return false;
+        }
+        if best_pool >= now_pool {
+            return true;
+        }
+        let largest_call = lock(&self.memory).largest_call(&model.id);
+        if largest_call.is_some_and(|call| best_pool < call) {
+            return false;
+        }
+        now.gpu_layers == 0
+            || (best.all_layers_on_gpu
+                && (largest_call.is_some() || best_pool >= moe_fit::MOE_MIN_CONTEXT))
+    }
+
     /// Closes the books on upgrades that restarted, and puts off those whose calls did not drain.
     fn settle_upgrades(&self) {
         let now = tokio::time::Instant::now();
@@ -221,7 +247,7 @@ impl Supervisor {
     ) -> Option<GpuUpgrade> {
         let model = self.model(&id)?;
         let (best, pool) = self.estimate_in(&model, false)?;
-        if pool < pool_tokens || !clearly_more_on_gpu(&model, &now_placed, &best) {
+        if !self.worth_moving(&model, (&now_placed, pool_tokens), (&best, pool)) {
             return None;
         }
         let mut state = lock(&self.state);
@@ -368,7 +394,7 @@ impl Supervisor {
             let wins = !loading
                 && self.model(&id).is_some_and(|model| {
                     self.estimate_in(&model, false).is_some_and(|(best, pool)| {
-                        pool >= pool_tokens && clearly_more_on_gpu(&model, &placed, &best)
+                        self.worth_moving(&model, (&placed, pool_tokens), (&best, pool))
                     })
                 });
             if wins {
@@ -517,7 +543,7 @@ pub(super) fn layers_on_gpu(model: &LocalModel, placement: &Placement) -> u32 {
 
 /// Whether `best` puts all of `model`'s layers on the GPU where `now` does not, or at least a
 /// quarter more layers than `now`: enough to be worth a restart.
-pub(super) fn clearly_more_on_gpu(model: &LocalModel, now: &Placement, best: &Placement) -> bool {
+fn clearly_more_on_gpu(model: &LocalModel, now: &Placement, best: &Placement) -> bool {
     if now.all_layers_on_gpu {
         return false;
     }

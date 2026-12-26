@@ -31,6 +31,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::planner::Correction;
+
 /// The static estimate: no correction.
 pub const NEUTRAL_PERMILLE: u32 = 1000;
 /// The lowest factor ever applied: planning at most 5% under the static estimate.
@@ -46,8 +48,14 @@ const MAX_ENTRIES: usize = 256;
 const VERSION: u32 = 1;
 /// What the static estimate a factor was measured against counted. 0 (no tag): weights and
 /// runtime overhead only, so a vision projector's memory is inside the factor; 1: the estimate
-/// counts the projector ([`crate::planner::Footprint::of`]).
-pub const ESTIMATE_VERSION: u32 = 1;
+/// counts the projector ([`crate::planner::Footprint::of`]); 2: it leaves out the tables the
+/// runtime keeps in RAM and counts a hybrid mixture-of-experts model's recurrent state.
+pub const ESTIMATE_VERSION: u32 = 2;
+/// The first [`ESTIMATE_VERSION`] whose factors are right for a model with a vision projector.
+pub const COUNTS_PROJECTOR: u32 = 1;
+/// The first [`ESTIMATE_VERSION`] whose factors are right for a model with tables kept in RAM or
+/// a counted recurrent state.
+pub const COUNTS_HOST_TENSORS: u32 = 2;
 
 /// Where a model ran, as far as memory estimates are concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,14 +101,6 @@ pub struct Entry {
     /// existed read as 0.
     #[serde(default)]
     pub estimate: u32,
-}
-
-impl Entry {
-    /// Whether the factor can be applied to a model with (`projector`) or without a vision
-    /// projector: one measured before the estimate counted the projector would count it twice.
-    fn applies(&self, projector: bool) -> bool {
-        !projector || self.estimate >= ESTIMATE_VERSION
-    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -173,29 +173,29 @@ impl Calibration {
 
     /// The factor to plan `model_id` with, in thousandths: 1000 when nothing was measured.
     pub fn factor_permille(&self, model_id: &str, cpu: bool) -> u32 {
-        self.factor_permille_for(model_id, cpu, false)
-    }
-
-    /// [`Calibration::factor_permille`] for a model that launches with a vision projector
-    /// (`projector`): a factor measured before the estimate counted the projector is ignored
-    /// until a new measurement replaces it.
-    pub fn factor_permille_for(&self, model_id: &str, cpu: bool, projector: bool) -> u32 {
         let lane = if cpu { Lane::Cpu } else { Lane::Gpu };
-        self.factor_in_for(model_id, lane, projector)
-            .unwrap_or(NEUTRAL_PERMILLE)
+        self.factor_in(model_id, lane).unwrap_or(NEUTRAL_PERMILLE)
     }
 
     /// The factor measured for `model_id` in `lane`, when there is one.
     pub fn factor_in(&self, model_id: &str, lane: Lane) -> Option<u32> {
-        self.factor_in_for(model_id, lane, false)
+        self.correction(model_id, lane, 0)
+            .map(|correction| correction.factor_permille)
     }
 
-    /// [`Calibration::factor_in`] for a model with (`projector`) or without a vision projector.
-    pub fn factor_in_for(&self, model_id: &str, lane: Lane, projector: bool) -> Option<u32> {
+    /// What was measured for `model_id` in `lane`: the factor and the memory it was measured
+    /// against, which is all it is a factor of. One measured against an estimate older than
+    /// `since` ([`COUNTS_PROJECTOR`], [`COUNTS_HOST_TENSORS`]) would count twice what that
+    /// estimate left out, and is ignored until a new measurement replaces it.
+    pub fn correction(&self, model_id: &str, lane: Lane, since: u32) -> Option<Correction> {
         lock(&self.entries)
             .get(&key(model_id, lane))
-            .filter(|entry| entry.applies(projector))
-            .map(|entry| clamp_factor(entry.factor_permille))
+            .filter(|entry| entry.estimate >= since)
+            .map(|entry| Correction {
+                factor_permille: clamp_factor(entry.factor_permille),
+                base_bytes: Some(entry.planned_bytes),
+                reserve_bytes: 0,
+            })
     }
 
     /// The entry for `model_id` in `lane`, for display and tests.
@@ -417,6 +417,13 @@ mod tests {
         fs::write(dir.join("fp1.json"), text.to_string()).expect("write");
     }
 
+    /// The factor a model with a vision projector is planned with.
+    fn projector_factor(calibration: &Calibration) -> u32 {
+        calibration
+            .correction("m", Lane::Gpu, COUNTS_PROJECTOR)
+            .map_or(NEUTRAL_PERMILLE, |correction| correction.factor_permille)
+    }
+
     #[test]
     fn a_factor_measured_before_the_estimate_counted_the_projector_is_not_counted_twice() {
         use crate::planner::Footprint;
@@ -436,13 +443,36 @@ mod tests {
             overhead_bytes: old.overhead_bytes + projector,
             ..old
         };
-        let after = counting.calibrated(calibration.factor_permille_for("m", false, true));
+        let after = counting.calibrated(projector_factor(&calibration));
         // The same plan as before, give or take the rounding of the ratio.
         let (a, b) = (before.overhead_bytes, after.overhead_bytes);
         assert!(a.abs_diff(b) <= base / 1000, "{a} vs {b}");
         // Without a projector the old factor still applies.
-        assert_eq!(calibration.factor_permille_for("m", false, false), factor);
-        assert_eq!(calibration.factor_in_for("m", Lane::Gpu, true), None);
+        assert_eq!(calibration.factor_permille("m", false), factor);
+        assert_eq!(
+            calibration.correction("m", Lane::Gpu, COUNTS_PROJECTOR),
+            None
+        );
+    }
+
+    #[test]
+    fn a_factor_from_an_older_version_is_kept_only_where_the_estimate_did_not_change() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        old_file(dir.path(), 1100);
+        let calibration = Calibration::open(dir.path(), "fp1");
+        let kept = calibration.correction("m", Lane::Gpu, 0).unwrap();
+        // It is a factor of what it was measured against then.
+        assert_eq!((kept.factor_permille, kept.base_bytes), (1100, Some(1)));
+        // A model with tables in RAM was measured against an estimate that counted them.
+        let host =
+            |calibration: &Calibration| calibration.correction("m", Lane::Gpu, COUNTS_HOST_TENSORS);
+        assert_eq!(host(&calibration), None);
+        calibration.record("m", Lane::Gpu, 10 * GIB, 12 * GIB, 6);
+        let fresh = host(&calibration).unwrap();
+        assert_eq!(
+            (fresh.factor_permille, fresh.base_bytes),
+            (1200, Some(10 * GIB))
+        );
     }
 
     #[test]
@@ -454,12 +484,12 @@ mod tests {
             calibration.record("m", Lane::Gpu, 10 * GIB, 11 * GIB, 9),
             Some(1100)
         );
-        assert_eq!(calibration.factor_permille_for("m", false, true), 1100);
+        assert_eq!(projector_factor(&calibration), 1100);
         let entry = calibration.entry("m", Lane::Gpu).unwrap();
         assert_eq!((entry.samples, entry.estimate), (1, ESTIMATE_VERSION));
         // And it survives a restart as a current one.
         let reopened = Calibration::open(dir.path(), "fp1");
-        assert_eq!(reopened.factor_permille_for("m", false, true), 1100);
+        assert_eq!(projector_factor(&reopened), 1100);
     }
 
     #[test]

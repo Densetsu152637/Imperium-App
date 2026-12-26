@@ -1,5 +1,6 @@
 //! Planning and carrying out a load, including the swaps it needs.
 
+use self::memory::{Attempt, Fixed};
 use super::recovery::uses_gpu;
 use super::recovery_load::Publication;
 use super::*;
@@ -8,6 +9,7 @@ use crate::residency::device_lost;
 use imperium_api::UNUSABLE_MODEL_MARKER;
 
 mod boot;
+mod memory;
 
 impl Supervisor {
     /// Decides, with loads held for this call, whether to load `model` now and what to swap
@@ -256,13 +258,12 @@ impl Supervisor {
             victims,
             call,
             priority,
-            mut launch,
+            launch,
             cpu_pinned,
             served_pool,
             drafting,
             why,
         } = load;
-        let (served, squeezed) = squeezed_launch(model, &launch, served_pool);
         let replaced = !victims.is_empty();
         let swapping = self
             .swap_out_detached(victims, why, Some(&model.id), swapping)
@@ -270,22 +271,22 @@ impl Supervisor {
         lock(&self.state).begin_boot(&model.id, mode)?;
         let wait = self.restart_wait(&model.id).unwrap_or(LocalWait::Loading);
         lock(&self.waits).insert(holder.to_string(), wait);
-        let boot = Boot {
+        let attempt = Attempt::new(model, launch, drafting, placement, served_pool);
+        let fixed = Fixed {
             model,
             backend: &backend,
-            served: &served,
-            drafting: &drafting,
             cpu_pinned,
-            squeezed,
             cause,
+            cache_room,
         };
-        let booted = match self
-            .boot_server(&boot, &launch, placement, cache_room)
-            .await
-        {
+        let (attempt, booted) = self.boot_within_memory(fixed, attempt).await;
+        let boot = fixed.boot(&attempt);
+        let booted = match booted {
             Ok(booted) => booted,
             Err(failure) => return Err(self.fail_load(swapping, &boot, failure)),
         };
+        let served = &attempt.served;
+        let mut launch = attempt.launch.clone();
         lock(&self.load_failures).remove(&model.id);
         let key = self
             .slot_files
@@ -294,7 +295,7 @@ impl Supervisor {
             .map(|_| slot_files::model_key(model, &launch));
         let pool = SlotPool::new(
             booted.server.base_url().to_string(),
-            &served,
+            served,
             backend.slot_aware(),
             backend.requires_max_tokens(),
             Arc::clone(&self.changed),
@@ -720,6 +721,7 @@ fn load_detail(
     draft_used: &Option<String>,
     draft_notice: &Option<String>,
     restart: Option<Restart>,
+    reserve_bytes: u64,
 ) -> String {
     let why = match restart {
         Some(Restart::Growing) => "restarted to grow its KV pool: ",
@@ -732,8 +734,16 @@ fn load_detail(
     } else {
         String::new()
     };
+    let reserve = if reserve_bytes > 0 {
+        format!(
+            ", {} MiB of GPU memory left free since a load ran out of it",
+            reserve_bytes / MIB
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{why}{} of {} layers on the GPU, KV pool {} tokens{cut}{}",
+        "{why}{} of {} layers on the GPU, KV pool {} tokens{cut}{reserve}{}",
         placement.gpu_layers,
         model
             .info

@@ -53,6 +53,15 @@ fn logged_card(vram_mib: u64) -> Hardware {
 }
 
 fn started(model: LocalModel, own: LocalModelSettings) -> (Arc<Supervisor>, Arc<FakeLauncher>) {
+    started_with(13_110, model, own)
+}
+
+/// [`started`] while other programs leave `vram_mib` of the card free.
+fn started_with(
+    vram_mib: u64,
+    model: LocalModel,
+    own: LocalModelSettings,
+) -> (Arc<Supervisor>, Arc<FakeLauncher>) {
     let mut settings = settings();
     settings.context = ContextLimit::Auto;
     settings.initial_pool = ContextLimit::Auto;
@@ -72,7 +81,7 @@ fn started(model: LocalModel, own: LocalModelSettings) -> (Arc<Supervisor>, Arc<
         vec![model],
         settings,
         Runtimes::default(),
-        &logged_card(13_110),
+        &logged_card(vram_mib),
         Arc::clone(&launcher) as Arc<dyn Launcher>,
     );
     (supervisor, launcher)
@@ -258,4 +267,191 @@ async fn a_window_cut_at_a_load_is_reported() {
         detail.contains(&format!("(cut from {wanted} to fit the memory free now)")),
         "{detail}"
     );
+}
+
+fn free_vram(supervisor: &Supervisor, vram_mib: u64) {
+    supervisor.set_budget(
+        Budget {
+            vram_bytes: vram_mib * MIB,
+            ram_bytes: 42_387 * MIB,
+            unified: false,
+        },
+        Reason::Budget,
+    );
+}
+
+/// 10 GiB of dense weights in 40 layers that 15 GiB hold whole beside a pool of about 50k tokens.
+fn dense_10_gib() -> LocalModel {
+    LocalModel {
+        info: GgufInfo {
+            block_count: Some(40),
+            head_count_kv: Some(16),
+            context_length: Some(262_144),
+            ..model("main", 10).info
+        },
+        ..model("main", 10)
+    }
+}
+
+/// A model started while a game held the GPU moves to it once when the game closes, though its
+/// whole-GPU pool is smaller than the one it got in RAM, and is then left alone.
+#[tokio::test(start_paused = true)]
+async fn a_model_started_beside_a_game_moves_to_the_gpu_once_it_is_free() {
+    // No layer fits beside the game, or three of them do.
+    for (free_mib, layers, by_a_call) in [
+        (512, 0, true),
+        (512, 0, false),
+        (2_048, 3, true),
+        (2_048, 3, false),
+    ] {
+        let (supervisor, launcher) =
+            started_with(free_mib, dense_10_gib(), LocalModelSettings::default());
+        let call = || supervisor.acquire_with("main", "s/root", call());
+        drop(call().await.unwrap());
+        let in_ram = supervisor.loaded().remove(0);
+        assert_eq!(in_ram.gpu_layers, layers);
+        assert!(in_ram.pool_tokens > 100_000, "{in_ram:?}");
+        tokio::time::advance(Duration::from_secs(600)).await;
+        free_vram(&supervisor, 15_360);
+        if by_a_call {
+            drop(call().await.unwrap());
+        } else {
+            assert_eq!(supervisor.rebalance_gpu().await.len(), 1);
+            while supervisor.loaded().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        let moved = supervisor.loaded().remove(0);
+        assert!(moved.all_layers_on_gpu, "{moved:?}");
+        assert!(moved.pool_tokens < MOE_MIN_CONTEXT, "{moved:?}");
+        for _ in 0..3 {
+            tokio::time::advance(Duration::from_secs(600)).await;
+            assert!(supervisor.rebalance_gpu().await.is_empty());
+            drop(call().await.unwrap());
+        }
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn a_smaller_pool_is_taken_only_to_leave_the_cpu_and_never_under_a_call() {
+    let supervisor = started(dense_10_gib(), LocalModelSettings::default()).0;
+    let model = dense_10_gib();
+    let on_gpu = |layers: u32| Placement {
+        gpu_layers: layers,
+        all_layers_on_gpu: layers == u32::MAX,
+        vram_bytes: 0,
+        ram_bytes: 0,
+        required_bytes: 0,
+        cpu_moe_layers: 0,
+    };
+    let whole = on_gpu(u32::MAX);
+    let worth = |from: u32, to: &Placement, pool: u32| {
+        supervisor.worth_moving(&model, (&on_gpu(from), 200_000), (to, pool))
+    };
+    // No smaller a pool: clearly more layers are enough.
+    assert!(worth(10, &on_gpu(20), 200_000));
+    assert!(!worth(10, &on_gpu(11), 200_000));
+    // A smaller one: to every layer beside a working context, or from none.
+    assert!(!worth(10, &on_gpu(20), 100_000));
+    assert!(worth(10, &whole, MOE_MIN_CONTEXT));
+    assert!(!worth(10, &whole, MOE_MIN_CONTEXT - 1));
+    assert!(worth(0, &on_gpu(20), 20_000));
+    // The largest call lately settles what is enough.
+    lock(&supervisor.memory).called("main", 40_000);
+    assert!(worth(10, &whole, 40_000));
+    assert!(!worth(10, &whole, 39_999));
+    assert!(!worth(0, &whole, 39_999));
+}
+
+/// What a benchmark measured is what the same split is planned with afterwards, over or under the
+/// estimate: the weights in RAM are no part of either.
+#[tokio::test]
+async fn a_measured_peak_is_planned_as_measured() {
+    for permille in [950, 1_040] {
+        let (supervisor, _) = started(logged_model(), with(MoeContextPolicy::Speed));
+        supervisor.set_calibration(Arc::new(Calibration::in_memory("test")));
+        drop(supervisor.acquire("main", "s/root").await.unwrap());
+        let loaded = supervisor.loaded().remove(0);
+        assert!(loaded.cpu_moe_layers > 0, "{loaded:?}");
+        let launch = ModelLaunch {
+            pool_tokens: loaded.pool_tokens,
+            ..supervisor.launch("main")
+        };
+        let on_gpu = |footprint: Footprint| {
+            footprint.required_bytes()
+                - footprint.host_bytes
+                - footprint.experts.bytes_in_first(loaded.cpu_moe_layers)
+        };
+        let model = logged_model();
+        let estimate = Footprint::of(&model, &launch);
+        let fixed = on_gpu(estimate) - estimate.kv_bytes;
+        let peak = fixed / 1000 * permille + estimate.kv_bytes;
+        supervisor
+            .record_measured_memory("main", Some(0), Some(peak))
+            .expect("recorded");
+        let correction = supervisor.memory_factor("main", false);
+        let planned = on_gpu(drafted_footprint(&model, &launch, None, false, correction));
+        assert!(
+            planned.abs_diff(peak) <= fixed / 500,
+            "{permille}: {planned} against {peak}"
+        );
+    }
+}
+
+/// A plan that runs out of GPU memory is not tried again as it was: more experts go to RAM, the
+/// window stays, and the next load starts with the plan that worked.
+#[tokio::test]
+async fn a_plan_that_does_not_fit_is_made_smaller_and_remembered() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    let first = supervisor.placement_when_idle(&logged_model()).unwrap();
+    let least = first.cpu_moe_layers + 1;
+    launcher.least_cpu_moe.store(least, Ordering::SeqCst);
+    let mut moves = supervisor.moves();
+    drop(
+        supervisor
+            .acquire_with("main", "s/root", call())
+            .await
+            .unwrap(),
+    );
+    let loaded = supervisor.loaded().remove(0);
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    assert!(loaded.all_layers_on_gpu && loaded.cpu_moe_layers >= least);
+    assert!(loaded.pool_tokens >= MOE_MIN_CONTEXT, "{loaded:?}");
+    assert!(
+        !loaded.stale,
+        "the smaller plan is the one its settings give"
+    );
+    let detail = std::iter::from_fn(|| moves.try_recv().ok())
+        .find_map(|moved| moved.detail)
+        .unwrap();
+    assert!(
+        detail.contains("1024 MiB of GPU memory left free"),
+        "{detail}"
+    );
+
+    supervisor.unload("main").await.unwrap();
+    drop(supervisor.acquire("main", "s/root").await.unwrap());
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 3);
+    assert_eq!(supervisor.loaded()[0].cpu_moe_layers, loaded.cpu_moe_layers);
+
+    // A change to the model's settings gives it a fresh start.
+    supervisor.set_model_settings(BTreeMap::new());
+    assert_eq!(supervisor.memory_factor("main", false), Correction::NONE);
+}
+
+/// When no smaller plan starts either, the load fails after a few and nothing is remembered.
+#[tokio::test]
+async fn a_model_that_never_fits_fails_after_a_few_smaller_plans() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    launcher.least_cpu_moe.store(u32::MAX, Ordering::SeqCst);
+    let error = supervisor.acquire("main", "s/root").await.unwrap_err();
+    assert!(error.contains("could not start"), "{error}");
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 3);
+    let plans: HashSet<Vec<String>> = lock(&launcher.launched)
+        .iter()
+        .map(|(_, args)| args.clone())
+        .collect();
+    assert_eq!(plans.len(), 3, "each start had a plan of its own");
+    assert_eq!(supervisor.memory_factor("main", false), Correction::NONE);
 }

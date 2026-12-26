@@ -97,6 +97,8 @@ impl Supervisor {
                 &booted.draft_used,
                 &booted.draft_notice,
                 restart,
+                self.memory_factor(&boot.model.id, boot.cpu_pinned)
+                    .reserve_bytes,
             ))
     }
 
@@ -227,6 +229,8 @@ impl Supervisor {
             && !failed_device(boot, error)
             && self.recovery_problem(&spec.model_id).is_none()
             && !refused(error)
+            // Out of GPU memory, the same start fails again: a smaller plan is tried instead.
+            && !(memory::out_of_memory(error) && self.may_plan_smaller(boot))
         {
             tracing::warn!(model = %model.id, %error, "could not start the model; trying once more");
             launched = self.launch_once(boot, spec, placement, draft_notice).await;

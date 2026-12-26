@@ -825,7 +825,7 @@ async fn a_reading_taken_while_a_model_moves_is_not_used() {
         seen: machine(3, 0),
     };
     let controller = ResidencyController::new(&supervisor, Some(Arc::new(probe)));
-    let reading = tokio::spawn(async move { controller.refresh_budget().await });
+    let reading = tokio::spawn(async move { controller.read_budget().await });
     tokio::task::spawn_blocking(move || has_started.recv())
         .await
         .unwrap()
@@ -833,6 +833,7 @@ async fn a_reading_taken_while_a_model_moves_is_not_used() {
     let before = supervisor.budget();
     drop(supervisor.acquire("a", "s/root").await.unwrap());
     loaded.send(()).unwrap();
-    assert!(!reading.await.unwrap());
+    // Dropped, so the controller reads again on its next look.
+    assert_eq!(reading.await.unwrap(), None);
     assert_eq!(supervisor.budget(), before);
 }
