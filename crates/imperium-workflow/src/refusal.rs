@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::pack::links::workflow_script;
 use crate::{ContextIndex, imports, slashed};
 
 impl ContextIndex {
@@ -29,7 +28,7 @@ impl ContextIndex {
                 pack.name
             ));
         }
-        if let Some(name) = workflow_script(&inside) {
+        if let Some(name) = pack.workflow_script(&inside) {
             let instead = match pack.ratio_packages().get(name) {
                 Some(ratio) => format!(
                     "its Ratio orchestration is {}:{ratio}, which context_load serves",
@@ -141,6 +140,22 @@ mod tests {
         let plain = why("plan-check.js");
         assert!(plain.contains("cannot run here"), "{plain}");
         assert!(plain.contains("follow the written steps"), "{plain}");
+    }
+
+    #[test]
+    fn an_ordinary_script_in_the_workflows_folder_is_offered_by_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "# Entry\n").unwrap();
+        std::fs::create_dir(dir.path().join("workflows")).unwrap();
+        let script = dir.path().join("workflows/check.js");
+        std::fs::write(&script, "console.log('checked')\n").unwrap();
+        let pack = Pack::load(dir.path()).unwrap();
+        let reference = format!("load {}:workflows/check.js with context_load", pack.name);
+        let project = tempfile::tempdir().unwrap();
+        let index = ContextIndex::new(vec![pack], project.path());
+        let why = index.refused_pack_path(ROOT, &script).unwrap();
+        assert!(why.contains(&reference), "{why}");
+        assert!(!why.contains("cannot run here"), "{why}");
     }
 
     #[test]

@@ -27,7 +27,8 @@ const AGENT_TOOLS: [AgentTool; 3] = [
     AgentTool {
         file: "ledger.mjs",
         arguments: "board",
-        purpose: "the work ledger",
+        purpose: "the work ledger, shared by every session and host on this machine: change only \
+                  your own items",
     },
     AgentTool {
         file: "changelog-assemble.mjs",
@@ -199,6 +200,11 @@ mod tests {
             assert!(note.contains(&command), "{note}");
         }
         assert!(note.contains("asks the user as any command does"), "{note}");
+        // Its data is not this session's alone.
+        assert!(
+            note.contains("shared by every session and host on this machine: change only your own"),
+            "{note}"
+        );
         // No other script is named, nor the folder alone.
         assert!(!note.contains("other.mjs"), "{note}");
         let folder = scripts.display().to_string();

@@ -845,8 +845,7 @@ fn served_scripts_are_not_rewritten_as_markdown() {
     );
     assert_eq!(
         index.load(&format!("{name}:workflows/UPPER.MD")).unwrap(),
-        "[Guide](workflows/gates.js) (a script for another host: it cannot run here, follow the \
-         written steps)\n"
+        format!("[Guide]({name}:workflows/gates.js)\n")
     );
 }
 

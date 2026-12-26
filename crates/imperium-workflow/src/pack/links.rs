@@ -78,12 +78,12 @@ impl Pack {
         })
     }
 
-    /// What a link to `resolved` becomes when it is a workflow script (`workflows/<name>.js`),
+    /// What a link to `resolved` becomes when it is a workflow script ([`Self::workflow_script`]),
     /// which only another host's workflow runner can run: the pack's Ratio orchestration of that
     /// name, or, without one, the plain path. Both close the link and leave a note behind it.
     fn host_script(&self, resolved: &str) -> Option<String> {
         let path = resolved.split_once('#').map_or(resolved, |(path, _)| path);
-        let name = workflow_script(path)?;
+        let name = self.workflow_script(path)?;
         Some(match self.ratio_packages.get(name) {
             Some(ratio) => format!(
                 "{}:{ratio}) (the Ratio orchestration of this job; {path} is for another host and \
@@ -95,13 +95,20 @@ impl Pack {
             ),
         })
     }
-}
 
-/// The name of the workflow script at `path` in a pack (`workflows/<name>.js`), which needs
-/// another host's workflow runner.
-pub(crate) fn workflow_script(path: &str) -> Option<&str> {
-    let name = path.strip_prefix("workflows/")?.strip_suffix(".js")?;
-    (!name.contains('/')).then_some(name)
+    /// The name of the workflow script at `path` in the pack: a `workflows/<name>.js` with the
+    /// header another host's workflow runner reads, `export const meta`. Any other script there
+    /// is an ordinary file of the pack.
+    pub(crate) fn workflow_script<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let name = path.strip_prefix("workflows/")?.strip_suffix(".js")?;
+        if name.contains('/') {
+            return None;
+        }
+        self.read_local_target(path)?
+            .lines()
+            .any(|line| line.starts_with("export const meta"))
+            .then_some(name)
+    }
 }
 
 #[cfg(test)]
@@ -169,12 +176,18 @@ mod tests {
         );
         write(dir.path(), "AGENTS.md", "# Entry\n");
         write(dir.path(), "orchestrations/sweep/main.ratio", "");
+        let script = "// A job.\nexport const meta = { name: 'job' }\nreturn 1\n";
+        write(dir.path(), "workflows/sweep.js", script);
+        write(dir.path(), "workflows/plain.js", script);
+        write(dir.path(), "workflows/lib/x.js", script);
+        write(dir.path(), "workflows/check.js", "console.log('checked')\n");
         write(
             dir.path(),
             "guides/a.md",
             "Run [sweep](../workflows/sweep.js), [rooted](${CLAUDE_PLUGIN_ROOT}/workflows/sweep.js) \
              or [plain](../workflows/plain.js#args).\n\
-             Not [nested](../workflows/lib/x.js), [other](../scripts/y.js) or \
+             Not [ordinary](../workflows/check.js), [missing](../workflows/none.js), \
+             [nested](../workflows/lib/x.js), [other](../scripts/y.js) or \
              `[code](../workflows/plain.js)`.\n",
         );
         let index = ContextIndex::new(vec![Pack::load(dir.path()).unwrap()], dir.path());
@@ -185,11 +198,13 @@ mod tests {
             format!(
                 "Run [sweep]({ratio}, [rooted]({ratio} or [plain](workflows/plain.js) (a script for \
                  another host: it cannot run here, follow the written steps).\n\
-                 Not [nested](p:workflows/lib/x.js), [other](p:scripts/y.js) or \
+                 Not [ordinary](p:workflows/check.js), [missing](p:workflows/none.js), \
+                 [nested](p:workflows/lib/x.js), [other](p:scripts/y.js) or \
                  `[code](../workflows/plain.js)`.\n"
             )
         );
         assert!(index.load("p:orchestrations/sweep/main.ratio").is_ok());
+        assert!(index.load("p:workflows/check.js").is_ok());
     }
 
     /// Issue #879: over the whole bundled pack, every link to a workflow script is served as the

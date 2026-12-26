@@ -28,7 +28,7 @@ use serde::Deserialize;
 
 use crate::text::{self, links, terms};
 
-pub(crate) mod links;
+mod links;
 mod ratio;
 mod scoped;
 mod skills;
