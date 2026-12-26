@@ -419,7 +419,9 @@ export function SettingsWindow(props: Props) {
                 badges={edits[s.id] ? <Badge tone="warn">Unsaved</Badge> : undefined}
                 onClick={() => {
                   setSection(s.id);
-                  setQuery("");
+                  // Applied a frame or more after the click (a view transition): only the search that was
+                  // there then ends, not one typed since.
+                  setQuery((now) => (now === query ? "" : now));
                 }}
               >
                 {s.label}

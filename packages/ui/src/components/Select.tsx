@@ -45,9 +45,19 @@ type Props = {
 /** How long typed characters keep adding to the same search. */
 const TYPEAHEAD_MS = 600;
 
+/** The words of the `<label>` that points at `control` (without its required mark), if one does. */
+function labelText(control: HTMLButtonElement | null): string | undefined {
+  const label = control?.labels?.[0]?.cloneNode(true) as HTMLElement | undefined;
+  label?.querySelectorAll("[aria-hidden]").forEach((part) => part.remove());
+  return label?.textContent?.trim() || undefined;
+}
+
 export function Select({ value, options, onChange, disabled, inert, placeholder = "Choose…", className, id, size, ...rest }: Props) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // The list takes the visible label's name: named by the button, it would be called after the current value.
+  const [visibleLabel, setVisibleLabel] = useState<string | undefined>(undefined);
+  const listName = rest["aria-label"] ?? visibleLabel;
   const [position, setPosition] = useState<{ left: number; top: number; width: number; maxHeight: number; above: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -84,6 +94,7 @@ export function Select({ value, options, onChange, disabled, inert, placeholder 
     if (disabled || inert || options.length === 0) return;
     place();
     setActive(index);
+    setVisibleLabel(labelText(button.current));
     setOpen(true);
   };
 
@@ -252,8 +263,8 @@ export function Select({ value, options, onChange, disabled, inert, placeholder 
             role="listbox"
             tabIndex={-1}
             className={`select-list${position.above ? " above" : ""}`}
-            aria-label={rest["aria-label"]}
-            aria-labelledby={rest["aria-label"] ? undefined : id}
+            aria-label={listName}
+            aria-labelledby={listName ? undefined : id}
             aria-activedescendant={optionId(active)}
             style={{
               left: position.left,

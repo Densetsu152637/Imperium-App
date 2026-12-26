@@ -3,10 +3,11 @@ import type { SendMode } from "@imperium/protocol";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
 import { SlashPicker, slashOptionId } from "../components/SlashPicker";
 import { IconButton } from "../components/IconButton";
+import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
 import { sendKeyLabel } from "./composerSend";
-import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
+import { useId, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
 import type { useComposerVoice } from "./composerVoice";
 
@@ -212,6 +213,23 @@ type FormProps = Omit<MessageFieldProps, "sendKey"> & {
   attachBlocked: string | null;
 };
 
+/** The paperclip where files are not attached. Its reason is always its description, not only while the tooltip shows. */
+function AttachBlocked({ reason }: { reason: string }) {
+  const reasonId = useId();
+  return (
+    <>
+      <Tooltip text={reason} describe={false}>
+        <button type="button" className="icon-only ghost composer-tool" aria-label="Attach files" aria-disabled="true" aria-describedby={reasonId}>
+          <Paperclip aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <span id={reasonId} className="visually-hidden">
+        {reason}
+      </span>
+    </>
+  );
+}
+
 export function ComposerForm({ picker, choose, voice, settings, busy, ready, offline, attachBlocked, ...fieldProps }: FormProps) {
   const { send, attachFiles } = fieldProps;
   return (
@@ -222,14 +240,17 @@ export function ComposerForm({ picker, choose, voice, settings, busy, ready, off
         send();
       }}
     >
-      <IconButton
-        icon={Paperclip}
-        label="Attach files"
-        tooltip={attachBlocked ?? "Attach files (or paste, or drop them here)"}
-        className="composer-tool"
-        aria-disabled={attachBlocked !== null}
-        onClick={() => attachBlocked === null && void choose()}
-      />
+      {attachBlocked === null ? (
+        <IconButton
+          icon={Paperclip}
+          label="Attach files"
+          tooltip="Attach files (or paste, or drop them here)"
+          className="composer-tool"
+          onClick={() => void choose()}
+        />
+      ) : (
+        <AttachBlocked reason={attachBlocked} />
+      )}
       <input
         ref={picker}
         type="file"
