@@ -416,7 +416,7 @@ mod tests {
     }
 
     /// This crate's tests are built with the `pool` feature, so this looks at the answer itself;
-    /// without the feature nothing else of the pool is compiled, its listeners included.
+    /// `scripts/ci/default-build-pool.py` asks a daemon built without it.
     #[test]
     fn a_build_without_the_pool_says_so_for_every_pool_call() {
         let names = include_str!("../../../imperium-protocol/snapshots/methods.txt");

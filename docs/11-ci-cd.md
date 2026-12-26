@@ -375,7 +375,9 @@ runs only on CI (the `CI` variable), since elsewhere it would prompt whoever run
 **Resource caps.** The `limits` job runs `imperium-limits`' tests on the three systems (on Linux
 in a delegated cgroup that `sudo` creates). The `limits-dbus` job runs the daemon's cgroup
 setup against a real systemd user manager (`scripts/ci/limits-dbus.sh`): from a root-owned cgroup, from a
-`systemd-run --scope` and with `busctl` failing or slow. The check scripts run their tests in a
+`systemd-run --scope` and with `busctl` failing or slow. It first asks that daemon, built with default
+features, for the machine pool (`scripts/ci/default-build-pool.py`): every `pool.*` call must answer
+"not available in this build", and no pool listener or folder may appear. The check scripts run their tests in a
 cap unit (`scripts/limited.sh`; see [resource caps](05-tools-and-isolation.md#resource-caps-implemented-in-part)).
 
 ### Presence end-to-end (`presence-e2e.yml`)

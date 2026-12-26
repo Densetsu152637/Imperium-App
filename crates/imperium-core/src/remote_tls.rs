@@ -96,7 +96,8 @@ pub enum StartError {
     },
 }
 
-/// The running listener. Dropping it stops accepting; connections already authenticated run on.
+/// The running listener. Dropping it stops accepting and closes the connections that are not
+/// authenticated yet; those that are run on.
 #[derive(Debug)]
 pub struct RemoteTls {
     address: SocketAddr,

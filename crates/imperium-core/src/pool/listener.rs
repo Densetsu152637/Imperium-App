@@ -36,7 +36,8 @@ use crate::remote_tls::AdmissionParams;
 use crate::remote_tls::gate::{Arrival, Gate, Phase, Slot};
 use crate::tls_listener::TlsServer;
 
-/// The open listener. Dropping it stops accepting; its channels are closed by the pool.
+/// The open listener. Dropping it stops accepting and closes every connection whose computer is not
+/// recognised yet; its channels are closed by the pool.
 pub(super) struct Listening {
     pub(super) address: SocketAddr,
     _gate: Gate,

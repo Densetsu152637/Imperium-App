@@ -177,7 +177,8 @@ In worker mode the computer listens on the address given with `--listen`, or on 
 interface and a free port, and keeps that port. The listener has the same admission bounds as the
 [remote TLS listener](02-architecture.md#remote-tls-listener). A computer that connects says who it is
 in the first message of a `Noise_IK` handshake; one that is not paired, or is paired only the other
-way round, is closed without an answer, and one that says nothing is closed after 10 seconds. The
+way round, is closed without an answer, and one that says nothing is closed after 10 seconds, or at
+once when worker mode is turned off or moves to another address. The
 user's choice is in `<data>/pool/worker.json`, and the secret store holds that file's digest
 (`imperium.pool.worker`): an edited or older file turns nothing on, and no setting in `config.toml`
 does either.

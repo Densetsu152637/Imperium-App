@@ -732,6 +732,8 @@ jobs:
           # cache quota is shared, and a pull request's own caches evict the ones every run reads).
           save-if: ${{ github.ref == 'refs/heads/experimental' || github.ref == 'refs/heads/main' }}
       - run: cargo build --locked -p imperium-core
+      # That daemon has default features, so not the `pool` one, which every test build has.
+      - run: python3 scripts/ci/default-build-pool.py
       - run: bash scripts/ci/limits-dbus.sh
 
   # Work lands on experimental; main only takes experimental, once it has been released there.

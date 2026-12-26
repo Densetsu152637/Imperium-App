@@ -20,6 +20,7 @@ use imperium_protocol::methods::{PoolRight, PoolUnavailable, PoolWorker};
 use imperium_remote_proto::keys::{NoiseKeypair, NoisePublicKey};
 use imperium_remote_proto::noise::{Channel, Initiator, Mode};
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
@@ -396,6 +397,48 @@ async fn turning_it_off_or_revoking_the_computer_closes_the_channel() {
     );
     assert!(revoked.unwrap().found && ended);
     refused(address, &known, &key).await;
+}
+
+/// Strangers do not outlive the listener, whether it moves to another address or is turned off: one
+/// that upgraded and says nothing, ones silent before TLS, and ones that wait for the rate (16 a
+/// second). A recognised computer's channel survives the move.
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_not_recognised_yet_end_with_the_listener() {
+    let (worker, primary) = (Computer::new(), Computer::new());
+    let known = pair(&worker, &primary).await;
+    let mut address = worker.turn_on().await;
+    let mut caller = Caller::connect(address, &known, &primary.key())
+        .await
+        .unwrap();
+    caller.hello().await;
+    for moves in [true, false] {
+        let mut upgraded = open(address, &known.pin).await;
+        let mut silent = Vec::new();
+        for _ in 0..20 {
+            silent.push(TcpStream::connect(address).await.unwrap());
+        }
+        // Time for the daemon to accept them, well inside the limits of admission.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if moves {
+            // Port 0: another free one.
+            address = worker.turn_on().await;
+        } else {
+            assert!(!worker.turn_off().await.enabled);
+        }
+        let ended = async {
+            assert_eq!(frame(&mut upgraded).await, None);
+            for stream in &mut silent {
+                let read = stream.read(&mut [0; 1]).await;
+                assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+            }
+        };
+        // Sooner than the pre-auth limit would end them.
+        timeout(SOON, ended).await.expect("closed at once");
+        if moves {
+            caller.hello().await;
+        }
+    }
+    assert!(caller.ends(SOON).await);
 }
 
 /// The digest of `worker.json` as the secret store holds it.

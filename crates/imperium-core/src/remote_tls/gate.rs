@@ -116,10 +116,17 @@ pub(crate) struct Arrival {
     pub(crate) phase: watch::Receiver<Phase>,
 }
 
-/// The running accept loop. Dropping it stops accepting; connections already authenticated run on.
-#[derive(Debug)]
+/// The running accept loop. Dropping it stops accepting and closes every connection that is not
+/// authenticated yet; those that are run on.
 pub(crate) struct Gate {
+    shared: Arc<Shared>,
     tasks: [JoinHandle<()>; 2],
+}
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Gate").finish_non_exhaustive()
+    }
 }
 
 impl Drop for Gate {
@@ -127,6 +134,10 @@ impl Drop for Gate {
         for task in &self.tasks {
             task.abort();
         }
+        // The ticker's time limits end with it. An abort takes hold at an `await`, so a connection
+        // the accept loop has just taken still reaches `arrive`, which closes it from here on.
+        let actions = self.shared.admission().shut();
+        self.shared.apply(actions);
     }
 }
 
@@ -154,8 +165,9 @@ impl Gate {
         Gate {
             tasks: [
                 tokio::spawn(run_ticker(Arc::clone(&shared))),
-                tokio::spawn(accept_loop(listener, shared, Arc::new(serve))),
+                tokio::spawn(accept_loop(listener, Arc::clone(&shared), Arc::new(serve))),
             ],
+            shared,
         }
     }
 }
