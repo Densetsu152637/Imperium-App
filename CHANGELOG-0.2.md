@@ -82,6 +82,9 @@
   on the GPU, with its experts in RAM where needed. Set `moe_context_policy = "speed"` for a model
   to put more of its experts on the GPU beside a shorter context (#876).
 - In a window connected to a server, create and change environments and agents, start suggested work, undo an agent's config change, and save permissions, budgets and model settings on that server. Actions the server refuses are left out with the reason, such as connector changes, the chat or code mode, attaching files and the terminal. A draft written for one daemon is never saved on another (#886).
+- A search typed in Settings right after choosing a section is no longer cleared (#886).
+- The option list of a labelled select is named after its label for screen readers, not after its
+  current value (#886).
 - Keep failed composer drafts and attachments available for manual retry when newer text is already in the message box (#638).
 - On macOS, the app bundle now includes a helper that adds the `imperium` command to new login shells, or removes it, after you install the DMG. You run it in Terminal and confirm the paths; the steps are in the README (#641).
 - Open desktop side panels keep enough height to show useful content. Crowded side rails scroll, and Preview's address field and Show button stay on one row (#752).
