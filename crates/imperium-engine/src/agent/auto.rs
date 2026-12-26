@@ -707,11 +707,12 @@ impl Agent {
         {
             return AutoGate::NotApplicable;
         }
+        // A harness the agent wrote, run with the agent's authority, is a program too.
         // Inside a program a value from an earlier result can reach a later call's arguments
         // without the model reading it, and the classifier cannot see where an argument came
         // from: only reads are classified, and a command, a write or a call to a provider's or
         // an MCP server's tool is decided as in default mode (a rule, an allowance, or the user).
-        if self.in_program() && !reads {
+        if (self.in_program() || self.called_harness.load(Ordering::SeqCst)) && !reads {
             return AutoGate::NotApplicable;
         }
         if self.halted() {

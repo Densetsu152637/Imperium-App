@@ -338,6 +338,9 @@ pub(crate) struct Agent {
     /// Whether the user approved the call in flight, of one of the agent's own tools, because an
     /// ask rule asked: the tool's own policy (memory's) does not ask about it again.
     rule_approved: std::sync::atomic::AtomicBool,
+    /// Set while a harness this agent wrote runs with the agent's own authority: its calls are a
+    /// program's to the auto-mode gate.
+    called_harness: Arc<std::sync::atomic::AtomicBool>,
     /// While a rewritten call runs: the arguments the model gave, as the user is shown them.
     rewritten_from: Arc<Mutex<Option<String>>>,
     /// The arguments the latest call ran with when a hook rewrote them.
@@ -710,6 +713,7 @@ impl Agent {
             bridged: Arc::default(),
             pending_rewrite: Mutex::new(None),
             rule_approved: std::sync::atomic::AtomicBool::new(false),
+            called_harness: Arc::default(),
             rewritten_from: Arc::default(),
             ran_rewritten: Mutex::new(None),
             prefetched: Mutex::new(HashMap::new()),

@@ -23,6 +23,7 @@ use crate::state::DaemonState;
 use find::{Field, Finder, Hit, MASK, Places};
 use known::Known;
 
+mod digests;
 mod encoding;
 mod find;
 mod known;
@@ -234,6 +235,7 @@ pub(crate) fn redact(
         keep_memories: options.keep_memories,
     };
     let mut pass = Pass::new(finder, dry_run, revision, &options.keep);
+    pass.stand_ins = digests::stand_ins(&events)?;
 
     pass.text("the title", &mut title, Field::Text);
     let summary = summary_of(state, id);
@@ -552,6 +554,8 @@ struct Pass<'a> {
     refused: Vec<String>,
     counts: BTreeMap<(RedactionClass, RedactionStrength), u32>,
     spans: Vec<RedactionSpan>,
+    /// What replaces the digests of unredacted text.
+    stand_ins: digests::StandIns,
 }
 
 impl<'a> Pass<'a> {
@@ -566,6 +570,7 @@ impl<'a> Pass<'a> {
             refused: Vec::new(),
             counts: BTreeMap::new(),
             spans: Vec::new(),
+            stand_ins: digests::StandIns::default(),
         }
     }
 
@@ -637,6 +642,7 @@ impl<'a> Pass<'a> {
             self.record(place, text, &hits);
             *text = find::replace(text, &hits, &[text.len()]).concat();
         }
+        self.stand_ins.apply(text);
     }
 
     /// Every event redacted: streamed text as the reader joins it, then each event's own strings.
@@ -696,11 +702,20 @@ impl<'a> Pass<'a> {
             lengths.push(text.len());
         }
         let hits = self.hits(&joined, Field::Text);
-        if hits.is_empty() {
+        if hits.is_empty() && self.stand_ins.is_empty() {
             return;
         }
         self.record(&format!("event {first}"), &joined, &hits);
-        let redacted = find::replace(&joined, &hits, &lengths);
+        let mut redacted = find::replace(&joined, &hits, &lengths);
+        // A digest may be cut between two pieces; its stand-in is as long, so the cuts hold.
+        let mut all = redacted.concat();
+        self.stand_ins.apply(&mut all);
+        let mut rest = all.as_str();
+        for piece in &mut redacted {
+            let (next, after) = rest.split_at(piece.len());
+            *piece = next.to_string();
+            rest = after;
+        }
         for (index, piece) in pieces.iter().zip(redacted) {
             if let SessionEvent::TextDelta { text } | SessionEvent::ThinkingDelta { text, .. } =
                 &mut events[*index].event

@@ -2336,7 +2336,9 @@ evaluation session never has them, and neither does a subagent.
 - **What an approved run may do.** Its scope is the caller's in every dimension, less the session's
   own state and secrets, `write_harness` and `run_harness`. Each tool call goes back through the
   agent: the rules, the mode, the safety floor, hooks and approvals decide it as they would the
-  agent's own. The run keeps the permission mode it started with as a limit: after the user widens
+  agent's own. In `auto` mode the run counts as a program the agent wrote: only its reads go to
+  the classifier, and its commands, writes and provider calls are decided as in default mode,
+  whichever version the classifier is. The run keeps the permission mode it started with as a limit: after the user widens
   the session, its writes and commands still ask as that mode does, and a tool whose reach a frame
   cannot check is refused. A project worktree made while it runs is open to it, as to the agent. Tools that run other tools (`call_tool`, `run_script`, `spawn_agent`) and MCP tools not
   marked read-only are refused, as in any frame with fewer tools than the session. Where nobody
