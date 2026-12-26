@@ -306,7 +306,13 @@ async fn prepare(
         merge_extra(&mut body, extra);
     }
     let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
-    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
+    // Anthropic's endpoint reads a thinking budget, not a level, and from Claude 4.7 on (and
+    // Mythos Preview) it ignores the budget too. The body stays as it is; the effort is only reported as not carried, so a
+    // client says the model's default is sent.
+    let ignored = request.effort.is_some()
+        && style == ReasoningStyle::AnthropicThinking
+        && anthropic::ignores_effort(model);
+    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await || ignored;
     if applied.schema.is_some() {
         require_parameters(&mut body, &endpoint.base_url);
     }
