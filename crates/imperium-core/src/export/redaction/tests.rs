@@ -621,3 +621,27 @@ fn no_digest_of_redacted_text_is_exported() {
     // Another export salts them anew.
     assert!(!export(&events).to_string().contains(lineages[0]));
 }
+
+/// A fingerprint that starts a lineage must not take the lineage's first half and leave the rest.
+#[test]
+fn a_digest_that_starts_another_is_not_replaced_inside_it() {
+    let long = "0123456789abcdeffedcba9876543210";
+    let events = vec![
+        event(SessionEvent::ScopeEjected {
+            scope: "7".into(),
+            fingerprint: long[..16].into(),
+        }),
+        event(SessionEvent::AgentRejected {
+            task_id: "t1".into(),
+            kind: imperium_protocol::escalation::RejectionKind::ToolFailed,
+            count: 1,
+            threshold: 2,
+            lineage: long.into(),
+            turn: 1,
+        }),
+    ];
+    let mut text = format!("task {long}");
+    digests::stand_ins(&events).unwrap().apply(&mut text);
+    assert_eq!(text.len(), "task ".len() + long.len(), "{text}");
+    assert!(!text.contains(&long[16..]), "{text}");
+}

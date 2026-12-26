@@ -47,7 +47,7 @@ struct RunArgs {
     #[serde(default)]
     arguments: Option<Box<RawValue>>,
     #[serde(default)]
-    authority: TierAsked,
+    run_as: TierAsked,
 }
 
 /// The tier a call asks for.
@@ -129,7 +129,7 @@ impl Agent {
         let given = args.arguments.as_ref().map_or("{}", |raw| raw.get());
         let started = called.start(given, config.limits.heap)?;
         let parent = self.delegation_scope();
-        let granted = match args.authority {
+        let granted = match args.run_as {
             TierAsked::Contained => Granted::Contained(None),
             TierAsked::Caller => self.caller_tier(store, &called, &started.name).await?,
         };
@@ -544,7 +544,7 @@ fn describe(written: &Written) -> String {
     match &written.closure_hash {
         Some(hash) => text.push_str(&format!(
             " {CLOSURE_IN_REPLY}{hash}. {} runs it contained: no tools, your own model, a small \
-             budget. With authority caller it has your tools, once the user approves this version.",
+             budget. With run_as caller it has your tools, once the user approves this version.",
             crate::ratio::RUN_HARNESS
         )),
         None => text.push_str(" It has errors, so it does not run; write a version without them."),

@@ -2323,7 +2323,7 @@ evaluation session never has them, and neither does a subagent.
   harness frame has left. Its scope is met with the caller's in every dimension, so running one's own
   harness never does more than the caller could. Ratio also allows a contained harness the read
   tools; Imperium does not give it those yet, and an offered package that needs a tool fails there.
-- **With the caller's own authority.** `authority: "caller"` asks for the agent's own tools. The user
+- **With the caller's own authority.** `run_as: "caller"` asks for the agent's own tools. The user
   is asked first, whatever the rules, the permission mode and earlier answers say, and only the user
   may answer. The question shows the closure hash, what Ratio's checker says the closure may do, the
   tools, mode, folders and budget it would have, and the whole source of every authored package in

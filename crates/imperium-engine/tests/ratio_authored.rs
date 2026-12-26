@@ -275,7 +275,7 @@ fn as_caller(harness: &str) -> (&'static str, Value) {
     let name = format!("authored:session/reach.{harness}");
     (
         "run_harness",
-        json!({"name": name, "arguments": {}, "authority": "caller"}),
+        json!({"name": name, "arguments": {}, "run_as": "caller"}),
     )
 }
 

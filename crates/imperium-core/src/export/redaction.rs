@@ -745,7 +745,13 @@ impl<'a> Pass<'a> {
                     if is_credential_header(&key) {
                         self.header(place, &mut value);
                     } else {
-                        let field = shape.field(parent, &key);
+                        // A digest is random-looking by nature: taken for a likely secret it
+                        // would lose its stand-in. A known secret is still found in a name.
+                        let field = if self.stand_ins.covers(parent, &key, &value) {
+                            Field::Name
+                        } else {
+                            shape.field(parent, &key)
+                        };
                         self.nested(place, &mut value, shape, (key.as_str(), field));
                     }
                     self.text(place, &mut key, Field::Name);
