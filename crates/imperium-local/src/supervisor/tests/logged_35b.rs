@@ -609,3 +609,52 @@ async fn a_model_is_not_moved_from_under_the_call_that_asks() {
     assert!(moved.all_layers_on_gpu, "{moved:?}");
     assert!((40_000..60_000).contains(&moved.pool_tokens), "{moved:?}");
 }
+
+/// The user's test of a model paused after a device loss gets a smaller plan too when it runs out
+/// of GPU memory, and lifts the pause once that plan runs.
+#[tokio::test(start_paused = true)]
+async fn a_test_of_a_paused_model_that_runs_out_of_memory_gets_a_smaller_plan() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    let whole = supervisor.placement_when_idle(&logged_model()).unwrap();
+    *lock(&launcher.start_error) = Some("VK_ERROR_DEVICE_LOST".into());
+    assert!(supervisor.acquire("main", "s/root").await.is_err());
+    assert!(supervisor.recovery_problem("main").is_some());
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+
+    *lock(&launcher.start_error) = None;
+    let least = whole.cpu_moe_layers + 1;
+    launcher.least_cpu_moe.store(least, Ordering::SeqCst);
+    drop(
+        supervisor
+            .acquire_for_test("main", LocalRequest::default())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 3);
+    assert!(expert_layers_in_ram(&supervisor) >= least);
+    assert_eq!(supervisor.recovery_problem("main"), None);
+    drop(supervisor.acquire("main", "s/root").await.unwrap());
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 3);
+}
+
+/// Another device loss during that test ends it, also when the server blames memory as well: no
+/// second plan reaches the GPU, and the pause stays.
+#[tokio::test(start_paused = true)]
+async fn a_device_loss_during_the_test_of_a_paused_model_tries_no_second_plan() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    *lock(&launcher.start_error) = Some("VK_ERROR_DEVICE_LOST".into());
+    assert!(supervisor.acquire("main", "s/root").await.is_err());
+
+    *lock(&launcher.start_error) =
+        Some("failed to allocate Vulkan0 buffer: VK_ERROR_DEVICE_LOST".into());
+    assert!(
+        supervisor
+            .acquire_for_test("main", LocalRequest::default())
+            .await
+            .is_err()
+    );
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    assert_eq!(supervisor.reserve_bytes("main"), 0);
+    let problem = supervisor.recovery_problem("main").unwrap();
+    assert!(problem.contains("graphics device loss"), "{problem}");
+}

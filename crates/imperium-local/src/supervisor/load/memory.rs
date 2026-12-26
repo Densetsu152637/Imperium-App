@@ -153,6 +153,15 @@ impl Supervisor {
     ) -> (Attempt, Result<Booted, BootFailure>) {
         let id = &fixed.model.id;
         let before = lock(&self.vram_reserve).get(id).copied();
+        // The user's test of a paused model starts with that pause, which only its success lifts.
+        // One that a start of this load brings on ends the load.
+        let pause = || {
+            lock(&self.state)
+                .crashes
+                .get(id)
+                .and_then(|crash| crash.pause)
+        };
+        let paused_before = pause();
         let mut step = FIRST_RESERVE;
         let mut plans_left = SMALLER_PLANS;
         let mut seconds = 0.0;
@@ -170,7 +179,7 @@ impl Supervisor {
             let smaller = if plans_left > 0
                 && out_of_memory(&failure.error)
                 && !failed_device(&boot, &failure.error)
-                && self.recovery_problem(id).is_none()
+                && pause() == paused_before
                 && self.may_plan_smaller(&boot)
             {
                 self.plan_smaller(fixed.model, &attempt.placement, step)
