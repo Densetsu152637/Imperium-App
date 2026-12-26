@@ -5,11 +5,13 @@
 //! mix).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use imperium_api::{ChatMessage, Effort, ToolCall, ToolSpec};
 use serde_json::{Value, json};
 
 use super::models::{self, Model, Thinking};
+use super::thinking::{self, History, Kept, Key};
 use crate::chat::{ChatRequest, ModelError, ReplyLimit, add_thinking, budget_of};
 use crate::seam::ToolChoice;
 
@@ -32,28 +34,35 @@ pub(super) struct Built {
     pub(super) effort: Option<String>,
     /// Another level was sent, or none of the effort was.
     pub(super) effort_fitted: bool,
+    /// The replies whose thinking blocks are in the body.
+    pub(super) replayed: Vec<Key>,
+    /// The body sets `block_binding`, so the beta header goes with it.
+    pub(super) drops_blocks: bool,
 }
 
 /// The body of a streamed Messages request. `limit` chooses the reply limit of a request that
-/// has none of its own.
+/// has none of its own. The thinking blocks kept for `replay_from`, a base URL, are put back;
+/// with `None`, none are.
 pub(super) fn build(
     request: ChatRequest<'_>,
     tool_choice: Option<&ToolChoice>,
     limit: ReplyLimit,
+    replay_from: Option<&str>,
 ) -> Result<Built, ModelError> {
     let model = models::lookup(request.model);
-    let (system, messages) = conversation(request.messages)?;
-    // A tool loop goes on while the last message answers tool calls. Its thinking blocks are
-    // not sent back, so budget thinking is left out of it: the API then serves the request
+    let Conversation {
+        system,
+        mut messages,
+        replies,
+    } = conversation(request.messages, replay_from)?;
+    // A tool loop goes on while the last message answers tool calls. Budget thinking is left
+    // out of one whose thinking blocks are not all at hand: the API then serves the request
     // with thinking off instead of refusing a turn that lacks its blocks.
-    let continuing = messages
-        .last()
-        .and_then(|message| message["content"].as_array())
-        .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"));
+    let continuing = messages.last().is_some_and(has_results);
+    let lacks_blocks = continuing && !turn_is_whole(&messages, &replies, request.model);
     let mut body = json!({
         "model": request.model,
         "max_tokens": max_tokens(&request, &model, limit),
-        "messages": messages,
         "stream": true,
     });
     if !system.is_empty() {
@@ -84,17 +93,79 @@ pub(super) fn build(
             Thinking::Adaptive => {
                 body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
             }
-            Thinking::Budget if forced || continuing => {
+            Thinking::Budget if forced || lacks_blocks => {
                 effort_fitted |= named.is_none();
             }
             Thinking::Budget => add_thinking(&mut body, asked, limit),
         }
     }
+    // Blocks go back only where the request thinks.
+    let mut replayed = Vec::new();
+    if body.get("thinking").is_some() || model.thinks_by_default {
+        for reply in replies {
+            if let Some((key, kept)) = reply.kept
+                && !kept.blocks.is_empty()
+            {
+                put_back(&mut messages[reply.at], &kept);
+                replayed.push(key);
+            }
+        }
+    }
+    // Imperium edits history and loads tools mid-session, which fails the prefix check of these
+    // models, so the API is asked to drop what no longer fits instead of refusing the request.
+    let drops_blocks = !replayed.is_empty() && model.preserves_thinking;
+    if drops_blocks {
+        if body.get("thinking").is_none() {
+            body["thinking"] = json!({ "type": "adaptive" });
+        }
+        body["thinking"]["block_binding"] = json!({ "prefix_mismatch_behavior": "drop_block" });
+    }
+    body["messages"] = Value::Array(messages);
     Ok(Built {
         body,
         effort: named,
         effort_fitted,
+        replayed,
+        drops_blocks,
     })
+}
+
+fn has_results(message: &Value) -> bool {
+    message["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
+}
+
+/// Whether the turn a tool loop continues has its thinking: every reply of it with a call is
+/// kept, of this model, and the first of them thought.
+fn turn_is_whole(messages: &[Value], replies: &[Replied], model: &str) -> bool {
+    let start = messages
+        .iter()
+        .rposition(|message| message["role"] == "user" && !has_results(message))
+        .map_or(0, |at| at + 1);
+    let mut turn = replies.iter().filter(|reply| reply.at >= start).peekable();
+    turn.peek()
+        .and_then(|reply| reply.kept.as_ref())
+        .is_some_and(|(_, kept)| !kept.blocks.is_empty())
+        && turn.all(|reply| {
+            reply
+                .kept
+                .as_ref()
+                .is_some_and(|(_, kept)| kept.model == model)
+        })
+}
+
+/// Puts a reply's blocks where they stood between its text and its calls.
+fn put_back(message: &mut Value, kept: &Kept) {
+    let Some(content) = message["content"].as_array_mut() else {
+        return;
+    };
+    let text = content.first().is_some_and(|block| block["type"] == "text");
+    let rest = content.len();
+    for (inserted, placed) in kept.blocks.iter().enumerate() {
+        let at = usize::from(placed.after_text && text) + placed.calls_before;
+        content.insert(at.min(rest) + inserted, placed.block.clone());
+    }
 }
 
 /// `max_tokens`, which the API requires.
@@ -139,10 +210,28 @@ fn text_block(text: &str) -> Value {
     json!({ "type": "text", "text": mask(text) })
 }
 
+/// A history as the API takes it.
+struct Conversation {
+    system: Vec<Value>,
+    messages: Vec<Value>,
+    replies: Vec<Replied>,
+}
+
+/// An assistant message at `at`, with what is kept of the reply it was.
+struct Replied {
+    at: usize,
+    kept: Option<(Key, Arc<Kept>)>,
+}
+
 /// The system blocks and the messages. Every system message, wherever it is, joins `system`;
 /// consecutive user turns, tool results among them, become one message, results first.
-fn conversation(history: &[ChatMessage]) -> Result<(Vec<Value>, Vec<Value>), ModelError> {
+fn conversation(
+    history: &[ChatMessage],
+    replay_from: Option<&str>,
+) -> Result<Conversation, ModelError> {
     let mut system = Vec::new();
+    let mut replies = Vec::new();
+    let mut before = History::default();
     let mut messages: Vec<Value> = Vec::new();
     let mut ids = Ids::default();
     for message in history {
@@ -178,6 +267,17 @@ fn conversation(history: &[ChatMessage]) -> Result<(Vec<Value>, Vec<Value>), Mod
                 if blocks.is_empty() {
                     blocks.push(text_block(NO_ANSWER));
                 }
+                let kept = replay_from.and_then(|base_url| {
+                    let key = match tool_calls.first() {
+                        Some(call) => Key::call(base_url, &call.id),
+                        None => Key::text(base_url, &before, content.as_deref()?),
+                    };
+                    thinking::kept(&key).map(|kept| (key, kept))
+                });
+                replies.push(Replied {
+                    at: messages.len(),
+                    kept,
+                });
                 messages.push(json!({ "role": "assistant", "content": blocks }));
             }
             ChatMessage::Tool {
@@ -194,8 +294,13 @@ fn conversation(history: &[ChatMessage]) -> Result<(Vec<Value>, Vec<Value>), Mod
                 push_user(&mut messages, vec![block]);
             }
         }
+        before.add(message);
     }
-    Ok((system, messages))
+    Ok(Conversation {
+        system,
+        messages,
+        replies,
+    })
 }
 
 fn push_user(messages: &mut Vec<Value>, blocks: Vec<Value>) {

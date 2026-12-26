@@ -6,9 +6,8 @@
 use futures_util::StreamExt;
 
 use crate::chat::{
-    ChatRequest, Completion, Endpoint, ModelError, ReplyLimit, StreamDelta, is_of_context,
-    is_of_limit, is_of_messages_effort, knows_effort, knows_limit, remember_effort, remember_limit,
-    retry_after,
+    ChatRequest, Endpoint, ModelError, ReplyLimit, StreamDelta, is_of_context, is_of_limit,
+    is_of_messages_effort, knows_effort, knows_limit, remember_effort, remember_limit, retry_after,
 };
 use crate::client::{ChatClient, ChatFuture, SeamFuture};
 use crate::seam::{RequestSeam, SeamCompletion, ToolChoice};
@@ -17,7 +16,11 @@ use crate::sse::DataLines;
 pub(crate) mod models;
 mod request;
 mod stream;
+mod thinking;
 
+/// The beta that lets a request say what happens to a thinking block that fails the prefix
+/// check (platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
+const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// The API version sent with every request.
 const VERSION: &str = "2026-10-21";
 
@@ -56,13 +59,18 @@ impl AnthropicMessages {
             ReplyLimit::Least
         };
         let (mut effort_refused, mut limit_refused) = (None, false);
+        let mut replay_from = Some(self.endpoint.base_url.as_str());
         let (built, response) = loop {
-            let built = request::build(request, tool_choice, limit)?;
-            let error = match self.send(&built.body).await {
+            let built = request::build(request, tool_choice, limit, replay_from)?;
+            let error = match self.send(&built.body, built.drops_blocks).await {
                 Ok(response) => break (built, response),
                 Err(error) => error,
             };
-            if sets_limit && limit == ReplyLimit::Most && is_of_limit(&error) {
+            // Before the effort: such a refusal names thinking too.
+            if !built.replayed.is_empty() && is_of_thinking_blocks(&error) {
+                thinking::forget(&built.replayed);
+                replay_from = None;
+            } else if sets_limit && limit == ReplyLimit::Most && is_of_limit(&error) {
                 limit = ReplyLimit::Least;
                 // One that is too high beside this prompt may do for the next.
                 limit_refused = !is_of_context(&error);
@@ -81,7 +89,9 @@ impl AnthropicMessages {
         } else if limit_refused {
             remember_limit(&at, model);
         }
-        let completion = read(response, on_delta).await?;
+        let reply = read(response, on_delta).await?;
+        keep(&self.endpoint.base_url, request, &reply);
+        let completion = reply.completion;
         Ok(SeamCompletion {
             completion,
             logprobs: None,
@@ -92,13 +102,20 @@ impl AnthropicMessages {
     }
 
     /// Sends a request and returns its response once the server accepted it.
-    async fn send(&self, body: &serde_json::Value) -> Result<reqwest::Response, ModelError> {
+    async fn send(
+        &self,
+        body: &serde_json::Value,
+        binding: bool,
+    ) -> Result<reqwest::Response, ModelError> {
         let base_url = self.endpoint.base_url.trim_end_matches('/');
         let mut builder = self
             .http
             .post(format!("{base_url}/messages"))
             .header("anthropic-version", VERSION)
             .json(body);
+        if binding {
+            builder = builder.header("anthropic-beta", BINDING_BETA);
+        }
         if let Some(key) = &self.endpoint.api_key {
             builder = builder.bearer_auth(key);
         }
@@ -127,18 +144,64 @@ impl AnthropicMessages {
     }
 }
 
+/// Whether the API refused the thinking blocks a request sent back.
+fn is_of_thinking_blocks(error: &ModelError) -> bool {
+    let ModelError::Status {
+        status: 400, body, ..
+    } = error
+    else {
+        return false;
+    };
+    let body = body.to_ascii_lowercase();
+    [
+        "signature",
+        "cannot be modified",
+        "different conversation",
+        "block_binding",
+        "redacted_thinking",
+    ]
+    .iter()
+    .any(|sign| body.contains(sign))
+}
+
+/// Keeps a reply's thinking blocks for the requests that send it back.
+fn keep(base_url: &str, request: ChatRequest<'_>, reply: &stream::Decoded) {
+    let completion = &reply.completion;
+    if completion.finish_reason.as_deref() == Some("content_filter") {
+        return;
+    }
+    let key = match completion.tool_calls.first() {
+        Some(call) => thinking::Key::call(base_url, &call.id),
+        None if reply.thinking.is_empty() || completion.text.is_empty() => return,
+        None => {
+            let mut history = thinking::History::default();
+            for message in request.messages {
+                history.add(message);
+            }
+            thinking::Key::text(base_url, &history, &completion.text)
+        }
+    };
+    thinking::keep(
+        key,
+        thinking::Kept {
+            model: request.model.to_owned(),
+            blocks: reply.thinking.clone(),
+        },
+    );
+}
+
 /// Reads a reply's event stream.
 async fn read(
     response: reqwest::Response,
     on_delta: &mut (dyn FnMut(StreamDelta<'_>) + Send),
-) -> Result<Completion, ModelError> {
+) -> Result<stream::Decoded, ModelError> {
     let mut decoder = stream::Decoder::default();
     let mut lines = DataLines::default();
     let mut chunks = response.bytes_stream();
     while let Some(chunk) = chunks.next().await {
         for payload in lines.push(&chunk?) {
             if decoder.feed(&payload, on_delta)? {
-                return Ok(decoder.finish(on_delta)?.completion);
+                return decoder.finish(on_delta);
             }
         }
     }

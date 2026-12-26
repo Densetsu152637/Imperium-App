@@ -119,6 +119,7 @@ fn built(model: &str, effort: Option<Effort>, choice: ToolChoice) -> Built {
         request(model, &messages, &tools, effort),
         Some(&choice),
         ReplyLimit::Most,
+        None,
     )
     .unwrap()
 }
@@ -269,6 +270,7 @@ fn a_tool_choice_without_tools_is_not_sent() {
         request("claude-opus-4-8", &messages, &[], None),
         Some(&ToolChoice::Required),
         ReplyLimit::Most,
+        None,
     )
     .unwrap();
     assert!(sent.body.get("tool_choice").is_none() && sent.body.get("tools").is_none());
@@ -281,7 +283,7 @@ fn the_requests_own_limit_holds_and_the_least_one_is_small() {
     let of = |model, max_tokens, effort, limit| {
         let mut request = request(model, &messages, &[], effort);
         request.max_tokens = max_tokens;
-        build(request, None, limit).unwrap().body
+        build(request, None, limit, None).unwrap().body
     };
     let max = Some(Effort::Max);
     assert_eq!(
@@ -324,6 +326,7 @@ fn results_follow_their_calls_in_one_message_before_any_text() {
         request("claude-sonnet-4-6", &messages, &[], None),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap()
     .body;
@@ -365,6 +368,7 @@ fn an_id_repeated_across_turns_stays_unique_and_paired() {
         request("claude-sonnet-4-6", &messages, &[], None),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap()
     .body;
@@ -379,6 +383,7 @@ fn budget_thinking_is_left_out_while_a_tool_loop_goes_on() {
         request("claude-haiku-4-5", messages, &[], Some(Effort::High)),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap();
     assert!(sent.body.get("thinking").is_none());
@@ -388,6 +393,7 @@ fn budget_thinking_is_left_out_while_a_tool_loop_goes_on() {
         request("claude-opus-5-6", messages, &[], Some(Effort::High)),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap();
     assert_eq!(sent.body["thinking"], adaptive());
@@ -407,6 +413,7 @@ fn an_empty_answer_and_empty_user_message_are_given_text() {
         request("claude-opus-4-8", &messages, &[], None),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap()
     .body;
@@ -429,6 +436,7 @@ fn an_image_that_cannot_be_sent_is_a_clear_error_without_its_data() {
             request("claude-opus-4-8", &messages, &[], None),
             None,
             ReplyLimit::Most,
+            None,
         )
         .unwrap_err();
         assert!(
@@ -460,6 +468,7 @@ fn an_imperium_key_in_any_text_is_masked() {
         request("claude-opus-4-8", &messages, &[], None),
         None,
         ReplyLimit::Most,
+        None,
     )
     .unwrap()
     .body;

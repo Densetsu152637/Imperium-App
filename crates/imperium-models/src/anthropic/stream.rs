@@ -9,6 +9,7 @@ use std::time::Instant;
 use imperium_api::{FunctionCall, ToolCall, Usage};
 use serde_json::{Value, json};
 
+use super::thinking::Placed;
 use crate::chat::{Completion, ModelError, StreamDelta, stream_failure};
 
 /// What a refused reply says, so that the turn is not silently empty.
@@ -19,11 +20,7 @@ const REFUSED: &str = "[Claude declined to answer this request.]";
 pub(super) struct Decoded {
     pub(super) completion: Completion,
     /// The reply's `thinking` and `redacted_thinking` blocks, as they must be sent back.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "sent back once replay is added")
-    )]
-    pub(super) thinking: Vec<Value>,
+    pub(super) thinking: Vec<Placed>,
 }
 
 /// A content block still open.
@@ -38,6 +35,8 @@ enum Block {
     Thinking {
         text: String,
         signature: String,
+        after_text: bool,
+        calls_before: usize,
     },
     Other,
 }
@@ -84,7 +83,7 @@ pub(super) struct Decoder {
     text: String,
     tool_calls: Vec<ToolCall>,
     blocks: HashMap<u64, Block>,
-    thinking: Vec<Value>,
+    thinking: Vec<Placed>,
     tokens: Tokens,
     first_token: Option<Instant>,
     stop_reason: Option<String>,
@@ -159,9 +158,15 @@ impl Decoder {
             Some("thinking") => Block::Thinking {
                 text: owned("thinking"),
                 signature: owned("signature"),
+                after_text: !self.text.trim().is_empty(),
+                calls_before: self.tool_calls.len(),
             },
             Some("redacted_thinking") => {
-                self.thinking.push(block.clone());
+                self.thinking.push(Placed {
+                    after_text: !self.text.trim().is_empty(),
+                    calls_before: self.tool_calls.len(),
+                    block: block.clone(),
+                });
                 Block::Other
             }
             _ => Block::Other,
@@ -206,11 +211,20 @@ impl Decoder {
     fn stop(&mut self, index: u64) {
         match self.blocks.remove(&index) {
             Some(Block::Tool { at, start, json }) => self.arguments(at, &start, json),
-            Some(Block::Thinking { text, signature }) => self.thinking.push(json!({
-                "type": "thinking",
-                "thinking": text,
-                "signature": signature,
-            })),
+            Some(Block::Thinking {
+                text,
+                signature,
+                after_text,
+                calls_before,
+            }) => self.thinking.push(Placed {
+                after_text,
+                calls_before,
+                block: json!({
+                    "type": "thinking",
+                    "thinking": text,
+                    "signature": signature,
+                }),
+            }),
             Some(Block::Other) | None => {}
         }
     }
@@ -293,6 +307,10 @@ mod tests {
     use super::*;
     use crate::sse::DataLines;
 
+    fn blocks(reply: &Decoded) -> Vec<Value> {
+        reply.thinking.iter().map(|p| p.block.clone()).collect()
+    }
+
     fn decoded(fixture: &str) -> Decoded {
         let mut decoder = Decoder::default();
         let mut ignore = |_: StreamDelta<'_>| {};
@@ -308,7 +326,7 @@ mod tests {
     fn thinking_blocks_are_kept_as_they_arrived() {
         let reply = decoded(include_str!("../../tests/fixtures/anthropic/thinking.sse"));
         assert_eq!(
-            reply.thinking,
+            blocks(&reply),
             [json!({
                 "type": "thinking",
                 "thinking": "Compare both orders, then add tax.",
@@ -319,7 +337,7 @@ mod tests {
             "../../tests/fixtures/anthropic/redacted_thinking.sse"
         ));
         assert_eq!(
-            reply.thinking,
+            blocks(&reply),
             [json!({ "type": "redacted_thinking", "data": "EmwKAhgBEgy3va3pzix/LafPsn4a" })]
         );
     }

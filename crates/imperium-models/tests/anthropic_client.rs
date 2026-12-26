@@ -465,3 +465,238 @@ fn only_the_anthropic_kind_uses_it() {
     assert!(built("anthropic").starts_with("AnthropicMessages"));
     assert!(!built("anthropic").contains(KEY));
 }
+
+const LOOP: &str = include_str!("fixtures/anthropic/thinking_tool.sse");
+const TEXT: &str = include_str!("fixtures/anthropic/text.sse");
+const BETA: &str = "thinking-binding-controls-2026-08-01";
+
+fn thought() -> Value {
+    json!({
+        "type": "thinking",
+        "thinking": "I need the file.",
+        "signature": "EqQBCgIYAhIMtoolloopsignature",
+    })
+}
+
+/// Answers the first request with a thought and a tool call, later ones with text.
+async fn looping() -> (String, Kept) {
+    let first = AtomicBool::new(true);
+    serve(Arc::new(move |_: &Value| {
+        events(if first.swap(false, Ordering::SeqCst) {
+            LOOP
+        } else {
+            TEXT
+        })
+    }))
+    .await
+}
+
+async fn send(
+    client: &dyn ChatClient,
+    model: &str,
+    messages: &[ChatMessage],
+    effort: Option<Effort>,
+) -> Completion {
+    let tools = [ToolSpec {
+        name: "read_file".into(),
+        description: "Reads a file.".into(),
+        parameters: json!({ "type": "object" }),
+    }];
+    client
+        .stream(request(model, messages, &tools, effort), &mut |_| {})
+        .await
+        .unwrap()
+}
+
+/// The history after the reply to `asked` and the result of its call.
+fn after_call(asked: &[ChatMessage], reply: &Completion) -> Vec<ChatMessage> {
+    let mut messages = asked.to_vec();
+    messages.push(ChatMessage::Assistant {
+        content: (!reply.text.is_empty()).then(|| reply.text.clone()),
+        tool_calls: reply.tool_calls.clone(),
+    });
+    messages.push(ChatMessage::Tool {
+        tool_call_id: reply.tool_calls[0].id.clone(),
+        content: "hello".into(),
+    });
+    messages
+}
+
+fn holds_blocks(body: &Value) -> bool {
+    let body = body.to_string();
+    body.contains("\"thinking\":\"I need") || body.contains("toolloopsignature")
+}
+
+fn beta(headers: &HeaderMap) -> Option<&str> {
+    headers.get("anthropic-beta").and_then(|v| v.to_str().ok())
+}
+
+#[tokio::test]
+async fn a_tool_loop_sends_its_thinking_back_unchanged() {
+    let (base_url, kept) = looping().await;
+    let client = client(base_url);
+    let asked = [ChatMessage::user("read a.txt")];
+    let reply = send(
+        client.as_ref(),
+        "claude-opus-5-6",
+        &asked,
+        Some(Effort::High),
+    )
+    .await;
+    let messages = after_call(&asked, &reply);
+    send(
+        client.as_ref(),
+        "claude-opus-5-6",
+        &messages,
+        Some(Effort::High),
+    )
+    .await;
+    let kept = kept.lock().unwrap();
+    let (first, second) = (&kept.bodies[0], &kept.bodies[1]);
+    assert!(first["thinking"].get("block_binding").is_none());
+    assert_eq!(beta(&kept.headers[0]), None);
+    assert_eq!(second["messages"][1]["content"][0], thought());
+    assert_eq!(second["messages"][1]["content"][1]["type"], "tool_use");
+    assert_eq!(
+        second["thinking"]["block_binding"],
+        json!({ "prefix_mismatch_behavior": "drop_block" })
+    );
+    assert_eq!(beta(&kept.headers[1]), Some(BETA));
+}
+
+#[tokio::test]
+async fn an_edited_history_still_asks_for_blocks_to_be_dropped() {
+    let (base_url, kept) = looping().await;
+    let client = client(base_url);
+    let asked = [ChatMessage::user("read a.txt")];
+    let reply = send(client.as_ref(), "claude-sonnet-5-6", &asked, None).await;
+    let mut messages = after_call(&asked, &reply);
+    messages[0] = ChatMessage::user("[summarised]");
+    messages.insert(
+        0,
+        ChatMessage::System {
+            content: "New instructions.".into(),
+        },
+    );
+    send(client.as_ref(), "claude-sonnet-5-6", &messages, None).await;
+    let kept = kept.lock().unwrap();
+    let body = &kept.bodies[1];
+    assert!(holds_blocks(body));
+    // Adaptive by default: the field is there only to carry the setting.
+    assert_eq!(
+        body["thinking"],
+        json!({ "type": "adaptive",
+                "block_binding": { "prefix_mismatch_behavior": "drop_block" } })
+    );
+    assert_eq!(beta(&kept.headers[1]), Some(BETA));
+}
+
+#[tokio::test]
+async fn no_binding_goes_where_nothing_thinks_or_checks() {
+    for (model, effort, replayed) in [
+        ("claude-opus-4-8", None, false),
+        ("claude-opus-4-8", Some(Effort::High), true),
+        ("claude-haiku-4-5", Some(Effort::High), true),
+        ("claude-haiku-4-5", None, false),
+    ] {
+        let (base_url, kept) = looping().await;
+        let client = client(base_url);
+        let asked = [ChatMessage::user("read a.txt")];
+        let reply = send(client.as_ref(), model, &asked, effort).await;
+        send(client.as_ref(), model, &after_call(&asked, &reply), effort).await;
+        let kept = kept.lock().unwrap();
+        let body = &kept.bodies[1];
+        assert_eq!(holds_blocks(body), replayed, "{model} {effort:?}");
+        assert!(body["thinking"].get("block_binding").is_none(), "{model}");
+        assert_eq!(beta(&kept.headers[1]), None, "{model}");
+        if model == "claude-haiku-4-5" && replayed {
+            // Budget thinking stays on through a loop whose blocks are at hand.
+            assert_eq!(body["thinking"]["type"], "enabled");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_signature_is_retried_once_without_blocks() {
+    let first = AtomicBool::new(true);
+    let (base_url, kept) = serve(Arc::new(move |body: &Value| {
+        if first.swap(false, Ordering::SeqCst) {
+            events(LOOP)
+        } else if holds_blocks(body) {
+            bad_request(
+                "messages.1.content.0: Invalid `signature` in `thinking` block. The block is \
+                 bound to a different conversation.",
+            )
+        } else {
+            events(TEXT)
+        }
+    }))
+    .await;
+    let client = client(base_url);
+    let asked = [ChatMessage::user("read a.txt")];
+    let effort = Some(Effort::High);
+    let reply = send(client.as_ref(), "claude-opus-5-6", &asked, effort).await;
+    let messages = after_call(&asked, &reply);
+    send(client.as_ref(), "claude-opus-5-6", &messages, effort).await;
+    send(client.as_ref(), "claude-opus-5-6", &messages, effort).await;
+    let kept = kept.lock().unwrap();
+    assert_eq!(kept.bodies.len(), 4);
+    assert!(holds_blocks(&kept.bodies[1]));
+    for at in [2, 3] {
+        assert!(!holds_blocks(&kept.bodies[at]));
+        assert!(kept.bodies[at]["thinking"].get("block_binding").is_none());
+        assert_eq!(beta(&kept.headers[at]), None);
+        // The refusal was of the blocks, not of the effort.
+        assert_eq!(kept.bodies[at]["output_config"]["effort"], "high");
+    }
+}
+
+#[tokio::test]
+async fn another_provider_is_sent_no_claude_blocks() {
+    let (base_url, _) = looping().await;
+    let asked = [ChatMessage::user("read a.txt")];
+    let effort = Some(Effort::High);
+    let reply = send(client(base_url).as_ref(), "claude-opus-5-6", &asked, effort).await;
+    let (other, kept) = replying(TEXT).await;
+    send(
+        other.as_ref(),
+        "claude-opus-5-6",
+        &after_call(&asked, &reply),
+        effort,
+    )
+    .await;
+    assert!(!holds_blocks(&kept.lock().unwrap().bodies[0]));
+}
+
+#[tokio::test]
+async fn a_text_reply_gets_its_thinking_back_only_after_the_same_history() {
+    let first = AtomicBool::new(true);
+    let (base_url, kept) = serve(Arc::new(move |_: &Value| {
+        events(if first.swap(false, Ordering::SeqCst) {
+            include_str!("fixtures/anthropic/thinking.sse")
+        } else {
+            TEXT
+        })
+    }))
+    .await;
+    let client = client(base_url);
+    let asked = [ChatMessage::user("which is cheaper?")];
+    let reply = send(client.as_ref(), "claude-opus-5-6", &asked, None).await;
+    for question in ["which is cheaper?", "something else"] {
+        let messages = [
+            ChatMessage::user(question),
+            ChatMessage::Assistant {
+                content: Some(reply.text.clone()),
+                tool_calls: Vec::new(),
+            },
+            ChatMessage::user("thanks"),
+        ];
+        send(client.as_ref(), "claude-opus-5-6", &messages, None).await;
+    }
+    let kept = kept.lock().unwrap();
+    assert_eq!(
+        kept.bodies[1]["messages"][1]["content"][0]["type"],
+        "thinking"
+    );
+    assert_eq!(kept.bodies[2]["messages"][1]["content"][0]["type"], "text");
+}

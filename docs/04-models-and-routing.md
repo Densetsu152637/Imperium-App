@@ -2093,8 +2093,16 @@ kind = "anthropic"
 - The effort goes as `output_config.effort`, from a table of what each model takes: `max` is sent as
   `high` to Claude Opus 4.5, and Claude Sonnet and Haiku 4.5 and older get no effort.
 - Claude 4.6 and later, and models the table does not know, are asked for adaptive thinking with a
-  summarized display; 4.5 and older get the thinking budget of the table above, left out while a
-  tool loop goes on and on a forced tool call. Without an effort nothing about thinking is sent.
+  summarized display; 4.5 and older get the thinking budget of the table above, left out on a
+  forced tool call and in a tool loop whose earlier thinking is not at hand. Without an effort
+  nothing about thinking is sent.
+- Thinking blocks are sent back unchanged on later requests of the same conversation. They are
+  kept in the daemon's memory only, never in the journal, exports or logs, up to 512 replies and
+  16 MiB, so after a restart the earlier reasoning is gone. A text-only reply gets its blocks back
+  only while the history before it is unchanged. On models that check what came before a block
+  (Claude 5.1, 5.2, 5.5 and 5.6, and Haiku 5.5) the request asks for blocks that no longer fit to
+  be dropped (beta `thinking-binding-controls-2026-08-01`), since Imperium compacts history and
+  loads tools mid-session. A request whose blocks are refused is sent once more without them.
 - A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
   but not Haiku 5.5) and on models the table does not know.
 - No temperature or other sampling field, schema or log probability is sent: the API refuses or
@@ -2102,8 +2110,7 @@ kind = "anthropic"
 - `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
   limit or effort is retried once lower or without, as above.
 - The key is sent in `Authorization` to the configured host only; redirects are not followed.
-- Thinking blocks are not yet sent back on later requests, and prompt caching is not used, so long
-  tool loops cost more than they will and reason less from their earlier steps.
+- Prompt caching is not used yet, so long tool loops cost more than they will.
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn

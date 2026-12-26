@@ -21,11 +21,10 @@ pub(crate) struct Model {
     /// Takes the effort `max`.
     pub(crate) supports_max: bool,
     /// Thinks when the request has no `thinking` field.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the report of an off switch")
-    )]
     pub(crate) thinks_by_default: bool,
+    /// Runs the prefix check on thinking blocks sent back
+    /// (platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
+    pub(crate) preserves_thinking: bool,
     /// Takes a `tool_choice` of `any` or `tool`.
     pub(crate) forced_tool_ok: bool,
     /// The most tokens one reply may have, where Anthropic's table names it.
@@ -39,6 +38,7 @@ const NEWER: Model = Model {
     supports_effort: true,
     supports_max: true,
     thinks_by_default: true,
+    preserves_thinking: true,
     forced_tool_ok: false,
     max_output: None,
 };
@@ -49,6 +49,7 @@ const OLD: Model = Model {
     supports_effort: false,
     supports_max: false,
     thinks_by_default: false,
+    preserves_thinking: false,
     forced_tool_ok: true,
     max_output: None,
 };
@@ -91,7 +92,11 @@ fn kind(id: &str) -> Model {
         ..five
     };
     match (family, major, minor) {
-        ("fable" | "mythos", 5, 0) | ("opus" | "sonnet", 5, 0) | ("haiku", 5, 5) => five,
+        ("fable" | "mythos", 5, 0) | ("opus" | "sonnet", 5, 0) => five,
+        ("haiku", 5, 5) => Model {
+            preserves_thinking: true,
+            ..five
+        },
         ("fable" | "mythos", 5, 1 | 2) | ("opus" | "sonnet", 5, 5 | 6) => NEWER,
         ("opus", 4, 6..=8) | ("sonnet", 4, 6) => four,
         ("opus", 4, 5) => Model {
