@@ -41,19 +41,111 @@ pub struct MediaServiceSettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceTranscription {
-    /// The `[media.transcription]` endpoint, which may be hosted.
+    /// Unset: the `[media.transcription]` endpoint when one is configured, else local.
     #[default]
+    Auto,
+    /// The `[media.transcription]` endpoint, which may be hosted.
     Hosted,
     /// A whisper.cpp `whisper-server` the daemon runs on this machine ([`LocalWhisperSettings`]).
     Local,
 }
 
 /// `[voice]`: push-to-talk transcription (see docs/07-desktop-ui.md#attachments-and-voice-input-implemented).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct VoiceSettings {
     pub transcription: VoiceTranscription,
     pub local: LocalWhisperSettings,
+    /// A language tag, or `auto`.
+    pub language: String,
+    /// Live partial transcripts.
+    pub partials: HarnessMode,
+    pub input: VoiceInputSettings,
+    pub speak: VoiceSpeakSettings,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            transcription: VoiceTranscription::default(),
+            local: LocalWhisperSettings::default(),
+            language: "auto".into(),
+            partials: HarnessMode::Auto,
+            input: VoiceInputSettings::default(),
+            speak: VoiceSpeakSettings::default(),
+        }
+    }
+}
+
+/// How the recording key works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceInputMode {
+    #[default]
+    Push,
+    Toggle,
+}
+
+/// `[voice.input]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VoiceInputSettings {
+    pub mode: VoiceInputMode,
+    /// The recording shortcut; empty keeps the app's own.
+    pub key: String,
+    /// Toggle mode stops by itself after this long.
+    pub max_seconds: u32,
+}
+
+impl Default for VoiceInputSettings {
+    fn default() -> Self {
+        Self {
+            mode: VoiceInputMode::Push,
+            key: String::new(),
+            max_seconds: 120,
+        }
+    }
+}
+
+/// The engine that reads replies aloud; `auto` takes the first available.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEngine {
+    #[default]
+    Auto,
+    Kokoro,
+    Piper,
+    Os,
+    Hosted,
+}
+
+/// `[voice.speak]`: reading replies aloud.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VoiceSpeakSettings {
+    pub engine: VoiceEngine,
+    /// A voice id; empty is the engine's default.
+    pub voice: String,
+    /// Playback speed, 0.5 to 2.0.
+    pub rate: f64,
+    /// Read each finished reply of the focused session.
+    pub auto_read: bool,
+    pub read_code: bool,
+    /// `auto`, `off`, or a voice id.
+    pub personality_voice: String,
+}
+
+impl Default for VoiceSpeakSettings {
+    fn default() -> Self {
+        Self {
+            engine: VoiceEngine::Auto,
+            voice: String::new(),
+            rate: 1.0,
+            auto_read: false,
+            read_code: false,
+            personality_voice: "auto".into(),
+        }
+    }
 }
 
 /// `[voice.local]`: the supervised whisper.cpp server used when `voice.transcription = "local"`.

@@ -29,6 +29,15 @@ pub struct InitiativeSettings {
     pub read_forge: bool,
     /// Most issues and pull requests a review is shown, from all the environment's repositories.
     pub forge_max_items: u32,
+    /// Minutes a permission request or question of an unattended turn waits before it is
+    /// denied, unless the agent sets its own time; 0 never expires it.
+    pub request_expiry_min: u64,
+    /// Most characters of an agent's notes; 0 gives no notes tool and no notes text.
+    pub notes_max_chars: u32,
+    /// Reviews of different agents that may run side by side.
+    pub max_parallel_reviews: u32,
+    /// Keep the computer awake while an agent turn or review runs.
+    pub keep_awake: bool,
 }
 
 impl Default for InitiativeSettings {
@@ -44,6 +53,10 @@ impl Default for InitiativeSettings {
             review_timeout_s: 1800,
             read_forge: true,
             forge_max_items: 15,
+            request_expiry_min: 30,
+            notes_max_chars: 4000,
+            max_parallel_reviews: 1,
+            keep_awake: false,
         }
     }
 }
@@ -168,6 +181,15 @@ pub struct ActionSettings {
     pub timeout_s: Option<u64>,
 }
 
+/// `workflow.triggers`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowTriggers {
+    #[default]
+    On,
+    Off,
+}
+
 /// Workflow packs and context retrieval (see docs/18-workflow-contract.md).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -179,6 +201,10 @@ pub struct WorkflowSettings {
     pub enforce: Enforce,
     /// With no `packs`, use the bundled Imperium Doctrine snapshot.
     pub default_pack: bool,
+    /// Workflow runs that execute at once; further runs queue.
+    pub max_concurrent_runs: u32,
+    /// Whether a phrase in the user's own message may offer a workflow run.
+    pub triggers: WorkflowTriggers,
 }
 
 impl Default for WorkflowSettings {
@@ -188,6 +214,8 @@ impl Default for WorkflowSettings {
             packs: Vec::new(),
             enforce: Enforce::Warn,
             default_pack: true,
+            max_concurrent_runs: 1,
+            triggers: WorkflowTriggers::On,
         }
     }
 }

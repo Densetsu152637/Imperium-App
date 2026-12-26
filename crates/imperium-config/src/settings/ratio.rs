@@ -27,6 +27,8 @@ pub struct RatioSettings {
     pub authored: RatioAuthored,
     /// Most live harness positions streamed to a client per second (at most 60).
     pub live_view_rate: u32,
+    /// Keep a running turn's tape in the session's data folder, so it can resume.
+    pub resume: bool,
 }
 
 impl Default for RatioSettings {
@@ -42,6 +44,7 @@ impl Default for RatioSettings {
             limits: RatioLimits::default(),
             authored: RatioAuthored::default(),
             live_view_rate: 10,
+            resume: false,
         }
     }
 }

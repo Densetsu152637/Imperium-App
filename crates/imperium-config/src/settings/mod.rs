@@ -18,6 +18,7 @@ mod knowledge;
 mod media;
 mod memory;
 mod models;
+mod platform;
 mod ratio;
 mod remote;
 mod routing;
@@ -40,6 +41,7 @@ pub use self::knowledge::*;
 pub use self::media::*;
 pub use self::memory::*;
 pub use self::models::*;
+pub use self::platform::*;
 pub use self::ratio::*;
 pub use self::remote::*;
 pub use self::routing::*;
@@ -175,6 +177,14 @@ pub struct Settings {
     /// docs/05-tools-and-isolation.md#resource-caps-implemented-in-part).
     #[serde(default)]
     pub limits: crate::LimitsSettings,
+    #[serde(default)]
+    pub scheduler: SchedulerSettings,
+    #[serde(default)]
+    pub profile: ProfileSettings,
+    #[serde(default)]
+    pub pool: PoolSettings,
+    #[serde(default)]
+    pub editor: EditorSettings,
 }
 
 impl Settings {
@@ -555,6 +565,9 @@ impl Settings {
         }
         if self.voice.local.start_timeout_s == 0 {
             return Err("voice.local.start_timeout_s must be at least 1".into());
+        }
+        if !(0.5..=2.0).contains(&self.voice.speak.rate) {
+            return Err("voice.speak.rate must be between 0.5 and 2.0".into());
         }
         if !matches!(self.web.robots.as_str(), "respect" | "off") {
             return Err("web.robots must be respect or off".into());

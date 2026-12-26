@@ -1,5 +1,14 @@
 use super::*;
 
+/// `memory.consolidate`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryConsolidate {
+    #[default]
+    Off,
+    On,
+}
+
 /// Global memory and environments' `Memory.md` (see docs/17-memory.md).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -13,6 +22,8 @@ pub struct MemorySettings {
     pub max_recall_tokens: usize,
     /// Index session journals in the background for `session.search` and offer agents the
     /// `search_sessions` tool.
+    /// Consolidate memories in the background (model calls).
+    pub consolidate: MemoryConsolidate,
     pub session_search: bool,
     /// Which sessions an agent's `search_sessions` reaches: its own environment, or every
     /// environment.
@@ -32,6 +43,7 @@ impl Default for MemorySettings {
             recall: true,
             max_index_tokens: 1500,
             max_recall_tokens: 1500,
+            consolidate: MemoryConsolidate::Off,
             session_search: true,
             session_search_scope: SessionSearchScope::Environment,
             embedding_model: String::new(),

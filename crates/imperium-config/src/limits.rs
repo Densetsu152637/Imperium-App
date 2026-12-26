@@ -243,6 +243,8 @@ pub struct LimitsSettings {
     pub hooks: ClassLimits,
     pub browser: ClassLimits,
     pub internal: ClassLimits,
+    /// Language servers.
+    pub lsp: ClassLimits,
     pub models: ModelLimits,
     pub session: GroupLimits,
     pub total: GroupLimits,
@@ -281,6 +283,7 @@ pub struct Effective {
     pub hooks: ClassCaps,
     pub browser: ClassCaps,
     pub internal: ClassCaps,
+    pub lsp: ClassCaps,
     pub session: GroupCaps,
     pub total: GroupCaps,
     pub watchdog_enabled: bool,
@@ -382,6 +385,14 @@ impl LimitsSettings {
             128,
             INTERNAL_TASKS_PER_PROCESS,
         );
+        let lsp = class_caps(
+            self.lsp.memory_mb,
+            self.lsp.processes,
+            self.lsp.cpu_percent,
+            4 * GIB,
+            128,
+            INTERNAL_TASKS_PER_PROCESS,
+        );
         let reserve_bytes = match self.watchdog.reserve_mb {
             Cap::Auto => (ram_bytes / 100 * 8).max(2 * GIB),
             Cap::Value(value) => mib(value),
@@ -443,6 +454,7 @@ impl LimitsSettings {
             hooks,
             browser,
             internal,
+            lsp,
             session,
             total,
             watchdog_enabled: self.watchdog.enabled,
@@ -482,6 +494,7 @@ impl LimitsSettings {
             ("hooks", &self.hooks),
             ("browser", &self.browser),
             ("internal", &self.internal),
+            ("lsp", &self.lsp),
         ] {
             memory(&format!("{name}.memory_mb"), class.memory_mb)?;
             processes(&format!("{name}.processes"), class.processes)?;
@@ -593,6 +606,7 @@ impl Effective {
             && class(&self.hooks, &base.hooks)
             && class(&self.browser, &base.browser)
             && class(&self.internal, &base.internal)
+            && class(&self.lsp, &base.lsp)
             && group(&self.session, &base.session)
             && group(&self.total, &base.total)
             && (self.watchdog_enabled || !base.watchdog_enabled)
@@ -626,6 +640,7 @@ impl Effective {
         raise(&mut raised, "hooks", &self.hooks, &old.hooks);
         raise(&mut raised, "browser", &self.browser, &old.browser);
         raise(&mut raised, "internal", &self.internal, &old.internal);
+        raise(&mut raised, "lsp", &self.lsp, &old.lsp);
         for (name, caps) in &self.servers {
             raise(
                 &mut raised,
