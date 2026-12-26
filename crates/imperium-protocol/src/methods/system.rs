@@ -213,6 +213,50 @@ pub struct PingResult {
     pub uptime_ms: u64,
 }
 
+/// `daemon.autostart_get`: whether the daemon starts at login. Added in protocol 0.131.
+#[derive(Debug)]
+pub struct DaemonAutostartGet;
+
+impl Method for DaemonAutostartGet {
+    const NAME: &'static str = "daemon.autostart_get";
+    type Params = DaemonAutostartGetParams;
+    type Result = DaemonAutostart;
+}
+
+/// No parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostartGetParams {}
+
+/// `daemon.autostart_set`: turns start at login on or off; only the user may. Added in protocol 0.131.
+#[derive(Debug)]
+pub struct DaemonAutostartSet;
+
+impl Method for DaemonAutostartSet {
+    const NAME: &'static str = "daemon.autostart_set";
+    type Params = DaemonAutostartSetParams;
+    type Result = DaemonAutostart;
+}
+
+/// The wanted state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostartSetParams {
+    pub enabled: bool,
+}
+
+/// Start at login.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DaemonAutostart {
+    /// It starts at login.
+    #[serde(default)]
+    pub enabled: bool,
+    /// This system can be set up to.
+    #[serde(default)]
+    pub supported: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -218,6 +218,8 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),
+        last_outcome: Default::default(),
+        last_outcome_reason: Default::default(),
     }
 }
 

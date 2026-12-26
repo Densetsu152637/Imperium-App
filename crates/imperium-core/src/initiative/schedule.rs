@@ -154,6 +154,7 @@ pub(crate) fn state(
         max_per_day: settings.initiative.max_sessions_per_day,
         running: book.running(&agent.id),
         max_concurrent: settings.initiative.max_concurrent,
+        note_proposals: Default::default(),
     }
 }
 
@@ -185,6 +186,11 @@ pub(super) fn notice(
             title,
             body,
             session_id,
+            id: Default::default(),
+            count: Default::default(),
+            created_at: Default::default(),
+            read: Default::default(),
+            actions: Default::default(),
         },
     );
 }

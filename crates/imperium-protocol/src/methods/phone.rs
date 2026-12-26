@@ -18,6 +18,10 @@ pub struct PhonePairParams {
     #[serde(default)]
     #[ts(optional)]
     pub new_certificate: Option<bool>,
+    /// Extra scopes to grant, such as `resume` (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub scopes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

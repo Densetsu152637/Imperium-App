@@ -56,6 +56,25 @@ pub struct ScheduleRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub task: Option<ScheduleTask>,
+    /// What became of the last message the schedule sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_outcome: Option<ScheduleOutcome>,
+    /// Why it was not delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_outcome_reason: Option<String>,
+}
+
+/// Where a schedule's message to an agent went (protocol 0.131).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ScheduleOutcome {
+    Delivered,
+    /// Kept for a stopped or paused agent.
+    Held,
+    NotDelivered,
 }
 
 /// `schedules.run`: start a schedule now.
@@ -481,6 +500,30 @@ pub struct ApprovalInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_id: Option<String>,
+    /// The request in the session, keying the waiting item (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub request_id: Option<u64>,
+    /// The environment of the persistent agent whose turn asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
+    /// That persistent agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub persistent_agent_id: Option<String>,
+    /// Its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_name: Option<String>,
+    /// When it is denied unanswered (RFC 3339); none never expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expires_at: Option<String>,
+    /// For a `question` request, the questions asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::session::Question>>", optional)]
+    pub questions: Vec<crate::session::Question>,
 }
 
 /// `approvals.list`: pending approval requests.
@@ -524,6 +567,14 @@ pub struct ApprovalRespondParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text: Option<String>,
+    /// With a decline, told to the model (protocol 0.131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub comment: Option<String>,
+    /// With `approve`, the answers to a `question` request, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub answers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

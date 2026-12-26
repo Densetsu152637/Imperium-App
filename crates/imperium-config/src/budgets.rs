@@ -167,6 +167,11 @@ impl BudgetSettings {
                 ) => {
                     return Err(format!("budget {id:?} needs a target for its scope"));
                 }
+                // Refused until the daemon counts usage per agent: an accepted limit that is
+                // not enforced would mislead.
+                (BudgetScope::Agent, _) => {
+                    return Err(format!("budget {id:?}: agent budgets are not enforced yet"));
+                }
                 _ => {}
             }
             if budget.scope == BudgetScope::Source && !SOURCES.contains(&target) {
@@ -301,6 +306,7 @@ fn budget_value(budget: &Budget) -> Value {
         BudgetScope::Endpoint => "endpoint",
         BudgetScope::Model => "model",
         BudgetScope::Source => "source",
+        BudgetScope::Agent => "agent",
     };
     table.insert("scope", scope.into());
     if !budget.target.trim().is_empty() {

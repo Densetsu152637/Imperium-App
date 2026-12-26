@@ -184,6 +184,7 @@ mod tests {
             max_per_day: 2,
             running: 0,
             max_concurrent: 1,
+            note_proposals: Default::default(),
         };
         let text = describe(&state);
         assert!(text.contains("initiative: act"), "{text}");

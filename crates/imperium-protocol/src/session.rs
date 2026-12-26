@@ -203,6 +203,23 @@ pub enum SessionEvent {
         request_id: u64,
         reason: String,
     },
+    /// A permission request was answered or expired, from any client, so the rest can close
+    /// it (protocol 0.131).
+    PermissionResolved {
+        #[ts(type = "number")]
+        request_id: u64,
+    },
+    /// A finished plan waits for the user's review (protocol 0.131).
+    PlanReviewRequested {
+        #[ts(type = "number")]
+        request_id: u64,
+        plan: String,
+    },
+    /// A plan review is over, however it ended (protocol 0.131).
+    PlanReviewResolved {
+        #[ts(type = "number")]
+        request_id: u64,
+    },
     /// A tool call finished, failed, or was denied. `output` is truncated for display.
     ToolFinished {
         call_id: String,
@@ -727,6 +744,25 @@ pub enum SessionEvent {
     },
 }
 
+/// Who a turn is for (protocol 0.131). Only the daemon sets it, and it never changes the
+/// permission mode a turn runs with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TurnPriority {
+    /// The user is waiting for it.
+    #[default]
+    User,
+    /// Work nobody is waiting for (a schedule, a review): it gives way to the user.
+    Unattended,
+}
+
+impl TurnPriority {
+    pub fn is_user(&self) -> bool {
+        *self == TurnPriority::User
+    }
+}
+
 /// A message waiting for an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -748,6 +784,22 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub user_typed: bool,
+    /// Set by the daemon; `user` when absent.
+    #[serde(default, skip_serializing_if = "TurnPriority::is_user")]
+    #[ts(as = "Option<TurnPriority>", optional)]
+    pub priority: TurnPriority,
+    /// Who sent it (a schedule or agent id); only messages of one sender are merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender: Option<String>,
+    /// How many merged messages it stands for; 0 and 1 both mean one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub count: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A file attached to a user message: staged with `session.attach`, then sent with

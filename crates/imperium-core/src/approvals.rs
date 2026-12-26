@@ -166,6 +166,12 @@ impl Approvals {
             text,
             session_id,
             agent_id,
+            request_id: Default::default(),
+            environment_id: Default::default(),
+            persistent_agent_id: Default::default(),
+            agent_name: Default::default(),
+            expires_at: Default::default(),
+            questions: Default::default(),
         };
         // The pet is told the request's id, or the session it stands for, and nothing it says.
         let pet = daemon

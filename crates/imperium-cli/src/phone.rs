@@ -64,6 +64,7 @@ pub fn pair(new_certificate: bool, qr: Option<QrRequest>) -> anyhow::Result<()> 
         let result = client
             .call::<PhonePair>(PhonePairParams {
                 new_certificate: new_certificate.then_some(true),
+                scopes: Default::default(),
             })
             .await?;
         if new_certificate && result.fingerprint.is_some() {

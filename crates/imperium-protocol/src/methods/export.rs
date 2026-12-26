@@ -303,6 +303,7 @@ pub struct SessionCreateParams {
     /// configuration, and only the user selects one (`-32005` to anyone else). Added in 0.103.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    #[serde(rename = "profile", alias = "harness")]
     pub harness: Option<String>,
     /// Ask for the session's caller key (`SessionCreateResult.caller_key`): the right to allow
     /// this session's permission requests, and only this session's, from any later connection

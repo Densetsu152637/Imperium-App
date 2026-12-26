@@ -515,6 +515,13 @@ impl Environments {
                 permissions: AgentPermissions::default(),
                 model: None,
                 start_error: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
+                status: Default::default(),
+                deleted_at: Default::default(),
             });
             Ok(())
         })?;
@@ -1135,6 +1142,13 @@ fn default_agent(session_id: Option<String>) -> Result<EnvironmentAgent, getrand
         permissions: AgentPermissions::default(),
         model: None,
         start_error: None,
+        permission_mode: Default::default(),
+        effort: Default::default(),
+        request_expiry_minutes: Default::default(),
+        max_concurrent: Default::default(),
+        max_per_day: Default::default(),
+        status: Default::default(),
+        deleted_at: Default::default(),
     })
 }
 

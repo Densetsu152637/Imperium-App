@@ -628,6 +628,8 @@ fn applies(budget: &Budget, origin: Origin<'_>) -> bool {
         BudgetScope::Endpoint => origin.spec.is_some_and(|spec| endpoint(spec) == target),
         BudgetScope::Model => origin.spec == Some(target),
         BudgetScope::Source => origin.source == Some(target),
+        // Calls carry no agent yet, and such a budget is refused when it is set.
+        BudgetScope::Agent => false,
     }
 }
 
@@ -818,7 +820,7 @@ fn label(state: &DaemonState, budget: &Budget) -> String {
             .environments()
             .find(&budget.target)
             .map_or_else(|_| budget.target.clone(), |env| env.name),
-        BudgetScope::Endpoint | BudgetScope::Model => budget.target.clone(),
+        BudgetScope::Endpoint | BudgetScope::Model | BudgetScope::Agent => budget.target.clone(),
         BudgetScope::Source if budget.target == SOURCE_API => "API calls".to_string(),
         BudgetScope::Source if budget.target == SOURCE_AUTOFIX => "Auto-fix wakes".to_string(),
         BudgetScope::Source => budget.target.clone(),
@@ -948,6 +950,7 @@ pub(crate) fn usage(
                 amount(t, key)
             })
             .collect(),
+        agents: Default::default(),
     })
 }
 

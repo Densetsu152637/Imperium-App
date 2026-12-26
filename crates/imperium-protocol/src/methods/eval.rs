@@ -140,6 +140,7 @@ pub struct EvalOptions {
     /// the user's own configuration sets `ratio.enabled = false`. Added in protocol 0.79; an
     /// older daemon ignores it.
     #[serde(default)]
+    #[serde(rename = "profile", alias = "harness")]
     pub harness: Option<String>,
     /// The run's mode (`imperium run --mode`): `chat` runs the native loop, `code` the harness
     /// `harness` names, else the user's code harness (`harness.select`, else `std:default`).
@@ -175,9 +176,11 @@ pub struct EvalOptions {
     /// names still wins, unless `force_subagent_harness`. Added in [`EVAL_COMPLETE_PROTOCOL`],
     /// with that field; the CLI refuses an older daemon when either is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "subagent_profile", alias = "subagent_harness")]
     pub subagent_harness: Option<String>,
     /// `subagent_harness` replaces the harness a call or an agent file names, too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "force_subagent_profile", alias = "force_subagent_harness")]
     pub force_subagent_harness: bool,
 }
 

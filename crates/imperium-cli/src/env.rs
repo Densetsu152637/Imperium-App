@@ -186,7 +186,10 @@ pub fn agent_list(env: String) -> anyhow::Result<()> {
         let (mut client, _) = connect().await?;
         let environment_id = resolve(&mut client, &env).await?.id;
         let result = client
-            .call::<EnvironmentAgentList>(EnvironmentAgentListParams { environment_id })
+            .call::<EnvironmentAgentList>(EnvironmentAgentListParams {
+                environment_id,
+                include_deleted: Default::default(),
+            })
             .await?;
         if result.agents.is_empty() {
             println!("No persistent agents. Add one with: imperium env agent add <env> <name>");
@@ -288,6 +291,11 @@ pub fn agent_add(
                 initiative,
                 permissions,
                 model: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
             })
             .await?;
         print!("{}", describe_agent(&agent.agent));
@@ -329,6 +337,11 @@ pub fn agent_set(
                 initiative,
                 permissions,
                 model: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
             })
             .await?;
         print!("{}", describe_agent(&agent.agent));
@@ -380,6 +393,7 @@ pub(crate) async fn resolve_agent(
     let result = client
         .call::<EnvironmentAgentList>(EnvironmentAgentListParams {
             environment_id: environment_id.to_string(),
+            include_deleted: Default::default(),
         })
         .await?;
     result
@@ -634,6 +648,13 @@ mod tests {
                 permissions: AgentPermissions::default(),
                 model: None,
                 start_error: None,
+                permission_mode: Default::default(),
+                effort: Default::default(),
+                request_expiry_minutes: Default::default(),
+                max_concurrent: Default::default(),
+                max_per_day: Default::default(),
+                status: Default::default(),
+                deleted_at: Default::default(),
             });
         let shown = describe(&remote);
         assert!(shown.contains("runtime: wsl Ubuntu") && shown.contains("agent Planner"));

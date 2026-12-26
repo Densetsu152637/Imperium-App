@@ -3149,6 +3149,8 @@ async fn answer_approval(user: &mut Client, approve: bool) {
                     id: request.id,
                     approve,
                     text: None,
+                    comment: Default::default(),
+                    answers: Default::default(),
                 })
                 .await
                 .unwrap();

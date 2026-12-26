@@ -354,6 +354,9 @@ impl Inboxes {
             steer,
             attachments,
             user_typed: false,
+            priority: Default::default(),
+            sender: Default::default(),
+            count: Default::default(),
         };
         self.get(agent_id)?.push(message.clone())?;
         Ok(message)
@@ -468,6 +471,9 @@ mod tests {
             steer,
             attachments: Vec::new(),
             user_typed: false,
+            priority: Default::default(),
+            sender: Default::default(),
+            count: Default::default(),
         }
     }
 

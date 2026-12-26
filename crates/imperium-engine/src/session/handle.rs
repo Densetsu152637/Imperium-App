@@ -591,6 +591,9 @@ impl Session {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             }))
             .map_err(|_| SessionClosed)
     }
@@ -645,6 +648,9 @@ impl Session {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed: false,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             }))
             .map_err(|_| QueueError::Closed)
     }
@@ -694,6 +700,9 @@ impl Session {
                         steer,
                         attachments,
                         user_typed,
+                        priority: Default::default(),
+                        sender: Default::default(),
+                        count: Default::default(),
                     }))
                     .map_err(|_| QueueError::Closed)?;
                 Ok(id)

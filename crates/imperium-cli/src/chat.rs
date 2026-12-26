@@ -1372,7 +1372,12 @@ impl Chat {
             // queue on /queue.
             SessionEvent::ModelChanged { .. }
             | SessionEvent::ContextCompacted { .. }
-            | SessionEvent::QueueChanged { .. } => {}
+            | SessionEvent::QueueChanged { .. }
+            // Nothing sends these yet; a client that shows plan reviews or resolved requests
+            // handles them.
+            | SessionEvent::PermissionResolved { .. }
+            | SessionEvent::PlanReviewRequested { .. }
+            | SessionEvent::PlanReviewResolved { .. } => {}
             // Escalation's ledger and life cycle; a notice tells of a takeover, and there is no
             // view of the rest yet.
             SessionEvent::AgentRejected { .. }
@@ -2803,6 +2808,9 @@ mod tests {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed: true,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             },
             QueuedMessage {
                 id: "q2".into(),
@@ -2810,6 +2818,9 @@ mod tests {
                 steer: true,
                 attachments: Vec::new(),
                 user_typed: true,
+                priority: Default::default(),
+                sender: Default::default(),
+                count: Default::default(),
             },
         ];
         assert_eq!(

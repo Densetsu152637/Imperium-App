@@ -202,6 +202,8 @@ impl Scheduler {
                     name: None,
                     origin: Some(ScheduleOrigin::Config),
                     task: None,
+                    last_outcome: Default::default(),
+                    last_outcome_reason: Default::default(),
                 }
             })
             .chain(stored.into_iter().map(store::row))
