@@ -1,5 +1,3 @@
-use imperium_api::{ToolCheck, ToolContext, ToolFuture, ToolSpec};
-
 use super::*;
 
 /// The isolation tier commands run under, from `[isolation]`.
@@ -49,64 +47,6 @@ pub(super) fn bundled_pack() -> Option<PathBuf> {
     candidates
         .into_iter()
         .find(|candidate| candidate.join("AGENTS.md").is_file())
-}
-
-/// Tells every agent of a session, subagents included, how to reach the bundled pack: by
-/// reference. The pack's folder is not named, as file tools refuse it and commands may not use
-/// it without asking, so its scripts are not for the agent to run.
-#[derive(Debug)]
-pub(super) struct BundledPackNote(String);
-
-impl BundledPackNote {
-    /// The note for a session whose packs are `index`: `None` unless the bundled pack is one of
-    /// them.
-    pub(super) fn of(index: &ContextIndex) -> Option<Self> {
-        let bundled = bundled_pack()?;
-        let bundled = bundled.to_string_lossy();
-        index
-            .packs()
-            .iter()
-            .find(|active| same_path(&active.root.to_string_lossy(), &bundled))
-            .map(|pack| Self(pack_note(&pack.name)))
-    }
-}
-
-impl ToolProvider for BundledPackNote {
-    fn instructions(&self) -> Option<&str> {
-        Some(&self.0)
-    }
-
-    fn specs(&self) -> Vec<ToolSpec> {
-        Vec::new()
-    }
-
-    fn handles(&self, _name: &str) -> bool {
-        false
-    }
-
-    fn check(&self, name: &str, _arguments: &str) -> Result<ToolCheck, String> {
-        Err(format!("there is no tool {name}"))
-    }
-
-    fn call<'a>(
-        &'a self,
-        _context: &'a ToolContext<'a>,
-        name: &'a str,
-        _arguments: &'a str,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move { Err(format!("there is no tool {name}")) })
-    }
-}
-
-/// One line about reading the bundled pack `name`, without its folder.
-fn pack_note(name: &str) -> String {
-    format!(
-        "Read the files of the workflow pack {name} only by reference (`{name}:<path>` or \
-         `skill:...`, as its links give them) with context_load. Its installed folder is not open \
-         to file tools or commands, so the pack's own scripts (`node scripts/...`, `workflows/*.js`) \
-         cannot run here: where its text says to run one, do that step with your own tools, or say \
-         that it was not done."
-    )
 }
 
 /// Where files shipped with Imperium may be, most specific first: the folder named by

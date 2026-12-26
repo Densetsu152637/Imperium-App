@@ -83,10 +83,7 @@ impl Pack {
     /// name, or, without one, the plain path. Both close the link and leave a note behind it.
     fn host_script(&self, resolved: &str) -> Option<String> {
         let path = resolved.split_once('#').map_or(resolved, |(path, _)| path);
-        let name = path.strip_prefix("workflows/")?.strip_suffix(".js")?;
-        if name.contains('/') {
-            return None;
-        }
+        let name = workflow_script(path)?;
         Some(match self.ratio_packages.get(name) {
             Some(ratio) => format!(
                 "{}:{ratio}) (the Ratio orchestration of this job; {path} is for another host and \
@@ -98,6 +95,13 @@ impl Pack {
             ),
         })
     }
+}
+
+/// The name of the workflow script at `path` in a pack (`workflows/<name>.js`), which needs
+/// another host's workflow runner.
+pub(crate) fn workflow_script(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("workflows/")?.strip_suffix(".js")?;
+    (!name.contains('/')).then_some(name)
 }
 
 #[cfg(test)]
