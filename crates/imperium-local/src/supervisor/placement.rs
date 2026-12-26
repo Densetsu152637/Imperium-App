@@ -61,7 +61,15 @@ impl Supervisor {
             let Some(least) = at(floor) else {
                 return full;
             };
-            let keep = |p: &Placement| !least.all_layers_on_gpu || p.all_layers_on_gpu;
+            // A model that is split either way keeps the layers a working context leaves it.
+            let layers = if cpu || least.all_layers_on_gpu || !moe_fit::keeps_layers(&launch) {
+                0
+            } else {
+                moe_fit::layers_kept(floor, launch.pool_tokens, at)
+            };
+            let keep = |p: &Placement| {
+                (!least.all_layers_on_gpu || p.all_layers_on_gpu) && p.gpu_layers >= layers
+            };
             if full.as_ref().is_some_and(keep) {
                 return full;
             }

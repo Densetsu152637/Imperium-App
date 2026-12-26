@@ -617,12 +617,13 @@ const CAUSE_MAX_CHARS: usize = 300;
 /// loader is known to fail with, then the last line that mentions an error. The generic lines
 /// that only say loading failed are never the cause.
 pub fn load_failure_cause(log: &str) -> Option<String> {
-    const KNOWN: [&str; 5] = [
+    const KNOWN: [&str; 6] = [
         "check_tensor_dims",
         "unknown pre-tokenizer type",
         "unknown model architecture",
         "wrong number of tensors",
         "failed to allocate",
+        "out of memory",
     ];
     const GENERIC: [&str; 3] = [
         "exiting due to model loading error",

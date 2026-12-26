@@ -375,7 +375,7 @@ fn add_dir(files: &[&Found], scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf
                 .push(skip(format!("split model is missing {}", part.display())));
             continue;
         }
-        let info = match read_info(path) {
+        let mut info = match read_info(path) {
             Ok(info) => info,
             Err(error) => {
                 scan.skipped
@@ -393,6 +393,15 @@ fn add_dir(files: &[&Found], scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf
                 first.display()
             )));
             continue;
+        }
+        // The first part's table lists only its own tensors. A later part that cannot be read
+        // leaves its tensors counted as ones the GPU may take, as before.
+        for part in part_paths.iter().skip(1) {
+            if let Ok(part) = read_info(part) {
+                info.host_tensor_bytes = info
+                    .host_tensor_bytes
+                    .saturating_add(part.host_tensor_bytes);
+            }
         }
         ids.insert(id.clone(), path.to_path_buf());
         scan.models.push(LocalModel {
@@ -648,6 +657,27 @@ mod tests {
             let model = scanned(file, &[("general.name", V::Str("Base"))]);
             assert_eq!(model.refusals_removed().as_deref(), expected, "{file}");
         }
+    }
+
+    #[test]
+    fn the_input_tables_of_every_part_are_added_up() {
+        use crate::gguf::fixture::with_tensors;
+        let root = tempfile::tempdir().unwrap();
+        let pairs = [
+            ("general.architecture", V::Str("llama")),
+            ("llama.block_count", V::U32(1)),
+        ];
+        // 256 x 4 values of q4_K: 144 bytes for each 256.
+        let table: [(&str, &[u64], u32); 1] = [("per_layer_token_embd.weight", &[256, 4], 12)];
+        for n in 1..=2 {
+            fs::write(
+                root.path().join(format!("big-{n:05}-of-00002.gguf")),
+                with_tensors(&pairs, &table),
+            )
+            .unwrap();
+        }
+        let scan = scan(&[root.path().to_path_buf()]);
+        assert_eq!(scan.models[0].info.host_tensor_bytes, 2 * 4 * 144);
     }
 
     #[test]

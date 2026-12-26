@@ -69,6 +69,8 @@ pub struct PoolMemory {
     /// No restart to the GPU within this long of a load ([`GROW_DWELL`]).
     pub(crate) promote_dwell: Duration,
     pools: HashMap<String, (u32, tokio::time::Instant)>,
+    /// The largest call of each model lately: what a pool must hold for its agents to go on.
+    calls: HashMap<String, (u32, tokio::time::Instant)>,
     loads: HashMap<String, tokio::time::Instant>,
     restarts: HashMap<String, (Restart, tokio::time::Instant)>,
 }
@@ -79,6 +81,7 @@ impl Default for PoolMemory {
             remember_for: REMEMBER_POOL_FOR,
             promote_dwell: GROW_DWELL,
             pools: HashMap::new(),
+            calls: HashMap::new(),
             loads: HashMap::new(),
             restarts: HashMap::new(),
         }
@@ -103,6 +106,23 @@ impl PoolMemory {
             self.pools
                 .insert(model.to_string(), (kept, tokio::time::Instant::now()));
         }
+    }
+
+    /// [`PoolMemory::needed`] for a call that takes `tokens` itself (its prompt and its reply).
+    pub(crate) fn called(&mut self, model: &str, tokens: u32) {
+        self.needed(model, tokens);
+        if self.largest_call(model).is_none_or(|most| tokens >= most) {
+            self.calls
+                .insert(model.to_string(), (tokens, tokio::time::Instant::now()));
+        }
+    }
+
+    /// The most tokens a call of `model` took lately (as long as pools are remembered).
+    pub(crate) fn largest_call(&self, model: &str) -> Option<u32> {
+        self.calls
+            .get(model)
+            .filter(|(_, at)| at.elapsed() < self.remember_for)
+            .map(|&(tokens, _)| tokens)
     }
 
     /// The pool `model` needed, unless that was longer ago than it is remembered for.

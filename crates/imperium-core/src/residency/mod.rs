@@ -234,9 +234,9 @@ impl ResidencyController {
                     return;
                 };
                 controller.tick().await;
-                if measured.elapsed() >= BUDGET_CHECK {
+                // A reading dropped because a model was moving is taken again on the next look.
+                if measured.elapsed() >= BUDGET_CHECK && controller.read_budget().await.is_some() {
                     measured = tokio::time::Instant::now();
-                    controller.refresh_budget().await;
                 }
                 controller.rebalance().await;
                 drop(controller);
@@ -334,15 +334,36 @@ impl ResidencyController {
 
     /// Measures the free memory and moves the budget if it changed; returns whether it did.
     pub async fn refresh_budget(&self) -> bool {
+        self.read_budget().await.unwrap_or(false)
+    }
+
+    /// [`ResidencyController::refresh_budget`], or `None` when a model was loading or leaving,
+    /// so the reading is not used: a server on its way out still holds memory that no loaded
+    /// model accounts for, and the load waiting for it would be planned as if that memory were
+    /// another program's.
+    async fn read_budget(&self) -> Option<bool> {
         let (Some(probe), Some(supervisor)) = (self.probe.clone(), self.supervisor.upgrade())
         else {
-            return false;
+            return Some(false);
         };
+        let held = |loaded: &[LoadedStatus]| -> Vec<(String, u64)> {
+            loaded
+                .iter()
+                .map(|model| (model.model_id.clone(), model.vram_bytes))
+                .collect()
+        };
+        if supervisor.moving() {
+            return None;
+        }
+        let before = held(&supervisor.loaded());
         // `nvidia-smi` and `sysinfo` block.
         let Ok(Some(fresh)) = tokio::task::spawn_blocking(move || probe.read()).await else {
-            return false;
+            return Some(false);
         };
         let loaded = supervisor.loaded();
+        if supervisor.moving() || held(&loaded) != before {
+            return None;
+        }
         let Some(budget) = refreshed_budget(
             supervisor.raw_budget(),
             supervisor.start_budget(),
@@ -351,9 +372,9 @@ impl ResidencyController {
             &loaded,
             supervisor.side_load(),
         ) else {
-            return false;
+            return Some(false);
         };
-        supervisor
+        let moved = supervisor
             .execute(
                 Action::SetBudget {
                     vram_bytes: budget.vram_bytes,
@@ -362,7 +383,8 @@ impl ResidencyController {
                 Reason::Budget,
             )
             .await
-            .is_ok()
+            .is_ok();
+        Some(moved)
     }
 
     /// Unloads `model` now for `models.unload`, saving its slots, unless something uses it.

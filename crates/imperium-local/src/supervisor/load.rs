@@ -1,5 +1,7 @@
 //! Planning and carrying out a load, including the swaps it needs.
 
+pub(super) use self::memory::Reserve;
+use self::memory::{Attempt, Fixed};
 use super::recovery::uses_gpu;
 use super::recovery_load::Publication;
 use super::*;
@@ -8,6 +10,7 @@ use crate::residency::device_lost;
 use imperium_api::UNUSABLE_MODEL_MARKER;
 
 mod boot;
+mod memory;
 
 impl Supervisor {
     /// Decides, with loads held for this call, whether to load `model` now and what to swap
@@ -256,13 +259,12 @@ impl Supervisor {
             victims,
             call,
             priority,
-            mut launch,
+            launch,
             cpu_pinned,
             served_pool,
             drafting,
             why,
         } = load;
-        let (served, squeezed) = squeezed_launch(model, &launch, served_pool);
         let replaced = !victims.is_empty();
         let swapping = self
             .swap_out_detached(victims, why, Some(&model.id), swapping)
@@ -270,22 +272,34 @@ impl Supervisor {
         lock(&self.state).begin_boot(&model.id, mode)?;
         let wait = self.restart_wait(&model.id).unwrap_or(LocalWait::Loading);
         lock(&self.waits).insert(holder.to_string(), wait);
-        let boot = Boot {
+        let reserve_bytes = if cpu_pinned {
+            0
+        } else {
+            self.reserve_bytes(&model.id)
+        };
+        let attempt = Attempt::new(
+            model,
+            launch,
+            drafting,
+            placement,
+            served_pool,
+            reserve_bytes,
+        );
+        let fixed = Fixed {
             model,
             backend: &backend,
-            served: &served,
-            drafting: &drafting,
             cpu_pinned,
-            squeezed,
             cause,
+            cache_room,
         };
-        let booted = match self
-            .boot_server(&boot, &launch, placement, cache_room)
-            .await
-        {
+        let (attempt, booted) = self.boot_within_memory(fixed, attempt).await;
+        let boot = fixed.boot(&attempt);
+        let booted = match booted {
             Ok(booted) => booted,
             Err(failure) => return Err(self.fail_load(swapping, &boot, failure)),
         };
+        let served = &attempt.served;
+        let mut launch = attempt.launch.clone();
         lock(&self.load_failures).remove(&model.id);
         let key = self
             .slot_files
@@ -294,7 +308,7 @@ impl Supervisor {
             .map(|_| slot_files::model_key(model, &launch));
         let pool = SlotPool::new(
             booted.server.base_url().to_string(),
-            &served,
+            served,
             backend.slot_aware(),
             backend.requires_max_tokens(),
             Arc::clone(&self.changed),
@@ -311,7 +325,7 @@ impl Supervisor {
         let server = Arc::clone(&booted.server);
         let seconds = booted.seconds;
         let bytes = booted.placement.vram_bytes + booted.placement.ram_bytes;
-        let moved = self.load_move(&boot, &booted);
+        let moved = self.load_move(&boot, &launch, &booted);
         let publication = Publication {
             id: &model.id,
             call,
@@ -715,18 +729,34 @@ fn loaded_entry(
 fn load_detail(
     model: &LocalModel,
     placement: &Placement,
-    pool_tokens: u32,
+    // The pool it runs with, and the one its settings and the machine would have given it.
+    (pool_tokens, wanted): (u32, u32),
     draft_used: &Option<String>,
     draft_notice: &Option<String>,
     restart: Option<Restart>,
+    reserve_bytes: u64,
 ) -> String {
     let why = match restart {
         Some(Restart::Growing) => "restarted to grow its KV pool: ",
         Some(Restart::Promoting) => "restarted to move it to the GPU: ",
         None => "",
     };
+    // The agents' window is at most the pool, so a cut one is said, never silent.
+    let cut = if pool_tokens < wanted {
+        format!(" (cut from {wanted} to fit the memory free now)")
+    } else {
+        String::new()
+    };
+    let reserve = if reserve_bytes > 0 {
+        format!(
+            ", {} MiB of GPU memory left free since a load ran out of it",
+            reserve_bytes / MIB
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{why}{} of {} layers on the GPU, KV pool {} tokens{}",
+        "{why}{} of {} layers on the GPU, KV pool {} tokens{cut}{reserve}{}",
         placement.gpu_layers,
         model
             .info
