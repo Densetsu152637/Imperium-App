@@ -144,9 +144,10 @@ fn assert_no_token(error: &ClientError) {
 #[tokio::test]
 async fn a_matching_pin_connects_and_sends_the_token_in_the_upgrade() {
     let server = serve(&[&rustls::version::TLS13]).await;
-    let client = Client::connect_pinned(&endpoint(&server, TOKEN), Some(server.pin), me())
-        .await
-        .unwrap();
+    let (client, _) =
+        imperium_client::launch::attach_to(endpoint(&server, TOKEN), Some(server.pin), me(), None)
+            .await
+            .unwrap();
     assert!(client.daemon().server);
     let seen = server.seen.lock().unwrap();
     assert_eq!(seen.authorization, [format!("Bearer {TOKEN}")]);
@@ -157,9 +158,10 @@ async fn a_mismatched_pin_fails_before_any_request_is_sent() {
     let server = serve(&[&rustls::version::TLS13]).await;
     let other = serve(&[&rustls::version::TLS13]).await;
     assert_ne!(server.pin, other.pin);
-    let error = Client::connect_pinned(&endpoint(&server, TOKEN), Some(other.pin), me())
-        .await
-        .unwrap_err();
+    let error =
+        imperium_client::launch::attach_to(endpoint(&server, TOKEN), Some(other.pin), me(), None)
+            .await
+            .unwrap_err();
     assert!(
         matches!(error, ClientError::Tls(TlsFailure::PinMismatch)),
         "{error:?}"

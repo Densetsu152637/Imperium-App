@@ -32,6 +32,8 @@ mod secrets_dir;
 mod secrets_file;
 mod settings;
 
+pub mod ssh_server;
+
 pub use budgets::{
     Budget, BudgetAction, BudgetScope, BudgetSettings, BudgetWindow, DEFAULT_THRESHOLDS, SOURCES,
     WeekStart, save_budgets,

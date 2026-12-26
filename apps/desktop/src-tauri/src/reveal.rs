@@ -338,7 +338,7 @@ pub async fn reveal_file<R: Runtime>(
         return Err("the session id must be 1 to 256 characters of plain text".into());
     }
     relative_parts(&path)?;
-    attached_daemon_is_local(&daemon)?;
+    attached_daemon_is_local(&window, &daemon)?;
     let mut live = Live(connect(app.package_info().version.to_string()).await?);
     let file = resolve(&mut live, &session_id, root, &path).await?;
     tokio::task::spawn_blocking(move || reveal_with(&System, &file))

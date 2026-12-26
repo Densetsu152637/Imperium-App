@@ -43,6 +43,8 @@ export function ConnectorsWindow({
   /** Opens the Plugins window (marketplaces and plugin browse), which this one leaves. */
   onManagePlugins?: () => void;
 }) {
+  const serverMode = client?.daemon?.server === true;
+  const connectorCaller = serverMode && client ? client : userCaller;
   const [tab, setTab] = useState<Tab>(initialTab);
   const [view, setView] = useState<View>({ kind: "list" });
   const [query, setQuery] = useState("");
@@ -105,7 +107,7 @@ export function ConnectorsWindow({
     if (!client) return;
     setTesting((all) => new Set(all).add(name));
     try {
-      const status = await userCaller.call<McpStatus>("mcp.test", { name });
+      const status = await connectorCaller.call<McpStatus>("mcp.test", { name });
       setInstalled(
         (current) =>
           current && { ...current, servers: current.servers.map((s) => (s.name === name ? { ...s, status } : s)) },
@@ -148,7 +150,7 @@ export function ConnectorsWindow({
   const setEnabled = async (name: string, enabled: boolean) => {
     if (!client) return;
     try {
-      replaceServer((await userCaller.call<McpSaveResult>("mcp.set_enabled", { name, enabled })).server);
+      replaceServer((await connectorCaller.call<McpSaveResult>("mcp.set_enabled", { name, enabled })).server);
     } catch (failure) {
       setError(message(failure));
     }
@@ -157,7 +159,7 @@ export function ConnectorsWindow({
   const remove = async (name: string, forgetSecrets: boolean) => {
     if (!client) return;
     try {
-      await userCaller.call<McpRemoveResult>("mcp.remove", { name, forget_secrets: forgetSecrets });
+      await connectorCaller.call<McpRemoveResult>("mcp.remove", { name, forget_secrets: forgetSecrets });
       setInstalled((current) => current && { ...current, servers: current.servers.filter((s) => s.name !== name) });
     } catch (failure) {
       setError(message(failure));
@@ -168,7 +170,7 @@ export function ConnectorsWindow({
     if (!client || !installed) return;
     const disabled = installed.plugins.filter((p) => (p.name === plugin.name ? !enabled : !p.enabled)).map((p) => p.name);
     try {
-      const result = await userCaller.call<ConfigSetResult>("config.set", {
+      const result = await connectorCaller.call<ConfigSetResult>("config.set", {
         key: "extensions.disabled_plugins",
         value: disabled.length > 0 ? disabled : null,
       });
@@ -200,10 +202,11 @@ export function ConnectorsWindow({
   let body: ReactNode;
   if (!client) {
     body = <EmptyState icon={Plug} title="Not connected" body="Connect to Imperium Core to manage connectors." />;
-  } else if (view.kind === "add") {
+  } else if (view.kind === "add" && (!serverMode || !view.entry.fields.some((field) => field.kind === "secret"))) {
     body = (
       <AddForm
         entry={view.entry}
+        caller={connectorCaller}
         taken={new Set(installed?.servers.map((s) => s.name))}
         onBack={() => setView({ kind: "list" })}
         onSaved={saved}
@@ -213,6 +216,8 @@ export function ConnectorsWindow({
     body = (
       <CustomForm
         editing={view.editing}
+        caller={connectorCaller}
+        serverMode={serverMode}
         taken={new Set(installed?.servers.map((s) => s.name))}
         onBack={() => setView({ kind: "list" })}
         onSaved={saved}
@@ -224,6 +229,7 @@ export function ConnectorsWindow({
     body = (
       <BrowseView
         entries={entries}
+        serverMode={serverMode}
         query={query}
         category={category}
         onCategory={setCategory}
@@ -239,6 +245,7 @@ export function ConnectorsWindow({
     body = (
       <InstalledView
         installed={installed}
+        serverMode={serverMode}
         query={query}
         byId={byId}
         testing={testing}

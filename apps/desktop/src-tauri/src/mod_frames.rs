@@ -215,7 +215,7 @@ pub async fn mod_load_trusted<R: Runtime>(
         return Err("mods are loaded only into the app's own windows".into());
     }
     // Another daemon's window is refused before anything is sent, and settled like any refusal.
-    let answer = match attached_daemon_is_local(&daemon) {
+    let answer = match attached_daemon_is_local(&window, &daemon) {
         Ok(()) => check_at_daemon(&app, &guard, &id, &sha256).await,
         Err(refused) => Err(refused),
     };

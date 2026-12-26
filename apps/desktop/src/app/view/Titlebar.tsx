@@ -139,6 +139,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       <RepoLayoutBadge state={layout.repoLayout} environment={envId} using={usingRepoLayout(layout.shapes, envId)} />
       <span className="muted connection" data-state={status.kind}>
         {connectionText(status)}
+        {status.kind === "connected" && status.client.daemon?.server === true && <Badge>Server</Badge>}
       </span>
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />

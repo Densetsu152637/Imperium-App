@@ -87,7 +87,7 @@ pub struct DaemonControl {
     stopped_by_user: AtomicBool,
     child: Mutex<Option<Child>>,
     /// Whether the task holding the app's lease on the daemon has been started.
-    leasing: AtomicBool,
+    leasing: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl DaemonControl {
@@ -122,11 +122,14 @@ impl DaemonControl {
 /// [`daemon_endpoint`]'s job, and a daemon the user stopped stays stopped. Does nothing when the
 /// task already runs.
 fn hold_lease<R: Runtime>(app: &AppHandle<R>, control: &DaemonControl) {
-    if control.leasing.swap(true, Ordering::SeqCst) {
+    let Ok(mut leasing) = control.leasing.lock() else {
+        return;
+    };
+    if leasing.is_some() {
         return;
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    *leasing = Some(tauri::async_runtime::spawn(async move {
         loop {
             if let Some(mut client) = take_lease(&app).await {
                 // The daemon sends announcements to every connection; reading them keeps the
@@ -135,7 +138,17 @@ fn hold_lease<R: Runtime>(app: &AppHandle<R>, control: &DaemonControl) {
             }
             tokio::time::sleep(LEASE_RETRY).await;
         }
-    });
+    }));
+}
+
+/// Drops the main window's local lease when it selects a server.
+pub(crate) fn release_lease<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(control) = app.try_state::<DaemonControl>()
+        && let Ok(mut leasing) = control.leasing.lock()
+        && let Some(task) = leasing.take()
+    {
+        task.abort();
+    }
 }
 
 /// One attempt at a lease on the running daemon.
@@ -194,11 +207,15 @@ async fn apply_keep_running(version: String, keep_running: bool) {
 /// the user stopped it, or turned off starting it with the app).
 #[tauri::command]
 pub async fn daemon_endpoint<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
     app: AppHandle<R>,
     control: tauri::State<'_, DaemonControl>,
     autostart: Option<bool>,
 ) -> Result<DaemonConnection, String> {
-    hold_lease(&app, &control);
+    crate::remote_servers::select_local(&window)?;
+    if window.label() == "main" {
+        hold_lease(&app, &control);
+    }
     let endpoint_file = endpoint_file()?;
     let may_start = !control.stopped_by_user.load(Ordering::Relaxed) && autostart != Some(false);
     if let Some(endpoint) = live_endpoint(&endpoint_file) {

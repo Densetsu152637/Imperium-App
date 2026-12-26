@@ -59,7 +59,7 @@ export function useDaemonLink(state: AppState) {
   const connection = useConnection(connectionSinks(state), state.setStatus);
   const { connect } = connection;
   const connected = status.kind === "connected";
-  const daemon = useDaemon(() => void connect(), connected, !isDetached);
+  const daemon = useDaemon(() => void connect(), connected, !isDetached && !status.serverName);
   usePersistence(
     isDetached,
     { envId: envs.envId, selected: store.selected, collapsedProjects: state.collapsedProjects, shapes: layout.shapes, detached: layout.detached, sessionSort: state.sessionSort },
@@ -86,6 +86,6 @@ export function useDaemonLink(state: AppState) {
     [store.allSessions, envs.environments, store.selected, client, isDetached],
   );
   // Trusted mods the daemon vouches for at load run in this window; the rest keep their frames.
-  const mainMods = useMainContextMods(data.mods, (mod) => modEnabled(settings, mod), modBus, modHost);
-  return { appRoot, selectRef, connect, known: connection.known, daemon, cloudCall, modHost, mainMods };
+  const mainMods = useMainContextMods(client && !status.serverName && client.daemon?.server !== true ? data.mods : null, (mod) => modEnabled(settings, mod), modBus, modHost);
+  return { appRoot, selectRef, connect, selectServer: connection.selectServer, known: connection.known, daemon, cloudCall, modHost, mainMods };
 }

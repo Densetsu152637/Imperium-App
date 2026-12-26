@@ -229,7 +229,7 @@ function Bound({
 
   /** The auto-merge switch: off asks the daemon; on asks the app, which asks the user first. */
   const toggleAutoMerge = async () => {
-    if (!client || busy) return;
+    if (!client || busy || (client.daemon?.server === true && !view.autoMerge.on)) return;
     setProblem(null);
     setBusy(true);
     try {
@@ -328,6 +328,7 @@ function Bound({
             busy={busy || !client}
             onToggleAutoFix={() => void changeMonitor({ auto_fix: !view.autoFix.on })}
             onToggleAutoMerge={() => void toggleAutoMerge()}
+            server={client?.daemon?.server === true}
           />
           {/* Why the switches and the method cannot be changed now, in words. Always drawn, empty when
               they can: its height is kept, so the buttons under it do not move while a switch works. */}
@@ -360,6 +361,7 @@ function Controls({
   busy,
   onToggleAutoFix,
   onToggleAutoMerge,
+  server,
 }: {
   view: PrCardView;
   method: PrMergeMethod | null;
@@ -367,6 +369,7 @@ function Controls({
   busy: boolean;
   onToggleAutoFix: () => void;
   onToggleAutoMerge: () => void;
+  server: boolean;
 }) {
   const fixId = useId();
   const mergeId = useId();
@@ -386,7 +389,12 @@ function Controls({
           {view.autoFix.hint ?? view.autoFix.reason}
         </p>
       </div>
-      <div className="pr-control">
+      {server && view.autoMerge.on && (
+        <button type="button" className="small" onClick={onToggleAutoMerge} disabled={busy}>
+          Turn off auto-merge
+        </button>
+      )}
+      {!server && <div className="pr-control">
         <label className="option-row">
           <Switch
             checked={view.autoMerge.on}
@@ -415,7 +423,7 @@ function Controls({
           />
         </div>
         {view.methodNote && <p className="muted">{view.methodNote}</p>}
-      </div>
+      </div>}
     </div>
   );
 }
