@@ -692,6 +692,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         "task": setup.task.json(),
         "agent": args.agent,
         "model": setup.model_json(),
+        "effort_sent": result.effort_sent,
         "variant": variant_json(&setup.options.variant, &result.variant_config_hash, &result.warnings),
         "prompt_hash": result.prompt_hash,
         "system_prompt": result.last_request.as_ref().map(|request| request.system_prompt.clone()),

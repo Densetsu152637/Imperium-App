@@ -774,6 +774,7 @@ impl EvalRun {
                 .last_reply
                 .as_ref()
                 .map(|reply| secrets.reply(record.last_root.as_ref(), reply)),
+            effort_sent: record.effort_sent.clone(),
             root: record.root,
             subagents: record.subagents,
             estimated_calls: record.estimated_calls,

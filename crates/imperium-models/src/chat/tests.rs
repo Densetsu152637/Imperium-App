@@ -681,6 +681,31 @@ fn explicit_template_kwargs_merge_with_the_engines_switch() {
     assert_eq!(plain["stream"], false);
 }
 
+/// Nothing is asked of such an endpoint either: these names do not resolve.
+#[tokio::test]
+async fn a_configured_switch_for_another_machine_is_sent_as_written() {
+    for base_url in [
+        "https://models.invalid/v1",
+        "http://localhost.models.invalid:8080/v1",
+        "http://192.0.2.7:8080/v1",
+    ] {
+        let mut body = slot_body(Some(Effort::Low), None, base_url);
+        merge_extra(
+            &mut body,
+            &json!({"chat_template_kwargs": {"enable_thinking": false, "reasoning_effort": "low"}}),
+        );
+        let written = body.clone();
+        let endpoint = Endpoint {
+            base_url: base_url.into(),
+            api_key: None,
+        };
+        let http = reqwest::Client::new();
+        settle_thinking(&http, &endpoint, SeamSupport::default(), &mut body).await;
+        assert_eq!(body, written, "{base_url}");
+        assert_eq!(effort_sent(&body).as_deref(), Some("low"));
+    }
+}
+
 #[test]
 fn thinking_is_sent_only_to_a_slot_and_only_to_a_model_that_reasons() {
     let local = "http://127.0.0.1:8080/v1";

@@ -2307,7 +2307,7 @@ imperium run --print-prompt --variant lean --context-tokens 32768 > prompt.json
 | `--agent <name>` | Run the agent file `agents/<name>.md` (the user's `<config>/agents/`, plugins', a trusted project's) as the root agent instead of the standard one: its instructions follow the base ones, and only the tools it lists are offered. A file that lists `tools` with nothing in the list (`tools: []`) has no tools at all, a single-turn critic. Only a root run reads the empty list this way; `spawn_agent` still treats it as not narrowed. |
 | `--root-model <url>[#<id>]`, `--model-id <id>` | The endpoint's OpenAI-compatible base URL and the model id there. `--api-key-env VAR` names the environment variable with the key; it is never printed. |
 | `--context-tokens N` | The model's context window: it drives compaction and fills `{context_tokens}` and `{context_k}` in variant text. |
-| `--effort`, `--thinking on\|off`, `--chat-template-kwargs '<json>'` | Reasoning passthrough: `reasoning_effort`, and `chat_template_kwargs` (`enable_thinking`, anything else a chat template reads) merged into every request body of the root model. |
+| `--effort`, `--thinking on\|off`, `--chat-template-kwargs '<json>'` | Reasoning passthrough: `reasoning_effort`, and `chat_template_kwargs` (`enable_thinking`, anything else a chat template reads) merged into every request body of the root model. For a server on this machine, `--thinking off` drops an effort its template may refuse ([04](04-models-and-routing.md)); `effort_sent` in the result is what went out. |
 | `--variant <name\|path>`, `--prompt-overlay <file>`, `--flag k=v` | See [variants](#harness-variants). |
 | `--subagent-replay <file>` | Answer subagents from recordings, with no model call for them. |
 | `--workflow-pack-dir <path>` | Opt in to one trusted local workflow pack for this evaluation only. Pass an absolute path on the machine running the daemon. When the CLI and daemon share a filesystem, you can use a relative path resolved from the CLI's working directory. The daemon verifies and loads the pack folder. Requires protocol 0.117 or later. `--plugin-dir` independently supplies plugin skills. |
@@ -2397,6 +2397,7 @@ Keys: `schema_version`, `mode` (`run` or `print_prompt`),
 `prompt_hash`, `system_prompt` (exactly as sent), `tools` (the schemas, OpenAI `tools` shape),
 `transcript` (the root conversation as the model last read it, then its last reply: `system`,
 `user`, `assistant` with `tool_calls`, `tool` messages; a model's reasoning text is not kept),
+`effort_sent` (the effort the last answered root request named as sent, or null),
 `agent` (the `--agent` name or null), `final_reply`, `plan` (the last `update_plan`), `subagents`
 (`task_id`, `brief`, `model`, `source` `replay` or `model`, `role` (`task`, `chunk`, `reduce`),
 `recording` (index into the file), `ok`, `report`), `replay`

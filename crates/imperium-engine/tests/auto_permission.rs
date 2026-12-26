@@ -99,8 +99,6 @@ fn tool_call(name: &str, arguments: &str) -> String {
     )
 }
 
-/// An endpoint that replays `script` for the agent's own calls and answers the classifier's as
-/// `classifier` says.
 /// llama.cpp's answer when the chat template refuses an effort beside switched-off thinking, as
 /// Qwen4's does.
 fn refused_by_template(body: &Value) -> Option<axum::response::Response> {
@@ -114,6 +112,8 @@ fn refused_by_template(body: &Value) -> Option<axum::response::Response> {
     Some((status, axum::Json(error)).into_response())
 }
 
+/// An endpoint that replays `script` for the agent's own calls and answers the classifier's as
+/// `classifier` says.
 async fn fake(script: Vec<String>, classifier: Classifier) -> Fake {
     fake_with_subagent(script, Vec::new(), classifier).await
 }

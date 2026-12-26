@@ -8,7 +8,10 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use imperium_api::{ChatMessage, Effort};
-use imperium_models::{ChatClient, ChatRequest, Endpoint, LlamaCpp, OpenAiCompatible, RequestSeam};
+use imperium_models::{
+    ChatClient, ChatRequest, Endpoint, LlamaCpp, ModelError, OpenAiCompatible, RequestSeam,
+    SeamCompletion,
+};
 use serde_json::{Value, json};
 
 /// The template's own rule, cut down to its thinking settings.
@@ -27,7 +30,9 @@ async fn serve(template: Option<&'static str>) -> (Endpoint, Arc<Mutex<Vec<Value
             let kept = Arc::clone(&kept);
             async move {
                 let off = body["chat_template_kwargs"]["enable_thinking"] == json!(false);
-                let effort = body["reasoning_effort"].is_string();
+                let options = &body["chat_template_kwargs"];
+                let effort =
+                    body["reasoning_effort"].is_string() || options["reasoning_effort"].is_string();
                 kept.lock().unwrap().push(body);
                 if strict && off && effort {
                     let refusal = "Jinja Exception: Conflicting thinking settings";
@@ -53,8 +58,11 @@ async fn serve(template: Option<&'static str>) -> (Endpoint, Arc<Mutex<Vec<Value
     (endpoint, bodies)
 }
 
-/// Sends one request at `effort` and returns its reply's text.
-async fn ask(client: &dyn ChatClient, effort: Effort, thinking_off: bool) -> String {
+async fn send(
+    client: &dyn ChatClient,
+    effort: Effort,
+    thinking_off: bool,
+) -> Result<SeamCompletion, ModelError> {
     let messages = [ChatMessage::user("hi")];
     let request = ChatRequest {
         model: "m",
@@ -68,7 +76,12 @@ async fn ask(client: &dyn ChatClient, effort: Effort, thinking_off: bool) -> Str
         thinking_off,
         ..RequestSeam::default()
     };
-    let sent = client.stream_seam(request, &seam, &mut |_| {}).await;
+    client.stream_seam(request, &seam, &mut |_| {}).await
+}
+
+/// Sends one request at `effort` and returns its reply's text.
+async fn ask(client: &dyn ChatClient, effort: Effort, thinking_off: bool) -> String {
+    let sent = send(client, effort, thinking_off).await;
     sent.unwrap().completion.text
 }
 
@@ -107,21 +120,49 @@ async fn a_template_that_reads_only_the_effort_still_gets_it() {
     assert_eq!(body["reasoning_effort"], "low", "{body}");
 }
 
+/// An evaluation's client: `--thinking off` and other template options as configured fields.
+fn configured(endpoint: Endpoint, kwargs: &Value) -> OpenAiCompatible {
+    OpenAiCompatible::new(reqwest::Client::new(), endpoint)
+        .with_extra_body(json!({ "chat_template_kwargs": kwargs }))
+}
+
 #[tokio::test]
-async fn a_configured_switch_is_settled_too_and_other_endpoints_keep_the_effort() {
-    let (endpoint, bodies) = serve(None).await;
-    let plain = OpenAiCompatible::new(reqwest::Client::new(), endpoint);
-    // Such an endpoint has no switch: `thinking_off` is not sent and the effort stays.
+async fn a_configured_switch_is_settled_on_this_machine_too() {
+    let (endpoint, bodies) = serve(Some(REFUSES_THE_PAIR)).await;
+    // An endpoint without the switch is not sent `thinking_off`, and the effort stays.
+    let plain = OpenAiCompatible::new(reqwest::Client::new(), endpoint.clone());
     assert_eq!(ask(&plain, Effort::Low, true).await, "ok");
-    // An evaluation's `--thinking off` with an effort.
-    let configured = |on: bool| {
-        plain
-            .clone()
-            .with_extra_body(json!({"chat_template_kwargs": {"enable_thinking": on}}))
-    };
-    assert_eq!(ask(&configured(false), Effort::Low, false).await, "ok");
-    assert_eq!(ask(&configured(true), Effort::Low, false).await, "ok");
+    let off = configured(
+        endpoint.clone(),
+        &json!({"enable_thinking": false, "reasoning_effort": "high", "keep": 1}),
+    );
+    assert_eq!(ask(&off, Effort::Low, false).await, "ok");
+    let on = configured(endpoint, &json!({"enable_thinking": true}));
+    assert_eq!(ask(&on, Effort::Low, false).await, "ok");
     let bodies = bodies.lock().unwrap();
     let efforts: Vec<_> = bodies.iter().map(|b| b.get("reasoning_effort")).collect();
     assert_eq!(efforts, [Some(&json!("low")), None, Some(&json!("low"))]);
+    assert_eq!(
+        bodies[1]["chat_template_kwargs"],
+        json!({"enable_thinking": false, "keep": 1}),
+        "the effort among the template's options goes too"
+    );
+}
+
+#[tokio::test]
+async fn a_configured_switch_an_effort_only_template_does_not_read_keeps_the_effort() {
+    let (endpoint, bodies) = serve(Some(EFFORT_ONLY)).await;
+    let client = configured(endpoint, &json!({"enable_thinking": false}));
+    assert_eq!(ask(&client, Effort::Low, false).await, "ok");
+    assert_eq!(bodies.lock().unwrap()[0]["reasoning_effort"], "low");
+}
+
+#[tokio::test]
+async fn the_result_says_which_effort_was_sent() {
+    let (endpoint, _bodies) = serve(Some(REFUSES_THE_PAIR)).await;
+    let client = LlamaCpp::new(reqwest::Client::new(), endpoint);
+    let sent = send(&client, Effort::Max, false).await.unwrap();
+    assert_eq!(sent.effort.as_deref(), Some("high"), "max is sent as high");
+    let sent = send(&client, Effort::Max, true).await.unwrap();
+    assert_eq!(sent.effort, None);
 }
