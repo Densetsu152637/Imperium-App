@@ -71,6 +71,7 @@ mod model_awareness;
 mod models;
 mod move_reach;
 mod move_session;
+mod pack_note;
 mod protect;
 mod release;
 mod services;
