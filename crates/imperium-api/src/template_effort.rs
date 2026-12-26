@@ -159,11 +159,12 @@ mod tests {
     }
 
     /// Lists that only choose what is written, as a template that takes any effort may have.
-    const CHOOSING: [&str; 4] = [
+    const CHOOSING: [&str; 5] = [
         "{% if reasoning_effort not in ('none', 'off') %}<think>{% endif %}",
         "{% if reasoning_effort not in ('low', 'medium') %}Think hard{% else %}{{ raise_exception('elsewhere') }}{% endif %}",
         "{% set thinking = reasoning_effort not in ('none', 'off') %}{% if not messages %}{{ raise_exception('No messages') }}{% endif %}",
         "{% if reasoning_effort not in ('none', 'off') %}{% if not messages %}{% if tools %}{% endif %}{{ raise_exception('No messages') }}{% endif %}<think>{% endif %}",
+        "{% if reasoning_effort not in ('none', 'off') %}{% if not messages %}{{ raise_exception('No messages') }}{% endif %}<think>{% endif %}",
     ];
 
     #[test]
@@ -176,6 +177,7 @@ mod tests {
             CHOOSING[1],
             CHOOSING[2],
             CHOOSING[3],
+            CHOOSING[4],
             &refusing("efforts"),
             &refusing("('low', other)"),
             &refusing("('low'"),

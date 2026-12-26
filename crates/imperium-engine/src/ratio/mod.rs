@@ -131,7 +131,7 @@ pub use typed::{PluginFact, SessionReads, SkillFact};
 
 use approvals::Pending;
 use frames::FrameRecords;
-pub(crate) use models::TurnOver;
+pub(crate) use models::{EffortNotes, TurnOver};
 use models::{StreamRequest, Task, sleep_until};
 
 /// The most output-only events a host keeps for its session's notices and logs.

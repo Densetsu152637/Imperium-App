@@ -148,6 +148,8 @@ pub(crate) struct AgentSide {
     pub(crate) turn_over: crate::ratio::TurnOver,
     /// The agent's effort (its own or the session's), for a local call whose program sets none.
     pub(crate) effort: crate::ratio::EffortNow,
+    /// Told how the turn's calls carried their effort.
+    pub(crate) effort_notes: crate::ratio::EffortNotes,
     /// The models the program's alias ids resolve to (through the session's model table), by
     /// id. An id not in it stays at the run's own endpoint.
     pub(crate) alias_models: BTreeMap<String, crate::ResolvedModel>,

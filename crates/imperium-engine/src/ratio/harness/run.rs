@@ -120,6 +120,12 @@ fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMa
             )
             .with_holders(turn)
             .until(Arc::clone(&side.turn_over))
+            // Another model id pinned to the run's endpoint has the run's own spec, so what it
+            // was sent would be taken for the run's model.
+            .noting_effort(
+                (model.spec != side.model.spec || model.model == side.model.model)
+                    .then(|| Arc::clone(&side.effort_notes)),
+            )
     };
     let mut models = vec![entry(ROOT_MODEL, &side.model, card)];
     let mut aliases = BTreeMap::new();

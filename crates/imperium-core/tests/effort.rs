@@ -153,11 +153,9 @@ async fn model_rows_say_which_models_can_reason() {
     assert!(!state.model_reasons("plain"));
 }
 
-/// A configured server on this machine whose chat template knows no `medium`, called by the
-/// native loop (the one that records the level, so Ratio is off): the clients are told which
-/// level its model is sent as soon as a call has shown it, after a switch of model too.
-#[tokio::test]
-async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
+/// A configured server on this machine whose chat template knows no `medium`: its base URL and
+/// the requests it was sent.
+async fn server_without_medium() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
     let bodies: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let kept = Arc::clone(&bodies);
     let template = "{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}{{- raise_exception('no') -}}{%- endif -%}";
@@ -181,13 +179,102 @@ async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
+    (base_url, bodies)
+}
+
+/// A daemon whose sessions start at medium effort on the server at `base_url`.
+fn daemon_on(home: &std::path::Path, base_url: &str, ratio: bool) -> Arc<DaemonState> {
     let config = format!(
-        "[models]\ndefault = \"a:o3\"\neffort = \"medium\"\n[endpoints.a]\nbase_url = \"{base_url}\"\n[workflow]\nenabled = false\n[ratio]\nenabled = false\n"
+        "[models]\ndefault = \"a:o3\"\neffort = \"medium\"\n[endpoints.a]\nbase_url = \"{base_url}\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = {ratio}\n"
     );
+    // An in-memory secret store: a Ratio session keeps keys, and the real OS keychain blocks on a
+    // headless macOS runner.
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
+    common::config::configured_daemon(home, &config, secrets)
+}
+
+/// The efforts the requests carried, one for each that named one.
+fn efforts(bodies: &std::sync::Mutex<Vec<Value>>) -> Vec<Value> {
+    let bodies = bodies.lock().unwrap();
+    bodies
+        .iter()
+        .filter_map(|body| body.get("reasoning_effort").cloned())
+        .collect()
+}
+
+/// A program that asks for the effort itself: a Ratio call to a configured server carries none
+/// otherwise.
+const ASKS_MEDIUM: &str = r#"meta { name: "asks", version: "0.1.0", description: "One call at medium effort" }
+
+const ASKED_MODEL: ModelRef = "princeps"
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main, model: ASKED_MODEL, effort: medium }
+{
+  let said = model.generate(prompt {
+    system "Answer in one word."
+    data turn.message as "question"
+  })
+  { text: said, status: ReplyStatus.done }
+}
+"#;
+
+/// A Ratio harness's call records the level its model was sent, as the native loop's does.
+#[tokio::test]
+async fn a_ratio_harness_shows_the_effort_its_model_was_really_sent() {
+    let (base_url, bodies) = server_without_medium().await;
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon_on(home.path(), &base_url, true);
+    let folder = imperium_config::Paths::under(home.path())
+        .config_dir()
+        .join("harnesses/asks");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("main.ratio"), ASKS_MEDIUM).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let (session, _) = state
+        .create_session_with(
+            &project.path().display().to_string(),
+            None,
+            imperium_core::SessionOptions {
+                harness: Some("user:asks".into()),
+                ..imperium_core::SessionOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(state.effort_sent(&session), None, "nothing is known yet");
+    let mut told = state.announcements();
+    run_turn(&session).await;
+    assert_eq!(efforts(&bodies), [json!("high")]);
+    assert_eq!(state.effort_sent(&session).as_deref(), Some("high"));
+    told_high(&mut told, "a:o3").await;
+}
+
+/// The default harness asks for no effort, so a configured server is sent none and no other
+/// level is shown.
+#[tokio::test]
+async fn the_default_harness_sends_a_configured_server_no_effort() {
+    let (base_url, bodies) = server_without_medium().await;
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon_on(home.path(), &base_url, true);
+    let project = tempfile::tempdir().unwrap();
+    let (session, _) = state
+        .create_session(&project.path().display().to_string(), None)
+        .unwrap();
+    run_turn(&session).await;
+    assert!(!bodies.lock().unwrap().is_empty(), "the model was called");
+    assert_eq!(efforts(&bodies), Vec::<Value>::new());
+    assert_eq!(state.effort_sent(&session), None);
+}
+
+/// The native loop (Ratio is off): the clients are told which level the model is sent as soon as
+/// a call has shown it, after a switch of model too.
+#[tokio::test]
+async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
+    let (base_url, bodies) = server_without_medium().await;
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
-    let settings = common::config::settings(&config);
-    let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+    let state = daemon_on(home.path(), &base_url, false);
     let (session, _) = state
         .create_session(&project.path().display().to_string(), None)
         .unwrap();
@@ -195,13 +282,7 @@ async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
 
     let mut told = state.announcements();
     run_turn(&session).await;
-    let sent: Vec<_> = {
-        let bodies = bodies.lock().unwrap();
-        bodies
-            .iter()
-            .map(|it| it["reasoning_effort"].clone())
-            .collect()
-    };
+    let sent = efforts(&bodies);
     assert!(sent.contains(&json!("high")), "{sent:?}");
     assert_eq!(state.effort_sent(&session).as_deref(), Some("high"));
     told_high(&mut told, "a:o3").await;
@@ -238,9 +319,9 @@ async fn run_turn(session: &imperium_engine::Session) {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), ended)
+    tokio::time::timeout(Duration::from_secs(60), ended)
         .await
-        .expect("the turn ends within 20 s");
+        .expect("the turn ends within 60 s");
 }
 
 /// Waits until the clients are told that the session's model is `model`, sent `high`.

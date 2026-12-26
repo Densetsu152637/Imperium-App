@@ -17,8 +17,8 @@ use ::ratio::Labels;
 use ::ratio::frame::{Card, Location};
 use ::ratio::host::{EffectCtx, HostError, Labelled, ModelStream, StreamItem, Usage};
 use ::ratio::interp::prompt::{Rendered, Role};
-use imperium_api::{ChatMessage, Priority, ToolCall as ApiToolCall, ToolSpec};
-use imperium_models::{Enforced, RequestSeam, SeamSupport, TokenLogprob};
+use imperium_api::{ChatMessage, Effort, Priority, ToolCall as ApiToolCall, ToolSpec};
+use imperium_models::{Enforced, RequestSeam, SeamCompletion, SeamSupport, TokenLogprob};
 use imperium_protocol::session::SessionEvent;
 use tokio::sync::mpsc;
 
@@ -35,6 +35,10 @@ type Emit = Arc<dyn Fn(SessionEvent) + Send + Sync>;
 /// follows it through the tasks between them, which a busy machine may run after the next request.
 pub(crate) type TurnOver = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Told how an answered request carried the effort it was asked for (see
+/// `SessionEffort::note_sent`): the model's spec, the effort, the answer.
+pub(crate) type EffortNotes = Arc<dyn Fn(&str, Effort, &SeamCompletion) + Send + Sync>;
+
 /// How a model's calls are made: through the session's model runtime, as one agent.
 #[derive(Clone)]
 pub(super) struct ModelCalls {
@@ -49,6 +53,8 @@ pub(super) struct ModelCalls {
     pub(super) holders: Option<Arc<TurnHolders>>,
     /// Read right before each request is sent; none where no turn runs.
     pub(super) turn_over: Option<TurnOver>,
+    /// Where the session keeps which effort its models were sent; none where it does not.
+    pub(super) effort_notes: Option<EffortNotes>,
 }
 
 impl ModelCalls {
@@ -104,6 +110,7 @@ impl ModelEntry {
                 emit: Arc::new(|_| {}),
                 holders: None,
                 turn_over: None,
+                effort_notes: None,
             },
             model,
         }
@@ -151,6 +158,13 @@ impl ModelEntry {
     #[must_use]
     pub(crate) fn until(mut self, over: TurnOver) -> Self {
         self.calls.turn_over = Some(over);
+        self
+    }
+
+    /// Tells `notes` how the entry's answered calls carried their effort.
+    #[must_use]
+    pub(crate) fn noting_effort(mut self, notes: Option<EffortNotes>) -> Self {
+        self.calls.effort_notes = notes;
         self
     }
 
@@ -336,6 +350,21 @@ pub(super) struct StreamRequest {
     pub(super) context: Option<super::accounting::RequestContext>,
     /// A `model.chat`'s: what a second request after an empty answer is checked against.
     pub(super) ask_again: Option<super::call::AskAgain>,
+}
+
+impl StreamRequest {
+    /// Tells the session how `sent`, the answer to this request, carried the effort it was asked
+    /// for. Not for a raw completion, which carries none, nor for a call with its thinking off,
+    /// whose effort is not the one the program or the user chose.
+    pub(super) fn note_effort(&self, sent: &SeamCompletion) {
+        if self.raw.is_none()
+            && !self.thinking.off
+            && let (Some(note), Some(effort)) =
+                (&self.entry.calls.effort_notes, self.thinking.effort)
+        {
+            note(&self.entry.spec, effort, sent);
+        }
+    }
 }
 
 /// Who is told of one model call, and as whom.
