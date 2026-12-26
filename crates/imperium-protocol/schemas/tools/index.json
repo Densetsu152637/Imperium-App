@@ -99,6 +99,14 @@
     {
       "name": "run_script",
       "status": "available"
+    },
+    {
+      "name": "write_harness",
+      "status": "available"
+    },
+    {
+      "name": "run_harness",
+      "status": "available"
     }
   ]
 }

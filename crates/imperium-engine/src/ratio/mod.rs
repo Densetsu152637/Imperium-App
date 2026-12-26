@@ -45,6 +45,13 @@
 //! one ([`HostConfig::commitments`]), within the keys Imperium's own record of the frame allows.
 //! Imperium's harnesses grant no commitment keys yet: no session shares a store between its agents.
 //!
+//! Stage 10, in part: a model writes harness packages into the session's authored area
+//! (`authored.rs`) and runs one of their harnesses, or an offered package's (`harness/called.rs`).
+//! Contained, it has no tool, no main conversation, no secret, the caller's own model and a small
+//! budget. At the caller tier it has the caller's own tools, once the user approved that version
+//! at that authority (`authored/approval.rs`). `meta.harness` stays `Unsupported`: Ratio gives a
+//! host no way to build the harness value it answers with.
+//!
 //! **Executors.** Ratio polls host futures from its own scheduler, with no tokio context, so
 //! every asynchronous call runs as a task on Imperium's runtime and the returned future only
 //! awaits it.
@@ -54,6 +61,7 @@ const _: () = assert!(::ratio::HOST_API_VERSION == 12);
 
 mod accounting;
 mod approvals;
+mod authored;
 mod call;
 mod chat;
 mod conv;
@@ -99,6 +107,10 @@ pub use ::ratio as lang;
 
 pub(crate) use accounting::ContextAccounting;
 pub use approvals::{Answer, ApprovalDesk, ApprovalInfo};
+pub use authored::{AuthoredConfig, harnesses_dir};
+pub(crate) use authored::{
+    AuthoredStore, Authority, Callee, RUN_HARNESS, Started, WRITE_HARNESS, Written, callee,
+};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{
@@ -106,6 +118,9 @@ pub use gate::{
     Dispatcher, HostTool, HostToolKind, call_scope, check_secrecy, check_tools, is_sink,
 };
 pub(crate) use harness::{AgentSide, ROOT as HARNESS_ROOT, authority, run as run_harness_turn};
+pub(crate) use harness::{
+    CalledRun, CallerSide, Tier, caller_scope, contained_scope, provider_tools_off, run_called,
+};
 pub(crate) use harness::{CancelEntry, HarnessRun, RunEntries, TurnCarve};
 pub use harness::{
     Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn, HarnessWatch, ROOT_MODEL,
@@ -194,6 +209,9 @@ pub struct HostConfig {
     /// Runs the program's tool calls through the engine's dispatch (the agent whose turn the
     /// harness runs). Without one, a tool call is checked and then answered `Unsupported`.
     pub dispatcher: Option<Arc<dyn Dispatcher>>,
+    /// Whether `scope` has fewer tools than the agent `dispatcher` calls: a tool that runs other
+    /// tools is then refused in every frame, as in one that has fewer tools than the session.
+    pub tools_narrowed: bool,
     /// The class table's entries from the user's configuration (read-only MCP tools, MCP
     /// timeouts).
     pub classes: ClassTable,
@@ -282,6 +300,7 @@ impl HostConfig {
             safe_points: None,
             effort: None,
             dispatcher: None,
+            tools_narrowed: false,
             classes: ClassTable::default(),
             redact_key: None,
             tool_specs: Vec::new(),
@@ -344,6 +363,7 @@ pub struct RatioHost {
     prepared: Mutex<Option<Arc<Prepared>>>,
     changes: Option<Arc<dyn crate::turn_changes::ChangeSource>>,
     dispatcher: Option<Arc<dyn Dispatcher>>,
+    tools_narrowed: bool,
     classes: ClassTable,
     /// Set by `session.control stop`: every call in flight then drains.
     stopped: Arc<AtomicBool>,
@@ -518,6 +538,7 @@ impl RatioHost {
             prepared: Mutex::new(None),
             changes: config.changes,
             dispatcher: config.dispatcher,
+            tools_narrowed: config.tools_narrowed,
             classes: config.classes,
             stopped: Arc::new(AtomicBool::new(false)),
             calls: AtomicU64::new(0),

@@ -20,7 +20,7 @@ impl Agent {
     /// frame whose call is starting it (Imperium's own record of that frame, never what the
     /// program supplied), else this agent's own: its tools, whether anyone
     /// attends, and the caps of the session's harness when this is its root agent.
-    fn delegation_scope(&self) -> ::ratio::frame::Scope {
+    pub(in crate::agent) fn delegation_scope(&self) -> ::ratio::frame::Scope {
         if let Some(scope) = &self.dispatch_scope {
             return (**scope).clone();
         }

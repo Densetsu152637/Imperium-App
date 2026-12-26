@@ -972,6 +972,8 @@ impl Chat {
             | SessionEvent::HarnessCallStarted { .. }
             | SessionEvent::HarnessCallCompleted { .. }
             | SessionEvent::ConversationLabelled { .. }
+            | SessionEvent::HarnessAuthored { .. }
+            | SessionEvent::HarnessApproved { .. }
             | SessionEvent::ScopeEjected { .. } => {}
             SessionEvent::ContextBreakdown {
                 model,

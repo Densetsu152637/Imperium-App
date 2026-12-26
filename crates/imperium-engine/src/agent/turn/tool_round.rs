@@ -37,6 +37,8 @@ impl Agent {
         // it is ended before anything of this round looks at it (`prefetch_reads` asks
         // whether a program is running).
         self.end_program();
+        // So did a harness's call that was dropped mid-way.
+        self.forget_dispatch();
         for (index, call) in calls.iter().enumerate() {
             if index >= ahead_until && !self.turn_declined() {
                 ahead_until = index + self.prefetch_reads(&calls[index..]).await;

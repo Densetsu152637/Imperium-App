@@ -71,6 +71,12 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         &paths.data_dir().join("sessions").join("*.scopes"),
         imperium_policy::permissions::SCOPE_STORE_ADVICE,
     );
+    // The harnesses a session's model wrote: the daemon checked each version as it was stored, and
+    // reads it back as that version.
+    imperium_policy::permissions::refuse_access_with(
+        &paths.data_dir().join("sessions").join("*.harnesses"),
+        imperium_policy::permissions::AUTHORED_HARNESS_ADVICE,
+    );
     imperium_policy::permissions::refuse_access_with(
         &paths.data_dir().join(KEYS_DIR),
         imperium_policy::permissions::DAEMON_KEYS_ADVICE,

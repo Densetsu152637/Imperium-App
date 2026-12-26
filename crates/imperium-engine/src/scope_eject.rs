@@ -210,7 +210,10 @@ fn agent_tool_label(tool: &str) -> Option<Label> {
         | "delegate_chunks"
         | crate::board::RUN_BOARD
         | crate::board::BOARD_READ
-        | crate::board::BOARD_POST => Label::Subagent,
+        | crate::board::BOARD_POST
+        // What a harness returned, and a checker's findings that quote a model's text.
+        | crate::ratio::WRITE_HARNESS
+        | crate::ratio::RUN_HARNESS => Label::Subagent,
         "ask_user" | "request_clarification" => Label::User,
         // A recall's own text is the harness's; what it read back keeps its stored labels (see
         // `material`).

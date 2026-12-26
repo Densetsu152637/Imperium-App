@@ -95,10 +95,12 @@ const EXEMPT_TOOLS: &[&str] = &[
 pub(crate) const RESULTS_EXT: &str = "results";
 /// The extension of the folder a session's ejected scopes are kept in, beside its journal.
 pub(crate) const SCOPES_EXT: &str = "scopes";
+/// The extension of the folder a session's authored harnesses are kept in, beside its journal.
+pub(crate) const HARNESSES_EXT: &str = "harnesses";
 /// The folders beside a journal that hold what the conversation once held (tool output, file
-/// contents, command output). The one list every surface that shows, exports, shares, syncs or
+/// contents, command output, harnesses a model wrote). The one list every surface that shows, exports, shares, syncs or
 /// replays a session leaves out; add a folder here and each of them leaves it out too.
-pub const RESULT_LIKE_DIRS: &[&str] = &[RESULTS_EXT, SCOPES_EXT];
+pub const RESULT_LIKE_DIRS: &[&str] = &[RESULTS_EXT, SCOPES_EXT, HARNESSES_EXT];
 
 /// The folder a session's saved results are kept in, beside its journal.
 pub fn results_dir(journal: &Path) -> PathBuf {

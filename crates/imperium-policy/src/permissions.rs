@@ -1523,6 +1523,9 @@ static REFUSED_ACCESS: std::sync::Mutex<Vec<RefusedAccess>> = std::sync::Mutex::
 /// What a file tool tells the agent when it is refused a session's scope store.
 pub const SCOPE_STORE_ADVICE: &str = "this path holds tool results that were moved out of a conversation, which only the daemon writes, so file tools never read or write it, in any permission mode; use recall_scope to read finished work back";
 
+/// What a file tool tells the agent when it is refused the harnesses a session's model wrote.
+pub const AUTHORED_HARNESS_ADVICE: &str = "this path holds harnesses a model wrote, which only the daemon writes, so file tools never read or write it, in any permission mode; use write_harness to store a new version";
+
 /// What a file tool tells the agent when it is refused the folder of the daemon's signing keys.
 pub const DAEMON_KEYS_ADVICE: &str = "this path holds the keys the daemon signs its own files with, so file tools never read or write it, in any permission mode";
 

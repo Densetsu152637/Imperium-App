@@ -19,7 +19,7 @@ use imperium_api::{
 };
 use imperium_config::{HarnessMode, HarnessSettings, MemorySettings, MemoryWrite, WritePolicy};
 use imperium_engine::ratio::{
-    Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
+    AuthoredConfig, Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
 use imperium_engine::{
     LaunchFuture, LoopGuardConfig, Session, SessionConfig, SessionLauncher, SessionMemory,
@@ -56,10 +56,12 @@ const READS: [&str; 14] = [
 
 /// The agent's own tools that change something outside the conversation, or run a program: with an
 /// ask rule they are tools that would ask, which plan mode refuses.
-const CHANGES: [&str; 14] = [
+const CHANGES: [&str; 16] = [
     "run_script",
     "spawn_agent",
     "run_board",
+    "write_harness",
+    "run_harness",
     "steer_agent",
     "queue_agent",
     "resume_agent",
@@ -518,6 +520,11 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
         },
         SessionOptions {
             ratio_harness: program.map(|program| harness(program, &watch)),
+            authored: Some(AuthoredConfig {
+                budget: Default::default(),
+                limits: ratio::Limits::default(),
+                provider_tools: Default::default(),
+            }),
             script: Some(Arc::new(case.script) as Arc<dyn ScriptRunner>),
             ..SessionOptions::default()
         },
@@ -908,12 +915,13 @@ async fn a_programs_own_mode_holds_for_a_scripts_calls() {
     }
 }
 
-/// The same for every tool that starts something with calls of its own.
+/// The same for every tool that starts something with calls of its own (saving a memory and storing
+/// a harness start nothing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_frame_with_a_mode_of_its_own_refuses_the_tools_that_run_other_tools() {
     let tools = CHANGES
         .into_iter()
-        .filter(|tool| !tool.starts_with("memory_"));
+        .filter(|tool| !tool.starts_with("memory_") && *tool != "write_harness");
     for (mode, frame) in SHARED_MODES {
         let calls = tools.clone().map(|tool| (tool, arguments())).collect();
         let mut case = Case::new(mode, calls);

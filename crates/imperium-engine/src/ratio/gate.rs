@@ -857,6 +857,12 @@ fn result_of(call: &ToolCall, done: Dispatched) -> ToolResult {
 }
 
 impl super::RatioHost {
+    /// Whether a frame of `scope` has fewer tools than the agent that makes its calls: than this
+    /// host's session, or because that session has fewer itself.
+    fn narrows_tools(&self, scope: &Scope) -> bool {
+        self.tools_narrowed || scope.tools != self.scope.tools
+    }
+
     /// The checks a call passes before it is dispatched, in order: the frame's record, the
     /// frame's tool set (its `CallScope`), the secrecy of its arguments, the calls only the host
     /// can confine ([`unconfined`]); then what runs it.
@@ -919,7 +925,7 @@ impl super::RatioHost {
         if self.reads_private_memory(tool, &arguments) {
             return Err(HostError::secrecy(private_refusal(tool)));
         }
-        let tools_narrowed = scope.tools != self.scope.tools;
+        let tools_narrowed = self.narrows_tools(&scope);
         if let Some(message) = unconfined(&scope, tools_narrowed, &self.classes, tool, &arguments) {
             return Err(HostError::Denied {
                 by: DeniedBy::Attenuation,
@@ -977,7 +983,7 @@ impl super::RatioHost {
             id: format!("ratio-{n}"),
             name: name.to_owned(),
             arguments,
-            tools_narrowed: scope.tools != self.scope.tools,
+            tools_narrowed: self.narrows_tools(&scope),
             scope,
             ledger: super::FrameLedger {
                 ledgers: frame.ledgers.clone(),
@@ -1207,7 +1213,7 @@ impl super::RatioHost {
                 let name = c.name.to_string();
                 // Only a frame with the session's own tool set hands an outside tool to the
                 // agent: a narrower frame never lets one through, whatever the agent would do.
-                let narrowed = self.scope.tools.allows(&name) || scope.tools != self.scope.tools;
+                let narrowed = self.scope.tools.allows(&name) || self.narrows_tools(scope);
                 if !scope.tools.allows(&name) && narrowed {
                     let mut text = format!(
                         "error: {name} is not among this harness frame's tools; it was not run."
@@ -1265,7 +1271,7 @@ impl super::RatioHost {
                         plain(format!("error: {INSTALL_UNATTENDED}.")),
                     ));
                 }
-                let tools_narrowed = scope.tools != self.scope.tools;
+                let tools_narrowed = self.narrows_tools(scope);
                 if let Some(why) = unconfined(
                     scope,
                     tools_narrowed,

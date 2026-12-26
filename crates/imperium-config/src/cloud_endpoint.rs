@@ -355,6 +355,7 @@ tier = \"basic\"
             api_key: None,
             pricing: BTreeMap::new(),
             kind: IMPERIUM_KIND.into(),
+            provider_tools: None,
         };
         assert!(endpoint_key_secret("cloud2", &stray).is_err());
         assert!(endpoint_key_secret("imperium", &stray).is_ok());
@@ -414,6 +415,7 @@ tier = \"basic\"
             }),
             pricing: BTreeMap::new(),
             kind: "openai".into(),
+            provider_tools: None,
         };
         assert!(endpoint_key_secret("router", &stray).is_err());
         let own = EndpointSettings {

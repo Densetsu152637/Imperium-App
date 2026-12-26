@@ -473,6 +473,14 @@ impl DaemonState {
         {
             tracing::warn!(path = %scopes.display(), %error, "could not delete the session's ejected scopes");
         }
+        // And the harnesses its model wrote.
+        let harnesses =
+            imperium_engine::ratio::harnesses_dir(&sessions.join(format!("{id}.jsonl")));
+        if harnesses.exists()
+            && let Err(error) = std::fs::remove_dir_all(&harnesses)
+        {
+            tracing::warn!(path = %harnesses.display(), %error, "could not delete the session's authored harnesses");
+        }
         let mut result = SessionDeleteResult::default();
         // The worktrees of its writer subagents go first (they were made from the session's
         // folders, which may be its own worktrees), on the same terms; branches stay.
@@ -618,6 +626,7 @@ impl DaemonState {
             imperium_engine::agents_dir(&journal),
             imperium_engine::results_dir(&journal),
             imperium_engine::scopes_dir(&journal),
+            imperium_engine::ratio::harnesses_dir(&journal),
         ] {
             note(&path, std::fs::remove_dir_all(&path));
         }

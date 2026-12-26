@@ -56,6 +56,18 @@ fn approval_options(
     .collect()
 }
 
+/// The user's answer about a version of a harness ([`Agent::ask_about_version`]).
+pub(super) enum VersionAnswer {
+    /// This run.
+    Once,
+    /// Every run of this version within what was shown, for the session.
+    Session,
+    /// A person said no: what the model is told.
+    No(String),
+    /// Nobody answered: what the model is told.
+    Unanswered(String),
+}
+
 /// What a permission request offers beside the question itself.
 #[derive(Clone)]
 struct Offer {
@@ -257,6 +269,9 @@ impl Agent {
         }
         if self.can_delegate && self.shared.harness.peer_board > 0 {
             tools.push(run_board_spec(self.shared.harness.peer_board));
+        }
+        if self.authored().is_some() {
+            tools.extend([write_harness_spec(), run_harness_spec()]);
         }
         // An agent of a board run, for as long as it lives.
         if self.shared.agents.board(&self.id).is_some() {
@@ -1217,6 +1232,61 @@ impl Agent {
             Reply::Decided(decision) if decision.allows() => Approval::Allowed,
             Reply::Decided(_) => Approval::Declined(None),
             Reply::Unanswered => Approval::TimedOut,
+        })
+    }
+
+    /// Asks the user, and nobody else, whether a version of a harness may run as `question` says:
+    /// once, for the session, or not. No rule, mode, allowance or pre-approval answers it, and
+    /// what "for the session" covers is the caller's to keep, not the tool's session allowance. A
+    /// bare No ends the turn, as it does for any call.
+    ///
+    /// `None` when the session was stopped first, once it is resumed: what the question said may
+    /// have changed meanwhile, so the caller words it anew.
+    pub(super) async fn ask_about_version(
+        &self,
+        tool: &str,
+        question: &str,
+    ) -> Option<VersionAnswer> {
+        let offer = Offer {
+            options: vec![
+                PermissionOption::Allow,
+                PermissionOption::AllowForSession,
+                PermissionOption::Deny,
+                PermissionOption::DenyWithComment,
+            ],
+            rules: Vec::new(),
+            user_only: true,
+        };
+        let (request_id, answer) = self.shared.broker.request();
+        let Some((reply, _)) = self
+            .ask_once(request_id, answer, tool, question, offer)
+            .await
+        else {
+            self.hold_call_while_stopped().await;
+            return None;
+        };
+        let by_program = self.shared.broker.take_by_program(request_id);
+        let no = |approval: Approval| self.denied(DeniedBy::User, self.denial_text(&approval));
+        Some(match reply {
+            // Only the user's own yes counts, and a client may only give what was offered.
+            Reply::Decided(decision) if by_program && decision.allows() => {
+                VersionAnswer::Unanswered(no(Approval::TimedOut))
+            }
+            Reply::Decided(PermissionDecision::AllowForSession) => VersionAnswer::Session,
+            Reply::Decided(
+                PermissionDecision::Allow
+                | PermissionDecision::AllowAlways { .. }
+                | PermissionDecision::AllowAndSwitchMode,
+            ) => VersionAnswer::Once,
+            Reply::Decided(PermissionDecision::Deny) => {
+                self.note_bare_no();
+                VersionAnswer::No(no(Approval::Declined(None)))
+            }
+            Reply::Decided(PermissionDecision::DenyWithComment { comment }) => {
+                let comment = truncate(comment.trim(), DENIAL_COMMENT_CHARS);
+                VersionAnswer::No(no(Approval::Declined(Some(comment))))
+            }
+            Reply::Unanswered => VersionAnswer::Unanswered(no(Approval::TimedOut)),
         })
     }
 
@@ -2279,6 +2349,8 @@ impl Agent {
             crate::board::BOARD_POST if self.shared.agents.board(&self.id).is_some() => {
                 AgentTool::BoardPost
             }
+            crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
+            crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
             "ask_user" if self.can_delegate => AgentTool::AskUser,
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
@@ -2332,6 +2404,8 @@ impl Agent {
             AgentTool::RunBoard => "run agents on a shared board",
             AgentTool::BoardRead => "read the shared board",
             AgentTool::BoardPost => "post to the shared board",
+            AgentTool::WriteHarness => "store a harness",
+            AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
             AgentTool::RequestClarification => "ask the user to clarify",
             AgentTool::UpdateState => "update the session state",
@@ -2439,6 +2513,8 @@ impl Agent {
             AgentTool::RunBoard => self.run_board(arguments).await,
             AgentTool::BoardRead => self.board_read(arguments),
             AgentTool::BoardPost => self.board_post(arguments),
+            AgentTool::WriteHarness => self.write_harness(arguments),
+            AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
             AgentTool::RequestClarification => self.request_clarification(arguments).await,
             AgentTool::UpdateState => self.update_state(arguments),
@@ -2775,6 +2851,8 @@ pub(super) enum AgentTool {
     RunBoard,
     BoardRead,
     BoardPost,
+    WriteHarness,
+    RunHarness,
     AskUser,
     RequestClarification,
     UpdateState,
@@ -2828,6 +2906,8 @@ impl AgentTool {
             | Self::DelegateChunks
             | Self::RunBoard
             | Self::BoardPost
+            | Self::WriteHarness
+            | Self::RunHarness
             | Self::ActivatePlugin
             | Self::StartSession
             | Self::MemoryRemember
@@ -2865,7 +2945,7 @@ fn file_change(invocation: &Invocation) -> Option<serde_json::Value> {
 
 /// `text` with each character that `unsafe_to_show` names written as `\uXXXX` (two of them for one
 /// above U+FFFF), so a terminal or an app shows the character instead of obeying it.
-fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
+pub(super) fn escaped(text: &str, unsafe_to_show: impl Fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if unsafe_to_show(c) {
@@ -2964,6 +3044,8 @@ const FAN_OUT: &[&str] = &[
     "resume_agent",
     "delegate_chunks",
     crate::board::RUN_BOARD,
+    // Its frames are not the program's: they are held to the contained tier instead.
+    crate::ratio::RUN_HARNESS,
     "ask_agent",
     "keep_as_knowledge",
     "start_session",

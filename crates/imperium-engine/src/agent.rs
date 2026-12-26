@@ -38,6 +38,7 @@ use imperium_memory::{NewEntry, Scope};
 use imperium_protocol::methods::{Compaction, ContextFit};
 
 mod attachments;
+mod authored;
 pub(crate) use attachments::describing_model_for;
 mod authority;
 mod auto;
@@ -68,6 +69,7 @@ mod turn;
 
 use crate::runtime::{DEFAULT_WINDOW_TOKENS, currency_of, millis, token_usage};
 use crate::thinking::ThinkingAllowance;
+use authored::*;
 pub use auto::FLAGGED_CLASSIFIER_REQUEST;
 use auto::{AutoGate, builtin_input, provider_input};
 pub(crate) use auto::{AutoGuard, FlaggedModels};
@@ -1046,6 +1048,7 @@ impl Agent {
             Err(error) => return (false, format!("error: {error}")),
         };
         self.last_tool_ok.store(false, Ordering::SeqCst);
+        self.forget_dispatch();
         let bridged = marks::Raised::new(&self.bridged);
         let output = self.run_tool(&call).await;
         drop(bridged);
