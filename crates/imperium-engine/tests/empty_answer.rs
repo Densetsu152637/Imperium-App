@@ -263,7 +263,7 @@ async fn turn(session: &Session, text: &str) -> Vec<SessionEvent> {
             .expect("an event within 30 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("turn failed: {message}");
         }
         let done = matches!(event, SessionEvent::TurnCompleted { .. });
@@ -519,7 +519,7 @@ async fn a_stop_before_the_second_request_starts_no_model_request() {
     let failed = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match events.recv().await.expect("the session's events").event {
-                SessionEvent::TurnFailed { message } => break message,
+                SessionEvent::TurnFailed { stopped, .. } => break stopped,
                 SessionEvent::TurnCompleted { .. } => panic!("the stopped turn went on"),
                 _ => {}
             }
@@ -527,7 +527,7 @@ async fn a_stop_before_the_second_request_starts_no_model_request() {
     })
     .await
     .expect("the stopped turn ends");
-    assert!(failed.starts_with("Cancelled"), "{failed}");
+    assert_eq!(failed, Some(imperium_protocol::session::StopCause::User));
     assert!(
         stopped.load(std::sync::atomic::Ordering::SeqCst),
         "the budget was asked"

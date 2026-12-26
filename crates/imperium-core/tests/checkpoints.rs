@@ -130,7 +130,7 @@ async fn turn(events: &mut broadcast::Receiver<AgentEvent>) {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => return,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
     }

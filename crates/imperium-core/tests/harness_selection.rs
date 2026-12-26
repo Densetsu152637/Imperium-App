@@ -246,7 +246,7 @@ async fn a_selected_profiles_tools_model_and_body_apply_to_the_session() {
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }
@@ -613,7 +613,7 @@ async fn a_harness_turn_reports_each_model_call() {
             match events.recv().await.unwrap().event {
                 SessionEvent::ModelCallCompleted { model, usage, .. } => calls.push((model, usage)),
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

@@ -5,6 +5,7 @@
 //! least one watches, a task samples every [`INTERVAL`] and sends `system.resources_changed` to
 //! the watching connections. With nobody watching, nothing is sampled.
 
+use imperium_protocol::session::StopCause;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -449,7 +450,9 @@ pub(crate) fn watch_session(
                         error: None,
                     }
                 }
-                SessionEvent::TurnFailed { message } if event.agent_id == ROOT_AGENT => {
+                SessionEvent::TurnFailed { message, stopped }
+                    if event.agent_id == ROOT_AGENT && stopped != Some(StopCause::User) =>
+                {
                     let Some(spec) = state.session(&session_id).and_then(|s| s.model()) else {
                         continue;
                     };

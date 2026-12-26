@@ -289,6 +289,7 @@ impl Loop<'_> {
                                 "{spec} could not take this message: {error}. Send it again, \
                                  or pick another model."
                             ),
+                            stopped: None,
                         },
                     );
                     shared.controls.set_turn_message(None);

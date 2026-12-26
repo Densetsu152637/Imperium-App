@@ -1044,7 +1044,7 @@ impl EventLog {
             }
             SessionEvent::Paused { reason, .. } => Some(End::Paused(reason.clone())),
             SessionEvent::TurnCompleted { .. } if root => Some(End::Completed),
-            SessionEvent::TurnFailed { message } if root => Some(End::Failed(message.clone())),
+            SessionEvent::TurnFailed { message, .. } if root => Some(End::Failed(message.clone())),
             _ => None,
         };
         self.events.push(event);

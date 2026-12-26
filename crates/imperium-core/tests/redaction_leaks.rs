@@ -101,7 +101,7 @@ impl World {
                 .unwrap();
             match event.event {
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
                 _ => {}
             }
         }

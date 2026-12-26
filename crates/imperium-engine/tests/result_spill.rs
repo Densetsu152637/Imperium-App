@@ -158,7 +158,9 @@ async fn turn(session: &Session, message: &str) {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => return,
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             _ => {}
         }
     }

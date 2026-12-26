@@ -103,7 +103,7 @@ async fn turn(
             .unwrap()
             .event;
         let done = matches!(event, SessionEvent::TurnCompleted { .. });
-        if let SessionEvent::TurnFailed { message } = &event {
+        if let SessionEvent::TurnFailed { message, .. } = &event {
             panic!("turn failed: {message}");
         }
         seen.push(event);

@@ -66,7 +66,7 @@ pub async fn run_turn(state: &Arc<DaemonState>, session_id: &str) -> Vec<(bool, 
                 }
                 SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

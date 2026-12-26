@@ -131,7 +131,7 @@ async fn a_session_calls_the_client_registered_for_its_endpoint_kind() {
                 assert_eq!(usage.prompt_tokens, 900);
                 break;
             }
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }
@@ -180,7 +180,7 @@ async fn an_unknown_endpoint_kind_fails_the_turn() {
             .expect("an event within 10 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = event {
+        if let SessionEvent::TurnFailed { message, .. } = event {
             assert_eq!(message, r#"no model client for endpoint kind "anthropic""#);
             break;
         }

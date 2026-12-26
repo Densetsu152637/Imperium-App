@@ -6,6 +6,7 @@ use imperium_api::time::unix_ms;
 use imperium_protocol::agents::EnvironmentAgent;
 use imperium_protocol::initiative::{Initiative, NoticeKind, SuggestionStatus};
 use imperium_protocol::methods::EnvironmentInfo;
+use imperium_protocol::session::StopCause;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -169,7 +170,7 @@ async fn wait_for_review(
                 // Nothing more runs; the turn ends when the agent is resumed, still restricted.
                 // Only if this review is still the one running: it may have ended just now.
                 if daemon.initiative().is_reviewing(agent_id) {
-                    session.stop();
+                    session.stop_for(StopCause::Timeout);
                 }
                 announce(daemon, agent_id);
                 return Err(format!(
@@ -181,7 +182,7 @@ async fn wait_for_review(
                 let current = daemon.environments().find_agent_anywhere(agent_id);
                 if current.is_none_or(|(_, agent)| agent.initiative == Initiative::Off) {
                     if daemon.initiative().is_reviewing(agent_id) {
-                        session.stop();
+                        session.stop_for(StopCause::Disabled);
                     }
                     announce(daemon, agent_id);
                     return Err("initiative was turned off during the review, so the agent was stopped; resume it to let the turn end".into());

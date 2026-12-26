@@ -12,9 +12,8 @@
 //! The results the model sees are those of a sequential run. A read whose output the run did not
 //! keep (its task panicked, or the session was stopped while the run was reading) is simply read
 //! again when its call's turn comes, exactly as without the setting (after a stop, that is once the
-//! session is resumed). A stop therefore changes nothing but time: reads still running are dropped, but a `glob` or `grep` already walking the
-//! tree on the blocking pool cannot be aborted and finishes in the background, its result
-//! discarded.
+//! session is resumed). A stop therefore changes nothing but time: reads still running are
+//! dropped, and dropping a `glob` or `grep` also ends its walk on the blocking pool.
 //!
 //! A call is run ahead only when nothing in `run_tool` could stop or change it: it is a built-in
 //! file read ([`Invocation::is_file_read`]) or a provider tool that opted in with
@@ -83,6 +82,10 @@ pub(super) async fn run_bounded<T: Send + 'static>(
         }
     }
 }
+
+/// What a file search the user stopped returns.
+const SEARCH_STOPPED: &str = "the session was stopped while this search ran, so it did not \
+    finish; run it again if its result is still needed";
 
 impl Agent {
     /// How many reads may run at once for this agent (below 2 means none run ahead).
@@ -310,13 +313,30 @@ impl Agent {
                 result.map(|output| output.text),
                 started.checked_sub(took).unwrap_or(started),
             ),
-            _ => (
-                invocation
-                    .execute_in(&self.workspace, self.tool_window())
-                    .await
-                    .map_err(|error| error.to_string()),
-                started,
-            ),
+            _ => (self.execute_until_stopped(invocation).await, started),
+        }
+    }
+
+    /// Runs `invocation`. A file search can take minutes, so unlike other calls in flight it
+    /// is given up when the session is stopped: dropping it ends the search.
+    async fn execute_until_stopped(&self, invocation: &Invocation) -> Result<String, String> {
+        let run = async {
+            invocation
+                .execute_in(&self.workspace, self.tool_window())
+                .await
+                .map_err(|error| error.to_string())
+        };
+        if !matches!(
+            invocation,
+            Invocation::Glob { .. } | Invocation::Grep { .. }
+        ) {
+            return run.await;
+        }
+        let mut stop = self.shared.controls.stop_signal();
+        tokio::select! {
+            biased;
+            result = run => result,
+            Ok(_) = stop.wait_for(|stopped| *stopped) => Err(SEARCH_STOPPED.into()),
         }
     }
 

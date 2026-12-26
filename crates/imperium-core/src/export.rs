@@ -6,6 +6,7 @@
 //! subagent task tree: each subagent's log sits under the task that started it, at the point in
 //! its parent's log where it was spawned. Files agents were given or made are listed apart.
 
+use imperium_protocol::session::StopCause;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -332,14 +333,16 @@ fn build(session_id: &str, title: &str, events: &[AgentEvent], subagents: bool) 
                         message: message.clone(),
                     })
             }
-            SessionEvent::TurnFailed { message } => {
-                agents
-                    .get_mut(agent_id)
-                    .unwrap()
-                    .entries
-                    .push(Entry::Failure {
-                        message: message.clone(),
-                    })
+            SessionEvent::TurnFailed { message, stopped } => {
+                let message = message.clone();
+                agents.get_mut(agent_id).unwrap().entries.push(
+                    // A turn the user stopped did not fail.
+                    if *stopped == Some(StopCause::User) {
+                        Entry::Notice { message }
+                    } else {
+                        Entry::Failure { message }
+                    },
+                )
             }
             _ => {}
         }
@@ -863,6 +866,26 @@ mod tests {
             let result = render("s1", "Fix the parser", &events(), format, true);
             assert!(!result.content.contains(marker));
         }
+    }
+
+    #[test]
+    fn a_turn_the_user_stopped_is_not_exported_as_failed() {
+        let failed = |stopped| {
+            let mut events = events();
+            events.push(at(
+                "root",
+                SessionEvent::TurnFailed {
+                    message: "cut short".into(),
+                    stopped,
+                },
+            ));
+            let transcript = build("s", "t", &events, true);
+            render_markdown(&transcript)
+        };
+        let stopped = failed(Some(StopCause::User));
+        assert!(!stopped.contains("Turn failed"), "{stopped}");
+        assert!(stopped.contains("cut short"), "{stopped}");
+        assert!(failed(Some(StopCause::Timeout)).contains("Turn failed"));
     }
 
     #[test]

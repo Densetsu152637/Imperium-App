@@ -278,7 +278,7 @@ async fn run_answering(
         {
             session.respond(*request_id, answer.clone()).unwrap();
         }
-        if let SessionEvent::TurnFailed { message } = &event.event {
+        if let SessionEvent::TurnFailed { message, .. } = &event.event {
             panic!("{message}");
         }
         turn_over |= event.agent_id == ROOT_AGENT

@@ -132,7 +132,9 @@ async fn run_to_the_question(
                 assert!(ok);
                 finished = true;
             }
-            (agent, SessionEvent::TurnFailed { message }) => panic!("{agent} failed: {message}"),
+            (agent, SessionEvent::TurnFailed { message, .. }) => {
+                panic!("{agent} failed: {message}")
+            }
             _ => {}
         }
     }
@@ -176,7 +178,9 @@ async fn ask_user_pauses_the_root_without_model_calls_while_subagents_keep_runni
                 assert_eq!(steps, 3);
                 break;
             }
-            (agent, SessionEvent::TurnFailed { message }) => panic!("{agent} failed: {message}"),
+            (agent, SessionEvent::TurnFailed { message, .. }) => {
+                panic!("{agent} failed: {message}")
+            }
             _ => {}
         }
     }
@@ -203,7 +207,9 @@ async fn ask_user_with_a_blank_answer_takes_the_recommendation() {
                 assert!(output.contains("go with your recommendation: sqlite, because"));
                 return;
             }
-            (agent, SessionEvent::TurnFailed { message }) => panic!("{agent} failed: {message}"),
+            (agent, SessionEvent::TurnFailed { message, .. }) => {
+                panic!("{agent} failed: {message}")
+            }
             _ => {}
         }
     }

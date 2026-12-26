@@ -5,7 +5,10 @@
 //! rule covers. Results are sorted by path and paged with `offset`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
@@ -28,6 +31,75 @@ const MAX_LINE_CHARS: usize = 300;
 pub(crate) const MAX_CONTEXT: usize = 10;
 /// Largest text returned from one call, in characters.
 pub(crate) const MAX_OUTPUT_CHARS: usize = 100_000;
+
+/// Bytes `grep` reads of a file between two looks at [`Cancel`].
+const READ_CHUNK: u64 = 64 * 1024;
+/// Lines `grep` matches between two looks at [`Cancel`].
+const LINES_PER_CHECK: usize = 4096;
+
+/// Whether the call a local search works for was given up. The search runs on a blocking
+/// thread, which dropping the call's future (Stop, a cancelled turn, a withdrawn call) does
+/// not end by itself: the search looks here and ends.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn check(&self) -> Result<(), ToolError> {
+        if self.is_set() {
+            return Err(ToolError::Io("the search was stopped".into()));
+        }
+        Ok(())
+    }
+
+    /// A guard that gives the search up when it is dropped, held by the call's future.
+    pub(crate) fn on_drop(&self) -> CancelOnDrop {
+        CancelOnDrop(self.clone())
+    }
+}
+
+/// See [`Cancel::on_drop`].
+pub(crate) struct CancelOnDrop(Cancel);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What a test runs at each entry a search visits.
+#[cfg(feature = "test-support")]
+type Pace = Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(feature = "test-support")]
+static PACED: std::sync::Mutex<Vec<(PathBuf, Pace)>> = std::sync::Mutex::new(Vec::new());
+
+/// Test support: `pace` runs at every entry a local search of `folder` visits, so a test can
+/// make a slow tree of a small one and count how far a search got.
+#[cfg(feature = "test-support")]
+pub fn pace_searches_of(folder: &Path, pace: impl Fn() + Send + Sync + 'static) {
+    let folder = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    PACED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((folder, Arc::new(pace)));
+}
+
+#[cfg(feature = "test-support")]
+fn pace_of(base: &Path) -> Option<Pace> {
+    let base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+    PACED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(folder, _)| *folder == base)
+        .map(|(_, pace)| Arc::clone(pace))
+}
 
 /// What a search looks at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +210,7 @@ fn walk(
     workspace: &Workspace,
     tool: &str,
     scope: &Scope,
+    cancel: &Cancel,
     mut keep: impl FnMut(&str) -> bool,
 ) -> Result<Walked, ToolError> {
     if workspace.runtime().is_some() {
@@ -150,11 +223,18 @@ fn walk(
         return Err(ToolError::Io(format!("{}: no such folder", scope.path)));
     }
     let builder = walker(&base, !scope.include_ignored);
+    #[cfg(feature = "test-support")]
+    let pace = pace_of(&base);
     let mut found = Vec::new();
     let mut visited = 0;
     let mut stopped = false;
     let mut withheld = 0;
     for entry in builder.build() {
+        #[cfg(feature = "test-support")]
+        if let Some(pace) = &pace {
+            pace();
+        }
+        cancel.check()?;
         visited += 1;
         if visited > MAX_VISITED {
             stopped = true;
@@ -252,9 +332,12 @@ pub(crate) fn glob_files(
     workspace: &Workspace,
     pattern: &str,
     scope: &Scope,
+    cancel: &Cancel,
 ) -> Result<String, ToolError> {
     let names = NamePattern::new(pattern)?;
-    let walked = walk(workspace, "glob", scope, |relative| names.matches(relative))?;
+    let walked = walk(workspace, "glob", scope, cancel, |relative| {
+        names.matches(relative)
+    })?;
     let total = walked.files.len();
     let page: Vec<String> = walked
         .files
@@ -299,6 +382,7 @@ pub(crate) fn grep_files(
     workspace: &Workspace,
     query: &GrepQuery,
     scope: &Scope,
+    cancel: &Cancel,
 ) -> Result<String, ToolError> {
     let regex = RegexBuilder::new(&query.pattern)
         .case_insensitive(query.case_insensitive)
@@ -306,7 +390,7 @@ pub(crate) fn grep_files(
         .build()
         .map_err(|error| ToolError::Invalid(format!("bad pattern: {error}")))?;
     let names = query.glob.as_deref().map(NamePattern::new).transpose()?;
-    let walked = walk(workspace, "grep", scope, |relative| {
+    let walked = walk(workspace, "grep", scope, cancel, |relative| {
         names.as_ref().is_none_or(|names| names.matches(relative))
     })?;
     let context = query.context.min(MAX_CONTEXT);
@@ -314,13 +398,14 @@ pub(crate) fn grep_files(
     let mut out = String::new();
     let mut truncated = false;
     for file in &walked.files {
+        cancel.check()?;
         let Ok(metadata) = std::fs::metadata(&file.full) else {
             continue;
         };
         if metadata.len() > MAX_GREP_FILE {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&file.full) else {
+        let Some(bytes) = read_searched(&file.full, cancel)? else {
             continue;
         };
         if bytes[..bytes.len().min(8192)].contains(&0) {
@@ -328,7 +413,8 @@ pub(crate) fn grep_files(
         }
         let text = String::from_utf8_lossy(&bytes);
         let lines: Vec<&str> = text.lines().collect();
-        let hits = page_hits(&lines, &regex, scope, &mut page);
+        let hits = page_hits(&lines, &regex, scope, &mut page, cancel);
+        cancel.check()?;
         if !hits.is_empty() {
             let shown_path = workspace.display(&file.full);
             truncated = print_hits(&mut out, &shown_path, &lines, &hits, context);
@@ -346,6 +432,24 @@ pub(crate) fn grep_files(
     Ok(out)
 }
 
+/// The bytes of a file `grep` searches, read in pieces so a stop does not wait for a slow
+/// read to finish. `None` for a file that cannot be read.
+fn read_searched(path: &Path, cancel: &Cancel) -> Result<Option<Vec<u8>>, ToolError> {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    loop {
+        cancel.check()?;
+        match (&mut file).take(READ_CHUNK).read_to_end(&mut bytes) {
+            Ok(0) => return Ok(Some(bytes)),
+            Ok(_) if bytes.len() as u64 > MAX_GREP_FILE => return Ok(None),
+            Ok(_) => {}
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
 /// How far a `grep` has got through the matches: `seen` found so far, `shown` of them on the
 /// page, and whether `more` were left for the next page.
 #[derive(Debug, Default)]
@@ -356,10 +460,20 @@ struct Page {
 }
 
 /// The indexes of the lines of one file that match `regex` and fall in the page (after the
-/// scope's offset, up to its result limit); `page` counts them.
-fn page_hits(lines: &[&str], regex: &regex::Regex, scope: &Scope, page: &mut Page) -> Vec<usize> {
+/// scope's offset, up to its result limit); `page` counts them. It ends early when the search
+/// is given up.
+fn page_hits(
+    lines: &[&str],
+    regex: &regex::Regex,
+    scope: &Scope,
+    page: &mut Page,
+    cancel: &Cancel,
+) -> Vec<usize> {
     let mut hits = Vec::new();
     for (index, line) in lines.iter().enumerate() {
+        if index % LINES_PER_CHECK == 0 && cancel.is_set() {
+            break;
+        }
         if !regex.is_match(line) {
             continue;
         }
@@ -796,6 +910,22 @@ mod tests {
     use imperium_api::PermissionRule;
     use imperium_policy::permissions::{Permissions, SharedRules};
 
+    fn glob_files(
+        workspace: &Workspace,
+        pattern: &str,
+        scope: &Scope,
+    ) -> Result<String, ToolError> {
+        super::glob_files(workspace, pattern, scope, &Cancel::default())
+    }
+
+    fn grep_files(
+        workspace: &Workspace,
+        query: &GrepQuery,
+        scope: &Scope,
+    ) -> Result<String, ToolError> {
+        super::grep_files(workspace, query, scope, &Cancel::default())
+    }
+
     fn scope(path: &str) -> Scope {
         Scope {
             path: path.into(),
@@ -1215,7 +1345,7 @@ mod tests {
             max_results: 1,
         };
         let mut page = Page::default();
-        let hits = page_hits(&lines, &regex, &scope, &mut page);
+        let hits = page_hits(&lines, &regex, &scope, &mut page, &Cancel::default());
         assert_eq!(hits, [1]);
         assert!(page.more);
         assert_eq!((page.seen, page.shown), (2, 1));
@@ -1226,6 +1356,68 @@ mod tests {
             out,
             "f.txt-1-a\nf.txt:2:hit 1\nf.txt-3-b\n--\nf.txt-5-d\nf.txt:6:hit 2\nf.txt-7-e\n--\n"
         );
+    }
+
+    #[test]
+    fn a_search_given_up_ends_without_a_result() {
+        let dir = tree();
+        let workspace = Workspace::new(dir.path()).unwrap();
+        let cancel = Cancel::default();
+        drop(cancel.on_drop());
+        let query = GrepQuery {
+            pattern: "alpha".into(),
+            glob: None,
+            case_insensitive: false,
+            context: 0,
+        };
+        for result in [
+            super::glob_files(&workspace, "*", &scope("."), &cancel),
+            super::grep_files(&workspace, &query, &scope("."), &cancel),
+        ] {
+            assert!(matches!(&result, Err(ToolError::Io(why)) if why.contains("stopped")));
+        }
+        assert!(read_searched(&dir.path().join("src/lib.rs"), &cancel).is_err());
+    }
+
+    /// Dropping a call's future (what Stop, a cancelled turn and a withdrawn call come to)
+    /// ends the walk it started, which runs on a thread of its own.
+    #[tokio::test]
+    async fn dropping_a_search_call_ends_its_walk_within_a_second() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..200 {
+            std::fs::write(dir.path().join(format!("{index}.txt")), "alpha\n").unwrap();
+        }
+        // 50 ms an entry: ten seconds for the whole tree.
+        let visited = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&visited);
+        pace_searches_of(dir.path(), move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(50));
+        });
+        let workspace = Workspace::new(dir.path()).unwrap();
+        for (name, arguments) in [
+            ("glob", r#"{"pattern": "*"}"#),
+            ("grep", r#"{"pattern": "alpha"}"#),
+        ] {
+            let call = crate::Invocation::parse(name, arguments).unwrap();
+            let before = visited.load(Ordering::SeqCst);
+            let began = Instant::now();
+            let ran = tokio::time::timeout(Duration::from_millis(300), call.execute(&workspace));
+            assert!(ran.await.is_err(), "{name} is still walking");
+            // At most the entry it was on is finished after the drop.
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let at_drop = visited.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(visited.load(Ordering::SeqCst), at_drop, "{name} went on");
+            assert!(
+                at_drop > before && at_drop - before < 100,
+                "{name}: {at_drop}"
+            );
+            assert!(began.elapsed() < Duration::from_secs(5), "{name}");
+        }
     }
 
     #[test]

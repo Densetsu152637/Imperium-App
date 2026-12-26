@@ -180,7 +180,7 @@ async fn try_turn(daemon: &mut Daemon, id: i64) -> Result<(), String> {
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => return Ok(()),
-                SessionEvent::TurnFailed { message } => return Err(message),
+                SessionEvent::TurnFailed { message, .. } => return Err(message),
                 _ => {}
             }
         }

@@ -101,7 +101,7 @@ async fn attachments_reach_the_model_and_the_journal() {
             SessionEvent::TurnStarted { attachments, .. } => started = Some(attachments),
             SessionEvent::ContextBreakdown { categories, .. } => breakdown = Some(categories),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }

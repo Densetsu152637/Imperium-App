@@ -296,7 +296,9 @@ async fn delegate(local: Arc<Supervisor>) -> Vec<String> {
         match event.event {
             SessionEvent::TaskSpawned { model, .. } => models.push(model),
             SessionEvent::TaskFinished { ok, report, .. } => assert!(ok, "{report}"),
-            SessionEvent::TurnFailed { message } => panic!("{} failed: {message}", event.agent_id),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("{} failed: {message}", event.agent_id)
+            }
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
             _ => {}
         }

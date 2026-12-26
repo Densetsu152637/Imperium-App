@@ -187,9 +187,12 @@ export function ComparePanel({
                   {column.error ?? "The turn failed."}
                 </Notice>
               ) : column.text ? (
-                <Markdown>{column.text}</Markdown>
+                <>
+                  <Markdown>{column.text}</Markdown>
+                  {column.state === "stopped" && <p className="muted">Stopped.</p>}
+                </>
               ) : (
-                <p className="muted">{column.state === "done" ? "No reply." : "Working…"}</p>
+                <p className="muted">{column.state === "done" ? "No reply." : column.state === "stopped" ? "Stopped." : "Working…"}</p>
               )}
             </div>
             <footer>

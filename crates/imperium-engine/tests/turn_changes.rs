@@ -267,7 +267,7 @@ async fn turn_ends(events: &mut broadcast::Receiver<AgentEvent>) {
         if event.agent_id == ROOT_AGENT {
             match event.event {
                 SessionEvent::TurnCompleted { .. } => return,
-                SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
                 _ => {}
             }
         }
@@ -394,7 +394,7 @@ async fn write_results(rules: Vec<PermissionRule>) -> Vec<String> {
         match event.event {
             SessionEvent::ToolFinished { output, .. } => results.push(output),
             SessionEvent::TurnCompleted { .. } => return results,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
     }

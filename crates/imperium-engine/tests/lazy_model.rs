@@ -238,7 +238,8 @@ async fn a_load_failure_fails_the_first_message_and_another_model_can_be_picked(
     session.set_model(local()).await.unwrap();
 
     // Sending fails the turn with the reason, and no model is called.
-    let SessionEvent::TurnFailed { message } = turn(&session, &mut events, "hello").await else {
+    let SessionEvent::TurnFailed { message, .. } = turn(&session, &mut events, "hello").await
+    else {
         panic!("the turn fails");
     };
     assert!(

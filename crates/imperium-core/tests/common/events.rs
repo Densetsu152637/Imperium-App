@@ -23,7 +23,7 @@ pub(crate) async fn collect_tool_results(
             match events.recv().await.unwrap().event {
                 SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }
@@ -41,7 +41,7 @@ pub(crate) async fn finish_turn(session: &Session, prompt: &str) {
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => break,
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

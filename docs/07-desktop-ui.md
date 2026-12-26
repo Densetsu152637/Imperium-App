@@ -2200,7 +2200,8 @@ tooltip. The menu has *Rename*, *Pin*/*Unpin*, *Archive*, and *Show* its environ
 a few words, written in the background by a model that is cheap to ask at that moment (the
 session's own model when it is local and loaded with a free slot, another loaded local model,
 or the session's hosted model). It never loads a model for a title and the turn never waits;
-without such a model, and for background sessions and project agents, the title is the first
+without such a model, for background sessions and project agents, and when the model's answer is
+not a title (a remark about the request, a refusal, more than one line), the title is the first
 message's first words. Double-clicking a title (or *Rename* in its menu) edits it in place:
 Enter or leaving the field keeps it, Escape cancels, and an empty title hands it back to
 automatic titling. A title the user gives is kept by the daemon (`session.control` `rename`)
@@ -2853,7 +2854,8 @@ to the running daemon at once ([04](04-models-and-routing.md#setting-up-models-f
 **Stop and resume (implemented):** while the agent or any subagent works, the session header
 shows **Stop**. Ctrl+. (⌘. on macOS) does the same, and on a stopped session it resumes. Stop
 halts the root and every subagent at their next safe point
-([03](03-agent-engine.md#stopping-a-session)): a tool call in flight finishes, a model request
+([03](03-agent-engine.md#stopping-a-session)): a tool call in flight finishes (a file search
+ends at once), a model request
 in flight is cancelled and sent again on resume, and local models may free the session's
 slots. The status badge reads *Paused*. The header's **Resume** and a banner above the composer
 ("Stopped. The agent and its subagents are paused where they were; messages you send wait in

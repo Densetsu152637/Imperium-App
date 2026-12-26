@@ -56,6 +56,8 @@ export function sessionNotice(sessionId: string, name: string, agentId: string, 
     case "turn_completed":
       return agentId === ROOT ? { kind: "finished", sessionId, title: `${name} finished`, body: "The agent is waiting for you." } : null;
     case "turn_failed":
+      // A turn the user stopped did not fail.
+      if (event.stopped === "user") return null;
       return agentId === ROOT ? { kind: "failed", sessionId, title: `${name} failed`, body: event.message } : null;
     default:
       return null;

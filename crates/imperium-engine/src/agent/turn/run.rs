@@ -162,8 +162,19 @@ impl Agent {
 
     /// Ends the turn as failed: says so, and returns the outcome with `usage`.
     pub(super) fn fail_turn(&self, message: String, usage: Usage) -> TurnOutcome {
+        self.fail_stopped(message, usage, None)
+    }
+
+    /// [`Agent::fail_turn`] for a turn that `stopped` says a stop cancelled.
+    pub(super) fn fail_stopped(
+        &self,
+        message: String,
+        usage: Usage,
+        stopped: Option<imperium_protocol::session::StopCause>,
+    ) -> TurnOutcome {
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
+            stopped,
         });
         self.outcome(message, false, usage)
     }

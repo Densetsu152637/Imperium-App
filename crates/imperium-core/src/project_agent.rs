@@ -24,6 +24,7 @@ mod model;
 pub(crate) use model::apply_agent_model;
 
 use imperium_api::time::unix_ms;
+use imperium_protocol::session::StopCause;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1038,7 +1039,7 @@ fn dispatch(
         // A session that was given up on is stopped whatever it is doing (working, waiting on an
         // approval, held), so it does not run on, or wait, unaccounted for.
         if result.is_err() && session.status().0 != SessionStatus::Idle {
-            session.stop();
+            session.stop_for(StopCause::Other);
         }
         drop(release);
         let message = match result {

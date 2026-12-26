@@ -168,7 +168,7 @@ async fn turn(catalog: Vec<CatalogModel>) -> Vec<String> {
         match event {
             SessionEvent::Notice { message } => notices.push(message),
             SessionEvent::TurnCompleted { .. } => return notices,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

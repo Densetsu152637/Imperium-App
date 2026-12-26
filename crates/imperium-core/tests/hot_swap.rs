@@ -199,7 +199,7 @@ async fn a_local_model_is_checked_but_not_loaded_until_the_session_sends_to_it()
             .expect("an event within 30 s")
             .unwrap()
             .event;
-        if let SessionEvent::TurnFailed { message } = event {
+        if let SessionEvent::TurnFailed { message, .. } = event {
             break message;
         }
     };

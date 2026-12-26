@@ -252,7 +252,7 @@ async fn turn(
                 seen.push(format!("finished {call_id} {ok}"));
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

@@ -68,8 +68,9 @@ export type BranchRun = {
   sessionId: string;
   model: string | null;
   archived: boolean;
-  /** `waiting`: the message has not started a turn; `done` and `failed` end the turn. */
-  state: "waiting" | "running" | "done" | "failed";
+  /** `waiting`: the message has not started a turn; `done`, `failed` and `stopped` (by the
+   * user) end the turn. */
+  state: "waiting" | "running" | "done" | "failed" | "stopped";
   /** What the model said in reply to the comparison's message. */
   text: string;
   /** Why it failed, when it did. */
@@ -96,6 +97,7 @@ export function branchRun(source: RunSource, message?: string): BranchRun {
     .join("\n\n");
   const error = [...turn].reverse().find((e) => e.kind === "error")?.message ?? null;
   const ended = sentYet && turn.some((e) => e.kind === "turn");
+  const stopped = sentYet && turn.some((e) => e.kind === "notice" && e.stopped);
   const calls = source.calls.slice(source.turnCallsFrom);
   const priced = calls.filter((call) => call.costUsd !== null);
   const state: BranchRun["state"] = source.busy
@@ -104,9 +106,11 @@ export function branchRun(source: RunSource, message?: string): BranchRun {
       ? "done"
       : error !== null
         ? "failed"
-        : lastUser >= 0 && sentYet
-          ? "running"
-          : "waiting";
+        : stopped
+          ? "stopped"
+          : lastUser >= 0 && sentYet
+            ? "running"
+            : "waiting";
   return {
     sessionId: source.summary.session_id,
     model: source.summary.model,

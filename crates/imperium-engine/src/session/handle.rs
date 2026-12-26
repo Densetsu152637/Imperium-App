@@ -1,6 +1,7 @@
 //! The handle a caller holds on a running session.
 
 use super::*;
+use imperium_protocol::session::StopCause;
 
 /// The folder large tool results are saved in beside the journal, which every agent of a
 /// session on this machine may read; made empty here, even if nothing is ever saved. `None`
@@ -351,14 +352,22 @@ impl Session {
     }
 
     /// Stops all of the session's work: the root and every subagent halt at their next safe
-    /// point (a tool call in flight finishes; a model request in flight is cancelled and sent
-    /// again on resume), holding no local-model slot, and queued messages wait. A turn a Ratio
-    /// harness runs, the root's or a subagent's, has no safe point to go on from: it is
-    /// cancelled, with every call it has open, and reports so. The stop is journalled, so it
-    /// survives a restart. Stopping a stopped session changes nothing.
+    /// point (a tool call in flight finishes, but a file search ends at once; a model request
+    /// in flight is cancelled and sent again on resume), holding no local-model slot, and
+    /// queued messages wait. A turn a Ratio harness runs, the root's or a subagent's, has no
+    /// safe point to go on from: it is cancelled, with every call it has open, and reports so.
+    /// The stop is journalled, so it survives a restart. Stopping a stopped session changes
+    /// nothing.
     pub fn stop(&self) {
+        self.stop_for(StopCause::User);
+    }
+
+    /// [`Session::stop`] made by the daemon, which says why: a turn the stop cancels carries
+    /// it, and only the user's own is shown as stopped rather than failed.
+    pub fn stop_for(&self, cause: StopCause) {
         // Set before the commands end: an agent whose command was ended starts nothing more.
         if !self.controls.is_stopped() {
+            self.controls.note_stop(cause);
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkStopped {});
         }
         self.stop_processes();

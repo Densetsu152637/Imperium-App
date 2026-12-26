@@ -62,8 +62,12 @@ function ownEvents(event: SessionEvent["event"], src: string, endsSource: boolea
         : [unblock];
     case "turn_completed":
       return endsSource ? [unblock, { type: "end", source: src }] : [unblock, { type: "loop", source: src, name: null }, shot("jumping")];
-    case "turn_failed":
-      return endsSource ? [unblock, { type: "end", source: src }] : [unblock, { type: "loop", source: src, name: null }, shot("failed")];
+    case "turn_failed": {
+      if (endsSource) return [unblock, { type: "end", source: src }];
+      // A turn the user stopped did not fail.
+      const rest: PetEvent[] = [unblock, { type: "loop", source: src, name: null }];
+      return event.stopped === "user" ? rest : [...rest, shot("failed")];
+    }
     case "memory_saved":
       return [{ type: "overlay", source: src, name: "eating" }];
     default:

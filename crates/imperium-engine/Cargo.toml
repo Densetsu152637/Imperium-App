@@ -54,6 +54,8 @@ imperium-extensions = { path = "../imperium-extensions" }
 imperium-mcp = { path = "../imperium-mcp" }
 imperium-media = { path = "../imperium-media" }
 imperium-memory = { path = "../imperium-memory" }
+# `pace_searches_of`: a slow tree for the stop tests.
+imperium-tools = { path = "../imperium-tools", features = ["test-support"] }
 imperium-web = { path = "../imperium-web", features = ["test-support"] }
 imperium-workflow = { path = "../imperium-workflow" }
 # Ratio's host contract suite (`ratio::host_tests`), run against `RatioHost`.

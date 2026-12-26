@@ -8,6 +8,7 @@
 //! atomically to `<session>.agents/<agent-id>.json` beside the session's journal.
 
 use imperium_api::time::unix_ms;
+use imperium_protocol::session::StopCause;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -808,9 +809,13 @@ impl AgentStore {
                     agent
                 })
             }
-            SessionEvent::TurnFailed { .. } if agent == ROOT_AGENT => {
+            SessionEvent::TurnFailed { stopped, .. } if agent == ROOT_AGENT => {
                 records.get_mut(agent).map(|record| {
-                    record.summary.status = AgentStatus::Failed;
+                    // Stopped by the user is not failed.
+                    record.summary.status = match stopped {
+                        Some(StopCause::User) => AgentStatus::Idle,
+                        _ => AgentStatus::Failed,
+                    };
                     agent
                 })
             }
@@ -981,6 +986,31 @@ mod tests {
                 },
             ),
         ]
+    }
+
+    #[test]
+    fn a_root_turn_the_user_stopped_is_not_failed() {
+        let store = AgentStore::open(None, &[], false);
+        for (stopped, status) in [
+            (Some(StopCause::User), AgentStatus::Idle),
+            (Some(StopCause::Timeout), AgentStatus::Failed),
+        ] {
+            store.observe(&event(
+                ROOT_AGENT,
+                SessionEvent::TurnStarted {
+                    text: "go".into(),
+                    attachments: Vec::new(),
+                },
+            ));
+            store.observe(&event(
+                ROOT_AGENT,
+                SessionEvent::TurnFailed {
+                    message: "x".into(),
+                    stopped,
+                },
+            ));
+            assert_eq!(store.list()[0].status, status);
+        }
     }
 
     #[test]

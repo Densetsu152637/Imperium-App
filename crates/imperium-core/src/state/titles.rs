@@ -23,6 +23,96 @@ use super::DaemonState;
 const MAX_WORDS: usize = 6;
 /// Characters a title has at most.
 const MAX_CHARS: usize = 60;
+/// A model's answer with more words or characters than this is not a title that ran long but a
+/// remark, and is not used.
+const ANSWER_WORDS: usize = 12;
+const ANSWER_CHARS: usize = 100;
+/// How an answer starts when the model talks about the request, refuses, or asks for more
+/// instead of naming the conversation (lowercase, straight apostrophes).
+const REMARK_STARTS: &[&str] = &[
+    "i ",
+    "i'm ",
+    "i'll ",
+    "i've ",
+    "i'd ",
+    "i am ",
+    "we need ",
+    "we are asked",
+    "sorry,",
+    "apologies",
+    "unfortunately",
+    "as an ai",
+    "sure,",
+    "sure!",
+    "sure.",
+    "okay,",
+    "ok,",
+    "certainly",
+    "of course",
+    "here is ",
+    "here's ",
+    "let me ",
+    "the user is",
+    "the user has",
+    "the user wants",
+    "the user asked",
+    "the user's ",
+    "the user message",
+    "the user did",
+    "the conversation is",
+    "the conversation was",
+    "the conversation lacks",
+    "the conversation has",
+    "the conversation does",
+    "the conversation only",
+    "the conversation above",
+    "the conversation below",
+    "the conversation contains",
+    "the conversation appears",
+    "this conversation",
+    "this chat",
+    "this is a",
+    "this appears",
+    "this seems",
+    "it seems",
+    "it appears",
+    "it looks like",
+    "based on ",
+    "there is no",
+    "there's no",
+    "no title can",
+    "no title could",
+    "no title is",
+    "no title was",
+    "no conversation to",
+    "no conversation was",
+    "not enough context",
+    "not enough information",
+    "you haven't",
+    "you have not",
+    "you've ",
+    "your message",
+    "please provide",
+    "please share",
+    "lo siento",
+    "je suis désolé",
+    "désolé,",
+    "es tut mir leid",
+    "entschuldigung,",
+    "desculpe,",
+    "извините",
+    "抱歉",
+    "对不起",
+    "我无法",
+    "申し訳",
+    "すみません",
+    "죄송",
+];
+/// Openers that are a request to the user when the answer ends as a sentence or a question,
+/// and a title otherwise.
+const REQUEST_STARTS: &[&str] = &["can you", "could you"];
+/// Phrases that mark an answer as being about the request wherever they stand.
+const REMARK_PHRASES: &[&str] = &["a title for", "title for this", "as an ai language model"];
 /// How much of the first message and reply the model reads.
 const EXCHANGE_CHARS: usize = 1500;
 /// Tokens the model may write; thinking models need room before the answer.
@@ -333,24 +423,63 @@ async fn generate(
     clean(&from_answer(&text))
 }
 
-/// The title in a model's answer: its first line with any reasoning, label, or quotes removed.
+/// The title in a model's answer, with any reasoning, label, or quotes removed. Empty when
+/// the answer is not a title (more than one line, a long or second sentence, a remark about
+/// the request, a refusal): the session is then titled from the first message.
 fn from_answer(text: &str) -> String {
     let text = match text.rfind("</think>") {
         Some(end) => &text[end + "</think>".len()..],
         None => text,
     };
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default();
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let line = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        return String::new();
+    }
+    // Code marks go wherever they stand: a title is plain text.
+    let line = line.replace('`', "");
+    let wrapping =
+        |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '*' | '#' | '“' | '”' | '。');
+    let line = line.trim_matches(wrapping);
     let line = line
         .strip_prefix("Title:")
         .or_else(|| line.strip_prefix("title:"))
-        .unwrap_or(line);
-    shorten(line.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '*' | '#' | '“' | '”')
-    }))
+        .unwrap_or(line)
+        .trim_matches(wrapping);
+    if !looks_like_a_title(line) {
+        return String::new();
+    }
+    shorten(line)
+}
+
+/// Whether `line` reads as the name of a conversation and not as something said about it.
+fn looks_like_a_title(line: &str) -> bool {
+    if line.split_whitespace().count() > ANSWER_WORDS
+        || line.chars().count() > ANSWER_CHARS
+        || line.starts_with("<think")
+        || line.ends_with([':', '：'])
+        || line.contains('。')
+    {
+        return false;
+    }
+    // A second sentence: a word of more than three letters ends one ("vs." and "Dr." do
+    // not), a capital follows, and each side has two words or more ("Yahoo! Finance" has not)
+    // unless the line itself ends as a question or an exclamation ("Hello! How can I help?").
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let two_sentences = words.windows(2).enumerate().any(|(at, pair)| {
+        (at >= 1 || line.ends_with(['?', '!']))
+            && at + 2 < words.len()
+            && pair[1].starts_with(char::is_uppercase)
+            && pair[0]
+                .strip_suffix(['.', '!', '?'])
+                .is_some_and(|stem| stem.chars().filter(|c| c.is_alphabetic()).count() > 3)
+    });
+    let lower = line.to_lowercase().replace('’', "'");
+    !two_sentences
+        && !REMARK_STARTS.iter().any(|start| lower.starts_with(start))
+        && !REMARK_PHRASES.iter().any(|phrase| lower.contains(phrase))
+        && !(lower.ends_with(['?', '.'])
+            && REQUEST_STARTS.iter().any(|start| lower.starts_with(start)))
 }
 
 /// A title from a session's first message, for when no model writes one: its first words.
@@ -453,6 +582,78 @@ mod tests {
             from_answer("A very long answer that keeps going past six words"),
             "A very long answer that keeps"
         );
+    }
+
+    #[test]
+    fn a_remark_about_the_request_is_not_a_title() {
+        for answer in [
+            "The user is just saying hello, so there is no topic to name yet.",
+            "The conversation below contains only a greeting",
+            "I cannot determine a topic from this conversation.",
+            "I’m sorry, but I can't help with that.",
+            "Sure, here is a title: Login bug",
+            "Here's a title for the conversation:",
+            "Could you share more about what you need?",
+            "There is no conversation to summarise.",
+            "Greeting only. No topic was discussed",
+            "Login bug\nThis title reflects the request.",
+            "This request asks me to name a chat session but it holds nothing much at all",
+            "<think>the user wants a title",
+            "抱歉，我无法为此对话命名。",
+            "Lo siento, no puedo ayudar.",
+            "Hello! How can I help you today?",
+            "Could you please provide more details.",
+            "No conversation was provided",
+            "The conversation was just a greeting",
+            "The conversation lacks a topic",
+        ] {
+            assert_eq!(from_answer(answer), "", "{answer}");
+        }
+        // The fallback is the start of the user's message.
+        assert_eq!(
+            clean(&from_answer("I need more context to name this.")),
+            None
+        );
+    }
+
+    #[test]
+    fn titles_in_several_languages_are_kept() {
+        for title in [
+            "Fixing the login bug",
+            "I/O error handling",
+            "Node.js upgrade plan",
+            "Go vs. Rust comparison",
+            "Why does the build fail",
+            "Fix the title bar",
+            "Corrección del error de inicio",
+            "Réparer la connexion à l'API",
+            "Fehler beim Anmelden beheben",
+            "Исправление ошибки входа",
+            "修复登录页面的错误",
+            "ログイン画面の不具合修正",
+            "로그인 오류 수정",
+        ] {
+            assert_eq!(from_answer(title), title);
+        }
+        assert_eq!(from_answer("**修复登录错误。**"), "修复登录错误");
+        for (answer, title) in [
+            ("Can you run Rust on a Pi", "Can you run Rust on a"),
+            ("Could you use Rust here", "Could you use Rust here"),
+            (
+                "Not enough memory on startup",
+                "Not enough memory on startup",
+            ),
+            ("No title bar on Windows", "No title bar on Windows"),
+            (
+                "The conversation list scrolls",
+                "The conversation list scrolls",
+            ),
+            ("Acme Corp. invoice export", "Acme Corp. invoice export"),
+            ("Yahoo! Finance scraper", "Yahoo! Finance scraper"),
+            ("`<Button>` click handler", "<Button> click handler"),
+        ] {
+            assert_eq!(from_answer(answer), title, "{answer}");
+        }
     }
 
     #[test]

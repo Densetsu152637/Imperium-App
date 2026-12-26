@@ -502,7 +502,7 @@ async fn turn(session: &Session, text: &str) -> Turn {
         }
         match event.event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested { .. } => panic!("nothing should ask"),
             other => {
                 if let SessionEvent::ToolFinished { ok, output, .. } = &other {
@@ -1850,7 +1850,7 @@ async fn a_capped_turn_asks_for_everything_but_a_read() {
             }
             SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -2072,7 +2072,7 @@ async fn a_capped_turn_ignores_pre_approval_and_writes_no_plan() {
             SessionEvent::ToolFinished { ok, output, .. } => results.push((ok, output)),
             SessionEvent::PlanUpdated { .. } => planned = true,
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -2131,7 +2131,7 @@ async fn an_approval_for_the_session_given_in_a_capped_turn_does_not_outlive_the
                     .unwrap();
             }
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             _ => {}
         }
     }
@@ -2156,7 +2156,7 @@ async fn an_approval_for_the_session_given_in_a_capped_turn_does_not_outlive_the
                 SessionEvent::PermissionRequested {
                     request_id, tool, ..
                 } => return (request_id, tool),
-                SessionEvent::TurnFailed { message } => panic!("{message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
                 _ => {}
             }
         }

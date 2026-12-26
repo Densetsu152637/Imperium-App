@@ -112,7 +112,7 @@ async fn a_session_parked_on_an_approval_holds_no_claim() {
     loop {
         match next_event(&mut events).await {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
             _ => {}
         }
     }

@@ -380,7 +380,7 @@ async fn turn(session: &Session, text: &str, answer: PermissionDecision) -> Outc
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == ROOT_AGENT => return outcome,
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::PermissionRequested {
                 request_id,
                 tool,

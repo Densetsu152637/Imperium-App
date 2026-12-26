@@ -375,7 +375,7 @@ async fn run(session: &Session, message: &str, answer: PermissionDecision) -> Tu
             SessionEvent::ToolFinished { ok, output, .. } => {
                 turn.finished.push((*ok, output.clone()));
             }
-            SessionEvent::TurnFailed { message } => panic!("{message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("{message}"),
             SessionEvent::TurnCompleted { .. } => {
                 turn.events.push(event);
                 return turn;

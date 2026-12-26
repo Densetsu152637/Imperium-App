@@ -1639,7 +1639,12 @@ outside the session's folders or one a permission rule guards is reported and no
   waits for the resume, where it is asked again; the session shows as stopped, not asking. A
   tool call in flight finishes first (reads running together in a
   [parallel run](#parallel-reads-implemented) are dropped and read again in order on resume, with
-  the same results), and the other calls of the same answer wait for the resume. A model request in
+  the same results), and the other calls of the same answer wait for the resume. A file search
+  (`glob`, `grep`) can take minutes, so it does not finish first: it ends at once and returns an
+  error saying the session was stopped. A turn a Ratio harness runs is cancelled and reports
+  `turn_failed` with `stopped`: `user` (shown as stopped, not failed, with no failure
+  notification), or `timeout`, `disabled` or `other` for a stop the daemon made, which the
+  message says and clients show as a failure. A model request in
   flight is cancelled (a notice says so) and sent again on resume. While halted, an agent
   holds no local-model slot: it is asleep to the runtime (`waiting`), which may swap the model
   out and save the slot. `hold_while_stopped` in the engine is the single place where an

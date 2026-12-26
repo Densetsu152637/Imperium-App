@@ -1084,7 +1084,7 @@ async fn a_key_never_leaves_a_session_unmasked() {
                         .unwrap();
                 }
                 SessionEvent::TurnCompleted { .. } => return Ok(()),
-                SessionEvent::TurnFailed { message } => return Err(message),
+                SessionEvent::TurnFailed { message, .. } => return Err(message),
                 _ => {}
             }
         }

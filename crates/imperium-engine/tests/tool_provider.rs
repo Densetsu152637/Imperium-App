@@ -156,7 +156,7 @@ async fn a_custom_provider_is_offered_and_its_calls_need_approval() {
             }
             SessionEvent::ToolFinished { ok, output, .. } => finished.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }
@@ -322,7 +322,7 @@ async fn a_root_only_provider_is_not_offered_to_subagents() {
             .unwrap();
         match event.event {
             SessionEvent::TurnCompleted { .. } if event.agent_id == "root" => break,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }
@@ -491,7 +491,7 @@ async fn a_deny_rule_reaches_inside_a_batch_and_a_batch_asks_every_time() {
             }
             SessionEvent::ToolFinished { ok, output, .. } => finished.push((ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

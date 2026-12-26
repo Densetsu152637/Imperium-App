@@ -169,7 +169,7 @@ async fn until_completed(events: &mut tokio::sync::broadcast::Receiver<AgentEven
             .event;
         match event {
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("turn failed: {message}"),
+            SessionEvent::TurnFailed { message, .. } => panic!("turn failed: {message}"),
             _ => {}
         }
     }

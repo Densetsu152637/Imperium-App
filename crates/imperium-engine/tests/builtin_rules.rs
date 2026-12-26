@@ -549,7 +549,9 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
                 tool, ok, output, ..
             } => seen.finished.push((tool.unwrap_or_default(), ok, output)),
             SessionEvent::TurnCompleted { .. } => break,
-            SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}\n{seen:?}"),
+            SessionEvent::TurnFailed { message, .. } => {
+                panic!("the turn failed: {message}\n{seen:?}")
+            }
             _ => {}
         }
     }
