@@ -60,17 +60,13 @@ impl World {
     }
 
     fn pass(&self) -> Pass<'_> {
-        Pass {
-            finder: Finder {
-                known: &self.known,
-                places: &self.places,
-                keep_personal: false,
-                keep_memories: false,
-            },
-            dry_run: true,
-            counts: BTreeMap::new(),
-            spans: Vec::new(),
-        }
+        let finder = Finder {
+            known: &self.known,
+            places: &self.places,
+            keep_personal: false,
+            keep_memories: false,
+        };
+        Pass::new(finder, true, Revision([7; 32]), &[])
     }
 
     /// `text` redacted, and the classes found in it.
@@ -380,7 +376,7 @@ fn artefacts_are_redacted_renamed_or_left_out() {
     let mut pass = world.pass();
     let binary = |held: &str| [&b"\0\x01"[..], held.as_bytes(), &b"\0"[..]].concat();
     let wide: Vec<u8> = token().bytes().flat_map(|byte| [byte, 0]).collect();
-    let artefacts = vec![
+    let artefacts = [
         ("notes.txt".into(), format!("a {SECRET}").into_bytes()),
         (format!("{}.txt", token()), b"plain".to_vec()),
         ("left.bin".into(), binary("fine")),
@@ -388,7 +384,11 @@ fn artefacts_are_redacted_renamed_or_left_out() {
         ("known.bin".into(), binary(SECRET)),
         ("shaped.bin".into(), binary(&token())),
         ("wide.bin".into(), wide),
-    ];
+    ]
+    .map(|(name, bytes): (String, Vec<u8>)| (name, ArtefactContent::Whole(bytes)))
+    .into_iter()
+    .chain([("gone.txt".to_string(), ArtefactContent::Unreadable)])
+    .collect();
     let chosen = ["chosen.bin", "known.bin", "shaped.bin", "wide.bin"].map(str::to_string);
     let (shared, listed) = pass.artefacts(artefacts, &chosen);
     assert_eq!(
@@ -413,9 +413,29 @@ fn artefacts_are_redacted_renamed_or_left_out() {
             (true, false),
             (true, false),
             (true, false),
+            (false, false),
         ]
     );
+    assert_eq!(pass.refused, ["known.bin", "shaped.bin", "wide.bin"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(&token()));
+}
+
+#[test]
+fn a_binary_artefact_that_was_not_read_in_full_is_never_shared() {
+    let world = World::new();
+    let artefacts = vec![("photo.bin".to_string(), ArtefactContent::BinaryNotRead)];
+    let (shared, listed) = world
+        .pass()
+        .artefacts(artefacts, &["photo.bin".to_string()]);
+    assert!(shared.is_empty());
+    assert!(listed[0].binary && !listed[0].included, "{listed:?}");
+}
+
+#[test]
+fn an_artefact_is_chosen_by_its_own_name_or_the_one_shown_for_it() {
+    let chosen = |name: &str| is_chosen(&[name.to_string()], 1, "photo.png");
+    assert!(chosen("photo.png") && chosen("artefact-1.png") && chosen("artefact-1"));
+    assert!(!chosen("artefact-0.png") && !chosen("artefact-10.png") && !chosen("photo"));
 }
 
 /// The constants whose names end in `_SECRET` in the `.rs` files under `dir`, as `(name, value)`;

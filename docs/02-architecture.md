@@ -322,7 +322,9 @@ volume: whoever can write `plugin-installs.json` or `skill-installs.json` there 
   transcript as Markdown or JSON, from the journal, so archived sessions work too; the CLI's
   `imperium session export`, also spelled `sessions`; exports are verbatim and may hold
   secrets an agent read, which is why the result carries a `warning` when one looks like a
-  credential; the [redaction pass](#redaction-before-sharing) is not applied to it), `session.send`, and
+  credential; the [redaction pass](#redaction-before-sharing) is not applied to it),
+  `session.bundle`, `session.bundle_read` and `session.bundle_remove` (a redacted copy to share; see
+  [session bundles](#session-bundles)), `session.send`, and
   `session.respond`. Events arrive as
   `session.event` notifications. `session.send` takes an optional `mode` (`queue`, the
   default: run now, or after the current turn; `steer`: join the running turn) and `agent_id`
@@ -628,7 +630,7 @@ Setting `IMPERIUM_HOME` puts all three under one root as `config/`, `data/`, and
 ## Redaction before sharing
 
 Sharing a session goes through one redaction pass over its events, conversation, turn index,
-subagent state and files; it is the engine only, and no command calls it yet. It replaces secrets
+subagent state and files ([session bundles](#session-bundles) use it). It replaces secrets
 (every one the daemon can reach, and text with a credential's shape), credentials in URLs and
 `Authorization` headers, this computer's folders (`~`, `<env>`, `<worktree>`, `<data>`,
 `<config>`), the user's and computer's names and email addresses, and blocks of saved memories.
@@ -639,3 +641,40 @@ redacted characters on each side, never the text that was replaced. A stored sec
 8 characters is not searched for, and the report names it. If a source of known secrets cannot be
 read, nothing is shared. A secret the daemon does not know, with no recognisable shape, can still
 get through. `imperium session export` does not use this pass: it is verbatim and warns instead.
+
+Each finding has an id, the same for the same text anywhere in the session. A finding that only
+looks like a secret (`heuristic`) can be kept by that id; naming a `certain` one fails the call.
+
+### Session bundles
+
+`session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP
+with `manifest.json`, `journal.jsonl`, `conversation.json`, `turns.jsonl`, `agents/` and
+`artefacts/`, all of it from the redaction pass. The manifest has the format version (1.0), the
+session's id, title, times, environment name and models, the app version, the redaction counts and
+the SHA-256 of every other file. It does not list the names of stored secrets too short to search
+for; only the caller sees those.
+
+- **Preview first.** A call with `dry_run` returns the report and writes nothing. A call without it
+  is refused (`-32602`) until the session, as it is now and with the same choices, was previewed.
+- **Files.** Text files are redacted. A binary file is left out unless `include_binary` names it
+  (by its own name or the one the preview shows for it); it is then read and shared whole, and one
+  that holds a known secret refuses the bundle. A file is read only from the session's
+  attachments or from inside one of its folders on this machine; any other is listed as left out.
+  A name that is not a plain ASCII file name on every system becomes `artefact-<n>`.
+- **Final scan.** The written archive is read back and every entry searched again for stored
+  secrets and credentials before the file gets its name. A finding deletes it and fails the call.
+- **Where it goes.** `<data>/exports/`, which agents' sandboxed commands cannot read. A bundle is
+  deleted a day after it was written (looked for at start and every hour). It holds at most
+  256 MiB before compression and 10,000 files, and the folder 4 GiB and 16 files; a full folder
+  refuses a new bundle.
+- **Fetching.** `session.bundle_read` returns up to 4 MiB of a bundle this daemon wrote, so a client
+  of a remote daemon can copy it over its own connection, and `session.bundle_remove` deletes one.
+- **Who may call.** All three are refused (`-32005`) to a paired phone, to a process an agent
+  started and over loopback TCP. They are open to the user's own process on the local socket, to a
+  token holder over the remote TLS listener, and to every token holder on a server, where an agent's
+  command cannot be told from a person. A person's command over SSH is refused on a daemon that is
+  not a server, as other calls of the user's own are.
+
+`imperium session bundle <id>` shows the preview; `--yes` makes the bundle and `-o <file>` copies it
+to a file here, also from a `--remote` daemon, checks its hash and deletes the daemon's copy.
+Checkpoints are not part of a bundle, and a bundle cannot be imported yet.

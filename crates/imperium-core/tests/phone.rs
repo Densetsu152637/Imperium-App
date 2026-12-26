@@ -342,7 +342,7 @@ async fn a_paired_phone_cannot_open_or_type_into_a_terminal() {
 }
 
 /// File panes: a paired phone gets no file pane. Every `files.*` call is refused with `-32005`,
-/// and no file is read.
+/// and no file is read. Nor does it get a session bundle (`session.bundle*`).
 #[tokio::test]
 async fn a_paired_phone_cannot_list_or_read_files() {
     let home = tempfile::tempdir().unwrap();
@@ -400,10 +400,16 @@ enabled = false"
     let mut calls: Vec<&str> = include_str!("../../imperium-protocol/snapshots/methods.txt")
         .lines()
         .filter_map(|line| line.strip_prefix("method "))
-        .filter(|name| name.starts_with("files."))
+        .filter(|name| name.starts_with("files.") || name.starts_with("session.bundle"))
         .collect();
     assert!(calls.len() >= 2, "{calls:?}");
-    for name in ["files.stat", "files.baseline"] {
+    for name in [
+        "files.stat",
+        "files.baseline",
+        "session.bundle",
+        "session.bundle_read",
+        "session.bundle_remove",
+    ] {
         assert!(
             calls.contains(&name),
             "{name} is not in the protocol: {calls:?}"

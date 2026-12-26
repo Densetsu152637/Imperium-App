@@ -1,6 +1,7 @@
 //! `imperium session`: manage sessions and prepare approvals.
 
 use clap::Subcommand;
+use imperium_protocol::methods::SessionBundleParams;
 
 use std::path::PathBuf;
 
@@ -41,6 +42,34 @@ pub(crate) enum SessionCommand {
         #[arg(short = 'o', long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+    /// Preview a session's redacted copy to share and, with --yes, make it: one
+    /// `.imperium-session` file with secrets, this computer's folders, personal names and saved
+    /// memories replaced.
+    Bundle {
+        session_id: String,
+        /// Copy the bundle to this file, also from a remote daemon, instead of leaving it on the
+        /// daemon's machine for a day.
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Make the bundle; without it only the preview is shown.
+        #[arg(long)]
+        yes: bool,
+        /// Include this binary file, by its name in the preview. Binary files are not redacted.
+        #[arg(long, value_name = "NAME")]
+        include_binary: Vec<String>,
+        /// Keep the saved memories that were added to messages.
+        #[arg(long)]
+        include_memory: bool,
+        /// Keep your name, this computer's name and email addresses.
+        #[arg(long)]
+        include_personal: bool,
+        /// Leave this finding as it is, by its id in the preview (only one that merely looks like
+        /// a secret).
+        #[arg(long, value_name = "ID")]
+        keep: Vec<String>,
+    },
+    /// Delete a bundle that is still on the daemon's machine, by its file name.
+    BundleRemove { name: String },
     /// Stop and forget a session so it does not continue after a restart.
     Delete {
         session_id: String,
@@ -65,6 +94,27 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             no_subagents,
             output,
         } => session::export(session_id, &format, no_subagents, output),
+        SessionCommand::Bundle {
+            session_id,
+            output,
+            yes,
+            include_binary,
+            include_memory,
+            include_personal,
+            keep,
+        } => session::bundle::run(
+            SessionBundleParams {
+                session_id,
+                dry_run: false,
+                include_memory,
+                include_personal,
+                include_binary,
+                keep,
+            },
+            output,
+            yes,
+        ),
+        SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,
             remove_worktrees,

@@ -549,12 +549,20 @@ fn tls_keys_and_transcripts_are_hidden_from_sandboxed_commands() {
         "sessions",
         "index",
         "attachments",
+        "exports",
         "logs",
         "imperium-core.log",
     ] {
         assert!(private.contains(&paths.data_dir().join(name)), "{name}");
     }
-    for name in ["sessions", "index", "attachments", "logs", "keys"] {
+    for name in [
+        "sessions",
+        "index",
+        "attachments",
+        "exports",
+        "logs",
+        "keys",
+    ] {
         assert!(paths.data_dir().join(name).is_dir(), "{name}");
     }
     // A session's own folders in these stay readable to its commands.

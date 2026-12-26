@@ -2993,6 +2993,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "imperium-api",
@@ -3163,6 +3164,7 @@ dependencies = [
  "win32job",
  "winreg 0.56.0",
  "zbus 5.19.0",
+ "zip 9.9.0",
 ]
 
 [[package]]
