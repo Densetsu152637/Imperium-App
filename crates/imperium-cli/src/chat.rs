@@ -513,6 +513,7 @@ impl Chat {
                         "{}",
                         describe_effort(
                             result.effort.as_deref().unwrap_or_default(),
+                            result.effort_sent.as_deref(),
                             result.reasoning.unwrap_or(false)
                         )
                     ),
@@ -1937,9 +1938,15 @@ fn control_command(text: &str) -> Option<Control> {
 }
 
 /// One line on an effort change, saying when the model cannot use it.
-fn describe_effort(effort: &str, reasoning: bool) -> String {
+fn describe_effort(effort: &str, sent: Option<&str>, reasoning: bool) -> String {
     if reasoning {
-        format!("Reasoning effort set to {effort}.")
+        match sent {
+            Some(sent) => format!(
+                "Reasoning effort set to {effort}; this model does not know that level and is \
+                 sent {sent}."
+            ),
+            None => format!("Reasoning effort set to {effort}."),
+        }
     } else {
         format!(
             "Reasoning effort set to {effort}; the session's model cannot reason, so it applies \
@@ -2526,8 +2533,9 @@ mod tests {
         assert!(refuse_mode_on_old_daemon(None, old).is_ok());
         assert!(refuse_mode_on_old_daemon(code, imperium_protocol::PROTOCOL_VERSION).is_ok());
         assert!(describe_mode("plan").contains("refused"));
-        assert!(describe_effort("max", true).ends_with("max."));
-        assert!(describe_effort("low", false).contains("cannot reason"));
+        assert!(describe_effort("max", None, true).ends_with("max."));
+        assert!(describe_effort("medium", Some("high"), true).ends_with("is sent high."));
+        assert!(describe_effort("low", None, false).contains("cannot reason"));
         assert_eq!(control_command("tell me about /model x"), None);
     }
 

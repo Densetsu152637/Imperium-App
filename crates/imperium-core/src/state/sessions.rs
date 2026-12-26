@@ -793,6 +793,24 @@ impl DaemonState {
             .unwrap_or_else(|| imperium_api::reasoning_by_name(model))
     }
 
+    /// The effort the session's model really gets when its chat template does not know the
+    /// session's own ([`LocalModels::effort_sent`]); `None` when it gets that one, does not
+    /// reason, or is not a local model.
+    pub fn effort_sent(&self, session: &Session) -> Option<String> {
+        let spec = session.model().filter(|spec| self.model_reasons(spec))?;
+        let settings = self.settings();
+        let catalog = &settings.models.catalog;
+        let row = catalog.iter().find(|it| it.spec == spec || it.id == spec);
+        let (endpoint, model) = row
+            .map_or(spec.as_str(), |entry| entry.spec.as_str())
+            .split_once(':')?;
+        if !imperium_config::is_local_endpoint(endpoint) {
+            return None;
+        }
+        let runtime = self.local.get()?;
+        LocalModels::effort_sent(&*runtime.supervisor, model, session.effort())
+    }
+
     /// Pins or unpins a session, records it with the session so it survives a restart, and
     /// tells every client.
     pub fn set_pinned(&self, session: &Session, pinned: bool) -> std::io::Result<()> {
@@ -852,6 +870,7 @@ impl DaemonState {
             reasoning: session
                 .model()
                 .is_some_and(|model| self.model_reasons(&model)),
+            effort_sent: self.effort_sent(session),
             isolation_notice: self.isolation_notice(session.workspace()),
             ..summary(session)
         }

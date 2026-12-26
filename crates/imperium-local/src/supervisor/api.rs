@@ -116,6 +116,13 @@ impl LocalModels for Supervisor {
         })
     }
 
+    fn effort_sent(&self, id: &str, effort: imperium_api::Effort) -> Option<String> {
+        let model = self.model(id)?;
+        let known = model.info.template_efforts?;
+        let sent = known.nearest(effort.field()).unwrap_or("default");
+        (sent != effort.field()).then(|| sent.to_owned())
+    }
+
     fn refusals_removed(&self, id: &str) -> Option<String> {
         lock(&self.models)
             .iter()

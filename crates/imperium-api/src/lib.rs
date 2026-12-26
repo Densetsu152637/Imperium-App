@@ -19,6 +19,7 @@ pub mod markdown;
 mod permissions;
 mod pricing;
 pub mod secrets;
+mod template_effort;
 pub mod time;
 mod tools;
 
@@ -39,6 +40,7 @@ pub use permissions::{
 };
 pub use pricing::Pricing;
 pub use secrets::{mask_keys, mask_keys_in_window};
+pub use template_effort::TemplateEfforts;
 pub use tools::{
     BrowserTabView, ContainedCall, MAX_TOOL_IMAGE_CHARS, MAX_TOOL_IMAGES, PromptArgument,
     PromptFuture, PromptInfo, Sampler, SamplingFuture, SamplingMessage, SamplingReply,

@@ -1,5 +1,6 @@
-//! A request whose thinking is switched off carries no effort beside the switch: some chat
-//! templates (Qwen4's) raise an exception on the pair, and llama.cpp answers HTTP 500.
+//! The effort of a request fits the model's chat template: none beside switched-off thinking,
+//! and only a level the template knows. Some templates (Qwen4's) raise an exception on anything
+//! else, and llama.cpp answers HTTP 500.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,8 @@ use serde_json::{Value, json};
 
 /// The template's own rule, cut down to its thinking settings.
 const REFUSES_THE_PAIR: &str = "{%- if enable_thinking is false and reasoning_effort != 'off' -%}{{- raise_exception('Conflicting thinking settings') -}}";
+/// The levels it knows, as Qwen4's template tests them.
+const LISTS_ITS_EFFORTS: &str = "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}{{- raise_exception('Unexpected reasoning effort') -}}{%- endif -%}{%- if enable_thinking is false and reasoning_effort != 'off' -%}{{- raise_exception('Conflicting thinking settings') -}}{%- endif -%}";
 const EFFORT_ONLY: &str = "Reasoning: {{ reasoning_effort }}";
 
 /// A llama.cpp stand-in that keeps the bodies it is sent. One whose `template` reads the switch,
@@ -24,6 +27,7 @@ async fn serve(template: Option<&'static str>) -> (Endpoint, Arc<Mutex<Vec<Value
     let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
     let kept = Arc::clone(&bodies);
     let strict = template != Some(EFFORT_ONLY);
+    let lists = template == Some(LISTS_ITS_EFFORTS);
     let mut app = Router::new().route(
         "/v1/chat/completions",
         post(move |axum::Json(body): axum::Json<Value>| {
@@ -31,11 +35,19 @@ async fn serve(template: Option<&'static str>) -> (Endpoint, Arc<Mutex<Vec<Value
             async move {
                 let off = body["chat_template_kwargs"]["enable_thinking"] == json!(false);
                 let options = &body["chat_template_kwargs"];
+                let unknown = lists
+                    && body["reasoning_effort"]
+                        .as_str()
+                        .is_some_and(|level| !["xhigh", "high", "low", "off"].contains(&level));
                 let effort =
                     body["reasoning_effort"].is_string() || options["reasoning_effort"].is_string();
                 kept.lock().unwrap().push(body);
                 if strict && off && effort {
                     let refusal = "Jinja Exception: Conflicting thinking settings";
+                    return (StatusCode::INTERNAL_SERVER_ERROR, refusal).into_response();
+                }
+                if unknown {
+                    let refusal = "Jinja Exception: Unexpected reasoning effort";
                     return (StatusCode::INTERNAL_SERVER_ERROR, refusal).into_response();
                 }
                 let reply =
@@ -165,4 +177,49 @@ async fn the_result_says_which_effort_was_sent() {
     assert_eq!(sent.effort.as_deref(), Some("high"), "max is sent as high");
     let sent = send(&client, Effort::Max, true).await.unwrap();
     assert_eq!(sent.effort, None);
+}
+
+#[tokio::test]
+async fn an_effort_the_template_does_not_know_is_sent_as_the_nearest_it_does() {
+    let (endpoint, bodies) = serve(Some(LISTS_ITS_EFFORTS)).await;
+    let client = LlamaCpp::new(reqwest::Client::new(), endpoint.clone());
+    for (asked, level) in [
+        (Effort::Low, "low"),
+        (Effort::Medium, "high"),
+        (Effort::High, "high"),
+        (Effort::Max, "high"),
+    ] {
+        let sent = send(&client, asked, false).await.unwrap();
+        assert_eq!(sent.effort.as_deref(), Some(level), "{asked}");
+    }
+    // Every way to call the client, and an evaluation's client, does the same.
+    let messages = [ChatMessage::user("hi")];
+    let request = ChatRequest {
+        model: "m",
+        messages: &messages,
+        tools: &[],
+        slot: None,
+        max_tokens: None,
+        effort: Some(Effort::Medium),
+    };
+    client.stream(request, &mut |_| {}).await.unwrap();
+    client.stream_deltas(request, &mut |_| {}).await.unwrap();
+    let plain = OpenAiCompatible::new(reqwest::Client::new(), endpoint);
+    plain.stream(request, &mut |_| {}).await.unwrap();
+    for body in &bodies.lock().unwrap()[4..] {
+        assert_eq!(body["reasoning_effort"], "high", "{body}");
+    }
+    // Switched-off thinking still carries none.
+    let sent = send(&client, Effort::Medium, true).await.unwrap();
+    assert_eq!(sent.effort, None);
+}
+
+#[tokio::test]
+async fn a_template_that_lists_no_efforts_is_sent_the_one_asked_for() {
+    for template in [Some(REFUSES_THE_PAIR), Some(EFFORT_ONLY), None] {
+        let (endpoint, _bodies) = serve(template).await;
+        let client = LlamaCpp::new(reqwest::Client::new(), endpoint);
+        let sent = send(&client, Effort::Medium, false).await.unwrap();
+        assert_eq!(sent.effort.as_deref(), Some("medium"), "{template:?}");
+    }
 }

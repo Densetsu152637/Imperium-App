@@ -474,6 +474,7 @@ fn add_hf_dir(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf
     // Multimodal configs nest the language model's shape under text_config.
     let shape = config.get("text_config").unwrap_or(&config);
     let number = |key: &str| shape.get(key).and_then(serde_json::Value::as_u64);
+    let template = hf_chat_template(dir);
     let info = GgufInfo {
         architecture: config
             .get("architectures")
@@ -488,8 +489,10 @@ fn add_hf_dir(found: &Found, scan: &mut Scan, ids: &mut BTreeMap<String, PathBuf
         key_length: number("head_dim"),
         value_length: number("head_dim"),
         context_length: number("max_position_embeddings"),
-        template_reasons: hf_chat_template(dir)
-            .map(|template| imperium_api::template_reasons(&template)),
+        template_reasons: template.as_deref().map(imperium_api::template_reasons),
+        template_efforts: template
+            .as_deref()
+            .and_then(imperium_api::TemplateEfforts::declared),
         ..GgufInfo::default()
     };
     ids.insert(id.clone(), dir.to_path_buf());

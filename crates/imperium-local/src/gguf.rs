@@ -59,6 +59,9 @@ pub struct GgufInfo {
     /// `reasoning_effort` variable); `None` when the file has no template, or one too long to
     /// read.
     pub template_reasons: Option<bool>,
+    /// The reasoning efforts the chat template declares; `None` when it declares none, so any
+    /// is sent to it as it is.
+    pub template_efforts: Option<imperium_api::TemplateEfforts>,
     /// `tokenizer.ggml.model`, the tokenizer family (`llama`, `gpt2`, ...).
     pub tokenizer_model: Option<String>,
     /// `tokenizer.ggml.pre`, how text is split before it is tokenized (`qwen2`, `llama-bpe`, ...):
@@ -315,6 +318,7 @@ pub fn read(reader: &mut (impl Read + Seek)) -> Result<GgufInfo, GgufError> {
                     "tokenizer.ggml.pre" => info.pre_tokenizer = Some(text),
                     "tokenizer.chat_template" => {
                         info.template_reasons = Some(imperium_api::template_reasons(&text));
+                        info.template_efforts = imperium_api::TemplateEfforts::declared(&text);
                     }
                     source if names_a_source(source) => about.sources.push((key.clone(), text)),
                     _ => {}
@@ -844,6 +848,7 @@ mod tests {
         );
         let none = read(&mut Cursor::new(llama("plain"))).unwrap();
         assert_eq!(none.template_reasons, None);
+        assert_eq!(none.template_efforts, None);
     }
 
     #[test]
