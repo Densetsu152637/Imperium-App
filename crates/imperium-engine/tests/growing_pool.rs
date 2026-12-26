@@ -100,6 +100,7 @@ struct Script {
 }
 
 /// One server of the model.
+#[derive(Debug)]
 struct Server {
     root: String,
     pool: Arc<AtomicU64>,
