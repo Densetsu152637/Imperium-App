@@ -176,7 +176,8 @@ impl Connection {
         use crate::pool::{self, PoolError};
         use imperium_protocol::methods::{
             PoolPairAccept, PoolPairAcceptResult, PoolPairBegin, PoolPairBeginResult, PoolPeers,
-            PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult,
+            PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult, PoolStatus,
+            PoolStatusParams, PoolStatusResult,
         };
         let refused = |error: PoolError| {
             let code = if error.is_the_callers() {
@@ -234,6 +235,13 @@ impl Connection {
                 Ok(PoolPeersResult {
                     peers: pool.peers(),
                     pairing_open: pool.pairing_open(),
+                })
+            }),
+            PoolStatus::NAME => call::<PoolStatus>(c.params.take(), |_: PoolStatusParams| {
+                self.user_only("see the computers this one sends work to")?;
+                let pool = pool::of(&state).map_err(refused)?;
+                Ok(PoolStatusResult {
+                    workers: pool.workers(),
                 })
             }),
             PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {

@@ -1938,7 +1938,9 @@ mod tests {
 
     /// The user-only access calls: each hands out or changes a way into this machine.
     fn user_only_calls() -> Vec<(&'static str, Value)> {
-        use imperium_protocol::methods::{PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke};
+        use imperium_protocol::methods::{
+            PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolStatus,
+        };
         vec![
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
@@ -1976,6 +1978,7 @@ mod tests {
             (PoolPairBegin::NAME, json!({"listen": "127.0.0.1:0"})),
             (PoolPairAccept::NAME, json!({"code": "imperium-pool-1:x"})),
             (PoolPeers::NAME, json!({})),
+            (PoolStatus::NAME, json!({})),
             (PoolRevoke::NAME, json!({"id": "d1"})),
         ]
     }

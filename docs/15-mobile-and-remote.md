@@ -152,8 +152,26 @@ On the computer that will take work run `imperium pool pair`: it shows a code th
 five minutes, and waits. On the computer that will send work run `imperium pool pair <code>` (`-`
 reads the code from standard input). A pairing goes one way; for the other direction pair again
 the other way round. `imperium pool peers` lists the paired computers and `imperium pool revoke
-<id>` takes a pairing back (`--right serves` or `--right uses` for one direction). Nothing is sent
-between them yet.
+<id>` takes a pairing back (`--right serves` or `--right uses` for one direction). No work is
+sent between them yet.
+
+The computer that sends work keeps a channel open to each one it was paired with. Each side says
+every ten seconds that it is there. `imperium pool status` (`pool.status`) lists the computers this
+one sends work to:
+
+- *connected*, with the round trip and what the other computer reports: its hardware, the models it
+  has loaded, its load, and whether it takes work now or why not;
+- *connecting*, before it was reached since the daemon started or its channel ended;
+- *lost*, when it missed three beats, or its channel ended and it could not be reached again. It is
+  still tried, after 1 second at first and then less often, down to once a minute.
+
+It is reached at the addresses its code held and those it reported since, the newest first, always
+under the keys pinned at pairing; an address off the local network is ignored. The daemon opens
+these connections by itself when it starts, and only to computers you paired as ones to send work
+to. The one that takes work can only report: a call it tries to make ends the channel unanswered.
+
+No daemon accepts such a later connection or sends a report yet, so for now a computer is *connected*
+only over the channel its pairing left open, and *lost* once that ends.
 
 The waiting computer listens on a free port on every network interface, or on `--listen
 <address>`; its firewall must let the other one in. Both the code's addresses and the other
@@ -162,8 +180,8 @@ remote listener's pinned key with a Noise session inside it. Each computer keeps
 secret store as `imperium.remote.noise`, the paired computers in `<data>/pool/peers.json`, and a
 log of pairings, refusals, revocations and channels in `<data>/pool/audit.jsonl`.
 
-`pool.pair_begin`, `pool.pair_accept`, `pool.peers` and `pool.revoke` are the user's own calls:
-any other caller gets `-32005`, and so does everyone on a server.
+`pool.pair_begin`, `pool.pair_accept`, `pool.peers`, `pool.status` and `pool.revoke` are the user's
+own calls: any other caller gets `-32005`, and so does everyone on a server.
 
 ## Notifications
 

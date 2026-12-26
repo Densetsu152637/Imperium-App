@@ -1,5 +1,6 @@
 //! `imperium pool`: pair this computer with another of the user's own on the local network, list
-//! the paired ones, and revoke them. Only in a build with the `pool` feature.
+//! the paired ones, see which can be reached, and revoke them. Only in a build with the `pool`
+//! feature.
 
 use std::io::Read;
 use std::net::SocketAddr;
@@ -10,7 +11,8 @@ use clap::{Subcommand, ValueEnum};
 use imperium_cli::client::Client;
 use imperium_protocol::methods::{
     PoolPairAccept, PoolPairAcceptParams, PoolPairBegin, PoolPairBeginParams, PoolPeer, PoolPeers,
-    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeParams, PoolRight,
+    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeParams, PoolRight, PoolStatus,
+    PoolStatusParams, PoolWorker, PoolWorkerLoad, PoolWorkerReport, PoolWorkerState,
 };
 
 use crate::rpc::{block_on, connect};
@@ -43,6 +45,8 @@ pub(crate) enum PoolCommand {
     },
     /// List paired computers.
     Peers,
+    /// Show the computers this one sends work to: whether each is connected, and what it reports.
+    Status,
     /// Take back a pairing: both directions, or the one named with --right.
     Revoke {
         /// The computer's id, as `imperium pool peers` lists it.
@@ -60,6 +64,7 @@ pub(crate) fn run(command: PoolCommand) -> anyhow::Result<()> {
         } => enter(code),
         PoolCommand::Pair { code: None, listen } => show(listen),
         PoolCommand::Peers => peers(),
+        PoolCommand::Status => status(),
         PoolCommand::Revoke { id, right } => revoke(id, right),
     }
 }
@@ -171,6 +176,71 @@ fn peers() -> anyhow::Result<()> {
     })
 }
 
+/// What `imperium pool status` prints for one computer.
+fn status_lines(worker: &PoolWorker) -> String {
+    let state = match worker.state {
+        PoolWorkerState::Connecting => "connecting",
+        PoolWorkerState::Connected => "connected",
+        PoolWorkerState::Lost => "lost",
+    };
+    let mut text = format!("{}  {}  {state}", worker.id, worker.name);
+    if let Some(us) = worker.round_trip_us {
+        text += &format!(", {:.1} ms away", f64::from(us) / 1000.0);
+    }
+    if worker.state != PoolWorkerState::Connected {
+        if let Some(at) = &worker.last_heard {
+            text += &format!(", last heard {at}");
+        }
+        return text;
+    }
+    match &worker.report {
+        Some(report) => text += &report_lines(report),
+        None => text += "\n    has not said what it has or whether it takes work",
+    }
+    text
+}
+
+fn report_lines(report: &PoolWorkerReport) -> String {
+    let load = match report.load {
+        PoolWorkerLoad::Quiet => "quiet",
+        PoolWorkerLoad::Busy => "busy",
+        PoolWorkerLoad::Saturated => "saturated",
+    };
+    let available = match (report.available, &report.reason) {
+        (true, _) => "takes work".to_string(),
+        (false, Some(reason)) => format!("takes no work now: {reason}"),
+        (false, None) => "takes no work now".to_string(),
+    };
+    let mut text = format!(
+        "\n    {available} ({load})\n    {}, {} cores, {} MB memory",
+        report.cpu, report.cpu_cores, report.memory_mb
+    );
+    for gpu in &report.gpus {
+        text += &format!("\n    {}, {} MB", gpu.name, gpu.memory_mb);
+    }
+    if !report.models.is_empty() {
+        text += &format!("\n    loaded: {}", report.models.join(", "));
+    }
+    text
+}
+
+fn status() -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let workers = client
+            .call::<PoolStatus>(PoolStatusParams {})
+            .await?
+            .workers;
+        if workers.is_empty() {
+            println!("This computer sends work to no other one.");
+        }
+        for worker in &workers {
+            println!("{}", status_lines(worker));
+        }
+        Ok(())
+    })
+}
+
 fn revoke(id: String, right: Option<Right>) -> anyhow::Result<()> {
     block_on(async {
         let (mut client, _) = connect().await?;
@@ -200,6 +270,7 @@ fn revoke(id: String, right: Option<Right>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use imperium_protocol::methods::PoolWorkerGpu;
 
     use super::*;
     use crate::cli::Cli;
@@ -239,10 +310,48 @@ mod tests {
     }
 
     #[test]
+    fn a_workers_lines_say_whether_it_is_there_and_what_it_reports() {
+        let mut worker = PoolWorker {
+            id: "a".into(),
+            name: "desk".into(),
+            state: PoolWorkerState::Lost,
+            last_heard: Some("today".into()),
+            round_trip_us: None,
+            report: None,
+        };
+        assert_eq!(status_lines(&worker), "a  desk  lost, last heard today");
+        worker.state = PoolWorkerState::Connected;
+        worker.round_trip_us = Some(420);
+        assert_eq!(
+            status_lines(&worker),
+            "a  desk  connected, 0.4 ms away\n    has not said what it has or whether it takes work"
+        );
+        worker.report = Some(PoolWorkerReport {
+            cpu: "a cpu".into(),
+            cpu_cores: 16,
+            memory_mb: 65_536,
+            gpus: vec![PoolWorkerGpu {
+                name: "a gpu".into(),
+                memory_mb: 24_576,
+            }],
+            models: vec!["m1".into(), "m2".into()],
+            load: PoolWorkerLoad::Busy,
+            available: false,
+            reason: Some("its user is working".into()),
+        });
+        assert_eq!(
+            status_lines(&worker),
+            "a  desk  connected, 0.4 ms away\n    takes no work now: its user is working (busy)\n    \
+             a cpu, 16 cores, 65536 MB memory\n    a gpu, 24576 MB\n    loaded: m1, m2"
+        );
+    }
+
+    #[test]
     fn a_code_and_an_address_to_wait_on_exclude_each_other() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).is_ok();
         assert!(parse(&["imperium", "pool", "pair"]));
         assert!(parse(&["imperium", "pool", "pair", "-"]));
+        assert!(parse(&["imperium", "pool", "status"]));
         assert!(parse(&[
             "imperium",
             "pool",

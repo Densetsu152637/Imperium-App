@@ -141,7 +141,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PhoneCommand,
     },
-    /// The machine pool: pair your own computers on your local network, list them and revoke them.
+    /// The machine pool: pair your own computers on your local network, see and revoke them.
     #[cfg(feature = "pool")]
     Pool {
         #[command(subcommand)]
