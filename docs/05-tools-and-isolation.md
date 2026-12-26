@@ -3363,7 +3363,8 @@ reported, not applied.
   CPU is refused when saved. `auto` is a quarter of RAM between 2 and 16 GiB for commands, 2 GiB
   for MCP servers and hooks and daemon tools, 4 GiB for the browser, half of RAM (at most 48 GiB)
   for a session and 75% of RAM less the watchdog's reserve for the total; the reserve is 8% of
-  RAM, at least 2 GiB. Linux counts tasks (threads included), so its task cap is a multiple of
+  RAM, at least 2 GiB. The session's and the total's `auto` are never under 2 GiB, also when the
+  memory cannot be read. Linux counts tasks (threads included), so its task cap is a multiple of
   the process cap.
 - **Low-memory watchdog.** While `limits.watchdog.enabled` is on, the daemon samples free memory every
   second (every 250 ms below twice the reserve). Below the reserve it stops the process trees it

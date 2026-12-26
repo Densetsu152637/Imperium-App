@@ -263,6 +263,9 @@ const BROWSER_TASKS_PER_PROCESS: u64 = 8;
 const INTERNAL_TASKS_PER_PROCESS: u64 = 8;
 const SESSION_TASKS_PER_PROCESS: u64 = 8;
 const TOTAL_TASKS_PER_PROCESS: u64 = 8;
+/// The least an `auto` session or total memory cap comes to: what one command gets at least. A
+/// share of little or unreadable memory would be 0, which stops every unit as soon as it starts.
+const AUTO_GROUP_FLOOR: u64 = 2 * GIB;
 
 fn mib(value: u64) -> u64 {
     value.saturating_mul(MIB)
@@ -352,7 +355,7 @@ impl LimitsSettings {
                 self.session.memory_mb,
                 self.session.processes,
                 0,
-                (ram_bytes / 2).min(48 * GIB),
+                (ram_bytes / 2).clamp(AUTO_GROUP_FLOOR, 48 * GIB),
                 4096,
                 SESSION_TASKS_PER_PROCESS,
             );
@@ -367,7 +370,9 @@ impl LimitsSettings {
                 self.total.memory_mb,
                 self.total.processes,
                 0,
-                (ram_bytes / 4 * 3).saturating_sub(reserve_bytes),
+                (ram_bytes / 4 * 3)
+                    .saturating_sub(reserve_bytes)
+                    .max(AUTO_GROUP_FLOOR),
                 8192,
                 TOTAL_TASKS_PER_PROCESS,
             );
@@ -920,12 +925,17 @@ mod tests {
         let ram = total_memory_of(Err(sysinfo::Error::Unsupported));
         assert_eq!(ram, 0, "the value for memory that cannot be read");
         let effective = LimitsSettings::default().effective(ram);
-        for bytes in [
-            effective.commands.memory_bytes,
-            effective.session.memory_bytes,
-            effective.total.memory_bytes,
-        ] {
-            assert!(bytes > 0, "no cap may become zero");
+        assert_eq!(effective.commands.memory_bytes, 2 * GIB);
+        assert_eq!(effective.session.memory_bytes, 2 * GIB);
+        assert_eq!(effective.total.memory_bytes, 2 * GIB);
+    }
+
+    #[test]
+    fn little_memory_never_makes_a_group_cap_smaller_than_one_command_s() {
+        for ram in [GIB, 2 * GIB, 4 * GIB] {
+            let effective = LimitsSettings::default().effective(ram);
+            assert!(effective.session.memory_bytes >= effective.commands.memory_bytes);
+            assert!(effective.total.memory_bytes >= effective.commands.memory_bytes);
         }
     }
 
