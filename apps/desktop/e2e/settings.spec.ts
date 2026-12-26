@@ -361,8 +361,12 @@ test.describe("light theme", () => {
   // One test per pane: a pass over all of them in one test took 43 s of WebKit's 60 s locally
   // and timed out on CI, where WebKit is slower; apart, each pane has the whole budget.
   for (const { label } of SETTINGS_SECTIONS) {
-    test(`Settings → ${label} passes axe`, async ({ page, daemon, browserName }) => {
+    test(`Settings → ${label} passes axe`, async ({ page, daemon, native, browserName }) => {
       daemon.config = EVERY_PANE;
+      native.on("remote_profiles", () => ({
+        ssh: false,
+        profiles: [{ name: "example", target: { kind: "tls", url: "wss://example.test/rpc", pin: "sha256/example" }, credential: "remote.desktop.0123" }],
+      }));
       const settings = await openSettings(page);
       await pane(settings, label).click();
       await expect(settings.getByRole("heading", { name: label, level: 2 })).toBeVisible();

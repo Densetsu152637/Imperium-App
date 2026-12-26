@@ -28,7 +28,7 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
@@ -43,6 +43,10 @@ import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
+import type { Status } from "../shared/ConnectionBanner";
+import { ServerReadOnly } from "./ServerReadOnly";
+import { ServersSection } from "./ServersSection";
+import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
 import { pendingNames, saveAll } from "./pendingEdits";
 
@@ -53,6 +57,9 @@ type Props = {
   updates: Updates | null;
   daemon: Daemon | null;
   client: DaemonClient | null;
+  selectedServer?: string | null;
+  serverStatus?: Status;
+  onSelectServer?: (name: string | null) => Promise<void>;
   mods: ModListResult | null;
   panels: { id: string; title: string }[];
   hidden: string[];
@@ -150,7 +157,7 @@ export function SettingsWindow(props: Props) {
       .filter(([id]) => present.has(`config:${id}`) || !config)
       .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
   }, [config]);
-  const sections = [...APP_SECTIONS, ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -186,29 +193,42 @@ export function SettingsWindow(props: Props) {
         <FieldRow key={field.key} field={field} value={settings[field.key]} onChange={set} />
       ),
     );
+  // The desktop saves a user-only setting on this computer's daemon alone (`setConfigValue`).
+  const onServer = client?.daemon?.server === true;
+  const readOnly = (entry: ConfigEntry) => onServer && userOnlySetting(entry.key);
   const configRow = (entry: ConfigEntry) =>
-    entry.key === "policy.personality" && client ? (
+    readOnly(entry) ? (
+      <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
+    ) : entry.key === "policy.personality" && client ? (
       <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "harness.select" && client ? (
       <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : (
-      <ConfigRow key={entry.key} entry={entry} disabled={!client} onSet={setConfigValue} />
+      <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
   const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
-  const groupedRows = (pane: string) =>
-    groupEntries(paneEntries(config?.entries ?? [], pane), paneLabel(pane)).map((group) =>
-      group.heading === null ? (
-        <Fragment key="rows">{configRows(group.entries)}</Fragment>
-      ) : (
-        <section key={group.heading} className="settings-section" aria-label={group.heading}>
-          <h3 className="settings-subhead">{group.heading}</h3>
-          {configRows(group.entries)}
-        </section>
-      ),
+  const groupedRows = (pane: string) => {
+    const entries = paneEntries(config?.entries ?? [], pane);
+    return (
+      <>
+        {/* The Permissions pane says it above its own editor. */}
+        {pane !== "permissions" && entries.some(readOnly) && <ServerReadOnly />}
+        {groupEntries(entries, paneLabel(pane)).map((group) =>
+          group.heading === null ? (
+            <Fragment key="rows">{configRows(group.entries)}</Fragment>
+          ) : (
+            <section key={group.heading} className="settings-section" aria-label={group.heading}>
+              <h3 className="settings-subhead">{group.heading}</h3>
+              {configRows(group.entries)}
+            </section>
+          ),
+        )}
+      </>
     );
+  };
 
   /** The daemon settings a pane with controls of its own shows below them. */
   const paneRows = (pane: string) => (config && !OWN_CONTROL_PANES.has(pane) ? groupedRows(pane) : null);
@@ -224,6 +244,9 @@ export function SettingsWindow(props: Props) {
         </>
       );
     if (id === "budgets") return <BudgetsSection client={paneClient} />;
+    if (client?.daemon?.server === true) {
+      return <Notice tone="info">The server operator manages the API and its Docker secret on the server.</Notice>;
+    }
     return <ApiSection client={paneClient} />;
   };
   const showing = query.trim() ? null : section;
@@ -243,6 +266,7 @@ export function SettingsWindow(props: Props) {
       return (
         <>
           {fieldRows(fields)}
+          {entries.some(readOnly) && <ServerReadOnly />}
           {configRows(entries)}
         </>
       );
@@ -293,9 +317,23 @@ export function SettingsWindow(props: Props) {
           />
         );
       case "mods":
-        return <ModsSection mods={props.mods} settings={settings} onChange={onChange} client={client} onInstalled={props.onModsChanged} />;
+        return <ModsSection server={client?.daemon?.server === true} mods={props.mods} settings={settings} onChange={onChange} client={client} onInstalled={props.onModsChanged} />;
       case "shortcuts":
         return <ShortcutsSection settings={settings} onChange={onChange} />;
+      case "servers":
+        return props.onSelectServer && (
+          <ServersSection
+            selected={props.selectedServer ?? null}
+            status={props.serverStatus}
+            onSelect={async (name) => {
+              if (guard.dirty) {
+                guard.closeThen(() => { void props.onSelectServer?.(name); })();
+              } else {
+                await props.onSelectServer?.(name);
+              }
+            }}
+          />
+        );
       case "daemon":
         return (
           <>

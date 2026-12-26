@@ -18,6 +18,7 @@ export function ModsSection({
   settings,
   onChange,
   client = null,
+  server = false,
   onInstalled = () => {},
 }: {
   mods: ModListResult | null;
@@ -25,6 +26,7 @@ export function ModsSection({
   onChange: (settings: AppSettings) => void;
   /** The daemon client the install dialog inspects a source with. */
   client?: Caller | null;
+  server?: boolean;
   /** Called after the dialog installed a mod, to list the mods again. */
   onInstalled?: () => void;
 }) {
@@ -36,7 +38,7 @@ export function ModsSection({
   return (
     <>
       {installing ? (
-        <ModInstallDialog client={client} onInstalled={onInstalled} onClose={() => setInstalling(false)} />
+        <ModInstallDialog client={client} server={server} onInstalled={onInstalled} onClose={() => setInstalling(false)} />
       ) : (
         <div className="row-actions">
           <button onClick={() => setInstalling(true)} disabled={!client}>

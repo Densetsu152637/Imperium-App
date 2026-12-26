@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NEEDS_DESKTOP, NOT_CONNECTED, attachToSession, callAsUser, callGated, makeUserCaller, refusedOutsideApp, turnCallerFor, withAttachedDaemon } from "../src/daemon/userCall.ts";
+import { NEEDS_DESKTOP, NOT_CONNECTED, attachToSession, callAsUser, callGated, makeUserCaller, refusedOutsideApp, turnCallerFor, userCaller, wideningCaller, withAttachedDaemon } from "../src/daemon/userCall.ts";
 
 test("inside the app a settings call goes through the native command, not the daemon connection", async () => {
   const sent: Array<[string, Record<string, unknown>]> = [];
@@ -250,4 +250,12 @@ test("inside the app the user's caller still goes through the native command", a
   );
   await caller.call("session.respond", { decision: "allow" });
   assert.deepEqual(sent, ["runtime_user_call:session.respond:launch-token"]);
+});
+
+test("a widening call goes on the window's own connection only when that daemon is a server", () => {
+  const connected = (server: boolean) => ({ call: async () => ({}) as never, daemon: { server } as never });
+  const server = connected(true);
+  assert.equal(wideningCaller(server), server);
+  assert.equal(wideningCaller(connected(false)), userCaller);
+  assert.equal(wideningCaller({ call: server.call } as never), userCaller);
 });

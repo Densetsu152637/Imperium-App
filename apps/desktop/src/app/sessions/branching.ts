@@ -13,6 +13,7 @@ import type {
   SessionSummary,
 } from "@imperium/protocol";
 import { applyEvent, newSession, type DaemonClient } from "@imperium/client";
+import { isAttachedDaemon } from "../../daemon/userCall";
 
 import { sessionOptions } from "../migrateProjects";
 import { errorMessage } from "../useFailures";
@@ -93,27 +94,36 @@ export const compareModels = (ctx: SessionCtx) => async (models: string[], messa
 /** Asks the daemon what merging a branch into its source would do (`session.merge`, a dry run) and opens the dialog. */
 export const openMerge = (ctx: SessionCtx) => (branch: string) => {
   const { client } = ctx;
-  if (!client) return;
-  ctx.setMerging({ branch, result: null, error: null, busy: true });
-  const params: SessionMergeParams = { session_id: branch, dry_run: true, archive_branch: false };
-  // A branch of a session that reaches further is merged on the app's own connection (the daemon answers only the user's own process there).
-  turnCaller(ctx, branch, client)
-    .call<SessionMergeResult>("session.merge", params)
-    .then((result) => ctx.setMerging((now) => (now?.branch === branch ? { ...now, result, busy: false } : now)))
-    .catch((error: unknown) => ctx.setMerging((now) => (now?.branch === branch ? { ...now, error: errorMessage(error), busy: false } : now)));
+  if (!client || !isAttachedDaemon(client)) return;
+  const pending = { client, branch, result: null, error: null, busy: true };
+  ctx.setMerging(pending);
+  requestMerge(ctx, pending, true, false);
 };
 
 /** Merges the branch the dialog shows, after the user confirmed the dry run. */
 export const runMerge = (ctx: SessionCtx) => (archiveBranch: boolean) => {
   const { client, merging: open } = ctx;
-  if (!client || !open) return;
-  ctx.setMerging({ ...open, busy: true, error: null });
-  const params: SessionMergeParams = { session_id: open.branch, dry_run: false, archive_branch: archiveBranch };
-  turnCaller(ctx, open.branch, client)
-    .call<SessionMergeResult>("session.merge", params)
-    .then((result) => ctx.setMerging((now) => (now?.branch === open.branch ? { ...now, result, busy: false } : now)))
-    .catch((error: unknown) => ctx.setMerging((now) => (now?.branch === open.branch ? { ...now, error: errorMessage(error), busy: false } : now)));
+  if (!client || open?.client !== client || !open.result || open.busy || !isAttachedDaemon(client)) return;
+  const pending = { ...open, busy: true, error: null };
+  ctx.setMerging(pending);
+  requestMerge(ctx, pending, false, archiveBranch);
 };
+
+function requestMerge(ctx: SessionCtx, pending: NonNullable<SessionCtx["merging"]>, dryRun: boolean, archiveBranch: boolean): void {
+  const { branch, client } = pending;
+  const params: SessionMergeParams = { session_id: branch, dry_run: dryRun, archive_branch: archiveBranch };
+  // The server authorizes both the branch and source on the selected connection.
+  const caller = turnCaller(ctx, branch, client);
+  void caller
+    .call<SessionMergeResult>("session.merge", params)
+    .then((result) => finishMerge(ctx, pending, { result }))
+    .catch((error: unknown) => finishMerge(ctx, pending, { error: errorMessage(error) }));
+}
+
+function finishMerge(ctx: SessionCtx, pending: NonNullable<SessionCtx["merging"]>, reply: { result: SessionMergeResult } | { error: string }) {
+  if (!isAttachedDaemon(pending.client)) return;
+  ctx.setMerging((now) => (now === pending ? { ...pending, ...reply, busy: false } : now));
+}
 
 /** Keeps one branch of a comparison and archives the others, then continues in it (and, with `merge`, offers to merge it back). */
 export const keepBranch = (ctx: SessionCtx) => (comparisonId: string, sessionId: string, merge = false) => {
