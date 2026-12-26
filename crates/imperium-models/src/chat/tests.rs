@@ -870,6 +870,7 @@ fn ignored_efforts_are_named_by_claude_version() {
         "claude-opus-5",
         "claude-haiku-5-5",
         "claude-fable-5-1",
+        "claude-mythos-preview",
     ] {
         assert!(ignores_effort(model), "{model}");
     }
@@ -878,7 +879,6 @@ fn ignored_efforts_are_named_by_claude_version() {
         "claude-opus-4-5",
         "claude-opus-4-20250514",
         "claude-haiku-4-5-20251001",
-        "claude-mythos-preview",
         "m",
         "gpt-5",
     ] {
