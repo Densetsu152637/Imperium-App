@@ -858,8 +858,13 @@ fn merge(target: &mut Table, incoming: Table) {
 #[must_use]
 pub fn physical_memory() -> u64 {
     static RAM: OnceLock<u64> = OnceLock::new();
-    *RAM.get_or_init(|| {
-        let mut system = sysinfo::System::new();
+    *RAM.get_or_init(|| total_memory_of(sysinfo::System::new()))
+}
+
+/// The total memory of `system`, or the unreadable value of [`physical_memory`] when the system
+/// could not be opened.
+fn total_memory_of(system: Result<sysinfo::System, sysinfo::Error>) -> u64 {
+    system.map_or(0, |mut system| {
         system.refresh_memory();
         system.total_memory()
     })
@@ -907,6 +912,20 @@ mod tests {
         match table.get("limits") {
             Some(limits) => limits.clone().try_into().unwrap(),
             None => LimitsSettings::default(),
+        }
+    }
+
+    #[test]
+    fn a_system_that_cannot_be_opened_still_leaves_every_auto_cap_its_floor() {
+        let ram = total_memory_of(Err(sysinfo::Error::Unsupported));
+        assert_eq!(ram, 0, "the value for memory that cannot be read");
+        let effective = LimitsSettings::default().effective(ram);
+        for bytes in [
+            effective.commands.memory_bytes,
+            effective.session.memory_bytes,
+            effective.total.memory_bytes,
+        ] {
+            assert!(bytes > 0, "no cap may become zero");
         }
     }
 

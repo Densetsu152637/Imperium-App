@@ -423,12 +423,14 @@ fn process(system: &mut sysinfo::System, pid: u32) -> Option<&sysinfo::Process> 
 }
 
 fn alive(pid: u32) -> bool {
-    process(&mut sysinfo::System::new(), pid).is_some()
+    sysinfo::System::new().is_ok_and(|mut system| process(&mut system, pid).is_some())
 }
 
 /// Whether process `pid` is running the executable at `daemon`.
 fn runs(pid: u32, daemon: &Path) -> bool {
-    let mut system = sysinfo::System::new();
+    let Ok(mut system) = sysinfo::System::new() else {
+        return false;
+    };
     let same = |path: &Path| std::fs::canonicalize(path).ok();
     process(&mut system, pid)
         .and_then(|process| process.exe())
@@ -445,7 +447,9 @@ fn runs_bundled(pid: u32) -> bool {
 /// Whether process `pid` is a pre-rename `imperiumd` in the app's folder. Compared by name and
 /// folder, since an update may already have removed the executable.
 fn runs_legacy(pid: u32) -> bool {
-    let mut system = sysinfo::System::new();
+    let Ok(mut system) = sysinfo::System::new() else {
+        return false;
+    };
     let Some(exe) = process(&mut system, pid).and_then(|process| process.exe()) else {
         return false;
     };
@@ -466,7 +470,8 @@ fn runs_legacy(pid: u32) -> bool {
 /// Ends a daemon that did not stop when asked. Only an `imperium-core` (or legacy `imperiumd`)
 /// process is ended, in case the endpoint file's process id now belongs to something else.
 fn end(pid: u32) -> Result<(), String> {
-    let mut system = sysinfo::System::new();
+    let mut system =
+        sysinfo::System::new().map_err(|error| format!("cannot read the process list: {error}"))?;
     let Some(process) = process(&mut system, pid) else {
         return Ok(());
     };

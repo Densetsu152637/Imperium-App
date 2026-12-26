@@ -817,7 +817,7 @@ pub fn wsl_vm_bound_here() -> Option<u64> {
             .and_then(|home| std::fs::read(Path::new(&home).join(".wslconfig")).ok())
             .map(|bytes| crate::wsl::decode_output(&bytes))
             .unwrap_or_default();
-        let mut system = sysinfo::System::new();
+        let mut system = sysinfo::System::new().ok()?;
         system.refresh_memory();
         Some(wsl_vm_bound(&text, system.total_memory()))
     }
@@ -897,7 +897,7 @@ pub(crate) fn vm_reader()
     || {
         Box::pin(async {
             tokio::task::spawn_blocking(|| {
-                let mut system = sysinfo::System::new();
+                let mut system = sysinfo::System::new().ok()?;
                 system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
                 system
                     .processes()

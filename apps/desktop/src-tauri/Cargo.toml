@@ -19,12 +19,12 @@ reqwest = "0.13.5"
 semver = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 # macos-private-api: a transparent window on macOS, which vibrancy shows through (window_glass.rs).
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-dialog = "2"
-tauri-plugin-notification = "=2.4.0"
+tauri-plugin-notification = "=2.8.1"
 tauri-plugin-updater = "2"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1.44"

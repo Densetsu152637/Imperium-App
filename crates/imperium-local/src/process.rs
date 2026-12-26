@@ -131,7 +131,10 @@ impl ProcessLauncher {
             std::thread::spawn(move || {
                 let (docker, scope) = sweeper;
                 let remote = std::env::var_os("DOCKER_HOST").is_some_and(|host| !host.is_empty());
-                let system = sysinfo::System::new_all();
+                // Without the process list every owner would look dead: remove nothing.
+                let Ok(system) = sysinfo::System::new_all() else {
+                    return;
+                };
                 let removed = crate::vllm_env::sweep_stale_containers(
                     &docker,
                     &scope,

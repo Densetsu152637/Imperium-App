@@ -47,7 +47,7 @@ pub const SWEEP_TIMEOUT: Duration = Duration::from_secs(10);
 pub fn scope(data_dir: &Path) -> String {
     use sha2::{Digest, Sha256};
     let host: String = sysinfo::System::host_name()
-        .unwrap_or_else(|| "unknown".into())
+        .unwrap_or_else(|_| "unknown".into())
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '.' || c == '-' {

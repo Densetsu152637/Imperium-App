@@ -94,13 +94,16 @@ pub(super) fn is_another_machine(client: IpAddr) -> bool {
     if own {
         return false;
     }
-    let networks = Networks::new_with_refreshed_list();
+    let Ok(networks) = Networks::new_with_refreshed_list() else {
+        return false;
+    };
     !networks.is_empty()
         && !networks.iter().any(|(name, data)| {
             data.ip_networks().iter().any(|network| {
                 // An address of an interface that is down is listed, though it cannot be bound.
                 network.addr == client
-                    || (is_virtual(name) && in_network(client, network.addr, network.prefix))
+                    || (is_virtual(&name.to_string_lossy())
+                        && in_network(client, network.addr, network.prefix))
             })
         })
 }
@@ -265,9 +268,9 @@ mod tests {
         ] {
             assert!(!is_another_machine(ip(address)), "{address}");
         }
-        for (name, data) in &Networks::new_with_refreshed_list() {
+        for (name, data) in &Networks::new_with_refreshed_list().expect("the interfaces") {
             for network in data.ip_networks() {
-                assert!(!is_another_machine(network.addr), "{name}: {network:?}");
+                assert!(!is_another_machine(network.addr), "{name:?}: {network:?}");
             }
         }
     }

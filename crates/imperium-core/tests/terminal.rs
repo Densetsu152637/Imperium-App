@@ -349,7 +349,7 @@ async fn start_job(terminal: &Terminal, count: u32) -> Job {
 impl Job {
     fn alive(&self) -> bool {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-        let mut system = System::new();
+        let mut system = System::new().expect("the process list");
         system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
