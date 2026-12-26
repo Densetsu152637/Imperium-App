@@ -78,6 +78,7 @@ async fn a_call_that_must_not_load_is_refused_once_its_model_was_swapped_out() {
         prompt_tokens: Some(512),
         uncapped: false,
         extra_reply: 0,
+        expected_prompt: None,
     };
     // ...which is refused instead of loading the emperor back.
     let refused = supervisor

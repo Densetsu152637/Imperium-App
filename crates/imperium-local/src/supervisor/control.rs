@@ -148,6 +148,7 @@ impl Supervisor {
             prompt_tokens: Some(0),
             uncapped: false,
             extra_reply: 0,
+            expected_prompt: None,
         };
         self.acquire_slot(model, holder, request, AcquireMode::Automatic(reason))
             .await

@@ -690,6 +690,7 @@ async fn measure_model(
         prompt_tokens: Some(reserve),
         uncapped: false,
         extra_reply: 0,
+        expected_prompt: None,
     };
     let acquiring = supervisor.acquire_with(id, &caller, request);
     tokio::pin!(acquiring);

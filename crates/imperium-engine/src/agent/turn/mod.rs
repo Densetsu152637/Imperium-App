@@ -4,6 +4,7 @@
 //! - [`run`]: the loop and what a step does around its model call;
 //! - [`model_call`]: one call's request, streaming and retries;
 //! - [`tool_round`]: an answer's tool calls and the loop guard;
+//! - [`growing_pool`]: a local model whose KV pool is smaller than its window;
 //! - [`steering`]: the safe point between calls (steering, pause, stop, background yield);
 //! - [`access`]: clients, local slots, budgets and a call's accounting;
 //! - [`prompt`]: the harness state and the swappable tail of the system prompt;
@@ -15,6 +16,7 @@ use super::*;
 
 mod access;
 mod dereference;
+mod growing_pool;
 mod model_call;
 mod prompt;
 mod ratio_events;

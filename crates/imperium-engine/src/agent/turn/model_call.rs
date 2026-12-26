@@ -43,6 +43,9 @@ struct Retries {
     uncapped: bool,
     /// Thinking that used up its room is answered by one resend with thinking off.
     resume: Option<Resume>,
+    /// A refusal at the size of a KV pool that can grow is answered by a larger pool once per
+    /// call.
+    pool_grew: bool,
     /// A local server's context-overflow refusal is answered by compaction once per call.
     compacted: bool,
 }
@@ -364,6 +367,12 @@ impl Agent {
         let Err(error) = &result else {
             return Some((called, result));
         };
+        // The server refused the prompt as larger than its KV pool, which is not the window: the
+        // call is sent again with its real size, and the model restarts with a larger pool.
+        if self.model.local && !retries.pool_grew && self.grows_for_refusal(error) {
+            retries.pool_grew = true;
+            return None;
+        }
         // The server refused the prompt as larger than its context: learn the size it
         // reports, compact the conversation to it, and send the call again once.
         if self.model.local && !retries.compacted && error.is_context_overflow() {

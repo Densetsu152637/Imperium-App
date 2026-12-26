@@ -488,6 +488,7 @@ impl Agent {
         if let Some(message) = self.budget_stop().await {
             return ControlFlow::Break(self.fail_turn(message, run.total));
         }
+        self.tell_window_change();
         // Finished work leaves first: it is lossless, and cheaper than a compaction.
         self.eject_closed_scopes().await;
         self.compact_near_limit(&run.tool_texts).await;
@@ -646,7 +647,7 @@ impl Agent {
                 },
             )
             .await;
-        self.emit(breakdown);
+        self.emit(self.with_growing_window(breakdown));
         if let Some(usage) = completion.usage.filter(|usage| usage.prompt_tokens > 0) {
             self.last_reported = Some((self.messages.len(), usage.prompt_tokens));
         }

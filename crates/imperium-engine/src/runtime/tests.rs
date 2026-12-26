@@ -38,6 +38,7 @@ fn spec<'a>(model: &'a ResolvedModel, holder: &'a str, uncapped: bool) -> CallSp
         prompt_tokens: Some(100),
         uncapped,
         extra_reply: 0,
+        expected_prompt: None,
         priority: Priority::Background,
         agent: "root",
     }

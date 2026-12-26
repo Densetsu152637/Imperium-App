@@ -138,6 +138,11 @@ pub struct LocalRequest {
     /// needs them on top of its answer. Reserved with the rest, as far as the context allows;
     /// 0 for every other call.
     pub extra_reply: u32,
+    /// The caller's estimate of the prompt when `prompt_tokens` is `None`: a measurement, a
+    /// summary or a sampling call, which reserves the whole context. Only a model whose pool is
+    /// kept below its context window ([`LocalModels::pool_grows`]) reads it, to reserve that much
+    /// and to grow the pool when the prompt does not fit it.
+    pub expected_prompt: Option<u32>,
 }
 
 impl Default for LocalRequest {
@@ -147,6 +152,7 @@ impl Default for LocalRequest {
             prompt_tokens: None,
             uncapped: false,
             extra_reply: 0,
+            expected_prompt: None,
         }
     }
 }
@@ -261,6 +267,20 @@ pub trait LocalModels: Send + Sync + fmt::Debug {
     /// the runtime plans a different window (such as after a restart). A runtime that does not
     /// keep it ignores the call.
     fn note_context_limit(&self, _model: &str, _limit: u64) {}
+    /// Whether the model's server reserves less KV cache than the context window its agents plan
+    /// with ([`LocalModels::planned_context`]), and restarts with more when a call needs it. The
+    /// size the server reports is then not the window.
+    fn pool_grows(&self, _model: &str) -> bool {
+        false
+    }
+    /// The model's server refused a request as larger than `limit` tokens of context, having
+    /// counted `prompt` tokens in it when it said so. True when the model has a larger pool to
+    /// restart with ([`LocalModels::pool_grows`]): the window stands, and the same call sent
+    /// again with its real size gets that pool. False when the limit is the most the model holds,
+    /// which is [`LocalModels::note_context_limit`]'s to record.
+    fn context_refused(&self, _model: &str, _limit: u64, _prompt: Option<u64>) -> bool {
+        false
+    }
     /// Tokens of reply a call on the model is reserved: its reply cap
     /// (`runtime.llamacpp.max_output_tokens` or the model's own), or what an uncapped reply is
     /// assumed to need; `None` when unknown. Mid-turn compaction leaves this much free.
@@ -331,6 +351,7 @@ pub trait LocalModels: Send + Sync + fmt::Debug {
                 prompt_tokens: Some(0),
                 uncapped: false,
                 extra_reply: 0,
+                expected_prompt: None,
             };
             self.acquire_with(model, holder, request).await.map(drop)
         })

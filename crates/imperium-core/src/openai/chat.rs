@@ -395,6 +395,7 @@ async fn take_slot(
         prompt_tokens: Some(prompt_estimate),
         uncapped: false,
         extra_reply: 0,
+        expected_prompt: None,
     };
     local
         .supervisor

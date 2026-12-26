@@ -75,8 +75,9 @@ impl Agent {
             return Ok(Err(message));
         }
         let holder = self.holder();
+        let expected = crate::runtime::whole(crate::runtime::prompt_tokens(request, []));
         let ticket = match self
-            .until_stopped(self.client_for(model, &holder, None, false))
+            .until_stopped(self.client_expecting(model, &holder, expected))
             .await?
         {
             Ok(ticket) => ticket,
@@ -141,7 +142,9 @@ impl Agent {
         })
     }
 
-    /// Measures `messages` as `model` would read them.
+    /// Measures `messages` as `model` would read them. The window is the server's own, except on
+    /// a model whose KV pool grows, where it is the planned one: that server holds the pool of
+    /// the moment.
     pub(in crate::agent) async fn measure_for(
         &self,
         model: &ResolvedModel,
@@ -150,8 +153,12 @@ impl Agent {
         tools: &[(Category, String)],
         scale: Option<f64>,
     ) -> Result<Measured, SwitchError> {
+        let expected = crate::runtime::whole(crate::runtime::prompt_tokens(
+            messages,
+            tools.iter().map(|(_, text)| text.as_str()),
+        ));
         let ticket = self
-            .until_stopped(self.client_for(model, &self.holder(), None, false))
+            .until_stopped(self.client_expecting(model, &self.holder(), expected))
             .await?
             .map_err(SwitchError::Unavailable)?;
         let request = Request {
@@ -159,13 +166,18 @@ impl Agent {
             spans,
             tools,
         };
-        self.until_stopped(self.shared.tokens.measure(
-            ticket.client.as_ref(),
-            model,
-            &request,
-            scale,
-        ))
-        .await
+        let measured = self
+            .until_stopped(self.shared.tokens.measure(
+                ticket.client.as_ref(),
+                model,
+                &request,
+                scale,
+            ))
+            .await?;
+        Ok(Measured {
+            window: self.growing_window(model).or(measured.window),
+            ..measured
+        })
     }
 
     /// Runs `work` (a model call or load that may never return) until the user stops the
