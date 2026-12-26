@@ -178,6 +178,7 @@ fn policy_from_wire(policy: MoeContextPolicy) -> imperium_config::MoeContextPoli
     match policy {
         MoeContextPolicy::Speed => imperium_config::MoeContextPolicy::Speed,
         MoeContextPolicy::Context => imperium_config::MoeContextPolicy::Context,
+        MoeContextPolicy::Balanced => imperium_config::MoeContextPolicy::Balanced,
     }
 }
 
@@ -185,6 +186,7 @@ fn policy_to_wire(policy: imperium_config::MoeContextPolicy) -> MoeContextPolicy
     match policy {
         imperium_config::MoeContextPolicy::Speed => MoeContextPolicy::Speed,
         imperium_config::MoeContextPolicy::Context => MoeContextPolicy::Context,
+        imperium_config::MoeContextPolicy::Balanced => MoeContextPolicy::Balanced,
     }
 }
 

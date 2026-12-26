@@ -16,6 +16,10 @@ pub enum MoeContextPolicy {
     /// room: context first. The default until a measured run shows `speed` better.
     #[default]
     Context,
+    /// The ceiling of `Context`, but only a part of it reserved: the pool follows what the calls
+    /// really take and the rest of the GPU goes to experts. The model restarts with a larger pool
+    /// when a call needs one, and with a smaller one while idle.
+    Balanced,
 }
 
 impl std::fmt::Display for MoeContextPolicy {
@@ -23,6 +27,7 @@ impl std::fmt::Display for MoeContextPolicy {
         f.write_str(match self {
             MoeContextPolicy::Speed => "speed",
             MoeContextPolicy::Context => "context",
+            MoeContextPolicy::Balanced => "balanced",
         })
     }
 }
