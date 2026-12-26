@@ -108,11 +108,126 @@ fn not_in_this_build(method: &str) -> Option<ErrorObject> {
     })
 }
 
+/// Methods only a process of the user's own on the local socket may call, on a server nobody
+/// ([`Connection::user_only`]). The gate is applied by name before dispatch, so a method is
+/// gated from the day it is served; its handler may narrow it further, never widen it.
+pub(super) const USER_ONLY_METHODS: &[&str] = &[
+    "config.import",
+    "config.accept",
+    "config.decline",
+    "session.import",
+    "signing.pin",
+    "signing.pins",
+    "team.join",
+    "team.pull",
+    "team.leave",
+    "team.status",
+    "team.ignore",
+    "team.bind",
+    "team.push",
+    "system.handoff",
+    "handover.decide",
+    "remote.enable",
+    "remote.disable",
+    "remote.status",
+    "session.declassify_challenge",
+    "session.declassify",
+    "projects.trust",
+    "projects.untrust",
+    "permissions.trust",
+    "lang.open",
+    "lang.change",
+    "lang.did_save",
+    "lang.close",
+    "lang.resume",
+    "lang.keep_paused",
+    "lang.approve_program",
+    "lang.set_build_code",
+    "lang.consent",
+    "lang.completion",
+    "lang.hover",
+    "lang.actions",
+    "lang.format",
+    "lang.run_action",
+    "memory.history",
+    "memory.show",
+    "memory.restore",
+    "memory.history_purge",
+    "pool.dispatch_decide",
+    "pool.audit",
+    "lookup.install",
+    "lookup.remove",
+    "media.setup",
+    "voice.consent_grant",
+    "voice.consent_revoke",
+    "harnesses.evaluate",
+    "harnesses.evaluate_cancel",
+    "harnesses.suite_import",
+    "harnesses.promote_challenge",
+    "harnesses.promote",
+    "harnesses.revert",
+    "harnesses.range_grant",
+    "harnesses.range_revoke",
+    "browser.sites_revoke",
+    "browser.clear_data",
+];
+
+/// Methods that approve or widen, which a server's token holders may call too
+/// ([`Connection::user_only_widening`], never a paired phone).
+pub(super) const WIDENING_METHODS: &[&str] = &[
+    "permissions.scoped_set",
+    "permissions.approve_block",
+    "session.plan_review_respond",
+    "schedules.approve",
+    "schedules.kill_switch",
+    "scope.read",
+    "environments.delete_preview",
+    "runtime.whisper_install",
+    "runtime.whisper_update",
+];
+
+/// Methods a full-scope token may also call over the remote TLS listener or on a server
+/// ([`Connection::bundle_gate`]): the redacted export and moving a conversation between the
+/// user's own computers.
+pub(super) const REMOTE_USER_METHODS: &[&str] = &[
+    "config.export",
+    "handover.preview",
+    "handover.start",
+    "handover.status",
+    "handover.bring_back",
+    "handover.close",
+    "handover.branch_here",
+    "handover.hello",
+    "handover.put",
+    "handover.activate",
+    "handover.state",
+    "handover.cancel",
+    "handover.freeze",
+    "handover.read",
+    "handover.release",
+    "handover.unreturned",
+];
+
 /// What a refused caller is told to do instead.
 const USE_YOUR_OWN: &str = "run the `imperium` command from your own terminal, or use the \
      desktop app";
 
 impl Connection {
+    /// The gate a method has by its name ([`USER_ONLY_METHODS`], [`WIDENING_METHODS`],
+    /// [`REMOTE_USER_METHODS`]), applied before its params are read. Other methods pass.
+    pub(super) fn method_gate(&self, method: &str) -> Result<(), ErrorObject> {
+        let what = format!("call {method}");
+        if USER_ONLY_METHODS.contains(&method) {
+            self.user_only(&what)
+        } else if WIDENING_METHODS.contains(&method) {
+            self.user_only_widening(false, &what)
+        } else if REMOTE_USER_METHODS.contains(&method) {
+            self.bundle_gate(&what)
+        } else {
+            Ok(())
+        }
+    }
+
     /// The `access` methods: `None` for a method of another group.
     ///
     /// Every one but `api.get` hands out or changes a way into this machine (a pairing code, a

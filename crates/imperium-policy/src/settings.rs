@@ -43,6 +43,33 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "gpu",
     "ratio",
     "harness",
+    "profile",
+    // Where conversations move to and what is taken in from another computer.
+    "handover",
+    "pool",
+    // Unattended runs, project language servers and the media sidecar and video workflows.
+    "scheduler",
+    "editor.lang",
+    "media.sidecar",
+    "media.video",
+    // What starts unasked and what it may spend, how many agents run at once, and what a
+    // recording or spoken answer does.
+    "initiative",
+    "budgets.unattended_daily_tokens",
+    "budgets.unattended_daily_cost_usd",
+    "eval.token_ceiling",
+    "agents.max_concurrent",
+    "tools.cas",
+    "voice.language",
+    "voice.input",
+    "voice.speak",
+    "voice.partials",
+    "media.speech",
+    // Whether plans wait for approval, how memory is rewritten, how updates arrive.
+    "plan",
+    "memory.consolidate",
+    "update",
+    "editor.semantic_highlighting",
     "secrets",
     "trust",
     // A binary the voice service launches, and its arguments.

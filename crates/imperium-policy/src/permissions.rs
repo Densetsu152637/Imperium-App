@@ -2794,7 +2794,7 @@ mod tests {
                 ASK_EVERY_TIME,
                 "{mode}"
             );
-            if mode != Plan {
+            if !matches!(mode, Plan | PermissionMode::DontAsk) {
                 assert_eq!(
                     decide_call(mode, CallKind::Execute, ask, false),
                     ASK_EVERY_TIME,

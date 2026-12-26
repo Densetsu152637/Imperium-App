@@ -3,6 +3,69 @@ use std::path::{Path, PathBuf};
 use imperium_config::{Paths, Settings};
 use imperium_engine::KEYS_DIR;
 
+/// The team layer's local file (accepted allows, ignored rules), in `<config>`.
+pub(crate) const TEAM_FILE: &str = "team.toml";
+
+/// Signers trusted when `require_signed` is on, in `<config>`.
+pub(crate) const SIGNERS_FILE: &str = "signers";
+
+/// The team repository checkout, in `<data>`.
+pub(crate) const TEAM_CHECKOUT_DIR: &str = "team";
+
+/// Sharing proposals (`proposals.json`), in `<data>`.
+pub(crate) const SYNC_DIR: &str = "sync";
+
+/// Bundle signing pins, in `<data>`.
+pub(crate) const SIGNING_PINS_FILE: &str = "signing-pins.json";
+
+/// Persistent agents' state, inbox and activity, in `<data>`.
+pub(crate) const AGENTS_DIR: &str = "agents";
+
+/// Persistent agents' notes, inside [`AGENTS_DIR`] so its guard covers them.
+#[allow(dead_code)]
+pub(crate) const AGENT_NOTES_DIR: &str = "agents/notes";
+
+/// The voice consent record, in `<data>`.
+pub(crate) const VOICE_CONSENT_FILE: &str = "voice-consent.json";
+
+/// Workflow run journals (caps, args, approval state), in `<data>`.
+pub(crate) const WORKFLOW_RUNS_DIR: &str = "workflow-runs";
+
+/// Harness candidates, evidence and promotions, in `<data>`.
+pub(crate) const HARNESS_CANDIDATES_DIR: &str = "harness-candidates";
+
+/// Project folder trust, permission-rule trust, hook and language-program approvals and
+/// browser site grants, in `<data>`: each is an approval the daemon reads back.
+pub(crate) const APPROVAL_FILES: [&str; 5] = [
+    "project-trust.json",
+    "permission-trust.json",
+    "hook-approvals.json",
+    "lang-approvals.json",
+    "browser-sites.json",
+];
+
+/// Hand-over records, in `<data>`.
+pub(crate) const HANDOVER_DIR: &str = "handover";
+
+/// The user's own stores that no file tool writes and no command names unasked.
+fn guarded_stores(paths: &Paths) -> Vec<PathBuf> {
+    let config = [TEAM_FILE, SIGNERS_FILE].map(|name| paths.config_dir().join(name));
+    let data = [
+        TEAM_CHECKOUT_DIR,
+        SYNC_DIR,
+        SIGNING_PINS_FILE,
+        AGENTS_DIR,
+        VOICE_CONSENT_FILE,
+        WORKFLOW_RUNS_DIR,
+        HARNESS_CANDIDATES_DIR,
+        HANDOVER_DIR,
+    ]
+    .into_iter()
+    .chain(APPROVAL_FILES)
+    .map(|name| paths.data_dir().join(name));
+    config.into_iter().chain(data).collect()
+}
+
 /// Asks the safety floor to guard the folders whose files the daemon runs or vouches for: the
 /// installed mods (an approval vouches for their files), the plugin folders (the user's own
 /// can carry hooks that rewrite calls) and the user's Ratio harnesses, the pinned policy packs in `<data>/packs`,
@@ -27,6 +90,10 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         refuse_writes_under(&paths.config_dir().join(folder));
     }
     refuse_writes_under(&paths.user_config_file());
+    for store in guarded_stores(paths) {
+        refuse_writes_under(&store);
+        imperium_policy::permissions::guard_commands_naming(&store);
+    }
     // `models.toml` is a full settings layer (hooks, MCP servers, plugin folders), `connectors.json`
     // can replace a catalogue connector's command, and personalities are instructions.
     refuse_writes_under(&paths.app_models_file());
@@ -246,4 +313,26 @@ pub(super) fn hide_credentials_from_os_tier(paths: &Paths, settings: &Settings) 
         settings.workspaces.root(paths),
         paths.data_dir().join("worktrees"),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guarded_stores_refuse_writes() {
+        let root = tempfile::tempdir().expect("a folder");
+        let paths = Paths::under(root.path());
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .expect("the default settings");
+        protect_extension_dirs(&paths, &settings);
+        for store in guarded_stores(&paths) {
+            let inside = store.join("x").to_string_lossy().into_owned();
+            assert!(
+                imperium_policy::permissions::refused_write(&inside),
+                "{inside}"
+            );
+        }
+    }
 }

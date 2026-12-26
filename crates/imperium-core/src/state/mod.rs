@@ -72,7 +72,7 @@ mod models;
 mod move_reach;
 mod move_session;
 mod pack_note;
-mod protect;
+pub(crate) mod protect;
 mod release;
 mod services;
 mod session_search;

@@ -799,6 +799,12 @@ fn changes_agents(args: &[String]) -> bool {
         // Signs this computer in to or out of Imperium Cloud, or changes its local spending
         // caps: the user's own account and money.
         || after("cloud", &["login", "logout", "limits"])
+        // Installs or removes reference packs, trusts a folder or its permission rules, or
+        // approves or releases unattended work: each is the user's decision.
+        || after("lookup", &["install", "remove"])
+        || after("permissions", &["trust"])
+        || after("projects", &["trust"])
+        || after("schedule", &["approve"])
         || changes_web_setting(args)
         || changes_any_setting(args)
         || changes_secret(args)
@@ -837,10 +843,20 @@ fn changes_agents(args: &[String]) -> bool {
     };
     let rest = &args[at + 1..];
     rest.first().is_some_and(|word| word == "agent")
-        && rest
-            .iter()
-            .skip(1)
-            .any(|word| matches!(word.as_str(), "add" | "set" | "rm"))
+        && rest.iter().skip(1).any(|word| {
+            matches!(
+                word.as_str(),
+                "add"
+                    | "set"
+                    | "rm"
+                    | "send"
+                    | "resume"
+                    | "restart"
+                    | "restore"
+                    | "fresh"
+                    | "notes"
+            )
+        })
 }
 
 /// `search [--remote x] local install|update|use|remove`: the program behind local web search,
@@ -1005,7 +1021,10 @@ const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("config", &["import", "accept", "decline"]),
     ("session", &["import"]),
     ("signing", &["pin"]),
-    ("team", &["join", "accept", "push", "leave", "ignore"]),
+    (
+        "team",
+        &["join", "accept", "push", "leave", "ignore", "bind"],
+    ),
 ];
 
 /// Whether `args` hold a [`SHARING_VERBS`] group with one of its verbs anywhere after it, so

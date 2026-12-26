@@ -170,7 +170,8 @@ fn a_push_only_guessed_asks_a_subagent_every_time_in_every_mode() {
             for caller in [SUBAGENT, SUBAGENT_ASKING] {
                 for line in GUESSED_PUSHES {
                     let judged = judge(&permissions, caller, line);
-                    let expected = if mode == PermissionMode::Plan {
+                    let expected = if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk)
+                    {
                         Decision::Refuse(Refusal::Plan)
                     } else {
                         Decision::Ask { sticky: false }
@@ -197,7 +198,7 @@ fn a_subagents_push_asks_every_time_with_the_override_and_never_runs() {
             let permissions = permissions(mode, rules);
             for line in PUSHES {
                 let judged = judge(&permissions, SUBAGENT_ASKING, line);
-                let expected = if mode == PermissionMode::Plan {
+                let expected = if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
                     // Plan mode only reads: a command is refused whoever makes it.
                     Decision::Refuse(Refusal::Plan)
                 } else {
@@ -263,7 +264,7 @@ fn the_root_agents_push_is_not_held_to_it() {
 #[test]
 fn a_force_push_keeps_asking_for_every_agent() {
     for mode in PermissionMode::ALL {
-        if mode == PermissionMode::Plan {
+        if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
             continue;
         }
         let permissions = permissions(mode, allow_everything());
@@ -282,7 +283,7 @@ fn a_force_push_keeps_asking_for_every_agent() {
 #[test]
 fn skipping_a_hook_asks_every_time_for_every_agent() {
     for mode in PermissionMode::ALL {
-        if mode == PermissionMode::Plan {
+        if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
             continue;
         }
         for caller in [Caller::ROOT, SUBAGENT, SUBAGENT_ASKING] {

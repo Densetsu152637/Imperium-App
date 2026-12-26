@@ -576,6 +576,7 @@ impl Connection {
     /// Hands the request to the group that knows its method.
     fn dispatch(&mut self, mut c: Dispatch<'_>) -> Result<Value, ErrorObject> {
         // First: every method naming terminals is gated before its params are read.
+        self.method_gate(c.method)?;
         if let Some(outcome) = self.dispatch_terminal(&mut c) {
             return outcome;
         }
@@ -1976,7 +1977,7 @@ mod tests {
             PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolStatus, PoolWorkerEnable,
             PoolWorkerPause, PoolWorkerStatus,
         };
-        vec![
+        let mut calls = vec![
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
@@ -2022,7 +2023,10 @@ mod tests {
             ),
             (PoolWorkerPause::NAME, json!({"paused": false})),
             (PoolWorkerStatus::NAME, json!({})),
-        ]
+        ];
+        let named = access::USER_ONLY_METHODS;
+        calls.extend(named.iter().map(|method| (*method, json!({}))));
+        calls
     }
 
     /// The methods of `names` that share, join, accept or sync the user's data, by the start of
@@ -2065,12 +2069,12 @@ mod tests {
 
         // Made-up methods without the gate are caught; other groups are not.
         let made_up = [
-            "team.push",
+            "team.made_up",
             "share.create",
             "sync.start",
-            "signing.pin",
-            "config.import",
-            "session.import",
+            "signing.made_up",
+            "config.import_made_up",
+            "session.import_made_up",
         ];
         assert_eq!(ungated_sharing_methods(made_up), made_up);
         let others = [WorktreesSync::NAME, ConfigSet::NAME, "session.list"];
