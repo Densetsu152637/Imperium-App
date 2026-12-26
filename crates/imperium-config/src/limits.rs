@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use toml::{Table, Value};
 
 mod status;
-pub use status::{LimitsStatus, size, status_file};
+pub use status::{LimitsStatus, size, status_file, without_units};
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;

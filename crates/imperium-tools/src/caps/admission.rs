@@ -4,18 +4,29 @@ use imperium_limits::UnitSpec;
 
 use super::*;
 
-pub(super) fn refuse_browser_without_plan(source: &dyn CapSource) -> String {
-    let message = "refused_start: required browser resource caps are unavailable".to_owned();
+/// Reports that `label`, of `class`, was refused because it would run without its caps, and gives
+/// the text for whoever asked for it.
+pub(super) fn refuse_without_unit(
+    source: &dyn CapSource,
+    class: Class,
+    label: &str,
+    scope: &CapScope,
+) -> String {
+    let unit = clean_label(label);
+    let message = format!(
+        "refused_start: {unit} was not started: limits.mode is \"enforce\" and this daemon could \
+         not set up resource caps. `imperium limits status` says why."
+    );
     source.notice(LimitNotice {
-        session_id: None,
+        session_id: scope.session.clone(),
         agent_id: None,
-        class: Class::Browser.as_str(),
-        unit: "the browser".into(),
+        class: class.as_str(),
+        unit,
         limit: Limit::Unmeasured.as_str(),
         value: 0,
         peak: 0,
         action: "refused_start",
-        setting: "limits.browser.memory_mb".into(),
+        setting: "limits.mode".into(),
         message: message.clone(),
     });
     message
@@ -51,11 +62,15 @@ impl Capped {
                 .map(|p| (source, p))
         });
         let Some((source, plan)) = plan else {
-            if spec.class == Class::Browser
-                && let Some(source) = source()
-                && source.requires_browser_unit()
+            if let Some(source) = source()
+                && source.requires_unit(spec.class)
             {
-                return Err(ToolError::Io(refuse_browser_without_plan(source.as_ref())));
+                return Err(ToolError::Io(refuse_without_unit(
+                    source.as_ref(),
+                    spec.class,
+                    spec.label,
+                    spec.scope,
+                )));
             }
             return Self::spawn_plain(command, spec.class, io, container);
         };

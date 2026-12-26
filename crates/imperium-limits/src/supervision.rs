@@ -11,7 +11,6 @@ use super::*;
 pub(crate) struct Shared {
     limited: Mutex<Option<(Limit, u64)>>,
     pub(crate) stopped: AtomicBool,
-    pub(super) tree_exited: AtomicBool,
     pub(crate) peak_memory: AtomicU64,
     pub(crate) peak_processes: AtomicU32,
     pub(crate) peak_tasks: AtomicU32,
@@ -50,6 +49,73 @@ impl Shared {
     }
 }
 
+/// Whether a unit's whole tree is known to be gone. It outlives the unit, so an owner whose tree
+/// could not be confirmed empty when supervision ended (a process it could not read, an exit still
+/// under way) can ask again later instead of taking the first answer as final.
+#[derive(Clone, Default)]
+pub struct TreeExit(Arc<Mutex<TreeState>>);
+
+#[derive(Default)]
+enum TreeState {
+    #[default]
+    Supervised,
+    /// Supervision ended without proof; the monitor still knows the tree's identities.
+    Unconfirmed(Box<backend::Monitor>),
+    Exited,
+}
+
+impl fmt::Debug for TreeExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TreeExit").finish_non_exhaustive()
+    }
+}
+
+impl TreeExit {
+    /// Whether the tree is confirmed empty. After an unconfirmed end this looks again, which
+    /// reads the process table: call it off the async workers. It never signals anything.
+    #[must_use]
+    pub fn confirmed(&self) -> bool {
+        let mut state = self.state();
+        if let TreeState::Unconfirmed(monitor) = &mut *state
+            && confirmed_empty(monitor)
+        {
+            *state = TreeState::Exited;
+        }
+        matches!(*state, TreeState::Exited)
+    }
+
+    fn end(&self, mut monitor: backend::Monitor) {
+        let ended = if confirmed_empty(&mut monitor) {
+            TreeState::Exited
+        } else {
+            // Its event watch belongs to the runtime that supervised the unit.
+            #[cfg(target_os = "linux")]
+            monitor.detach();
+            TreeState::Unconfirmed(Box::new(monitor))
+        };
+        *self.state() = ended;
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, TreeState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Whether the backend proves that nothing of the unit is left.
+fn confirmed_empty(monitor: &mut backend::Monitor) -> bool {
+    #[cfg(unix)]
+    {
+        monitor.confirmed_empty()
+    }
+    // The job counts its own processes.
+    #[cfg(windows)]
+    {
+        !monitor.alive()
+    }
+}
+
 /// Watches one unit until nothing of it runs, enforces what the OS leaves to the daemon, reports
 /// the main process's ending and then the whole tree's, and stops what is left when the unit is
 /// stopped or dropped.
@@ -64,6 +130,7 @@ pub(super) async fn supervise(
     mut child: Child,
     os: Arc<backend::UnitOs>,
     mut monitor: backend::Monitor,
+    tree_exit: TreeExit,
     mut stop_rx: mpsc::UnboundedReceiver<()>,
     ended_tx: watch::Sender<Option<Ending>>,
     finished_tx: watch::Sender<Option<Ending>>,
@@ -125,11 +192,7 @@ pub(super) async fn supervise(
         }
     }
     monitor.kill_remaining().await;
-    #[cfg(unix)]
-    let exited = monitor.confirmed_empty();
-    #[cfg(windows)]
-    let exited = !monitor.alive();
-    shared.tree_exited.store(exited, Ordering::Release);
+    tree_exit.end(monitor);
     let _ = finished_tx.send(Some(ending_of(shared, &os.usage(), status)));
 }
 

@@ -452,7 +452,9 @@ fn total_memory(
     Some(memory)
 }
 
-/// `proc_pidinfo`'s BSD info for `pid`, or `None` when it cannot be read.
+/// `proc_pidinfo`'s BSD info for `pid`, or `None` when it cannot be read. The nonzero argument
+/// asks for zombies too: with 0 the call answers "no such process" for a child that exited and
+/// is not reaped yet, while a signal probe still finds it, so it would look unreadable.
 fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
@@ -461,7 +463,7 @@ fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
         libc::proc_pidinfo(
             pid,
             libc::PROC_PIDTBSDINFO,
-            0,
+            1,
             info.as_mut_ptr().cast(),
             size,
         )
@@ -618,6 +620,28 @@ mod tests {
         assert!(resident_bytes(me).is_some_and(|bytes| bytes > 0));
         let pgid = rustix::process::getpgid(None).unwrap();
         assert!(group_pids(pgid.as_raw_nonzero().get()).contains(&me));
+    }
+
+    #[test]
+    fn an_exited_child_that_is_not_reaped_is_gone_and_keeps_its_start_time() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let start = started(pid);
+        assert!(start.is_some());
+        assert!(!gone(pid));
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !gone(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (exited, absent, seen) = (gone(pid), pid_absent(pid), started(pid));
+        child.wait().unwrap();
+        assert!(exited, "an unreaped exit counts as gone");
+        assert!(!absent, "it was still a zombie");
+        assert_eq!(seen, start);
     }
 
     #[test]

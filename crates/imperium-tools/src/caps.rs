@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 pub(crate) use crate::sandbox_landlock::Confinement;
-use imperium_limits::{Caps, Class, Ending, Limit, Limits, Unit, UnitHandle};
+use imperium_limits::{Caps, Class, Ending, Limit, Limits, TreeExit, Unit, UnitHandle};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 use crate::ToolError;
@@ -153,8 +153,9 @@ pub trait CapSource: Send + Sync {
         self.plan(class, scope)
     }
 
-    /// Whether a missing browser cap plan is an admission failure.
-    fn requires_browser_unit(&self) -> bool {
+    /// Whether a process of `class` must not start when there is no plan for it: caps are
+    /// enforced, but the daemon has no units to enforce them with.
+    fn requires_unit(&self, _class: CapClass) -> bool {
         false
     }
 
@@ -487,6 +488,14 @@ impl Capped {
     pub(crate) fn handle(&self) -> Option<UnitHandle> {
         match &self.kind {
             Kind::Unit(unit) => Some(unit.handle()),
+            Kind::Plain(_) => None,
+        }
+    }
+
+    /// Whether its tree is gone, for an owner that outlives it.
+    fn tree_exit(&self) -> Option<TreeExit> {
+        match &self.kind {
+            Kind::Unit(unit) => Some(unit.tree_exit()),
             Kind::Plain(_) => None,
         }
     }

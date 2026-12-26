@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use imperium_limits::{Adopted, UnitSpec, windows::Job};
 
-use super::admission::refuse_browser_without_plan;
+use super::admission::refuse_without_unit;
 
 use super::*;
 
@@ -34,10 +34,14 @@ impl BrowserTree {
         let Some(source) = source() else {
             return Self::cleanup_job(process);
         };
-        let Some(plan) = source.plan(Class::Browser, &CapScope::default()) else {
-            if source.requires_browser_unit() {
-                return Err(io::Error::other(refuse_browser_without_plan(
+        let scope = CapScope::default();
+        let Some(plan) = source.plan(Class::Browser, &scope) else {
+            if source.requires_unit(Class::Browser) {
+                return Err(io::Error::other(refuse_without_unit(
                     source.as_ref(),
+                    Class::Browser,
+                    LABEL,
+                    &scope,
                 )));
             }
             return Self::cleanup_job(process);

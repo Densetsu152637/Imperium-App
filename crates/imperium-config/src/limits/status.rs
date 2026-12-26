@@ -1,6 +1,6 @@
 //! The daemon's saved resource-cap status and its terminal representation.
 
-use super::{ClassCaps, Effective, GIB, MIB};
+use super::{ClassCaps, Effective, GIB, LimitMode, MIB};
 use serde::{Deserialize, Serialize};
 
 /// What a running daemon reports about its caps: the file `imperium limits status` reads
@@ -20,6 +20,9 @@ pub struct LimitsStatus {
     pub started_unix_ms: u64,
     /// Caps this mechanism cannot enforce.
     pub not_enforced: Vec<String>,
+    /// Why the daemon has no cap units at all, when it could not set them up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_error: Option<String>,
     pub effective: Effective,
 }
 
@@ -27,6 +30,20 @@ pub struct LimitsStatus {
 #[must_use]
 pub fn status_file(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("limits-status.json")
+}
+
+/// What a daemon that could not set up its cap units does with the processes it starts.
+#[must_use]
+pub fn without_units(mode: LimitMode) -> &'static str {
+    match mode {
+        LimitMode::Enforce => {
+            "stdio MCP servers and the browser are refused, because limits.mode is \"enforce\"; \
+             commands, hooks and daemon tools run without caps"
+        }
+        LimitMode::Warn | LimitMode::Off => {
+            "commands, hooks, daemon tools, stdio MCP servers and the browser run without caps"
+        }
+    }
 }
 
 impl LimitsStatus {
@@ -60,6 +77,13 @@ impl LimitsStatus {
             let _ = writeln!(out, "not enforced on this host: {gap}");
         }
         let e = &self.effective;
+        if let Some(error) = &self.setup_error {
+            let _ = writeln!(
+                out,
+                "resource caps could not be set up: {error}\n  {}",
+                without_units(e.mode)
+            );
+        }
         let _ = writeln!(
             out,
             "mode: {} (models: {})",

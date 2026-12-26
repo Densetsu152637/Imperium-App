@@ -1,12 +1,14 @@
 //! Tracks the Linux cgroup or polled process tree and owns its stop path.
 
+use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
+use std::collections::BTreeSet;
 use std::os::fd::OwnedFd;
 use tokio::io::unix::AsyncFd;
 
 use super::*;
 use crate::process_identity::{
-    Observation, fallback_exit_confirmed, retain_known, unmeasured_usage,
+    GroupCensus, Observation, fallback_exit_confirmed, retain_known, unmeasured_usage,
 };
 
 pub(crate) struct Monitor {
@@ -17,6 +19,9 @@ pub(crate) struct Monitor {
     /// descendant that left the group (`setsid`, `setpgid`) or outlived its parent stays tracked
     /// through it, and a reused process id (another start time) is not mistaken for it.
     pub(super) known: HashMap<i32, u64>,
+    /// Unreadable processes that were there before the unit. One leaves the set as soon as it is
+    /// gone or readable, so its reused id is not excused.
+    pub(super) strangers: HashSet<i32>,
 }
 
 impl Monitor {
@@ -98,7 +103,25 @@ impl Monitor {
 
     /// A successfully identified process stays tracked when a later poll cannot read it.
     fn members(&mut self, pgid: i32) -> TreeSample {
-        let (table, census_complete) = proc_census();
+        let Census {
+            table,
+            listed,
+            unreadable,
+        } = proc_census();
+        self.strangers.retain(|pid| unreadable.contains(pid));
+        let complete = listed
+            && !unreadable
+                .iter()
+                .any(|&pid| !self.strangers.contains(&pid) && may_be_member(pid, pgid));
+        let group = table.iter().filter(|(_, stat)| stat.pgrp == pgid);
+        let census = GroupCensus {
+            complete,
+            running: group.clone().any(|(_, stat)| !stat.exited),
+            exited: group
+                .filter(|(_, stat)| stat.exited)
+                .map(|(&pid, stat)| (pid, stat.start))
+                .collect::<BTreeSet<_>>(),
+        };
         let retained = retain_known(&mut self.known, |pid| match table.get(&pid) {
             Some(stat) if stat.exited => Observation::Exited,
             Some(stat) => Observation::Running(stat.start),
@@ -148,9 +171,14 @@ impl Monitor {
             .extend(members.iter().map(|member| (member.pid, member.start)));
         TreeSample {
             members,
-            census_complete,
+            census,
             unresolved: retained.unresolved,
         }
+    }
+
+    /// Lets go of the event watch, which belongs to the runtime that supervised the unit.
+    pub(crate) fn detach(&mut self) {
+        self.watch = None;
     }
 
     pub(crate) async fn changed(&mut self) {
@@ -213,6 +241,9 @@ impl Monitor {
         }
     }
 
+    /// Whether it is proven that nothing of the unit runs. Exited members that nobody reaps
+    /// (PID 1 of some containers never does) keep the group id in use, so a group that holds
+    /// only them counts as empty, once two reads in a row agree on it.
     pub(crate) fn confirmed_empty(&mut self) -> bool {
         let os = Arc::clone(&self.os);
         match &os.kind {
@@ -224,20 +255,20 @@ impl Monitor {
                     == Some(0)
             }
             Kind::Fallback { pgid } => {
-                let sample = self.members(*pgid);
-                fallback_exit_confirmed(
-                    sample.census_complete,
-                    &self.known,
-                    self.leader_start,
-                    || {
+                let first = self.members(*pgid).census;
+                let gone =
+                    fallback_exit_confirmed(first.complete, &self.known, self.leader_start, || {
                         let current_start = proc_stat(*pgid).map(|stat| stat.start);
                         let group_absent = Pid::from_raw(*pgid).is_some_and(|group| {
-                            rustix::process::test_kill_process_group(group)
-                                == Err(rustix::io::Errno::SRCH)
+                            rustix::process::test_kill_process_group(group) == Err(Errno::SRCH)
                         });
                         (current_start, group_absent)
-                    },
-                )
+                    });
+                if gone || !self.known.is_empty() || !first.only_zombies() {
+                    return gone;
+                }
+                let second = self.members(*pgid).census;
+                self.known.is_empty() && first == second
             }
         }
     }
@@ -287,9 +318,40 @@ fn kill_checked(pid: i32, start: u64) {
     }
 }
 
+/// Whether the unreadable process `pid` could belong to the unit whose group is `pgid`. A member
+/// runs as the daemon's user, which may therefore signal it (a set-user-ID program included), or
+/// is still in the group. A process that may not be signalled and is in another group belongs to
+/// someone else: the only member it could be is one that both became another user and left the
+/// group without ever being readable, which could not be stopped or read either.
+fn may_be_member(pid: i32, pgid: i32) -> bool {
+    let Some(id) = Pid::from_raw(pid) else {
+        return false;
+    };
+    could_belong(
+        rustix::process::test_kill_process(id),
+        || rustix::process::getpgid(Some(id)).map(|group| group.as_raw_nonzero().get()),
+        pgid,
+    )
+}
+
+fn could_belong(
+    probe: Result<(), Errno>,
+    group: impl FnOnce() -> Result<i32, Errno>,
+    pgid: i32,
+) -> bool {
+    match probe {
+        Err(Errno::SRCH) => false,
+        Err(Errno::PERM) => match group() {
+            Ok(group) => group == pgid,
+            Err(error) => error != Errno::SRCH,
+        },
+        _ => true,
+    }
+}
+
 struct TreeSample {
     members: Vec<Member>,
-    census_complete: bool,
+    census: GroupCensus,
     unresolved: bool,
 }
 
@@ -299,4 +361,23 @@ struct Member {
     threads: u32,
     /// PSS, or RSS where PSS cannot be read; `None` when neither can, for a running process.
     memory: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_process_counts_only_when_it_could_be_a_member() {
+        let other = || Ok(9);
+        assert!(!could_belong(Err(Errno::PERM), other, 7), "another user's");
+        assert!(could_belong(Err(Errno::PERM), || Ok(7), 7), "in the group");
+        assert!(could_belong(Ok(()), other, 7), "the daemon's own user");
+        assert!(
+            could_belong(Err(Errno::PERM), || Err(Errno::PERM), 7),
+            "its group is unknown"
+        );
+        assert!(!could_belong(Err(Errno::SRCH), other, 7));
+        assert!(!could_belong(Err(Errno::PERM), || Err(Errno::SRCH), 7));
+    }
 }

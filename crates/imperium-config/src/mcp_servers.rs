@@ -412,6 +412,42 @@ mod tests {
     }
 
     #[test]
+    fn limits_on_a_url_server_are_ignored_with_a_warning_and_the_rest_of_the_file_applies() {
+        let (_home, paths) = home();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let text = "[daemon]\nport = 7000\n\n[mcp.servers.docs]\nurl = \"https://example.com/mcp\"\nlimits = { memory_mb = 256 }\n\n[mcp.servers.local]\ncommand = \"local-server\"\nlimits = { memory_mb = 256 }\n";
+        std::fs::write(paths.user_config_file(), text).unwrap();
+        let config = crate::load(&paths, None, []).unwrap();
+        let settings = config.settings().expect("the file still loads");
+        assert_eq!(settings.daemon.port, 7000);
+        assert!(settings.mcp.servers["docs"].url.is_some());
+        assert!(settings.mcp.servers["docs"].limits.is_none());
+        assert!(settings.mcp.servers["local"].limits.is_some());
+        let ignored: Vec<_> = config
+            .warnings()
+            .iter()
+            .filter(|line| line.contains("ignored mcp.servers."))
+            .collect();
+        assert_eq!(ignored.len(), 1, "{ignored:?}");
+        assert!(
+            ignored[0].contains("mcp.servers.docs.limits"),
+            "{ignored:?}"
+        );
+        // Another edit of the same file is not refused because of it.
+        set_mcp_server_enabled(&paths, "docs", false, []).unwrap();
+        // Saving such a server on purpose is still an error.
+        let server = McpServerSettings {
+            url: Some("https://example.com/mcp".into()),
+            limits: Some(NamedLimits {
+                memory_mb: Some(128),
+                processes: None,
+            }),
+            ..McpServerSettings::default()
+        };
+        assert!(save_mcp_server(&paths, "docs", &server, []).is_err());
+    }
+
+    #[test]
     fn names_are_checked() {
         assert!(valid_server_name("github"));
         assert!(valid_server_name("my-server_2"));

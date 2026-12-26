@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -10,7 +10,10 @@ use tokio::sync::watch;
 use crate::launch::Process;
 
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// The first and the longest pause between two looks at a stopping tree. A look can read the
+/// process table.
 const POLL: Duration = Duration::from_millis(10);
+const MAX_POLL: Duration = Duration::from_millis(200);
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -18,20 +21,84 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Waiters share a result even when the request that scheduled cleanup is cancelled.
 #[derive(Clone)]
-pub(crate) struct Ticket(watch::Receiver<Option<bool>>);
+pub(crate) struct Ticket {
+    result: watch::Receiver<Option<bool>>,
+    /// What a retirement still holds: until its end is confirmed the next start asks again.
+    held: Held,
+}
+
+type Held = Arc<Mutex<Option<Retained>>>;
+
+/// A stopped browser whose tree is not confirmed gone, and the profile kept for that reason.
+struct Retained {
+    path: PathBuf,
+    remove: bool,
+    /// Owns the process. Reads its state only: nothing here is stopped on a guess.
+    exited: Box<dyn Fn() -> bool + Send>,
+    done: watch::Sender<Option<bool>>,
+}
 
 impl Ticket {
+    fn new() -> (watch::Sender<Option<bool>>, Self) {
+        let (sender, result) = watch::channel(None);
+        let held = Held::default();
+        (sender, Self { result, held })
+    }
+
     #[cfg(test)]
     pub(super) fn pending() -> (watch::Sender<Option<bool>>, Self) {
-        let (sender, receiver) = watch::channel(None);
-        (sender, Self(receiver))
+        Self::new()
+    }
+
+    /// The result so far; `None` while the work goes on.
+    fn result(&self) -> Option<bool> {
+        *self.result.borrow()
     }
 
     pub(crate) async fn wait(mut self) -> bool {
-        self.0
+        self.result
             .wait_for(Option::is_some)
             .await
             .is_ok_and(|result| *result == Some(true))
+    }
+
+    /// Looks once more, off the runtime, at a browser whose exit was not confirmed. Waiters see
+    /// the new result; without anything held the old one stands.
+    fn recheck(&self) {
+        if self.result() != Some(false) {
+            return;
+        }
+        match &*locked(&self.held) {
+            Some(retained) => retained.done.send_replace(None),
+            None => return,
+        };
+        settle_in_background(Arc::clone(&self.held), Duration::ZERO);
+    }
+}
+
+/// Settles what `held` keeps, waiting up to `limit` for the browser's tree to be gone.
+fn settle_in_background(held: Held, limit: Duration) {
+    let worker = Arc::clone(&held);
+    let started = std::thread::Builder::new()
+        .name("imperium-browser-cleanup".into())
+        .spawn(move || {
+            let mut slot = locked(&worker);
+            let Some(retained) = slot.as_ref() else {
+                return;
+            };
+            let released = finish_profile(&retained.path, retained.remove, limit, &retained.exited);
+            let done = retained.done.clone();
+            if released {
+                *slot = None;
+            }
+            drop(slot);
+            done.send_replace(Some(released));
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not start browser cleanup");
+        if let Some(retained) = &*locked(&held) {
+            retained.done.send_replace(Some(false));
+        }
     }
 }
 
@@ -41,18 +108,24 @@ pub(super) struct Retirements(Mutex<HashMap<PathBuf, Ticket>>);
 impl Retirements {
     pub(super) fn record(&self, path: &Path, ticket: Ticket) {
         let mut by_path = locked(&self.0);
-        by_path.retain(|_, ticket| *ticket.0.borrow() != Some(true));
+        by_path.retain(|_, ticket| ticket.result() != Some(true));
         by_path.insert(path.to_path_buf(), ticket);
     }
 
     pub(super) fn pending(&self, path: &Path) -> bool {
         locked(&self.0)
             .get(path)
-            .is_some_and(|ticket| *ticket.0.borrow() != Some(true))
+            .is_some_and(|ticket| ticket.result() != Some(true))
     }
 
+    /// Whether the profile at `path` is free. A browser that was not confirmed gone earlier may
+    /// be by now, so every start looks again, at the other kept profiles too.
     pub(super) async fn ready(&self, path: &Path) -> bool {
-        let previous = locked(&self.0).get(path).cloned();
+        let previous = {
+            let by_path = locked(&self.0);
+            by_path.values().for_each(Ticket::recheck);
+            by_path.get(path).cloned()
+        };
         match previous {
             Some(ticket) => ticket.wait().await,
             None => true,
@@ -66,14 +139,9 @@ impl Retirements {
     }
 
     pub(super) async fn remove(&self, path: PathBuf) {
-        let (done, wait) = watch::channel(None);
-        let ticket = Ticket(wait);
-        self.record(&path, ticket.clone());
-        background(done, move || {
-            remove_profile_dir(&path);
-            true
-        });
-        ticket.wait().await;
+        let lifetime = Lifetime::new(path, true);
+        self.record(lifetime.path(), lifetime.ticket());
+        lifetime.retire().wait().await;
     }
 }
 
@@ -92,7 +160,7 @@ struct Owned {
 
 impl Lifetime {
     pub(super) fn new(path: PathBuf, remove: bool) -> Self {
-        let (done, wait) = watch::channel(None);
+        let (done, ticket) = Ticket::new();
         Self {
             path,
             remove,
@@ -100,7 +168,7 @@ impl Lifetime {
                 process: None,
                 done,
             })),
-            ticket: Ticket(wait),
+            ticket,
         }
     }
 
@@ -132,13 +200,14 @@ impl Lifetime {
             if let Some(process) = &mut process {
                 process.stop();
             }
-            let path = self.path.clone();
-            let remove = self.remove;
-            background(done, move || {
-                finish_profile(&path, remove, STOP_WAIT, || {
-                    process.as_ref().is_none_or(Process::tree_exited)
-                })
+            *locked(&self.ticket.held) = Some(Retained {
+                path: self.path.clone(),
+                remove: self.remove,
+                exited: Box::new(move || process.as_ref().is_none_or(Process::tree_exited)),
+                done,
             });
+            // Neither aborting an async waiter nor shutting down its runtime cancels this.
+            settle_in_background(Arc::clone(&self.ticket.held), STOP_WAIT);
         }
         self.ticket()
     }
@@ -163,6 +232,7 @@ fn finish_profile(path: &Path, remove: bool, limit: Duration, exited: impl Fn() 
 
 fn wait_until_exit(exited: impl Fn() -> bool, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
+    let mut pause = POLL;
     loop {
         if exited() {
             return true;
@@ -170,19 +240,8 @@ fn wait_until_exit(exited: impl Fn() -> bool, limit: Duration) -> bool {
         if Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(POLL);
-    }
-}
-
-fn background(done: watch::Sender<Option<bool>>, work: impl FnOnce() -> bool + Send + 'static) {
-    // Neither aborting an async waiter nor shutting down its runtime cancels termination.
-    let worker = std::thread::Builder::new()
-        .name("imperium-browser-cleanup".into())
-        .spawn(move || {
-            let _ = done.send(Some(work()));
-        });
-    if let Err(error) = worker {
-        tracing::warn!(%error, "could not start browser cleanup");
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(MAX_POLL);
     }
 }
 
@@ -203,23 +262,61 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn the_wait_is_off_runtime_and_survives_a_cancelled_waiter() {
-        let (done, wait) = watch::channel(None);
-        let ticket = Ticket(wait);
+        let root = tempfile::tempdir().unwrap();
         let (release, held) = std::sync::mpsc::sync_channel(1);
-        background(done, move || {
+        let ticket = retained(root.path(), move || {
             held.recv_timeout(Duration::from_secs(2)).is_ok()
         });
+        settle_in_background(Arc::clone(&ticket.held), Duration::ZERO);
         let waiter = tokio::spawn(ticket.clone().wait());
         tokio::task::yield_now().await;
         waiter.abort();
         assert!(waiter.await.unwrap_err().is_cancelled());
-        assert_eq!(*ticket.0.borrow(), None);
+        assert_eq!(ticket.result(), None);
         release.try_send(()).unwrap();
         assert!(
             tokio::time::timeout(Duration::from_secs(2), ticket.wait())
                 .await
                 .unwrap()
         );
+    }
+
+    /// A profile that is kept for a browser which `exited` answers for.
+    fn retained(path: &Path, exited: impl Fn() -> bool + Send + 'static) -> Ticket {
+        let (done, ticket) = Ticket::new();
+        *locked(&ticket.held) = Some(Retained {
+            path: path.to_path_buf(),
+            remove: false,
+            exited: Box::new(exited),
+            done,
+        });
+        ticket
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_exit_is_looked_at_again_by_the_next_start() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root = tempfile::tempdir().unwrap();
+        let gone = Arc::new(AtomicBool::new(false));
+        let ticket = {
+            let gone = Arc::clone(&gone);
+            retained(root.path(), move || gone.load(Ordering::SeqCst))
+        };
+        settle_in_background(Arc::clone(&ticket.held), Duration::ZERO);
+        let retirements = Retirements::default();
+        retirements.record(root.path(), ticket);
+        let ready = || async {
+            tokio::time::timeout(Duration::from_secs(5), retirements.ready(root.path()))
+                .await
+                .unwrap()
+        };
+        assert!(!ready().await);
+        assert!(!ready().await, "still running: the profile stays locked");
+        assert!(retirements.pending(root.path()));
+        gone.store(true, Ordering::SeqCst);
+        assert!(ready().await, "the next start finds it gone");
+        assert!(!retirements.pending(root.path()));
     }
 
     #[test]

@@ -201,6 +201,8 @@ impl Limits {
             in_session: in_total && spec.session.is_some(),
             cpu: matches!(&self.mode, Mode::Cgroup(tree) if tree.cpu),
             kind,
+            // The process already runs: nothing can be told apart from what it started.
+            unreadable_before: HashSet::new(),
         }))
     }
 
@@ -290,6 +292,12 @@ impl Prepared {
     }
 
     pub(crate) fn spawn(self, command: &mut Command) -> Result<(Child, Arc<UnitOs>), LimitError> {
+        // Only a browser's exit has to be proven (its profile is released on it).
+        let unreadable_before = if self.cgroup.is_none() && self.spec.class == Class::Browser {
+            proc_census().unreadable
+        } else {
+            HashSet::new()
+        };
         let child = command
             .spawn()
             .map_err(|err| LimitError::new("spawn", err))?;
@@ -309,6 +317,7 @@ impl Prepared {
                 in_session: self.in_session && self.spec.session.is_some(),
                 cpu: self.cpu,
                 kind,
+                unreadable_before,
             }),
         ))
     }
@@ -329,6 +338,9 @@ pub(crate) struct UnitOs {
     in_session: bool,
     cpu: bool,
     kind: Kind,
+    /// The fallback: processes whose metadata could not be read just before the unit started, so
+    /// they are not its own.
+    unreadable_before: HashSet<i32>,
 }
 
 impl UnitOs {
@@ -433,6 +445,7 @@ impl UnitOs {
             watch,
             leader_start,
             known: HashMap::new(),
+            strangers: self.unreadable_before.clone(),
         }
     }
 }
@@ -450,12 +463,14 @@ fn proc_stat(pid: i32) -> Option<Stat> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // Fields after the command name (which may hold spaces): state (field 3), ppid, pgrp, ...
     let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    // `num_threads` is field 20 and `starttime` field 22: the 18th and 20th after the name.
+    let threads: u32 = fields.get(17)?.parse().ok()?;
     Some(Stat {
-        exited: matches!(*fields.first()?, "Z" | "X"),
+        // A process whose main thread ended shows as a zombie while its other threads still run.
+        exited: matches!(*fields.first()?, "Z" | "X") && threads <= 1,
         ppid: fields.get(1)?.parse().ok()?,
         pgrp: fields.get(2)?.parse().ok()?,
-        // `num_threads` is field 20 and `starttime` field 22: the 18th and 20th after the name.
-        threads: fields.get(17)?.parse().ok()?,
+        threads,
         start: fields.get(19)?.parse().ok()?,
     })
 }
@@ -542,19 +557,33 @@ fn in_cgroup(pid: i32, unit: &Path) -> bool {
 
 /// Every readable process on the machine, by id.
 fn proc_table() -> HashMap<i32, Stat> {
-    proc_census().0
+    proc_census().table
 }
 
-/// The same census with an explicit indication of whether any live entry was unreadable.
-fn proc_census() -> (HashMap<i32, Stat>, bool) {
-    let mut table = HashMap::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return (table, false);
+/// One read of `/proc`.
+struct Census {
+    table: HashMap<i32, Stat>,
+    /// Whether the listing itself was read to its end.
+    listed: bool,
+    /// Processes that exist and whose metadata could not be read (another user's under
+    /// `hidepid=1`, for example).
+    unreadable: HashSet<i32>,
+}
+
+/// Every process on the machine, with what could not be read kept apart.
+fn proc_census() -> Census {
+    let mut census = Census {
+        table: HashMap::new(),
+        listed: false,
+        unreadable: HashSet::new(),
     };
-    let mut complete = true;
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return census;
+    };
+    census.listed = true;
     for entry in entries {
         let Ok(entry) = entry else {
-            complete = false;
+            census.listed = false;
             continue;
         };
         let Some(pid) = entry
@@ -565,12 +594,12 @@ fn proc_census() -> (HashMap<i32, Stat>, bool) {
             continue;
         };
         if let Some(stat) = proc_stat(pid) {
-            table.insert(pid, stat);
+            census.table.insert(pid, stat);
         } else if !pid_absent(pid) {
-            complete = false;
+            census.unreadable.insert(pid);
         }
     }
-    (table, complete)
+    census
 }
 
 /// A failed stat can also mean unreadable metadata. Only ESRCH proves absence.

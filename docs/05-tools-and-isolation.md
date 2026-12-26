@@ -3298,10 +3298,18 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   placed at descriptors 3 and 4 after the unit's launcher. Windows attaches the real browser to
   its resource job before it resumes, with the same private pipe inheritance. Closing a browser
   retires its debugger and stops the tree immediately. Shutdown waits for cleanup, and a
-  throwaway profile stays on disk if the tree's exit cannot be confirmed. If a polled cap
-  applies and the daemon cannot measure a known member, it reports `unmeasured` and attempts
-  to stop the unit. The Linux fallback checks that the original process group has cleared
-  before accepting an empty process census. Every git and `gh` the daemon runs (its own git in
+  profile is kept locked (a throwaway one stays on disk) while the tree's exit cannot be
+  confirmed. Each later browser start checks again and releases the profile once the exit is
+  confirmed; nothing is stopped or released on a guess. If a polled cap applies and the daemon
+  cannot measure a known member, it reports `unmeasured` and attempts to stop the unit. A child
+  that has exited and is not reaped yet uses nothing and does not count as unmeasured. The
+  Linux fallback accepts an empty process census only when the original process group has
+  cleared, or when two reads in a row find only the same exited, unreaped processes in it (a
+  container whose PID 1 does not reap). A process it cannot read (`/proc` mounted with
+  `hidepid=1`) blocks the confirmation only if it could be a member: it is in the group, or the
+  daemon's user may signal it and it was not there before the browser started. A daemon that
+  cannot set up cap units refuses MCP servers and the browser under `limits.mode = "enforce"`
+  ([configuration](10-configuration.md)). Every git and `gh` the daemon runs (its own git in
   `safe_git`, checkpoints, merges, writer commits, reviews and pull requests, and the GitHub
   crate's) runs in an `internal` unit (`limits.internal`) when the daemon has caps. Extension
   installs run in `command` units. These units count against the total and have no session

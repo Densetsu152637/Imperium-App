@@ -7,6 +7,9 @@ use toml::{Table, Value};
 use crate::Paths;
 use crate::settings::{DEFAULTS, Settings};
 
+mod server_caps;
+use server_caps::without_inline_server_caps;
+
 const ENV_PREFIX: &str = "IMPERIUM_";
 const ENV_SEPARATOR: &str = "__";
 
@@ -198,6 +201,7 @@ impl Config {
                 &mut config.origins,
             );
         }
+        config.drop_url_server_caps();
         config
     }
 
@@ -392,24 +396,6 @@ fn record_leaves(
 
 /// The sections of the app layer that hold one entry per model.
 const APP_SECTIONS: [&[&str]; 2] = [&["runtime", "llamacpp", "models"], &["models", "overrides"]];
-
-fn without_inline_server_caps(mut layer: Layer, warnings: &mut Vec<String>) -> Layer {
-    if !matches!(layer.source, Source::User(_))
-        && let Some(servers) = section_mut(&mut layer.table, &["mcp", "servers"])
-    {
-        for (name, value) in servers {
-            if let Some(server) = value.as_table_mut()
-                && server.remove("limits").is_some()
-            {
-                warnings.push(format!(
-                    "{}: ignored mcp.servers.{name}.limits: only your own config sets server caps",
-                    layer.source
-                ));
-            }
-        }
-    }
-    layer
-}
 
 /// Reads every layer for a user in order. A project directory's `.imperium` files are not
 /// layers: they are reported in `warnings` and applied only through [`crate::EnvironmentConfig`].

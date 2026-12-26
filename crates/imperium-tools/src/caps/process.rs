@@ -186,6 +186,8 @@ pub struct Supervised {
     stop_requested: std::sync::atomic::AtomicBool,
     ended: tokio::sync::watch::Receiver<Option<Ended>>,
     finished: tokio::sync::watch::Receiver<Option<bool>>,
+    /// The unit's own answer, which can still turn to yes after `finished` said no.
+    tree: Option<TreeExit>,
     stop: tokio::sync::mpsc::UnboundedSender<()>,
 }
 
@@ -257,10 +259,17 @@ impl Supervised {
         }
     }
 
-    /// Checks the unit's tree rather than just its process leader.
+    /// Checks the unit's tree rather than just its process leader. When supervision ended
+    /// without proof this looks again, which reads the process table: call it off the async
+    /// workers.
     #[must_use]
     pub fn tree_exited(&self) -> bool {
-        *self.finished.borrow() == Some(true)
+        let finished = *self.finished.borrow();
+        match finished {
+            Some(true) => true,
+            Some(false) => self.tree.as_ref().is_some_and(TreeExit::confirmed),
+            None => false,
+        }
     }
 }
 
@@ -309,6 +318,7 @@ pub fn start_supervised(
     let stderr = capped.stderr.take();
     let id = capped.id();
     let in_unit = capped.handle().is_some();
+    let tree = capped.tree_exit();
     let (ended_tx, ended_rx) = tokio::sync::watch::channel(None);
     let (finished_tx, finished) = tokio::sync::watch::channel(None);
     let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
@@ -350,6 +360,7 @@ pub fn start_supervised(
             stop_requested: std::sync::atomic::AtomicBool::new(false),
             ended: ended_rx,
             finished,
+            tree,
             stop: stop_tx,
         },
     })
@@ -370,6 +381,7 @@ mod tests {
             stop_requested: std::sync::atomic::AtomicBool::new(false),
             ended,
             finished,
+            tree: None,
             stop,
         };
         confirmed.send(Some(false)).unwrap();

@@ -41,6 +41,7 @@ mod registry;
 mod supervision;
 #[cfg(target_os = "linux")]
 use linux as backend;
+pub use supervision::TreeExit;
 use supervision::{Shared, supervise};
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -601,10 +602,12 @@ impl Unit {
         let (ended_tx, ended_rx) = watch::channel(None);
         let (finished_tx, finished_rx) = watch::channel(None);
         let monitor = os.monitor();
+        let tree_exit = TreeExit::default();
         tokio::spawn(supervise(
             child,
             Arc::clone(&os),
             monitor,
+            tree_exit.clone(),
             stop_rx,
             ended_tx,
             finished_tx,
@@ -615,6 +618,7 @@ impl Unit {
         Unit {
             pid,
             os,
+            tree_exit,
             background,
             stop_tx,
             ended: ended_rx,
@@ -630,6 +634,7 @@ impl Unit {
 pub struct Unit {
     pid: u32,
     os: Arc<backend::UnitOs>,
+    tree_exit: TreeExit,
     background: Arc<AtomicBool>,
     stop_tx: mpsc::UnboundedSender<()>,
     ended: watch::Receiver<Option<Ending>>,
@@ -703,10 +708,16 @@ impl Unit {
         wait(&mut self.finished).await
     }
 
-    /// Whether supervision positively confirmed that the owned tree is empty.
+    /// Whether the owned tree is positively confirmed empty, once [`Unit::finished`] returned.
     #[must_use]
     pub fn tree_exited(&self) -> bool {
-        self.os.shared.tree_exited.load(Ordering::Acquire)
+        self.tree_exit.confirmed()
+    }
+
+    /// The same question, for an owner that has to ask it after the unit is dropped.
+    #[must_use]
+    pub fn tree_exit(&self) -> TreeExit {
+        self.tree_exit.clone()
     }
 
     /// The unit's job (Windows).
