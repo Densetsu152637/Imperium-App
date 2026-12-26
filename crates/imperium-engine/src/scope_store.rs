@@ -1476,7 +1476,7 @@ mod tests {
 
     #[test]
     fn the_exclusion_list_names_the_results_and_scope_folders() {
-        assert_eq!(RESULT_LIKE_DIRS, ["results", "scopes"]);
+        assert_eq!(RESULT_LIKE_DIRS, ["results", "scopes", "harnesses"]);
         let journal = Path::new("sessions/abc.jsonl");
         assert!(is_result_like(&results_dir(journal)));
         assert!(is_result_like(&scopes_dir(journal)));

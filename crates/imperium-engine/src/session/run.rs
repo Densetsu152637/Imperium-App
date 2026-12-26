@@ -35,6 +35,7 @@ pub(super) struct Started {
     pub(super) ratio_harness: Option<Arc<crate::ratio::Harness>>,
     pub(super) escalation: Option<crate::escalation::EscalationConfig>,
     pub(super) subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
+    pub(super) authored: Option<crate::ratio::AuthoredConfig>,
     pub(super) script: Option<Arc<dyn imperium_script::ScriptRunner>>,
     #[cfg(feature = "testing")]
     pub(super) read_gate: Option<Arc<dyn crate::ReadGate>>,
@@ -220,6 +221,9 @@ fn build_shared(
         subagent_harnesses: started.subagent_harnesses,
         subagent_ratio: Mutex::new(HashMap::new()),
         ratio_cancels: Mutex::new(HashMap::new()),
+        authored: started
+            .authored
+            .map(|authored| crate::ratio::AuthoredStore::new(authored, &config.journal_path)),
         script: started.script,
         #[cfg(feature = "testing")]
         read_gate: started.read_gate,

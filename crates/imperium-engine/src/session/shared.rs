@@ -123,6 +123,8 @@ pub(crate) struct Shared {
     /// ([`crate::ratio::CancelEntry`]). The root's running harness turn is here too, under
     /// [`crate::ratio::ROOT_TURN`]; stopping the session cancels them all.
     pub(crate) ratio_cancels: crate::ratio::RunEntries,
+    /// The harness packages this session's model wrote; `None` when it may not write any.
+    pub(crate) authored: Option<crate::ratio::AuthoredStore>,
     /// Starts the programs of `run_script`; `None` when code mode is not available.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
     /// Held by every read of a parallel run before it reads (tests only).

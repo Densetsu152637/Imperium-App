@@ -1519,6 +1519,15 @@ impl DaemonState {
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
+                // Harnesses the model writes (`ratio.authored`, off by default): the user's own
+                // switch, which an environment cannot turn on. An evaluation has none.
+                authored: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| imperium_engine::ratio::AuthoredConfig {
+                        budget: self.settings().ratio.authored.contained_budget.clone(),
+                        limits: crate::harnesses::limits(&settings.ratio.limits),
+                    }),
                 // An evaluation session is given no runner (code mode there waits for the
                 // throwaway sandbox); for the rest, a runner exists only when code mode is on or
                 // `auto` and the worker is installed beside the daemon.

@@ -567,7 +567,8 @@ they run in the daemon and never go through these calls.
   real browser.
 - **Scope stores and signing keys are closed to agents.** `<data>/sessions/*.scopes` and
   `<data>/keys` are refused to file tools, asked about in commands and hidden from the OS and
-  container tiers ([task scopes](03-agent-engine.md)).
+  container tiers ([task scopes](03-agent-engine.md)). So is `<data>/sessions/*.harnesses`, the
+  [harnesses a model wrote](03-agent-engine.md#harnesses-a-model-writes-implemented-in-part).
 - **The profile is a secret path.** `<data>/browser` holds the user's sign-ins and cookies. The
   file tools refuse it, for reading as for writing, in every mode and whatever a rule or an answer
   says (`imperium_policy::permissions::refuse_access_under`, checked on the resolved path), and

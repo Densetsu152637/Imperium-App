@@ -258,6 +258,9 @@ impl Agent {
         if self.can_delegate && self.shared.harness.peer_board > 0 {
             tools.push(run_board_spec(self.shared.harness.peer_board));
         }
+        if self.authored().is_some() {
+            tools.extend([write_harness_spec(), run_harness_spec()]);
+        }
         // An agent of a board run, for as long as it lives.
         if self.shared.agents.board(&self.id).is_some() {
             tools.extend([board_read_spec(), board_post_spec()]);
@@ -2276,6 +2279,8 @@ impl Agent {
             crate::board::BOARD_POST if self.shared.agents.board(&self.id).is_some() => {
                 AgentTool::BoardPost
             }
+            crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
+            crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
             "ask_user" if self.can_delegate => AgentTool::AskUser,
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
@@ -2329,6 +2334,8 @@ impl Agent {
             AgentTool::RunBoard => "run agents on a shared board",
             AgentTool::BoardRead => "read the shared board",
             AgentTool::BoardPost => "post to the shared board",
+            AgentTool::WriteHarness => "store a harness",
+            AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
             AgentTool::RequestClarification => "ask the user to clarify",
             AgentTool::UpdateState => "update the session state",
@@ -2436,6 +2443,8 @@ impl Agent {
             AgentTool::RunBoard => self.run_board(arguments).await,
             AgentTool::BoardRead => self.board_read(arguments),
             AgentTool::BoardPost => self.board_post(arguments),
+            AgentTool::WriteHarness => self.write_harness(arguments),
+            AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
             AgentTool::RequestClarification => self.request_clarification(arguments).await,
             AgentTool::UpdateState => self.update_state(arguments),
@@ -2745,6 +2754,8 @@ pub(super) enum AgentTool {
     RunBoard,
     BoardRead,
     BoardPost,
+    WriteHarness,
+    RunHarness,
     AskUser,
     RequestClarification,
     UpdateState,
@@ -2798,6 +2809,8 @@ impl AgentTool {
             | Self::DelegateChunks
             | Self::RunBoard
             | Self::BoardPost
+            | Self::WriteHarness
+            | Self::RunHarness
             | Self::ActivatePlugin
             | Self::StartSession
             | Self::MemoryRemember
@@ -2934,6 +2947,8 @@ const FAN_OUT: &[&str] = &[
     "resume_agent",
     "delegate_chunks",
     crate::board::RUN_BOARD,
+    // Its frames are not the program's: they are held to the contained tier instead.
+    crate::ratio::RUN_HARNESS,
     "ask_agent",
     "keep_as_knowledge",
     "start_session",

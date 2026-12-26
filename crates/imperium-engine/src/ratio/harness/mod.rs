@@ -82,12 +82,14 @@ pub(crate) const ROOT: &str = "root";
 
 mod cancel;
 mod carve;
+mod contained;
 mod run;
 mod scope;
 mod subagent;
 
 pub(crate) use cancel::{CancelEntry, RunEntries};
 pub use carve::{Carve, FrameLedger, RunFrame};
+pub(crate) use contained::{Contained, contained_scope, provider_tools_off, run_contained};
 pub(crate) use run::run;
 pub(crate) use scope::authority;
 pub use subagent::{

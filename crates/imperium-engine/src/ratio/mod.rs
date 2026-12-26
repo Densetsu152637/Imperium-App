@@ -45,6 +45,12 @@
 //! one ([`HostConfig::commitments`]), within the keys Imperium's own record of the frame allows.
 //! Imperium's harnesses grant no commitment keys yet: no session shares a store between its agents.
 //!
+//! Stage 10, in part: a model writes harness packages into the session's authored area
+//! (`authored.rs`) and runs one of their harnesses, or an offered package's, contained
+//! (`harness/contained.rs`): no tool, no main conversation, no secret, the caller's own model and a
+//! small budget. The caller tier and its approvals are not here, and `meta.harness` stays
+//! `Unsupported`: Ratio gives a host no way to build the harness value it answers with.
+//!
 //! **Executors.** Ratio polls host futures from its own scheduler, with no tokio context, so
 //! every asynchronous call runs as a task on Imperium's runtime and the returned future only
 //! awaits it.
@@ -54,6 +60,7 @@ const _: () = assert!(::ratio::HOST_API_VERSION == 12);
 
 mod accounting;
 mod approvals;
+mod authored;
 mod call;
 mod chat;
 mod conv;
@@ -99,6 +106,8 @@ pub use ::ratio as lang;
 
 pub(crate) use accounting::ContextAccounting;
 pub use approvals::{Answer, ApprovalDesk, ApprovalInfo};
+pub use authored::{AuthoredConfig, harnesses_dir};
+pub(crate) use authored::{AuthoredStore, RUN_HARNESS, Started, WRITE_HARNESS, Written, callee};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{
@@ -112,6 +121,7 @@ pub use harness::{
     RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
     within_caller,
 };
+pub(crate) use harness::{Contained, contained_scope, provider_tools_off, run_contained};
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
 pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};

@@ -56,6 +56,16 @@ pub trait SubagentHarnesses: std::fmt::Debug + Send + Sync {
     /// Why it is refused: Ratio harnesses off, a package that is unknown, not offered, from a
     /// source that is not trusted, or that has no entry a subagent can start.
     fn resolve(&self, name: &str, by: HarnessNamer<'_>) -> Result<SubagentHarness, String>;
+
+    /// The package `name` for a model's `run_harness`: only one `harness.offered` lists. It
+    /// needs no entry: `run_harness` starts one of its public harnesses.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused, as [`Self::resolve`] would for a model.
+    fn offered(&self, name: &str) -> Result<Program, String> {
+        Err(format!("this session offers no package `{name}`"))
+    }
 }
 
 /// A scope no wider than `parent` in any dimension: each is the meet of `own` and `parent`,

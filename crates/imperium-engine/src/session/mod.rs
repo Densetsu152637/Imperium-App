@@ -175,6 +175,9 @@ pub struct SessionOptions {
     /// Resolves the Ratio harness a subagent names (`spawn_agent`'s `harness`, an agent file's
     /// `harness`). Without one, no subagent runs a harness.
     pub subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
+    /// Lets the root agent write harnesses and run them contained (`write_harness`,
+    /// `run_harness`). Without it, the default, neither tool exists.
+    pub authored: Option<crate::ratio::AuthoredConfig>,
     /// Starts the programs of `run_script` (code mode). Without one the tool is never offered,
     /// whatever `harness.code_mode` says: an evaluation session, for one, is given none.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,

@@ -15,9 +15,9 @@
 //! link, the file and its folder, any folder on the path given that resolves into
 //! `<config>/harnesses`, and every component of every file a package reads (the registry's
 //! duties of Ratio's `Registry` trait). A package reads only its entry file and what that imports,
-//! through the loader, once, and is compiled from what was read. Authored packages arrive in a
-//! later stage and are refused by name until then. A plugin's or a project's package is found
-//! only through [`Sources`], which the daemon fills with what it has already vetted (a plugin the
+//! through the loader, once, and is compiled from what was read. Authored packages are the
+//! engine's (`imperium_engine::ratio`, the session's own area): no name resolves to one here. A
+//! plugin's or a project's package is found only through [`Sources`], which the daemon fills with what it has already vetted (a plugin the
 //! load-time gate let through, a project folder in `ratio.trusted_projects`); a name that
 //! `Sources` does not cover resolves to nothing, whatever is on disk.
 //!
@@ -1624,6 +1624,17 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
             trust.check(&resolved, &self.config_dir, &Sources::none())?;
         }
         self.started(resolved.program, resolved.source, settings, notices)
+    }
+
+    fn offered(&self, name: &str) -> Result<Program, String> {
+        if !self.enabled {
+            return Err("`ratio.enabled` is off, so no harness runs".to_owned());
+        }
+        let resolved = resolve_offered(name, &self.offered, &self.config_dir, &Sources::none())?;
+        if let Some(trust) = &self.trust {
+            trust.check(&resolved, &self.config_dir, &Sources::none())?;
+        }
+        Ok(resolved.program)
     }
 }
 

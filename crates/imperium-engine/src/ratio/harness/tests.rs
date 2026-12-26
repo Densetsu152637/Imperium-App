@@ -418,3 +418,77 @@ fn only_a_dropped_turn_cancels_its_token() {
     drop(CancelOnDrop(Some(token.clone())));
     assert!(token.is_cancelled());
 }
+
+/// A contained run's authority is never wider than its caller's, whoever calls, and holds nothing
+/// that could act: no tool, no secret, nobody to ask.
+#[test]
+fn a_contained_scope_is_within_its_callers_and_holds_nothing_that_acts() {
+    let budget = imperium_config::RatioContainedBudget::default();
+    for parent in parents() {
+        let scope = contained_scope(&parent, &budget).unwrap();
+        assert_eq!(within(&parent, &scope), Ok(()), "{parent:?}");
+        for tool in [
+            "read_file",
+            "write_file",
+            "run_command",
+            "web_fetch",
+            "mcp__srv__send",
+            "spawn_agent",
+        ] {
+            assert!(!scope.tools.allows(tool), "{tool}");
+        }
+        assert_eq!(scope.mode, Mode::Plan);
+        assert_eq!(scope.sees, Sees::NONE);
+        assert!(!scope.attended && !scope.memory_writes);
+        assert_eq!(scope.context, Context::Fresh);
+        assert_eq!(scope.commitments, Default::default());
+        assert!(scope.budget.tokens <= Some(budget.tokens));
+        assert_eq!(scope.budget.model_calls, Some(budget.model_calls));
+        assert_eq!(scope.budget.wall, Some(budget.wall_s * 1_000_000));
+    }
+    // What the caller has left is less than the tier allows: that is the cap.
+    let scope = contained_scope(&narrow(), &budget).unwrap();
+    assert_eq!(scope.budget.tokens, Some(1_000));
+    assert_eq!(scope.location, Location::Local);
+    let mut deepest = narrow();
+    deepest.depth = deepest.max_depth;
+    assert!(contained_scope(&deepest, &budget).is_err());
+}
+
+fn routed(kind: &str, model: &str, local: bool) -> crate::ResolvedModel {
+    crate::ResolvedModel {
+        spec: format!("e:{model}"),
+        endpoint: imperium_models::Endpoint {
+            base_url: String::new(),
+            api_key: None,
+        },
+        model: model.into(),
+        pricing: None,
+        local,
+        context_window: None,
+        kind: kind.into(),
+        reasoning: None,
+    }
+}
+
+/// Only a route known to have no provider-side tools passes; an unknown client is not.
+#[test]
+fn a_route_whose_provider_may_run_tools_is_refused() {
+    for (kind, model, local) in [
+        ("openai", "gpt-5", false),
+        ("llamacpp", "qwen", false),
+        ("anything", "sonar", true),
+    ] {
+        assert_eq!(provider_tools_off(&routed(kind, model, local)), Ok(()));
+    }
+    for (kind, model) in [
+        ("openai", "vendor/model:online"),
+        ("openai", "gpt-4o-search-preview"),
+        ("openai", "Sonar-Pro"),
+        ("openai", "o3-deep-research"),
+        ("some_agent", "gpt-5"),
+    ] {
+        let why = provider_tools_off(&routed(kind, model, false)).unwrap_err();
+        assert!(why.contains("refused"), "{kind} {model}: {why}");
+    }
+}

@@ -1058,6 +1058,7 @@ providers, are outside the contract.
 | `delegate_chunks(artefact_id, chunk_tokens, brief, reduce?)` | implemented, root only ([large inputs](#large-inputs-and-delegate_chunks)) |
 | `run_board(task, agents?)` | implemented, root only, with `harness.peer_board` on (shared boards) |
 | `board_read(from?)`, `board_post(text)` | implemented, only for the agents of a board run |
+| `write_harness(name, source, description)`, `run_harness(name, arguments)` | implemented in part, root only, with `ratio.authored.enabled` ([harnesses a model writes](#harnesses-a-model-writes-implemented-in-part)) |
 | `ask_user(questions[])`: each question has text, optional options, and a recommended answer | implemented, root only ([05](05-tools-and-isolation.md#ask_user)) |
 | `request_clarification(missing_parameter, options)`, `update_state(...)` | implemented, root only ([harness aids](#harness-aids-for-small-models), [05](05-tools-and-isolation.md#request_clarification)) |
 
@@ -2271,6 +2272,48 @@ loop, whatever the root agent runs.
 - **Not yet.** `spawn_agent`'s `prompt` and `workflow` fields, a worker's `Question`
   reaching the dispatcher, and the headless
   twins of writer subagents.
+
+## Harnesses a model writes (implemented in part)
+
+RatioHost stage 10, its contained half. Off by default: with `ratio.authored.enabled = true` in the
+user's own configuration (an environment cannot set it), the root agent has two more tools. An
+evaluation session never has them, and neither does a subagent.
+
+- **`write_harness(name, source, description)`** stores the source as the next version of
+  `authored:session/<name>` in `<data>/sessions/<id>.harnesses/`, checks it and returns the
+  checker's findings and the closure hash. Nothing runs, so it does not ask, but the user's rules
+  apply to it as to any tool. Ratio's authored rules hold: no trust site anywhere in the closure, no
+  `@turn`, only untrusted parameters on a `pub` harness, imports only from `std` and the session's
+  other authored packages. A version with errors is kept and does not run, and an older version never
+  runs in its place. At most 64 KiB a package, 32 versions a name, 16 names and 4 MiB a session. The
+  folder is closed to file tools as a scope store is, is deleted with the session, and is read again
+  when the session resumes.
+- **`run_harness(name, arguments)`** runs one `pub` harness of `authored:session/<package>` or of a
+  package `harness.offered` lists. `<package>.<harness>` picks one when there are several; a bare
+  name is never an authored package. Every argument is decoded through its parameter's type as
+  untrusted, whatever the package's source. A harness that a model may not run (private, an entry,
+  or with a parameter that holds trusted text) is refused by its name.
+- **Contained.** Every run has no tool at all, plan mode, a conversation of its own, nobody to ask,
+  and nothing of the session to see: no secrets, folders, memory, plan or settings. The one model it
+  can name is the caller's. Its budget is `ratio.authored.contained_budget`, within what a calling
+  harness frame has left. Its scope is met with the caller's in every dimension, so running one's own
+  harness never does more than the caller could. Ratio also allows a contained harness the read
+  tools; Imperium does not give it those yet, and an offered package that needs a tool fails there.
+- **The provider's own tools.** Imperium asks no provider for a hosted tool. A model known by its
+  name to search or run code by itself (`:online`, `sonar`, `search`, `compound`, `deep-research`,
+  `grounded`), and an endpoint kind Imperium does not know, are refused, since nothing can turn those
+  tools off. The names are a list: a hosted model with tools of its own that is not on it is not
+  recognised.
+- **What comes back** is JSON framed as data, an error's text included. A conversation that holds
+  labelled (secret) data neither writes nor runs a harness.
+- **Events.** Each stored version is journalled as `harness_authored`: name, version, closure hash,
+  description, source, the authored packages it imports with their versions, and the findings, with
+  `untrusted: true`. Clients show that text as plain text.
+- **Not yet.** The caller tier (a harness with the caller's own tools) with its approval by closure
+  hash and authority and the `harness_approved` event; the environment's area (`authored:env/`);
+  `spawn_agent` with an authored package; and `meta.harness` and `meta.author`, which answer
+  `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
+  `meta.harness` returns.
 
 ## Running evals through the harness (implemented)
 

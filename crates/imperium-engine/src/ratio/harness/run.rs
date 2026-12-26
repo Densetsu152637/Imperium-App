@@ -18,7 +18,10 @@ fn card_support(support: imperium_models::SeamSupport, ncm: bool) -> (Structured
 /// The card of an alias that resolved to a model of its own: the run's card with that model's
 /// prices (micro-units of money per million tokens), reply limit (a local model's), window (a
 /// local model's is the one its launch settings plan) and what its own backend enforces.
-fn alias_card(model: &crate::ResolvedModel, runtime: &crate::runtime::ModelRuntime) -> Card {
+pub(super) fn alias_card(
+    model: &crate::ResolvedModel,
+    runtime: &crate::runtime::ModelRuntime,
+) -> Card {
     let micros = |usd: f64| (usd * 1_000_000.0).round().max(0.0) as u64;
     let (structured, logprobs) =
         card_support(runtime.seam_support(model), model.spec.starts_with("ncm:"));
@@ -44,10 +47,23 @@ fn alias_card(model: &crate::ResolvedModel, runtime: &crate::runtime::ModelRunti
 
 /// The turn's usage, as the stream charged it.
 #[derive(Default)]
-struct Spent {
+pub(super) struct Spent {
     total: Mutex<RatioUsage>,
     /// How many model calls were charged.
     calls: std::sync::atomic::AtomicU64,
+}
+
+impl Spent {
+    /// What the model calls charged so far.
+    pub(super) fn amounts(&self) -> Amounts {
+        let total = *self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        Amounts {
+            tokens: total.input_tokens.saturating_add(total.output_tokens),
+            cost: total.cost,
+            model_calls: self.calls.load(std::sync::atomic::Ordering::Relaxed),
+            ..Amounts::default()
+        }
+    }
 }
 
 impl UsageSink for Spent {
@@ -235,16 +251,10 @@ fn finish_turn(
     if let Some(watch) = &harness.watch {
         watch.turn(&turn);
     }
-    let calls = spent.calls.load(std::sync::atomic::Ordering::Relaxed);
-    let spent = *spent.total.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(carved) = carved {
-        carved.complete(Amounts {
-            tokens: spent.input_tokens.saturating_add(spent.output_tokens),
-            cost: spent.cost,
-            model_calls: calls,
-            ..Amounts::default()
-        });
+        carved.complete(spent.amounts());
     }
+    let spent = *spent.total.lock().unwrap_or_else(PoisonError::into_inner);
     HarnessRun {
         turn,
         usage: Usage {

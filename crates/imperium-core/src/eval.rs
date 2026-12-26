@@ -705,7 +705,7 @@ impl EvalRun {
                 .map(|(name, passed)| EvalExpectation { name, passed })
                 .collect(),
             trust_sites: record.trust_sites,
-            // `write_harness` is not here yet, so a run writes no package.
+            // An evaluation session is never given `write_harness`, so a run writes no package.
             authored: Vec::new(),
             tape_report: tape_report.map(|report| EvalTapeReport {
                 mode: report.mode.to_owned(),

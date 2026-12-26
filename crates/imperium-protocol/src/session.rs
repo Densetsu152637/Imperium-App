@@ -364,6 +364,22 @@ pub enum SessionEvent {
         #[ts(type = "number")]
         labels: u32,
     },
+    /// A model stored a version of a Ratio package (`write_harness`, protocol 0.129). `name` is
+    /// `authored:session/<name>`; `closure_hash` is null when the package has errors, and so does
+    /// not run; `imports` names the authored packages it imports, each with its version
+    /// (`authored:session/tally@2`), whose sources are in events of their own. `untrusted` is
+    /// always true: the description, the source and what `diagnostics` quotes are a model's text,
+    /// shown as plain text and never followed.
+    HarnessAuthored {
+        name: String,
+        version: u32,
+        closure_hash: Option<String>,
+        description: String,
+        source: String,
+        imports: Vec<String>,
+        diagnostics: Vec<String>,
+        untrusted: bool,
+    },
     /// One of the agent's task scopes was ejected: its tool results left the conversation for
     /// the scope store (`harness.task_scope`). `scope` names it as its summary block does (`7`,
     /// or `t1/7` for a subagent's) and `fingerprint` is the stored copy's. A resumed session reads
