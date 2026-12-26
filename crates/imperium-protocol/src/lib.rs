@@ -11,6 +11,7 @@ pub mod budgets;
 pub mod clarification;
 pub mod discovery;
 pub mod errors;
+pub mod escalation;
 pub mod initiative;
 pub mod jsonrpc;
 pub mod knowledge_eval;
@@ -29,7 +30,7 @@ use ts_rs::TS;
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {
     major: 0,
-    minor: 128,
+    minor: 129,
 };
 
 /// Protocol version exchanged in the handshake. Peers are compatible when majors match.

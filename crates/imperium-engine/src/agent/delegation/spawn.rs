@@ -648,7 +648,12 @@ impl Agent {
         if let Some(target) = &critiques {
             // The engine's own record of which task a critic reviews; its verdict is read from
             // its structured result when it finishes.
-            self.shared.escalation.register_critic(&task_id, target);
+            if self.shared.escalation.register_critic(&task_id, target) {
+                self.emit(SessionEvent::CriticStarted {
+                    task_id: task_id.clone(),
+                    critiques: target.clone(),
+                });
+            }
         }
         self.launch_subagent(agent.pausable(), args.brief, &task_id, retry);
         let mut started = format!("started {task_id}; call await_tasks to collect its report");

@@ -1357,8 +1357,15 @@ impl Chat {
             SessionEvent::ModelChanged { .. }
             | SessionEvent::ContextCompacted { .. }
             | SessionEvent::QueueChanged { .. } => {}
-            // Escalation's ledger; a client view of it is a later node.
-            SessionEvent::AgentRejected { .. } => {}
+            // Escalation's ledger and life cycle; a notice tells of a takeover, and there is no
+            // view of the rest yet.
+            SessionEvent::AgentRejected { .. }
+            | SessionEvent::CriticStarted { .. }
+            | SessionEvent::CriticVerdict { .. }
+            | SessionEvent::EscalationTakeover(_)
+            | SessionEvent::EscalationHandback(_)
+            | SessionEvent::EscalationQuestion(_)
+            | SessionEvent::EscalationSkipped(_) => {}
         }
     }
 

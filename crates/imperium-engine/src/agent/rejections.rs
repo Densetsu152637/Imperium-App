@@ -4,10 +4,13 @@
 //! Everything here is inert while the user has bound nothing: no rejection is recorded, no event
 //! is emitted and no task is stopped or resumed.
 
+use imperium_protocol::escalation::{
+    CriticOutcome, EscalationSkipReason, EscalationSkipped, EscalationTakeover,
+};
 use imperium_protocol::session::RejectionKind;
 
 use super::*;
-use crate::escalation::{Offered, Takeover, TaskState, narrowed_tools};
+use crate::escalation::{Offered, Takeover, TaskState, critic_outcome, narrowed_tools};
 
 /// What a declined approval tells the model. It starts as the knowledge agents' check for a
 /// refused call expects (`knowledge::failed_result`).
@@ -43,8 +46,8 @@ impl Agent {
     }
 
     /// A critic the engine started for another task finished: its structured result, never its
-    /// prose, decides. A verdict that fails a goal (`pass: false`) is a rejection of the task it
-    /// critiques.
+    /// prose, decides. The verdict is an event of its own, so no dispatcher can drop or reword
+    /// it, and one that fails a goal (`pass: false`) is a rejection of the task it critiques.
     pub(super) fn note_critic_result(
         &self,
         result: Option<&imperium_protocol::subagent_result::SubagentResult>,
@@ -52,13 +55,14 @@ impl Agent {
         let Some(target) = self.shared.escalation.critic_target(&self.id) else {
             return;
         };
-        let rejected = result.is_some_and(|result| {
-            result
-                .verdicts
-                .iter()
-                .any(|verdict| verdict.pass == Some(false))
+        let outcome = critic_outcome(result);
+        self.emit(SessionEvent::CriticVerdict {
+            task_id: self.id.clone(),
+            critiques: target.clone(),
+            lineage: self.shared.escalation.lineage(&target),
+            outcome,
         });
-        if rejected {
+        if outcome == CriticOutcome::Rejected {
             self.reject(&target, RejectionKind::CriticRejected);
         }
     }
@@ -75,6 +79,8 @@ impl Agent {
                 kind,
                 count: counted.count,
                 threshold: counted.threshold,
+                lineage: counted.lineage.clone(),
+                turn: counted.turn,
             },
         );
         let Some(rejections) = counted.fire else {
@@ -99,17 +105,40 @@ impl Agent {
         };
         match self.shared.escalation.offer(&state) {
             Offered::Continue => {}
-            Offered::Refused(message) => self
-                .shared
-                .emitter
-                .emit(task, SessionEvent::Notice { message }),
+            Offered::Refused(message) => {
+                self.shared.emitter.emit(
+                    task,
+                    SessionEvent::EscalationSkipped(EscalationSkipped {
+                        task_id: task.to_string(),
+                        lineage: counted.lineage,
+                        reason: EscalationSkipReason::Unavailable,
+                        cap: None,
+                    }),
+                );
+                self.shared
+                    .emitter
+                    .emit(task, SessionEvent::Notice { message });
+            }
             Offered::Takeover(profile) => {
+                let name = profile.name.clone();
+                // Before the takeover starts: a session resumed from here on knows that the
+                // lineage's one takeover is spent.
+                self.shared.emitter.emit(
+                    task,
+                    SessionEvent::EscalationTakeover(EscalationTakeover {
+                        task_id: task.to_string(),
+                        lineage: counted.lineage,
+                        turn: counted.turn,
+                        rejections: state.rejections.clone(),
+                        profile,
+                    }),
+                );
                 self.shared.emitter.emit(
                     task,
                     SessionEvent::Notice {
                         message: format!(
                             "escalation: {task} collected {} counted rejections in this turn; \
-                             it is taken over as {profile} (the same conversation, tools and \
+                             it is taken over as {name} (the same conversation, tools and \
                              permission mode, never more)",
                             state.rejections.len()
                         ),

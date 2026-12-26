@@ -794,7 +794,7 @@ prompt lists only names and one-line descriptions. Format, precedence, trust and
 retries a failed subagent on a stronger model). When one subagent task keeps being rejected, a
 harness profile the user bound resumes *that task* from where it stands: the same conversation,
 the same model, and tools, permission mode, budget and location that are the task's own, narrowed
-by the profile and never widened. It happens at most once per task. The user's opt-in is the
+by the profile and never widened. It happens at most once per task lineage (below). The user's opt-in is the
 binding; the engine supplies the mechanism (Princeps plan D6, stage 5; the workflow built on it
 is the Consul escalation workflow, whose content is the harnesses', not the engine's).
 
@@ -809,8 +809,8 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   and `config.set` refuses an agent's command, a mod's page and a paired phone. The daemon reads
   it when it starts, like the rest of the configuration.
 - **Rejections** are counted per subagent task within one root turn, one `agent_rejected` event
-  each (`task_id`, `kind`, `count`, `threshold`, protocol 0.108), and only for the kinds the
-  user listed. `approval_declined`: a person declined an approval the task asked for (an approval that timed
+  each (`task_id`, `kind`, `count`, `threshold`, protocol 0.108; `lineage` and `turn`, protocol
+  0.129), and only for the kinds the user listed. `approval_declined`: a person declined an approval the task asked for (an approval that timed
   out, such as a program's time for approvals running out, is not a decline).
   `tool_failed`: a tool of the task ran and returned an error status; a call that never ran (a
   rule, the profile, a hook or bad arguments refused it) and a command's exit code (a failing
@@ -818,13 +818,25 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   started for that task refused its result: `spawn_agent` with `role: "critic"` and
   `critiques: <task id>` ties the critic to the task, and the verdict is read from the critic's
   structured result (a goal with `pass: false`), never from prose, a tool result, a file or
-  another agent's report. A task's count restarts at each root turn; a task spawned again with
-  the same brief is a new task here (the ledger is keyed on the task id).
+  another agent's report. A task's count restarts at each root turn.
+- **A critic's verdict is the engine's record.** `critic_started` ties the critic to the task when
+  it starts, and `critic_verdict` (`accepted`, `rejected`, or `unclear` without a structured
+  result that settles every goal) follows when it finishes, whether or not `critic_rejected`
+  counts and whatever the dispatcher says of it.
+- **Lineage.** The count and the once-only takeover belong to what a task was asked to do, not to
+  its id: `lineage` is a hash over its brief (spacing aside) and the briefs of the tasks that
+  delegated it. A task spawned again by the same delegator with the same brief shares both; a
+  different brief has its own. A dispatcher can therefore still start afresh by rewording.
+- **The journal is the ledger.** `escalation_takeover` marks a lineage's takeover as spent before
+  it starts. A session that is resumed after a restart, rewound into a fork, or branched rebuilds
+  the counts (by root turn), the spent takeovers and the critics from the events it starts with.
+  Counts go on where they were if the same turn goes on. A takeover that was still waiting when
+  the daemon stopped is not started again: the task can be resumed as itself.
 - **The hook.** At the threshold the engine calls an `EscalationHook` once with the task's state
   (the kinds counted, its tools, its permission mode, whether its model is local). It returns
   nothing (the task continues) or a `Takeover { profile, brief }`; that names nothing a takeover
   could widen, and a profile that is not one of the user's own or a built-in one is refused with
-  a notice. The default hook, used when the user bound a profile, always takes over as that
+  a notice and an `escalation_skipped` event (reason `unavailable`). The default hook, used when the user bound a profile, always takes over as that
   profile, with a brief of structured fields only (task, profile and counted kinds) and the
   profile's own instructions as a labelled block.
 - **The takeover.** A running task stops at its next step and the takeover continues it as the
@@ -835,11 +847,16 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
 - **Not in this stage** (the Consul escalation plan's nodes): the takeover runs the task natively
   with the profile's tool list and instructions, not under the profile's Ratio harness (worker
   harnesses as subagents are RH-6); the independent critic of the takeover's result, the caps
-  (per turn, per session, a token cap), the hand-back and question cards, a stable task lineage
-  across a respawn with the same brief, journal replay of counts, the headless `escalation`
-  JSON and the client views. Also deferred: the binding to a user-pinned policy pack (N3); the
-  profile is bound by name only. The once-per-task flag is in memory only, so a daemon restart or
-  a resumed session can take the same task over again (N2 owns persistence). `spawn_agent` offers
+  (per turn, per session, a token cap), the hand-back and question cards, and the client views.
+  Their wire types exist and nothing emits them yet: `escalation_handback` (`finished`, `failed`,
+  `unverified`, `cancelled`, `error`), `escalation_question`, and `escalation_skipped` with the
+  reasons `cap` (with the `scope`, `limit` and `used` of the limit), `disabled` and
+  `no_critic_route`. So does the `escalation` object of a run's JSON, `EscalationReport`, folded
+  from a session's events
+  ([schema](../crates/imperium-protocol/schemas/results/escalation-report-1.schema.json)); a
+  headless run does not print it yet. Also deferred: the binding to a user-pinned policy pack (N3); the
+  profile is bound by name only (`escalation_takeover` records its source and a hash of its
+  harness name, tools and instructions, not of the harness package). `spawn_agent` offers
   its `critiques` argument only while escalation is bound.
 
 ### Knowledge agents (implemented)

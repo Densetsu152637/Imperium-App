@@ -221,8 +221,6 @@ impl Loop<'_> {
             }
             return Ok(());
         };
-        // A task's rejections are counted within one root turn (escalation).
-        shared.escalation.begin_turn();
         shared.observe_in(
             &shared.workspace,
             HookEvent::TurnStart,
@@ -350,7 +348,6 @@ impl Loop<'_> {
         let shared = self.shared;
         shared.drop_held_turn();
         shared.activity.reset();
-        shared.escalation.begin_turn();
         let mut handles_open = true;
         self.drive(root.continue_turn(), &mut handles_open).await?;
         let checkpoints = self.settings.checkpoints.clone();
