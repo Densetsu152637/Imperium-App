@@ -119,11 +119,20 @@ impl Seen {
     }
 }
 
-/// The user's answer to a permission request, and what they do just before they give it.
-type Answer = Box<dyn Fn(&Session) -> PermissionDecision>;
+/// The user's answer to a permission request, and what they do just before they give it; `None`
+/// when they stopped the session instead, which is resumed once the request is taken back.
+type Answer = Box<dyn Fn(&Session) -> Option<PermissionDecision>>;
 
 fn answer(decision: PermissionDecision) -> Answer {
-    Box::new(move |_| decision.clone())
+    Box::new(move |_| Some(decision.clone()))
+}
+
+/// Puts the session in full mode, then answers.
+fn widen_and(decision: PermissionDecision) -> Answer {
+    Box::new(move |session| {
+        session.set_permission_mode(PermissionMode::Full);
+        Some(decision.clone())
+    })
 }
 
 /// A session and its one turn.
@@ -215,9 +224,14 @@ async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
         if let SessionEvent::PermissionRequested { request_id, .. } = &event {
             let decision = match answers.next() {
                 Some(answer) => answer(&session),
-                None => PermissionDecision::deny_with("not asked for"),
+                None => Some(PermissionDecision::deny_with("not asked for")),
             };
-            session.respond(*request_id, decision).unwrap();
+            if let Some(decision) = decision {
+                session.respond(*request_id, decision).unwrap();
+            }
+        }
+        if matches!(event, SessionEvent::PermissionWithdrawn { .. }) {
+            session.resume_work();
         }
         let done = matches!(
             event,
@@ -536,10 +550,9 @@ async fn a_wider_authority_asks_again() {
     let case = Case {
         mode: PermissionMode::Default,
         answers: vec![
-            Box::new(|session: &Session| {
-                session.set_permission_mode(PermissionMode::Full);
-                PermissionDecision::AllowForSession
-            }),
+            answer(PermissionDecision::AllowForSession),
+            // The first run's write.
+            widen_and(PermissionDecision::Allow),
             answer(PermissionDecision::AllowForSession),
         ],
         ..Case::default()
@@ -548,7 +561,7 @@ async fn a_wider_authority_asks_again() {
         case,
         vec![
             vec![write("reach", REACHING)],
-            vec![as_caller("reads")],
+            vec![as_caller("writes")],
             vec![as_caller("reads")],
             vec![as_caller("reads")],
         ],
@@ -557,6 +570,75 @@ async fn a_wider_authority_asks_again() {
     let modes: Vec<_> = seen.approved().into_iter().map(|a| (a.0, a.2)).collect();
     assert_eq!(modes, [(Some(1), "default"), (Some(1), "full")]);
     assert_eq!(seen.questions().len(), 2);
+}
+
+/// A yes is for what the question showed. If the session was widened before the answer, or while a
+/// stop had taken the question back, the harness is asked about again, as it would run now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_the_session_outgrew_is_asked_again() {
+    let stopped: Answer = Box::new(|session| {
+        session.stop();
+        session.set_permission_mode(PermissionMode::Full);
+        None
+    });
+    for (what, first) in [
+        ("answered", widen_and(PermissionDecision::AllowForSession)),
+        ("stopped", stopped),
+    ] {
+        let case = Case {
+            mode: PermissionMode::Default,
+            answers: vec![first, answer(PermissionDecision::Allow)],
+            ..Case::default()
+        };
+        let rounds = vec![vec![write("reach", REACHING)], vec![as_caller("reads")]];
+        let seen = run(case, rounds).await;
+        let questions = seen.questions();
+        assert_eq!(questions.len(), 2, "{what}: {questions:?}");
+        for (question, mode) in questions.iter().zip(["default", "full"]) {
+            let line = format!("Permission mode: {mode} ");
+            assert!(question.contains(&line), "{what}: {question}");
+        }
+        // Only the yes that counted is journalled.
+        let approved: Vec<_> = seen.approved().into_iter().map(|a| (a.2, a.3)).collect();
+        assert_eq!(approved, [("full", HarnessDecision::Once)], "{what}");
+        let results = seen.results("run_harness");
+        assert!(results[0].0, "{what}: {results:?}");
+    }
+}
+
+/// A run stays within the mode it was approved in: once the user widens the session while it runs,
+/// a write the session itself would no longer ask about still asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_harness_keeps_the_mode_it_was_approved_in() {
+    let twice = r#"meta { version: "1.0.0" }
+
+pub harness twice(x: Int = 1) -> Untrusted<Str> {
+  let first = tools.call_tool("write_file", json.encode({ path: "b.txt", content: "x" })).text
+  tools.call_tool("write_file", json.encode({ path: "a.txt", content: "x" })).text
+}
+"#;
+    let case = Case {
+        mode: PermissionMode::Default,
+        answers: vec![
+            answer(PermissionDecision::Allow),
+            widen_and(PermissionDecision::Allow),
+            answer(PermissionDecision::deny_with("not that one")),
+        ],
+        ..Case::default()
+    };
+    let rounds = vec![vec![write("reach", twice)], vec![as_caller("twice")]];
+    let seen = run(case, rounds).await;
+    let asked: Vec<_> = seen
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::PermissionRequested { tool, .. } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, ["run_harness", "write_file", "write_file"]);
+    assert!(seen.dir.path().join("project/b.txt").exists());
+    assert!(!seen.wrote, "the second write needed a yes of its own");
 }
 
 /// An approved harness does what the agent may and no more: its write is refused in plan mode,

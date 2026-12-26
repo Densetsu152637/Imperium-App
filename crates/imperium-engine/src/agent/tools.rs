@@ -1239,7 +1239,14 @@ impl Agent {
     /// once, for the session, or not. No rule, mode, allowance or pre-approval answers it, and
     /// what "for the session" covers is the caller's to keep, not the tool's session allowance. A
     /// bare No ends the turn, as it does for any call.
-    pub(super) async fn ask_about_version(&self, tool: &str, question: &str) -> VersionAnswer {
+    ///
+    /// `None` when the session was stopped first, once it is resumed: what the question said may
+    /// have changed meanwhile, so the caller words it anew.
+    pub(super) async fn ask_about_version(
+        &self,
+        tool: &str,
+        question: &str,
+    ) -> Option<VersionAnswer> {
         let offer = Offer {
             options: vec![
                 PermissionOption::Allow,
@@ -1250,20 +1257,17 @@ impl Agent {
             rules: Vec::new(),
             user_only: true,
         };
-        // Asked again when a stop took the request back while it waited.
-        let (request_id, reply) = loop {
-            let (request_id, answer) = self.shared.broker.request();
-            if let Some((reply, _)) = self
-                .ask_once(request_id, answer, tool, question, offer.clone())
-                .await
-            {
-                break (request_id, reply);
-            }
+        let (request_id, answer) = self.shared.broker.request();
+        let Some((reply, _)) = self
+            .ask_once(request_id, answer, tool, question, offer)
+            .await
+        else {
             self.hold_call_while_stopped().await;
+            return None;
         };
         let by_program = self.shared.broker.take_by_program(request_id);
         let no = |approval: Approval| self.denied(DeniedBy::User, self.denial_text(&approval));
-        match reply {
+        Some(match reply {
             // Only the user's own yes counts, and a client may only give what was offered.
             Reply::Decided(decision) if by_program && decision.allows() => {
                 VersionAnswer::Unanswered(no(Approval::TimedOut))
@@ -1283,7 +1287,7 @@ impl Agent {
                 VersionAnswer::No(no(Approval::Declined(Some(comment))))
             }
             Reply::Unanswered => VersionAnswer::Unanswered(no(Approval::TimedOut)),
-        }
+        })
     }
 
     /// Runs a provider's tool: its check, then `tool.before` hooks, the required-context rule,

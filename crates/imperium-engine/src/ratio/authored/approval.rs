@@ -33,8 +33,14 @@ impl Authority {
         }
     }
 
+    /// The scope of a run with this authority. It holds the run to the mode shown, also once the
+    /// session is in a more permissive one.
+    pub(crate) fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
     /// Whether `wanted` is no wider than this in any dimension.
-    fn covers(&self, wanted: &Authority) -> bool {
+    pub(crate) fn covers(&self, wanted: &Authority) -> bool {
         wanted.folders.is_subset(&self.folders) && within_caller(&self.scope, &wanted.scope).is_ok()
     }
 
@@ -102,6 +108,16 @@ mod tests {
         approvals.grant("one", given.clone());
         assert!(approvals.covers("one", &given));
         assert!(!approvals.covers("two", &given), "a changed version asks");
+    }
+
+    #[test]
+    fn a_run_is_held_to_the_mode_that_was_shown() {
+        let mut own = scope(&["read_file"]);
+        assert_eq!(own.mode, Mode::Full, "an agent's own scope sets no limit");
+        assert_eq!(authority(&own).scope().mode, Mode::Default);
+        assert_eq!(authority(&own).shown().mode, "default");
+        own.mode = Mode::Plan;
+        assert_eq!(authority(&own).scope().mode, Mode::Plan, "never widened");
     }
 
     #[test]

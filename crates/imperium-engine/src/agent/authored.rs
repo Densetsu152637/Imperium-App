@@ -19,6 +19,9 @@ use crate::ratio::{
 /// nothing is asked.
 const MAX_SHOWN_SOURCE: usize = 128 * 1024;
 
+/// What a question starts with when the yes to the one before it no longer covered the run.
+const OUTGROWN: &str = "asked again, because this agent may do more now than when you were asked: ";
+
 pub(super) fn write_harness_spec() -> ToolSpec {
     tool_spec(contract::write_harness())
 }
@@ -126,10 +129,7 @@ impl Agent {
         let parent = self.delegation_scope();
         let granted = match args.authority {
             TierAsked::Contained => Granted::Contained(None),
-            TierAsked::Caller => {
-                self.caller_tier(store, &called, &started.name, &parent)
-                    .await?
-            }
+            TierAsked::Caller => self.caller_tier(store, &called, &started.name).await?,
         };
         let (scope, tier, jobs, note) = match granted {
             Granted::Caller(scope) => {
@@ -222,6 +222,11 @@ impl Agent {
     /// about. Where nobody can be asked, or the turn's calls are each the user's to allow, it runs
     /// contained.
     ///
+    /// The run gets the authority the question showed, its permission mode included, whatever the
+    /// session becomes later. A yes counts only while it covers what the agent has when it is
+    /// given: the user may widen the session, or a folder may open, while the question waits or
+    /// the session is stopped. Then the harness is asked about again, as it would run now.
+    ///
     /// # Errors
     ///
     /// The user said no, nobody answered, or the version is too long to show.
@@ -230,47 +235,67 @@ impl Agent {
         store: &AuthoredStore,
         called: &Callee,
         harness: &str,
-        parent: &::ratio::frame::Scope,
     ) -> Result<Granted, String> {
-        let permissions = self.workspace.permissions();
-        if self.bridged.load(Ordering::SeqCst) || permissions.is_capped() {
-            return Ok(Granted::Contained(Some(
-                "in this turn every call that acts is the user's to allow",
-            )));
-        }
-        let scope = Box::new(caller_scope(parent)?);
-        let authority = Authority::new(&scope, permissions.mode(), self.open_folders());
-        if store.approvals.covers(&called.closure_hash, &authority) {
-            return Ok(Granted::Caller(scope));
-        }
-        if !self.shared.attended || self.shared.headless || !scope.attended {
-            return Ok(Granted::Contained(Some(
-                "the user has to approve it, and nobody attends this session",
-            )));
-        }
-        let shown = authority.shown();
-        let question = version_question(called, harness, &shown)?;
-        let answer = self
-            .ask_about_version(crate::ratio::RUN_HARNESS, &question)
-            .await;
-        let (decision, granted) = match answer {
-            VersionAnswer::Once => (HarnessDecision::Once, Ok(Granted::Caller(scope))),
-            VersionAnswer::Session => {
-                store.approvals.grant(&called.closure_hash, authority);
-                (HarnessDecision::Session, Ok(Granted::Caller(scope)))
+        let mut outgrown = false;
+        loop {
+            if self.bridged.load(Ordering::SeqCst) || self.workspace.permissions().is_capped() {
+                return Ok(Granted::Contained(Some(
+                    "in this turn every call that acts is the user's to allow",
+                )));
             }
-            VersionAnswer::No(why) => (HarnessDecision::Denied, Err(why)),
-            // Nobody decided anything.
-            VersionAnswer::Unanswered(why) => return Err(why),
-        };
-        self.emit(SessionEvent::HarnessApproved {
-            name: called.package.clone(),
-            version: called.version,
-            closure_hash: called.closure_hash.clone(),
-            authority: shown,
-            decision,
-        });
-        granted
+            let authority = self.own_authority()?;
+            let scope = Box::new(authority.scope().clone());
+            if store.approvals.covers(&called.closure_hash, &authority) {
+                return Ok(Granted::Caller(scope));
+            }
+            if !self.shared.attended || self.shared.headless || !scope.attended {
+                return Ok(Granted::Contained(Some(
+                    "the user has to approve it, and nobody attends this session",
+                )));
+            }
+            let shown = authority.shown();
+            let mut question = version_question(called, harness, &shown)?;
+            if outgrown {
+                question.insert_str(0, OUTGROWN);
+            }
+            let Some(answer) = self
+                .ask_about_version(crate::ratio::RUN_HARNESS, &question)
+                .await
+            else {
+                // Stopped, and resumed since: what it would have is read again.
+                continue;
+            };
+            let yes = matches!(answer, VersionAnswer::Once | VersionAnswer::Session);
+            if yes && !authority.covers(&self.own_authority()?) {
+                outgrown = true;
+                continue;
+            }
+            let (decision, granted) = match answer {
+                VersionAnswer::Once => (HarnessDecision::Once, Ok(Granted::Caller(scope))),
+                VersionAnswer::Session => {
+                    store.approvals.grant(&called.closure_hash, authority);
+                    (HarnessDecision::Session, Ok(Granted::Caller(scope)))
+                }
+                VersionAnswer::No(why) => (HarnessDecision::Denied, Err(why)),
+                // Nobody decided anything.
+                VersionAnswer::Unanswered(why) => return Err(why),
+            };
+            self.emit(SessionEvent::HarnessApproved {
+                name: called.package.clone(),
+                version: called.version,
+                closure_hash: called.closure_hash.clone(),
+                authority: shown,
+                decision,
+            });
+            return granted;
+        }
+    }
+
+    /// The authority a harness run with this agent's own would have now.
+    fn own_authority(&self) -> Result<Authority, String> {
+        let scope = caller_scope(&self.delegation_scope())?;
+        let mode = self.workspace.permissions().mode();
+        Ok(Authority::new(&scope, mode, self.open_folders()))
     }
 
     /// The folders this agent's tools reach, as the user is shown them.

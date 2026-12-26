@@ -2306,11 +2306,15 @@ evaluation session never has them, and neither does a subagent.
   the closure (over 128 KiB it is refused, not cut). A yes is for this run, or for the session. One
   for the session is kept by closure hash and authority: a changed closure, or an authority wider in
   any way (a tool, a folder, a more permissive mode, a larger budget), asks again, and a narrower one
-  does not. It is not saved, so a resumed session asks again.
+  does not. It is not saved, so a resumed session asks again. A yes also has to cover what the agent
+  has when it is given: if the session was widened while the question waited, or while it was stopped,
+  the yes decides nothing and the question is asked again with the authority of now.
 - **What an approved run may do.** Its scope is the caller's in every dimension, less the session's
   own state and secrets, `write_harness` and `run_harness`. Each tool call goes back through the
   agent: the rules, the mode, the safety floor, hooks and approvals decide it as they would the
-  agent's own. Tools that run other tools (`call_tool`, `run_script`, `spawn_agent`) and MCP tools not
+  agent's own. The run keeps the permission mode it started with as a limit: after the user widens
+  the session, its writes and commands still ask as that mode does, and a tool whose reach a frame
+  cannot check is refused. A project worktree made while it runs is open to it, as to the agent. Tools that run other tools (`call_tool`, `run_script`, `spawn_agent`) and MCP tools not
   marked read-only are refused, as in any frame with fewer tools than the session. Where nobody
   attends, and in a turn whose calls are each the user's to allow (a bridged call, a turn woken by
   review comments), it runs contained and the model is told why.
