@@ -524,7 +524,7 @@ Secrets go through the `SecretStore` trait in `imperium-config` (`load`, `store`
 `KeychainSecrets` uses the OS keychain, `FileSecrets` keeps them in an encrypted file,
 `AutoSecrets` uses the keychain and falls back to that file where there is none
 ([10](10-configuration.md#encrypted-file-fallback-implemented)), and `MemorySecrets` keeps them
-in memory for tests. The daemon builds one `Arc<dyn SecretStore>` at start and every key lookup
+in memory for tests (`DaemonState::new` uses it, so a test never writes to the user's keychain). The daemon builds one `Arc<dyn SecretStore>` at start and every key lookup
 (endpoint and media keys, web search keys, MCP tokens, the Hugging Face token) reads through it;
 environment variables such as `HF_TOKEN` still take precedence where they did before.
 

@@ -11,16 +11,18 @@
 //! After a call times out the wrapper reports the store unavailable at once, without another
 //! thread, for [`KEYCHAIN_RETRY_AFTER`]; the first call after that is a fresh probe, so a keychain
 //! the user unlocks later is picked up without a restart. The cooldown also bounds the threads
-//! left stuck in a keychain that never answers: at most one call is in flight at a time, and while
-//! it has not returned every other call fails as unavailable at once, so a keychain that never
-//! answers holds one thread, not one per call.
+//! left stuck in a keychain that never answers: at most one call is in flight at a time. While it
+//! is within its time limit the others wait their turn, in order and no longer than that limit; once
+//! it timed out they fail as unavailable at once until it returns. So a keychain that never answers
+//! holds one thread, not one per call.
 //!
 //! A call that timed out is abandoned, not cancelled: a store or delete the keychain was slow to
 //! start may still apply after the caller was told it failed. Callers treat an unavailable store as
 //! "state unknown", which Ratio does by keeping its state in memory.
 
+use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,6 +44,11 @@ pub struct BoundedSecrets {
     unavailable_until: Mutex<Option<Instant>>,
     /// Set while a call is running on its thread, abandoned or not.
     in_flight: Arc<AtomicBool>,
+    /// Set when the running call timed out; it may never return, so nobody waits for it.
+    abandoned: AtomicBool,
+    /// The callers that wait for the running call, the first one next.
+    waiting: Mutex<VecDeque<u64>>,
+    next_caller: AtomicU64,
 }
 
 /// Clears the in-flight flag when the call's thread ends, including by panic.
@@ -79,6 +86,9 @@ impl BoundedSecrets {
             retry_after,
             unavailable_until: Mutex::new(None),
             in_flight: Arc::new(AtomicBool::new(false)),
+            abandoned: AtomicBool::new(false),
+            waiting: Mutex::default(),
+            next_caller: AtomicU64::new(0),
         }
     }
 
@@ -111,6 +121,37 @@ impl BoundedSecrets {
             Some(Instant::now() + self.retry_after);
     }
 
+    /// Marks a call as running, after those that wait already. False when the running one is stuck,
+    /// or did not end within the time limit.
+    fn take_turn(&self) -> bool {
+        let waiting = || {
+            self.waiting
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        let caller = self.next_caller.fetch_add(1, Ordering::SeqCst);
+        waiting().push_back(caller);
+        let deadline = Instant::now() + self.timeout;
+        let taken = loop {
+            let next = waiting().front() == Some(&caller);
+            if next
+                && self
+                    .in_flight
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                self.abandoned.store(false, Ordering::SeqCst);
+                break true;
+            }
+            if self.abandoned.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        waiting().retain(|other| *other != caller);
+        taken
+    }
+
     fn run<T: Send + 'static>(
         &self,
         call: impl FnOnce(&dyn SecretStore) -> Result<T, SecretError> + Send + 'static,
@@ -121,12 +162,8 @@ impl BoundedSecrets {
             ));
         }
         // One call at a time: a previous call still stuck in the keychain means it is still not
-        // answering, so fail at once and keep waiting out the cooldown.
-        if self
-            .in_flight
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        // answering, so fail and keep waiting out the cooldown.
+        if !self.take_turn() {
             self.start_cooldown();
             return Err(Self::unavailable(
                 "an earlier OS keychain call has not returned",
@@ -154,6 +191,7 @@ impl BoundedSecrets {
         match receive.recv_timeout(self.timeout) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.abandoned.store(true, Ordering::SeqCst);
                 self.start_cooldown();
                 tracing::warn!(
                     timeout = ?self.timeout,
@@ -322,6 +360,23 @@ mod tests {
                 .unwrap_or_else(|e| panic!("load {round}: {e}"));
             assert_eq!(loaded.as_deref(), Some("value"));
         }
+    }
+
+    /// Calls from several threads (a session that opens while older entries are moved) wait for
+    /// each other instead of reporting a keychain that answers as unavailable.
+    #[test]
+    fn calls_at_the_same_time_wait_their_turn() {
+        let slow = crate::LimitedSecrets::new(10).with_delay(Duration::from_millis(5));
+        let bounded = BoundedSecrets::new(Arc::new(slow));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        assert_eq!(bounded.load(&name()).unwrap(), None);
+                    }
+                });
+            }
+        });
     }
 
     #[test]

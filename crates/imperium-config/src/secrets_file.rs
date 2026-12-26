@@ -189,8 +189,15 @@ impl FileSecrets {
             let Some(secret_name) = SecretName::stored(&name) else {
                 continue;
             };
-            // The file's copy is the newer one, so it replaces whatever the target holds.
-            match target.store_raw(&secret_name, &value, &Unguarded::new()) {
+            let guard = Unguarded::new();
+            let stored = if crate::ratio_keys::is_ratio_key(&secret_name) {
+                // Data folders hold files sealed under the target's key: it stays beside this one.
+                crate::ratio_keys::add_ratio_key(target, &value, &guard)
+            } else {
+                // The file's copy is the newer one, so it replaces whatever the target holds.
+                target.store_raw(&secret_name, &value, &guard)
+            };
+            match stored {
                 Ok(()) => {
                     map.remove(&name);
                     moved += 1;
@@ -436,9 +443,9 @@ pub use auto::{
 use envelope::MIN_MEMORY_KIB;
 use envelope::{
     DEFAULT_KDF, Envelope, FORMAT_VERSION, KEY_LEN, KdfCost, KdfHeader, NONCE_LEN, SALT_LEN,
-    decode, derive_key, fill_random, parse_envelope,
+    decode, derive_key, parse_envelope,
 };
-use private_file::{
-    create_private_dir, file_error, io_error, read_key_file, read_private_file,
-    write_private_atomically,
-};
+use private_file::{io_error, read_key_file, read_private_file};
+
+pub(crate) use envelope::fill_random;
+pub(crate) use private_file::{create_private_dir, file_error, write_private_atomically};

@@ -8,7 +8,7 @@
 //! batches from 1, `prev` is the previous batch's `mac` (zeros for the first) and `mac` is
 //! HMAC-SHA-256 under the session's chain key over the agent, the chain, the epoch, `prev` and the
 //! SHA-256 of the records. The newest `{ chain, epoch, mac }`, the **head**, is kept apart from the
-//! journal (the daemon's secret store), after the batch is written.
+//! journal (by the daemon, anchored in its secret store), after the batch is written.
 //!
 //! On resume a chain is accepted only when it verifies from epoch 1 and its last batch is the
 //! head, or exactly one past it and chained from it (a crash between the journal write and the
@@ -48,18 +48,20 @@ impl fmt::Debug for Keys {
     }
 }
 
-fn derive(session: &[u8; 32], purpose: &str) -> [u8; 32] {
-    redaction_digest(session, format!("imperium-ratio-key\0{purpose}").as_bytes()).0
+/// The key derived from `key` for `purpose`: HMAC-SHA-256 of the purpose's label under it. A
+/// purpose named here (`store`, `chain`, `tape`, `redact`) is not for any other use.
+pub fn purpose_key(key: &[u8; 32], purpose: &str) -> [u8; 32] {
+    redaction_digest(key, format!("imperium-ratio-key\0{purpose}").as_bytes()).0
 }
 
 impl Keys {
     /// The purpose keys of the session key `session`.
     pub fn derive(session: &[u8; 32]) -> Keys {
         Keys {
-            store: derive(session, "store"),
-            chain: derive(session, "chain"),
-            tape: derive(session, "tape"),
-            redact: derive(session, "redact"),
+            store: purpose_key(session, "store"),
+            chain: purpose_key(session, "chain"),
+            tape: purpose_key(session, "tape"),
+            redact: purpose_key(session, "redact"),
         }
     }
 
@@ -79,7 +81,7 @@ impl Keys {
     /// a tape replays across runs.
     #[must_use]
     pub fn with_user_tape(mut self, user: &[u8; 32]) -> Keys {
-        self.tape = derive(user, "tape");
+        self.tape = purpose_key(user, "tape");
         self
     }
 
@@ -355,8 +357,9 @@ impl AgentStore {
     ///
     /// # Errors
     ///
-    /// When the journal or the head cannot be written (the records stay taken: the next resume
-    /// then finds the journal behind its record and restores nothing).
+    /// When the journal or the head cannot be written. The records stay taken. After a failed
+    /// journal write the next resume restores nothing; a batch whose head alone failed stays in
+    /// the chain, and the head of the next batch covers it.
     pub fn commit(&mut self) -> Result<Option<Batch>, String> {
         let records = self.store.take_journal();
         if records.is_empty() {
@@ -380,16 +383,16 @@ impl AgentStore {
             mac: mac.clone(),
         };
         self.journal.append(&batch)?;
+        self.epoch = epoch;
+        self.last.clone_from(&mac);
         self.journal.set_head(
             &self.agent,
             &Head {
                 chain: self.chain.clone(),
                 epoch,
-                mac: mac.clone(),
+                mac,
             },
         )?;
-        self.epoch = epoch;
-        self.last = mac;
         Ok(Some(batch))
     }
 }

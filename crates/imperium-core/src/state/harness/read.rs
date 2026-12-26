@@ -309,7 +309,7 @@ impl DaemonState {
                 program.name, header.hash, program.hash
             ));
         }
-        let keys = crate::ratio_state::session_keys(self.secrets().as_ref(), id)?;
+        let keys = self.ratio_state().session_keys(id)?;
         Ok(RecordedTurn {
             resolved,
             setup: header.setup,

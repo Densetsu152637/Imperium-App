@@ -139,7 +139,7 @@ pub(super) fn open_private(path: &Path) -> std::io::Result<fs::File> {
 
 /// Replaces `path` with `bytes` through a new, randomly named, owner-only temporary file, and
 /// syncs the folder so the rename survives a crash.
-pub(super) fn write_private_atomically(path: &Path, bytes: &[u8]) -> Result<(), SecretError> {
+pub(crate) fn write_private_atomically(path: &Path, bytes: &[u8]) -> Result<(), SecretError> {
     let mut suffix = [0u8; 8];
     fill_random(&mut suffix)?;
     let suffix: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -165,7 +165,7 @@ pub(super) fn write_private_atomically(path: &Path, bytes: &[u8]) -> Result<(), 
 }
 
 /// Creates the folder (and parents) owner-only on Unix when it does not exist yet.
-pub(super) fn create_private_dir(path: &Path) -> Result<(), SecretError> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<(), SecretError> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -178,7 +178,7 @@ pub(super) fn create_private_dir(path: &Path) -> Result<(), SecretError> {
         .map_err(|error| io_error("create", path, &error))
 }
 
-pub(super) fn file_error(message: impl Into<String>) -> SecretError {
+pub(crate) fn file_error(message: impl Into<String>) -> SecretError {
     SecretError::File(message.into())
 }
 

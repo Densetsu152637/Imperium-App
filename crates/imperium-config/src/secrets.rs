@@ -126,6 +126,12 @@ pub enum SecretError {
     Reserved(String),
     #[error("a secret value cannot be empty")]
     EmptyValue,
+    /// The OS keychain takes no new entry: on Windows, Credential Manager reached the most it holds
+    /// for the user (error 8, which it words as a lack of memory).
+    #[error(
+        "the system's credential store is full; remove credentials you no longer need from it (on Windows: Control Panel, Credential Manager)"
+    )]
+    Full,
     #[error("keychain error: {0}")]
     Keychain(#[from] keyring::Error),
     #[error("encrypted secret file: {0}")]
@@ -144,15 +150,45 @@ pub enum SecretError {
 
 impl SecretError {
     /// Whether this means the OS has no usable keychain (no Secret Service on headless Linux,
-    /// a locked or unreachable store) rather than a problem with one secret.
+    /// a locked, unreachable or full store) rather than a problem with one secret.
     pub fn is_keychain_unavailable(&self) -> bool {
         matches!(
             self,
-            SecretError::Keychain(
-                keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
-            )
+            SecretError::Full
+                | SecretError::Keychain(
+                    keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
+                )
         )
     }
+
+    /// The error of a keychain write: a full store is told from every other failure.
+    fn of_write(error: keyring::Error) -> SecretError {
+        if store_is_full(&error) {
+            SecretError::Full
+        } else {
+            error.into()
+        }
+    }
+}
+
+/// Whether a keychain write failed because Windows Credential Manager holds all it can:
+/// `ERROR_NOT_ENOUGH_MEMORY`, which it gives for the user's whole store and not for one large value
+/// (that is refused before, as too long).
+#[cfg(windows)]
+fn store_is_full(error: &keyring::Error) -> bool {
+    const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+    matches!(
+        error,
+        keyring::Error::PlatformFailure(source)
+            if source
+                .downcast_ref::<keyring::windows::Error>()
+                .is_some_and(|code| code.0 == ERROR_NOT_ENOUGH_MEMORY)
+    )
+}
+
+#[cfg(not(windows))]
+fn store_is_full(_: &keyring::Error) -> bool {
+    false
 }
 
 /// Stores or replaces a secret in the OS keychain. Imperium Cloud's names are refused
@@ -166,8 +202,9 @@ fn store_secret_raw(name: &SecretName, value: &str) -> Result<(), SecretError> {
     if value.is_empty() {
         return Err(SecretError::EmptyValue);
     }
-    keyring::Entry::new(KEYCHAIN_SERVICE, name.as_str())?.set_password(value)?;
-    Ok(())
+    keyring::Entry::new(KEYCHAIN_SERVICE, name.as_str())?
+        .set_password(value)
+        .map_err(SecretError::of_write)
 }
 
 /// Reads a secret. Returns `None` when no secret has that name. Imperium Cloud's names are
@@ -392,6 +429,13 @@ impl MemorySecrets {
         MemorySecrets::default()
     }
 
+    /// The names of the secrets held, sorted.
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.values().keys().map(ToString::to_string).collect();
+        names.sort();
+        names
+    }
+
     fn values(&self) -> std::sync::MutexGuard<'_, HashMap<SecretName, String>> {
         // The map is only read or replaced whole-entry, so a poisoned lock holds valid data.
         self.values
@@ -402,10 +446,8 @@ impl MemorySecrets {
 
 impl fmt::Debug for MemorySecrets {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut names: Vec<String> = self.values().keys().map(ToString::to_string).collect();
-        names.sort();
         f.debug_struct("MemorySecrets")
-            .field("names", &names)
+            .field("names", &self.names())
             .finish_non_exhaustive()
     }
 }
@@ -566,6 +608,20 @@ mod tests {
                 Err(SecretError::Reserved(_))
             ));
         }
+    }
+
+    /// Windows words a full Credential Manager as a lack of memory (error 8).
+    #[cfg(windows)]
+    #[test]
+    fn windows_error_8_is_a_full_store_and_others_are_not() {
+        let failure = |code| {
+            SecretError::of_write(keyring::Error::PlatformFailure(Box::new(
+                keyring::windows::Error(code),
+            )))
+        };
+        assert!(matches!(failure(8), SecretError::Full));
+        assert!(failure(8).is_keychain_unavailable());
+        assert!(matches!(failure(5), SecretError::Keychain(_)));
     }
 
     #[test]

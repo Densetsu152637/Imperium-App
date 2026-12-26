@@ -534,7 +534,7 @@ impl Prepared {
             turn: None,
         });
         // A run never resumes: its key and its store's journal live as long as it does
-        // (a resumable session keeps them in the secret store, `crate::ratio_state`). Its tape
+        // (a resumable session keeps them, sealed: `crate::ratio_state`). Its tape
         // names labelled values under the user's tape key, so a tape replays in another run.
         let (_, keys): ([u8; 32], Keys) = Keys::fresh()?;
         let keys = match user_tape_key {

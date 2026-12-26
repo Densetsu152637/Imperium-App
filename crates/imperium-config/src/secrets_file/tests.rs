@@ -456,6 +456,38 @@ fn secrets_move_into_a_keychain_found_at_a_later_start() {
     assert_eq!(after.migrate().unwrap().moved, 0);
 }
 
+/// Data folders hold files sealed under the user's Ratio key, so the move replaces none: a further
+/// one gets a name of its own, once.
+#[test]
+fn migration_keeps_every_ratio_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(FakeKeychain::default());
+    keychain.on.store(true, Ordering::SeqCst);
+    let names: Vec<SecretName> = crate::ratio_key_names().take(4).collect();
+    assert_eq!(names[0].as_str(), "imperium.ratio.tape-key");
+    keychain.inner.store(&names[0], "k1").unwrap();
+    for key in ["k2", "k1", "k3", "k2"] {
+        open(dir.path(), &keychain, SecretBackend::EncryptedFile)
+            .store(&names[0], key)
+            .unwrap();
+        let after = open(dir.path(), &keychain, SecretBackend::Keychain);
+        assert_eq!(after.migrate().unwrap(), MigrationReport { moved: 1 });
+    }
+    let held: Vec<Option<String>> = names
+        .iter()
+        .map(|name| keychain.inner.load(name).unwrap())
+        .collect();
+    assert_eq!(
+        held,
+        [
+            Some("k1".to_owned()),
+            Some("k2".to_owned()),
+            Some("k3".to_owned()),
+            None
+        ]
+    );
+}
+
 #[test]
 fn migration_lets_the_newer_file_copy_replace_the_keychain_value() {
     let dir = tempfile::tempdir().unwrap();

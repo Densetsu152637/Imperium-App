@@ -685,6 +685,42 @@ async fn a_harness_session_without_a_secret_store_says_it_cannot_be_resumed() {
     assert!(notices[0].contains("cannot be resumed"), "{notices:?}");
 }
 
+/// A full credential store (#880) is named as the cause, once: a restart adds no second notice.
+#[tokio::test]
+async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let start = || {
+        daemon_with_secrets(
+            home.path(),
+            "[ratio]\nenabled = true",
+            Arc::new(imperium_config::LimitedSecrets::new(0)),
+        )
+    };
+    let state = start();
+    let mut user = connect(&state);
+    let created = rpc(
+        &mut user,
+        "session.create",
+        json!({"project_dir": project.path().to_string_lossy(), "harness": "consul"}),
+    )
+    .await
+    .expect("a full store never fails a start");
+    let id = created["session_id"].as_str().unwrap().to_owned();
+    let first = memory_notices(&state, &id).await;
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].contains("credential store is full"), "{first:?}");
+
+    drop((user, state));
+
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let restarted = start();
+        assert_eq!(restarted.resume_sessions(), 1);
+        assert_eq!(memory_notices(&restarted, &id).await, first);
+    }
+}
+
 #[tokio::test]
 async fn a_harness_session_with_a_secret_store_has_no_memory_only_notice() {
     let home = tempfile::tempdir().unwrap();
