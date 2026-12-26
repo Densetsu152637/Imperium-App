@@ -156,6 +156,7 @@ impl DaemonState {
             permission_mode: meta["permission_mode"].as_str().map(str::to_string),
             // An archived session calls no model.
             reasoning: false,
+            effort_sent: None,
             isolation: meta["isolation"].as_str().unwrap_or_default().to_string(),
             // An archived session runs no command.
             isolation_notice: None,

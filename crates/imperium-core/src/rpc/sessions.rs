@@ -1208,6 +1208,7 @@ impl Connection {
                     state.set_effort(&session, effort);
                     return Ok(SessionControlResult {
                         effort: Some(session.effort().as_str().to_string()),
+                        effort_sent: state.effort_sent(&session),
                         reasoning: Some(
                             session
                                 .model()
@@ -1258,6 +1259,7 @@ impl Connection {
             Ok(match fitted {
                 Some(context) => SessionControlResult {
                     reasoning: session.model().map(|model| state.model_reasons(&model)),
+                    effort_sent: state.effort_sent(&session),
                     model: session.model(),
                     context: Some(context),
                     ..SessionControlResult::default()

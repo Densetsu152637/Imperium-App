@@ -303,7 +303,14 @@ impl ChatClient for LlamaCpp {
         request: ChatRequest<'a>,
         on_text: &'a mut (dyn FnMut(&str) + Send),
     ) -> ChatFuture<'a> {
-        self.chat.stream(request, on_text)
+        Box::pin(async move {
+            let mut on_delta = |delta: StreamDelta<'_>| {
+                if let StreamDelta::Text(text) = delta {
+                    on_text(text);
+                }
+            };
+            self.stream_deltas(request, &mut on_delta).await
+        })
     }
 
     fn stream_deltas<'a>(
@@ -311,7 +318,12 @@ impl ChatClient for LlamaCpp {
         request: ChatRequest<'a>,
         on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
     ) -> ChatFuture<'a> {
-        self.chat.stream_deltas(request, on_delta)
+        // Through the seam, whose support marks the request as one to a llama.cpp server.
+        Box::pin(async move {
+            let seam = RequestSeam::default();
+            let sent = self.stream_seam(request, &seam, on_delta).await?;
+            Ok(sent.completion)
+        })
     }
 
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {

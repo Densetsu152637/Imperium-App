@@ -11,7 +11,7 @@ import { IconButton } from "../components/IconButton";
 import { Tooltip } from "../components/Tooltip";
 import { Select, type SelectOption } from "../components/Select";
 import { modelOptions } from "../models/modelOptions";
-import { effortHint, effortToSend } from "../sessions/effort";
+import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort";
 import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode";
 import { formatTokens } from "@imperium/client";
 import { useSettings } from "../settings/settings";
@@ -345,6 +345,7 @@ const EFFORT_OPTIONS: SelectOption[] = [
  */
 export function EffortSelect({
   current,
+  sent,
   disabled,
   reasons = true,
   hasModel = true,
@@ -352,6 +353,8 @@ export function EffortSelect({
 }: {
   /** The session's effort; daemons before protocol 0.9 send none, shown as medium. */
   current: Effort | undefined;
+  /** The level the model is sent instead, when it does not know `current`. */
+  sent?: string;
   disabled?: boolean;
   /** Whether the model can reason; if not the control stays, greyed out, and sends nothing. */
   reasons?: boolean;
@@ -382,7 +385,7 @@ export function EffortSelect({
         aria-label="Reasoning effort"
         className="effort-select-button"
         value={pending ?? current ?? "medium"}
-        options={EFFORT_OPTIONS}
+        options={optionsWithSent(EFFORT_OPTIONS, current ?? "medium", reasons ? sent : undefined)}
         inert={!reasons}
         aria-describedby={reasons ? undefined : hintId}
         disabled={disabled || pending !== null}

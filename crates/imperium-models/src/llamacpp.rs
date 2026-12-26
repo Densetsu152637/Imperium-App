@@ -77,15 +77,10 @@ pub async fn context_window(
     Ok(window_from_props(&props(http, endpoint).await?))
 }
 
-/// Whether the loaded model's chat template reads the thinking switch (`enable_thinking`);
-/// `None` when the server does not show its template.
-pub(crate) async fn template_reads_switch(
-    http: &reqwest::Client,
-    endpoint: &Endpoint,
-) -> Option<bool> {
+/// The loaded model's chat template; `None` when the server does not show it.
+pub(crate) async fn chat_template(http: &reqwest::Client, endpoint: &Endpoint) -> Option<String> {
     let props = props(http, endpoint).await.ok()?;
-    let template = props["chat_template"].as_str()?;
-    Some(template.contains("enable_thinking"))
+    props["chat_template"].as_str().map(str::to_owned)
 }
 
 async fn props(http: &reqwest::Client, endpoint: &Endpoint) -> Result<Value, ModelError> {
