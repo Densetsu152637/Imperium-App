@@ -2075,6 +2075,8 @@ its host (every endpoint speaks Chat Completions):
 | Anthropic (`api.anthropic.com`, its OpenAI-compatible endpoint, which ignores `reasoning_effort`) | `thinking: {"type": "enabled", "budget_tokens": N}` with 1024, 4096, 12288 or 24000 tokens; the budget needs a `max_tokens` above it, so a call that sets none gets the model's largest output (128,000, 64,000 or 32,000, from Anthropic's model table), or the budget plus 32,000 for a model not in the table; a call's own smaller cap stays and shrinks the budget (no thinking below 1024). A server that refuses the limit (HTTP 400 naming `max_tokens`) is sent the call once more with the budget plus 8,000. Claude 4.7, 4.8 and 5 models decide themselves how much to think, whatever the budget, so the effort levels make no difference on them |
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |
 
+On Claude 4.7, 4.8 and 5 models, which decide how much to think themselves, the session summary names the effort as `default` (the selector reads *sent as the model's default*) and the request still carries the budget, which they ignore.
+
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn
 a local model's thinking off, and ask any other model for low effort. A program that asks for

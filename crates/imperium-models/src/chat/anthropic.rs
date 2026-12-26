@@ -83,6 +83,27 @@ fn max_output(model: &str) -> Option<u32> {
     }
 }
 
+/// Whether Anthropic's endpoint ignores an effort for `model`: from Claude 4.7 on, and in the 5
+/// family, the model decides how much to think itself, whatever the thinking budget says, so the
+/// level is not carried. Read from the id's version only; `false` for an id not named so, and for
+/// Mythos Preview, which this rule does not cover.
+pub(super) fn ignores_effort(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    let version = model.strip_prefix("claude-").and_then(|rest| {
+        let mut parts = rest.split('-');
+        parts.next()?; // the family
+        let major = parts.next()?.parse::<u32>().ok()?;
+        // The next part is the minor version or, in `claude-opus-4-20250514`, the date.
+        let minor = parts
+            .next()
+            .and_then(|part| part.parse::<u32>().ok())
+            .filter(|minor| *minor < 100)
+            .unwrap_or(0);
+        Some((major, minor))
+    });
+    matches!(version, Some((major, minor)) if major >= 5 || (major == 4 && minor >= 7))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -41,3 +41,13 @@ test("the chosen level names the one the model is really sent", () => {
   assert.deepEqual(labels("default"), ["Low effort", "Medium effort (sent as the model's default)"]);
   assert.match(optionsWithSent(options, "medium", "high")[1]?.description ?? "", /sent high\. The usual balance\.$/);
 });
+
+test("a level the model does not use says so, rather than that it does not know it", () => {
+  const options = [{ value: "medium", label: "Medium effort", description: "The usual balance." }];
+  const described = (sent: string) => optionsWithSent(options, "medium", sent)[0]?.description ?? "";
+  assert.equal(
+    described("default"),
+    "This model does not use this level, so it is sent the model's default. The usual balance.",
+  );
+  assert.equal(described("high"), "This model does not know this level, so it is sent high. The usual balance.");
+});

@@ -746,3 +746,142 @@ fn reset_hints_are_read_in_their_common_forms() {
     assert!(limited.is_usage_limit());
     assert_eq!(limited.retry_after_s(), Some(30));
 }
+
+/// What `prepare` sends for a call of `model` at `effort` to `base_url`, and what it reports.
+async fn prepared(model: &str, effort: Option<Effort>, base_url: &str) -> Prepared {
+    let request = ChatRequest {
+        model,
+        messages: &[],
+        tools: &[],
+        slot: None,
+        max_tokens: None,
+        effort,
+    };
+    let endpoint = Endpoint {
+        base_url: base_url.into(),
+        api_key: None,
+    };
+    prepare(
+        &reqwest::Client::new(),
+        &endpoint,
+        request,
+        ReplyLimit::Most,
+        None,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_effort_anthropic_ignores_is_reported_as_not_carried() {
+    let anthropic = "https://api.anthropic.com/v1";
+    for model in [
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        "claude-fable-5-1",
+    ] {
+        for effort in Effort::ALL {
+            let sent = prepared(model, Some(effort), anthropic).await;
+            assert_eq!(sent.effort, None, "{model} at {effort}");
+            assert!(sent.effort_fitted, "{model} at {effort}: not carried");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_effort_carried_or_not_asked_is_not_reported_as_not_carried() {
+    // Claude 4.6 and older take the budget, and a call with no effort has none to report.
+    for model in [
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-opus-4-5",
+        "claude-haiku-4-5",
+        "claude-opus-4-20250514",
+    ] {
+        let sent = prepared(model, Some(Effort::High), "https://api.anthropic.com/v1").await;
+        assert!(!sent.effort_fitted, "{model}: carried by the budget");
+    }
+    let none = prepared("claude-opus-4-8", None, "https://api.anthropic.com/v1").await;
+    assert!(!none.effort_fitted && none.effort.is_none());
+}
+
+#[tokio::test]
+async fn other_providers_are_not_reported_as_not_carried() {
+    for base_url in [
+        "https://openrouter.ai/api/v1",
+        "https://api.openai.com/v1",
+        "https://api.deepseek.com",
+    ] {
+        for model in [
+            "anthropic/claude-opus-4-8",
+            "claude-opus-4-8",
+            "claude-sonnet-5-6",
+        ] {
+            let sent = prepared(model, Some(Effort::Medium), base_url).await;
+            assert!(!sent.effort_fitted, "{base_url} {model}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_request_body_is_the_same_whether_or_not_the_effort_is_reported() {
+    let sent = prepared(
+        "claude-opus-4-8",
+        Some(Effort::Medium),
+        "https://api.anthropic.com/v1",
+    )
+    .await;
+    // The body of a call at medium: a 4,096 budget under the model's largest output of 128,000.
+    assert_eq!(
+        sent.body,
+        json!({
+            "model": "claude-opus-4-8",
+            "messages": [],
+            "stream": true,
+            "stream_options": { "include_usage": true },
+            "max_tokens": 128_000,
+            "thinking": { "type": "enabled", "budget_tokens": 4096 },
+        })
+    );
+    let plain = request_body(
+        ChatRequest {
+            model: "claude-opus-4-8",
+            messages: &[],
+            tools: &[],
+            slot: None,
+            max_tokens: None,
+            effort: Some(Effort::Medium),
+        },
+        ReasoningStyle::AnthropicThinking,
+        ReplyLimit::Most,
+    );
+    assert_eq!(sent.body, plain);
+}
+
+#[test]
+fn ignored_efforts_are_named_by_claude_version() {
+    use super::anthropic::ignores_effort;
+    for model in [
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-1",
+    ] {
+        assert!(ignores_effort(model), "{model}");
+    }
+    for model in [
+        "claude-sonnet-4-6",
+        "claude-opus-4-5",
+        "claude-opus-4-20250514",
+        "claude-haiku-4-5-20251001",
+        "claude-mythos-preview",
+        "m",
+        "gpt-5",
+    ] {
+        assert!(!ignores_effort(model), "{model}");
+    }
+}
