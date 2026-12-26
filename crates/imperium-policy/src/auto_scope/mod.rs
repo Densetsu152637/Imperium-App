@@ -19,7 +19,8 @@
 //! to the classifier, never straight to running. It reads only the call (the command line or
 //! the path), never a tool result or a file's contents.
 //!
-//! Interim: PP/6b replaces this with the v2 policy (block-and-continue and configurable lists).
+//! Version 2 of the classifier (`permissions.auto.classifier = "v2"`) keeps this screen before it
+//! and also settles an edit inside the working folders ([`plain_edit`]).
 
 mod forms;
 mod globs;
@@ -127,6 +128,49 @@ pub fn screen(target: &Target, reads: bool, scope: &Scope) -> Result<Screened, S
         }
         Target::Other => Ok(Screened::Classify),
     }
+}
+
+/// Folders and files whose contents a service, an editor or a tool runs by itself later: a
+/// workflow, an editor task, a git hook, a shell or package manager configuration.
+const RUN_BY_THEMSELVES: &[&str] = &[
+    ".github",
+    ".gitlab",
+    ".gitlab-ci.yml",
+    ".circleci",
+    ".buildkite",
+    "azure-pipelines.yml",
+    "jenkinsfile",
+    ".vscode",
+    ".idea",
+    ".husky",
+    ".devcontainer",
+    ".cargo",
+    ".envrc",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".pre-commit-config.yaml",
+    "lefthook.yml",
+];
+
+/// Whether a file tool's write to `target` needs no classifier under version 2 of the policy: the
+/// screen has nothing against it, the path was resolved on this machine, and nothing on it is run
+/// by a service, an editor or a tool by itself. Protected and secret files never get here: the
+/// safety floor asks about them first.
+#[must_use]
+pub fn plain_edit(target: &Target, scope: &Scope) -> bool {
+    let Target::Path { absolute, .. } = target else {
+        return false;
+    };
+    let runs_by_itself = |part: &str| {
+        // Windows drops dots and spaces at a name's end.
+        let part = part.trim_end_matches(['.', ' ']);
+        RUN_BY_THEMSELVES
+            .iter()
+            .any(|name| part.eq_ignore_ascii_case(name))
+    };
+    scope.local
+        && !absolute.split(['/', '\\']).any(runs_by_itself)
+        && screen(target, false, scope) == Ok(Screened::Classify)
 }
 
 /// The shell that runs a command on this machine.

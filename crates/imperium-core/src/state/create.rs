@@ -27,6 +27,21 @@ impl EarlyHarness {
     }
 }
 
+/// The allow rules that decide while a session is in `auto` mode: all of them with version 1 of
+/// the classifier, without the broad ones with version 2.
+fn auto_allows(
+    settings: &imperium_config::AutoPermissionSettings,
+) -> imperium_policy::permissions::AutoAllowRules {
+    use imperium_policy::permissions::AutoAllowRules;
+    match settings.classifier {
+        imperium_config::AutoClassifier::V1 => AutoAllowRules::All,
+        imperium_config::AutoClassifier::V2 if settings.classify_all_shell => {
+            AutoAllowRules::NoCommands
+        }
+        imperium_config::AutoClassifier::V2 => AutoAllowRules::Narrow,
+    }
+}
+
 impl DaemonState {
     /// The workspace for a session in `project_dir` (plus `folders`) under `runtime`, with the
     /// path grants and permission rules of `environment_id` and the global ones. A remote
@@ -58,6 +73,7 @@ impl DaemonState {
                 read_only_commands: settings.permissions.read_only_commands,
                 check_redirect_targets: settings.permissions.check_redirect_targets,
             })
+            .with_auto_allows(auto_allows(&settings.permissions.auto))
             .with_config_dir(&self.paths.config_dir().to_string_lossy())
             .with_subagent_push(settings.permissions.subagent_push);
         let mut grants: Vec<imperium_api::PathGrant> = env

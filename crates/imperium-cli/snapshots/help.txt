@@ -22,6 +22,7 @@ Commands:
   daemon       The daemon itself
   limits       Resource caps on every process Imperium starts
   permissions  What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
+  auto-mode    The rules version 2 of the auto-mode classifier judges by, as JSON
   sandbox      The throwaway sandbox: run one command in a disposable copy of a folder
   env          Environments: named sets of folders sessions work in
   workspaces   Environments' working folders: each one's `Memory.md` and its sessions' scratch folders
@@ -2509,6 +2510,72 @@ Usage: imperium permissions help migrate
 Print this message or the help of the given subcommand(s)
 
 Usage: imperium permissions help help
+
+===== imperium auto-mode =====
+The rules version 2 of the auto-mode classifier judges by, as JSON
+
+Usage: imperium auto-mode [OPTIONS] <COMMAND>
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode defaults =====
+Print the built-in rules
+
+Usage: imperium auto-mode defaults [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium auto-mode config [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
+===== imperium auto-mode help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium auto-mode help [COMMAND]
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+  help      Print this message or the help of the given subcommand(s)
+
+===== imperium auto-mode help defaults =====
+Print the built-in rules
+
+Usage: imperium auto-mode help defaults
+
+===== imperium auto-mode help config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium auto-mode help config
+
+===== imperium auto-mode help help =====
+Print this message or the help of the given subcommand(s)
+
+Usage: imperium auto-mode help help
 
 ===== imperium sandbox =====
 The throwaway sandbox: run one command in a disposable copy of a folder
@@ -5088,6 +5155,7 @@ Commands:
   daemon       The daemon itself
   limits       Resource caps on every process Imperium starts
   permissions  What agents may do without asking: how saved permission rules convert to Claude Code's rule lists
+  auto-mode    The rules version 2 of the auto-mode classifier judges by, as JSON
   sandbox      The throwaway sandbox: run one command in a disposable copy of a folder
   env          Environments: named sets of folders sessions work in
   workspaces   Environments' working folders: each one's `Memory.md` and its sessions' scratch folders
@@ -5699,6 +5767,25 @@ Commands:
 Show how your saved permission rules convert to Claude Code's allow, ask and deny lists, which allow rules are held for review, what each repository's files add, and every change to what runs unasked. Reads your configuration and writes nothing
 
 Usage: imperium help permissions migrate
+
+===== imperium help auto-mode =====
+The rules version 2 of the auto-mode classifier judges by, as JSON
+
+Usage: imperium help auto-mode [COMMAND]
+
+Commands:
+  defaults  Print the built-in rules
+  config    Print the rules your configuration makes of them, and which version decides
+
+===== imperium help auto-mode defaults =====
+Print the built-in rules
+
+Usage: imperium help auto-mode defaults
+
+===== imperium help auto-mode config =====
+Print the rules your configuration makes of them, and which version decides
+
+Usage: imperium help auto-mode config
 
 ===== imperium help sandbox =====
 The throwaway sandbox: run one command in a disposable copy of a folder

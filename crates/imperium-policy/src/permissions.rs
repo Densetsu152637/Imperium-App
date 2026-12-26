@@ -41,8 +41,10 @@ use crate::rules::{
     Call, Canonical, CommandAnalysis, Dialect, PathContext, PathTool, Redirect, RedirectKind, Rule,
     RuleKind, RuleSet, analyse, canonical_tool, normalise_path,
 };
+pub use suspended::AutoAllowRules;
 
 pub(crate) mod aliases;
+mod suspended;
 
 /// The tool whose rule patterns are command prefixes.
 pub const COMMAND_TOOL: &str = "run_command";
@@ -285,6 +287,8 @@ pub struct Permissions {
     /// The repository's `ask` and `deny` lists (`.imperium/config.toml`, `.claude/settings.json`).
     repository: Arc<RuleSet>,
     opt_ins: OptIns,
+    /// Which allow rules decide while the session is in `auto` mode.
+    auto_allows: AutoAllowRules,
     folders: Folders,
     /// Set for a session that works in a copy of a folder ([`Self::with_paths_mirrored`]).
     mirror: Option<Arc<Mirror>>,
@@ -303,6 +307,7 @@ impl PartialEq for Permissions {
             && self.fixed == other.fixed
             && self.repository == other.repository
             && self.opt_ins == other.opt_ins
+            && self.auto_allows == other.auto_allows
             && self.folders == other.folders
             && self.mirror == other.mirror
             && self.subagent_push == other.subagent_push
@@ -447,6 +452,15 @@ impl Permissions {
         Permissions { opt_ins, ..self }
     }
 
+    /// The same rules, of which only the `auto_allows` allow rules decide while the session is in
+    /// `auto` mode; in every other mode all of them do.
+    pub fn with_auto_allows(self, auto_allows: AutoAllowRules) -> Self {
+        Permissions {
+            auto_allows,
+            ..self
+        }
+    }
+
     /// What the user turned on.
     pub fn opt_ins(&self) -> OptIns {
         self.opt_ins
@@ -581,7 +595,7 @@ impl Permissions {
 
     /// Every scope's rules: the user's lists and older rules (anchored at the configuration
     /// folder), the environment's, the fixed ones and the repository's (at the working
-    /// directory).
+    /// directory). In `auto` mode, without the allow rules [`Self::with_auto_allows`] leaves out.
     fn scopes(&self, cwd: &str) -> Vec<ScopeRules> {
         let user_anchor = self
             .folders
@@ -589,7 +603,11 @@ impl Permissions {
             .clone()
             .or_else(|| self.home())
             .map_or_else(|| cwd.to_string(), |dir| normalise_path(&dir));
-        vec![
+        let kept = match self.mode() {
+            PermissionMode::Auto => self.auto_allows,
+            _ => AutoAllowRules::All,
+        };
+        [
             ScopeRules {
                 rules: self.global_lists.get(),
                 anchor: user_anchor.clone(),
@@ -611,6 +629,9 @@ impl Permissions {
                 anchor: cwd.to_string(),
             },
         ]
+        .into_iter()
+        .map(|scope| suspended::narrowed(scope, kept))
+        .collect()
     }
 
     fn context(&self, cwd: &str, anchor: &str) -> PathContext {

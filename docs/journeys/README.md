@@ -278,6 +278,8 @@ Per journey: EXT-01: 5, POL-02: 10, REM-02: 3, REM-03: 6, SET-01: 9, SET-02: 25,
 | `permissions.read_only_commands` | Permissions | POL-02 |
 | `permissions.check_redirect_targets` | Permissions | POL-02 |
 | `permissions.accept_edits_commands` | (hidden: nothing reads it yet) | POL-02 |
+| `permissions.auto.classifier` | Permissions | POL-02 |
+| `permissions.auto.classify_all_shell` | Permissions | POL-02 |
 | `permissions.auto.model` | Permissions | POL-02 |
 | `permissions.auto.flagged_model` | Permissions | POL-02 |
 | `permissions.auto.timeout_s` | Permissions | POL-02 |

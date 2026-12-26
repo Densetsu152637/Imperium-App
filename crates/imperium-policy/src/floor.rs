@@ -2199,6 +2199,7 @@ mod tests {
             "imperium config set permissions.mode=full",
             "imperium config unset permissions.auto.model",
             "imperium config set permissions.auto.flagged_model llamacpp:x-abliterated",
+            "imperium config set permissions.auto.classifier v2",
             "imperium config set isolation.tier policy",
             "imperium config set Isolation.Network true",
             "imperium config set mcp.trusted_projects '[\"/repo\"]'",

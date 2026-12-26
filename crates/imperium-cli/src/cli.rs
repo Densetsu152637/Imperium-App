@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use crate::commands::agents::AgentsCommand;
 use crate::commands::api::ApiCommand;
 use crate::commands::approvals::ApprovalsCommand;
+use crate::commands::auto_mode::AutoModeCommand;
 use crate::commands::cloud::CloudCommand;
 use crate::commands::config::ConfigCommand;
 use crate::commands::daemon::DaemonCommand;
@@ -177,6 +178,11 @@ pub(crate) enum Command {
     Permissions {
         #[command(subcommand)]
         command: PermissionsCommand,
+    },
+    /// The rules version 2 of the auto-mode classifier judges by, as JSON.
+    AutoMode {
+        #[command(subcommand)]
+        command: AutoModeCommand,
     },
     /// The throwaway sandbox: run one command in a disposable copy of a folder.
     Sandbox {

@@ -6,8 +6,8 @@ use std::path::Path;
 
 use imperium_api::{PermissionMode, PermissionRule, RuleAction, SubagentPush};
 use imperium_policy::permissions::{
-    CallKind, Caller, Decision, OptIns, Permissions, Refusal, SharedLists, SharedRules, Target,
-    parse_lists, refuse_writes_under,
+    AutoAllowRules, CallKind, Caller, Decision, OptIns, Permissions, Refusal, SharedLists,
+    SharedRules, Target, parse_lists, refuse_writes_under,
 };
 use imperium_policy::rules::RuleSet;
 
@@ -1062,4 +1062,41 @@ fn the_pipeline_decides_steps_one_to_nine_before_any_allow_rule() {
     ));
     assert_eq!(decision(&asked, "git status"), ASK_EVERY_TIME);
     assert_eq!(decision(&asked, "cargo build"), ASK_EVERY_TIME);
+}
+
+/// Version 2 of the auto-mode classifier: broad allow rules wait while the session is in `auto`,
+/// and decide again as soon as it leaves; deny and ask rules hold throughout.
+#[test]
+fn broad_allow_rules_wait_while_a_version_2_session_is_in_auto() {
+    let with = |auto_allows| {
+        Permissions::default()
+            .with_user_lists(SharedLists::new(lists(
+                &["Bash(python3 *)", "Bash(cargo test *)"],
+                &["Bash(git push *)"],
+                &["Bash(npm publish *)"],
+            )))
+            .with_auto_allows(auto_allows)
+            .with_mode(PermissionMode::Auto)
+    };
+    // Version 1 changes nothing, and is what a session has unless it is told otherwise.
+    assert_eq!(AutoAllowRules::default(), AutoAllowRules::All);
+    let v1 = with(AutoAllowRules::All);
+    assert_eq!(decision(&v1, "python3 tool.py"), RUN);
+    assert_eq!(decision(&v1, "cargo test --all"), RUN);
+
+    let narrow = with(AutoAllowRules::Narrow);
+    assert_eq!(decision(&narrow, "python3 tool.py"), ASK);
+    assert_eq!(decision(&narrow, "cargo test --all"), RUN);
+    let none = with(AutoAllowRules::NoCommands);
+    assert_eq!(decision(&none, "cargo test --all"), ASK);
+    for permissions in [&narrow, &none] {
+        assert_eq!(decision(permissions, "git push origin x"), ASK_EVERY_TIME);
+        assert_eq!(
+            decision(permissions, "npm publish ."),
+            Decision::Refuse(Refusal::Rule)
+        );
+        permissions.set_mode(PermissionMode::Default);
+        assert_eq!(decision(permissions, "python3 tool.py"), RUN);
+        assert_eq!(decision(permissions, "cargo test --all"), RUN);
+    }
 }
