@@ -128,6 +128,7 @@ method pool.pair_accept
 method pool.pair_begin
 method pool.peers
 method pool.revoke
+method pool.status
 method pool.worker.enable
 method pool.worker.pause
 method pool.worker.status

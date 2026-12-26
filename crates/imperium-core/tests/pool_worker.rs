@@ -16,7 +16,7 @@ use futures_util::{SinkExt, StreamExt};
 use imperium_config::{MemorySecrets, Paths, SecretName, SecretStore};
 use imperium_core::DaemonState;
 use imperium_core::pool::{self, CODE_LIFETIME};
-use imperium_protocol::methods::{PoolRight, PoolUnavailable, PoolWorker};
+use imperium_protocol::methods::{PoolRight, PoolUnavailable, PoolWorkerMode};
 use imperium_remote_proto::keys::{NoiseKeypair, NoisePublicKey};
 use imperium_remote_proto::noise::{Channel, Initiator, Mode};
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ impl Computer {
         on.addresses[0].parse().unwrap()
     }
 
-    async fn turn_off(&self) -> PoolWorker {
+    async fn turn_off(&self) -> PoolWorkerMode {
         pool::enable(&self.daemon, false, None, None).await.unwrap()
     }
 
@@ -167,7 +167,7 @@ impl Caller {
             noise: handshake.finish(&reply).unwrap(),
             last_id: 0,
         };
-        caller.say(&json!({"type": "ping"})).await;
+        caller.say(&json!({"type": "beat", "seq": 1})).await;
         Some(caller)
     }
 
@@ -181,13 +181,13 @@ impl Caller {
         }
     }
 
-    /// The next message that is not a ping; `None` once the channel ended.
+    /// The next message that is not the channel's own upkeep; `None` once the channel ended.
     async fn hear(&mut self) -> Option<Value> {
         loop {
             let frame = frame(&mut self.socket).await?;
             if let Some(text) = self.noise.open(&frame).unwrap() {
                 let message: Value = serde_json::from_slice(&text).unwrap();
-                if message["type"] != "ping" {
+                if !["beat", "ack", "addresses"].contains(&message["type"].as_str().unwrap()) {
                     return Some(message);
                 }
             }

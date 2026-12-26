@@ -27,8 +27,9 @@ use tower_service::Service;
 
 use super::audit::Event;
 use super::channel::{Frames, Link, Message};
+use super::client::PATH;
 use super::desk::Desk;
-use super::pairing::{MAX_AUDITED_REFUSALS, PATH, own_tls};
+use super::pairing::{MAX_AUDITED_REFUSALS, own_tls};
 use super::peers::Peer;
 use super::{Pool, PoolError, bind_lan, is_lan};
 use crate::DaemonState;
@@ -155,8 +156,12 @@ async fn recognise(door: &Door, mut socket: WebSocket) -> Option<(Peer, Link<Web
     let mut link = Link { socket, noise };
     // The first handshake message can be a replay; only a message under the session's own keys
     // shows that the other computer is there.
+    // That message is its first beat, which is answered like any later one.
     match link.hear().await? {
-        Message::Ping if link.noise.is_confirmed() => Some((peer, link)),
+        Message::Beat { seq } if link.noise.is_confirmed() => link
+            .say(&Message::Ack { seq })
+            .await
+            .then_some((peer, link)),
         _ => None,
     }
 }

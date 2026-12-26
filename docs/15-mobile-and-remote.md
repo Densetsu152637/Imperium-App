@@ -152,14 +152,34 @@ On the computer that will take work run `imperium pool pair`: it shows a code th
 five minutes, and waits. On the computer that will send work run `imperium pool pair <code>` (`-`
 reads the code from standard input). A pairing goes one way; for the other direction pair again
 the other way round. `imperium pool peers` lists the paired computers and `imperium pool revoke
-<id>` takes a pairing back (`--right serves` or `--right uses` for one direction).
+<id>` takes a pairing back (`--right serves` or `--right uses` for one direction). No work is
+sent between them yet.
+
+The computer that sends work keeps a channel open to each one it was paired with. Each side says
+every ten seconds that it is there. `imperium pool status` (`pool.status`) lists the computers this
+one sends work to:
+
+- *connected*, with the round trip and what the other computer reports: its hardware, the models it
+  has loaded, its load, and whether it takes work now or why not;
+- *connecting*, before it was reached since the daemon started or its channel ended;
+- *lost*, when it missed three beats, or its channel ended and it could not be reached again. It is
+  still tried, after 1 second at first and then less often, down to once a minute.
+
+It is reached at the addresses its code held and those it reported since, the newest first, always
+under the keys pinned at pairing; an address off the local network is ignored. Reported addresses
+are used at once and written to disk at most once every ten seconds. The daemon opens
+these connections by itself when it starts, and only to computers you paired as ones to send work
+to. The one that takes work can only report: a call it tries to make ends the channel unanswered.
+
+A computer with worker mode on accepts that later connection, and says on each channel where it
+listens. It sends no report over it yet, so `imperium pool status` shows it *connected* without its
+hardware, models or load.
 
 **Worker mode** is whether a computer answers the paired ones that may send it work. It is off until
 its user runs `imperium pool worker on`, and `off` closes the listener and its connections. `pause`
 takes no work until `resume` but keeps the connections, and `status` shows which holds. It lasts
 while Imperium runs and comes back when the daemon starts again; a daemon that a command started
-ends, and worker mode with it, when nothing uses it. No work is sent yet: a paired computer can only
-ask for this one's status.
+ends, and worker mode with it, when nothing uses it.
 
 A computer that is on takes no work, and says why, while it is paused (`paused`), while one of the
 user's own sessions has a turn running or the machine is under load (`busy`), and on battery
@@ -189,8 +209,8 @@ load and `unavailable`, the reason it takes no work), `pool.heartbeat` and `pool
 answer `-32014` with the reason while it takes none, and otherwise that this version takes none yet.
 Every other method answers `-32005`; none reaches the daemon's own dispatcher.
 
-`pool.pair_begin`, `pool.pair_accept`, `pool.peers`, `pool.revoke`, `pool.worker.enable`,
-`pool.worker.pause` and `pool.worker.status` are the user's own calls: any other caller gets
+`pool.pair_begin`, `pool.pair_accept`, `pool.peers`, `pool.status`, `pool.revoke`,
+`pool.worker.enable`, `pool.worker.pause` and `pool.worker.status` are the user's own calls: any other caller gets
 `-32005`, and so does everyone on a server. A build without the `pool` feature answers every
 `pool.*` call with "not available in this build" and has no pool listener.
 

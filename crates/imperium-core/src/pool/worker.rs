@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use imperium_api::encoding::hex;
 use imperium_config::{SecretName, SecretStore};
-use imperium_protocol::methods::PoolWorker;
+use imperium_protocol::methods::PoolWorkerMode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -49,6 +49,13 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    /// Where the paired computers find the listener; empty while worker mode is off.
+    pub(super) fn reachable(&self) -> Vec<SocketAddr> {
+        self.address()
+            .map(pairing::lan_addresses)
+            .unwrap_or_default()
+    }
+
     pub(super) fn is_on(&self) -> bool {
         self.address().is_some()
     }
@@ -100,7 +107,7 @@ pub async fn enable(
     enabled: bool,
     listen: Option<SocketAddr>,
     on_battery: Option<bool>,
-) -> Result<PoolWorker, PoolError> {
+) -> Result<PoolWorkerMode, PoolError> {
     let pool = super::of(daemon)?;
     let changing = pool.worker.changing.lock().await;
     let mut state = pool.worker.state();
@@ -143,7 +150,7 @@ pub async fn enable(
 
 /// Takes no work until resumed, or takes it again. The channels stay open. A pause holds for this
 /// daemon even when it could not be saved.
-pub async fn pause(daemon: &Arc<DaemonState>, paused: bool) -> Result<PoolWorker, PoolError> {
+pub async fn pause(daemon: &Arc<DaemonState>, paused: bool) -> Result<PoolWorkerMode, PoolError> {
     let pool = super::of(daemon)?;
     let changing = pool.worker.changing.lock().await;
     let mut state = pool.worker.state();
@@ -158,14 +165,14 @@ pub async fn pause(daemon: &Arc<DaemonState>, paused: bool) -> Result<PoolWorker
 }
 
 /// Worker mode as it is.
-pub fn status(daemon: &Arc<DaemonState>) -> Result<PoolWorker, PoolError> {
+pub fn status(daemon: &Arc<DaemonState>) -> Result<PoolWorkerMode, PoolError> {
     Ok(describe(daemon, &super::of(daemon)?))
 }
 
-fn describe(daemon: &DaemonState, pool: &Pool) -> PoolWorker {
+fn describe(daemon: &DaemonState, pool: &Pool) -> PoolWorkerMode {
     let state = pool.worker.state();
     let address = pool.worker.address();
-    PoolWorker {
+    PoolWorkerMode {
         enabled: address.is_some(),
         addresses: address
             .map(pairing::lan_addresses)

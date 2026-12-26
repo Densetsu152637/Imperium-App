@@ -27,36 +27,28 @@ use imperium_protocol::methods::{PoolPeer, PoolRight};
 use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair, NoisePublicKey, PairingSecret, Psk};
 use imperium_remote_proto::limits::MAX_NOISE_MESSAGE;
 use imperium_remote_proto::noise::{Initiator, Mode, Responder};
-use rustls::pki_types::ServerName;
-use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 use tokio::time::timeout;
-use tokio_rustls::TlsConnector;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::audit::Event;
 use super::channel::{Client, Frames, Link, Message};
-use super::{Pool, PoolError, about, bind_lan, is_lan, lock};
+use super::client::{HANDSHAKE, PATH, connect};
+use super::peers::Reach;
+use super::{Pool, PoolError, about, bind_lan, is_lan, lock, plain};
 use crate::DaemonState;
 use crate::tls_listener::{self, TlsServer};
 
 /// How long a code can be used.
 pub const CODE_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-/// The one path the pool's listeners serve.
-pub(super) const PATH: &str = "/pool";
-/// How long a computer that connected has to prove it holds the code.
-const HANDSHAKE: Duration = Duration::from_secs(10);
-/// How long one of a code's addresses is tried.
-const CONNECT: Duration = Duration::from_secs(3);
 /// Connections that may be proving themselves at once.
 const MAX_ATTEMPTS: usize = 8;
 /// Refused connections written to the audit log for one code, so that a flood of them cannot
 /// push out the older lines.
 pub(super) const MAX_AUDITED_REFUSALS: u32 = 5;
-/// Addresses a code may hold.
-const MAX_ADDRESSES: usize = 8;
+/// Addresses a code may hold, and a paired computer's record.
+pub(super) const MAX_ADDRESSES: usize = 8;
 
 /// What a code starts with, its format's version included.
 const PREFIX: &str = "imperium-pool-1:";
@@ -399,16 +391,20 @@ pub async fn accept(daemon: &Arc<DaemonState>, code: &str) -> Result<PoolPeer, P
     if key.public() == code.worker {
         return Err(PoolError::OwnCode);
     }
-    let socket = connect(&code).await?;
+    let socket = connect(&code.tls_pin(), &code.addresses)
+        .await
+        .map_err(PoolError::Unreachable)?;
     let (name, mut link) = timeout(HANDSHAKE, introduce(&key, &code, socket))
         .await
         .ok()
         .flatten()
         .ok_or(PoolError::Refused)?;
     let right = PoolRight::Uses;
-    let granted = pool
-        .peers
-        .grant(&code.worker, &name, right, Some(code.tls_pin()));
+    let reach = Reach {
+        tls_pin: code.tls_pin(),
+        addresses: code.addresses,
+    };
+    let granted = pool.peers.grant(&code.worker, &name, right, Some(reach));
     let peer = match granted {
         Ok(peer) => peer,
         Err(error) => {
@@ -419,45 +415,9 @@ pub async fn accept(daemon: &Arc<DaemonState>, code: &str) -> Result<PoolPeer, P
     };
     pool.audit
         .record(Event::Paired, Some(about(&peer, right)), None);
+    pool.forget_failures(&peer.id);
     pool.open_channel(peer.clone(), right, link, None);
     Ok(pool.describe(&peer))
-}
-
-/// A WebSocket to the first of the code's addresses that answers with the pinned key.
-async fn connect(code: &PairingCode) -> Result<Client, PoolError> {
-    let config =
-        tls_listener::spki_pinned_client_config(&code.tls_pin(), &[&rustls::version::TLS13]);
-    let tls = TlsConnector::from(config);
-    let mut why = String::new();
-    for address in &code.addresses {
-        why = match timeout(CONNECT, open(&tls, *address)).await {
-            Ok(Ok(socket)) => return Ok(socket),
-            Ok(Err(error)) => format!("{address}: {error}"),
-            Err(_) => format!("{address}: no answer"),
-        };
-    }
-    Err(PoolError::Unreachable(why))
-}
-
-async fn open(tls: &TlsConnector, address: SocketAddr) -> Result<Client, String> {
-    let tcp = TcpStream::connect(address)
-        .await
-        .map_err(|error| error.to_string())?;
-    let stream = tls
-        .connect(ServerName::from(address.ip()), tcp)
-        .await
-        .map_err(|error| error.to_string())?;
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_NOISE_MESSAGE))
-        .max_frame_size(Some(MAX_NOISE_MESSAGE));
-    tokio_tungstenite::client_async_with_config(
-        format!("wss://{address}{PATH}"),
-        stream,
-        Some(config),
-    )
-    .await
-    .map(|(socket, _)| socket)
-    .map_err(|error| error.to_string())
 }
 
 /// The handshake on the side that entered the code: the name the other computer gives and the
@@ -492,11 +452,11 @@ pub(super) fn own_name() -> String {
 /// A computer's name as it is kept and shown: short, and without control characters, since it is
 /// printed to a terminal and may come from the other side.
 fn tidy(name: &str) -> String {
-    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
-    match name.trim() {
-        "" => "unnamed computer".to_string(),
-        name => name.to_string(),
+    let name = plain(name, 64);
+    if name.is_empty() {
+        return "unnamed computer".to_string();
     }
+    name
 }
 
 #[cfg(test)]

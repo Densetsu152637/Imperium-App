@@ -338,6 +338,13 @@ async fn the_user_pairs_lists_and_revokes_over_the_protocol() {
     assert_eq!(listed["pairing_open"], false, "{listed}");
     assert_eq!(listed["peers"][0]["serves"], true, "{listed}");
 
+    // Only the side that sends work has a worker, connected over the channel the pairing left.
+    let status = call(&mut here, 5, "pool.status", json!({})).await;
+    assert_eq!(status["workers"][0]["id"], paired["peer"]["id"], "{status}");
+    assert_eq!(status["workers"][0]["state"], "connected", "{status}");
+    let none = call(&mut there, 5, "pool.status", json!({})).await;
+    assert_eq!(none, json!({"workers": []}));
+
     let id = json!({"id": paired["peer"]["id"], "right": "uses"});
     let revoked = call(&mut here, 3, "pool.revoke", id).await;
     assert_eq!(revoked["found"], true, "{revoked}");

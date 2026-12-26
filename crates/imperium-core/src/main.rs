@@ -362,6 +362,11 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         Ok(None) => {}
         Err(error) => tracing::error!(%error, "worker mode did not start"),
     }
+    // Connects only to computers the user paired as ones to send work to, on the local network.
+    #[cfg(feature = "pool")]
+    if let Err(error) = imperium_core::pool::start(&daemon) {
+        tracing::error!(%error, "the machine pool is off");
+    }
     daemon.start_load_monitor();
     daemon.start_project_agents();
     daemon.start_initiative();

@@ -1953,7 +1953,7 @@ mod tests {
     /// The user-only access calls: each hands out or changes a way into this machine.
     fn user_only_calls() -> Vec<(&'static str, Value)> {
         use imperium_protocol::methods::{
-            PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolWorkerEnable,
+            PoolPairAccept, PoolPairBegin, PoolPeers, PoolRevoke, PoolStatus, PoolWorkerEnable,
             PoolWorkerPause, PoolWorkerStatus,
         };
         vec![
@@ -1993,6 +1993,7 @@ mod tests {
             (PoolPairBegin::NAME, json!({"listen": "127.0.0.1:0"})),
             (PoolPairAccept::NAME, json!({"code": "imperium-pool-1:x"})),
             (PoolPeers::NAME, json!({})),
+            (PoolStatus::NAME, json!({})),
             (PoolRevoke::NAME, json!({"id": "d1"})),
             // Whether this machine takes work at all.
             (

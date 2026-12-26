@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 
 use imperium_protocol::methods::{
     PoolPairAccept, PoolPairAcceptResult, PoolPairBegin, PoolPairBeginResult, PoolPeers,
-    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult, PoolWorkerEnable,
-    PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
+    PoolPeersParams, PoolPeersResult, PoolRevoke, PoolRevokeResult, PoolStatus, PoolStatusParams,
+    PoolStatusResult, PoolWorkerEnable, PoolWorkerPause, PoolWorkerStatus, PoolWorkerStatusParams,
 };
 
 use super::*;
@@ -71,6 +71,13 @@ impl Connection {
                 Ok(PoolPeersResult {
                     peers: pool.peers(),
                     pairing_open: pool.pairing_open(),
+                })
+            }),
+            PoolStatus::NAME => call::<PoolStatus>(c.params.take(), |_: PoolStatusParams| {
+                self.user_only("see the computers this one sends work to")?;
+                let pool = pool::of(&state).map_err(refused)?;
+                Ok(PoolStatusResult {
+                    workers: pool.workers(),
                 })
             }),
             PoolRevoke::NAME => call_later::<PoolRevoke, _>(c.params.take(), c.later, |params| {

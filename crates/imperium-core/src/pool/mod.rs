@@ -8,23 +8,27 @@
 //! name, and what is agreed is kept in `<data>/pool/` ([`peers`], [`audit`]).
 //!
 //! The connection a pairing was made over stays open as its channel ([`channel`]) until either
-//! side takes the right away, the network drops it or a daemon stops. It carries only that.
+//! side takes the right away, the network drops it or a daemon stops. No call of the daemon's
+//! protocol can arrive on any channel, so a paired computer cannot act on this one through it.
 //!
 //! With worker mode on ([`worker`], off until the user turns it on) this computer listens for the
-//! paired ones with the right `serves` ([`listener`]) and answers their few `pool.*` requests
-//! ([`desk`]). No call of the daemon's protocol can arrive on any channel, so a paired computer
-//! cannot act on this one through it. Nothing here opens a connection by itself, and nothing goes
-//! past the local network ([`is_lan`]).
+//! paired ones with the right `serves` ([`listener`]), answers their few `pool.*` requests
+//! ([`desk`]) and says on each channel where it listens. The computer that sends work opens a
+//! channel again ([`client`]) to each one the user paired it with as such, and to nothing else,
+//! and keeps what those report ([`presence`]). Nothing goes past the local network ([`is_lan`]).
 
 mod audit;
 mod availability;
 mod channel;
+mod client;
 mod desk;
 mod listener;
 mod pairing;
 mod peers;
+mod presence;
 mod worker;
 
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -37,13 +41,16 @@ use imperium_protocol::methods::{PoolPeer, PoolRight};
 use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 use crate::DaemonState;
 use crate::tls_listener::TlsError;
 use audit::{About, Audit, Event};
+pub use client::start;
 use desk::Desk;
 pub use pairing::{CODE_LIFETIME, PairingCode, accept, begin};
 use peers::{Peer, Peers};
+use presence::{AddressSaves, Live, Seen};
 pub use worker::{enable, pause, resume, status};
 
 /// The secret that holds this computer's Noise private key.
@@ -128,6 +135,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Text from another computer as it is kept and shown: at most `max` characters, none of them a
+/// control character, since it is printed to a terminal.
+fn plain(text: &str, max: usize) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).take(max).collect();
+    text.trim().to_string()
+}
+
 /// What [`Pool::revoke`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Revoked {
@@ -144,10 +158,12 @@ struct OpenChannel {
     /// It came in through the pool listener, so it ends with worker mode.
     through_listener: bool,
     close: oneshot::Sender<oneshot::Sender<bool>>,
+    live: Live,
 }
 
 /// One daemon's side of the pool.
 pub struct Pool {
+    owner: Weak<DaemonState>,
     peers: Peers,
     audit: Audit,
     key: Mutex<Option<Arc<NoiseKeypair>>>,
@@ -155,6 +171,12 @@ pub struct Pool {
     offer: Mutex<Option<pairing::OpenOffer>>,
     channels: Mutex<Vec<OpenChannel>>,
     last_number: Mutex<u64>,
+    /// By computer, those this one sends work to. Locked after `channels`, as is `reaching`.
+    seen: Mutex<HashMap<String, Seen>>,
+    /// The computers a task is trying to reach now, so that each has one at most.
+    reaching: Mutex<HashSet<String>>,
+    /// When the addresses that computers reported were last written, and whether they are due.
+    address_saves: Mutex<AddressSaves>,
     worker: worker::Worker,
 }
 
@@ -170,20 +192,28 @@ pub fn of(daemon: &Arc<DaemonState>) -> Result<Arc<Pool>, PoolError> {
         return Ok(Arc::clone(pool));
     }
     let dir = daemon.data_dir().join("pool");
-    let pool = Arc::new(Pool {
-        peers: Peers::load(dir.join("peers.json"))?,
-        audit: Audit::new(dir),
-        key: Mutex::new(None),
-        offer: Mutex::new(None),
-        channels: Mutex::new(Vec::new()),
-        last_number: Mutex::new(0),
-        worker: worker::Worker::default(),
-    });
+    let pool = Arc::new(Pool::load(dir, owner.clone())?);
     pools.push((owner, Arc::clone(&pool)));
     Ok(pool)
 }
 
 impl Pool {
+    fn load(dir: PathBuf, owner: Weak<DaemonState>) -> Result<Self, PoolError> {
+        Ok(Pool {
+            owner,
+            peers: Peers::load(dir.join("peers.json"))?,
+            audit: Audit::new(dir),
+            key: Mutex::new(None),
+            offer: Mutex::new(None),
+            channels: Mutex::new(Vec::new()),
+            last_number: Mutex::new(0),
+            worker: worker::Worker::default(),
+            seen: Mutex::new(HashMap::new()),
+            reaching: Mutex::new(HashSet::new()),
+            address_saves: Mutex::new(AddressSaves::default()),
+        })
+    }
+
     pub fn peers(&self) -> Vec<PoolPeer> {
         self.peers
             .list()
@@ -305,7 +335,8 @@ impl Pool {
     }
 
     /// Keeps `link` open as the channel of `peer` for `right`, in place of an earlier one. One
-    /// from the pool listener has a `desk`, which answers its requests.
+    /// from the pool listener has a `desk`, which answers its requests. When it is lost and this
+    /// computer sends work to that one, it is opened again.
     ///
     /// The channel is listed before the right is looked at, and [`Pool::revoke`] takes the right
     /// before it looks at the list, so a revocation at the same moment always closes it. Turning
@@ -327,11 +358,13 @@ impl Pool {
             right,
             through_listener: desk.is_some(),
             close,
+            live: Live::default(),
         });
         let pool = Arc::clone(self);
         tokio::spawn(async move {
             let audit = |event, note| pool.audit.record(event, Some(about(&peer, right)), note);
             audit(Event::ChannelOpened, None);
+            let opened = Instant::now();
             let end = if !pool.peers.has(&peer.id, right) {
                 // Revoked while the pairing was finishing: the other side has its half by now.
                 channel::tell_revoked(link, closing).await
@@ -339,10 +372,24 @@ impl Pool {
                 channel::End::Replaced
             } else {
                 let drop_half = || pool.revoked_by_peer(&peer, right);
-                channel::hold(link, closing, drop_half, desk).await
+                let news = |news| pool.heard(number, &peer.id, right, news);
+                // Only the side that takes work says where it listens.
+                let listening = || match right {
+                    PoolRight::Serves => pool.worker.reachable(),
+                    PoolRight::Uses => Vec::new(),
+                };
+                channel::hold(link, closing, drop_half, desk, listening, news).await
             };
             audit(Event::ChannelClosed, Some(end.as_str()));
+            let lost = right == PoolRight::Uses
+                && matches!(end, channel::End::Silent | channel::End::Lost);
+            if lost {
+                pool.count_loss(&peer.id, end, opened.elapsed());
+            }
             lock(&pool.channels).retain(|channel| channel.number != number);
+            if lost {
+                client::keep(&pool, peer.id);
+            }
         });
     }
 }
@@ -359,6 +406,9 @@ fn about(peer: &Peer, right: PoolRight) -> About<'_> {
 mod tests {
     use super::*;
     use imperium_config::MemorySecrets;
+    use imperium_protocol::methods::{
+        PoolWorker, PoolWorkerLoad, PoolWorkerReport, PoolWorkerState,
+    };
     use imperium_remote_proto::keys::PairingSecret;
     use imperium_remote_proto::noise::{Initiator, Mode, Responder};
     use tokio::sync::mpsc;
@@ -391,15 +441,7 @@ mod tests {
     }
 
     fn pool(dir: &std::path::Path) -> Pool {
-        Pool {
-            peers: Peers::load(dir.join("peers.json")).unwrap(),
-            audit: Audit::new(dir.to_path_buf()),
-            key: Mutex::new(None),
-            offer: Mutex::new(None),
-            channels: Mutex::new(Vec::new()),
-            last_number: Mutex::new(0),
-            worker: worker::Worker::default(),
-        }
+        Pool::load(dir.to_path_buf(), Weak::new()).unwrap()
     }
 
     #[test]
@@ -481,5 +523,133 @@ mod tests {
 
         assert!(revoked.found && revoked.peer_told);
         assert!(other.await.unwrap(), "the other computer heard it");
+    }
+
+    /// A pool with one computer, `peer`, that this one sends work to, and a channel to it whose
+    /// other end the test holds.
+    fn with_worker(dir: &std::path::Path) -> (Arc<Pool>, channel::Link<Pipe>) {
+        let recorded = serde_json::json!([{
+            "id": "peer", "key": "00", "name": "other", "serves": false, "uses": true,
+            "paired_at": "2026-01-01T00:00:00Z",
+        }]);
+        std::fs::write(dir.join("peers.json"), recorded.to_string()).unwrap();
+        let pool = Arc::new(pool(dir));
+        let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
+        let (ours, theirs) = links();
+        pool.open_channel(peer, PoolRight::Uses, ours, None);
+        (pool, theirs)
+    }
+
+    /// The one worker of `pool`.
+    fn worker(pool: &Pool) -> PoolWorker {
+        let mut workers = pool.workers();
+        assert_eq!(workers.len(), 1, "{workers:?}");
+        workers.remove(0)
+    }
+
+    /// The clock is the test's: it moves only when every task waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_worker_that_stops_is_shown_lost_after_three_beats() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, mut theirs) = with_worker(dir.path());
+        // Beats at 0, 10 and 20 s, then nothing, though its end stays open.
+        for seq in 1..=3 {
+            assert!(theirs.say(&channel::Message::Beat { seq }).await);
+            tokio::time::sleep(channel::BEAT).await;
+            assert_eq!(worker(&pool).state, PoolWorkerState::Connected);
+        }
+        // Now 30 s: the beats of 30, 40 and 50 s do not come.
+        tokio::time::sleep(channel::BEAT * 2 - Duration::from_secs(1)).await;
+        assert_eq!(worker(&pool).state, PoolWorkerState::Connected);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let lost = worker(&pool);
+        assert_eq!(lost.state, PoolWorkerState::Lost);
+        assert!(lost.last_heard.is_some());
+        assert!(!pool.peers()[0].connected);
+        let log = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
+        assert!(log.contains("missed 3 beats"), "{log}");
+        drop(theirs);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_worker_is_shown_with_its_round_trip_and_what_it_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, mut theirs) = with_worker(dir.path());
+        let first = theirs.hear().await;
+        assert_eq!(first, Some(channel::Message::Beat { seq: 1 }));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        theirs.say(&channel::Message::Ack { seq: 1 }).await;
+        let report = PoolWorkerReport {
+            cpu: "a cpu\u{1b}[2J".into(),
+            cpu_cores: 16,
+            memory_mb: 65_536,
+            gpus: vec![],
+            models: vec!["m".repeat(500); 500],
+            load: PoolWorkerLoad::Busy,
+            available: false,
+            reason: Some("its user is working\n".into()),
+        };
+        theirs
+            .say(&channel::Message::Report(Box::new(report)))
+            .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let seen = worker(&pool);
+        let round_trip = seen.round_trip_us.unwrap();
+        assert!((5_000..50_000).contains(&round_trip), "{round_trip}");
+        let report = seen.report.unwrap();
+        // It is printed to a terminal and kept in memory, so it is cut to size.
+        assert_eq!(report.cpu, "a cpu[2J");
+        assert_eq!(report.reason.as_deref(), Some("its user is working"));
+        assert!(report.models.len() <= 64 && report.models[0].len() <= 128);
+
+        // What it said goes with the channel.
+        drop(theirs);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let lost = worker(&pool);
+        assert_eq!(lost.state, PoolWorkerState::Lost);
+        assert!(lost.report.is_none() && lost.round_trip_us.is_none());
+    }
+
+    /// The other computer decides how often it reports an address, but not how often this one
+    /// writes to its disk.
+    #[tokio::test(start_paused = true)]
+    async fn a_flood_of_new_addresses_is_saved_once_a_beat_and_the_last_one_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, mut theirs) = with_worker(dir.path());
+        let address = |n: u8| -> SocketAddr { format!("10.0.0.{n}:7000").parse().unwrap() };
+        let on_disk = || std::fs::read_to_string(dir.path().join("peers.json")).unwrap();
+        let (mut text, mut saves) = (on_disk(), 0);
+        // One second: within the first beat. Every list differs, so every save would show.
+        for n in 1..=100 {
+            let addresses = vec![address(n)];
+            let moved = channel::Message::Addresses { addresses };
+            assert!(theirs.say(&moved).await);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let now = on_disk();
+            saves += usize::from(now != text);
+            text = now;
+        }
+        assert_eq!(saves, 1);
+        // A new attempt to reach it would already use the last one.
+        let known = pool.peers.with("peer", PoolRight::Uses).unwrap();
+        assert_eq!(known.addresses[0], address(100));
+
+        tokio::time::sleep(channel::BEAT).await;
+        let kept = Peers::load(dir.path().join("peers.json")).unwrap().list();
+        assert_eq!(kept, pool.peers.list());
+        assert_eq!(kept[0].addresses[0], address(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_computer_that_sends_work_cannot_report_as_if_it_took_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, _theirs) = with_worker(dir.path());
+        let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
+        let addresses = vec!["192.168.1.9:1".parse().unwrap()];
+        let news = channel::News::Addresses(addresses);
+        assert!(!pool.heard(0, &peer.id, PoolRight::Serves, news));
+        let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
+        assert!(peer.addresses.is_empty());
     }
 }

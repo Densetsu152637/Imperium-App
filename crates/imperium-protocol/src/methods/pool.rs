@@ -103,6 +103,97 @@ pub struct PoolPeersResult {
     pub pairing_open: bool,
 }
 
+/// `pool.status`: the computers this one sends work to, and whether each can be reached now.
+#[derive(Debug)]
+pub struct PoolStatus;
+
+impl Method for PoolStatus {
+    const NAME: &'static str = "pool.status";
+    type Params = PoolStatusParams;
+    type Result = PoolStatusResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolStatusParams {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolStatusResult {
+    pub workers: Vec<PoolWorker>,
+}
+
+/// Whether a computer that takes work is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PoolWorkerState {
+    /// Not reached yet since this daemon started or since its last channel ended.
+    Connecting,
+    Connected,
+    /// It fell silent, or could not be reached. It is still tried.
+    Lost,
+}
+
+/// How busy a computer that takes work is, by its own account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PoolWorkerLoad {
+    Quiet,
+    Busy,
+    Saturated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorker {
+    /// The fingerprint of its key, as in `pool.peers`.
+    pub id: String,
+    pub name: String,
+    pub state: PoolWorkerState,
+    /// When it last said anything; absent when it has not since this daemon started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_heard: Option<String>,
+    /// The latest round trip to it in microseconds, while it is connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub round_trip_us: Option<u32>,
+    /// What it last said of itself, while it is connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub report: Option<PoolWorkerReport>,
+}
+
+/// What a computer that takes work says of itself: its own account, for display and placement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorkerReport {
+    pub cpu: String,
+    pub cpu_cores: u32,
+    #[ts(type = "number")]
+    pub memory_mb: u64,
+    pub gpus: Vec<PoolWorkerGpu>,
+    /// The local models it has loaded.
+    pub models: Vec<String>,
+    pub load: PoolWorkerLoad,
+    /// Whether it takes work now.
+    pub available: bool,
+    /// Why it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PoolWorkerGpu {
+    pub name: String,
+    #[ts(type = "number")]
+    pub memory_mb: u64,
+}
+
 /// `pool.revoke`: take a right from a paired computer, or unpair it.
 #[derive(Debug)]
 pub struct PoolRevoke;
@@ -152,7 +243,7 @@ pub enum PoolUnavailable {
 /// Worker mode: whether this computer answers the paired ones that may send it work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct PoolWorker {
+pub struct PoolWorkerMode {
     pub enabled: bool,
     /// Where it listens for them; empty when it does not.
     pub addresses: Vec<String>,
@@ -172,7 +263,7 @@ pub struct PoolWorkerEnable;
 impl Method for PoolWorkerEnable {
     const NAME: &'static str = "pool.worker.enable";
     type Params = PoolWorkerEnableParams;
-    type Result = PoolWorker;
+    type Result = PoolWorkerMode;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -197,7 +288,7 @@ pub struct PoolWorkerPause;
 impl Method for PoolWorkerPause {
     const NAME: &'static str = "pool.worker.pause";
     type Params = PoolWorkerPauseParams;
-    type Result = PoolWorker;
+    type Result = PoolWorkerMode;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -213,7 +304,7 @@ pub struct PoolWorkerStatus;
 impl Method for PoolWorkerStatus {
     const NAME: &'static str = "pool.worker.status";
     type Params = PoolWorkerStatusParams;
-    type Result = PoolWorker;
+    type Result = PoolWorkerMode;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

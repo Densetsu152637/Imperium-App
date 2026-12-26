@@ -161,7 +161,7 @@ impl Desk {
 }
 
 /// [`Desk::news`] of the desk, if there is one.
-pub(super) async fn news(desk: &mut Option<Desk>) -> Value {
+pub(super) async fn notice(desk: &mut Option<Desk>) -> Value {
     match desk {
         Some(desk) => desk.news().await,
         None => std::future::pending().await,
