@@ -126,6 +126,7 @@ impl ChatClient for Endpoint {
                 },
                 logprobs: self.logprobs.clone(),
                 enforced: self.support.schema.filter(|_| seam.schema.is_some()),
+                effort: None,
             })
         })
     }

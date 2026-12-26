@@ -99,6 +99,19 @@ fn tool_call(name: &str, arguments: &str) -> String {
     )
 }
 
+/// llama.cpp's answer when the chat template refuses an effort beside switched-off thinking, as
+/// Qwen4's does.
+fn refused_by_template(body: &Value) -> Option<axum::response::Response> {
+    let off = body["chat_template_kwargs"]["enable_thinking"] == json!(false);
+    let effort = body["reasoning_effort"].as_str().filter(|_| off)?;
+    let message = format!(
+        "Jinja Exception: Conflicting thinking settings: enable_thinking=false with reasoning_effort={effort}."
+    );
+    let error = json!({"error": {"code": 500, "message": message, "type": "server_error"}});
+    let status = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
+    Some((status, axum::Json(error)).into_response())
+}
+
 /// An endpoint that replays `script` for the agent's own calls and answers the classifier's as
 /// `classifier` says.
 async fn fake(script: Vec<String>, classifier: Classifier) -> Fake {
@@ -137,7 +150,10 @@ async fn fake_with_subagent(
                     .to_string();
                 if system.starts_with("You are the permission classifier") {
                     let call = counted.fetch_add(1, Ordering::SeqCst);
-                    seen.lock().unwrap().push(body);
+                    seen.lock().unwrap().push(body.clone());
+                    if let Some(refusal) = refused_by_template(&body) {
+                        return refusal;
+                    }
                     return match classifier {
                         Classifier::Reply(text) => {
                             ([("content-type", "text/event-stream")], sse(&text)).into_response()
@@ -1268,7 +1284,8 @@ async fn a_thinking_local_classifier_is_asked_not_to_think_and_its_verdict_is_re
         body["chat_template_kwargs"]["enable_thinking"], false,
         "{body}"
     );
-    assert_eq!(body["reasoning_effort"], "low", "{body}");
+    // An effort beside it is a contradiction to some chat templates, and refused.
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
     assert!(body["max_tokens"].as_u64().unwrap() >= 1024, "{body}");
 }
 

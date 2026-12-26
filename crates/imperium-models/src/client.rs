@@ -76,8 +76,7 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
         Box::pin(async move {
             Ok(SeamCompletion {
                 completion: self.stream_deltas(request, on_delta).await?,
-                logprobs: None,
-                enforced: None,
+                ..SeamCompletion::default()
             })
         })
     }
@@ -539,7 +538,12 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
     builder.build().ok()
 }
 
-/// Whether `base_url` points at this machine, where a llama.cpp server may answer `/tokenize`.
+/// Whether `base_url` points at this machine, where a llama.cpp server may answer.
+pub(crate) fn on_this_machine(base_url: &str) -> bool {
+    loopback_addresses(base_url, &system_resolver).is_some()
+}
+
+/// [`on_this_machine`] with the addresses `resolve` gives.
 #[cfg(test)]
 fn is_loopback(base_url: &str, resolve: Resolver<'_>) -> bool {
     loopback_addresses(base_url, resolve).is_some()
