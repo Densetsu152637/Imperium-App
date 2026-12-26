@@ -234,7 +234,7 @@ pub fn rename_over(
                 (*info).Anonymous.Flags =
                     FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
             }
-            Way::Plain => (*info).Anonymous.ReplaceIfExists = true,
+            Way::Plain => (*info).Anonymous.ReplaceIfExists = 1,
         }
         (*info).RootDirectory = folder.as_raw_handle();
         (*info).FileNameLength = size_of_val(name.as_slice()) as u32;
@@ -289,7 +289,7 @@ pub fn discard(file: &std::fs::File) -> io::Result<()> {
     set_info(
         file,
         FileDispositionInfo,
-        &FILE_DISPOSITION_INFO { DeleteFile: true },
+        &FILE_DISPOSITION_INFO { DeleteFile: 1 },
     )
 }
 

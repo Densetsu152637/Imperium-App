@@ -102,7 +102,9 @@ fn is_running(system: &mut sysinfo::System, entry: &Entry) -> bool {
 /// Writes down a server the daemon just started, and forgets the ones that have ended.
 pub fn record(dir: &Path, pid: u32, how: Started) {
     let _exclusive = exclusive();
-    let mut system = sysinfo::System::new();
+    let Ok(mut system) = sysinfo::System::new() else {
+        return;
+    };
     let Some((started, name)) = identity(&mut system, pid) else {
         return;
     };
@@ -123,7 +125,10 @@ pub fn record(dir: &Path, pid: u32, how: Started) {
 /// touched, and, unless it was started in a unit, the recorded name.
 pub fn sweep(dir: &Path) -> usize {
     let _exclusive = exclusive();
-    let mut system = sysinfo::System::new();
+    // Without the process list nothing can be ended, so the ledger is kept for the next daemon.
+    let Ok(mut system) = sysinfo::System::new() else {
+        return 0;
+    };
     let mut ended = 0;
     for entry in read(dir) {
         if !is_running(&mut system, &entry) {

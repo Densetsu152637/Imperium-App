@@ -297,7 +297,9 @@ fn lan_addresses(bound: SocketAddr) -> Vec<SocketAddr> {
     if !bound.ip().is_unspecified() {
         return vec![bound];
     }
-    let networks = sysinfo::Networks::new_with_refreshed_list();
+    let Ok(networks) = sysinfo::Networks::new_with_refreshed_list() else {
+        return Vec::new();
+    };
     let mut ips: Vec<IpAddr> = networks
         .values()
         .flat_map(sysinfo::NetworkData::ip_networks)

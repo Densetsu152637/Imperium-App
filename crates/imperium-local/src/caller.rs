@@ -65,7 +65,10 @@ pub fn verdict_and_ssh() -> (Verdict, bool) {
 /// process list, so neither a moved data folder nor a daemon that does not answer makes it look
 /// absent.
 pub fn daemon_running() -> bool {
-    let mut system = System::new();
+    // A list that cannot be read may hide one, so a caller that cannot be placed stays refused.
+    let Ok(mut system) = System::new() else {
+        return true;
+    };
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
@@ -167,7 +170,8 @@ pub fn climb(mut pid: u32, lookup: impl Fn(u32) -> Option<Entry>) -> Climbed {
 
 /// The process table as it was when this was made.
 pub struct Table {
-    system: System,
+    /// `None` when the system could not be opened: the table is then empty.
+    system: Option<System>,
     /// The process of the Task Scheduler; `None` when it could not be asked.
     #[cfg(windows)]
     scheduler: OnceCell<Option<Option<u32>>>,
@@ -176,14 +180,16 @@ pub struct Table {
 impl Table {
     #[must_use]
     pub fn now() -> Self {
-        let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_environ(UpdateKind::Always)
-                .with_exe(UpdateKind::Always),
-        );
+        let mut system = System::new().ok();
+        if let Some(system) = &mut system {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing()
+                    .with_environ(UpdateKind::Always)
+                    .with_exe(UpdateKind::Always),
+            );
+        }
         Table {
             system,
             #[cfg(windows)]
@@ -195,8 +201,8 @@ impl Table {
     #[must_use]
     pub fn daemons(&self) -> Vec<u32> {
         self.system
-            .processes()
             .iter()
+            .flat_map(System::processes)
             .filter(|(_, process)| is_daemon(process.name(), process.exe()))
             .map(|(pid, _)| pid.as_u32())
             .collect()
@@ -204,7 +210,7 @@ impl Table {
 
     #[must_use]
     pub fn entry(&self, pid: u32) -> Option<Entry> {
-        let process = self.system.process(Pid::from_u32(pid))?;
+        let process = self.system.as_ref()?.process(Pid::from_u32(pid))?;
         let mark = format!("{SPAWNED_MARK}=");
         let name = process.name().to_string_lossy().to_ascii_lowercase();
         let entry = Entry {

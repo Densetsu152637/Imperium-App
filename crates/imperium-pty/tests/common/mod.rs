@@ -332,7 +332,7 @@ pub fn alive_threads(pid: u32) -> bool {
 pub fn ping_pids(marker: &str) -> Vec<u32> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-    let mut system = System::new();
+    let mut system = System::new().expect("the process list");
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,

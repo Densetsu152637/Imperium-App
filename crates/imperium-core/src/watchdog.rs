@@ -859,8 +859,15 @@ pub(crate) fn start(state: Arc<LimitsState>) {
     let started = std::thread::Builder::new()
         .name("imperium-watchdog".to_owned())
         .spawn(move || {
+            let system = match System::new() {
+                Ok(system) => system,
+                Err(error) => {
+                    tracing::warn!(%error, "resource caps: the low-memory watchdog could not start");
+                    return;
+                }
+            };
             let mut reader = SystemReader {
-                system: System::new(),
+                system,
                 data_dir: state.data_dir(),
                 gpus: None,
                 disks_read: None,

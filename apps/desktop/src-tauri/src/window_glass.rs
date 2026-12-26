@@ -42,7 +42,7 @@ fn material() -> Option<Material> {
     if cfg!(target_os = "macos") {
         Some(Material::Vibrancy)
     } else if cfg!(target_os = "windows") {
-        windows_material(sysinfo::System::kernel_version().as_deref())
+        windows_material(sysinfo::System::kernel_version().ok().as_deref())
     } else {
         None
     }
