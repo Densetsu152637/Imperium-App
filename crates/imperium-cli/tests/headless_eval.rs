@@ -476,6 +476,7 @@ async fn a_run_replays_subagents_and_prints_the_documented_json() {
         [
             "agent",
             "compactions",
+            "effort_sent",
             "endpoint_errors",
             "engine",
             "error",
