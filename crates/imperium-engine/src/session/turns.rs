@@ -290,6 +290,7 @@ impl Loop<'_> {
                                  or pick another model."
                             ),
                             stopped: None,
+                            reason: None,
                         },
                     );
                     shared.controls.set_turn_message(None);

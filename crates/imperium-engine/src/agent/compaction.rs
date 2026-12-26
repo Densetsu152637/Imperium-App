@@ -198,6 +198,7 @@ impl Agent {
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
             stopped: None,
+            reason: None,
         });
         Some(self.outcome(message, false, total))
     }

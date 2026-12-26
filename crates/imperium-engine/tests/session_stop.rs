@@ -585,7 +585,10 @@ async fn a_stop_cancels_every_branch_of_the_roots_harness_turn() {
 
     session.stop();
     let ended = until(&mut events, "root", root_turn_ended).await;
-    let SessionEvent::TurnFailed { message, stopped } = &ended.last().unwrap().event else {
+    let SessionEvent::TurnFailed {
+        message, stopped, ..
+    } = &ended.last().unwrap().event
+    else {
         panic!("the turn completed: {ended:?}");
     };
     // Stopped by the user, not failed: shown so, and the session stays paused as stopped.
@@ -1333,7 +1336,10 @@ async fn a_cancelled_harness_turn_carries_the_cause_of_the_stop() {
             session.resume_work();
         }
         let ended = until(&mut events, "root", root_turn_ended).await;
-        let SessionEvent::TurnFailed { message, stopped } = &ended.last().unwrap().event else {
+        let SessionEvent::TurnFailed {
+            message, stopped, ..
+        } = &ended.last().unwrap().event
+        else {
             panic!("the turn completed: {ended:?}");
         };
         assert_eq!(*stopped, Some(cause), "{message}");

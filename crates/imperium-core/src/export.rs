@@ -333,7 +333,9 @@ fn build(session_id: &str, title: &str, events: &[AgentEvent], subagents: bool) 
                         message: message.clone(),
                     })
             }
-            SessionEvent::TurnFailed { message, stopped } => {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } => {
                 let message = message.clone();
                 agents.get_mut(agent_id).unwrap().entries.push(
                     // A turn the user stopped did not fail.
@@ -877,6 +879,7 @@ mod tests {
                 SessionEvent::TurnFailed {
                     message: "cut short".into(),
                     stopped,
+                    reason: None,
                 },
             ));
             let transcript = build("s", "t", &events, true);

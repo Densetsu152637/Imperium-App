@@ -175,6 +175,7 @@ impl Agent {
         self.emit(SessionEvent::TurnFailed {
             message: message.clone(),
             stopped,
+            reason: None,
         });
         self.outcome(message, false, usage)
     }

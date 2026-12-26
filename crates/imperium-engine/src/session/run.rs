@@ -321,6 +321,7 @@ fn restore_root(
             SessionEvent::TurnFailed {
                 message: message.into(),
                 stopped: None,
+                reason: None,
             },
         );
     }
