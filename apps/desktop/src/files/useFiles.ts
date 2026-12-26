@@ -74,6 +74,8 @@ export type FilesModel = {
   copy(kind: CopyKind): void;
   /** Whether *Reveal in folder* can run: only in the desktop app, through its own `reveal_file`. */
   canReveal: boolean;
+  /** The files are a server's, so no folder of this computer holds them. */
+  onServer: boolean;
   /** Shows the open file selected in the system file manager. */
   reveal(): void;
   /** Reads the open file and the listed folders again. */
@@ -362,6 +364,7 @@ export function useFiles({ session, client, active }: { session: SessionState | 
     retry: refresh,
     copy,
     canReveal,
+    onServer: client?.daemon?.server === true,
     reveal,
     refreshAll: useCallback(() => {
       refresh();

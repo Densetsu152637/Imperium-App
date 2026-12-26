@@ -66,14 +66,17 @@ export function WorkspacesRootRow({
           disabled={progress !== null}
           aria-label={entry.label}
         />
-        <button
-          disabled={progress !== null}
-          onClick={() =>
-            void pickFolder("Move the working folders to").then((folder) => folder && void move(folder))
-          }
-        >
-          Choose folder…
-        </button>
+        {/* The picker shows this computer's folders, which are not a server's. */}
+        {client.daemon?.server !== true && (
+          <button
+            disabled={progress !== null}
+            onClick={() =>
+              void pickFolder("Move the working folders to").then((folder) => folder && void move(folder))
+            }
+          >
+            Choose folder…
+          </button>
+        )}
       </div>
       {progress && <span className="muted" role="status">{progress}</span>}
     </Row>

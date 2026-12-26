@@ -18,6 +18,7 @@ import { MergeDialog } from "../../sessions/MergeDialog";
 import { focusRow, moveTargets } from "../../sessions/moveSession";
 import { FirstUseTips } from "../../tour/FirstUseTips";
 import { Tour } from "../../tour/Tour";
+import { daemonKey } from "../../shared/ConnectionBanner";
 import type { AppModel } from "../useAppModel";
 
 /** What the dialogs take of the window. */
@@ -99,7 +100,7 @@ export function ModelDialogs({ app }: DialogsProps) {
   const { cloudPicker, setCloudPicker, showModelBrowser, setShowModelBrowser, modelDialog, setModelDialog, setLocalPageOpen, openLocalModels } = app.state.overlays;
   return (
     <>
-      {cloudPicker && cloudCall && (
+      {cloudPicker && cloudCall && client?.daemon?.server !== true && (
         <CloudModelPicker
           call={cloudCall}
           callAsUser={(method, params) => userCaller.call(method, params ?? {})}
@@ -109,6 +110,7 @@ export function ModelDialogs({ app }: DialogsProps) {
       )}
       {showModelBrowser && (
         <ModelBrowser
+          key={daemonKey(app.state.status)}
           client={client}
           listing={localModels}
           onClose={() => setShowModelBrowser(false)}
@@ -121,6 +123,7 @@ export function ModelDialogs({ app }: DialogsProps) {
       )}
       {modelDialog && (
         <ModelConfigDialog
+          key={daemonKey(app.state.status)}
           client={client}
           target={modelDialog}
           onClose={() => setModelDialog(null)}
@@ -152,7 +155,7 @@ export function EnvironmentDialog({ app }: DialogsProps) {
   if (!envWindow || !(envWindow.id === null || environments.some((env) => env.id === envWindow.id))) return null;
   return (
     <EnvironmentWindow
-      key={envWindow.id ?? "new"}
+      key={`${daemonKey(app.state.status)}:${envWindow.id ?? "new"}`}
       environment={environmentById(environments, envWindow.id)}
       client={client}
       confirmDelete={envWindow.confirmDelete}

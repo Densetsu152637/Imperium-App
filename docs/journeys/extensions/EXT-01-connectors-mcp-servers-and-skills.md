@@ -44,7 +44,7 @@ Edge and error branches
 | 5 | Timeout | "Error" with timeout text; adjust "Timeout (seconds)" |
 | 6 | Browser blocked | Use "Copy address" |
 | 8 | Server in use by a running session | Removal applies to new sessions; note shown |
-| 1 | Connected to a server (`daemon.server`) | Test, enable, save, add and remove act on the server. Sign in, Sign out, secret fields and "delete its saved secrets" are not shown, and a directory entry that needs a secret shows "Requires server secrets" |
+| 1 | Server mode (`daemon.server`) | Connectors and agent files are shown without the buttons that change them, and a notice says why and where to change them |
 | any | The window switches to another daemon while an action runs | The late result changes nothing there and starts no connection test |
 | any | Not connected | Empty state "Not connected - Connect to imperium-core to manage connectors." |
 
@@ -60,7 +60,8 @@ Variants
 
 What changed
 
-- 2026-12-27 68/4b records what a server connection offers and that a late result cannot reach another daemon.
+- 2026-12-27 #886 a server refuses connector and agent file changes from every connection, so they are shown without their buttons.
+- 2026-12-27 68/4b records that a late result cannot reach another daemon.
 - 2026-12-26 68/4b keeps manual test results separate from runtime errors in steps 5 and 8a.
 - 2026-12-26 68/4b adds the local runtime error to Installed and a deliberate cap clear when switching a local command to Remote URL.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.

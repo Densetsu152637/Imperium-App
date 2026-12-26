@@ -14,7 +14,7 @@ import { Notice } from "@imperium/ui";
 import { Spinner } from "../components/LoadingState";
 import type { DaemonClient } from "@imperium/client";
 import { pickFolder } from "../daemon/connection";
-import { callAsUser } from "../daemon/userCall";
+import { wideningCaller } from "../daemon/userCall";
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -24,12 +24,15 @@ function blockedReason(connected: boolean, localOff: boolean): string | null {
   return localOff ? "Turn on local models first" : null;
 }
 
+/** Why the folder picker is not offered on a server, and what to use instead. */
+export const MODEL_FOLDER_ON_SERVER = "The folder picker shows this computer. Type the server's folder in Settings → Models → Model folders.";
+
 /** Picks a folder and adds it to the model folders; resolves to the new listing, or null. */
 export async function addModelFolder(client: DaemonClient): Promise<LocalModelListResult | null> {
   const path = await pickFolder("Add a model folder");
   if (!path) return null;
-  // `models.folders` is the user's own setting: the app's own connection.
-  return callAsUser<LocalModelListResult>(client, "models.add_folder", { path });
+  // `models.folders` is the user's own setting.
+  return wideningCaller(client).call<LocalModelListResult>("models.add_folder", { path });
 }
 
 export function ModelSetup({
@@ -54,6 +57,7 @@ export function ModelSetup({
   const [note, setNote] = useState<string | null>(null);
   const [endpointOpen, setEndpointOpen] = useState(false);
 
+  const onServer = client?.daemon?.server === true;
   const addFolder = async () => {
     if (!client) return;
     setBusy(true);
@@ -92,7 +96,7 @@ export function ModelSetup({
           body="GGUF files, LM Studio or Hugging Face cache folders on this computer"
           action="Add folder"
           onAction={addFolder}
-          reason={blockedReason(client !== null, localOff) ?? (busy ? "A folder is being added" : null)}
+          reason={blockedReason(client !== null, localOff) ?? (onServer ? MODEL_FOLDER_ON_SERVER : null) ?? (busy ? "A folder is being added" : null)}
         />
         <SetupCard
           icon={Download}
@@ -202,15 +206,15 @@ function EndpointForm({ client, onAdded }: { client: DaemonClient; onAdded: (res
   const [error, setError] = useState<string | null>(null);
   const missing = !id.trim() || !baseUrl.trim();
   const missingId = useId();
+  const onServer = client.daemon?.server === true;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      // An endpoint (its URL and key, and maybe `models.default`) is the user's own to change:
-      // the app's own connection.
-      const result = await callAsUser<ModelAddEndpointResult>(client, "models.add_endpoint", {
+      // An endpoint (its URL and key, and maybe `models.default`) is the user's own to change.
+      const result = await wideningCaller(client).call<ModelAddEndpointResult>("models.add_endpoint", {
         id: id.trim(),
         base_url: baseUrl.trim(),
         api_key: apiKey || null,
@@ -240,15 +244,22 @@ function EndpointForm({ client, onAdded }: { client: DaemonClient; onAdded: (res
           required
         />
       </Field>
-      <Field label="API key">
-        <input
-          type="password"
-          value={apiKey}
-          placeholder="kept in the system keychain"
-          autoComplete="off"
-          onChange={(e) => setApiKey(e.target.value)}
-        />
-      </Field>
+      {onServer ? (
+        <p className="muted">
+          A server takes no key from here, so this connects an endpoint that needs none. Set up one with a key in the server's configuration
+          file, with a Docker secret.
+        </p>
+      ) : (
+        <Field label="API key">
+          <input
+            type="password"
+            value={apiKey}
+            placeholder="kept in the system keychain"
+            autoComplete="off"
+            onChange={(e) => setApiKey(e.target.value)}
+          />
+        </Field>
+      )}
       <Field label="Model">
         <input value={model} placeholder="openai/gpt-4.1-mini (optional)" spellCheck={false} onChange={(e) => setModel(e.target.value)} />
       </Field>

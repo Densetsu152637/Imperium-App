@@ -5,7 +5,7 @@
 
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 
-import { callAsUser } from "../daemon/userCall";
+import { fileCaller } from "../files/caller";
 import { readProjectLayout, sessionFor, type FileCaller, type ProjectLayoutRead } from "./projectFile";
 import { withRepoLayout, type Shapes } from "./shapes";
 
@@ -29,9 +29,7 @@ export function useRepoLayout(
       return;
     }
     let current = true;
-    // `files.*` are the user's own calls: inside the app they go through its own connection.
-    const caller: FileCaller = { call: (method, params) => callAsUser(client, method, params) };
-    void readProjectLayout(caller, sessionId).then((read) => {
+    void readProjectLayout(fileCaller(client), sessionId).then((read) => {
       if (!current) return;
       setState({ environment, read });
       setShapes((all) => withRepoLayout(all, environment, read.kind === "found" ? read.shape : null));

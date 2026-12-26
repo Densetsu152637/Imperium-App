@@ -515,9 +515,27 @@ offers session archiving and turning existing auto-merge off. The desktop omits 
 erasure, moves between projects, browser takeover, auto-merge enable and method selection,
 plugin and skill approval, mod trust, connector sign-in, and the container isolation tier.
 Branch merge previews and confirmations go to the selected server, and so do new sessions,
-messages, permission answers with their saved rules, approvals, mode changes, and confirmed
-commits and pull requests. Permissions, Budgets and the daemon settings only the user may change
-are shown read-only with the reason, since the desktop saves them on this computer's daemon alone.
+messages, permission answers with their saved rules, approvals, permission mode changes, and
+confirmed commits and pull requests. Environments and their agents, an agent's initiative, model
+settings, Permissions, Budgets, the undo of an agent's config change and most daemon settings are
+changed on the server too. Folders are typed there, since the system's picker shows this computer.
+
+Some calls a server refuses to every connection, because nobody can be told from a person there.
+The app leaves these out and says why: a session's chat or code mode, connectors, agent files, the
+Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's extra arguments,
+Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
+Change those on the server.
+
+What needs this computer is left out on a server too, with the reason: the Terminal panel,
+*Reveal in folder*, and attaching files with the paperclip or by dropping them. The app hands those
+files over as paths of this computer, which mean nothing on the server. Uploading them is a separate
+feature that is not built. A pasted image is uploaded and works, and so does `@` with a file of the
+project on the server.
+
+Each draft belongs to the daemon it was written for. Switching to another drops an unsaved
+environment, model form, setting or mod lookup. An unsent first message is kept per daemon, and an
+unsaved Permissions or Budgets draft can only be saved on its own. Losing the connection keeps them.
+
 While a server cannot be reached, the banner offers Retry, **Use local daemon** and **Server
 settings**.
 

@@ -31,7 +31,8 @@ export function ConnectorsWindow({
   /** Opens the Plugins window (marketplaces and plugin browse), which this one leaves. */
   onManagePlugins?: () => void;
 }) {
-  // A server answers connector changes on this window's own connection; the app's reaches only the local daemon.
+  // A server refuses connector changes to every connection, so its views offer none; it takes the
+  // switch of a plugin, which is a setting, on this window's own connection.
   const serverMode = client?.daemon?.server === true;
   const connectorCaller = client ? wideningCaller(client) : userCaller;
   const [tab, setTab] = useState<Tab>(initialTab);

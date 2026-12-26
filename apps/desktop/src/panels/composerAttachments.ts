@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { SessionAttachResult } from "@imperium/protocol";
 import { attachToSession } from "../daemon/userCall";
 import { addUploading, baseName, markFailed, markReady, pastedName, readBase64, thumbnail } from "../sessions/attachments";
@@ -18,6 +18,10 @@ export const chipKey = () => `chip-${nextKey()}`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Why the app does not attach files picked or dropped on a server: they arrive as this computer's paths. */
+export const ATTACH_ON_SERVER =
+  "Files on this computer cannot be attached on a server yet. Paste an image, or put the file in the project on the server and mention it with @.";
+
 
 
 type AttachmentParams = { name: string; path?: string; data?: string; mention?: boolean };
@@ -30,10 +34,14 @@ type AttachmentInputs = {
   setDragging: (value: boolean) => void;
   root: RefObject<HTMLDivElement | null>;
   picker: RefObject<HTMLInputElement | null>;
+  /** Files dropped on the composer are not attached: say why instead. */
+  onRefused: () => void;
 };
 
 /** Stages, uploads and drops files into the current session's attachments. */
-export function useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker }: AttachmentInputs) {
+export function useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker, onRefused }: AttachmentInputs) {
+  // A browser uploads the content, which a server takes; the app hands over a path of this computer.
+  const blocked = insideTauri() && client?.daemon?.server === true ? ATTACH_ON_SERVER : null;
   const stage = useCallback(
     async (key: string, params: AttachmentParams, preview?: string) => {
       if (!client) {
@@ -89,6 +97,7 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
   );
 
   const choose = async () => {
+    if (blocked !== null) return;
     if (insideTauri()) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const chosen = await open({ multiple: true, directory: false, title: "Attach files" });
@@ -99,15 +108,19 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
   };
 
 
-  useComposerDrop({ attachPaths, hidden, root, setDragging });
-  return { stage, attachFiles, choose };
+  useComposerDrop({ attachPaths, hidden, root, setDragging, refuse: blocked === null ? null : onRefused });
+  return { stage, attachFiles, choose, blocked };
 }
 
 type DropInputs = Pick<AttachmentInputs, "hidden" | "root" | "setDragging"> & {
   attachPaths: (paths: string[]) => void;
+  /** Takes the drop in place of attaching it; null when files are attached. */
+  refuse: (() => void) | null;
 };
 
-function useComposerDrop({ attachPaths, hidden, root, setDragging }: DropInputs) {
+function useComposerDrop({ attachPaths, hidden, root, setDragging, refuse }: DropInputs) {
+  const refused = useRef(refuse);
+  refused.current = refuse;
   // In the desktop app the window reports drops with their paths (the page gets no files).
   useEffect(() => {
     if (!insideTauri() || hidden) return;
@@ -122,10 +135,12 @@ function useComposerDrop({ attachPaths, hidden, root, setDragging }: DropInputs)
     };
     void getCurrentWebview()
       .onDragDropEvent(({ payload }) => {
-        if (payload.type === "over") setDragging(inside(payload.position));
+        if (payload.type === "over") setDragging(refused.current === null && inside(payload.position));
         else if (payload.type === "drop") {
           setDragging(false);
-          if (inside(payload.position)) attachPaths(payload.paths);
+          if (!inside(payload.position)) return;
+          if (refused.current) refused.current();
+          else attachPaths(payload.paths);
         } else if (payload.type === "leave") setDragging(false);
       })
       .then((stop) => {

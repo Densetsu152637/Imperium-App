@@ -57,6 +57,18 @@ export function TerminalPanel({ sessionId, client, onNewSession }: { sessionId: 
       </div>
     );
   }
+  if (client?.daemon?.server === true) {
+    return (
+      <div className="terminal">
+        <EmptyState
+          className="compact"
+          icon={SquareTerminal}
+          title="Not available on a server"
+          body="A server opens no terminal for a connected app. Use a shell on the server, for example over SSH."
+        />
+      </div>
+    );
+  }
   if (sessionId === null) {
     return (
       <div className="terminal">

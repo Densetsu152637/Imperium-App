@@ -14,6 +14,7 @@ export function TuneState({
   disabled,
   onTune,
   onCancel,
+  onServer = false,
 }: {
   name: string;
   tuned: TunedModel | undefined;
@@ -24,6 +25,8 @@ export function TuneState({
   disabled: boolean;
   onTune: () => void;
   onCancel: (runId: string) => void;
+  /** The window is connected to a server, which refuses tuning to every connection. */
+  onServer?: boolean;
 }) {
   const running = run?.state === "running";
   return (
@@ -32,7 +35,9 @@ export function TuneState({
         {running ? tuningText(run) : tunedText(tuned, inUse)}
         {run?.state === "failed" && run.message ? ` · Tuning failed: ${run.message}` : ""}
       </span>
-      {running ? (
+      {onServer ? (
+        <span className="muted">Tuning is not available on a server.</span>
+      ) : running ? (
         <button className="ghost small" aria-label={`Cancel tuning ${name}`} onClick={() => onCancel(run.run_id)}>
           Cancel
         </button>

@@ -9,6 +9,13 @@ import type { Daemon } from "./DaemonControl";
 
 export type Status = { kind: "connecting"; serverName?: string | null } | { kind: "connected"; client: DaemonClient; serverName?: string | null } | { kind: "failed"; message: string; serverName?: string | null };
 
+/**
+ * Which daemon the window belongs to, connected or not: the selected server's name, else `local`. A
+ * window or form that holds a draft takes it as (part of) its key, so a draft made for one daemon
+ * is dropped by a switch and never saved on another; losing the connection keeps it.
+ */
+export const daemonKey = (status: Pick<Status, "serverName">): string => (status.serverName ? `server:${status.serverName}` : "local");
+
 export function ConnectionBanner({
   status,
   onConnect,

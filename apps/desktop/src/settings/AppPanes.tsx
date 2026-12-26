@@ -91,7 +91,7 @@ export function ConnectorsHead({ onOpenConnectors, onOpenPlugins }: { onOpenConn
 }
 
 /** Settings → Models' head: the model configuration dialog and adding a model folder. */
-export function ModelsHead({ onOpenModels, onAddFolder }: { onOpenModels: () => void; onAddFolder: () => void }) {
+export function ModelsHead({ onOpenModels, onAddFolder }: { onOpenModels: () => void; /** Absent on a server, whose folders this computer's picker does not show. */ onAddFolder?: () => void }) {
   return (
     <>
       <Row
@@ -102,10 +102,15 @@ export function ModelsHead({ onOpenModels, onAddFolder }: { onOpenModels: () => 
           Configure models
         </button>
       </Row>
-      <Row label="Add a model folder" description="Choose a folder of models to scan; it is added to Model folders below.">
-        <button onClick={onAddFolder}>
-          <FolderPlus aria-hidden="true" /> Add folder…
-        </button>
+      <Row
+        label="Add a model folder"
+        description={onAddFolder ? "Choose a folder of models to scan; it is added to Model folders below." : "Type the server's folder in Model folders below. The folder picker shows only this computer."}
+      >
+        {onAddFolder && (
+          <button onClick={onAddFolder}>
+            <FolderPlus aria-hidden="true" /> Add folder…
+          </button>
+        )}
       </Row>
     </>
   );

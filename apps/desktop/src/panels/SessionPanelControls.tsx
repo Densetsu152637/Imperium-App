@@ -108,12 +108,12 @@ export function SessionDrawer({ session, models, localModels, onCompare, onSetRe
   );
 }
 
-type SessionFooterProps = Pick<SessionPanelProps, "session" | "models" | "localModels" | "localRuntime" | "onOpenLocalModels" | "onSetModel" | "onSetSessionMode" | "onSetEffort" | "onSetPermissionMode" | "onCompare" | "budgets"> & {
+type SessionFooterProps = Pick<SessionPanelProps, "session" | "models" | "localModels" | "localRuntime" | "onOpenLocalModels" | "onSetModel" | "onSetSessionMode" | "onSetEffort" | "onSetPermissionMode" | "onCompare" | "budgets" | "client"> & {
   archived: boolean; drawer: SessionDrawerName | null; drawerId: string;
   toggle: (next: SessionDrawerName) => void; sum: ReturnType<typeof totals>;
 };
 export function SessionFooter({ session, models, localModels, localRuntime = null, onOpenLocalModels, onSetModel,
-  onSetSessionMode, onSetEffort, onSetPermissionMode, onCompare, budgets = [], archived, drawer, drawerId,
+  onSetSessionMode, onSetEffort, onSetPermissionMode, onCompare, budgets = [], client, archived, drawer, drawerId,
   toggle, sum }: SessionFooterProps) {
   // The Ratio profile pinned by the daemon when the session was created.
   const profileName = activeProfile(session.summary.harness);
@@ -141,6 +141,7 @@ export function SessionFooter({ session, models, localModels, localRuntime = nul
           current={sessionModeOf(session.summary)}
           busy={session.busy}
           disabled={archived}
+          onServer={client?.daemon?.server === true}
           onChange={onSetSessionMode}
         />
       )}

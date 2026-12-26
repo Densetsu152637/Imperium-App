@@ -1,22 +1,16 @@
 // A native-command stand-in exercises the actual desktop renderer without real servers or credentials.
-import type { AgentEvent, ConfigEntry, HandshakeResult, McpServerInfo, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
+import type { AgentEvent, ConfigEntry, McpServerInfo, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
 import type { Page } from "@playwright/test";
-import { expect, test, type NativeCommands } from "./fixtures.ts";
-import { fakeEnvironment, fakeSession, type FakeDaemon } from "./fake-daemon.ts";
-import { CATALOG_SERVER, fakeConnectors } from "./fake-data.ts";
+import { expect, test } from "./fixtures.ts";
+import { fakeEnvironment, fakeSession } from "./fake-daemon.ts";
+import { fakeConnectors } from "./fake-data.ts";
 import { choose, messageBox, openApp, panel } from "./journeys/journey.ts";
+import { openServers, pretendServer, relayed, switchFromAnotherWindow } from "./server-window.ts";
 
 const profile = {
   name: "example",
   target: { kind: "tls", url: "wss://example.test/rpc", pin: "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
 };
-
-async function openServers(page: Page) {
-  await page.getByRole("banner").getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Servers", exact: true }).click();
-  return settings;
-}
 
 test("an authenticated server hides session Delete and both Move actions until the local daemon is selected", async ({ page, native, daemon }) => {
   daemon.environments = [fakeEnvironment("env-demo", "demo", "/work/demo"), fakeEnvironment("env-tools", "tools", "/work/tools")];
@@ -78,33 +72,6 @@ test("native pin refusal never publishes a server client or starts a relay call"
   await expect(page.getByRole("banner").getByText("Server", { exact: true })).toHaveCount(0);
   expect(native.calls.some(({ command }) => command === "remote_call")).toBe(false);
 });
-
-
-async function pretendServer(native: NativeCommands, daemon: FakeDaemon) {
-  const handshake = await daemon.dispatch("system.handshake", {});
-  if ("error" in handshake) throw new Error("The fixture did not supply a handshake.");
-  native
-    .on("remote_open", ({ name }) => name ? { ...(handshake.result as HandshakeResult), server: true } : null)
-    .on("remote_call", async ({ method, params }) => {
-      const answer = await daemon.dispatch(String(method), params);
-      if ("error" in answer) throw new Error(answer.error.message);
-      return answer.result;
-    })
-    .on("remote_close", () => null);
-}
-
-/** What the server got of `method` over the native relay, in order. */
-const relayed = (native: NativeCommands, method: string) =>
-  native.calls.filter(({ command, args }) => command === "remote_call" && args.method === method).map(({ args }) => args.params);
-
-async function switchFromAnotherWindow(page: Page) {
-  await page.evaluate(() => {
-    const key = "imperium.desktopServer";
-    localStorage.setItem(key, "example");
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue: "example" }));
-  });
-  await expect(page.getByRole("banner").getByText("Server", { exact: true })).toBeVisible();
-}
 
 // Allow the renderer to process the resolved native bridge call and paint its result.
 const flushFrame = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -305,9 +272,11 @@ test("a server session that reaches further is created, sent to, answered and sw
   await expect(session.getByRole("combobox", { name: "Permission mode" })).toHaveText(/Accept edits/);
   expect(relayed(native, "session.control")).toEqual([expect.objectContaining({ session_id: "s1", action: "set_permission_mode", permission_mode: "accept_edits" })]);
 
-  await choose(page, session, "Session mode", /^Code/);
-  await expect.poll(() => relayed(native, "session.control")).toHaveLength(2);
-  expect(relayed(native, "session.control")[1]).toEqual(expect.objectContaining({ session_id: "s1", action: "set_mode", mode: "code" }));
+  // The server refuses a session's mode to every connection, so the choice is locked and says so.
+  const mode = session.getByRole("combobox", { name: "Session mode" });
+  await expect(mode).toHaveAccessibleDescription("A server does not let a connection change a session's mode");
+  await mode.press("Enter");
+  await expect(page.getByRole("listbox", { name: "Session mode" })).toHaveCount(0);
 
   await messageBox(page).fill("Carry on");
   await session.getByRole("button", { name: "Send" }).click();
@@ -339,34 +308,50 @@ test("an approval on a server is answered over the relay", async ({ page, daemon
   expect(relayed(native, "approvals.respond")).toEqual([{ id: 9, approve: true }]);
 });
 
-test("settings the desktop saves only locally are read-only on a server and say why", async ({ page, daemon, native }) => {
+test("settings a server refuses are read-only and say why, and the others are saved on it", async ({ page, daemon, native }) => {
   const entry = { section: "harness", description: "", kind: "bool", options: [], default: false, value: true, source: "user", restart: false } as const;
   const rows: ConfigEntry[] = [
+    { ...entry, options: [], key: "terminal.example", section: "terminal", label: "Example the server refuses" },
     { ...entry, options: [], key: "harness.example", label: "Example of the user's own" },
-    { ...entry, options: [], key: "pets.enabled", section: "pets", label: "Example an agent may set" },
   ];
   daemon.config = rows;
+  daemon.on("config.set", (params) => {
+    const { key, value } = params as { key: string; value: unknown };
+    return { entry: { ...rows.find((row) => row.key === key), value }, restart: false, overridden: false };
+  });
+  daemon.on("budgets.set", (params) => ({ settings: params, status: [] }));
+  daemon.on("permissions.set", (params) => ({ global: params, presets: [] }));
   await pretendServer(native, daemon);
   native.on("remote_profiles", () => ({ ssh: false, profiles: [profile] }));
   await openApp(page);
   await switchFromAnotherWindow(page);
   const settings = await openServers(page);
   await expect(settings.getByRole("button", { name: "Connect to example" })).toBeVisible();
-  const reason = settings.getByText("Read-only on a server");
-  await settings.getByRole("searchbox", { name: "Search settings" }).fill("Example");
-  await expect(settings.getByRole("switch", { name: "Example of the user's own" })).toBeDisabled();
-  await expect(settings.getByRole("button", { name: "Reset Example of the user's own to its default" })).toHaveCount(0);
-  await expect(settings.getByRole("switch", { name: "Example an agent may set" })).toBeEnabled();
-  await expect(reason).toBeVisible();
-  await settings.getByRole("searchbox", { name: "Search settings" }).fill("");
+  const search = settings.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("Example");
+  await expect(settings.getByText("Some settings are read-only on a server")).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "Example the server refuses" })).toBeDisabled();
+  await expect(settings.getByRole("button", { name: "Reset Example the server refuses to its default" })).toHaveCount(0);
+  const own = settings.getByRole("switch", { name: "Example of the user's own" });
+  await own.click();
+  await expect(own).not.toBeChecked();
+  expect(relayed(native, "config.set")).toEqual([{ key: "harness.example", value: false }]);
+  await search.fill("");
 
   const sections = settings.getByRole("navigation", { name: "Settings sections" });
-  for (const name of ["Permissions", "Budgets"]) {
-    await sections.getByRole("button", { name, exact: true }).click();
-    await expect(reason.filter({ visible: true })).toHaveCount(1);
-    await expect(settings.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  }
-  await expect(settings.getByRole("button", { name: "Add budget" })).toBeDisabled();
+  await sections.getByRole("button", { name: "Permissions", exact: true }).click();
+  // The folder picker shows this computer's folders, so a path is typed.
+  await expect(settings.getByRole("button", { name: "Add folder" })).toHaveCount(0);
+  await settings.getByRole("textbox", { name: "Path to grant" }).fill("/srv/shared");
+  await settings.getByRole("button", { name: "Add path" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => relayed(native, "permissions.set")).toEqual([{ grants: [expect.objectContaining({ path: "/srv/shared" })], rules: [] }]);
+
+  await sections.getByRole("button", { name: "Budgets", exact: true }).click();
+  await settings.getByRole("button", { name: "Add budget" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => relayed(native, "budgets.set")).toEqual([expect.objectContaining({ limits: [expect.objectContaining({ window: "monthly" })] })]);
+  for (const method of ["config.set", "permissions.set", "budgets.set"]) expect(daemon.called(method)).toEqual(relayed(native, method));
 });
 
 test("a server that cannot be reached offers its settings and the local daemon", async ({ page, native }) => {
@@ -408,77 +393,10 @@ const localServer: McpServerInfo = {
   status: { state: "connected", tools: ["search"], error: null, checked_at: null, missing_secrets: [], sign_in: null },
 };
 
-const remoteServer: McpServerInfo = {
-  ...localServer,
-  name: "issues",
-  config: { ...localServer.config, command: null, secret_env: {}, url: "https://issues.test/mcp" },
-  status: { ...localServer.status, sign_in: "needs_sign_in" },
-};
-
 async function openConnectors(page: Page) {
   await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
   return page.getByRole("dialog", { name: "Connectors" });
 }
-
-test("connector changes on a server use its relay, and its secrets and sign-ins are not offered", async ({ page, daemon, native }) => {
-  const connectors = fakeConnectors(daemon);
-  connectors.servers.push(structuredClone(localServer), structuredClone(remoteServer));
-  const secretEntry = { ...CATALOG_SERVER, id: "vault", name: "Vault", fields: [{ kind: "secret", key: "VAULT_TOKEN", label: "Token", required: true }] };
-  daemon.on("mcp.catalog", () => ({ entries: [CATALOG_SERVER, secretEntry], override_file: "/config/catalog.toml", problems: [] }));
-  daemon.on("mcp.remove", (params) => {
-    connectors.servers = connectors.servers.filter((one) => one.name !== (params as { name: string }).name);
-    return { removed: true };
-  });
-  await pretendServer(native, daemon);
-  await openApp(page);
-  await switchFromAnotherWindow(page);
-  const window = await openConnectors(page);
-  const row = (name: string) => window.getByRole("region", { name: "MCP servers" }).getByRole("listitem").filter({ hasText: name });
-
-  await expect(row("issues")).toBeVisible();
-  await expect(row("issues").getByRole("button", { name: "Sign in" })).toHaveCount(0);
-  await row("issues").getByRole("button", { name: "More for issues" }).click();
-  await expect(page.getByRole("menuitem", { name: "Test connection" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Sign in" })).toHaveCount(0);
-  await page.getByRole("menuitem", { name: "Configure" }).click();
-  await expect(window.getByLabel("URL")).toBeVisible();
-  await expect(window.getByLabel("Bearer token")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-
-  await row("notes").getByRole("button", { name: "More for notes" }).click();
-  await page.getByRole("menuitem", { name: "Test connection" }).click();
-  await expect(window.getByText("Connection test for notes succeeded.")).toBeVisible();
-  await row("notes").getByRole("switch", { name: "notes enabled" }).click();
-  await expect(row("notes").getByRole("switch", { name: "notes enabled" })).not.toBeChecked();
-  await row("notes").getByRole("button", { name: "More for notes" }).click();
-  await page.getByRole("menuitem", { name: "Configure" }).click();
-  await expect(window.getByLabel("Command")).toBeVisible();
-  await expect(window.getByRole("button", { name: "Add secret variable" })).toHaveCount(0);
-  await window.getByRole("button", { name: "Save" }).click();
-  await expect(row("notes")).toBeVisible();
-  // The secrets the server already has stay with the connector.
-  expect((relayed(native, "mcp.save")[0] as { config: unknown }).config).toMatchObject({ secret_env: { NOTES_TOKEN: "mcp.notes.notes_token" } });
-  await row("notes").getByRole("button", { name: "More for notes" }).click();
-  await page.getByRole("menuitem", { name: "Remove" }).click();
-  await expect(window.getByRole("checkbox", { name: /delete its saved secrets/ })).toHaveCount(0);
-  await window.getByRole("alertdialog", { name: "Remove notes" }).getByRole("button", { name: "Remove" }).click();
-  await expect(row("notes")).toHaveCount(0);
-
-  await window.getByRole("tab", { name: "Browse" }).click();
-  await expect(window.getByRole("article").filter({ hasText: "Vault" }).getByText("Requires server secrets")).toBeVisible();
-  await expect(window.getByRole("button", { name: "Add Vault" })).toHaveCount(0);
-  await window.getByRole("button", { name: "Add Tracker" }).click();
-  await window.getByRole("button", { name: "Add connector" }).click();
-  await expect(row("Tracker")).toBeVisible();
-
-  for (const method of ["mcp.test", "mcp.set_enabled", "mcp.save", "mcp.install"]) {
-    expect(relayed(native, method).length, method).toBeGreaterThan(0);
-  }
-  expect(relayed(native, "mcp.remove")).toEqual([{ name: "notes", forget_secrets: false }]);
-  // Nothing of it went to the daemon on this computer.
-  const overRelay = native.calls.filter(({ command, args }) => command === "remote_call" && String(args.method).startsWith("mcp.")).length;
-  expect(["mcp.test", "mcp.set_enabled", "mcp.save", "mcp.install", "mcp.remove", "mcp.list", "mcp.catalog"].flatMap((method) => daemon.called(method)).length).toBe(overRelay);
-});
 
 test("a connector saved on this computer after a switch to a server is not tested there", async ({ page, daemon, native }) => {
   const connectors = fakeConnectors(daemon);

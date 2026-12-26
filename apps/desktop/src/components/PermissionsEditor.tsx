@@ -51,6 +51,7 @@ export function PermissionsEditor({
   onChange,
   presets,
   remote = false,
+  onServer = false,
   disabled = false,
 }: {
   value: PermissionSet;
@@ -59,6 +60,8 @@ export function PermissionsEditor({
   presets: PathPreset[];
   /** The environment's tools run inside a container, WSL, or over SSH: grants are paths there. */
   remote?: boolean;
+  /** The window is connected to a server: paths are typed, since the folder picker shows this computer. */
+  onServer?: boolean;
   disabled?: boolean;
 }) {
   const [typedPath, setTypedPath] = useState("");
@@ -96,7 +99,7 @@ export function PermissionsEditor({
       <section className="settings-section" aria-label="Paths outside the folders">
         <div className="settings-section-head">
           <h3 className="settings-subhead">Paths outside the folders</h3>
-          {!remote && (
+          {!remote && !onServer && (
             <button
               type="button"
               disabled={disabled}

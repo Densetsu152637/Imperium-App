@@ -208,9 +208,11 @@ type FormProps = Omit<MessageFieldProps, "sendKey"> & {
   busy: boolean;
   ready: boolean;
   offline: boolean;
+  /** Why files are not attached from this computer; null when they are. */
+  attachBlocked: string | null;
 };
 
-export function ComposerForm({ picker, choose, voice, settings, busy, ready, offline, ...fieldProps }: FormProps) {
+export function ComposerForm({ picker, choose, voice, settings, busy, ready, offline, attachBlocked, ...fieldProps }: FormProps) {
   const { send, attachFiles } = fieldProps;
   return (
     <form
@@ -223,9 +225,10 @@ export function ComposerForm({ picker, choose, voice, settings, busy, ready, off
       <IconButton
         icon={Paperclip}
         label="Attach files"
-        tooltip="Attach files (or paste, or drop them here)"
+        tooltip={attachBlocked ?? "Attach files (or paste, or drop them here)"}
         className="composer-tool"
-        onClick={() => void choose()}
+        aria-disabled={attachBlocked !== null}
+        onClick={() => attachBlocked === null && void choose()}
       />
       <input
         ref={picker}

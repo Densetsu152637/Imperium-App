@@ -4,7 +4,7 @@
 import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentInfo, PermissionSet } from "@imperium/protocol";
 
-import { callGated, userCaller } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 import { pickFolder } from "../../daemon/connection";
 import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields";
 import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections";
@@ -95,10 +95,10 @@ const cleaned = (set: PermissionSet): PermissionSet => ({
 });
 
 /** The request that creates or updates the environment: only what changed is sent on an update. */
-function saveRequest(w: WindowState, chosen: ReturnType<typeof runtimeOf>, trimmed: string) {
+function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<typeof runtimeOf>, trimmed: string) {
   const { environment, choice, newFolders, projectWorktrees, worktreeDir, runtime, pet, permissions, runtimeChanged, permissionsChanged } = w;
   return !environment
-    ? userCaller.call<EnvironmentInfo>("environments.create", {
+    ? wideningCaller(client).call<EnvironmentInfo>("environments.create", {
         name: trimmed,
         icon: choice.icon,
         color: choice.color,
@@ -109,7 +109,7 @@ function saveRequest(w: WindowState, chosen: ReturnType<typeof runtimeOf>, trimm
         ...(pet ? { pet } : {}),
         permissions: cleaned(permissions),
       })
-    : userCaller.call<EnvironmentInfo>("environments.update", {
+    : wideningCaller(client).call<EnvironmentInfo>("environments.update", {
         id: environment.id,
         name: trimmed,
         icon: choice.icon,
@@ -143,7 +143,7 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
       setError(chosen);
       return;
     }
-    const env = await attempt(() => saveRequest(w, chosen, trimmed));
+    const env = await attempt((c) => saveRequest(c, w, chosen, trimmed));
     if (env) {
       props.onSaved(env);
       props.onClose();

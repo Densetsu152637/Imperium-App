@@ -12,6 +12,7 @@ import { Menu } from "../components/Menu";
 import { Switch } from "../components/Switch";
 import { installedByAgent, sourceLabel } from "../settings/configChanges";
 import { ConnectorIcon } from "./connectorIcons";
+import { ConnectorsOnServer } from "./ConnectorsOnServer";
 import { openExternal } from "../shared/openExternal";
 import { matches, count } from "./common";
 
@@ -116,19 +117,24 @@ export function InstalledView({
       <section className="connectors-section" aria-labelledby="mcp-servers-heading">
         <div className="connectors-section-head">
           <h3 id="mcp-servers-heading">MCP servers</h3>
-          <button className="small" onClick={onCustom}>
-            <Plus aria-hidden="true" /> Add custom
-          </button>
+          {!serverMode && (
+            <button className="small" onClick={onCustom}>
+              <Plus aria-hidden="true" /> Add custom
+            </button>
+          )}
         </div>
+        {serverMode && <ConnectorsOnServer />}
         {installed.servers.length === 0 ? (
           <EmptyState
             icon={Plug}
             title="No MCP servers yet"
             body="Connectors give agents tools such as GitHub, a database, or a browser."
             action={
-              <button className="primary" onClick={onBrowse}>
-                Browse connectors
-              </button>
+              serverMode ? undefined : (
+                <button className="primary" onClick={onBrowse}>
+                  Browse connectors
+                </button>
+              )
             }
           />
         ) : (
@@ -150,7 +156,7 @@ export function InstalledView({
                         <LogIn aria-hidden="true" /> Sign in
                       </button>
                     )}
-                    <Menu
+                    {!serverMode && <Menu
                       label={`More for ${server.name}`}
                       items={[
                         {
@@ -159,7 +165,7 @@ export function InstalledView({
                           disabled: busy || !server.config.enabled,
                           onSelect: () => onTest(server.name),
                         },
-                        ...(!serverMode && server.config.url && !server.config.bearer_secret && !hasAuthorizationHeader(server)
+                        ...(server.config.url && !server.config.bearer_secret && !hasAuthorizationHeader(server)
                           ? [
                               server.status.sign_in === "signed_in" || server.status.sign_in === "signing_in"
                                 ? {
@@ -186,9 +192,10 @@ export function InstalledView({
                           },
                         },
                       ]}
-                    />
+                    />}
                     <Switch
                       checked={server.config.enabled}
+                      disabled={serverMode}
                       onChange={(enabled) => onEnable(server.name, enabled)}
                       label={`${server.name} enabled`}
                     />
@@ -227,8 +234,8 @@ export function InstalledView({
                     )}
                     {server.status.missing_secrets.length > 0 && (
                       <Notice tone="warn" className="connector-row-notice">
-                        <KeyRound aria-hidden="true" /> Missing from the keychain: {server.status.missing_secrets.join(", ")}.
-                        Configure to enter {server.status.missing_secrets.length === 1 ? "it" : "them"} again.
+                        <KeyRound aria-hidden="true" /> Missing from {serverMode ? "the server's Docker secrets" : "the keychain"}: {server.status.missing_secrets.join(", ")}.
+                        {!serverMode && <> Configure to enter {server.status.missing_secrets.length === 1 ? "it" : "them"} again.</>}
                       </Notice>
                     )}
                     {server.status.state === "connected" && server.status.tools.length > 0 && (

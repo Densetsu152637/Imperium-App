@@ -210,6 +210,7 @@ export function SessionModeSelect({
   current,
   busy,
   disabled,
+  onServer = false,
   onChange,
 }: {
   current: SessionMode;
@@ -217,13 +218,15 @@ export function SessionModeSelect({
   busy: boolean;
   /** The session is archived. */
   disabled?: boolean;
+  /** The session is on a server, which refuses the change to every connection. */
+  onServer?: boolean;
   /** Sets the mode; rejects with the daemon's reason. */
   onChange: (mode: SessionMode) => Promise<unknown>;
 }) {
   const [pending, setPending] = useState<SessionMode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
-  const locked = modeLockedHint(busy, disabled ?? false);
+  const locked = modeLockedHint(busy, disabled ?? false, onServer);
   const choose = (value: string) => {
     const mode = modeToSend(current, value as SessionMode);
     if (mode === null) return;

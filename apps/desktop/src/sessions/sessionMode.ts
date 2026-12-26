@@ -18,7 +18,8 @@ export function modeToSend(current: SessionMode, next: SessionMode): SessionMode
 }
 
 /** Why the mode control cannot change now: a turn runs, the session is archived, or nothing. */
-export function modeLockedHint(busy: boolean, archived: boolean): string | null {
+export function modeLockedHint(busy: boolean, archived: boolean, onServer = false): string | null {
+  if (onServer) return "A server does not let a connection change a session's mode";
   if (archived) return "Resume the session to change its mode";
   if (busy) return "The mode can change when the turn ends";
   return null;
