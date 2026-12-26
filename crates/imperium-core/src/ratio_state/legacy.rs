@@ -5,17 +5,21 @@
 //!
 //! An entry is touched only when this data folder shows whose it was. Every daemon of the user
 //! shares one secret store, so an entry of a session that is unknown here may belong to an
-//! installation with another data folder: it stays.
+//! installation with another data folder: it stays. An older version that runs again in between
+//! makes new entries, which are newer than the files: they win, and go the same way.
 
 use std::collections::BTreeSet;
 
 use imperium_config::SecretName;
 use imperium_engine::ratio::Head;
 
-use super::{KeyError, RatioState, decode_hex, key_name, part, secret, user_tape_key};
+use super::sealing::{Sealed, key_id};
+use super::{KeyError, RatioState, decode_hex, key_name, part, secret, stored_tape_key};
 
-/// Written to the data folder once every entry of its sessions was seen to.
-const DONE: &str = "ratio-entries-moved";
+/// The file of the data folder that lists the deleted sessions whose entries are gone, one id on a
+/// line, so each is looked for once. Its first line names the user's key, and so the secret store
+/// that was looked in: the list says nothing of another one.
+const CLEANED: &str = "ratio-entries-removed";
 
 fn head_name(session: &str, agent: &str) -> Option<SecretName> {
     secret(format!("imperium.ratio.head.{}.{agent}", part(session))).ok()
@@ -31,56 +35,86 @@ struct Recorded {
 
 impl RatioState {
     /// Moves what older versions stored for this folder's sessions into sealed files, and removes
-    /// the entries of its deleted sessions, those first: they make room in a full store. Done
-    /// once; a failure leaves the rest for the next start.
+    /// the entries of its deleted sessions, those first: they make room in a full store. Called at
+    /// every start; a failure leaves the rest for the next one.
     pub fn move_legacy_entries(&self) {
-        let done = self.data_dir.join(DONE);
-        if self.secrets.read_only() || done.exists() {
+        if self.secrets.read_only() {
             return;
         }
-        let recorded = match self.recorded_sessions() {
-            Ok(recorded) => recorded,
-            Err(error) => {
-                tracing::warn!(%error, "could not list the sessions whose Ratio entries are to be moved");
-                return;
-            }
-        };
-        if recorded.kept.is_empty() && recorded.deleted.is_empty() {
-            return;
-        }
-        match self.move_entries_of(&recorded) {
+        match self.move_entries() {
+            Ok(0) => {}
             Ok(removed) => {
-                if removed > 0 {
-                    tracing::info!(removed, "removed older Ratio entries from the secret store");
-                }
-                if let Err(error) = std::fs::write(&done, "") {
-                    tracing::warn!(%error, "could not record that the older Ratio entries were moved");
-                }
+                tracing::info!(removed, "removed older Ratio entries from the secret store")
             }
             Err(error) => tracing::warn!(
                 %error,
-                "could not move every older Ratio entry out of the secret store; the next start tries again"
+                "could not see to every older Ratio entry in the secret store; the next start tries again"
             ),
         }
     }
 
     /// How many entries were removed.
-    fn move_entries_of(&self, recorded: &Recorded) -> Result<usize, KeyError> {
+    fn move_entries(&self) -> Result<usize, KeyError> {
+        let recorded = self
+            .recorded_sessions()
+            .map_err(|error| KeyError::other(format!("could not list the sessions: {error}")))?;
+        let mut removed = self.remove_entries_of_deleted(&recorded.deleted)?;
+        // A session whose own key is missing does not keep the others from moving.
+        let mut failed = None;
+        for session in &recorded.kept {
+            match self.adopt_legacy_entries(session) {
+                Ok(moved) => removed += moved,
+                Err(error) if error.is_key_missing() => failed = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        // The heads get an anchor of this folder's own, if it is a copy.
+        if let Some(root) = stored_tape_key(self.secrets.as_ref())? {
+            self.heads().settle(&root)?;
+        }
+        failed.map_or(Ok(removed), Err)
+    }
+
+    fn remove_entries_of_deleted(&self, deleted: &BTreeSet<String>) -> Result<usize, KeyError> {
+        let file = self.data_dir.join(CLEANED);
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let here = stored_tape_key(self.secrets.as_ref())?
+            .map_or_else(|| "none".to_owned(), |key| key_id(&key));
+        let cleaned: BTreeSet<&str> = match text.split_once('\n') {
+            Some((store, ids)) if store == here => ids.lines().collect(),
+            _ => BTreeSet::new(),
+        };
         let mut removed = 0;
-        for session in &recorded.deleted {
+        let mut added = false;
+        for session in deleted {
+            if cleaned.contains(session.as_str()) {
+                continue;
+            }
             for name in self.legacy_names(session) {
                 removed += usize::from(self.secrets.delete(&name)?);
             }
+            added = true;
         }
-        for session in &recorded.kept {
-            removed += usize::from(self.adopt_legacy_key(session)?);
-        }
-        for session in &recorded.kept {
-            for agent in self.agents(session) {
-                removed += usize::from(self.adopt_legacy_head(session, &agent)?.is_some());
+        if added {
+            let mut list = here;
+            for session in deleted {
+                list.push('\n');
+                list.push_str(session);
+            }
+            if let Err(error) = std::fs::write(&file, list) {
+                tracing::warn!(%error, "could not record the sessions whose Ratio entries were removed");
             }
         }
         Ok(removed)
+    }
+
+    /// Moves what an older version stored for one session; how many entries that removed.
+    fn adopt_legacy_entries(&self, session: &str) -> Result<usize, KeyError> {
+        let mut moved = usize::from(self.adopt_legacy_key(session)?.is_some());
+        for agent in self.agents(session) {
+            moved += usize::from(self.adopt_legacy_head(session, &agent)?.is_some());
+        }
+        Ok(moved)
     }
 
     /// Fails when any entry of the folder cannot be read: a session whose record was not seen
@@ -137,25 +171,27 @@ impl RatioState {
             .collect()
     }
 
-    /// Moves a session's key into its sealed file, then removes the entry. Whether there was one.
+    /// Moves a session's key into its sealed file, then removes the entry, and gives the key. Only
+    /// an older version makes the entry, so a sealed key that differs is older, and is set aside.
     /// A malformed one stays, for the session's start to report.
-    pub(super) fn adopt_legacy_key(&self, session: &str) -> Result<bool, KeyError> {
+    pub(super) fn adopt_legacy_key(&self, session: &str) -> Result<Option<[u8; 32]>, KeyError> {
         let Ok(name) = key_name(session) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(key) = self
             .secrets
             .load(&name)?
             .and_then(|stored| decode_hex(&stored))
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let root = user_tape_key(self.secrets.as_ref())?;
-        if self.sealed_key(&root, session)?.is_none() {
+        let root = self.tape_key()?;
+        let sealed = self.sealed_key(session)?;
+        if !matches!(sealed, Sealed::Open { value, .. } if value == key) {
             self.seal_key(&root, session, &key)?;
         }
         self.secrets.delete(&name)?;
-        Ok(true)
+        Ok(Some(key))
     }
 
     /// An agent's head as an older version stored it, and its entry.
@@ -173,8 +209,9 @@ impl RatioState {
             .map(|head| (name, head)))
     }
 
-    /// Moves an agent's head into the sealed table, then removes the entry. A newer one there
-    /// wins.
+    /// Moves an agent's head into the sealed table, then removes the entry, and gives the head that
+    /// counts: the one of the entry, unless the table is further on the same chain. (An older
+    /// version that ran since could not read the table, and began another chain.)
     pub(super) fn adopt_legacy_head(
         &self,
         session: &str,
@@ -183,12 +220,15 @@ impl RatioState {
         let Some((name, head)) = self.legacy_head(session, agent)? else {
             return Ok(None);
         };
-        let root = user_tape_key(self.secrets.as_ref())?;
-        let heads = self.heads(&root);
-        let head = match heads.get(session, agent)? {
-            Some(newer) => newer,
+        let root = self.tape_key()?;
+        let newer = self
+            .heads()
+            .get(session, agent)?
+            .filter(|kept| kept.chain == head.chain && kept.epoch >= head.epoch);
+        let head = match newer {
+            Some(kept) => kept,
             None => {
-                heads.set(session, agent, &head)?;
+                self.heads().set(&root, session, agent, &head)?;
                 head
             }
         };

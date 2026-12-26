@@ -573,27 +573,47 @@ holds two entries for all of it, however many sessions and subagents there are:
 | Entry | Holds |
 | ----- | ----- |
 | `imperium.ratio.tape-key` | The user's Ratio key, made on first use. The keys that seal the files below are derived from it (HMAC-SHA-256, one per purpose) |
-| `imperium.ratio.anchor.<id>` | The SHA-256 of the newest version of the data folder's sealed table of store heads, so an older copy of the table that is put back is not accepted. Made when a harness first saves state |
+| `imperium.ratio.anchor.<id>` | One for each data folder: the SHA-256 of the newest version of the data folder's sealed table of store heads, so an older copy of the table that is put back is not accepted. Made when a harness first saves state |
 
 The data folder holds the rest, sealed with XChaCha20-Poly1305: each session's secret key in
 `sessions/<id>.agents/ratio-key.sealed`, and every session's store heads in `ratio-heads.sealed`.
-Without the user's key none of it opens: a session then starts with a new key and empty harness
-state, and says so when it had any. The same happens to the store heads of every session when the
-data folder is restored from a backup without the secret store.
+Each file names the key it is sealed under, without telling anything of it.
+
+- **Another secret store.** The daemon can start with a store that lacks the key or the anchor: on
+  Linux the encrypted file while the keychain is locked, or a data folder restored without its
+  store. It then changes none of the files and makes no second key. Sessions, and tapes of
+  evaluation runs, use keys kept in memory, and a session says so in one notice. With the right
+  store back at a later start, all of it opens again. When secrets move from the encrypted file into a
+  keychain that has a Ratio key already, both keys stay (`imperium.ratio.tape-key-2` and on, for
+  opening only).
+- **When the store is gone for good**, the saved harness state cannot be opened any more; the
+  transcripts are not affected. To let sessions save state again, stop Imperium and delete
+  `ratio-heads.sealed` in the data folder and every `ratio-key.sealed` in `sessions`:
+  `find <data> -name 'ratio-*.sealed' -delete`, or in PowerShell
+  `Get-ChildItem <data> -Recurse -Filter ratio-*.sealed | Remove-Item`. The harness state of every
+  session then starts empty.
+- **A file that is damaged**, or a table that is older than its anchor, is renamed to
+  `<name>.<n>.aside` before a new one takes its place.
+- **Copies.** A data folder that is copied or moved gets an anchor of its own when a daemon first
+  starts in it, and both then keep their state. Start the copy before the original saves state again;
+  otherwise the copy's table counts as an older version, and its store heads start empty. Entries of
+  versions up to 0.2.557 are moved by the first of the two that starts, and only that one has them.
 
 - **Why so few.** Windows Credential Manager holds at most 2560 bytes in one entry, and a limited
   total for each user that Microsoft does not document, shared by every program. When it is
   full, a write fails with error 8, "not enough memory resources". Versions up to 0.2.557 made an
   entry for each session (`imperium.ratio.key.<session>`) and one for each agent's head
   (`imperium.ratio.head.<session>.<agent>`).
-- **Older entries.** The first start of a newer version moves the entries of the sessions it has,
-  archived ones included, into the files, and removes those of its deleted sessions (a journal
-  without a record). When one fails, the next start tries again. An entry of a session the data
-  folder does not know stays, because it may belong to an installation with another data folder. Once
-  every installation of yours has started in a newer version, the `imperium.ratio.key.…` and
-  `imperium.ratio.head.…` entries that are left belong to no session and can be removed in
-  Credential Manager. An older version that opens the data folder again does not find the moved
-  state and starts it empty.
+- **Older entries.** Every start moves the entries of the sessions the folder has, archived ones
+  included, into the files, and removes those of its deleted sessions (a journal without a record;
+  `ratio-entries-removed` lists the ones done). When one fails, the next start tries again. An entry
+  of a session the data folder does not know stays, because it may belong to an installation with another
+  data folder. Once every installation of yours has started in a newer version, the
+  `imperium.ratio.key.…` and `imperium.ratio.head.…` entries that are left belong to no session and
+  can be removed in Credential Manager.
+- **Going back to an older version.** It does not find the moved state and starts it empty, with
+  entries of its own. When a newer version starts again, those entries are the newer state: they
+  replace the files' and are removed.
 - **A deleted session** takes its sealed key and its store heads with it. An archived one keeps
   them, in the files only.
 - **A full store** is named in one notice in each session it affects, not again after a restart.

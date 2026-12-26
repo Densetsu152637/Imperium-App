@@ -6,22 +6,27 @@
 //! genuine; so the secret store keeps the file's digest, the **anchor**, and a file it does not
 //! name holds no heads. The anchor has a fixed size, however many sessions there are.
 //!
-//! The file is written before the anchor, and names the anchor it replaces: after a crash between
-//! the two, the newer file is still accepted.
+//! The anchor's name depends on where the folder is, so a copy of the folder gets an anchor of its
+//! own ([`Heads::settle`]) and the two do not refuse each other's versions.
+//!
+//! A new version names the anchor it replaces and is written before it: after a crash between the
+//! two, it is still accepted. The first version under an anchor is written after it: until then
+//! the file that was there stays valid.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use imperium_config::{SecretName, SecretStore};
-use imperium_engine::ratio::{Head, purpose_key};
+use imperium_engine::ratio::Head;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::sealing::{self, Sealed};
 use super::{KeyError, secret};
 
 /// The file's name in the data folder.
-const FILE: &str = "ratio-heads.sealed";
+pub(super) const FILE: &str = "ratio-heads.sealed";
 /// What the file is sealed as, and the purpose of the key it is sealed under.
 const CONTEXT: &str = "ratio store heads";
 const PURPOSE: &str = "heads-seal";
@@ -38,17 +43,25 @@ type Agents = BTreeMap<String, Head>;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Table {
-    /// Names the file's anchor in the secret store, which several data folders may share.
+    /// Random, made with the table and kept in its copies.
+    seed: String,
+    /// Names the anchor: [`Heads::id_here`] of the folder the file was last written in.
     id: String,
-    /// The anchor when this version was written; `None` for the first.
+    /// The anchor when this version was written; `None` for the first under this `id`.
     prev: Option<String>,
     sessions: BTreeMap<String, Agents>,
 }
 
-/// The table as it stands, with the anchor the secret store holds for it.
-struct Current {
-    table: Table,
-    anchored: Option<String>,
+/// The file as the anchor vouches for it.
+enum Found {
+    Nothing,
+    /// Damaged, or not the newest version: it holds no heads, and is set aside before another
+    /// takes its place.
+    Refused,
+    Table {
+        table: Table,
+        anchored: String,
+    },
 }
 
 fn anchor_name(id: &str) -> Result<SecretName, KeyError> {
@@ -59,114 +72,164 @@ fn digest(text: &str) -> String {
     imperium_api::encoding::hex(&Sha256::digest(text.as_bytes()))
 }
 
-/// The heads of one data folder's sessions, under the user's key `root`.
+/// The heads of one data folder's sessions.
 pub(super) struct Heads<'a> {
-    file: PathBuf,
+    folder: PathBuf,
     secrets: &'a dyn SecretStore,
-    root: &'a [u8; 32],
 }
 
 impl<'a> Heads<'a> {
-    pub(super) fn new(
-        data_dir: &std::path::Path,
-        secrets: &'a dyn SecretStore,
-        root: &'a [u8; 32],
-    ) -> Heads<'a> {
+    pub(super) fn new(data_dir: &Path, secrets: &'a dyn SecretStore) -> Heads<'a> {
         Heads {
-            file: data_dir.join(FILE),
+            folder: data_dir.to_owned(),
             secrets,
-            root,
         }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.join(FILE)
+    }
+
+    /// The name of the anchor of a table with `seed` in this folder: always the same one, so a
+    /// folder reached by two paths in turn needs two anchors, not one more at each change.
+    fn id_here(&self, seed: &str) -> String {
+        let folder = self
+            .folder
+            .canonicalize()
+            .unwrap_or_else(|_| self.folder.clone());
+        let mut id = digest(&format!("{seed}\0{}", folder.to_string_lossy()));
+        id.truncate(16);
+        id
     }
 
     pub(super) fn get(&self, session: &str, agent: &str) -> Result<Option<Head>, KeyError> {
         let _using = using();
-        Ok(self
-            .read()?
-            .and_then(|current| current.table.sessions.get(session)?.get(agent).cloned()))
+        Ok(match self.read()? {
+            Found::Table { table, .. } => table
+                .sessions
+                .get(session)
+                .and_then(|agents| agents.get(agent))
+                .cloned(),
+            Found::Nothing | Found::Refused => None,
+        })
     }
 
-    /// Records `head`. Whether it is the first of this agent.
-    pub(super) fn set(&self, session: &str, agent: &str, head: &Head) -> Result<bool, KeyError> {
+    /// Records `head`, sealed under `root`. Whether it is the first of its chain.
+    pub(super) fn set(
+        &self,
+        root: &[u8; 32],
+        session: &str,
+        agent: &str,
+        head: &Head,
+    ) -> Result<bool, KeyError> {
         let _using = using();
-        let mut current = match self.read()? {
-            Some(current) => current,
-            None => Current {
-                table: Table {
-                    id: imperium_engine::new_session_id()
-                        .map_err(|error| KeyError::other(format!("no anchor id: {error}")))?,
-                    prev: None,
-                    sessions: BTreeMap::new(),
-                },
-                anchored: None,
-            },
-        };
-        let replaced = current
-            .table
-            .sessions
-            .entry(session.to_owned())
-            .or_default()
-            .insert(agent.to_owned(), head.clone());
-        self.write(current)?;
-        Ok(replaced.is_none())
+        let found = self.read()?;
+        let mut replaced = None;
+        self.write(root, found, |sessions| {
+            replaced = sessions
+                .entry(session.to_owned())
+                .or_default()
+                .insert(agent.to_owned(), head.clone());
+        })?;
+        Ok(replaced.is_none_or(|old| old.chain != head.chain))
     }
 
     /// Removes a session's heads.
-    pub(super) fn forget(&self, session: &str) -> Result<(), KeyError> {
+    pub(super) fn forget(&self, root: &[u8; 32], session: &str) -> Result<(), KeyError> {
         let _using = using();
         match self.read()? {
-            Some(mut current) if current.table.sessions.remove(session).is_some() => {
-                self.write(current)
+            Found::Table { table, anchored } if table.sessions.contains_key(session) => {
+                self.write(root, Found::Table { table, anchored }, |sessions| {
+                    sessions.remove(session);
+                })
             }
             _ => Ok(()),
         }
     }
 
-    /// The file as the anchor vouches for it; `None` when there is none or it was not sealed by
-    /// this user's key. One the anchor does not name holds no heads.
-    fn read(&self) -> Result<Option<Current>, KeyError> {
-        let bytes = match std::fs::read(&self.file) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(KeyError::other(format!("{}: {error}", self.file.display())));
+    /// Gives the table an anchor of its own when it was written in another folder: this one is a
+    /// copy of that, or was moved. Done at the daemon's start, before the other folder's next
+    /// change makes this version look old.
+    pub(super) fn settle(&self, root: &[u8; 32]) -> Result<(), KeyError> {
+        let _using = using();
+        match self.read()? {
+            Found::Table { table, anchored } if table.id != self.id_here(&table.seed) => {
+                self.write(root, Found::Table { table, anchored }, |_| {})
             }
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let opened = imperium_config::open_sealed(&purpose_key(self.root, PURPOSE), CONTEXT, &text)
-            .and_then(|plain| serde_json::from_slice::<Table>(&plain).ok());
-        let Some(mut table) = opened else {
-            tracing::warn!(file = %self.file.display(), "the Ratio store heads do not open under the user's key; starting anew");
-            return Ok(None);
-        };
-        let anchored = self.secrets.load(&anchor_name(&table.id)?)?;
-        let newest = anchored == table.prev || anchored.as_ref() == Some(&digest(&text));
-        if !newest {
-            tracing::warn!(file = %self.file.display(), "the Ratio store heads are not the newest ones; starting anew");
-            table.sessions.clear();
+            _ => Ok(()),
         }
-        Ok(Some(Current { table, anchored }))
     }
 
-    /// Writes the next version of the file, then its anchor.
-    fn write(&self, current: Current) -> Result<(), KeyError> {
-        let Current {
-            mut table,
-            anchored,
-        } = current;
-        table.prev = anchored;
-        let plain = serde_json::to_vec(&table).map_err(|e| KeyError::other(e.to_string()))?;
-        let text = imperium_config::seal(&purpose_key(self.root, PURPOSE), CONTEXT, &plain)?;
-        imperium_config::write_sealed_file(&self.file, &text)?;
-        let stored = self.secrets.store(&anchor_name(&table.id)?, &digest(&text));
-        if let Err(error) = stored {
-            // Without any anchor every such file would pass as the first version. (After a later
-            // failure the file stays: it follows the anchor, which may still have been replaced
-            // by a call that timed out.)
-            if table.prev.is_none() {
-                let _ = std::fs::remove_file(&self.file);
+    /// # Errors
+    ///
+    /// Also when the secret store holds no anchor for a table that opens: like a missing key, that
+    /// is another store than the one the table was written with, and no reason to replace it.
+    fn read(&self) -> Result<Found, KeyError> {
+        let file = self.file();
+        let sealed = sealing::read(self.secrets, &file, PURPOSE, CONTEXT, |plain| {
+            serde_json::from_slice::<Table>(plain).ok()
+        })?;
+        let (table, text) = match sealed {
+            Sealed::Missing => return Ok(Found::Nothing),
+            Sealed::Damaged => {
+                tracing::warn!(file = %file.display(), "the Ratio store heads are damaged");
+                return Ok(Found::Refused);
             }
-            return Err(error.into());
+            Sealed::Open { value, text } => (value, text),
+        };
+        let anchored = self
+            .secrets
+            .load(&anchor_name(&table.id)?)?
+            .ok_or_else(KeyError::key_missing)?;
+        if anchored == digest(&text) || table.prev.as_ref() == Some(&anchored) {
+            return Ok(Found::Table { table, anchored });
+        }
+        tracing::warn!(file = %file.display(), "the Ratio store heads are not the newest ones");
+        Ok(Found::Refused)
+    }
+
+    /// Writes the next version of what was `found`, with `change` made to it.
+    fn write(
+        &self,
+        root: &[u8; 32],
+        found: Found,
+        change: impl FnOnce(&mut BTreeMap<String, Agents>),
+    ) -> Result<(), KeyError> {
+        let refused = matches!(found, Found::Refused);
+        let (mut table, anchored) = match found {
+            Found::Table { table, anchored } => (table, Some(anchored)),
+            Found::Nothing | Found::Refused => {
+                let seed = imperium_engine::new_session_id()
+                    .map_err(|error| KeyError::other(format!("no table seed: {error}")))?;
+                let table = Table {
+                    seed,
+                    id: String::new(),
+                    prev: None,
+                    sessions: BTreeMap::new(),
+                };
+                (table, None)
+            }
+        };
+        change(&mut table.sessions);
+        let here = self.id_here(&table.seed);
+        let stays = table.id == here;
+        table.id = here;
+        table.prev = anchored.filter(|_| stays);
+        let anchor = anchor_name(&table.id)?;
+        let plain = serde_json::to_vec(&table).map_err(|e| KeyError::other(e.to_string()))?;
+        let text = sealing::seal(root, PURPOSE, CONTEXT, &plain)?;
+        let file = self.file();
+        if stays {
+            // When the anchor cannot be replaced the file stays: it follows the anchor, which a
+            // call that timed out may still replace.
+            imperium_config::write_sealed_file(&file, &text)?;
+            self.secrets.store(&anchor, &digest(&text))?;
+        } else {
+            self.secrets.store(&anchor, &digest(&text))?;
+            if refused {
+                sealing::set_aside(&file)?;
+            }
+            imperium_config::write_sealed_file(&file, &text)?;
         }
         Ok(())
     }

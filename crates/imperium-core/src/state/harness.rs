@@ -38,6 +38,13 @@ pub(crate) const STORE_FULL_NOTICE: &str = "This session's Ratio state is kept i
     Remove credentials you no longer need from it (on Windows: Control Panel, Credential Manager), \
     then restart Imperium.";
 
+/// The notice for a session whose Ratio state is kept in memory because the secret store in use is
+/// not the one the data folder's saved state was sealed with.
+pub(crate) const KEY_MISSING_NOTICE: &str = "This session's Ratio state is kept in memory only: \
+    the key of the state saved earlier is not in the secret store Imperium uses now (the system's \
+    keychain may be locked). The saved state is unchanged; unlock the keychain and restart Imperium \
+    to use it again.";
+
 /// Adds `notice` to `notices`, unless the session's journal says it already: a session is told
 /// once, not after every restart.
 fn push_once(notices: &mut Vec<String>, notice: &str, journal: Option<&Path>) {
@@ -390,7 +397,7 @@ impl DaemonState {
         noted: bool,
     ) -> Result<imperium_engine::ratio::Keys, String> {
         let keys = imperium_engine::ratio::Keys::fresh()?.1;
-        match crate::ratio_state::user_tape_key(self.secrets().as_ref()) {
+        match self.ratio_state().tape_key() {
             Ok(user) => Ok(keys.with_user_tape(&user)),
             Err(error) if error.is_store_unavailable() => {
                 tracing::warn!(%error, "the session's tape uses a key of its own");
@@ -447,6 +454,8 @@ impl DaemonState {
                     tracing::warn!(%error, session = id, "the session's Ratio state is kept in memory");
                     let notice = if error.is_store_full() {
                         STORE_FULL_NOTICE
+                    } else if error.is_key_missing() {
+                        KEY_MISSING_NOTICE
                     } else {
                         MEMORY_ONLY_NOTICE
                     };
@@ -880,5 +889,42 @@ pub harness turn(turn: Turn) -> Reply
             panic!("a plugin the environment disables must not supply the harness");
         };
         assert!(error.to_string().contains("acme"), "{error}");
+    }
+
+    /// An evaluation run in a folder whose sealed Ratio files need another secret store (a locked
+    /// keychain) makes no key: it would take the place of theirs.
+    #[tokio::test]
+    async fn an_evaluation_run_makes_no_key_beside_sealed_files() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let sealed_by = crate::ratio_state::RatioState::new(
+            paths.data_dir(),
+            Arc::new(imperium_config::MemorySecrets::new()),
+        );
+        sealed_by.session_keys("s1").unwrap();
+        let package = paths.config_dir().join("harnesses/greeter/main.ratio");
+        std::fs::create_dir_all(package.parent().unwrap()).unwrap();
+        std::fs::write(package, GREETER).unwrap();
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.ratio.enabled = true;
+        let secrets = Arc::new(imperium_config::LimitedSecrets::new(10));
+        let state = DaemonState::with_secrets(paths, settings, None, secrets.clone());
+        let project = tempfile::tempdir().unwrap();
+        let options: EvalOptions = serde_json::from_value(serde_json::json!({
+            "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},
+            "harness": "user:greeter",
+        }))
+        .unwrap();
+        let prepared = Arc::new(crate::eval::Prepared::new(&options, false).unwrap());
+        let folder = project.path().display().to_string();
+        let (_session, _events) = state
+            .create_eval(None, Some(&folder), prepared, false)
+            .unwrap_or_else(|error| panic!("the run starts: {error}"));
+        assert!(
+            !secrets.names().iter().any(|name| name.contains("ratio")),
+            "{:?}",
+            secrets.names()
+        );
+        sealed_by.session_keys("s1").unwrap();
     }
 }

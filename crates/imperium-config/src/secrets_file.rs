@@ -189,8 +189,15 @@ impl FileSecrets {
             let Some(secret_name) = SecretName::stored(&name) else {
                 continue;
             };
-            // The file's copy is the newer one, so it replaces whatever the target holds.
-            match target.store_raw(&secret_name, &value, &Unguarded::new()) {
+            let guard = Unguarded::new();
+            let stored = if crate::ratio_keys::is_ratio_key(&secret_name) {
+                // Data folders hold files sealed under the target's key: it stays beside this one.
+                crate::ratio_keys::add_ratio_key(target, &value, &guard)
+            } else {
+                // The file's copy is the newer one, so it replaces whatever the target holds.
+                target.store_raw(&secret_name, &value, &guard)
+            };
+            match stored {
                 Ok(()) => {
                     map.remove(&name);
                     moved += 1;

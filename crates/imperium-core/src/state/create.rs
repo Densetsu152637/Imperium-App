@@ -2116,7 +2116,7 @@ impl DaemonState {
             })?;
         // Without the secret store the run's tape names labelled values under a key of its
         // own (as a key the store cannot keep would): the tape then replays only in this run.
-        let tape_key = match crate::ratio_state::user_tape_key(self.secrets().as_ref()) {
+        let tape_key = match self.ratio_state().tape_key() {
             Ok(key) => Some(key),
             Err(error) => {
                 tracing::warn!(%error, "the run's tape uses a key of its own");

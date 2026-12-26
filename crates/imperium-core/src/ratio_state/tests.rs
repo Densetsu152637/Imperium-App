@@ -1,5 +1,7 @@
 use super::*;
-use imperium_config::{LimitedSecrets, MemorySecrets};
+use imperium_config::{
+    AutoSecrets, FileSecrets, KeySource, LimitedSecrets, MemorySecrets, SecretBackend,
+};
 use imperium_engine::ratio::lang::tape::hex;
 
 /// A data folder with its secret store.
@@ -322,11 +324,12 @@ fn only_entries_this_folder_can_account_for_are_removed() {
         f.state().session_keys("kept").unwrap().redact(),
         Keys::derive(&[7; 32]).redact()
     );
-    // Done once: a journal without a record later on is not looked at again.
+    // A session deleted later, by an older version, is seen to as well.
     f.session("later", false);
     f.store("imperium.ratio.key.later", &key);
     f.state().move_legacy_entries();
-    assert!(f.holds("imperium.ratio.key.later"));
+    assert!(!f.holds("imperium.ratio.key.later"));
+    assert!(f.holds("imperium.ratio.key.elsewhere"));
 }
 
 /// A store that cannot be reached at one start is seen to at the next.
@@ -395,4 +398,238 @@ fn a_full_store_is_told_once_and_saving_goes_on_when_there_is_room() {
     restarted.set_head("root", &head(3)).unwrap();
     assert_eq!(f.state().journal("s1").head("root"), Some(head(3)));
     assert_eq!(f.state().journal("s1").batches("root").len(), 1);
+}
+
+/// Every sealed file of the folder with its content, those set aside included.
+fn sealed_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(sealed_files(&path));
+        } else if path.to_string_lossy().contains(".sealed") {
+            found.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    found
+}
+
+/// A start with an empty secret store (the encrypted file, while the keychain is locked) makes no
+/// second key and changes no file, whatever runs meanwhile: sessions, one that is new, an
+/// evaluation run ([`RatioState::tape_key`]). Back on the keychain, everything opens.
+#[test]
+fn a_start_with_an_empty_store_harms_nothing_a_fuller_one_sealed() {
+    let f = Fixture::new(MemorySecrets::new());
+    for session in ["s1", "archived"] {
+        f.session(session, true);
+    }
+    let keys = f.state().session_keys("s1").unwrap();
+    f.state().session_keys("archived").unwrap();
+    f.state().journal("s1").set_head("root", &head(5)).unwrap();
+    let before = sealed_files(f.dir.path());
+    assert_eq!(before.len(), 3, "{:?}", before.keys());
+
+    let auto = |backend| {
+        let file = FileSecrets::new(
+            f.dir.path().join("secrets.enc"),
+            KeySource::KeyFile(f.dir.path().join("secrets.key")),
+        );
+        Arc::new(AutoSecrets::with_parts(
+            Arc::clone(&f.secrets) as Arc<dyn SecretStore>,
+            file,
+            backend,
+        ))
+    };
+    let locked = auto(SecretBackend::EncryptedFile);
+    let state = RatioState::new(f.dir.path(), Arc::clone(&locked) as Arc<dyn SecretStore>);
+    state.move_legacy_entries();
+    for session in ["s1", "archived", "new"] {
+        let error = state.session_keys(session).unwrap_err();
+        assert!(error.is_key_missing() && error.is_store_unavailable());
+    }
+    assert!(
+        state.tape_key().unwrap_err().is_key_missing(),
+        "an evaluation run"
+    );
+    assert_eq!(state.journal("s1").head("root"), None);
+    assert!(state.journal("s1").set_head("root", &head(9)).is_err());
+    assert_eq!(locked.stored_names().unwrap(), Some(Vec::new()));
+    assert_eq!(sealed_files(f.dir.path()), before);
+
+    let unlocked = auto(SecretBackend::Keychain);
+    unlocked.migrate().unwrap();
+    let state = RatioState::new(f.dir.path(), unlocked);
+    assert_eq!(state.session_keys("s1").unwrap().redact(), keys.redact());
+    assert_eq!(state.journal("s1").head("root"), Some(head(5)));
+}
+
+/// The encrypted file has a key of its own when the folder was first used without a keychain. Moved
+/// into a keychain that has one already, both stay, and what each sealed opens.
+#[test]
+fn two_stores_keys_stay_when_they_are_merged() {
+    let other = Fixture::new(MemorySecrets::new());
+    let theirs = other.state().session_keys("s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let auto = |backend| {
+        let file = FileSecrets::new(
+            dir.path().join("secrets.enc"),
+            KeySource::KeyFile(dir.path().join("secrets.key")),
+        );
+        Arc::new(AutoSecrets::with_parts(
+            Arc::clone(&other.secrets) as Arc<dyn SecretStore>,
+            file,
+            backend,
+        ))
+    };
+    let first = RatioState::new(dir.path(), auto(SecretBackend::EncryptedFile));
+    let ours = first.session_keys("s1").unwrap();
+    first.journal("s1").set_head("root", &head(1)).unwrap();
+
+    let merged = auto(SecretBackend::Keychain);
+    merged.migrate().unwrap();
+    let state = RatioState::new(dir.path(), merged);
+    assert_eq!(state.session_keys("s1").unwrap().redact(), ours.redact());
+    assert_eq!(state.journal("s1").head("root"), Some(head(1)));
+    state.journal("s1").set_head("root", &head(2)).unwrap();
+    assert_eq!(state.journal("s1").head("root"), Some(head(2)));
+    assert_eq!(
+        other.state().session_keys("s1").unwrap().redact(),
+        theirs.redact()
+    );
+}
+
+/// The key is there and the anchor is not: that store is not the one the table was written with,
+/// and the table stays.
+#[test]
+fn a_store_without_the_anchor_does_not_replace_the_table() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    let journal = f.state().journal("s1");
+    journal.set_head("root", &head(1)).unwrap();
+    let before = sealed_files(f.dir.path());
+    let anchor = secret(f.secrets.names()[0].clone()).unwrap();
+    let kept = f.secrets.load(&anchor).unwrap().unwrap();
+    f.secrets.delete(&anchor).unwrap();
+    assert!(journal.set_head("root", &head(2)).is_err());
+    assert_eq!(sealed_files(f.dir.path()), before);
+    f.secrets.store(&anchor, &kept).unwrap();
+    assert_eq!(f.state().journal("s1").head("root"), Some(head(1)));
+}
+
+/// Files that are damaged, or older than the anchor, give way but are not destroyed.
+#[test]
+fn a_file_that_does_not_open_is_set_aside() {
+    let f = Fixture::new(MemorySecrets::new());
+    f.state().session_keys("s1").unwrap();
+    let journal = f.state().journal("s1");
+    journal.set_head("root", &head(1)).unwrap();
+    let damaged = ["ratio-heads.sealed", "sessions/s1.agents/ratio-key.sealed"].map(|name| {
+        let path = f.dir.path().join(name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() = b'!';
+        std::fs::write(&path, &bytes).unwrap();
+        (path, bytes)
+    });
+    f.state().session_keys("s1").unwrap();
+    journal.set_head("root", &head(2)).unwrap();
+    for (path, bytes) in damaged {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let aside = path.with_file_name(format!("{name}.1.aside"));
+        assert_eq!(std::fs::read(aside).unwrap(), bytes);
+    }
+    assert_eq!(f.state().journal("s1").head("root"), Some(head(2)));
+}
+
+/// The way out the documentation gives for a folder restored without its secret store.
+#[test]
+fn a_restored_folder_starts_anew_once_its_sealed_files_are_removed() {
+    let f = Fixture::new(MemorySecrets::new());
+    f.state().session_keys("s1").unwrap();
+    f.state().journal("s1").set_head("root", &head(1)).unwrap();
+    let elsewhere = Arc::new(MemorySecrets::new()) as Arc<dyn SecretStore>;
+    let state = RatioState::new(f.dir.path(), elsewhere);
+    assert!(state.session_keys("s1").unwrap_err().is_key_missing());
+    for path in sealed_files(f.dir.path()).keys() {
+        std::fs::remove_file(path).unwrap();
+    }
+    state.session_keys("s1").unwrap();
+    state.journal("s1").set_head("root", &head(1)).unwrap();
+}
+
+/// A copy of the folder gets an anchor of its own at its first start, so each keeps its heads
+/// while both go on.
+#[test]
+fn a_copied_folder_and_its_origin_both_keep_their_heads() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    for session in ["s1", "s2"] {
+        f.state()
+            .journal(session)
+            .set_head("root", &head(1))
+            .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "ratio-heads.sealed";
+    std::fs::copy(f.dir.path().join(name), dir.path().join(name)).unwrap();
+    let copy = || RatioState::new(dir.path(), Arc::clone(&f.secrets) as Arc<dyn SecretStore>);
+    copy().move_legacy_entries();
+    for epoch in 2..5 {
+        f.state()
+            .journal("s1")
+            .set_head("root", &head(epoch))
+            .unwrap();
+        copy()
+            .journal("s1")
+            .set_head("root", &head(epoch + 10))
+            .unwrap();
+        copy().move_legacy_entries();
+        f.state().move_legacy_entries();
+        assert_eq!(f.state().journal("s1").head("root"), Some(head(epoch)));
+        assert_eq!(copy().journal("s1").head("root"), Some(head(epoch + 10)));
+    }
+    for state in [f.state(), copy()] {
+        assert_eq!(state.journal("s2").head("root"), Some(head(1)));
+    }
+    assert_eq!(f.secrets.names().len(), 3, "a key and two anchors");
+}
+
+/// An older version that runs again in between makes entries of its own, with a new key and a new
+/// chain: they are the newer ones, and are moved at each return.
+#[test]
+fn state_of_an_older_version_that_ran_since_wins_and_its_entries_go() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    f.session("s1", true);
+    f.session("s2", true);
+    f.state().session_keys("s1").unwrap();
+    f.state().journal("s1").set_head("root", &head(7)).unwrap();
+    f.state().move_legacy_entries();
+    let entries = f.secrets.names();
+    for round in 1u8..4 {
+        let key = [round; 32];
+        let newer = Head {
+            chain: format!("older version {round}"),
+            ..head(1)
+        };
+        f.store("imperium.ratio.key.s1", &hex(&key));
+        f.store(
+            "imperium.ratio.head.s1.root",
+            &serde_json::to_string(&newer).unwrap(),
+        );
+        // At the start, or when the session is opened first.
+        if round < 3 {
+            f.state().move_legacy_entries();
+        }
+        assert_eq!(
+            f.state().session_keys("s1").unwrap().redact(),
+            Keys::derive(&key).redact()
+        );
+        assert_eq!(f.state().journal("s1").head("root"), Some(newer));
+        assert_eq!(f.secrets.names(), entries);
+    }
+    // On the same chain the further one wins.
+    f.state().journal("s1").set_head("root", &head(9)).unwrap();
+    f.store(
+        "imperium.ratio.head.s1.root",
+        &serde_json::to_string(&head(8)).unwrap(),
+    );
+    assert_eq!(f.state().journal("s1").head("root"), Some(head(9)));
+    assert_eq!(f.secrets.names(), entries);
 }

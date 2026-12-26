@@ -24,6 +24,7 @@ mod marketplaces;
 mod mcp_servers;
 mod paths;
 mod permissions;
+mod ratio_keys;
 mod registry;
 mod sealed;
 mod secret_owners;
@@ -76,6 +77,7 @@ pub use paths::{Paths, PathsError, SOCKET_DIR_ENDPOINT, SOCKET_FILE, system_mach
 pub use permissions::{
     AutoPermissionSettings, PermissionSettings, save_permission_lists, save_permissions,
 };
+pub use ratio_keys::ratio_key_names;
 pub use registry::{
     LegacyWorktreeDir, NEVER_SYNC_ROOTS, RuleSpelling, SETTINGS, SYNC_UNITS, SetError, SettingDef,
     SettingKind, SettingState, SyncChange, SyncClass, SyncRule, SyncScope, SyncUnit, describe,
