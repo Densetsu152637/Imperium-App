@@ -94,6 +94,42 @@ together with the `imperium-core` daemon and the `imperium` CLI; the app and eve
 exits once nothing uses it (`imperium daemon status` shows what does). The app keeps itself up to
 date (Settings → Updates chooses the main or experimental channel).
 
+### Enable the CLI on macOS
+
+Open the DMG and drag Imperium to Applications. To enable the `imperium` command for your macOS
+account, run **Install CLI** in Terminal and confirm the displayed app and profile paths:
+
+```sh
+/usr/bin/perl "/Applications/Imperium.app/Contents/Resources/cli/cli-path.pl" install "${ZDOTDIR:-$HOME}/.zlogin"
+```
+
+Open a new login shell. Run `command -v imperium` and check that it finds the launcher shown by
+Install CLI, then run `imperium --version`. The helper adds one marked block at the end of the
+zsh login profile. An existing `imperium` command earlier on PATH keeps precedence. Updates at
+the same app location use the new bundled CLI automatically.
+
+If your profile returns before reaching the block, move the entire block, including the two
+preceding line breaks, to a point after your other PATH assignments and before the return.
+Keep the marked lines intact so Remove CLI can recognize them. Open a new login shell and
+check `command -v imperium` again.
+
+For a different app location, including an external drive, use its absolute path in the command.
+Copy the app out of the mounted disk image before running Install CLI. For Bash login shells, use
+the first existing file among `$HOME/.bash_profile`, `$HOME/.bash_login` and `$HOME/.profile` as the
+last argument. Use `$HOME/.bash_profile` if all three are absent.
+
+Before moving the app or putting it in the Trash, run **Remove CLI** with the same profile and
+confirm the prompt:
+
+```sh
+/usr/bin/perl "/Applications/Imperium.app/Contents/Resources/cli/cli-path.pl" remove "${ZDOTDIR:-$HOME}/.zlogin"
+```
+
+If you already removed the app, its CLI directory is skipped in new shells. To clean up the
+profile, open the file and remove the block from `# >>> Imperium CLI >>>` through
+`# <<< Imperium CLI <<<`. The helper rejects symlinked profiles and edited or ambiguous blocks
+so you can review those changes yourself.
+
 ## Development
 
 ```bash
