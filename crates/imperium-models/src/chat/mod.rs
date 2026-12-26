@@ -244,6 +244,8 @@ pub async fn stream_chat_seam(
     if let Some(extra) = extra_body {
         merge_extra(&mut body, extra);
     }
+    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
+    settle_thinking(http, endpoint, support, &mut body).await;
     if enforced.is_some() {
         require_parameters(&mut body, &endpoint.base_url);
     }
@@ -411,6 +413,32 @@ pub(crate) fn merge_extra(body: &mut serde_json::Value, extra: &serde_json::Valu
     }
 }
 
+/// Takes the effort out of a request whose template options switch thinking off, whichever
+/// caller set either: chat templates may refuse the pair (Qwen4's raises an exception, which
+/// llama.cpp answers with HTTP 500), and with thinking off an effort says nothing. Only a
+/// llama.cpp server whose template does not read the switch keeps the effort, since it is then
+/// all that makes the model think less (gpt-oss).
+async fn settle_thinking(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    support: SeamSupport,
+    body: &mut serde_json::Value,
+) {
+    let switch = body.pointer("/chat_template_kwargs/enable_thinking");
+    let off = switch.and_then(serde_json::Value::as_bool) == Some(false);
+    if !off || body.get("reasoning_effort").is_none() {
+        return;
+    }
+    if support.thinking_switch
+        && crate::llamacpp::template_reads_switch(http, endpoint).await == Some(false)
+    {
+        return;
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("reasoning_effort");
+    }
+}
+
 /// The JSON body of a streamed chat completion request.
 /// The messages in their wire shape, with every Imperium key in any text masked: a key in a user
 /// prompt, a hook's context, an instruction file or a tool's result never reaches a model, of
@@ -462,7 +490,8 @@ pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> s
     if let Some(effort) = request.effort {
         style.apply(&mut body, effort);
         // No effort switches thinking off: `RequestSeam::thinking_off` does, on every local
-        // server, and the engine bounds how long a local model thinks at each effort.
+        // server ([`settle_thinking`] then takes the effort back), and the engine bounds how
+        // long a local model thinks at each effort.
     }
     body
 }
