@@ -131,12 +131,13 @@ async fn a_request_refused_without_its_effort_too_fails_and_teaches_nothing() {
 const TOO_HIGH: &str = r#"{"error":{"message":"max_tokens: 36096 > 20000, which is the maximum allowed number of output tokens for m"}}"#;
 const NO_ROOM: &str = r#"{"error":{"message":"input length and `max_tokens` exceed context limit: 180000 + 36096 > 200000"}}"#;
 
+/// The reply limit and thinking budget of each request the stand-in took.
+type Seen = Arc<Mutex<Vec<(u64, Option<u64>)>>>;
+
 /// A stand-in for Anthropic's endpoint, by its own name, that answers `refusal` to a reply limit
 /// above 20,000; and the limit and thinking budget of each request.
-async fn anthropic(
-    refusal: &'static str,
-) -> (OpenAiCompatible, Arc<Mutex<Vec<(u64, Option<u64>)>>>) {
-    let seen: Arc<Mutex<Vec<(u64, Option<u64>)>>> = Arc::default();
+async fn anthropic(refusal: &'static str) -> (OpenAiCompatible, Seen) {
+    let seen = Seen::default();
     let kept = Arc::clone(&seen);
     let app = Router::new().route(
         "/v1/chat/completions",

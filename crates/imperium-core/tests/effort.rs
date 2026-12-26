@@ -335,7 +335,7 @@ async fn run_turn(session: &imperium_engine::Session) {
         loop {
             match events.recv().await.unwrap().event {
                 SessionEvent::TurnCompleted { .. } => return,
-                SessionEvent::TurnFailed { message } => panic!("the turn failed: {message}"),
+                SessionEvent::TurnFailed { message, .. } => panic!("the turn failed: {message}"),
                 _ => {}
             }
         }
