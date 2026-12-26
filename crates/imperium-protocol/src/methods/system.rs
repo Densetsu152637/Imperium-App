@@ -194,6 +194,10 @@ pub struct HandshakeParams {
 #[ts(export)]
 pub struct HandshakeResult {
     pub daemon: Peer,
+    /// Set while secrets are in the file fallback; the text to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub secrets_fallback: Option<String>,
     pub protocol: ProtocolVersion,
     /// The daemon runs as a server (`daemon.server`): the desktop-only features are refused
     /// with `-32010`, so a client hides their controls. False from a daemon before 0.66.
@@ -270,6 +274,7 @@ mod tests {
             },
             protocol: crate::PROTOCOL_VERSION,
             server: true,
+            secrets_fallback: None,
         };
         let value = serde_json::to_value(&answer).unwrap();
         assert_eq!(value["server"], true);

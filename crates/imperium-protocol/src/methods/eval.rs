@@ -734,6 +734,12 @@ pub struct EvalReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalResult {
     pub variant_config_hash: String,
+    /// What the `code_mode` flag ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode: Option<EvalCodeMode>,
+    /// Context figures of a run with the `task_scope` flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_scope: Option<EvalTaskScope>,
     /// `sha256:` over the first request's system prompt (working folder as `{workspace}`) and
     /// tools; `None` before the root agent made a request.
     pub prompt_hash: Option<String>,
@@ -881,6 +887,61 @@ pub struct EvalQuestion {
     pub agent: String,
     pub questions: Vec<String>,
     pub answered_with: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalCodeMode {
+    pub mode: String,
+    #[serde(default)]
+    pub programs: Vec<EvalProgram>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalProgram {
+    pub call: String,
+    #[serde(default)]
+    pub inner: Vec<EvalInnerCall>,
+    /// `done`, `error`, `budget`, `stopped` or `crashed`.
+    pub outcome: String,
+    #[serde(default)]
+    pub exec_ms: u64,
+    #[serde(default)]
+    pub wall_ms: u64,
+    #[serde(default)]
+    pub output_chars: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalInnerCall {
+    pub name: String,
+    #[serde(default)]
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalTaskScope {
+    pub mode: String,
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    #[serde(default)]
+    pub compactions: u64,
+    #[serde(default)]
+    pub peak_context: u64,
+    #[serde(default)]
+    pub p95_context: u64,
+    #[serde(default)]
+    pub recalls: u64,
+    #[serde(default)]
+    pub refetches: u64,
+    #[serde(default)]
+    pub culled_calls: u64,
+    /// By reason.
+    #[serde(default)]
+    pub fallbacks: std::collections::BTreeMap<String, u32>,
 }
 
 #[cfg(test)]

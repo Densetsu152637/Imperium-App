@@ -1,0 +1,282 @@
+//! Speech output, speech consent and the managed speech runtime (protocol 0.131).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::*;
+
+/// What a speech request sends away: a recording, or reply text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum VoiceKind {
+    #[default]
+    Audio,
+    Text,
+}
+
+/// Where a speech request is served; `hosted` needs consent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum VoiceLocality {
+    Local,
+    #[default]
+    Hosted,
+}
+
+/// `once` is held in memory and used up by the next matching request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum VoiceConsentMode {
+    #[default]
+    Once,
+    Always,
+}
+
+/// `voice.target`: where a speech request of this kind would go.
+#[derive(Debug)]
+pub struct VoiceTarget;
+
+impl Method for VoiceTarget {
+    const NAME: &'static str = "voice.target";
+    type Params = VoiceTargetParams;
+    type Result = VoiceTargetResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceTargetParams {
+    pub kind: VoiceKind,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceTargetResult {
+    pub target: VoiceLocality,
+    /// The `[endpoints]` id, for a configured endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub consented: bool,
+}
+
+/// `voice.consent_grant`: the user's own call: allow one endpoint to be sent speech data.
+#[derive(Debug)]
+pub struct VoiceConsentGrant;
+
+impl Method for VoiceConsentGrant {
+    const NAME: &'static str = "voice.consent_grant";
+    type Params = VoiceConsentGrantParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceConsentGrantParams {
+    pub endpoint: String,
+    /// Scheme, host and port; another origin asks again.
+    pub origin: String,
+    pub kind: VoiceKind,
+    pub mode: VoiceConsentMode,
+}
+
+/// `voice.consent_list`: the consents kept.
+#[derive(Debug)]
+pub struct VoiceConsentList;
+
+impl Method for VoiceConsentList {
+    const NAME: &'static str = "voice.consent_list";
+    type Params = VoiceConsentListParams;
+    type Result = VoiceConsentListResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceConsentListParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceConsentListResult {
+    #[serde(default)]
+    pub consents: Vec<VoiceConsent>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceConsent {
+    pub endpoint: String,
+    pub origin: String,
+    pub kind: VoiceKind,
+    #[ts(type = "number")]
+    #[serde(default)]
+    pub granted_ms: u64,
+}
+
+/// `voice.consent_revoke`: the user's own call: forget one consent.
+#[derive(Debug)]
+pub struct VoiceConsentRevoke;
+
+impl Method for VoiceConsentRevoke {
+    const NAME: &'static str = "voice.consent_revoke";
+    type Params = VoiceConsentRevokeParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceConsentRevokeParams {
+    pub endpoint: String,
+    pub origin: String,
+    pub kind: VoiceKind,
+}
+
+/// `voice.speak`: speak a message; the audio arrives as `voice.audio` notifications to the caller only. A new call cancels the caller's previous one.
+#[derive(Debug)]
+pub struct VoiceSpeak;
+
+impl Method for VoiceSpeak {
+    const NAME: &'static str = "voice.speak";
+    type Params = VoiceSpeakParams;
+    type Result = VoiceSpeakResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceSpeakParams {
+    pub message_id: String,
+    pub text: String,
+    /// Whether the client can speak with the operating system's voices.
+    #[serde(default)]
+    pub os_voices: bool,
+    /// Preview another personality's voice profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub personality: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceSpeakResult {
+    pub speak_id: String,
+    pub engine: String,
+}
+
+/// `voice.stop`: stop the caller's speech.
+#[derive(Debug)]
+pub struct VoiceStop;
+
+impl Method for VoiceStop {
+    const NAME: &'static str = "voice.stop";
+    type Params = VoiceStopParams;
+    type Result = Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceStopParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub speak_id: Option<String>,
+}
+
+/// The notification carrying [`VoiceAudio`].
+pub const VOICE_AUDIO: &str = "voice.audio";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceAudio {
+    pub speak_id: String,
+    #[ts(type = "number")]
+    #[serde(default)]
+    pub seq: u64,
+    /// Base64 audio of `mime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub audio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mime: Option<String>,
+    /// A sentence for the client's own OS voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// `runtime.whisper_status`: the managed `whisper-server` install.
+#[derive(Debug)]
+pub struct RuntimeWhisperStatus;
+
+impl Method for RuntimeWhisperStatus {
+    const NAME: &'static str = "runtime.whisper_status";
+    type Params = RuntimeWhisperParams;
+    type Result = RuntimeWhisperResult;
+}
+
+/// `runtime.whisper_install`: the user's own call: install a pinned, hash-checked release.
+#[derive(Debug)]
+pub struct RuntimeWhisperInstall;
+
+impl Method for RuntimeWhisperInstall {
+    const NAME: &'static str = "runtime.whisper_install";
+    type Params = RuntimeWhisperInstallParams;
+    type Result = RuntimeWhisperResult;
+}
+
+/// `runtime.whisper_update`: the user's own call: update the managed install.
+#[derive(Debug)]
+pub struct RuntimeWhisperUpdate;
+
+impl Method for RuntimeWhisperUpdate {
+    const NAME: &'static str = "runtime.whisper_update";
+    type Params = RuntimeWhisperInstallParams;
+    type Result = RuntimeWhisperResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeWhisperParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeWhisperInstallParams {
+    /// False only reports the source and size; nothing is fetched.
+    #[serde(default)]
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RuntimeWhisperResult {
+    /// The installed version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub installed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub available: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null")]
+    pub bytes: Option<u64>,
+    /// The binary in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub binary: Option<String>,
+    /// Why this platform has no release asset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unsupported: Option<String>,
+}

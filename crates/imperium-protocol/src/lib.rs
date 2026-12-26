@@ -313,3 +313,61 @@ mod shapes_found3 {
         assert_eq!(state, HandoverState::Unknown);
     }
 }
+
+#[cfg(test)]
+mod shapes_found4 {
+    use serde_json::json;
+
+    use crate::methods::{
+        EnvironmentDeleteParams, McpServerInfo, PersonalitySummary, SessionRespondParams,
+        VoiceTargetResult, VoiceTranscribeParams,
+    };
+    use crate::session::SessionEvent;
+
+    #[test]
+    fn older_payloads_load_without_the_new_fields() {
+        let voice: VoiceTranscribeParams =
+            serde_json::from_value(json!({"audio": "", "mime": "audio/wav"})).unwrap();
+        assert!(voice.partial.is_none());
+        let written = serde_json::to_value(&voice).unwrap();
+        assert!(written.get("partial").is_none());
+        let delete: EnvironmentDeleteParams = serde_json::from_value(json!({"id": "e"})).unwrap();
+        assert!(delete.preview.is_none() && delete.force.is_empty());
+        let answer: SessionRespondParams =
+            serde_json::from_value(json!({"session_id": "s", "request_id": 1, "decision": "deny"}))
+                .unwrap();
+        assert!(answer.site_choice.is_none());
+        let asked: SessionEvent = serde_json::from_value(
+            json!({"type": "permission_requested", "request_id": 1, "tool": "t", "summary": ""}),
+        )
+        .unwrap();
+        assert!(matches!(
+            asked,
+            SessionEvent::PermissionRequested { site: None, .. }
+        ));
+    }
+
+    #[test]
+    fn missing_answers_default_to_the_strict_one() {
+        let target = VoiceTargetResult::default();
+        assert!(!target.consented);
+        assert_eq!(target.target, crate::methods::VoiceLocality::Hosted);
+        assert_eq!(
+            crate::session::BrowserSiteChoice::default(),
+            crate::session::BrowserSiteChoice::DenyOnce
+        );
+    }
+
+    #[test]
+    fn older_listings_load() {
+        let personality: PersonalitySummary = serde_json::from_value(
+            json!({"id": "a", "name": "A", "source": "builtin", "overrides": false}),
+        )
+        .unwrap();
+        assert!(!personality.has_voice);
+        let server: McpServerInfo =
+            serde_json::from_value(json!({"name": "a", "config": {}, "status": {"state": "disabled", "tools": [], "error": null, "checked_at": null, "missing_secrets": [], "needs_login": false}}))
+                .unwrap_or_else(|_| panic!("an older server entry loads"));
+        assert!(!server.builtin);
+    }
+}

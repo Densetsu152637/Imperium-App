@@ -531,6 +531,66 @@ pub fn run_harness() -> ToolDefinition {
     }
 }
 
+/// Candidate changes one session may propose, as `write_harness` stores versions.
+pub const CANDIDATE_PROPOSALS_PER_SESSION: u32 = 32;
+/// Packages one session may propose candidates for.
+pub const CANDIDATE_PACKAGES_PER_SESSION: u32 = 16;
+
+/// List the adjustable knobs of a harness package.
+pub fn harness_knobs() -> ToolDefinition {
+    ToolDefinition {
+        name: "harness_knobs",
+        description: "List the adjustable knobs of a harness package.",
+        parameters: json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+        status: ToolStatus::Available,
+        read_only: true,
+    }
+}
+
+/// Propose knob values for a harness package as a candidate. Nothing runs or changes until the user promotes it.
+pub fn propose_overlay() -> ToolDefinition {
+    ToolDefinition {
+        name: "propose_overlay",
+        description: "Propose knob values for a harness package as a candidate. Nothing runs or changes until the user promotes it.",
+        parameters: json!({"type": "object", "properties": {"name": {"type": "string"}, "values": {"type": "object"}, "hypothesis": {"type": "string"}, "predicted_effect": {"type": "string"}}, "required": ["name", "values", "hypothesis", "predicted_effect"]}),
+        status: ToolStatus::Available,
+        read_only: false,
+    }
+}
+
+/// Propose a tool package as a candidate.
+pub fn propose_tool() -> ToolDefinition {
+    ToolDefinition {
+        name: "propose_tool",
+        description: "Propose a tool package as a candidate.",
+        parameters: json!({"type": "object", "properties": {"name": {"type": "string"}, "source": {"type": "string"}, "hypothesis": {"type": "string"}, "predicted_effect": {"type": "string"}}, "required": ["name", "source", "hypothesis", "predicted_effect"]}),
+        status: ToolStatus::Available,
+        read_only: false,
+    }
+}
+
+/// Propose a source change to a harness package as a candidate.
+pub fn propose_patch() -> ToolDefinition {
+    ToolDefinition {
+        name: "propose_patch",
+        description: "Propose a source change to a harness package as a candidate.",
+        parameters: json!({"type": "object", "properties": {"name": {"type": "string"}, "ops": {"type": "array", "items": {"type": "object"}}, "hypothesis": {"type": "string"}, "predicted_effect": {"type": "string"}}, "required": ["name", "ops", "hypothesis", "predicted_effect"]}),
+        status: ToolStatus::Available,
+        read_only: false,
+    }
+}
+
+/// Read the verdict of a proposed candidate.
+pub fn candidate_status() -> ToolDefinition {
+    ToolDefinition {
+        name: "candidate_status",
+        description: "Read the verdict of a proposed candidate.",
+        parameters: json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}),
+        status: ToolStatus::Available,
+        read_only: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

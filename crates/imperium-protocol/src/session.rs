@@ -126,7 +126,9 @@ pub enum SessionEvent {
         attachments: Vec<Attachment>,
     },
     /// A fragment of the agent's reply.
-    TextDelta { text: String },
+    TextDelta {
+        text: String,
+    },
     /// A fragment of the model's reasoning, streamed as it thinks. It is for display only: a
     /// client shows it behind a collapsed "Thinking" block, and nothing else reads it (it
     /// never goes back to a model, into a summary, a title, memory, the search index or a
@@ -196,6 +198,10 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         worker: Option<String>,
+        /// Set when the request is about a website.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        site: Option<BrowserSiteAsk>,
     },
     /// A permission request is over without the agent moving on. Either the daemon took it back
     /// unanswered (a `run_script` program waited too long: the call was denied, and a
@@ -299,7 +305,9 @@ pub enum SessionEvent {
         allocated_context: Option<u64>,
     },
     /// The agent replaced its plan.
-    PlanUpdated { plan: Plan },
+    PlanUpdated {
+        plan: Plan,
+    },
     /// The agent delegated a task to a subagent, whose events carry `task_id` as agent id.
     TaskSpawned {
         task_id: String,
@@ -390,7 +398,10 @@ pub enum SessionEvent {
     },
     /// The engine started `task_id` as a critic of the task `critiques` (only while escalation is
     /// bound).
-    CriticStarted { task_id: String, critiques: String },
+    CriticStarted {
+        task_id: String,
+        critiques: String,
+    },
     /// The critic `task_id` finished, and this is the verdict its structured result holds on the
     /// task `critiques`. The engine records it, whatever the dispatcher reports.
     CriticVerdict {
@@ -438,7 +449,9 @@ pub enum SessionEvent {
     },
     /// Something the user should know that is not part of a turn, such as an MCP server that
     /// could not start.
-    Notice { message: String },
+    Notice {
+        message: String,
+    },
     /// A Ratio harness agent (a harness frame, named by its path) began a model call. Harness
     /// agents are ephemeral: they have no agent record of their own, only these events.
     HarnessCallStarted {
@@ -498,11 +511,55 @@ pub enum SessionEvent {
     /// the scope store (`harness.task_scope`). `scope` names it as its summary block does (`7`,
     /// or `t1/7` for a subagent's) and `fingerprint` is the stored copy's. A resumed session reads
     /// these back, so an id given to two scopes is known after compaction drops the older block.
-    ScopeEjected { scope: String, fingerprint: String },
+    ScopeEjected {
+        scope: String,
+        fingerprint: String,
+    },
+    /// A task scope opened. `title` is untrusted. This and the four events below carry no
+    /// ejected text and go to peers from [`SCOPE_RECORD_PROTOCOL`] on.
+    ScopeOpened {
+        agent: String,
+        id: String,
+        title: String,
+        kind: String,
+    },
+    ScopeClosed {
+        id: String,
+        #[ts(type = "number")]
+        ejected_tokens: u64,
+        #[ts(type = "number")]
+        summary_tokens: u64,
+    },
+    ScopeRecalled {
+        id: String,
+        #[ts(type = "number")]
+        tokens: u64,
+    },
+    ItemsCulled {
+        dropped: u32,
+        indexed: u32,
+        #[ts(type = "number")]
+        tokens: u64,
+        reason: String,
+    },
+    CompactionFallback {
+        reason: String,
+    },
+    /// The user lifted the conversation's labels.
+    ConversationDeclassified {},
+    /// The browser needs the user for a step the agent may not do.
+    BrowserHandoff {
+        reason: String,
+    },
     /// Memories recalled into the agent's context for this turn.
-    MemoryUsed { names: Vec<String> },
+    MemoryUsed {
+        names: Vec<String>,
+    },
     /// The agent saved a memory.
-    MemorySaved { name: String, scope: String },
+    MemorySaved {
+        name: String,
+        scope: String,
+    },
     /// What the workflow says this agent should load for its role and task.
     ContextManifest {
         role: String,
@@ -510,7 +567,9 @@ pub enum SessionEvent {
         documentation: Vec<ContextPointer>,
     },
     /// The agent loaded workflow or documentation references.
-    ContextLoaded { references: Vec<String> },
+    ContextLoaded {
+        references: Vec<String>,
+    },
     /// A skill's instructions entered this agent's conversation, or a plugin's tools were
     /// activated for the session, on first use. A resumed session replays these to restore
     /// what was loaded: its activated plugins start again, and skills an agent already has are
@@ -548,7 +607,9 @@ pub enum SessionEvent {
     },
     /// Who drives the session's browser changed: the user took it over (`user` true; the
     /// agent's browser tools are refused meanwhile) or gave it back.
-    BrowserControl { user: bool },
+    BrowserControl {
+        user: bool,
+    },
     /// The live preview changed: `url` is the loopback page the Preview panel shows, or
     /// absent once it is closed; `command` is the process the session started to serve it.
     PreviewChanged {
@@ -653,7 +714,9 @@ pub enum SessionEvent {
     },
     /// The agent's queue after a message was queued, edited, removed, delivered, or joined the
     /// running turn. The latest one is the queue; a resumed session restores it.
-    QueueChanged { messages: Vec<QueuedMessage> },
+    QueueChanged {
+        messages: Vec<QueuedMessage>,
+    },
     /// A steering message joined the running turn: the model reads it, as a user message
     /// marked as steering, on its next call. The turn goes on. Subagents the root agent was
     /// running were paused for it (`task_paused`), and `paused` lists them; the root reads
@@ -722,7 +785,9 @@ pub enum SessionEvent {
     /// agent waits until `context_compacted` (or, on failure, the turn's failure or a notice).
     /// For the root this can come before the turn's `turn_started`, since a message is fitted
     /// before it is added.
-    CompactionStarted { model: String },
+    CompactionStarted {
+        model: String,
+    },
     /// An agent became a knowledge agent (with its card), the card changed (a question was
     /// asked or answered, its sources went stale), or it was retired (`retired`, no card).
     /// Emitted under the knowledge agent's id; a replayed journal rebuilds the cards from these.
@@ -952,7 +1017,7 @@ pub struct ContextCategory {
     /// `skills_loaded` (skill instructions loaded on use, or eagerly), `system_memory`,
     /// `system_citations`, `system_project`, `tools_builtin`, `tools_mcp`, `tools_plugins`
     /// (tools of activated plugins), `summary` (a compacted conversation's
-    /// summary), `manifest`, `memories`, `user`, `notices`, `assistant`, `tool_results`, or `overhead`.
+    /// summary), `scope_summaries`, `culled`, `manifest`, `memories`, `user`, `notices`, `assistant`, `tool_results`, or `overhead`.
     /// Clients show unknown keys by their label.
     pub key: String,
     pub label: String,
@@ -1345,6 +1410,76 @@ impl<'de> Deserialize<'de> for PermissionDecision {
     }
 }
 
+/// The first protocol whose daemon sends the scope record, conversation label and browser
+/// handoff events.
+pub const SCOPE_RECORD_PROTOCOL: crate::ProtocolVersion = crate::ProtocolVersion {
+    major: 0,
+    minor: 131,
+};
+
+/// `session.declassify_challenge`: the desktop app's own call: a single-use challenge for the native dialog.
+#[derive(Debug)]
+pub struct SessionDeclassifyChallenge;
+
+impl crate::methods::Method for SessionDeclassifyChallenge {
+    const NAME: &'static str = "session.declassify_challenge";
+    type Params = SessionDeclassifyChallengeParams;
+    type Result = SessionDeclassifyChallengeResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyChallengeParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyChallengeResult {
+    pub challenge: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub expires_ms: u64,
+}
+
+/// `session.declassify`: the desktop app's own call: lift the labels, after the user confirmed.
+#[derive(Debug)]
+pub struct SessionDeclassify;
+
+impl crate::methods::Method for SessionDeclassify {
+    const NAME: &'static str = "session.declassify";
+    type Params = SessionDeclassifyParams;
+    type Result = crate::methods::Accepted;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionDeclassifyParams {
+    pub session_id: String,
+    pub challenge: String,
+}
+
+/// An answer to a site question.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BrowserSiteChoice {
+    AllowOnce,
+    Always,
+    #[default]
+    DenyOnce,
+    Never,
+}
+
+/// The site a browser permission request is about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BrowserSiteAsk {
+    pub pattern: String,
+    #[serde(default)]
+    pub choices: Vec<BrowserSiteChoice>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1485,6 +1620,7 @@ mod tests {
             suggested_rules: Vec::new(),
             user_only: None,
             worker: None,
+            site: None,
         };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
@@ -1507,6 +1643,7 @@ mod tests {
             }],
             user_only: Some(true),
             worker: None,
+            site: None,
         };
         assert_eq!(
             serde_json::to_value(&suggested).unwrap()["options"],

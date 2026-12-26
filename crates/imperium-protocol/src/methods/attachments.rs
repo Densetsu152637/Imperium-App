@@ -261,12 +261,21 @@ pub struct VoiceTranscribeParams {
     pub audio: String,
     /// Its media type, such as `audio/webm` or `audio/wav`.
     pub mime: String,
+    /// A provisional pass while recording: the sequence number, echoed in the result. Served
+    /// locally only; absent is the final pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VoiceTranscribeResult {
     pub text: String,
+    /// The request's `partial`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -313,6 +322,10 @@ pub struct SessionRespondParams {
     #[ts(type = "number")]
     pub request_id: u64,
     pub decision: PermissionDecision,
+    /// The answer to a request that carries `site`; absent answers this call only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub site_choice: Option<crate::session::BrowserSiteChoice>,
     /// The session's caller key (`SessionCreateResult.caller_key`): with it, the creator of the
     /// session may allow its requests from any connection, loopback TCP included, as long as
     /// the calling process is not one an agent ran and the request is not one only the user may

@@ -64,6 +64,18 @@ pub struct BrowserControlResult {
 #[ts(export)]
 pub struct BrowserPage {
     pub url: String,
+    /// The page runs with the cookies shared between sessions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub shared_cookies: bool,
+    /// Set after a takeover or a cookie import.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub signed_in: bool,
+    /// Domains that have a cookie, names only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub cookie_sites: Vec<String>,
     pub title: String,
     pub screenshot: String,
     /// The tab this page is, as `browser_tabs` and `browser_switch` name it. Absent from a

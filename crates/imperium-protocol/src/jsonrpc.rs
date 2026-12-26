@@ -170,6 +170,9 @@ pub mod codes {
     /// Between two computers of the machine pool: the worker takes no work now; `data` is
     /// `{reason}`, a `PoolUnavailable`.
     pub const POOL_UNAVAILABLE: i32 = -32014;
+    /// A speech request to another computer has no recorded consent; `data` is
+    /// `{endpoint, host, kind}`.
+    pub const VOICE_CONSENT_REQUIRED: i32 = -32015;
 }
 
 /// The `feature` of an [`codes::UNAVAILABLE_ON_SERVER`] error: what a server refuses.
