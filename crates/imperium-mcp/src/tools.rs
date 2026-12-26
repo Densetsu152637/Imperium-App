@@ -9,7 +9,8 @@ use imperium_api::{
     ToolProvider, ToolSpec, truncate_chars,
 };
 
-use crate::{McpServers, ServerSpec, TokenSource};
+use crate::servers::runtime::Slots;
+use crate::{McpConnections, McpServers, ServerSpec, TokenSource};
 
 /// MCP servers for one session. Until [`ToolProvider::start`] connects them it offers no tools.
 #[derive(Debug, Default)]
@@ -18,6 +19,7 @@ pub struct McpTools {
     pending: Mutex<Vec<ServerSpec>>,
     /// OAuth access tokens for the HTTP servers the user signs in to, by server name.
     auths: HashMap<String, Arc<dyn TokenSource>>,
+    runtime: Slots,
     servers: OnceLock<McpServers>,
 }
 
@@ -26,14 +28,18 @@ impl McpTools {
         McpTools {
             pending: Mutex::new(specs),
             auths: HashMap::new(),
+            runtime: HashMap::new(),
             servers: OnceLock::new(),
         }
     }
 
-    /// Gives the named HTTP servers OAuth access tokens.
+    /// Gives the named HTTP servers OAuth access tokens and associates this session's runtime
+    /// observations with its tools' lifetime.
     #[must_use]
-    pub fn with_auth(mut self, auths: HashMap<String, Arc<dyn TokenSource>>) -> Self {
-        self.auths = auths;
+    pub fn with_auth(mut self, connections: impl Into<McpConnections>) -> Self {
+        let connections = connections.into();
+        self.auths = connections.tokens;
+        self.runtime = connections.slots;
         self
     }
 
@@ -55,7 +61,8 @@ impl ToolProvider for McpTools {
             if specs.is_empty() {
                 return Vec::new();
             }
-            let (servers, failed) = McpServers::connect_with(specs, self.auths.clone()).await;
+            let (servers, failed) =
+                McpServers::connect_observed(specs, self.auths.clone(), self.runtime.clone()).await;
             let _ = self.servers.set(servers);
             failed
                 .into_iter()

@@ -135,6 +135,7 @@ async fn mcp_server(asked: Asked) -> String {
 
 fn mcp(url: String) -> McpTools {
     McpTools::new(vec![ServerSpec {
+        caps: Default::default(),
         read_only: Vec::new(),
         name: "docs".into(),
         launch: Launch::Http {

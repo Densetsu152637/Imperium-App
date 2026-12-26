@@ -7,6 +7,9 @@ use toml::{Table, Value};
 use crate::Paths;
 use crate::settings::{DEFAULTS, Settings};
 
+mod server_caps;
+use server_caps::without_inline_server_caps;
+
 const ENV_PREFIX: &str = "IMPERIUM_";
 const ENV_SEPARATOR: &str = "__";
 
@@ -178,11 +181,15 @@ impl Config {
     /// Merges layers in order: later layers override earlier ones key by key; arrays and
     /// other non-table values are replaced whole.
     pub fn from_layers(layers: impl IntoIterator<Item = Layer>) -> Self {
-        let layers: Vec<Layer> = layers.into_iter().collect();
+        let mut warnings = Vec::new();
+        let layers: Vec<Layer> = layers
+            .into_iter()
+            .map(|layer| without_inline_server_caps(layer, &mut warnings))
+            .collect();
         let mut config = Config {
             merged: Table::new(),
             origins: BTreeMap::new(),
-            warnings: Vec::new(),
+            warnings,
             layers: layers.clone(),
         };
         for layer in layers {
@@ -194,6 +201,7 @@ impl Config {
                 &mut config.origins,
             );
         }
+        config.drop_url_server_caps();
         config
     }
 
@@ -576,6 +584,7 @@ pub fn load(
     let layers = read_layers(paths, project, env, &mut warnings)?;
     let layers = drop_invalid_app_entries(layers, &mut warnings);
     let mut config = Config::from_layers(layers);
+    warnings.append(&mut config.warnings);
     warnings.extend(config.secret_reference_warnings());
     warnings.extend(config.worktree_warnings());
     warnings.extend(config.superseded_worktree_warnings());

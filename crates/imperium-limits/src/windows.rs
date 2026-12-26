@@ -20,17 +20,21 @@
 #![allow(unsafe_code)]
 
 mod agent;
+mod exits;
+mod job;
+mod snapshot;
 mod system;
 
 pub use agent::{agent_job_unavailable, in_agent_job, spawn_in_agent_job};
+pub use job::Job;
+use snapshot::{duplicate, processes, resume};
 pub use system::{is_system_program, process_created, service_process};
 
 use std::{
     collections::HashMap,
-    ffi::{OsStr, c_void},
+    ffi::OsStr,
     io,
     mem::size_of,
-    os::windows::io::{AsRawHandle as _, BorrowedHandle},
     ptr,
     sync::{
         Arc, Mutex, Weak,
@@ -54,23 +58,6 @@ use windows_sys::Win32::{
             CreateIoCompletionPort, GetQueuedCompletionStatus, OVERLAPPED,
             PostQueuedCompletionStatus,
         },
-        JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
-            JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
-            JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-            JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_JOB_MEMORY,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_UILIMIT_DESKTOP,
-            JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
-            JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES,
-            JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS,
-            JOB_OBJECT_UILIMIT_WRITECLIPBOARD, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_UI_RESTRICTIONS,
-            JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOBOBJECTINFOCLASS, JobObjectAssociateCompletionPortInformation,
-            JobObjectBasicAccountingInformation, JobObjectBasicUIRestrictions,
-            JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation,
-            QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-        },
         SystemServices::{JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT, JOB_OBJECT_MSG_JOB_MEMORY_LIMIT},
         Threading::{
             CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenThread,
@@ -81,18 +68,6 @@ use windows_sys::Win32::{
 };
 
 use crate::{Caps, Class, Config, Limit, LimitError, Mechanism, Shared, UnitSpec, Usage};
-
-/// `JobObjectMemoryUsageInformation` (winnt.h): the job's committed memory now and at its peak.
-/// windows-sys does not carry it.
-const JOB_OBJECT_MEMORY_USAGE_INFORMATION: JOBOBJECTINFOCLASS = 28;
-
-#[repr(C)]
-#[derive(Default)]
-struct JobMemoryUsage {
-    job_memory: u64,
-    // The layout's second field; the documented peak is read instead.
-    _peak_job_memory_used: u64,
-}
 
 /// The completion key that stops the port thread.
 const SHUTDOWN: usize = 0;
@@ -128,209 +103,6 @@ fn check(ok: i32) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
-    }
-}
-
-/// An anonymous Job Object. Closing the last handle kills its processes when it was limited with
-/// kill-on-close.
-#[derive(Debug)]
-pub struct Job(Handle);
-
-impl Job {
-    /// A new job with no limits and no name, so no other process can open it by name.
-    ///
-    /// # Errors
-    /// When the job cannot be created.
-    pub fn new() -> io::Result<Self> {
-        // SAFETY: no attributes and no name.
-        let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
-        if job.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self(Handle(job)))
-    }
-
-    /// The raw handle, for calls this wrapper does not cover.
-    #[must_use]
-    pub fn as_raw(&self) -> HANDLE {
-        self.0.0
-    }
-
-    /// Sets the caps: the job's memory (the committed memory of the whole tree), its active
-    /// processes and a hard CPU cap. Always kill-on-close and die-on-unhandled-exception; never
-    /// breakaway unless `breakaway_ok` (only the probe's control uses it).
-    ///
-    /// # Errors
-    /// When the limits are refused.
-    pub fn limit(&self, caps: &Caps, breakaway_ok: bool) -> io::Result<()> {
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        let mut flags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-        if breakaway_ok {
-            flags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-        }
-        if let Some(bytes) = caps.memory_bytes {
-            flags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
-            limits.JobMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
-        }
-        if let Some(processes) = caps.processes {
-            flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-            limits.BasicLimitInformation.ActiveProcessLimit = processes;
-        }
-        limits.BasicLimitInformation.LimitFlags = flags;
-        self.set(JobObjectExtendedLimitInformation, &limits)?;
-        if let Some(percent) = caps.cpu_percent {
-            let mut rate = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
-                ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE
-                    | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
-                ..Default::default()
-            };
-            // Hundredths of a percent of the whole machine.
-            rate.Anonymous.CpuRate = u32::from(percent.clamp(1, 100)) * 100;
-            self.set(JobObjectCpuRateControlInformation, &rate)?;
-        } else if self
-            .query::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>(JobObjectCpuRateControlInformation)
-            .is_ok_and(|rate| rate.ControlFlags != 0)
-        {
-            // A cap set before is lifted (warn mode, a raised setting): no flags disables it.
-            self.set(
-                JobObjectCpuRateControlInformation,
-                &JOBOBJECT_CPU_RATE_CONTROL_INFORMATION::default(),
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Every UI restriction (the code-mode worker's job, #328).
-    ///
-    /// # Errors
-    /// When the restrictions are refused.
-    pub fn restrict_ui(&self) -> io::Result<()> {
-        let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
-            UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
-                | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
-                | JOB_OBJECT_UILIMIT_EXITWINDOWS
-                | JOB_OBJECT_UILIMIT_GLOBALATOMS
-                | JOB_OBJECT_UILIMIT_HANDLES
-                | JOB_OBJECT_UILIMIT_READCLIPBOARD
-                | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
-                | JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
-        };
-        self.set(JobObjectBasicUIRestrictions, &ui)
-    }
-
-    fn set<T>(&self, class: JOBOBJECTINFOCLASS, value: &T) -> io::Result<()> {
-        // SAFETY: the job is open; `value` is the structure `class` names, with its size.
-        check(unsafe {
-            SetInformationJobObject(
-                self.as_raw(),
-                class,
-                ptr::from_ref(value).cast(),
-                size_of::<T>() as u32,
-            )
-        })
-    }
-
-    fn query<T: Default>(&self, class: JOBOBJECTINFOCLASS) -> io::Result<T> {
-        let mut value = T::default();
-        // SAFETY: the job is open; `value` is a writable structure of the size given.
-        check(unsafe {
-            QueryInformationJobObject(
-                self.as_raw(),
-                class,
-                ptr::from_mut(&mut value).cast(),
-                size_of::<T>() as u32,
-                ptr::null_mut(),
-            )
-        })?;
-        Ok(value)
-    }
-
-    /// Puts `process` (a handle with `PROCESS_SET_QUOTA` and `PROCESS_TERMINATE`) in the job.
-    ///
-    /// # Errors
-    /// When the assignment is refused.
-    pub fn assign(&self, process: BorrowedHandle<'_>) -> io::Result<()> {
-        self.assign_raw(process.as_raw_handle())
-    }
-
-    /// Puts a Tokio child in the job.
-    ///
-    /// # Errors
-    /// When the child has been reaped or the assignment is refused.
-    pub fn assign_child(&self, child: &Child) -> io::Result<()> {
-        let process = child
-            .raw_handle()
-            .ok_or_else(|| io::Error::other("the child has exited"))?;
-        // The child's handle stays open while it is borrowed here.
-        self.assign_raw(process)
-    }
-
-    fn assign_raw(&self, process: HANDLE) -> io::Result<()> {
-        // SAFETY: both handles are open for the call (the callers hold them).
-        check(unsafe { AssignProcessToJobObject(self.as_raw(), process) })
-    }
-
-    /// Ends every process in the job; does not wait.
-    pub fn terminate(&self) {
-        // SAFETY: the job handle this value owns.
-        unsafe { TerminateJobObject(self.as_raw(), 1) };
-    }
-
-    /// The job's committed memory now and at its peak.
-    ///
-    /// # Errors
-    /// When the job's accounting cannot be read.
-    pub fn memory(&self) -> io::Result<(u64, u64)> {
-        // The peak is the documented one, which the job's memory limit bounds.
-        let peak = self
-            .query::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(JobObjectExtendedLimitInformation)?
-            .PeakJobMemoryUsed as u64;
-        let now = self
-            .query::<JobMemoryUsage>(JOB_OBJECT_MEMORY_USAGE_INFORMATION)
-            .map_or(peak, |usage| usage.job_memory);
-        Ok((now, peak))
-    }
-
-    /// The job's CPU time and active processes.
-    ///
-    /// # Errors
-    /// When the job's accounting cannot be read.
-    pub fn accounting(&self) -> io::Result<(Duration, u32)> {
-        let info = self
-            .query::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(JobObjectBasicAccountingInformation)?;
-        // 100-nanosecond units.
-        let ticks =
-            u64::try_from(info.TotalUserTime.saturating_add(info.TotalKernelTime)).unwrap_or(0);
-        Ok((
-            Duration::from_nanos(ticks.saturating_mul(100)),
-            info.ActiveProcesses,
-        ))
-    }
-
-    /// Whether the process `pid` is in this job (or a job nested in it).
-    ///
-    /// # Errors
-    /// When the process cannot be opened (it is gone, for example).
-    pub fn contains(&self, pid: u32) -> io::Result<bool> {
-        // SAFETY: opens a query handle, owned below.
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if process.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let process = Handle(process);
-        let mut result = 0;
-        // SAFETY: both handles are open; `result` is a valid out-pointer.
-        check(unsafe { IsProcessInJob(process.0, self.as_raw(), &raw mut result) })?;
-        Ok(result != 0)
-    }
-
-    fn associate(&self, port: &Handle, key: usize) -> io::Result<()> {
-        let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
-            CompletionKey: ptr::without_provenance_mut::<c_void>(key),
-            CompletionPort: port.0,
-        };
-        self.set(JobObjectAssociateCompletionPortInformation, &association)
     }
 }
 
@@ -484,6 +256,10 @@ impl Limits {
         job.limit(&spec.caps, false)
             .and_then(|()| job.associate(&self.inner.port, key))
             .map_err(|err| LimitError::new("job", err))?;
+        // A browser's profile is released on its exit, which then has to be proven.
+        if spec.class == Class::Browser {
+            job.track_exits();
+        }
         let in_total = !matches!(spec.class, Class::Terminal | Class::Model);
         let session = match (&spec.session, in_total) {
             (Some(name), true) => Some(self.inner.session(name)?),
@@ -828,109 +604,6 @@ impl Prepared {
     }
 }
 
-/// A duplicate of `process`, so the unit holds the process (and its id) as long as it lives.
-fn duplicate(process: HANDLE) -> io::Result<Handle> {
-    let mut copy: HANDLE = ptr::null_mut();
-    // SAFETY: `process` is open; the copy goes to this process, with the same access.
-    check(unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
-            process,
-            GetCurrentProcess(),
-            &raw mut copy,
-            0,
-            0,
-            DUPLICATE_SAME_ACCESS,
-        )
-    })?;
-    Ok(Handle(copy))
-}
-
-/// Resumes the suspended process `pid`: finds its threads with a Toolhelp snapshot, insists
-/// there is exactly one, and resumes it. Returns how long the snapshot and its walk took.
-fn resume(pid: u32) -> Result<Duration, LimitError> {
-    let start = Instant::now();
-    let threads = threads_of(pid).map_err(|err| LimitError::new("resume", err))?;
-    let snapshot = start.elapsed();
-    let [thread] = threads.as_slice() else {
-        return Err(LimitError::new(
-            "resume",
-            format!(
-                "a suspended process should have one thread, found {}",
-                threads.len()
-            ),
-        ));
-    };
-    // SAFETY: opens a thread handle with only the access needed, owned below.
-    let handle = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, *thread) };
-    if handle.is_null() {
-        return Err(LimitError::new("resume", io::Error::last_os_error()));
-    }
-    let handle = Handle(handle);
-    // SAFETY: the open thread handle.
-    let previous = unsafe { ResumeThread(handle.0) };
-    if previous == u32::MAX {
-        return Err(LimitError::new("resume", io::Error::last_os_error()));
-    }
-    Ok(snapshot)
-}
-
-/// The ids of the threads of `pid`, from a snapshot of every thread on the machine.
-pub(crate) fn threads_of(pid: u32) -> io::Result<Vec<u32>> {
-    // SAFETY: a thread snapshot (the process id is ignored for threads), owned below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let snapshot = Handle(snapshot);
-    let mut entry = THREADENTRY32 {
-        dwSize: size_of::<THREADENTRY32>() as u32,
-        ..Default::default()
-    };
-    let mut threads = Vec::new();
-    // SAFETY: the snapshot is open; `entry` has its size set as the call requires.
-    let mut more = unsafe { Thread32First(snapshot.0, &raw mut entry) } != 0;
-    while more {
-        if entry.th32OwnerProcessID == pid {
-            threads.push(entry.th32ThreadID);
-        }
-        // SAFETY: as above.
-        more = unsafe { Thread32Next(snapshot.0, &raw mut entry) } != 0;
-    }
-    Ok(threads)
-}
-
-/// Every process on the machine: its id and executable name.
-fn processes() -> io::Result<Vec<(u32, String)>> {
-    // SAFETY: a process snapshot, owned below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let snapshot = Handle(snapshot);
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut found = Vec::new();
-    // SAFETY: the snapshot is open; `entry` has its size set as the call requires.
-    let mut more = unsafe { Process32FirstW(snapshot.0, &raw mut entry) } != 0;
-    while more {
-        let len = entry
-            .szExeFile
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(entry.szExeFile.len());
-        found.push((
-            entry.th32ProcessID,
-            String::from_utf16_lossy(&entry.szExeFile[..len]),
-        ));
-        // SAFETY: as above.
-        more = unsafe { Process32NextW(snapshot.0, &raw mut entry) } != 0;
-    }
-    Ok(found)
-}
-
 /// The OS side of a unit: its job, held as long as the unit lives (closing it kills the tree).
 #[derive(Debug)]
 pub(crate) struct UnitOs {
@@ -1092,6 +765,9 @@ pub fn commit_section(bytes: usize) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::{Limits as Facade, UnitSpec};
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+    };
 
     fn spec() -> UnitSpec {
         UnitSpec {
@@ -1104,41 +780,6 @@ mod tests {
             session: Some("s".to_owned()),
             label: "test".to_owned(),
         }
-    }
-
-    /// Setting no caps on a job that had them lifts them all (warn mode on a session's or the
-    /// total's job): the memory and process flags and the CPU rate.
-    #[test]
-    fn empty_caps_lift_the_caps_a_job_had() {
-        let job = Job::new().unwrap();
-        job.limit(
-            &Caps {
-                memory_bytes: Some(256 << 20),
-                processes: Some(8),
-                cpu_percent: Some(25),
-                ..Caps::default()
-            },
-            false,
-        )
-        .unwrap();
-        let flags = |job: &Job| {
-            job.query::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(JobObjectExtendedLimitInformation)
-                .unwrap()
-                .BasicLimitInformation
-                .LimitFlags
-        };
-        let rate = |job: &Job| {
-            job.query::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>(JobObjectCpuRateControlInformation)
-                .unwrap()
-                .ControlFlags
-        };
-        assert_ne!(flags(&job) & JOB_OBJECT_LIMIT_JOB_MEMORY, 0);
-        assert_ne!(rate(&job), 0);
-        job.limit(&Caps::default(), false).unwrap();
-        assert_eq!(flags(&job) & JOB_OBJECT_LIMIT_JOB_MEMORY, 0);
-        assert_eq!(flags(&job) & JOB_OBJECT_LIMIT_ACTIVE_PROCESS, 0);
-        assert_ne!(flags(&job) & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0);
-        assert_eq!(rate(&job), 0);
     }
 
     /// A failed assignment or resume leaves no running process: the suspended process is ended
@@ -1181,11 +822,5 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
-    }
-
-    #[test]
-    fn the_snapshot_finds_this_process_threads() {
-        let threads = threads_of(std::process::id()).unwrap();
-        assert!(!threads.is_empty());
     }
 }

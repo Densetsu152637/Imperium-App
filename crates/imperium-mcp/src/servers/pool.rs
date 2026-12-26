@@ -1,6 +1,7 @@
 //! The set of configured servers and the calls made through them.
 
 use super::limits::Limited;
+use super::runtime::{RuntimeStatus, Slot, Slots};
 use super::server::Server;
 use super::spawn::start;
 use super::{McpTool, ServerSpec, content_text};
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[derive(Default)]
 pub struct McpServers {
     pub(super) servers: Vec<Server>,
+    runtime: Slots,
 }
 
 impl std::fmt::Debug for McpServers {
@@ -49,15 +51,36 @@ impl McpServers {
         specs: Vec<ServerSpec>,
         auths: HashMap<String, Arc<dyn TokenSource>>,
     ) -> (Self, Vec<Failed>) {
+        Self::connect_observed(specs, auths, Slots::new()).await
+    }
+
+    pub(crate) async fn connect_observed(
+        specs: Vec<ServerSpec>,
+        auths: HashMap<String, Arc<dyn TokenSource>>,
+        mut runtime: Slots,
+    ) -> (Self, Vec<Failed>) {
+        for spec in &specs {
+            runtime
+                .entry(spec.name.clone())
+                .or_insert_with(|| Arc::new(Slot::default()));
+        }
         let attempts = futures_util::future::join_all(specs.into_iter().map(|spec| {
             let auth = auths.get(&spec.name).cloned();
+            let slot = Arc::clone(&runtime[&spec.name]);
             async move {
                 let name = spec.name.clone();
-                (name, start(spec, auth).await)
+                let attempt = start(spec, auth, Arc::clone(&slot)).await;
+                if attempt.is_err() && slot.status().is_none() {
+                    slot.failed(None, None);
+                }
+                (name, attempt)
             }
         }))
         .await;
-        let mut servers = McpServers::default();
+        let mut servers = McpServers {
+            servers: Vec::new(),
+            runtime,
+        };
         let mut failed = Vec::new();
         for (server, attempt) in attempts {
             match attempt {
@@ -66,6 +89,12 @@ impl McpServers {
             }
         }
         (servers, failed)
+    }
+
+    /// The state of this session's own named connection, including an unsuccessful startup.
+    #[must_use]
+    pub fn runtime_status(&self, name: &str) -> Option<RuntimeStatus> {
+        self.runtime.get(name)?.status()
     }
 
     pub fn tools(&self) -> impl Iterator<Item = &McpTool> {

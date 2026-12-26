@@ -12,10 +12,11 @@ Steps
 | 2 | Browse | Tab "Browse" | "Loading the directory..." then cards by category (list "Categories", with "All"); each has "Add <name>" (aria) and "Learn more"; installed ones show "Added" (title "Already installed"); search with no hit: "Try another word, or pick All." |
 | 3 | Add one | "Add <name>" | Form "Add <name>": field "Name" and the variables it needs (secret values go to the keychain); buttons Add and Cancel |
 | 4 | Custom server | "Custom connector - Any MCP server: Add a server by the command that starts it or the URL it serves on." | Form: "Name" (my-server), "Type" (Local command: "A process speaking MCP on stdin/stdout"; Remote URL: "A streamable-HTTP MCP endpoint"); for command: "Command" (npx), "Arguments" (one per line, e.g. -y / @scope/server), "Environment" (KEY=value lines), "Secret variables" (rows: "Variable name" API_TOKEN, "Value of <name>", "Remove <name>"); for URL: "URL" (<https://example.com/mcp>), "Bearer token", "Headers"; both: "Tools that run without asking", "Timeout (seconds)" |
-| 5 | Test | Row menu "More for <server>" -> "Test connection" | Status Connected with the tool list under "Tools", or Error with the message; "Needs sign-in" shows the Sign in action |
+| 5 | Test | Row menu "More for <server>" -> "Test connection" | A notice reports the connection test result. The refreshed row shows its current status and tools, error, or Sign in action. |
 | 6 | Sign in | Menu -> "Sign in" | "Finish signing in in your browser. If it did not open, use this address:" with "Open again", "Copy address", "Cancel"; on success the status updates |
 | 7 | Toggle | Switch "<server> enabled" | Off: badge "Off"; agents lose its tools in new sessions ("New sessions use these servers; running sessions keep the ones they started with.") |
-| 8 | Configure and remove | Menu -> "Configure" / "Remove" (confirm "Remove <server>") | Edit reopens the form; Remove deletes it (and its secrets) |
+| 8 | Configure and remove | Menu -> "Configure" / "Remove" (confirm "Remove <server>") | Edit reopens the form. Switching a capped local command to Remote URL shows that saving removes the process limits. Remove deletes the connector and its secrets. |
+| 8a | Check a capped connector | In the native desktop connected to this machine, reopen Installed after a stdio cap stop | The connector shows Error with “failed: memory limit”. A successful manual test adds a separate result and the row retains the runtime error. Ordinary browser and remote-daemon inventories use their public status. |
 | 9 | Plugins and skills lists | Same Installed tab: sections "Plugins" ("Needs approval", enabled switch "<plugin> enabled") and "Skills" (SKILL.md files in the config folder's skills; "Withheld" until approved) and "Problems" | Items listed; hide button "Hide" for a notice |
 | 10 | Agents tab | Tab "Agents" | Agent files view (EXT-04) |
 | 11 | Trusted projects and extensions settings | Settings -> Connectors rows below the buttons | Rows from the table below |
@@ -43,7 +44,8 @@ Edge and error branches
 | 5 | Timeout | "Error" with timeout text; adjust "Timeout (seconds)" |
 | 6 | Browser blocked | Use "Copy address" |
 | 8 | Server in use by a running session | Removal applies to new sessions; note shown |
-| 1 | Server mode (`daemon.server`) | Some actions refused; clients are told |
+| 1 | Connected to a server (`daemon.server`) | Test, enable, save, add and remove act on the server. Sign in, Sign out, secret fields and "delete its saved secrets" are not shown, and a directory entry that needs a secret shows "Requires server secrets" |
+| any | The window switches to another daemon while an action runs | The late result changes nothing there and starts no connection test |
 | any | Not connected | Empty state "Not connected - Connect to imperium-core to manage connectors." |
 
 Accessibility per step
@@ -58,4 +60,7 @@ Variants
 
 What changed
 
+- 2026-12-27 68/4b records what a server connection offers and that a late result cannot reach another daemon.
+- 2026-12-26 68/4b keeps manual test results separate from runtime errors in steps 5 and 8a.
+- 2026-12-26 68/4b adds the local runtime error to Installed and a deliberate cap clear when switching a local command to Remote URL.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.

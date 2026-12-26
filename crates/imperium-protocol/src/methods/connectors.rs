@@ -72,9 +72,37 @@ pub struct McpServerConfig {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub timeout_s: Option<u64>,
+    /// Local stdio caps. On save, omission preserves them and null clears them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_limits"
+    )]
+    #[ts(optional)]
+    pub limits: Option<Option<McpServerLimits>>,
     /// The catalogue entry it was added from.
     #[serde(default)]
     pub catalog: Option<String>,
+}
+
+fn present_limits<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<McpServerLimits>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+/// Per-field resource caps for one local stdio connector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpServerLimits {
+    /// Memory cap in MiB, when overridden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub memory_mb: Option<u64>,
+    /// Process count cap, when overridden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub processes: Option<u64>,
 }
 
 /// What the daemon last learned about a server.
@@ -405,4 +433,30 @@ pub struct CatalogField {
     pub placeholder: Option<String>,
     #[serde(default)]
     pub default: Option<String>,
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn connector_limit_patch_distinguishes_missing_clear_and_replacement() {
+        for (value, expected) in [
+            (json!({}), None),
+            (json!({"limits": null}), Some(None)),
+            (
+                json!({"limits": {"memory_mb": 96}}),
+                Some(Some(McpServerLimits {
+                    memory_mb: Some(96),
+                    processes: None,
+                })),
+            ),
+        ] {
+            let config: McpServerConfig = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(config.limits, expected);
+            let encoded = serde_json::to_value(config).unwrap();
+            assert_eq!(encoded.get("limits"), value.get("limits"));
+        }
+    }
 }

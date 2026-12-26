@@ -59,9 +59,12 @@ pub fn is_own_bridge(command: &str, args: &[String]) -> bool {
 /// What a server reports when it needs a sign-in the user has not done (or that expired).
 pub const NEEDS_SIGN_IN: &str = "needs sign-in";
 
+use super::runtime::Slot;
+
 pub(super) async fn start(
     spec: ServerSpec,
     auth: Option<Arc<dyn TokenSource>>,
+    runtime: Arc<Slot>,
 ) -> Result<Server, String> {
     // Imperium's own server bridge is for outside agents. A session that connected to it would
     // call back into the daemon it runs in.
@@ -76,9 +79,11 @@ pub(super) async fn start(
         ));
     }
     let (client, process) = launch(&spec, auth.clone()).await?;
+    runtime.starting(&client, process.as_ref());
     let (tools, prompts) = match initialize(&client, &spec).await {
         Ok(listed) => listed,
         Err(error) => {
+            let needs_sign_in = matches!(&error, McpError::AuthRequired(_)) && auth.is_some();
             let reason = match error {
                 McpError::AuthRequired(_) if auth.is_some() => format!(
                     "{NEEDS_SIGN_IN}: run `imperium mcp login {}` or use Sign in on the server in Connectors",
@@ -90,10 +95,18 @@ pub(super) async fn start(
                 other => other.to_string(),
             };
             // A cap that stopped the server meanwhile is the reason, not the closed pipe.
-            return Err(failed_start(process.as_ref(), reason).await);
+            let (reason, ended) = failed_start(process.as_ref(), reason).await;
+            if needs_sign_in {
+                runtime.needs_sign_in();
+            } else {
+                runtime.failed(ended, process.as_ref());
+            }
+            return Err(reason);
         }
     };
+    runtime.connected(&client, process.as_ref());
     Ok(Server {
+        runtime,
         name: spec.name.clone(),
         spec,
         auth,
@@ -149,7 +162,9 @@ pub(super) async fn launch(
                 ..CapScope::default()
             };
             let label = format!("MCP server {}: {command}", spec.name);
-            let run = RunSpec::new(CapClass::Mcp, &label, &scope, None).with_clean_env(clean);
+            let run = RunSpec::new(CapClass::Mcp, &label, &scope, None)
+                .with_clean_env(clean)
+                .with_mcp_caps(spec.caps);
             // Nothing the server prints on stderr is read, so it goes nowhere.
             let io = SpawnIo::new(Stdio::piped(), Stdio::piped(), Stdio::null());
             let started = imperium_tools::start_supervised(process, run, io)

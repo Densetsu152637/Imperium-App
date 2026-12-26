@@ -56,7 +56,7 @@ pub use limits::{
     Cap, ClassCaps, ClassLimits, Effective, EnvironmentLimits, GroupCaps, GroupLimits, LimitMode,
     LimitsSettings, LimitsStatus, MIN_CPU_PERCENT, MIN_MEMORY_MB, MIN_PROCESSES, McpLimits,
     ModelLimits, NamedLimits, WatchdogLimits, physical_memory, ram_for, size as limits_size,
-    status_file as limits_status_file,
+    status_file as limits_status_file, without_units,
 };
 pub use local_models::{
     CACHE_TYPES, CPU_LANE_MAX_WAIT_S, CPU_LANE_SLOTS, ContextLimit, CpuMoeLayers, DEFAULT_SLOTS,
@@ -68,7 +68,8 @@ pub use marketplaces::{
     remove_marketplace, save_marketplace, set_marketplace_enabled, valid_marketplace_name,
 };
 pub use mcp_servers::{
-    MAX_SERVER_NAME, remove_mcp_server, save_mcp_server, set_mcp_server_enabled, valid_server_name,
+    MAX_SERVER_NAME, remove_mcp_server, save_mcp_server, save_mcp_server_preserving_limits,
+    set_mcp_server_enabled, valid_server_name,
 };
 pub use paths::{Paths, PathsError, SOCKET_DIR_ENDPOINT, SOCKET_FILE, system_machine_dir};
 pub use permissions::{

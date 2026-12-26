@@ -1218,10 +1218,10 @@ undone. Server names are 1–40 lowercase letters, digits, `_` or `-`.
 | `mcp.list` | The servers in the user config with their last known status (`untested`, `connected` with the tool names, `error` with the reason, or `disabled`) and any secrets missing from the keychain, and for a remote server without a token of its own its `sign_in` (`signed_in`, `signing_in`, or `needs_sign_in`); the plugins in `<config>/plugins` and `extensions.plugin_dirs` (with skill, command, hook, and server counts and whether each is enabled); and the user's and plugins' skills. |
 | `mcp.catalog` | The connector directory. |
 | `mcp.install` | Adds a directory entry under a name, filling its settings from the form's values. |
-| `mcp.save` | Adds or replaces a server from its full settings (custom servers and *Configure*). |
+| `mcp.save` | Adds or replaces a server from its full settings (custom servers and *Configure*). In `config`, omitting `limits` preserves the existing inline caps and `limits: null` clears them. |
 | `mcp.set_enabled` | Turns a server on or off (`enabled = false`). |
 | `mcp.remove` | Removes a server; optionally deletes the secrets it referred to. |
-| `mcp.test` | Starts the server as a session would, lists its tools, and stops it; the result is what `mcp.list` shows until the next test. |
+| `mcp.test` | Starts the server as a session would, lists its tools, and stops it. The result supplies the last manual test in `mcp.list`. The local user's listing shows active session status when available. |
 | `mcp.login` | Starts an OAuth sign-in to a remote server and returns the address to open in the user's browser ([OAuth for remote servers](#oauth-for-remote-servers-implemented)). `mcp.list` shows `sign_in` as `signing_in` until it ends. |
 | `mcp.logout` | Signs out of a remote server: revokes where possible, forgets the stored tokens, cancels a sign-in under way. |
 
@@ -3254,13 +3254,11 @@ process cap and an optional CPU cap, enforced by the OS where the OS can (a Job 
 a delegated cgroup v2 on Linux) and by a poll of the tree where it cannot (macOS, and Linux with
 no delegated cgroup, which also sets `RLIMIT_DATA`). The crate is `imperium-limits`.
 
-**Implemented so far:** the settings, the daemon's cgroup setup, the change record, the
-standalone launcher, **commands**, and **MCP servers, hooks, the browser (Linux and macOS) and
-the daemon's git and `gh` helpers**, and **local model servers** (below). Not yet applied: the
-terminal caps (stage 7), the `browser` caps on **Windows** (the browser
-there has only a kill-on-close job; it follows in node 68/4b, once the `adopt` call of the
-terminal stage exists) and the CAS sidecar's caps (with node 62/5). Those caps are resolved and
-reported, not applied.
+Resource caps apply to **commands, MCP servers, hooks, browsers, the daemon's git and `gh`
+helpers, and local model servers**. On Windows, enabled browser caps use a resource job attached
+before browser code runs. With caps off, the browser still uses a kill-on-close job. On Linux
+and macOS the browser tracks its process tree through the platform's unit. Terminal caps (stage 7)
+and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime integration.
 
 - **Terminals (the crate side).** `imperium-pty` can adopt a terminal's shell into a `terminal`
   unit right after it starts (`Spec::limits`, through `Limits::adopt`): the unit has **no caps**
@@ -3282,29 +3280,49 @@ reported, not applied.
 - **MCP servers, hooks, the browser and helpers.** A stdio MCP server starts in a unit of the
   `mcp` class with the `limits.mcp` caps, or the caps the user set for it by name
   (`limits.mcp.servers."<name>"`, wherever the server is defined; a plugin's servers carry the
-  plugin's name as a prefix, `<plugin>_<server>`). The inline form
-  `mcp.servers.<name>.limits` is not implemented, and a `limits` field in a plugin's or project's
-  `.mcp.json` is never read and is reported as ignored. A call in flight when a cap stops the
+  plugin's name as a prefix, `<plugin>_<server>`). A local stdio connector in your user file
+  may set `mcp.servers.<name>.limits.memory_mb` and `.processes`. For each field, the daemon
+  uses the inline value first, then the user cap by name, then the class default. Plugins and
+  repositories receive an ignored-field warning when they supply inline caps. A call in flight when a cap stops the
   server fails with the cap's own text (taken from the process the call talked to, even when
   another call has started the server again meanwhile); the next call starts the server again,
   at most three times in 10 minutes. The stop after the third restart is the last: the server
   then stays failed, for good and not for another window, until the session starts it again. A
   start a cap stopped is reported as `failed: memory limit ...` in the failures of connecting;
-  `mcp.list` does not show a running server's runtime status yet. A command hook runs in a unit
+  the local user's `mcp.list` also reports that stop as `failed: memory limit`. For a name
+  active in several sessions, a cap failure takes precedence over a working connection. The
+  summary contains no session IDs, paths, or process diagnostics. A command hook runs in a unit
   of the `hook` class (`limits.hooks`); a cap that stops it is a hook failure with the limit in
   the reason, and a plugin hook keeps its cleared environment behind a Linux unit's launcher.
-  The browser (Linux and macOS) runs in a `browser` unit (`limits.browser`), with its debugging
-  pipe still placed at descriptors 3 and 4 after the unit's launcher. Every git and `gh` the
-  daemon runs (its own git in `safe_git`, checkpoints, merges, writer commits, reviews and pull
-  requests, and the GitHub crate's) runs in an `internal` unit (`limits.internal`) when the
-  daemon has caps; extension installs run in `command` units. These units have no session
-  aggregate (they belong to no session); they count against the total.
+  The browser runs in a `browser` unit (`limits.browser`). On Unix the debugger pipe is
+  placed at descriptors 3 and 4 after the unit's launcher. Windows attaches the real browser to
+  its resource job before it resumes, with the same private pipe inheritance. Closing a browser
+  retires its debugger and stops the tree immediately. Shutdown waits for cleanup, and a
+  profile is kept locked (a throwaway one stays on disk) while the tree's exit cannot be
+  confirmed. Each later browser start checks again and releases the profile once the exit is
+  confirmed; nothing is stopped or released on a guess. On Windows the job's own process count is not enough,
+  because it drops before the processes are gone: the daemon takes a handle to every process of
+  the job before it ends the job, and confirms only when all of them are signalled and none is
+  left in the system's process list. It waits up to 30 seconds for that (5 on Linux and macOS). If a polled cap applies and the daemon
+  cannot measure a known member, it reports `unmeasured` and attempts to stop the unit. A child
+  that has exited and is not reaped yet uses nothing and does not count as unmeasured. The
+  Linux fallback accepts an empty process census only when the original process group has
+  cleared, or when two reads in a row find only the same exited, unreaped processes in it (a
+  container whose PID 1 does not reap). A process it cannot read (`/proc` mounted with
+  `hidepid=1`) blocks the confirmation only if it could be a member: it is in the group, or the
+  daemon's user may signal it and it was not there before the browser started. A daemon that
+  cannot set up cap units refuses MCP servers and the browser under `limits.mode = "enforce"`
+  ([configuration](10-configuration.md)). Every git and `gh` the daemon runs (its own git in
+  `safe_git`, checkpoints, merges, writer commits, reviews and pull requests, and the GitHub
+  crate's) runs in an `internal` unit (`limits.internal`) when the daemon has caps. Extension
+  installs run in `command` units. These units count against the total and have no session
+  aggregate.
 - **The source test.** `crates/imperium-limits/tests/spawn_sites.rs` lists every file of the
   workspace that names a process API (`Command::new`, `process::Command`, an alias such as
   `Command as C`, `tokio::process`, `CreateProcess`, `openpty`, ...) in production code, with
   the number of such lines and the reason it is allowed: it builds the command for a unit, is a
-  one-shot probe or opener, is the user's own CLI, belongs to a later stage, or (the Windows
-  browser) is pending 68/4b. A new spawn in a new file, and a second one in a listed file,
+  one-shot probe or opener, is the user's own CLI, or belongs to a later stage. The Windows
+  browser entry records the suspended holder and the real process's admission to its job. A new spawn in a new file, and a second one in a listed file,
   both change a count and fail the test; code in a trailing `#[cfg(test)] mod` is not counted.
   It matches on names, so a process started through a path none of them names (a re-export, a
   macro) still needs a reviewer.

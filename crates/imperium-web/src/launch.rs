@@ -52,10 +52,9 @@ pub(crate) fn spawn(
     // What the browser reads (its commands) and what it writes (answers and events).
     let (browser_reads, daemon_writes) = std::io::pipe()?;
     let (daemon_reads, browser_writes) = std::io::pipe()?;
-    let process = platform::spawn(program, args, log, browser_reads, browser_writes)?;
-    // The browser's ends were closed here once it held its own copies, so the daemon's reader
-    // sees the pipe end when the browser goes.
+    // Assemble the daemon's pipe first, so a pipe setup error cannot strand a started browser.
     let pipe = Pipe::over(daemon_reads, daemon_writes)?;
+    let process = platform::spawn(program, args, log, browser_reads, browser_writes)?;
     Ok((process, pipe))
 }
 
@@ -116,9 +115,8 @@ mod platform {
         result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
-    /// The browser's process: in a cap unit (the `browser` class) when the daemon has caps for
-    /// it, which stops everything it started; else the leader of a process group of its own
-    /// that its helper processes share. Dropping it kills everything it started.
+    /// The browser's owned tree. Even with caps off, the cleanup unit tracks helpers after the
+    /// leader exits, and dropping the owner stops the tree.
     pub(crate) struct Process {
         process: Supervised,
     }
@@ -138,36 +136,18 @@ mod platform {
             self.process.id()
         }
 
-        /// Kills the whole group (or unit), and waits up to `limit` for the leader to be gone,
-        /// so what the browser held (its profile folder) is let go of when this returns.
-        pub(crate) fn kill_and_wait(&mut self, limit: std::time::Duration) {
-            self.kill_group();
+        pub(crate) fn stop(&mut self) {
             self.process.stop();
-            let deadline = std::time::Instant::now() + limit;
-            while self.exited().is_none() && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
         }
 
-        /// Outside a unit, the browser's helpers share its process group: a signal to it
-        /// reaches them. Only while the leader has not ended (and so not been waited for), so
-        /// its id still names it.
-        fn kill_group(&self) {
-            if self.process.in_unit() || self.process.ended().is_some() {
-                return;
-            }
-            let Some(Ok(group)) = self.process.id().map(libc::pid_t::try_from) else {
-                return;
-            };
-            // SAFETY: a plain signal to the process group this process leads; the leader has
-            // not ended, so its id still names it.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
+        pub(crate) fn tree_exited(&self) -> bool {
+            self.process.tree_exited()
         }
     }
 
     impl Drop for Process {
         fn drop(&mut self) {
-            self.kill_group();
+            self.stop();
         }
     }
 
@@ -187,13 +167,6 @@ mod platform {
         // browser's ends are placed at fd 3 and 4 by a hook that runs last: a unit starts
         // behind a launcher on Linux that drops hooks set on the command itself, and marks
         // every descriptor beyond stdio close-on-exec first.
-        let scope = imperium_tools::CapScope::default();
-        let run = imperium_tools::RunSpec::new(
-            imperium_tools::CapClass::Browser,
-            "the browser",
-            &scope,
-            None,
-        );
         let io = SpawnIo::new(
             Stdio::null(),
             Stdio::from(log.try_clone()?),
@@ -207,12 +180,47 @@ mod platform {
                 command.pre_exec(move || place(read_fd, write_fd));
             }
         });
-        let started = start_supervised(command, run, io)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        drop((reads, writes));
-        Ok(Process {
-            process: started.process,
-        })
+        // Keep the process supervisor alive through shutdown of the runtime driving CDP.
+        // Only launch admission is synchronous. Retirement signals the supervisor without waiting.
+        let (ready, admission) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("imperium-browser-supervisor".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                let runtime = match runtime {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return;
+                    }
+                };
+                runtime.block_on(async move {
+                    let scope = imperium_tools::CapScope::default();
+                    let run = imperium_tools::RunSpec::new(
+                        imperium_tools::CapClass::Browser,
+                        "the browser",
+                        &scope,
+                        None,
+                    );
+                    let started = start_supervised(command, run, io)
+                        .map_err(|error| std::io::Error::other(error.to_string()));
+                    drop((reads, writes));
+                    match started {
+                        Ok(started) => {
+                            let finished = started.process.completion();
+                            let _ = ready.send(Ok(started.process));
+                            finished.await;
+                        }
+                        Err(error) => {
+                            let _ = ready.send(Err(error));
+                        }
+                    }
+                });
+            })?;
+        let process = admission.recv().map_err(std::io::Error::other)??;
+        Ok(Process { process })
     }
 
     /// In the child: the browser's ends at fd 3 (it reads) and fd 4 (it writes). Each is first
@@ -246,17 +254,13 @@ mod platform {
     use std::io::{PipeReader, PipeWriter};
     use std::mem::{size_of, size_of_val};
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::Path;
     use std::ptr;
 
+    use imperium_tools::BrowserTree;
     use windows_sys::Win32::Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_OBJECT_0,
-    };
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
@@ -284,8 +288,9 @@ mod platform {
     pub(crate) struct Process {
         handle: OwnedHandle,
         pid: u32,
-        /// `None` where the job could not be made or joined (the browser alone is ended).
-        job: Option<OwnedHandle>,
+        /// Present before resume. If attachment fails, Drop ends the suspended process itself.
+        tree: Option<BrowserTree>,
+        stopping: bool,
     }
 
     impl Process {
@@ -308,29 +313,25 @@ mod platform {
             Some(self.pid)
         }
 
-        /// Ends every process of the browser, and waits up to `limit` for the main one to be
-        /// gone, so what the browser held (its profile folder) is let go of when this returns.
-        pub(crate) fn kill_and_wait(&mut self, limit: std::time::Duration) {
-            self.end();
-            let millis = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX);
-            // SAFETY: a process handle this struct owns.
-            unsafe { WaitForSingleObject(self.handle.as_raw_handle(), millis) };
+        pub(crate) fn stop(&mut self) {
+            if !std::mem::replace(&mut self.stopping, true) {
+                if let Some(tree) = &self.tree {
+                    tree.stop();
+                } else {
+                    // SAFETY: this owned handle is for the real browser, still suspended.
+                    unsafe { TerminateProcess(self.handle.as_raw_handle(), 1) };
+                }
+            }
         }
 
-        fn end(&self) {
-            // SAFETY: handles this struct owns; ending what already exited fails harmlessly.
-            unsafe {
-                if let Some(job) = &self.job {
-                    TerminateJobObject(job.as_raw_handle(), 1);
-                }
-                TerminateProcess(self.handle.as_raw_handle(), 1);
-            }
+        pub(crate) fn tree_exited(&self) -> bool {
+            self.tree.as_ref().is_some_and(BrowserTree::exited)
         }
     }
 
     impl Drop for Process {
         fn drop(&mut self) {
-            self.end();
+            self.stop();
         }
     }
 
@@ -378,52 +379,25 @@ mod platform {
                 OwnedHandle::from_raw_handle(info.hThread),
             )
         };
-        // In its job before it runs, so nothing it starts escapes the job.
-        let job = join_job(&process);
-        // SAFETY: the thread handle was just returned to us; it starts the suspended browser.
-        unsafe { ResumeThread(thread.as_raw_handle()) };
-        drop(thread);
+        let mut process = Process {
+            handle: process,
+            pid: info.dwProcessId,
+            tree: None,
+            stopping: false,
+        };
+        process.tree = Some(BrowserTree::attach(
+            process.pid,
+            process.handle.as_handle(),
+        )?);
+        // SAFETY: the thread handle is the real browser's, now in its job.
+        if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+            return Err(std::io::Error::last_os_error());
+        }
         // The child holds its own copies now; ending the holder closes its copies, and the
         // daemon closes its own.
         drop(holder);
         drop((reads, writes, log));
-        Ok(Process {
-            handle: process,
-            pid: info.dwProcessId,
-            job,
-        })
-    }
-
-    /// A job that ends all its processes when its handle closes, with `process` in it; `None`
-    /// (with a warning) where that cannot be done.
-    fn join_job(process: &OwnedHandle) -> Option<OwnedHandle> {
-        // SAFETY: a new unnamed job; the handle is owned from here on.
-        let raw = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
-        if raw.is_null() {
-            tracing::warn!("could not make a job for the browser");
-            return None;
-        }
-        // SAFETY: just returned to us.
-        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: `limits` is a valid structure of the size given, for the class named.
-        let limited = unsafe {
-            SetInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of_val(&limits) as u32,
-            )
-        };
-        // SAFETY: both handles are open and owned here.
-        let assigned =
-            unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) };
-        if limited == 0 || assigned == 0 {
-            tracing::warn!("could not put the browser in a job");
-            return None;
-        }
-        Some(job)
+        Ok(process)
     }
 
     /// The browser's stand-in parent: the browser's program, created suspended (it never runs)
