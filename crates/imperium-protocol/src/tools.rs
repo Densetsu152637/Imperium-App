@@ -714,6 +714,11 @@ mod tests {
                 if ALLOWED.contains(&name.as_str()) {
                     continue;
                 }
+                // Which of two fixed powers a harness runs with (`contained` or `caller`), no
+                // credential: the name only holds the letters of `auth`.
+                if tool.name == "run_harness" && name == "authority" {
+                    continue;
+                }
                 let words: Vec<String> = name.split(['_', '-']).map(strip).collect();
                 let joined = words.concat();
                 let bad = words.iter().any(|word| word == "key")
