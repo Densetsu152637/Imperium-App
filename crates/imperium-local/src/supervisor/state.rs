@@ -299,11 +299,11 @@ impl Throughput {
 
     /// Seconds a recent call spent generating, on average.
     pub(super) fn seconds_per_call(&self) -> Option<f64> {
-        (self.calls > 0.0 && self.seconds > 0.0).then(|| self.seconds / self.calls)
+        (self.calls > 0.0 && self.seconds > 0.0).then_some(self.seconds / self.calls)
     }
 
     pub(super) fn per_second(&self) -> Option<f64> {
-        (self.seconds > 0.0 && self.tokens > 0.0).then(|| self.tokens / self.seconds)
+        (self.seconds > 0.0 && self.tokens > 0.0).then_some(self.tokens / self.seconds)
     }
 }
 
