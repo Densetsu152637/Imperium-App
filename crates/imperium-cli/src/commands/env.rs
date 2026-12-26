@@ -25,6 +25,15 @@ pub(crate) enum AgentCommand {
         /// How much initiative it takes: off (the default), suggest, or act.
         #[arg(long, value_parser = ["off", "suggest", "act"])]
         initiative: Option<String>,
+        /// Model the agent uses.
+        #[arg(long)]
+        model: Option<String>,
+        /// Permission mode of the agent's sessions.
+        #[arg(long, value_parser = ["ask", "default", "auto", "accept_edits", "plan", "dont_ask", "full"])]
+        mode: Option<String>,
+        /// Reasoning effort of the agent's sessions.
+        #[arg(long)]
+        effort: Option<String>,
         #[command(flatten)]
         profile: env::ProfileArgs,
     },
@@ -40,6 +49,15 @@ pub(crate) enum AgentCommand {
         role: Option<String>,
         #[arg(long, value_parser = ["off", "suggest", "act"])]
         initiative: Option<String>,
+        /// Model the agent uses.
+        #[arg(long)]
+        model: Option<String>,
+        /// Permission mode of the agent's sessions.
+        #[arg(long, value_parser = ["ask", "default", "auto", "accept_edits", "plan", "dont_ask", "full"])]
+        mode: Option<String>,
+        /// Reasoning effort of the agent's sessions.
+        #[arg(long)]
+        effort: Option<String>,
         #[command(flatten)]
         profile: env::ProfileArgs,
     },
@@ -49,6 +67,9 @@ pub(crate) enum AgentCommand {
         env: String,
         /// The agent's name or id.
         agent: String,
+        /// Delete it without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Show where an agent's initiative stands.
     Initiative {
@@ -89,6 +110,43 @@ pub(crate) enum AgentCommand {
         /// The agent's name or id.
         agent: String,
     },
+    /// Send an agent a message.
+    Send {
+        env: String,
+        agent: String,
+        text: String,
+    },
+    /// Stop an agent taking new work.
+    Pause { env: String, agent: String },
+    /// Let a paused agent work again.
+    Resume { env: String, agent: String },
+    /// Restart an agent.
+    Restart { env: String, agent: String },
+    /// Bring back a deleted agent.
+    Restore { env: String, agent: String },
+    /// Start the agent on a fresh conversation.
+    Fresh { env: String, agent: String },
+    /// An agent's notes.
+    Notes {
+        #[command(subcommand)]
+        command: AgentNotesCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AgentNotesCommand {
+    /// Show the notes.
+    Show { env: String, agent: String },
+    /// Add a note, or change the one given by `--entry`.
+    Edit {
+        env: String,
+        agent: String,
+        text: String,
+        #[arg(long, value_name = "ID")]
+        entry: Option<String>,
+    },
+    /// Delete all of an agent's notes.
+    Clear { env: String, agent: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -190,6 +248,9 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             name,
             role,
             initiative,
+            model: None,
+            mode: None,
+            effort: None,
             profile,
         } => env::agent_add(id, name, role, initiative, profile),
         AgentCommand::Set {
@@ -198,9 +259,17 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             name,
             role,
             initiative,
+            model: None,
+            mode: None,
+            effort: None,
             profile,
         } => env::agent_set(id, agent, name, role, initiative, profile),
-        AgentCommand::Rm { env: id, agent } => env::agent_remove(id, agent),
+        // Nothing is asked yet, so `--yes` changes nothing.
+        AgentCommand::Rm {
+            env: id,
+            agent,
+            yes: _,
+        } => env::agent_remove(id, agent),
         AgentCommand::Initiative { env: id, agent } => initiative::show(id, agent),
         AgentCommand::Suggestions { env: id, agent } => initiative::suggestions(id, agent),
         AgentCommand::Start {
@@ -214,5 +283,15 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             suggestion,
         } => initiative::dismiss(id, agent, suggestion),
         AgentCommand::Review { env: id, agent } => initiative::review(id, agent),
+        AgentCommand::Add { .. } | AgentCommand::Set { .. } => {
+            super::not_available("env agent --model, --mode or --effort")
+        }
+        AgentCommand::Send { .. }
+        | AgentCommand::Pause { .. }
+        | AgentCommand::Resume { .. }
+        | AgentCommand::Restart { .. }
+        | AgentCommand::Restore { .. }
+        | AgentCommand::Fresh { .. }
+        | AgentCommand::Notes { .. } => super::not_available("env agent"),
     }
 }

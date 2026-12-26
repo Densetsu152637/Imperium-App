@@ -67,7 +67,42 @@ pub(crate) enum SessionCommand {
         /// a secret).
         #[arg(long, value_name = "ID")]
         keep: Vec<String>,
+        /// Sign the bundle with your key.
+        #[arg(long)]
+        sign: bool,
+        /// Include every checkpoint.
+        #[arg(long)]
+        include_checkpoints: bool,
+        /// Include this checkpoint; repeat for several.
+        #[arg(long = "checkpoint", value_name = "N")]
+        checkpoints: Vec<u32>,
     },
+    /// Store a bundle as a new, archived, read-only session.
+    Import {
+        file: PathBuf,
+        /// Let search find its text.
+        #[arg(long)]
+        searchable: bool,
+    },
+    /// Hand a session over to another computer connected with `imperium remote connect`.
+    ContinueOn {
+        /// Name of the remote.
+        target: String,
+        session_id: String,
+        /// Environment there to continue in.
+        #[arg(long)]
+        env: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Leave the files behind.
+        #[arg(long)]
+        no_files: bool,
+        /// Do it without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Bring a handed-over session back to this computer.
+    BringBack { session_id: String },
     /// Delete a bundle that is still on the daemon's machine, by its file name.
     BundleRemove { name: String },
     /// Stop and forget a session so it does not continue after a restart.
@@ -102,6 +137,30 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             include_memory,
             include_personal,
             keep,
+            sign,
+            include_checkpoints,
+            checkpoints,
+        } if sign || include_checkpoints || !checkpoints.is_empty() => {
+            let _ = (
+                session_id,
+                output,
+                yes,
+                include_binary,
+                include_memory,
+                include_personal,
+                keep,
+            );
+            super::not_available("session bundle --sign or --checkpoint")
+        }
+        SessionCommand::Bundle {
+            session_id,
+            output,
+            yes,
+            include_binary,
+            include_memory,
+            include_personal,
+            keep,
+            ..
         } => session::bundle::run(
             SessionBundleParams {
                 session_id,
@@ -117,6 +176,9 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             output,
             yes,
         ),
+        SessionCommand::Import { .. }
+        | SessionCommand::ContinueOn { .. }
+        | SessionCommand::BringBack { .. } => super::not_available("session"),
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

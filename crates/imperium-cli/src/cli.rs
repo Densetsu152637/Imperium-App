@@ -9,13 +9,16 @@ use crate::commands::agents::AgentsCommand;
 use crate::commands::api::ApiCommand;
 use crate::commands::approvals::ApprovalsCommand;
 use crate::commands::auto_mode::AutoModeCommand;
+use crate::commands::cas::CasCommand;
 use crate::commands::cloud::CloudCommand;
 use crate::commands::config::ConfigCommand;
 use crate::commands::daemon::DaemonCommand;
 use crate::commands::env::EnvCommand;
 use crate::commands::harness::HarnessCommand;
 use crate::commands::limits::LimitsCommand;
+use crate::commands::lookup::LookupCommand;
 use crate::commands::mcp::McpCommand;
+use crate::commands::media::MediaCommand;
 use crate::commands::memory::MemoryCommand;
 use crate::commands::models::ModelsCommand;
 use crate::commands::mods::ModsCommand;
@@ -31,6 +34,9 @@ use crate::commands::schedule::ScheduleCommand;
 use crate::commands::secret::SecretCommand;
 use crate::commands::server::ServerCommand;
 use crate::commands::session::SessionCommand;
+use crate::commands::signing::SigningCommand;
+use crate::commands::team::TeamCommand;
+use crate::commands::update::UpdateArgs;
 use crate::commands::workflow::WorkflowCommand;
 use crate::commands::workspaces::WorkspacesCommand;
 use crate::plugins;
@@ -220,6 +226,7 @@ pub(crate) enum Command {
         command: ScheduleCommand,
     },
     /// Workflow packs and context retrieval.
+    #[command(alias = "workflows")]
     Workflow {
         #[command(subcommand)]
         command: WorkflowCommand,
@@ -306,6 +313,33 @@ pub(crate) enum Command {
         #[arg(long)]
         watch: bool,
     },
+    /// Manage the offline lookup packs.
+    Lookup {
+        #[command(subcommand)]
+        command: LookupCommand,
+    },
+    /// Set up the exact calculator.
+    Cas {
+        #[command(subcommand)]
+        command: CasCommand,
+    },
+    /// Set up local media tools.
+    Media {
+        #[command(subcommand)]
+        command: MediaCommand,
+    },
+    /// Name the signers of session bundles.
+    Signing {
+        #[command(subcommand)]
+        command: SigningCommand,
+    },
+    /// Share settings with a team.
+    Team {
+        #[command(subcommand)]
+        command: TeamCommand,
+    },
+    /// Check for and install a newer Imperium.
+    Update(UpdateArgs),
     /// Show the daemon's pet in this terminal, in step with the desktop: `p` pats it, `h` hides
     /// or shows it, `q` leaves (where keys are read a line at a time, press Enter after each).
     /// When the output is not a terminal, one line is printed for each change.

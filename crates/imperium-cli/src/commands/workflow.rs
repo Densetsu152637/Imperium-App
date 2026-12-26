@@ -22,6 +22,53 @@ pub(crate) enum WorkflowCommand {
         #[arg(long = "pack")]
         packs: Vec<PathBuf>,
     },
+    /// List the workflows that can be run.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a workflow.
+    Run {
+        /// A workflow name or package path.
+        workflow: String,
+        /// An argument as `key=value`; repeat for several.
+        #[arg(long = "arg", value_name = "KEY=VALUE")]
+        args: Vec<String>,
+        #[arg(long)]
+        env: Option<String>,
+        /// Most US dollars the run may spend.
+        #[arg(long, value_name = "USD")]
+        budget: Option<f64>,
+        /// Most agents the run may start.
+        #[arg(long, value_name = "N")]
+        max_agents: Option<u32>,
+        /// Start it and leave.
+        #[arg(long)]
+        detach: bool,
+        /// Allow the hosted `strong` model for this run.
+        #[arg(long)]
+        hosted_strong: bool,
+        /// Let the run read only.
+        #[arg(long)]
+        read_only: bool,
+    },
+    /// Show a workflow run.
+    Status {
+        run_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Continue a stopped run.
+    Resume { run_id: String },
+    /// Stop a run.
+    Stop { run_id: String },
+    /// Approve a package's hash so it can run.
+    Approve {
+        workflow: String,
+        /// The hash shown by `list`.
+        #[arg(long)]
+        hash: Option<String>,
+    },
 }
 
 /// Runs one `imperium workflow` subcommand.
@@ -33,5 +80,6 @@ pub(crate) fn run(command: WorkflowCommand) -> anyhow::Result<()> {
             project,
             packs,
         } => workflow::resolve(&role, &task, project, packs),
+        _ => super::not_available("workflow"),
     }
 }

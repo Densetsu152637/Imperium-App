@@ -15,6 +15,13 @@ pub(crate) enum AutoModeCommand {
     Defaults,
     /// Print the rules your configuration makes of them, and which version decides.
     Config,
+    /// Judge labelled cases and print the error rates.
+    Eval {
+        #[arg(long, value_name = "FILE")]
+        cases: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// What `imperium auto-mode config` prints.
@@ -39,6 +46,7 @@ impl EffectiveConfig {
 /// Runs one `imperium auto-mode` subcommand.
 pub(crate) fn run(command: AutoModeCommand) -> anyhow::Result<()> {
     let text = match command {
+        AutoModeCommand::Eval { .. } => return super::not_available("auto-mode eval"),
         AutoModeCommand::Defaults => serde_json::to_string_pretty(&AutoModeLists::defaults())?,
         AutoModeCommand::Config => {
             if REMOTE.get().and_then(Option::as_deref).is_some() {

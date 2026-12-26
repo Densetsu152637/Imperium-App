@@ -11,6 +11,9 @@ pub(crate) enum CloudCommand {
         /// Sign in with a code entered in a browser on any device (for a machine without one).
         #[arg(long)]
         device: bool,
+        /// Accept the printed disclosure where it cannot be asked on a terminal.
+        #[arg(long)]
+        accept_disclosure: bool,
     },
     /// Sign this computer out: revoke its key and remove it.
     Logout,
@@ -33,7 +36,11 @@ pub(crate) enum CloudCommand {
 /// Runs one `imperium cloud` subcommand.
 pub(crate) fn run(command: CloudCommand) -> anyhow::Result<()> {
     match command {
-        CloudCommand::Login { device } => cloud::login(device),
+        CloudCommand::Login {
+            device,
+            accept_disclosure: false,
+        } => cloud::login(device),
+        CloudCommand::Login { .. } => super::not_available("cloud login --accept-disclosure"),
         CloudCommand::Logout => cloud::logout(),
         CloudCommand::Status => cloud::status(),
         CloudCommand::Usage { from, to, by } => cloud::usage(from, to, by),

@@ -152,5 +152,11 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Workflow { command } => commands::workflow::run(command),
         Command::Pack { command } => commands::pack::run(command),
         Command::Memory { command } => commands::memory::run(command),
+        Command::Lookup { command } => commands::lookup::run(command),
+        Command::Cas { command } => commands::cas::run(command),
+        Command::Media { command } => commands::media::run(command),
+        Command::Signing { command } => commands::signing::run(command),
+        Command::Team { command } => commands::team::run(command),
+        Command::Update(args) => commands::update::run(args),
     }
 }

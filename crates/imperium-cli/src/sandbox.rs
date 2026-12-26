@@ -37,6 +37,8 @@ pub enum Switch {
 pub enum BackendChoice {
     Auto,
     Bwrap,
+    /// A container made from `isolation.container_image`.
+    Container,
 }
 
 #[derive(Debug, Args)]
@@ -171,6 +173,9 @@ struct Found {
 
 fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyhow::Result<Found> {
     #[cfg(windows)]
+    if matches!(choice, BackendChoice::Container) {
+        anyhow::bail!("the container sandbox is not available in this build");
+    }
     if APPCONTAINER_ON && matches!(choice, BackendChoice::Auto) {
         // The launcher is this command again: `exec` hands its arguments over first thing.
         let launcher = (
@@ -183,7 +188,7 @@ fn discover(root: &RunRoot, choice: BackendChoice, untrusted: &[&Path]) -> anyho
             from_path: false,
         });
     }
-    let (BackendChoice::Auto | BackendChoice::Bwrap) = choice;
+    let (BackendChoice::Auto | BackendChoice::Bwrap | BackendChoice::Container) = choice;
     // A bubblewrap the project could have put there is never run.
     let backend = Bubblewrap::discover_excluding(root.clone(), untrusted);
     Ok(Found {

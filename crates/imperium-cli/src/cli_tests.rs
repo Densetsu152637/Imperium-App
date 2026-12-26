@@ -178,3 +178,39 @@ mod remote_token_input {
         }
     }
 }
+
+/// The commands declared ahead of their features parse, and fail until something carries them out.
+#[cfg(test)]
+mod declared_commands {
+    use clap::Parser;
+
+    use crate::cli::Cli;
+
+    #[test]
+    fn declared_commands_parse_and_narrow_values_are_refused() {
+        for line in [
+            "workflows run std:x --arg a=b --detach",
+            "env agent rm e a --yes",
+            "env agent notes clear e a",
+            "schedule add --env e --agent a --every 1h --prompt p",
+            "session continue-on box s",
+            "memory show n --at 1",
+            "update --check --channel experimental",
+            "team bind t --folder a=b",
+            "run --headless --suite s.toml --harness std:default",
+            "run --headless --task t --workspace w --root-model m --escalation std:consul_escalation",
+        ] {
+            let words = std::iter::once("imperium").chain(line.split(' '));
+            Cli::try_parse_from(words).unwrap_or_else(|error| panic!("{line}: {error}"));
+        }
+        for line in [
+            "update --channel nightly",
+            "env agent add e a --mode anything",
+            "run --headless --task t --workspace w --root-model m --escalation std:other",
+            "run --headless --suite s.toml",
+        ] {
+            let words = std::iter::once("imperium").chain(line.split(' '));
+            assert!(Cli::try_parse_from(words).is_err(), "{line}");
+        }
+    }
+}

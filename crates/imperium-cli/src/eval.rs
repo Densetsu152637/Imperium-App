@@ -226,16 +226,16 @@ pub struct RunArgs {
     pub print_prompt: bool,
     /// The task: a JSON file with a `prompt` (its other fields are kept in the output), or the
     /// prompt itself.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub task: Option<String>,
     /// The folder the agent works in, as a project of the daemon: the user's permission rules,
     /// grants and isolation tier for it apply. Point it at a copy: the tools can change it where
     /// the permission mode lets them.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub workspace: Option<PathBuf>,
     /// The root model's endpoint: an OpenAI-compatible base URL such as
     /// `http://127.0.0.1:8080/v1`, optionally followed by `#<model id>`.
-    #[arg(long, required_unless_present = "print_prompt")]
+    #[arg(long, required_unless_present_any = ["print_prompt", "suite"])]
     pub root_model: Option<String>,
     /// The root model's id at that endpoint (when `--root-model` has no `#<id>`).
     #[arg(long)]
@@ -393,6 +393,24 @@ pub struct RunArgs {
     /// Use one trusted local workflow pack for this evaluation.
     #[arg(long, value_name = "PATH")]
     pub workflow_pack_dir: Option<PathBuf>,
+    /// Let the run ask for escalation (`std:consul_escalation`); never set by configuration.
+    #[arg(long, value_name = "PACKAGE", value_parser = ["std:default", "std:consul_escalation"])]
+    pub escalation: Option<String>,
+    /// Fetch the lookup packs the run needs; a headless run fetches nothing otherwise.
+    #[arg(long)]
+    pub fetch_lookup_packs: bool,
+    /// Run a test suite with `--harness` and print its report.
+    #[arg(long, value_name = "FILE", requires = "harness")]
+    pub suite: Option<PathBuf>,
+    /// An earlier report to compare with.
+    #[arg(long, value_name = "FILE", requires = "suite")]
+    pub baseline: Option<PathBuf>,
+    /// Keep the run tapes of the suite here.
+    #[arg(long, value_name = "DIR", requires = "suite")]
+    pub keep_tapes: Option<PathBuf>,
+    /// Leave wall-clock times out of the report.
+    #[arg(long, requires = "suite")]
+    pub no_wall: bool,
 }
 
 /// What a run came to: the JSON to print and the process exit code.
@@ -407,6 +425,11 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
+    if args.escalation.is_some() || args.fetch_lookup_packs || args.suite.is_some() {
+        anyhow::bail!(
+            "--escalation, --fetch-lookup-packs and --suite are not available in this build"
+        );
+    }
     if matches!(
         args.permission_mode,
         PermissionMode::Full | PermissionMode::AcceptEdits

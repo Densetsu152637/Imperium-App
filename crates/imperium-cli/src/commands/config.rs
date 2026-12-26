@@ -37,6 +37,19 @@ pub(crate) enum ConfigCommand {
     /// List the changes agents made to the app config (model cards, installed and removed
     /// mods, plugins, and skills), newest first.
     Changes,
+    /// Write your shareable settings as text.
+    Export {
+        #[arg(short = 'o', long, value_name = "FILE")]
+        output: Option<std::path::PathBuf>,
+    },
+    /// Turn exported settings into proposals for you to accept.
+    Import { file: std::path::PathBuf },
+    /// List the proposals waiting for your yes.
+    Proposals,
+    /// Accept a proposal.
+    Accept { id: String },
+    /// Decline a proposal.
+    Decline { id: String },
     /// Undo a change listed by `imperium config changes`.
     Undo { id: u64 },
 }
@@ -49,6 +62,11 @@ pub(crate) fn run(command: ConfigCommand) -> anyhow::Result<()> {
         ConfigCommand::Unset { key } => settings::unset(&key),
         ConfigCommand::Changes => changes::list(),
         ConfigCommand::Undo { id } => changes::undo(id),
+        ConfigCommand::Export { .. }
+        | ConfigCommand::Import { .. }
+        | ConfigCommand::Proposals
+        | ConfigCommand::Accept { .. }
+        | ConfigCommand::Decline { .. } => super::not_available("config"),
     }
 }
 

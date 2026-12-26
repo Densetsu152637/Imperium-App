@@ -11,7 +11,34 @@ pub(crate) enum MemoryCommand {
     /// Find memories relevant to a query.
     Search { query: String },
     /// Show one memory.
-    Show { name: String },
+    Show {
+        name: String,
+        /// Show the entry as it was at this revision.
+        #[arg(long, value_name = "REV")]
+        at: Option<String>,
+    },
+    /// Show the history of an entry.
+    History {
+        name: String,
+        /// Environment whose memory it is; global without it.
+        #[arg(long)]
+        env: Option<String>,
+        /// Delete the entry's history.
+        #[arg(long)]
+        purge: bool,
+    },
+    /// Restore an entry to an earlier revision.
+    Restore {
+        name: String,
+        rev: String,
+        #[arg(long)]
+        env: Option<String>,
+    },
+    /// Changes waiting over your memories.
+    Overlay {
+        #[command(subcommand)]
+        command: OverlayCommand,
+    },
     /// Delete a memory.
     Forget {
         name: String,
@@ -21,12 +48,26 @@ pub(crate) enum MemoryCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum OverlayCommand {
+    /// List the waiting changes.
+    List,
+    /// Apply one change to your memory.
+    Apply { id: String },
+    /// Discard one change.
+    Drop { id: String },
+}
+
 /// Runs one `imperium memory` subcommand.
 pub(crate) fn run(command: MemoryCommand) -> anyhow::Result<()> {
     match command {
         MemoryCommand::List => memory::list(),
         MemoryCommand::Search { query } => memory::search(&query),
-        MemoryCommand::Show { name } => memory::show(&name),
+        MemoryCommand::Show { name, at: None } => memory::show(&name),
+        MemoryCommand::Show { .. }
+        | MemoryCommand::History { .. }
+        | MemoryCommand::Restore { .. }
+        | MemoryCommand::Overlay { .. } => super::not_available("memory"),
         MemoryCommand::Forget { name, scope } => memory::forget(&name, scope),
     }
 }
