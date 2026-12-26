@@ -6,18 +6,11 @@ use std::fs;
 use imperium_config::{Config, Layer, Paths};
 use imperium_core::DaemonState;
 use imperium_local::supervisor::GPU_RECOVERY_DIR;
-use imperium_tools::{GrantedPath, Sandbox, probe_landlock_tier};
+use imperium_tools::{GrantedPath, Sandbox, landlock_test_can_run};
 
 #[tokio::test]
 async fn landlock_keeps_the_gpu_recovery_folder_hidden_from_commands() {
-    if let Err(error) = probe_landlock_tier(false) {
-        let message = error.to_string();
-        assert!(
-            message.contains("Landlock did not enforce the ruleset on this kernel")
-                && std::env::var_os("IMPERIUM_REQUIRE_LANDLOCK").is_none(),
-            "{error}"
-        );
-        eprintln!("skipped: {error}");
+    if !landlock_test_can_run(false) {
         return;
     }
 

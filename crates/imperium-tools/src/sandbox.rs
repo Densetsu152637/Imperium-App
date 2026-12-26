@@ -1095,7 +1095,7 @@ fn landlock_command(
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
-    let sockets = sandbox_landlock::session_sockets(&runtime_dirs(), home.as_deref());
+    let sockets = host_session_sockets(home.as_deref());
     let plan = sandbox_landlock::Plan {
         cwd,
         writable: &writable,
@@ -1406,6 +1406,15 @@ pub(crate) fn probe_bwrap_args() -> Vec<String> {
     bwrap_args(&[], &[], &Guards::default(), &[], "/", false)
 }
 
+/// The session sockets the Landlock backend must keep commands from on this host.
+fn host_session_sockets(home: Option<&Path>) -> Vec<PathBuf> {
+    #[cfg(feature = "test-support")]
+    if crate::landlock_test::sockets_ignored() {
+        return Vec::new();
+    }
+    sandbox_landlock::session_sockets(&runtime_dirs(), home)
+}
+
 /// Runs `true` under the Landlock backend as a command would be ([`landlock_command`]), with no
 /// folder, grant or hidden path: whether this kernel enforces what every command needs, the
 /// denial of TCP (`network` false) and of the user's session sockets included.
@@ -1413,7 +1422,7 @@ pub(crate) fn probe_landlock(network: bool, limit: std::time::Duration) -> Resul
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
-    let sockets = sandbox_landlock::session_sockets(&runtime_dirs(), home.as_deref());
+    let sockets = host_session_sockets(home.as_deref());
     let plan = sandbox_landlock::Plan {
         cwd: Path::new("/"),
         writable: &[],

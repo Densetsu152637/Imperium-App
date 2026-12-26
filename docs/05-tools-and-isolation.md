@@ -2166,8 +2166,8 @@ block has the frame's own tags and the harness's tags defused (`<tag` becomes `<
 shared framing helpers), so an argument cannot close a block early or fake one.
 
 **The reply is read with tolerance, and still fails closed.** A model that can reason is asked
-for the least reasoning (`low` effort; a local model is also sent
-`chat_template_kwargs.enable_thinking: false`), and the 1,024-token cap leaves room for a verdict
+for the least reasoning (`low` effort; a local model is sent
+`chat_template_kwargs.enable_thinking: false` instead), and the 1,024-token cap leaves room for a verdict
 after whatever reasoning remains. The reply must hold a JSON object
 `{"verdict": "allow" | "ask", "reason": "<one short sentence>"}` with those two keys and nothing
 else (no other verdict word, `deny` included, and no empty reason). Whitespace, a code fence,

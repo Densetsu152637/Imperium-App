@@ -53,3 +53,6 @@ imperium-models = { path = "../imperium-models" }
 imperium-protocol = { path = "../imperium-protocol" }
 imperium-tools = { path = "../imperium-tools" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+imperium-ipc = { path = "../imperium-ipc", features = ["test-support"] }

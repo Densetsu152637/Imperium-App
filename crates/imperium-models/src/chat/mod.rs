@@ -244,9 +244,16 @@ pub async fn stream_chat_seam(
     if let Some(extra) = extra_body {
         merge_extra(&mut body, extra);
     }
+    let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
+    settle_thinking(http, endpoint, support, &mut body).await;
     if enforced.is_some() {
         require_parameters(&mut body, &endpoint.base_url);
     }
+    let effort = effort_sent(&body);
+    let finish = move |assembler: Assembler| SeamCompletion {
+        effort,
+        ..assembler.finish_seam(enforced, asked_logprobs)
+    };
     let mut builder = http.post(url).json(&body);
     if let Some(key) = &endpoint.api_key {
         builder = builder.bearer_auth(key);
@@ -269,7 +276,7 @@ pub async fn stream_chat_seam(
     while let Some(chunk) = stream.next().await {
         for payload in lines.push(&chunk?) {
             if payload == "[DONE]" {
-                return Ok(assembler.finish_seam(enforced, asked_logprobs));
+                return Ok(finish(assembler));
             }
             let chunk: StreamChunk = wire::decode_chunk(&payload)?;
             let fragments = assembler.apply(chunk);
@@ -281,7 +288,7 @@ pub async fn stream_chat_seam(
             }
         }
     }
-    Ok(assembler.finish_seam(enforced, asked_logprobs))
+    Ok(finish(assembler))
 }
 
 /// A raw completion (no chat template) on the endpoint's `/completions` route: `prompt` as the
@@ -409,6 +416,56 @@ pub(crate) fn merge_extra(body: &mut serde_json::Value, extra: &serde_json::Valu
     }
 }
 
+/// The effort as a template option (`chat_template_kwargs`), which a server hands to the template
+/// as it does the field `reasoning_effort`.
+const TEMPLATE_EFFORT: &str = "/chat_template_kwargs/reasoning_effort";
+
+/// Takes the effort, in either of its places, out of a request whose template options switch
+/// thinking off, whichever caller set them: chat templates may refuse the pair (Qwen4's raises an
+/// exception, which llama.cpp answers with HTTP 500), and with thinking off an effort says
+/// nothing. A server that shows a template (`/props`) which does not read the switch keeps the
+/// effort, since it is then all that makes the model think less (gpt-oss).
+///
+/// The switch is the engine's own where the endpoint has it ([`SeamSupport::thinking_switch`]).
+/// On any other endpoint the user configured it, and a request that leaves this machine is sent
+/// as they wrote it.
+async fn settle_thinking(
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    support: SeamSupport,
+    body: &mut serde_json::Value,
+) {
+    let switch = body.pointer("/chat_template_kwargs/enable_thinking");
+    let off = switch.and_then(serde_json::Value::as_bool) == Some(false);
+    let effort = body.get("reasoning_effort").is_some() || body.pointer(TEMPLATE_EFFORT).is_some();
+    if !off || !effort {
+        return;
+    }
+    if !support.thinking_switch && !crate::client::on_this_machine(&endpoint.base_url) {
+        return;
+    }
+    if crate::llamacpp::template_reads_switch(http, endpoint).await == Some(false) {
+        return;
+    }
+    for object in ["", "/chat_template_kwargs"] {
+        let fields = body
+            .pointer_mut(object)
+            .and_then(serde_json::Value::as_object_mut);
+        if let Some(fields) = fields {
+            fields.remove("reasoning_effort");
+        }
+    }
+}
+
+/// The effort a request names, wherever its endpoint takes it; `None` when it names none (a
+/// thinking budget in tokens is not one).
+fn effort_sent(body: &serde_json::Value) -> Option<String> {
+    ["/reasoning_effort", "/reasoning/effort", TEMPLATE_EFFORT]
+        .into_iter()
+        .find_map(|at| body.pointer(at)?.as_str())
+        .map(str::to_owned)
+}
+
 /// The JSON body of a streamed chat completion request.
 /// The messages in their wire shape, with every Imperium key in any text masked: a key in a user
 /// prompt, a hook's context, an instruction file or a tool's result never reaches a model, of
@@ -460,7 +517,8 @@ pub(crate) fn request_body(request: ChatRequest<'_>, style: ReasoningStyle) -> s
     if let Some(effort) = request.effort {
         style.apply(&mut body, effort);
         // No effort switches thinking off: `RequestSeam::thinking_off` does, on every local
-        // server, and the engine bounds how long a local model thinks at each effort.
+        // server ([`settle_thinking`] then takes the effort back), and the engine bounds how
+        // long a local model thinks at each effort.
     }
     body
 }

@@ -11,17 +11,19 @@ use super::{RecoveryStore, Server, Supervisor};
 
 type ClearResult = oneshot::Receiver<io::Result<()>>;
 
+/// Where pauses are kept. Without a usable journal they stay in memory for this run.
 #[derive(Default)]
 pub(super) enum RecoveryStorage {
     #[default]
     Volatile,
     Ready(RecoveryWriter),
-    Unavailable,
+    /// The journal could not be trusted or read when the daemon started.
+    Refused,
 }
 
 impl RecoveryStorage {
-    pub(super) fn unavailable(&self) -> bool {
-        matches!(self, Self::Unavailable)
+    pub(super) fn refused(&self) -> bool {
+        matches!(self, Self::Refused)
     }
 
     pub(super) fn closing(&self) -> bool {
@@ -30,7 +32,7 @@ impl RecoveryStorage {
 
     pub(super) fn pause(&self, model: &str, reason: RecoveryPause) -> io::Result<bool> {
         match self {
-            Self::Volatile => Ok(false),
+            Self::Volatile | Self::Refused => Ok(false),
             Self::Ready(writer) => {
                 writer.queue(Write::Pause {
                     model: model.to_owned(),
@@ -38,7 +40,6 @@ impl RecoveryStorage {
                 })?;
                 Ok(true)
             }
-            Self::Unavailable => Err(unavailable()),
         }
     }
 
@@ -48,7 +49,7 @@ impl RecoveryStorage {
         server: Weak<dyn Server>,
     ) -> io::Result<Option<ClearResult>> {
         match self {
-            Self::Volatile => Ok(None),
+            Self::Volatile | Self::Refused => Ok(None),
             Self::Ready(writer) => {
                 let (reply, done) = oneshot::channel();
                 writer.queue(Write::Clear {
@@ -58,7 +59,6 @@ impl RecoveryStorage {
                 })?;
                 Ok(Some(done))
             }
-            Self::Unavailable => Err(unavailable()),
         }
     }
 

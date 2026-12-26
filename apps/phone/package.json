@@ -2,7 +2,7 @@
   "name": "@imperium/phone",
   "version": "0.2.0",
   "description": "The Imperium phone app (Tauri 2 mobile shell around a React interface)",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {
