@@ -1282,7 +1282,13 @@ turn. The desktop shows it in the session's *Context and outputs* section
   table's; for a local model the one it is served or planned with, or the table's when smaller); without one nothing happens. It never loops: another
   attempt waits for at least two new messages, a compaction that did not shrink the conversation
   stops further attempts for that turn, and a failed one is a notice (not tried again until the
-  conversation has grown) while the turn continues with the conversation as it is. A
+  conversation has grown, or until the next request would not fit) while the turn continues: old
+  tool results give way instead, and [the context guarantee](#the-context-guarantee) takes over
+  from there. One turn makes at most three summary calls, and after two attempts that failed or
+  freed less than a tenth of the conversation it asks for no more. A summary call that takes
+  longer than `harness.summary_timeout_s` (300 seconds) is ended and counts as failed. The
+  trigger is never later than the point where the next request would leave no room for the
+  reply. A
   compaction aims at 80% of the trigger at most, so the next call does not trigger it again,
   and none is tried when what never gives way (the system prompt, the tools, the current task and
   the paths) alone takes 80% of the trigger (summarising could not get under it, and would leave no
@@ -1331,8 +1337,9 @@ turn. The desktop shows it in the session's *Context and outputs* section
   The room is counted to 60% of the budget (and 80% of the trigger). When what never gives way
   leaves less than an eighth of the budget there, it is counted to 80% of the budget or trigger
   instead. If not even a useful summary fits the budget, the compaction is refused with the
-  reason: mid-turn as a notice (old tool results are then trimmed, and the turn fails rather than
-  sending what does not fit), at a turn's start as that turn's failure.
+  reason, as a notice, and [the context guarantee](#the-context-guarantee) fits the conversation
+  without a summary: mid-turn before the next model call, and at the start of the first turn on
+  a model switched to. Only a conversation that cannot be fitted that way fails the turn.
 
   The task is what the user asked for, and later words win. What the user added while the agent
   worked (`<steering>`) gets its room first, at least half of the limit. Then come the latest
@@ -1410,6 +1417,54 @@ turn. The desktop shows it in the session's *Context and outputs* section
   saved to a file and the model keeps a preview and the path ([large tool
   results](#large-tool-results)); one that would fill the root's window is an artefact
   ([large inputs](#large-inputs-and-delegate_chunks)).
+
+### The context guarantee
+
+**Implemented (native loop).** A turn does not end because the context window is full while
+something can still give way. Before every model call the agent checks the request against the
+window less the reply's reserve: 15% of the window, or the local model's reply cap when that is
+smaller. A request over that is never sent. With or without a summary (it may be off, fail,
+time out or free too little), these steps then run in order, each only as far as needed, and
+none of them calls a model:
+
+1. **Tool results give way as stubs, oldest tool round first.** First the results older than
+   the recent turns, as before. Then every result before the newest round, the current turn's
+   included, so one instruction followed by many tool calls can be fitted. References that
+   `context_load` returned in earlier turns become a stub that names them (`[result cleared:
+   context_load <names> - released to make room; ...]`), and then those of the current turn. The
+   notice of a result saved to a file keeps the lines that name the file. A released reference no
+   longer counts as loaded.
+2. **The oldest messages are dropped, whole tool rounds at a time.** One record takes their
+   place, in the `<conversation-summary>` block a compaction uses. It says how many messages,
+   tool rounds and tokens were removed in all (a later drop adds to the same record), carries a
+   model's earlier summary if there was one, and keeps every message the user wrote word for
+   word in `<current-task>` and the files of the work in `<working-files>`. Each drop adds one
+   notice to the chat with its cause and the amount removed. The kept part is the longest tail
+   that fits, and the newest round is always in it.
+3. **Results of the newest round are cut,** the largest first: each keeps its first and last
+   lines and the path of the whole result, saved in the session's results folder
+   ([large tool results](#large-tool-results)).
+
+Steps 1 and 2 shrink the conversation to 80% of the limit (or of the summary's trigger when
+that is lower), so the next call does not start them again.
+
+What never gives way: the system prompt and the tools, the user's own messages, the results the
+user pinned, loaded skills, the workflow's required references, instruction files and the
+context manifest. The user's messages are never shortened or left out by a drop. When they
+need more than 30% of the room a request may use, nothing is dropped.
+
+If the request still does not fit, nothing is sent and the turn fails with
+`turn_failed.reason = "context_blocked"` (protocol 0.130). The message says what is left and
+what helps: a model with a larger window, releasing loaded references, or a new conversation.
+Sending the same message again does not help.
+
+The check needs a known window; an unknown one is not guarded. A task of a single model call
+(a chunk, a title) has nothing that can give way and is sized by its caller, so only the window
+itself bounds it. When a model with a smaller window takes over a conversation and no summary
+can be written, the same steps fit it at the start of the next turn instead of failing that
+turn. Labels, pins and permission decisions are not part of the messages and are not changed
+by any of these steps. Ratio turns do not use the guarantee yet; the steps are plain functions
+over a message list (`compact/ladder.rs`) for them to share.
 
 ## Sessions waiting for a model
 

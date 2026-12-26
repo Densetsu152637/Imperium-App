@@ -90,6 +90,10 @@ pub struct HarnessSettings {
     /// How many of the latest user turns keep their tool results when stale ones are cleared
     /// (at least 1).
     pub clear_after_turns: u32,
+    /// Seconds one call that summarises a conversation may take before it is ended and the
+    /// conversation is fitted without a summary (older tool results give way, then the oldest
+    /// messages). At least 1 and at most 3600.
+    pub summary_timeout_s: u64,
     /// Most read-only file calls (`read_file`, `list_dir`, `glob`, `grep`) of one model step that
     /// run at the same time; 0 or 1 runs every call one after another. Results always go back
     /// in call order. Capped at 8.
@@ -161,6 +165,7 @@ impl Default for HarnessSettings {
             adaptive_effort: false,
             clear_stale_results: true,
             clear_after_turns: 2,
+            summary_timeout_s: 300,
             parallel_reads: 4,
             peer_board: 0,
             code_mode: HarnessMode::Off,

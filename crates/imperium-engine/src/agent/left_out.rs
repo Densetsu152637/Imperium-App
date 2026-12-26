@@ -83,7 +83,7 @@ impl Agent {
     }
 
     /// Takes `references` off what is loaded, and says so when the workflow requires any of them.
-    fn demand_again(&self, references: &[String]) {
+    pub(super) fn demand_again(&self, references: &[String]) {
         let again = self.forget_loaded(references);
         if again == 0 {
             return;

@@ -404,6 +404,8 @@ impl Agent {
         self.last_tools.clone_from(&tools);
         self.asked_this_turn = 0;
         self.compact_stalled = false;
+        self.summary_calls.store(0, Ordering::SeqCst);
+        self.summary_failures = 0;
         self.rules_lost = 0;
         let guard = crate::loop_guard::LoopGuard::new(self.shared.loop_guard);
         let holder = self.holder();
@@ -478,7 +480,8 @@ impl Agent {
 
     /// Where a step starts, between model calls: a background session gives way, a stopped
     /// one waits, a pause or steering is taken, a used-up budget stops the turn, and finished
-    /// work leaves the context (or it is compacted) before the next call.
+    /// work leaves the context (or it is compacted) before the next call. The request that
+    /// follows always fits the window with room for the reply ([`Agent::fit_without_model`]).
     async fn safe_point(&mut self, run: &mut TurnRun, step: u32) -> ControlFlow<TurnOutcome> {
         // A background session gives way here, between model calls, holding no slot.
         self.yield_to_user(&mut run.attached, &run.holder).await;
@@ -515,7 +518,9 @@ impl Agent {
                 run.total,
             ));
         }
-        if let Some(done) = self.fail_if_oversized(&run.tool_texts, run.total) {
+        // Whatever the summary did or could not do, the request about to be sent fits, with
+        // room for the reply: what can give way does, and only what cannot ends the turn.
+        if let Some(done) = self.fail_if_blocked(&run.tool_texts, run.total) {
             return ControlFlow::Break(done);
         }
         ControlFlow::Continue(())
