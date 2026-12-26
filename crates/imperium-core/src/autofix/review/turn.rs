@@ -1,6 +1,7 @@
 //! The woken turn of the session that owns the pull request: capped from before the message is
 //! sent until the turn and its subagents are over.
 
+use imperium_protocol::session::StopCause;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -341,7 +342,7 @@ fn stop_and_keep(
     turn: (&str, &str),
     started: bool,
 ) {
-    session.stop();
+    session.stop_for(StopCause::Timeout);
     deny_waiting(state, session);
     keep_until_done(
         Arc::clone(state),
