@@ -841,7 +841,9 @@ is denied and the program gets a `RuntimeError` saying no one is there to approv
 "denied: headless evaluation has no one to approve this ..."), because a value
 from an earlier result can reach a later call's arguments without the model reading it. Inner
 reads are classified as direct ones are, with the program's code (cut to 4,000 characters) in the
-classifier's input as data. A program's total wait for approvals is bounded
+classifier's input as data. A harness the agent wrote and runs with its own authority
+(`run_harness`) is such a program too: nothing but its reads is classified, and under version 2 its
+edits inside the folders are not settled without a question either. A program's total wait for approvals is bounded
 (`harness.script_approval_wait_secs`).
 
 ## MCP

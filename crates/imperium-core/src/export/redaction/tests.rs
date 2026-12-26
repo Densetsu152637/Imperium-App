@@ -537,3 +537,75 @@ fn a_new_secret_constant_that_is_no_source_is_noticed() {
     std::fs::write(tests.join("it.rs"), "const TEST_SECRET: &str = \"x\";").unwrap();
     assert_eq!(missed(workspace.path()), ["NEW_SECRET", "MADE_SECRET"]);
 }
+
+/// A short secret in a brief must not be confirmed by hashing guesses: no digest of the
+/// unredacted text leaves with the session, and one task's events still match up.
+#[test]
+fn no_digest_of_redacted_text_is_exported() {
+    use imperium_protocol::escalation::RejectionKind;
+    let world = World::new();
+    let brief = format!("log in with {SECRET} and report");
+    // As the engine makes a lineage, and as anybody with a guess would.
+    let lineage =
+        imperium_api::encoding::hex(&Sha256::digest(format!("\n{brief}")))[..32].to_string();
+    let closure = imperium_api::encoding::hex(&Sha256::digest(&brief));
+    let rejected = |count| {
+        event(SessionEvent::AgentRejected {
+            task_id: "t1".into(),
+            kind: RejectionKind::ToolFailed,
+            count,
+            threshold: 2,
+            lineage: lineage.clone(),
+            turn: 1,
+        })
+    };
+    let events = vec![
+        event(SessionEvent::TaskSpawned {
+            task_id: "t1".into(),
+            brief: brief.clone(),
+            model: "m".into(),
+            title: String::new(),
+            at_ms: None,
+        }),
+        rejected(1),
+        rejected(2),
+        event(SessionEvent::Notice {
+            message: format!("Its closure is {closure}."),
+        }),
+        // Cut between two pieces of a streamed reply.
+        delta(&format!("closure {}", &closure[..20])),
+        delta(&closure[20..]),
+        event(SessionEvent::HarnessApproved {
+            name: "authored:session/a".into(),
+            version: Some(1),
+            closure_hash: closure.clone(),
+            authority: imperium_protocol::session::HarnessAuthority {
+                tools: Vec::new(),
+                mode: "auto".into(),
+                folders: Vec::new(),
+                tokens: None,
+                cost_usd: None,
+            },
+            decision: imperium_protocol::session::HarnessDecision::Once,
+        }),
+    ];
+    let export = |events: &[AgentEvent]| {
+        let mut pass = world.pass();
+        pass.stand_ins = digests::stand_ins(&events).unwrap();
+        serde_json::to_value(pass.events(events.to_vec()).unwrap()).unwrap()
+    };
+    let text = export(&events).to_string();
+    assert!(!text.contains(SECRET), "{text}");
+    for digest in [&lineage, &closure] {
+        assert!(!text.contains(digest.as_str()), "{text}");
+    }
+    assert!(!text.contains(&closure[..20]), "{text}");
+    let lineages: Vec<&str> = text
+        .match_indices(r#""lineage":""#)
+        .map(|(at, key)| &text[at + key.len()..][..32])
+        .collect();
+    assert_eq!(lineages.len(), 2, "{text}");
+    assert_eq!(lineages[0], lineages[1]);
+    // Another export salts them anew.
+    assert!(!export(&events).to_string().contains(lineages[0]));
+}

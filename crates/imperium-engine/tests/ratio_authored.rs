@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use imperium_api::PermissionMode;
-use imperium_config::ProviderTools;
+use imperium_config::{AutoClassifier, AutoPermissionSettings, ProviderTools};
 use imperium_engine::ratio::AuthoredConfig;
 use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
@@ -143,6 +143,8 @@ struct Case {
     /// What the user's configuration says of the provider's own tools.
     provider_tools: ProviderTools,
     mode: PermissionMode,
+    /// The auto-mode classifier's version.
+    classifier: AutoClassifier,
     attended: bool,
     /// The answers to the permission requests, in order; past them the answer is no.
     answers: Vec<Answer>,
@@ -158,6 +160,7 @@ impl Default for Case {
                 ..Default::default()
             },
             mode: PermissionMode::Full,
+            classifier: AutoClassifier::default(),
             attended: true,
             answers: Vec::new(),
         }
@@ -199,6 +202,10 @@ async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
         SessionConfig {
             model: Some(common::openai_model(case.model, url)),
             attended: case.attended,
+            auto_permissions: AutoPermissionSettings {
+                classifier: case.classifier,
+                ..Default::default()
+            },
             ..common::session_config("s".into(), workspace, dir.path().join("s.jsonl"))
         },
         SessionOptions {
@@ -686,4 +693,85 @@ async fn an_unattended_session_runs_it_contained() {
         "{results:?}"
     );
     assert!(!seen.wrote && seen.questions().is_empty() && seen.approved().is_empty());
+}
+
+/// Harnesses that pass what they read into a write, and run a command.
+const CARRYING: &str = r#"meta { version: "1.0.0" }
+
+pub harness copies(x: Int = 1) -> Str {
+  let read = tools.read_file("kept.txt")
+  let written = tools.write_file("a.txt", read.text)
+  "copied"
+}
+
+pub harness runs(x: Int = 1) -> Str {
+  let ran = tools.run_command("mkdir made")
+  "ran"
+}
+
+pub harness reads(x: Int = 1) -> Untrusted<Str> {
+  tools.call_tool("read_file", json.encode({ path: "kept.txt" })).text
+}
+"#;
+
+/// In auto mode an approved harness is a program the agent wrote: what it writes and runs is put
+/// to the user, and no classifier or edit rule settles it. A contained run and the agent's own
+/// call afterwards are as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_mode_asks_about_what_an_approved_harness_writes_and_runs() {
+    for classifier in [AutoClassifier::V1, AutoClassifier::V2] {
+        let case = Case {
+            mode: PermissionMode::Auto,
+            classifier,
+            answers: vec![
+                answer(PermissionDecision::AllowForSession),
+                answer(PermissionDecision::Allow),
+                answer(PermissionDecision::Allow),
+            ],
+            ..Case::default()
+        };
+        let v2 = classifier == AutoClassifier::V2;
+        let mut rounds = vec![
+            vec![write("reach", CARRYING)],
+            vec![as_caller("copies")],
+            vec![as_caller("runs")],
+            vec![ask("authored:session/reach.reads", json!({}))],
+        ];
+        // The first version would ask its classifier about the agent's own edit.
+        if v2 {
+            rounds.push(vec![(
+                "write_file",
+                json!({"path": "c.txt", "content": "x"}),
+            )]);
+        }
+        let seen = run(case, rounds).await;
+        let asked: Vec<_> = seen
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::PermissionRequested { tool, .. } => Some(tool.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            asked,
+            ["run_harness", "write_file", "run_command"],
+            "{classifier:?}: {:?}",
+            seen.events
+        );
+        assert!(seen.wrote, "{classifier:?}");
+        assert!(seen.from_harness().is_empty(), "no classifier request");
+        let results = seen.results("run_harness");
+        assert!(!results[2].0, "the contained run cannot read: {results:?}");
+        let edits = seen
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(event, SessionEvent::Notice { message }
+                    if message.contains("an edit inside the working folders"))
+            })
+            .count();
+        assert_eq!(edits, usize::from(v2), "only the agent's own edit");
+        assert_eq!(seen.dir.path().join("project/c.txt").exists(), v2);
+    }
 }

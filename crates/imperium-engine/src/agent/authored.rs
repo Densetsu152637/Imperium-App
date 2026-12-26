@@ -4,6 +4,7 @@
 //! `ratio.authored.enabled`.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 
 use imperium_protocol::session::{HarnessAuthority, HarnessDecision};
 use serde_json::value::RawValue;
@@ -402,6 +403,29 @@ struct OuterCall {
     call_args_failed: bool,
     last_tool_ok: bool,
     rule_approved: bool,
+    /// Dropped with the rest, on every way out of the run, a cancelled one included.
+    _mark: CalledHarness,
+}
+
+/// Marks the agent as running a harness it wrote with its own authority, until dropped.
+struct CalledHarness {
+    flag: Arc<AtomicBool>,
+    before: bool,
+}
+
+impl CalledHarness {
+    fn mark(flag: &Arc<AtomicBool>) -> CalledHarness {
+        CalledHarness {
+            flag: Arc::clone(flag),
+            before: flag.swap(true, Ordering::SeqCst),
+        }
+    }
+}
+
+impl Drop for CalledHarness {
+    fn drop(&mut self) {
+        self.flag.store(self.before, Ordering::SeqCst);
+    }
 }
 
 impl OuterCall {
@@ -417,6 +441,7 @@ impl OuterCall {
             call_args_failed: agent.call_args_failed.swap(false, Ordering::SeqCst),
             last_tool_ok: agent.last_tool_ok.load(Ordering::SeqCst),
             rule_approved: agent.rule_approved.swap(false, Ordering::SeqCst),
+            _mark: CalledHarness::mark(&agent.called_harness),
         }
     }
 
