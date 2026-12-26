@@ -13,6 +13,7 @@ updates.
 | `release.yml`       | Tags `v*` (for example `v0.4.0`, `v0.5.0-beta.1`)    | Main-channel GitHub Release                   |
 | `experimental.yml`  | A push to `experimental` (docs-only commits build nothing), manual run on it | Experimental-channel GitHub pre-release, each OS built and published on its own once the release pull request's CI passed it; the stability markers |
 | `nightly.yml`       | Daily, manual run | The resource-cap and script-worker measurements and the relay protocol fuzz run (informational) |
+| `ncm-fixture.yml`   | Release-train pull requests into `experimental` or `main` that touch the NCM fixture or its runtime dependencies | Synthetic NCM runtime launch and chat on Windows and Linux |
 | `presence-e2e.yml`  | Called by `ci.yml` when plugin approval changes and on temporary merge-train pushes, manual run | Plugin approval end to end with the OS presence check |
 | `advisories.yml`    | Weekly, manual run, pull requests that change it | `cargo deny check advisories` over the whole lock file, and an issue for each new GitHub security advisory on a Monty crate |
 | `github-live.yml`   | Weekly, manual run, same-repository pull requests that change it | Read-only check of the GitHub client against the real API (informational) |
@@ -172,6 +173,17 @@ gates, macOS included.
 A security change that goes straight to `experimental` or `main`, outside a train, keeps the full
 requirement described below.
 
+### NCM CPU fixture
+
+The NCM fixture workflow checks out the event's merge commit and builds the fixture checked
+into that revision. Cargo uses the workspace lockfile. The workflow has read-only repository
+access and uses no secrets. A CPU-only fixture must answer the launcher's loopback
+`/health` check and one chat request using synthetic input. The server reports the copy's
+executable and working directory. On Windows the test checks file sharing before and after
+shutdown. A native library lookup on Windows and Linux checks that the fixture resolves a
+sentinel beside the original executable and cannot resolve it from the approved copy.
+The runtime and policy unit tests run in the regular Rust suite.
+
 ### Merge rule on a pull request into `experimental`
 
 The owner's rule (2026-12-20): a pull request into `experimental` merges when the **standardised tests**
@@ -305,7 +317,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `deny`      | `Cargo.toml` exists  | `cargo deny check` (advisories, licences, sources; `deny.toml`) and the Monty pin check (`scripts/ci/check-monty-pin.sh`) |
 | `script-worker` | `Cargo.toml` exists | The script worker and its driver: clippy and tests on Linux x86-64, Linux aarch64, macOS and Windows (on Windows through the daemon's confined launch: the probe runs in the worker's AppContainer and checks that it cannot read a user-only file, a labelled file, the CI runner's own test Credential Manager entry or a loopback port, cannot start a second process or break away from its job, and holds no handle it was not given; the labels cover new and renamed files, and a file moved in keeps its old descriptor, so a user-only file moved in stays closed and one moved from a folder open to containers is logged as the residual), then a release build that logs cold start, binary size and resident memory (`MEASURE` lines in the step summary) |
 | `limits` | `Cargo.toml` exists | The resource-cap probes (`imperium-limits`) on Linux, Windows and macOS, Linux inside a delegated cgroup v2 subtree that `sudo` creates with a hard ceiling of its own (`scripts/ci/limits-cgroup.sh`); then, on Linux, the peak tasks and processes of a workspace build and a headless Chromium session (`scripts/ci/limits-measure.sh`). `MEASURE` lines go to the step summary |
-| `confine (ubuntu-24.04)` | `Cargo.toml` exists | The CAS confinement profile's tests (`imperium-tools --test confine`) on Ubuntu 24.04, where AppArmor may restrict unprivileged user namespaces: the profile must either work or report `Unavailable` with a reason, never run unconfined. The `rust` job runs the same tests with `IMPERIUM_REQUIRE_CONFINE=1` on Ubuntu 22.04 and macOS |
+| `confine (ubuntu-24.04)` | `Cargo.toml` exists | The CAS confinement profile's tests (`imperium-tools --test confine`) on Ubuntu 24.04, where AppArmor may restrict unprivileged user namespaces: the profile must either work or report `Unavailable` with a reason, never run unconfined. The `rust` job runs the same tests with `IMPERIUM_REQUIRE_CONFINE=1` on Ubuntu 22.04, macOS and Windows |
 | `server`    | `deploy/server/` or what it packages changes | Builds the server image and checks it (below) |
 | `web-e2e`   | As `web` | The end-to-end journeys (`scripts/check-web.sh e2e`) in Chromium and WebKit, in four parts (`--shard`); informational on a pull request into `experimental` |
 | `web`       | `package.json` exists; on a pull request only when `apps/desktop/`, `packages/`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `scripts/check-web.sh`, `scripts/ci/detect.sh` or `ci.yml` change | pnpm install (frozen), lint (ESLint from the root, `eslint.config.mjs`: `prefer-const`, `no-var`, `no-param-reassign`, `array-callback-return` and no module-level `let`), typecheck, test, build (`SKIP_E2E=1`; the end-to-end checks are `web-e2e`) |

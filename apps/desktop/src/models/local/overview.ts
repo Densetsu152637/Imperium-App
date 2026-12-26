@@ -94,7 +94,7 @@ export function defaultOffer(
   answered: boolean,
 ): LocalModelRow | null {
   if (answered || listing.default_model || !listing.local_enabled) return null;
-  return listing.models.find((row) => row.enabled && !row.problem && (row.loaded || row.placement !== "none")) ?? null;
+  return listing.models.find((row) => row.enabled && !row.problem && !row.recovery && (row.loaded || row.placement !== "none")) ?? null;
 }
 
 /**
@@ -158,12 +158,13 @@ export async function flaggedClassifier(call: Call): Promise<FlaggedClassifier> 
  * the setting has been read.
  */
 export function defaultBlocked(
-  row: Pick<LocalModelRow, "problem" | "refusals_removed">,
+  row: Pick<LocalModelRow, "problem" | "recovery" | "refusals_removed">,
   spec: string,
   off: string | null,
   classifier: FlaggedClassifier,
 ): string | null {
   if (row.problem) return row.problem;
+  if (row.recovery) return row.recovery;
   if (off !== null) return `Off: ${off}`;
   if (!row.refusals_removed) return null;
   if (classifier.kind === "pending") return "Its refusals look removed. Checking the auto-mode classifier setting…";

@@ -568,3 +568,26 @@ fn a_draft_that_would_push_the_models_layers_off_the_gpu_is_skipped() {
     let (_, placement) = supervisor.plan_with(&main, &supervisor.launch("main"));
     assert!(placement.unwrap().all_layers_on_gpu);
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_automatically_loaded_parent_skips_a_paused_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let models = vec![model("main", 6), model("small", 1)];
+    let supervisor = drafting_supervisor(launcher.clone(), models, "small");
+    supervisor.use_recovery_store(dir.path());
+
+    *lock(&launcher.start_error) = Some("VK_ERROR_DEVICE_LOST".into());
+    assert!(supervisor.acquire("small", "session/agent").await.is_err());
+    *lock(&launcher.start_error) = None;
+    drop(supervisor.acquire("main", "session/agent").await.unwrap());
+    assert!(!last_args(&launcher).contains("--spec-draft-model"));
+    let main = supervisor.loaded().remove(0);
+    assert!(main.draft.is_none());
+    assert!(
+        main.draft_notice
+            .unwrap()
+            .contains("automatic loading is paused")
+    );
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+}

@@ -9,9 +9,9 @@
 //! container's temporary folder writable.
 //!
 //! The same probe runs once without the sandbox, where every attempt must succeed, so a refusal
-//! under the profile is the profile's doing. Nothing needs administrator rights. Where the
-//! AppContainer cannot be created the confined tests skip unless `IMPERIUM_REQUIRE_CONFINE` is
-//! set, as the main CI job sets it.
+//! under the profile is the profile's doing. Nothing needs administrator rights.
+//! The Windows Rust CI job sets `IMPERIUM_REQUIRE_CONFINE=1`, so failed AppContainer setup or
+//! fixture access grants fail the confined tests. With the flag off, those tests skip.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};

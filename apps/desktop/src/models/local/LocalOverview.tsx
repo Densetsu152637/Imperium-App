@@ -60,6 +60,7 @@ const gib = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GiB`;
  */
 function placement(row: LocalModelRow): string {
   if (row.problem) return "cannot run here";
+  if (row.recovery) return "automatic loading paused";
   if (!row.loaded && row.placement === "none") return "too large for this machine";
   const clamped = row.pool_clamped ? " · KV pool cut to fit the GPU" : "";
   const plan = `${memoryPlan(row)}${expertsNote(row)}`;
@@ -341,19 +342,15 @@ function useTuning(client: DaemonClient | null, onError: (error: string | null) 
  * while loaded, Remove for a download, Settings, and the favourite and hide toggles: favourites
  * first, hidden models last in a collapsed group.
  */
-function ModelTable({
-  listing,
-  client,
-  onChanged,
-  onConfigure,
-  onSwitched,
-}: {
+type ModelTableProps = {
   listing: LocalModelListResult;
   client: DaemonClient | null;
   onChanged: () => void;
   onConfigure: (id: string) => void;
   onSwitched?: (spec: string) => void;
-}) {
+};
+
+function useModelTableActions({ listing, client, onChanged }: ModelTableProps) {
   // Rows and their state are keyed by path: ids are file names, which two repositories can share.
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, ModelTestResult | { error: string }>>({});
@@ -378,14 +375,6 @@ function ModelTable({
     };
   }, [client, listing, anyFlagged]);
 
-  if (listing.models.length === 0) {
-    return (
-      <EmptyState
-        title={`No models in ${listing.folders.join(", ")} yet`}
-        body="GGUF files and Hugging Face folders are recognised."
-      />
-    );
-  }
   const use = (row: LocalModelRow) => {
     setError(null);
     if (!client) return;
@@ -438,60 +427,26 @@ function ModelTable({
     setRemoving(null);
     if (client) void act(row, () => removeModel(asUser(client), row).then(removedText));
   };
-  const arranged = arrangeModels(listing.models, localSpec, marks);
-  const busyTuning = tuning.status?.runs.some((run) => run.state === "running") ?? false;
-  const modelRows = (row: LocalModelRow, hidden: boolean) => {
-    const spec = localSpec(row);
+  return {
+    testing, results, error, setError, note, showHidden, setShowHidden, removing,
+    setRemoving, working, marks, toggle, tuning, blocked, offered, answerOffer,
+    use, test, unload, remove,
+  };
+}
+
+function ModelTable(props: ModelTableProps) {
+  const { listing, client } = props;
+  const table = useModelTableActions(props);
+  const { marks, offered, use, answerOffer, working, note, error, showHidden, setShowHidden } = table;
+  if (listing.models.length === 0) {
     return (
-      <ModelRows
-        key={row.path}
-        row={row}
-        isDefault={listing.default_model === spec}
-        blocked={blocked(row)}
-        unusable={row.problem != null || rowIsOff(listing, row) || (row.placement === "none" && !row.loaded)}
-        offReason={offReason(listing, row)}
-        globalOff={!localEnabled(listing)}
-        onSwitch={(on) => {
-          setError(null);
-          if (!client) return;
-          setModelEnabled(savingAsUser(client), spec, on).then(
-            () => {
-              onSwitched?.(spec);
-              onChanged();
-            },
-            (failure) => setError(message(failure)),
-          );
-        }}
-        hidden={hidden}
-        mark={markOf(marks, spec)}
-        testing={testing === row.path}
-        busy={testing !== null || working !== null}
-        result={results[row.path]}
-        removable={canRemove(listing, row)}
-        confirmingRemove={removing === row.path}
-        onUse={() => use(row)}
-        onTest={() => void test(row)}
-        onUnload={() => unload(row)}
-        onRemove={() => setRemoving(row.path)}
-        onConfirmRemove={() => remove(row)}
-        onCancelRemove={() => setRemoving(null)}
-        onSettings={() => onConfigure(row.id)}
-        onMark={(mark) => toggle(spec, mark)}
-        tune={
-          row.runtime === "llamacpp" ? (
-            <TuneState
-              name={row.alias ?? row.id}
-              {...tuningOf(tuning.status, row.id)}
-              inUse={tuning.status?.in_use ?? true}
-              disabled={!client || busyTuning || row.problem != null || rowIsOff(listing, row)}
-              onTune={() => tuning.tune(row.id)}
-              onCancel={tuning.cancel}
-            />
-          ) : null
-        }
+      <EmptyState
+        title={`No models in ${listing.folders.join(", ")} yet`}
+        body="GGUF files and Hugging Face folders are recognised."
       />
     );
-  };
+  }
+  const arranged = arrangeModels(listing.models, localSpec, marks);
   return (
     <>
       {offered && (
@@ -531,11 +486,11 @@ function ModelTable({
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {[...arranged.favourites, ...arranged.normal].map((row) => modelRows(row, false))}
+          {[...arranged.favourites, ...arranged.normal].map((row) => <ModelTableRow key={row.path} row={row} hidden={false} table={table} props={props} />)}
           {arranged.hidden.length > 0 && (
             <HiddenGroupRow count={arranged.hidden.length} open={showHidden} colSpan={6} onToggle={() => setShowHidden((open) => !open)} />
           )}
-          {showHidden && arranged.hidden.map((row) => modelRows(row, true))}
+          {showHidden && arranged.hidden.map((row) => <ModelTableRow key={row.path} row={row} hidden table={table} props={props} />)}
         </tbody>
       </table>
       {working && (
@@ -553,31 +508,75 @@ function ModelTable({
   );
 }
 
-function ModelRows({
+function ModelTableRow({
   row,
-  isDefault,
-  blocked,
-  unusable,
-  offReason,
-  globalOff,
-  onSwitch,
   hidden,
-  mark,
-  testing,
-  busy,
-  result,
-  removable,
-  confirmingRemove,
-  onUse,
-  onTest,
-  onUnload,
-  onRemove,
-  onConfirmRemove,
-  onCancelRemove,
-  onSettings,
-  onMark,
-  tune,
+  table,
+  props,
 }: {
+  row: LocalModelRow;
+  hidden: boolean;
+  table: ReturnType<typeof useModelTableActions>;
+  props: ModelTableProps;
+}) {
+  const { listing, client, onChanged, onSwitched, onConfigure } = props;
+  const {
+    testing, results, setError, removing, setRemoving, working, marks,
+    toggle, tuning, blocked, use, test, unload, remove,
+  } = table;
+  const busyTuning = tuning.status?.runs.some((run) => run.state === "running") ?? false;
+  const spec = localSpec(row);
+  return (
+    <ModelRows
+      row={row}
+      isDefault={listing.default_model === spec}
+      blocked={blocked(row)}
+      unusable={row.problem != null || rowIsOff(listing, row) || (row.placement === "none" && !row.loaded)}
+      offReason={offReason(listing, row)}
+      globalOff={!localEnabled(listing)}
+      onSwitch={(on) => {
+        setError(null);
+        if (!client) return;
+        setModelEnabled(savingAsUser(client), spec, on).then(
+          () => {
+            onSwitched?.(spec);
+            onChanged();
+          },
+          (failure) => setError(message(failure)),
+        );
+      }}
+      hidden={hidden}
+      mark={markOf(marks, spec)}
+      testing={testing === row.path}
+      busy={testing !== null || working !== null}
+      result={results[row.path]}
+      removable={canRemove(listing, row)}
+      confirmingRemove={removing === row.path}
+      onUse={() => use(row)}
+      onTest={() => void test(row)}
+      onUnload={() => unload(row)}
+      onRemove={() => setRemoving(row.path)}
+      onConfirmRemove={() => remove(row)}
+      onCancelRemove={() => setRemoving(null)}
+      onSettings={() => onConfigure(row.id)}
+      onMark={(mark) => toggle(spec, mark)}
+      tune={
+        row.runtime === "llamacpp" ? (
+          <TuneState
+            name={row.alias ?? row.id}
+            {...tuningOf(tuning.status, row.id)}
+            inUse={tuning.status?.in_use ?? true}
+            disabled={!client || busyTuning || row.problem != null || row.recovery != null || rowIsOff(listing, row)}
+            onTune={() => tuning.tune(row.id)}
+            onCancel={tuning.cancel}
+          />
+        ) : null
+      }
+    />
+  );
+}
+
+type ModelRowProps = {
   row: LocalModelRow;
   isDefault: boolean;
   /** Why it cannot be made the default, or null. */
@@ -609,12 +608,15 @@ function ModelRows({
   onSettings: () => void;
   /** The tuning line, for a llama.cpp model. */
   tune: ReactNode;
-}) {
+};
+
+function ModelRows(props: ModelRowProps) {
+  const { row, isDefault, blocked, unusable, offReason, hidden, tune } = props;
   const fit = `${placement(row)}${row.tokens_per_s != null ? ` · ${row.tokens_per_s.toFixed(1)} tok/s` : ""}`;
   const name = row.alias ?? row.id;
   const reasonId = useId();
   // A problem and a flag say why in a row of their own; an off model already carries its badge.
-  const blockedRow = row.problem ?? (!isDefault && offReason === null ? blocked : null);
+  const blockedRow = row.problem ?? row.recovery ?? (!isDefault && offReason === null ? blocked : null);
   return (
     <>
       <tr role="row" className={[unusable ? "unusable" : null, hidden ? "model-hidden" : null].filter(Boolean).join(" ") || undefined} title={row.path}>
@@ -660,14 +662,27 @@ function ModelRows({
           {row.context != null && row.context !== row.context_length && <span className="muted"> · {context(row.context)}/agent</span>}
         </td>
         <td role="cell" className="model-fit">
-          <Badge tone={row.loaded ? "ok" : "neutral"} title={row.problem ?? `needs ${gib(row.required_bytes)}`}>
+          <Badge tone={row.loaded ? "ok" : "neutral"} title={row.problem ?? row.recovery ?? `needs ${gib(row.required_bytes)}`}>
             {fit}
           </Badge>
         </td>
+        <ModelRowActions {...props} name={name} reasonId={reasonId} ownReason={blockedRow === null} />
+      </tr>
+      <ModelRowNotes {...props} name={name} reasonId={reasonId} blockedRow={blockedRow} />
+    </>
+  );
+}
+
+function ModelRowActions({
+  row, name, isDefault, blocked, reasonId, ownReason, onUse, onSwitch, busy,
+  onUnload, onTest, unusable, globalOff, testing, onSettings, removable,
+  onRemove, mark, onMark,
+}: ModelRowProps & { name: string; reasonId: string; ownReason: boolean }) {
+  return (
         <td role="cell" className="model-actions">
           <div className="model-actions-row">
           <span title={!isDefault && blocked === null ? `Use for new sessions: ${localDescription(row)}` : undefined}>
-            <MakeDefault isDefault={isDefault} name={name} reason={blocked} reasonId={reasonId} ownReason={blockedRow === null} onMake={onUse} />
+            <MakeDefault isDefault={isDefault} name={name} reason={blocked} reasonId={reasonId} ownReason={ownReason} onMake={onUse} />
           </span>
           <Switch checked={row.own_enabled} onChange={onSwitch} label={`Enabled: ${name}`} />
           {row.loaded ? (
@@ -692,7 +707,15 @@ function ModelRows({
           <ModelMarkButtons name={row.id} mark={mark} onToggle={onMark} />
           </div>
         </td>
-      </tr>
+  );
+}
+
+function ModelRowNotes({
+  row, name, confirmingRemove, onConfirmRemove, onCancelRemove,
+  blockedRow, reasonId, testing, result,
+}: ModelRowProps & { name: string; reasonId: string; blockedRow: string | null }) {
+  return (
+    <>
       {confirmingRemove && (
         <tr role="row" className="model-note">
           <td role="cell" colSpan={6}>

@@ -83,6 +83,10 @@ mod load;
 mod placement;
 mod presence;
 mod rebalance;
+mod recovery;
+mod recovery_load;
+mod recovery_store;
+mod recovery_writer;
 mod residents;
 mod sizing;
 mod slots;
@@ -93,9 +97,14 @@ mod swap;
 mod tests;
 mod tuned;
 
+use self::admit::AcquireMode;
 use self::load::LoadFailure;
 use self::presence::*;
 use self::rebalance::*;
+use self::recovery::{Crash, DeviceFailure, DeviceGeneration};
+use self::recovery_store::RecoveryStore;
+pub use self::recovery_store::{GPU_RECOVERY_DIR, prepare_gpu_recovery_dir};
+use self::recovery_writer::{RecoveryStorage, RecoveryWriter};
 use self::slots::*;
 pub use self::spec::*;
 pub use self::state::*;
@@ -126,9 +135,6 @@ const GROW_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// The longest an upgrade is put off after calls kept not draining: the cooldown doubles with
 /// each failed drain up to this.
 const REBALANCE_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
-/// A crash this long after the previous one starts a new streak (see
-/// [`crate::residency::crash_backoff`]).
-const CRASH_STREAK: Duration = Duration::from_secs(10 * 60);
 /// Load speed assumed for a model that has not been loaded yet, to estimate a swap.
 const ASSUMED_LOAD_BYTES_PER_S: u64 = 2 * 1024 * MIB;
 
