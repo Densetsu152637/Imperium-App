@@ -1,5 +1,6 @@
 //! A session's reasoning effort: changing it, and which level its model is really sent.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use imperium_api::LocalModels;
@@ -34,11 +35,16 @@ impl DaemonState {
     /// not reason, or nothing is known yet (an endpoint not called so far).
     pub fn effort_sent(&self, session: &Session) -> Option<String> {
         match session.effort_sent() {
-            Some(EffortSent::AsAsked) => return None,
-            Some(EffortSent::Instead(level)) => return Some(level),
-            Some(EffortSent::Nothing) => return Some(NONE_SENT.into()),
-            None => {}
+            Some(EffortSent::AsAsked) => None,
+            Some(EffortSent::Instead(level)) => Some(level),
+            Some(EffortSent::Nothing) => Some(NONE_SENT.into()),
+            None => self.effort_by_file(session),
         }
+    }
+
+    /// What the file of the session's model says it is sent in place of the session's effort,
+    /// for a model of this machine's own runtime; what clients are told before a call shows it.
+    fn effort_by_file(&self, session: &Session) -> Option<String> {
         let spec = session.model().filter(|spec| self.model_reasons(spec))?;
         let settings = self.settings();
         let catalog = &settings.models.catalog;
@@ -55,14 +61,15 @@ impl DaemonState {
 }
 
 /// Tells every client when a model call shows that the session `id`'s model is sent another
-/// level than the clients were last told, until the session closes.
+/// level than the clients were last told, until the session closes. What they were told is kept
+/// for each model and effort: a switch of either tells them what is known of the new pair.
 pub(super) fn watch(
     daemon: &Arc<DaemonState>,
     id: String,
     mut events: broadcast::Receiver<AgentEvent>,
 ) {
     let weak = Arc::downgrade(daemon);
-    let mut told = None;
+    let mut told = HashMap::new();
     tokio::spawn(async move {
         loop {
             match events.recv().await {
@@ -75,12 +82,15 @@ pub(super) fn watch(
                 continue;
             };
             let sent = daemon.effort_sent(&session);
-            if sent != told {
+            let pair = (session.model(), session.effort());
+            let last = told
+                .insert(pair, sent.clone())
+                .unwrap_or_else(|| daemon.effort_by_file(&session));
+            if sent != last {
                 daemon.announce(
                     imperium_protocol::methods::SESSION_UPDATED,
                     daemon.summary(&session),
                 );
-                told = sent;
             }
         }
     });

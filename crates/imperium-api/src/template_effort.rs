@@ -2,6 +2,9 @@
 //! know and raise an exception on any other (Qwen4's knows `xhigh`, `high`, `low` and `off`,
 //! and no `medium`), so an effort is settled against that list before it is sent.
 
+/// The template variable that holds the effort.
+const VARIABLE: &str = "reasoning_effort";
+
 /// The names of a chat template's efforts, as it declares them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateEfforts(Vec<String>);
@@ -16,9 +19,9 @@ impl TemplateEfforts {
     /// `None` when it refuses none that way; its levels are then unknown, and any effort is
     /// sent as it is.
     pub fn declared(template: &str) -> Option<Self> {
-        const VARIABLE: &str = "reasoning_effort";
         template
             .match_indices(VARIABLE)
+            .filter(|(at, _)| in_condition(&template[..*at]))
             .filter_map(|(at, _)| refused_unless_listed(&template[at + VARIABLE.len()..]))
             .reduce(|known, more| known.into_iter().filter(|it| more.contains(it)).collect())
             .map(TemplateEfforts)
@@ -63,24 +66,53 @@ fn refused_unless_listed(rest: &str) -> Option<Vec<String>> {
     items.map(|item| string_literal(item.trim())).collect()
 }
 
-/// Whether `raise_exception` stands before the next `elif`, `else` or `endif` tag of `rest`,
-/// which starts inside the condition of an `if`.
-fn branch_raises(mut rest: &str) -> bool {
+/// Whether what follows `before` stands in the condition of an `if` or `elif` tag.
+fn in_condition(before: &str) -> bool {
+    before
+        .rsplit_once("{%")
+        .is_some_and(|(_, tag)| !tag.contains("%}") && matches!(tag_name(tag), "if" | "elif"))
+}
+
+/// The first word of a tag, given from behind its `{%`.
+fn tag_name(tag: &str) -> &str {
+    let tag = tag.trim_start_matches(['-', '+']).trim_start();
+    let end = tag.find(|c: char| !c.is_ascii_alphabetic());
+    &tag[..end.unwrap_or(tag.len())]
+}
+
+/// Whether the branch raises an exception over the effort, given from inside the condition that
+/// opens it to the end of the template. An `if` nested in it counts when its condition names the
+/// effort too (Hy3's tells a missing effort from an unknown one before it raises); what another
+/// one raises is about something else.
+fn branch_raises(rest: &str) -> bool {
     const RAISES: &str = "raise_exception";
-    while let Some((before, tag)) = rest.split_once("{%") {
-        if before.contains(RAISES) {
+    let mut parts = rest.split("{%");
+    if parts.next().is_some_and(|own| own.contains(RAISES)) {
+        return true;
+    }
+    // The nested `if`s open here, and how many of them stand in one that does not count.
+    let (mut open, mut ignored) = (0_usize, 0_usize);
+    for part in parts {
+        match tag_name(part) {
+            "if" => {
+                let condition = part.split_once("%}").map_or(part, |(tag, _)| tag);
+                open += 1;
+                if ignored > 0 || !condition.contains(VARIABLE) {
+                    ignored += 1;
+                }
+            }
+            "endif" | "elif" | "else" if open == 0 => return false,
+            "endif" => {
+                open -= 1;
+                ignored = ignored.saturating_sub(1);
+            }
+            _ => {}
+        }
+        if ignored == 0 && part.contains(RAISES) {
             return true;
         }
-        let name = tag.trim_start_matches(['-', '+']).trim_start();
-        if ["elif", "else", "endif"]
-            .iter()
-            .any(|end| name.starts_with(end))
-        {
-            return false;
-        }
-        rest = tag;
     }
-    rest.contains(RAISES)
+    false
 }
 
 fn string_literal(text: &str) -> Option<String> {
@@ -127,9 +159,11 @@ mod tests {
     }
 
     /// Lists that only choose what is written, as a template that takes any effort may have.
-    const CHOOSING: [&str; 2] = [
+    const CHOOSING: [&str; 4] = [
         "{% if reasoning_effort not in ('none', 'off') %}<think>{% endif %}",
         "{% if reasoning_effort not in ('low', 'medium') %}Think hard{% else %}{{ raise_exception('elsewhere') }}{% endif %}",
+        "{% set thinking = reasoning_effort not in ('none', 'off') %}{% if not messages %}{{ raise_exception('No messages') }}{% endif %}",
+        "{% if reasoning_effort not in ('none', 'off') %}{% if not messages %}{% if tools %}{% endif %}{{ raise_exception('No messages') }}{% endif %}<think>{% endif %}",
     ];
 
     #[test]
@@ -140,6 +174,8 @@ mod tests {
             "",
             CHOOSING[0],
             CHOOSING[1],
+            CHOOSING[2],
+            CHOOSING[3],
             &refusing("efforts"),
             &refusing("('low', other)"),
             &refusing("('low'"),
@@ -148,10 +184,22 @@ mod tests {
         }
     }
 
+    /// The form of Hy3's template: the exception is raised in an `if` nested in the branch.
+    #[test]
+    fn a_refusal_nested_under_the_effort_counts() {
+        let hy3 = "{%- if not reasoning_effort is defined %}{%- set reasoning_effort = 'no_think' %}{%- elif reasoning_effort not in ['high', 'low', 'no_think'] %}{%- if reasoning_effort is none %}{%- set missing = true %}{%- else %}{{- raise_exception('unknown: ' + reasoning_effort) }}{%- endif %}{%- endif %}";
+        let known = TemplateEfforts::declared(hy3).unwrap();
+        assert_eq!(known.nearest("medium"), Some("high"));
+        // After an `if` about something else, the branch's own exception still counts.
+        let after = "{% if reasoning_effort not in ('low',) %}{% if tools %}Tools.{% endif %}{{ raise_exception('no') }}{% endif %}";
+        let known = TemplateEfforts::declared(after).unwrap();
+        assert_eq!(known.nearest("high"), Some("low"));
+    }
+
     #[test]
     fn a_choosing_list_beside_a_refusing_one_does_not_count() {
         let list = "('xhigh', 'high', 'low', 'off')";
-        let mixed = [CHOOSING[0], &refusing(list), CHOOSING[1]].concat();
+        let mixed = [CHOOSING[0], &refusing(list), CHOOSING[1], CHOOSING[3]].concat();
         let known = TemplateEfforts::declared(&mixed);
         assert_eq!(known, TemplateEfforts::declared(&refusing(list)));
         assert_eq!(known.unwrap().nearest("medium"), Some("high"));
