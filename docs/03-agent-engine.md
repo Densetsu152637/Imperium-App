@@ -810,7 +810,7 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   it when it starts, like the rest of the configuration.
 - **Rejections** are counted per subagent task within one root turn, one `agent_rejected` event
   each (`task_id`, `kind`, `count`, `threshold`, protocol 0.108; `lineage` and `turn`, protocol
-  0.129), and only for the kinds the user listed. `approval_declined`: a person declined an approval the task asked for (an approval that timed
+  0.130), and only for the kinds the user listed. `approval_declined`: a person declined an approval the task asked for (an approval that timed
   out, such as a program's time for approvals running out, is not a decline).
   `tool_failed`: a tool of the task ran and returned an error status; a call that never ran (a
   rule, the profile, a hook or bad arguments refused it) and a command's exit code (a failing

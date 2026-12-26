@@ -178,12 +178,12 @@ text: string, model: string,
 at_ms?: number, } | { "type": "agent_rejected", task_id: string, kind: RejectionKind, count: number, threshold: number, 
 /**
  * What the task was asked to do, which a task spawned again with the same brief shares:
- * `count` is the lineage's. Empty in journals written before protocol 0.129.
+ * `count` is the lineage's. Empty in journals written before protocol 0.130.
  */
 lineage: string, 
 /**
  * The session's root turn it was counted in, from 1; 0 in journals written before
- * protocol 0.129.
+ * protocol 0.130.
  */
 turn: number, } | { "type": "critic_started", task_id: string, critiques: string, } | { "type": "critic_verdict", task_id: string, critiques: string, 
 /**

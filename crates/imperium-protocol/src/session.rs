@@ -335,11 +335,11 @@ pub enum SessionEvent {
         count: u32,
         threshold: u32,
         /// What the task was asked to do, which a task spawned again with the same brief shares:
-        /// `count` is the lineage's. Empty in journals written before protocol 0.129.
+        /// `count` is the lineage's. Empty in journals written before protocol 0.130.
         #[serde(default)]
         lineage: String,
         /// The session's root turn it was counted in, from 1; 0 in journals written before
-        /// protocol 0.129.
+        /// protocol 0.130.
         #[serde(default)]
         turn: u32,
     },
@@ -417,7 +417,7 @@ pub enum SessionEvent {
         #[ts(type = "number")]
         labels: u32,
     },
-    /// A model stored a version of a Ratio package (`write_harness`, protocol 0.129). `name` is
+    /// A model stored a version of a Ratio package (`write_harness`, protocol 0.130). `name` is
     /// `authored:session/<name>`; `closure_hash` is null when the package has errors, and so does
     /// not run; `imports` names the authored packages it imports, each with its version
     /// (`authored:session/tally@2`), whose sources are in events of their own. `untrusted` is
@@ -434,7 +434,7 @@ pub enum SessionEvent {
         untrusted: bool,
     },
     /// The user answered whether a harness a model named may run with its caller's own authority,
-    /// not contained (`run_harness`, protocol 0.129). `name` is the package and `version` an
+    /// not contained (`run_harness`, protocol 0.130). `name` is the package and `version` an
     /// authored package's (null for one the user offers); the answer is for `closure_hash` at
     /// `authority` and nothing wider. A run that an earlier `session` answer covers has no event.
     HarnessApproved {
