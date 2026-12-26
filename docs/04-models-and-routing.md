@@ -1015,17 +1015,30 @@ model and the machine allow (`imperium-local/src/context.rs`):
     layers on the GPU. A shrink keeps twice the largest call of the last hour whose session has
     not ended, so it is not undone by the next message. **Limit:** a message sent during such a
     reload waits for it (the session shows the model loading, or its memory growing).
-  - *When a larger pool is not to be had*, because another program holds the GPU memory or a
-    larger pool did not start, **the window really is smaller**: it is the pool there is, the
-    agents compact to it, and each is told once: "The context window of X is now N tokens (was
-    M), because of the memory free now." The memory is looked at again after a minute, and the
+  - *Another model beside it gives way first.* A call that needs a larger pool counts the memory
+    of every loaded model nobody generates on, and what the local whisper holds: they are
+    swapped out (or asked to let go) before any window shrinks, under the usual
+    [residency rules](#residency-controller-implemented). The same holds when the model is loaded
+    for a waiting call: its pool is not cut below what that call needs while an idle model could
+    make the room. A model that is generating stays, and growing ahead of a call that has not
+    come swaps nothing out.
+  - *When a larger pool is not to be had*, because another program or a generating model holds the
+    GPU memory or a larger pool did not start, **the window really is smaller**: it is the pool
+    there is, the agents compact to it, and each is told once, in a turn run by a Ratio harness as
+    in any other: "The context window of X is now N tokens (was M), because of the memory free
+    now." The memory is looked at again after a minute, and the
     same notice tells of the window coming back. A size that did not start is not tried again
     for an hour or until the model's settings change; the model goes back to the last pool that
     ran, the waiting call goes on, and the failure does not count towards calling the model
-    unusable.
+    unusable. A larger pool whose start loses the GPU, or is the third crash within a minute,
+    pauses the model as any such start does. Nothing is started again by itself then, and the
+    user's test begins with the last pool that ran.
+  - *A call that is cancelled* while the model drains for it takes the growth with it: the model
+    keeps its pool and takes calls again at once.
   - *A prompt the server refuses* at the size of the pool (the estimate was too low) is sent
-    again once with the size the server counted, which grows the pool; nothing is compacted. A
-    refusal at the window compacts as before. The context breakdown shows the window
+    again once with the size the server counted, which grows the pool; nothing is compacted. The
+    [local API](#openai-compatible-local-api-implemented), which only estimates its prompts, does
+    the same. A refusal at the window compacts as before. The context breakdown shows the window
     (`context_window`) and the server's pool (`allocated_context`) as separate numbers.
   - The log has a line at every sizing, growth, fallback and load (`sized the balanced KV pool`,
     `loaded with a balanced KV pool`) with the pool, what it was sized for and the seconds;
