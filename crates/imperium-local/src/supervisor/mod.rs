@@ -98,7 +98,7 @@ mod tests;
 mod tuned;
 
 use self::admit::AcquireMode;
-use self::load::LoadFailure;
+use self::load::{LoadFailure, Reserve};
 use self::presence::*;
 use self::rebalance::*;
 use self::recovery::{Crash, DeviceFailure, DeviceGeneration};
@@ -208,8 +208,9 @@ pub struct Supervisor {
     /// that draft until its settings or the installed models change.
     draft_failed: Mutex<HashMap<String, (String, String)>>,
     /// Per model, the GPU memory its plans leave free since a load of it ran out of that much
-    /// ([`Supervisor::boot_within_memory`]), until its settings or its file change.
-    vram_reserve: Mutex<HashMap<String, u64>>,
+    /// ([`Supervisor::boot_within_memory`]), until that is an hour ago, the GPU has got as much
+    /// more, or its settings or its file change.
+    vram_reserve: Mutex<HashMap<String, Reserve>>,
     /// Per model, how its last load ended when its server exited, until a load succeeds or the
     /// model or its settings change.
     load_failures: Mutex<HashMap<String, LoadFailure>>,

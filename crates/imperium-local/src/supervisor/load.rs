@@ -1,5 +1,6 @@
 //! Planning and carrying out a load, including the swaps it needs.
 
+pub(super) use self::memory::Reserve;
 use self::memory::{Attempt, Fixed};
 use super::recovery::uses_gpu;
 use super::recovery_load::Publication;
@@ -271,7 +272,19 @@ impl Supervisor {
         lock(&self.state).begin_boot(&model.id, mode)?;
         let wait = self.restart_wait(&model.id).unwrap_or(LocalWait::Loading);
         lock(&self.waits).insert(holder.to_string(), wait);
-        let attempt = Attempt::new(model, launch, drafting, placement, served_pool);
+        let reserve_bytes = if cpu_pinned {
+            0
+        } else {
+            self.reserve_bytes(&model.id)
+        };
+        let attempt = Attempt::new(
+            model,
+            launch,
+            drafting,
+            placement,
+            served_pool,
+            reserve_bytes,
+        );
         let fixed = Fixed {
             model,
             backend: &backend,

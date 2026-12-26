@@ -256,6 +256,7 @@ impl Supervisor {
     ) -> Result<LoadFlow, AcquireError> {
         let priority = adm.request.priority;
         let cause = adm.mode.reason();
+        self.drop_spent_reserve(adm.id);
         self.note_demand(adm.id, adm.request, cause);
         // Behind a load or unload in flight, perhaps of another model.
         let restart = self.restart_wait(adm.id);
@@ -417,6 +418,18 @@ impl Supervisor {
         // A growth whose running calls did not drain in time is called off first, so this call
         // and those waiting with it go on with the pool as it is.
         let called_off = self.call_off_stalled_growth(&mut state, id);
+        // A call that needs the remembered pool keeps it remembered, also one that fits the pool
+        // the model runs with; noted first, so the model is not moved to a pool it does not fit.
+        if may_load
+            && let Some(entry) = state.loaded.get(id)
+            && let Some(need) = context::demand(
+                request.prompt_tokens,
+                entry.pool.max_output_tokens.load(Ordering::SeqCst),
+                request.extra_reply,
+            )
+        {
+            lock(&self.memory).called(id, need);
+        }
         // At a request boundary, a model running on the CPU while nothing generates is moved
         // to the GPU: no agent runs on the CPU alone while the GPU is idle.
         let promote = may_load && self.promotes(&state, id, holder, priority);
@@ -492,15 +505,6 @@ impl Supervisor {
         let Some(entry) = state.loaded.get_mut(id) else {
             return Some((Step::Wait, false));
         };
-        // A call that needs the remembered pool keeps it remembered, also one that fits the
-        // pool the model runs with.
-        let max_output = entry.pool.max_output_tokens.load(Ordering::SeqCst);
-        if may_load
-            && let Some(need) =
-                context::demand(request.prompt_tokens, max_output, request.extra_reply)
-        {
-            lock(&self.memory).called(id, need);
-        }
         // Growing or moving: nothing new starts on it, so the calls running drain, and the
         // first call waiting for it restarts it.
         if entry.growing || entry.promoting {

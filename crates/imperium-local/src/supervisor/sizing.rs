@@ -229,11 +229,7 @@ impl Supervisor {
                 .flatten()
                 .or_else(|| calibration.correction(id, lane, since))
         });
-        let reserve_bytes = if cpu {
-            0
-        } else {
-            lock(&self.vram_reserve).get(id).copied().unwrap_or(0)
-        };
+        let reserve_bytes = if cpu { 0 } else { self.reserve_bytes(id) };
         Correction {
             reserve_bytes,
             ..measured.unwrap_or(Correction::NONE)

@@ -137,6 +137,33 @@ async fn the_logged_model_loads_once_with_every_layer_on_the_gpu() {
     }
 }
 
+/// Under `context` it is a long memory: one load with all 41 layers on the GPU, the experts in
+/// RAM and the longest pool that leaves.
+#[tokio::test(start_paused = true)]
+async fn the_logged_model_gets_a_long_memory_under_context() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Context));
+    let launch = supervisor.launch("main");
+    assert_eq!((launch.slots, launch.context), (16, 411_622));
+    for _ in 0..3 {
+        drop(
+            supervisor
+                .acquire_with("main", "s/root", call())
+                .await
+                .unwrap(),
+        );
+        let loaded = supervisor.loaded().remove(0);
+        assert!(loaded.all_layers_on_gpu, "{loaded:?}");
+        assert_eq!((loaded.pool_tokens, loaded.cpu_moe_layers), (411_622, 41));
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert!(supervisor.rebalance_gpu().await.is_empty());
+    }
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+    let args = lock(&launcher.launched)[0].1.join(" ");
+    assert!(args.contains("--ctx-size 411622 "), "{args}");
+    assert!(args.contains("--n-gpu-layers 999"), "{args}");
+    assert!(args.contains("--n-cpu-moe 41"), "{args}");
+}
+
 /// With the experts first, about half of them are on the GPU beside a working context.
 #[test]
 fn the_logged_model_keeps_experts_on_the_gpu_before_the_pool() {
@@ -454,4 +481,131 @@ async fn a_model_that_never_fits_fails_after_a_few_smaller_plans() {
         .collect();
     assert_eq!(plans.len(), 3, "each start had a plan of its own");
     assert_eq!(supervisor.memory_factor("main", false), Correction::NONE);
+}
+
+/// A memory reading as the controller adds it up while the logged model runs: what is free beside
+/// what its server really takes, plus what it is said to hold.
+fn refresh(supervisor: &Supervisor, card_mib: u64) {
+    let loaded = supervisor.loaded().remove(0);
+    let launch = ModelLaunch {
+        pool_tokens: loaded.pool_tokens,
+        ..supervisor.launch("main")
+    };
+    let needs = Footprint::of(&logged_model(), &launch);
+    let takes = needs.required_bytes()
+        - needs.host_bytes
+        - needs.experts.bytes_in_first(loaded.cpu_moe_layers);
+    free_vram(
+        supervisor,
+        (card_mib * MIB - takes + loaded.vram_bytes) / MIB,
+    );
+}
+
+fn expert_layers_in_ram(supervisor: &Supervisor) -> u32 {
+    supervisor.loaded()[0].cpu_moe_layers
+}
+
+/// What a plan leaves free is not counted as held, so a memory reading does not hand it out
+/// again: a restart gets the plan that worked, on the first try.
+#[tokio::test(start_paused = true)]
+async fn a_reserve_survives_a_memory_reading_and_is_not_held() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    let whole = supervisor.placement_when_idle(&logged_model()).unwrap();
+    launcher
+        .least_cpu_moe
+        .store(whole.cpu_moe_layers + 1, Ordering::SeqCst);
+    drop(supervisor.acquire("main", "s/root").await.unwrap());
+    let worked = expert_layers_in_ram(&supervisor);
+    let held = supervisor.loaded()[0].vram_bytes;
+    assert!(held + 1024 * MIB <= 13_110 * MIB, "{} MiB held", held / MIB);
+    for launches in 3..6 {
+        refresh(&supervisor, 13_110);
+        supervisor.unload("main").await.unwrap();
+        drop(supervisor.acquire("main", "s/root").await.unwrap());
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), launches);
+        assert_eq!(expert_layers_in_ram(&supervisor), worked);
+    }
+}
+
+/// Running out again and again never leaves more than 3 GiB free, and what it leaves free is let
+/// go after an hour, or once the GPU has got as much more.
+#[tokio::test(start_paused = true)]
+async fn a_reserve_is_capped_and_let_go() {
+    let (supervisor, launcher) = started(logged_model(), with(MoeContextPolicy::Speed));
+    let whole = supervisor
+        .placement_when_idle(&logged_model())
+        .unwrap()
+        .cpu_moe_layers;
+    let reload = async || {
+        if !supervisor.loaded().is_empty() {
+            supervisor.unload("main").await.unwrap();
+        }
+        supervisor.acquire("main", "s/root").await.map(drop)
+    };
+    // Each load needs more in RAM than the plan before it.
+    let mut left_free = Vec::new();
+    for _ in 0..6 {
+        let now = supervisor
+            .placement_when_idle(&logged_model())
+            .unwrap()
+            .cpu_moe_layers;
+        launcher.least_cpu_moe.store(now + 1, Ordering::SeqCst);
+        let _ = reload().await;
+        left_free.push(supervisor.reserve_bytes("main") / MIB);
+    }
+    assert_eq!(left_free, [1024, 2048, 3072, 3072, 3072, 3072]);
+
+    launcher.least_cpu_moe.store(0, Ordering::SeqCst);
+    reload().await.unwrap();
+    assert!(expert_layers_in_ram(&supervisor) > whole);
+    tokio::time::advance(Duration::from_secs(60 * 60)).await;
+    // Not while the model runs with that plan.
+    drop(supervisor.acquire("main", "s/root").await.unwrap());
+    assert!(expert_layers_in_ram(&supervisor) > whole);
+    reload().await.unwrap();
+    assert_eq!(supervisor.reserve_bytes("main"), 0);
+    assert_eq!(expert_layers_in_ram(&supervisor), whole);
+
+    // The game that filled the GPU is closed.
+    launcher.least_cpu_moe.store(whole + 1, Ordering::SeqCst);
+    reload().await.unwrap();
+    assert_eq!(supervisor.reserve_bytes("main"), 1024 * MIB);
+    free_vram(&supervisor, 13_110 + 1_023);
+    launcher.least_cpu_moe.store(0, Ordering::SeqCst);
+    reload().await.unwrap();
+    assert_eq!(supervisor.reserve_bytes("main"), 1024 * MIB);
+    free_vram(&supervisor, 13_110 + 1_024);
+    reload().await.unwrap();
+    assert_eq!(supervisor.reserve_bytes("main"), 0);
+}
+
+/// The call that would have the model moved counts too: after one of 40k tokens, one of 60k is
+/// not moved to a pool of about 50k it does not fit.
+#[tokio::test(start_paused = true)]
+async fn a_model_is_not_moved_from_under_the_call_that_asks() {
+    let (supervisor, launcher) = started_with(512, dense_10_gib(), LocalModelSettings::default());
+    let call = |tokens: u32| {
+        supervisor.acquire_with(
+            "main",
+            "s/root",
+            LocalRequest {
+                // The reply takes the rest.
+                prompt_tokens: Some(tokens - context::UNCAPPED_REPLY_TOKENS),
+                ..LocalRequest::default()
+            },
+        )
+    };
+    drop(call(40_000).await.unwrap());
+    tokio::time::advance(Duration::from_secs(600)).await;
+    free_vram(&supervisor, 15_360);
+    drop(call(60_000).await.unwrap());
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(supervisor.loaded()[0].gpu_layers, 0);
+    // An hour after that call the next one that fits moves it.
+    tokio::time::advance(Duration::from_secs(60 * 60)).await;
+    drop(call(40_000).await.unwrap());
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    let moved = supervisor.loaded().remove(0);
+    assert!(moved.all_layers_on_gpu, "{moved:?}");
+    assert!((40_000..60_000).contains(&moved.pool_tokens), "{moved:?}");
 }
