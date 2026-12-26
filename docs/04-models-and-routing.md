@@ -2065,7 +2065,8 @@ order:
 
 `models.list` and `models.local` rows carry `reasoning`, and session summaries carry `effort` and
 whether the session's model can reason. Each endpoint gets the effort in its own form, chosen by
-its host (every endpoint speaks Chat Completions):
+its host (every endpoint of the default kind speaks Chat Completions; for `kind = "anthropic"` see
+[below](#anthropics-messages-api-kind-anthropic)):
 
 | Backend | What is sent |
 |---|---|
@@ -2074,6 +2075,33 @@ its host (every endpoint speaks Chat Completions):
 | OpenRouter (`openrouter.ai`) | `reasoning: {"effort": ...}`, `max` included |
 | Anthropic (`api.anthropic.com`, its OpenAI-compatible endpoint, which ignores `reasoning_effort`) | `thinking: {"type": "enabled", "budget_tokens": N}` with 1024, 4096, 12288 or 24000 tokens; the budget needs a `max_tokens` above it, so a call that sets none gets the model's largest output (128,000, 64,000 or 32,000, from Anthropic's model table), or the budget plus 32,000 for a model not in the table; a call's own smaller cap stays and shrinks the budget (no thinking below 1024). A server that refuses the limit (HTTP 400 naming `max_tokens`) is sent the call once more with the budget plus 8,000. Claude 4.7, 4.8 and 5 models decide themselves how much to think, whatever the budget, so the effort levels make no difference on them |
 | DeepSeek (`deepseek.com`), Mistral (`mistral.ai`) | nothing: no effort control is known |
+
+### Anthropic's Messages API (`kind = "anthropic"`)
+
+An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
+Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
+endpoint. It is opt-in: `api.anthropic.com` under the default kind is called as before.
+
+```toml
+[endpoints.claude]
+base_url = "https://api.anthropic.com/v1"
+kind = "anthropic"
+```
+
+- The effort goes as `output_config.effort`, from a table of what each model takes: `max` is sent as
+  `high` to Claude Opus 4.5, and Claude Sonnet and Haiku 4.5 and older get no effort.
+- Claude 4.6 and later, and models the table does not know, are asked for adaptive thinking with a
+  summarized display; 4.5 and older get the thinking budget of the table above, left out while a
+  tool loop goes on and on a forced tool call. Without an effort nothing about thinking is sent.
+- A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
+  but not Haiku 5.5) and on models the table does not know.
+- No temperature or other sampling field, schema or log probability is sent: the API refuses or
+  lacks them.
+- `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
+  limit or effort is retried once lower or without, as above.
+- The key is sent in `Authorization` to the configured host only; redirects are not followed.
+- Thinking blocks are not yet sent back on later requests, and prompt caching is not used, so long
+  tool loops cost more than they will and reason less from their earlier steps.
 
 A Ratio profile's calls carry what its program asks: `opts.thinking` and `opts.effort` of the call,
 else the frame's `thinking` and `effort`. `thinking: { off: true }` and a `budget_tokens` of 0 turn

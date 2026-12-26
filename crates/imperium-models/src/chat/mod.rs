@@ -628,5 +628,9 @@ pub(crate) use error::retry_after;
 pub use error::{
     CloudFailure, CloudFailureKind, Completion, ModelError, StreamFailure, stream_failure,
 };
+pub(crate) use refusals::{
+    is_of_context, is_of_limit, is_of_messages_effort, knows_effort, knows_limit, remember_effort,
+    remember_limit,
+};
 use wire::*;
 pub(crate) use wire::{Assembler, StreamChunk};
