@@ -95,6 +95,7 @@ fn a_key_in_any_event_is_masked() {
             options: Vec::new(),
             suggested_rules: Vec::new(),
             user_only: None,
+            worker: None,
         },
         SessionEvent::ToolFinished {
             call_id: "c".into(),

@@ -505,6 +505,14 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workflow: Option<crate::methods::WorkflowSummary>,
+    /// Set for a session made from a bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub imported_from: Option<super::ImportedFrom>,
+    /// Set while the conversation is on another computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub away: Option<super::SessionAway>,
 }
 
 /// Where a branched session came from.

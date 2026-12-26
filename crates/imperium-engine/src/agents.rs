@@ -249,6 +249,7 @@ fn new_record(id: &str, parent: Option<String>, role: &str, task: &str, model: &
             updated_at_ms: unix_ms(),
             knowledge: None,
             harness: None,
+            machine: None,
         },
         conversation: Vec::new(),
         kind: AgentKind::Ordinary,

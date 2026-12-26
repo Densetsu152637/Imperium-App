@@ -84,6 +84,7 @@ fn ask(connection: &Connection, id: &str, request_id: u64, tool: &str, user_only
             options: Vec::new(),
             suggested_rules: Vec::new(),
             user_only: user_only.then_some(true),
+            worker: None,
         });
 }
 
@@ -260,6 +261,7 @@ fn ask_with_options(connection: &Connection, id: &str, request_id: u64, one_time
             options,
             suggested_rules,
             user_only: None,
+            worker: None,
         });
 }
 
@@ -512,6 +514,7 @@ async fn a_branch_does_not_accept_the_parents_key() {
             at: None,
             title: None,
             worktree: false,
+            environment_id: None,
         })
         .expect("the session is branched")
         .session_id;
@@ -718,6 +721,7 @@ async fn a_permission_envelope_requires_a_trusted_creator_and_stays_with_one_ses
             at: None,
             title: None,
             worktree: false,
+            environment_id: None,
         })
         .expect("the session is branched");
     assert_ne!(branch.session_id, id);

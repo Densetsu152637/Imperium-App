@@ -473,6 +473,10 @@ pub struct InstalledPlugin {
     // a marketplace or by an agent), and which of them have none yet.
     pub required_secrets: Vec<String>,
     pub missing_secrets: Vec<String>,
+    /// The team whose sync installed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team: Option<String>,
 }
 
 /// `plugins.uninstall`: moves a plugin's folder to `<data>/config-trash` and removes its record,

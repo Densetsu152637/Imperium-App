@@ -103,6 +103,7 @@ impl Pool {
                     report: live.and_then(|live| live.report.clone()),
                     id: peer.id,
                     name: peer.name,
+                    path: None,
                 }
             })
             .collect()

@@ -1241,6 +1241,7 @@ impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
                 at: Some(at),
                 title: title.map(str::to_string),
                 worktree: false,
+                environment_id: None,
             })
             .map_err(CheckpointError::Failed)?;
         Ok(imperium_engine::BranchedSession {

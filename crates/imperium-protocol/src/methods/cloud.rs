@@ -108,6 +108,10 @@ impl Method for CloudSignInStart {
 pub struct CloudSignInStartParams {
     #[serde(default)]
     pub flow: CloudSignInFlow,
+    /// The user accepted the data disclosure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub accepted_disclosure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

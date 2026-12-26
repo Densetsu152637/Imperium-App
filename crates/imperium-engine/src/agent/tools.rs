@@ -1147,6 +1147,7 @@ impl Agent {
             options,
             suggested_rules: rules,
             user_only: user_only.then_some(true),
+            worker: None,
         });
         // A harness call withdrawn while it waits (cancelled, or past its deadline or bound)
         // takes its request back, and the client is told so: a later answer is refused as

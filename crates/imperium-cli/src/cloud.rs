@@ -31,7 +31,10 @@ pub fn login(device: bool) -> anyhow::Result<()> {
             CloudSignInFlow::Loopback
         };
         let started = client
-            .call::<CloudSignInStart>(CloudSignInStartParams { flow })
+            .call::<CloudSignInStart>(CloudSignInStartParams {
+                flow,
+                accepted_disclosure: false,
+            })
             .await?;
         match flow {
             CloudSignInFlow::Loopback => {

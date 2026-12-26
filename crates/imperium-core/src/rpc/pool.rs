@@ -71,6 +71,8 @@ impl Connection {
                 Ok(PoolPeersResult {
                     peers: pool.peers(),
                     pairing_open: pool.pairing_open(),
+                    self_id: None,
+                    self_name: None,
                 })
             }),
             PoolStatus::NAME => call::<PoolStatus>(c.params.take(), |_: PoolStatusParams| {

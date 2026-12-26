@@ -324,6 +324,7 @@ fn entries(
                 sha256: sha256(&entry.bytes),
             })
             .collect(),
+        signer: None,
     };
     entries.insert(
         0,

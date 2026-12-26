@@ -256,6 +256,18 @@ pub struct SessionControlParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<super::SessionMode>,
+    /// `set_model`: ask the hosted previous model for the summary, once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub summarize_with_previous: bool,
+    /// `set_model`: only answer with what the switch would send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub dry_run: bool,
+    /// The `dry_run` answer's token, for a hosted pick after local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -305,6 +317,14 @@ pub struct SessionControlResult {
     /// which measures it exactly and compacts the conversation then if it does not fit.
     #[serde(default)]
     pub context: Option<ContextFit>,
+    /// What a hosted model would be sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hosted_preview: Option<HostedPreview>,
+    /// What hosted models were sent so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SentRecord>>")]
+    pub sent: Vec<SentRecord>,
 }
 
 /// A conversation measured against a model's context window, and any compaction it needed.
@@ -364,4 +384,31 @@ pub struct SessionPlanReviewRespondParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub comment: Option<String>,
+}
+
+/// The answer to a `set_model` with `dry_run`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HostedPreview {
+    /// The confirmation the real call must carry.
+    pub token: String,
+    pub provider: String,
+    pub model: String,
+    /// What would leave, one sentence each.
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+/// What one hosted model was sent of this conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SentRecord {
+    pub provider: String,
+    pub model: String,
+    pub first_at: String,
+    pub last_at: String,
+    #[ts(type = "number")]
+    pub from_seq: u64,
+    #[ts(type = "number")]
+    pub to_seq: u64,
 }

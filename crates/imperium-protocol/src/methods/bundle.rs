@@ -42,6 +42,18 @@ pub struct SessionBundleParams {
     /// `heuristic` one can be kept.
     #[serde(default)]
     pub keep: Vec<String>,
+    /// Sign the bundle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub sign: bool,
+    /// Put the checkpoints in as a pack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub include_checkpoints: bool,
+    /// Numbers of binary-holding checkpoints the user opted in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<u32>>")]
+    pub checkpoints: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -95,6 +107,10 @@ pub struct BundleManifest {
     /// What was replaced, without the names of the user's stored secrets.
     pub redaction: RedactionReport,
     pub files: Vec<BundleEntry>,
+    /// The signer's public key, hex; none for an unsigned bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signer: Option<String>,
 }
 
 /// One file inside a bundle.

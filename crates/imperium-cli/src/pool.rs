@@ -430,6 +430,7 @@ mod tests {
             last_heard: Some("today".into()),
             round_trip_us: None,
             report: None,
+            path: None,
         };
         assert_eq!(status_lines(&worker), "a  desk  lost, last heard today");
         worker.state = PoolWorkerState::Connected;
@@ -450,6 +451,8 @@ mod tests {
             load: PoolWorkerLoad::Busy,
             available: false,
             reason: Some("its user is working".into()),
+            offered_models: Vec::new(),
+            free_vram_mb: None,
         });
         assert_eq!(
             status_lines(&worker),

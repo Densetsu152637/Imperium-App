@@ -101,6 +101,14 @@ pub struct PoolPeersResult {
     pub peers: Vec<PoolPeer>,
     /// Whether a pairing code of this computer still waits to be used.
     pub pairing_open: bool,
+    /// This computer's id, its fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_id: Option<String>,
+    /// This computer's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_name: Option<String>,
 }
 
 /// `pool.status`: the computers this one sends work to, and whether each can be reached now.
@@ -164,6 +172,10 @@ pub struct PoolWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub report: Option<PoolWorkerReport>,
+    /// How the worker is reached; none means the local network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<super::PoolPath>,
 }
 
 /// What a computer that takes work says of itself: its own account, for display and placement.
@@ -184,6 +196,14 @@ pub struct PoolWorkerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<String>,
+    /// Models the worker lets this computer run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub offered_models: Vec<String>,
+    /// Free GPU memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub free_vram_mb: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

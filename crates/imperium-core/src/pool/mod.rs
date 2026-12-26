@@ -588,6 +588,8 @@ mod tests {
             load: PoolWorkerLoad::Busy,
             available: false,
             reason: Some("its user is working\n".into()),
+            offered_models: Vec::new(),
+            free_vram_mb: None,
         };
         theirs
             .say(&channel::Message::Report(Box::new(report)))

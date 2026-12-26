@@ -478,6 +478,9 @@ impl Chat {
                         title: None,
                         harness,
                         mode: session_mode,
+                        summarize_with_previous: false,
+                        dry_run: false,
+                        preview_token: None,
                     })
                     .await;
                 match result {
@@ -653,6 +656,7 @@ impl Chat {
                         at: None,
                         title,
                         worktree: false,
+                        environment_id: None,
                     })
                     .await;
                 match result {

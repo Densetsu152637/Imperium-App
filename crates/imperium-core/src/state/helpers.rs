@@ -120,6 +120,8 @@ pub(super) fn summary(session: &Session) -> SessionSummary {
         mode: None,
         kind: None,
         workflow: None,
+        imported_from: None,
+        away: None,
     }
 }
 

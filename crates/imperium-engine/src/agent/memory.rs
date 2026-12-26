@@ -671,6 +671,7 @@ impl LessonAsk {
                     options: vec![PermissionOption::Allow, PermissionOption::Deny],
                     suggested_rules: Vec::new(),
                     user_only: Some(true),
+                    worker: None,
                 },
             );
             // Only an explicit allow saves; "allow for the session" covers this one lesson.

@@ -266,3 +266,50 @@ mod shapes_workflows {
         );
     }
 }
+
+#[cfg(test)]
+mod shapes_found3 {
+    use serde_json::json;
+
+    use crate::methods::{
+        HandoverState, PoolPath, PoolRequest, PoolSecretGrant, PoolTaskRef, SessionBundleParams,
+        SessionControlParams,
+    };
+
+    #[test]
+    fn older_requests_load_and_write_back_without_the_new_fields() {
+        let params: SessionControlParams =
+            serde_json::from_value(json!({"session_id": "s", "action": "set_model"})).unwrap();
+        assert!(!params.dry_run && !params.summarize_with_previous);
+        let written = serde_json::to_value(&params).unwrap();
+        assert!(written.get("dry_run").is_none() && written.get("preview_token").is_none());
+        let bundle: SessionBundleParams =
+            serde_json::from_value(json!({"session_id": "s"})).unwrap();
+        assert!(!bundle.sign && !bundle.include_checkpoints);
+    }
+
+    #[test]
+    fn pool_requests_carry_their_method_names_and_hide_secret_values() {
+        let forget = PoolRequest::Forget(PoolTaskRef {
+            task_id: "t1".into(),
+            epoch: 2,
+        });
+        assert_eq!(
+            serde_json::to_value(&forget).unwrap(),
+            json!({"method": "pool.forget", "params": {"task_id": "t1", "epoch": 2}})
+        );
+        let grant = PoolSecretGrant {
+            name: "FOO_API_KEY".into(),
+            value: "sentinel".into(),
+        };
+        assert!(!format!("{grant:?}").contains("sentinel"));
+    }
+
+    #[test]
+    fn unknown_paths_and_handover_states_are_read_as_unknown() {
+        let path: PoolPath = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(path, PoolPath::Unknown);
+        let state: HandoverState = serde_json::from_value(json!("later")).unwrap();
+        assert_eq!(state, HandoverState::Unknown);
+    }
+}

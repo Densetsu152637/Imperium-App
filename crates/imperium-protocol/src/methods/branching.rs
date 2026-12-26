@@ -37,6 +37,10 @@ pub struct SessionBranchParams {
     /// Give the branch its own git worktree, with the files as they were at that point.
     #[serde(default)]
     pub worktree: bool,
+    /// Required to fork an imported session, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

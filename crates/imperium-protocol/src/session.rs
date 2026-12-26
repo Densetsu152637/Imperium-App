@@ -192,6 +192,10 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         user_only: Option<bool>,
+        /// The paired computer whose task asks; none is this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        worker: Option<String>,
     },
     /// A permission request is over without the agent moving on. Either the daemon took it back
     /// unanswered (a `run_script` program waited too long: the call was denied, and a
@@ -1057,6 +1061,10 @@ pub struct AgentSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub harness: Option<String>,
+    /// The paired computer the subagent runs on; none is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machine: Option<String>,
 }
 
 // A knowledge agent's card (docs/21-knowledge-agents.md): an idle subagent kept so other agents
@@ -1476,6 +1484,7 @@ mod tests {
             options: Vec::new(),
             suggested_rules: Vec::new(),
             user_only: None,
+            worker: None,
         };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
@@ -1497,6 +1506,7 @@ mod tests {
                 action: crate::permissions::RuleAction::Allow,
             }],
             user_only: Some(true),
+            worker: None,
         };
         assert_eq!(
             serde_json::to_value(&suggested).unwrap()["options"],
