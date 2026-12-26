@@ -60,7 +60,7 @@ pub(crate) fn generation_speed(
     let measured = after_first.filter(|window| window.as_millis() >= 100);
     let generating = measured.unwrap_or(duration);
     let tokens_per_sec = (completion_tokens > 0 && !generating.is_zero())
-        .then(|| completion_tokens as f64 / generating.as_secs_f64());
+        .then_some(completion_tokens as f64 / generating.as_secs_f64());
     (
         tokens_per_sec,
         measured.filter(|_| tokens_per_sec.is_some()),
