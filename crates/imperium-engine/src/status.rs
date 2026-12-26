@@ -336,7 +336,9 @@ impl Controls {
                 tracker.clear_asking();
                 tracker.unusable = None;
             }
-            SessionEvent::TurnFailed { message, stopped } if root => {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } if root => {
                 // A turn the user stopped needs no attention once resumed.
                 tracker.base = Some(if *stopped == Some(StopCause::User) {
                     SessionStatus::Idle
@@ -714,11 +716,13 @@ mod tests {
         controls.observe(&root(SessionEvent::TurnFailed {
             message: "x".into(),
             stopped: None,
+            reason: None,
         }));
         assert_eq!(controls.status().0, SessionStatus::NeedsAttention);
         controls.observe(&root(SessionEvent::TurnFailed {
             message: "stopped".into(),
             stopped: Some(StopCause::User),
+            reason: None,
         }));
         assert_eq!(controls.status().0, SessionStatus::Watching);
     }
@@ -734,6 +738,7 @@ mod tests {
         controls.observe(&root(SessionEvent::TurnFailed {
             message: message.clone(),
             stopped: None,
+            reason: None,
         }));
         assert_eq!(
             controls.status(),

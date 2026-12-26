@@ -1161,7 +1161,9 @@ impl Chat {
                 }
                 self.turn_ended();
             }
-            SessionEvent::TurnFailed { message, stopped } if root => {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } if root => {
                 if stopped == Some(imperium_protocol::session::StopCause::User) {
                     println!("\n{message}");
                 } else {
@@ -1170,9 +1172,9 @@ impl Chat {
                 self.turn_ended();
             }
             SessionEvent::TurnCompleted { .. } => {}
-            SessionEvent::TurnFailed { message, stopped }
-                if stopped == Some(imperium_protocol::session::StopCause::User) =>
-            {
+            SessionEvent::TurnFailed {
+                message, stopped, ..
+            } if stopped == Some(imperium_protocol::session::StopCause::User) => {
                 println!("\n{tag}{message}");
             }
             SessionEvent::TurnFailed { message, .. } => println!("\n{tag}failed: {message}"),

@@ -414,6 +414,7 @@ mod tests {
         let failed = SessionEvent::TurnFailed {
             message: "x".into(),
             stopped: None,
+            reason: None,
         };
         assert_eq!(
             pet_events(&failed),
@@ -422,6 +423,7 @@ mod tests {
         let stopped = |cause| SessionEvent::TurnFailed {
             message: "x".into(),
             stopped: Some(cause),
+            reason: None,
         };
         assert_eq!(pet_events(&stopped(StopCause::User)), [PetEvent::Clear]);
         assert_eq!(

@@ -1220,6 +1220,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "a subagent".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         assert!(run.result("/w").ended.is_none());
@@ -1237,6 +1238,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "later".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         let ended = run.result("/w").ended.unwrap();
@@ -1329,6 +1331,7 @@ mod tests {
             SessionEvent::TurnFailed {
                 message: "stopped".into(),
                 stopped: None,
+                reason: None,
             },
         ));
         assert_eq!(run.result("/w").ended.unwrap().reason, "timeout");

@@ -454,11 +454,15 @@ impl Agent {
         self.compact_mark = None;
         self.compact_stalled = false;
         self.compact_near_limit(&run.tool_texts).await;
+        // With or without a summary, the conversation is fitted to what the server holds. One
+        // that cannot be fitted stays as it is, and the refusal ends the turn.
+        let _ = self.fit_without_model(&run.tool_texts);
         let mut after = self.context_tokens(&run.tool_texts);
         if after >= before
-            && let Some(window) = self.known_window(&self.model)
+            && let Some(room) = self.context_room()
         {
-            self.trim_to(after, window * 80 / 100);
+            // The estimate may be under the limit where the server's count was not.
+            self.trim_to(after, room.target.min(after * 80 / 100));
             after = self.context_tokens(&run.tool_texts);
         }
         let smaller = after < before;

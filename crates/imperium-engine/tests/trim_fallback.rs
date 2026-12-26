@@ -1,6 +1,9 @@
 //! When a summary cannot be had the conversation still has to fit: old tool results are
 //! stubbed, oldest first, with the brief and the recent turns kept; and a conversation that
-//! cannot fit its model's window even so ends the turn without a request being sent.
+//! cannot fit its model's window even so ends the turn without a request being sent. What
+//! gives way after the old results (the oldest rounds, then the newest results) is in
+//! `context_guarantee.rs`, which also holds the case of a conversation that still does not fit
+//! after all of it.
 
 mod common;
 
@@ -279,50 +282,4 @@ async fn an_oversized_but_trimmable_conversation_is_trimmed_and_sent_once_within
             approx_tokens(&request)
         );
     }
-}
-
-#[tokio::test]
-async fn a_trimmable_conversation_that_still_overflows_fails_the_turn_without_a_request() {
-    let fake = Arc::new(Fake::default());
-    let url = serve(Arc::clone(&fake)).await;
-    let dir = tempfile::tempdir().unwrap();
-    // Small results at first, then one that fills the room: the window holds the system
-    // prompt and tools (about 5,200 tokens) and little more.
-    std::fs::write(dir.path().join("a.txt"), "word ".repeat(400)).unwrap();
-    let session = start_in(&url, dir.path(), None, 6_500);
-
-    // Two ordinary rounds leave old tool results that can be trimmed.
-    for round in 0..2 {
-        let events = turn(&session, &format!("brief {round}: read a.txt")).await;
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, SessionEvent::TurnCompleted { .. })),
-            "round {round}: {events:?}"
-        );
-    }
-    let before = fake.total();
-
-    // The next read is larger, and it is the newest result, which is never trimmed: after the
-    // read the request for the reply cannot be made to fit even with the old results gone.
-    std::fs::write(dir.path().join("a.txt"), "word ".repeat(2_000)).unwrap();
-    let events = turn(&session, "brief 2: read a.txt").await;
-
-    assert!(
-        events.iter().any(
-            |event| matches!(event, SessionEvent::Notice { message } if message.contains("trimmed"))
-        ),
-        "old results were trimmed first: {events:?}"
-    );
-    let failure = events.iter().find_map(|event| match event {
-        SessionEvent::TurnFailed { message, .. } => Some(message.clone()),
-        _ => None,
-    });
-    let message = failure.unwrap_or_else(|| panic!("the turn failed: {events:?}"));
-    assert!(message.contains("does not fit"), "{message}");
-    assert_eq!(
-        fake.total(),
-        before + 1,
-        "only the read was requested; the oversized reply request was never sent"
-    );
 }
