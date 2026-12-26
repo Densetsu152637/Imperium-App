@@ -349,6 +349,17 @@ pub fn delta() -> Untrusted<Str> {
   show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, prior: prior))
 }
 
+/// A delta review of a critique with fourteen improvements, f1 to f14, before its one blocker, f15:
+/// more findings than one view shows.
+pub fn delta_many() -> Untrusted<Str> {
+  let minor: [CriticFinding] = [
+    { ..blocking("f{i}", "Step {i}", "Improvement number {i}."), severity: CriticSeverity.improvement }
+    for i in list.range(1, 15)
+  ]
+  let prior = critique(list.push(minor, blocking("f15", "Step 15", "The blocker comes last.")), [], 1)
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, prior: prior))
+}
+
 /// The H2 `@turn` path without the entry: parse the runner's message, review, reply.
 pub fn h2_message() -> Untrusted<Str> {
   let msg = """

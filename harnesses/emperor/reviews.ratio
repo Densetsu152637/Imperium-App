@@ -1,8 +1,10 @@
 // Emperor's reviews through Consul: the plan, its improvement round, the final diff and a
-// subagent's report. Each leaves the gate open and says so when a review fails or is incomplete.
+// subagent's report. Each leaves the gate open and says so when a review fails or is incomplete. The
+// model is shown a critique through `shown_critique`; the gate keeps the whole of it.
 
 import user:consul {
-  CriticMethod, Kind, PRINCEPS, RESULT_LABEL, Review, consul, improve, on_local, result_block, review_budget
+  CriticMethod, Kind, PRINCEPS, RESULT_LABEL, Review, consul, improve, on_local, result_block, review_budget,
+  shown_critique
 }
 
 import "./changes.ratio" {
@@ -51,7 +53,7 @@ pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: Us
     Ok { value } => {
       let c = value
       if not list.is_empty(c.failed) {
-        context.notice(conv, "Consul's review of the plan is incomplete: some of its methods failed. Treat the plan as not yet reviewed: check it yourself before acting on it.", data: json.stringify(c))
+        context.notice(conv, "Consul's review of the plan is incomplete: some of its methods failed. Treat the plan as not yet reviewed: check it yourself before acting on it.", data: json.stringify(shown_critique(c)))
         progress(gate_unreviewed(gate, c), "plan")
       } else {
         let g = progress(gate_after(gate, c), "plan")
@@ -59,10 +61,10 @@ pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: Us
           context.notice(conv, "Consul accepts the plan. Re-issue any held calls that are still wanted.")
           if improves_now(g) { improve_plan(conv, artifact, p.goal, c, g, scope, window) } else { g }
         } else if g.stop is reviewing {
-          context.notice(conv, "Consul reviewed the new plan before any held call ran. Fix or rebut each acceptance-changing finding with evidence, then revise the plan with update_plan or proceed.", data: json.stringify(c))
+          context.notice(conv, "Consul reviewed the new plan before any held call ran. Fix or rebut each acceptance-changing finding with evidence, then revise the plan with update_plan or proceed.", data: json.stringify(shown_critique(c)))
           g
         } else {
-          context.notice(conv, "{stopped(g.stop)} Nothing is held now. Proceed, and list each finding still open as an open risk in your final reply.", data: json.stringify(c))
+          context.notice(conv, "{stopped(g.stop)} Nothing is held now. Proceed, and list each finding still open as an open risk in your final reply.", data: json.stringify(shown_critique(c)))
           g
         }
       }
@@ -113,12 +115,12 @@ pub fn review_diff(conv: Conversation, changes: Untrusted<Str>, goals: Untrusted
     Ok { value } => {
       let c = value
       if not list.is_empty(c.failed) {
-        context.notice(conv, "Consul's review of this turn's changes is incomplete. Check them yourself before you finish.", data: json.stringify(c))
+        context.notice(conv, "Consul's review of this turn's changes is incomplete. Check them yourself before you finish.", data: json.stringify(shown_critique(c)))
         progress(gate_unreviewed(gate, c), "diff")
       } else {
         let g = progress(gate_after(gate, c), "diff")
         if diff_sends_back(g) {
-          context.notice(conv, DIFF_REVISE, data: json.stringify(c))
+          context.notice(conv, DIFF_REVISE, data: json.stringify(shown_critique(c)))
         }
         g
       }
@@ -262,9 +264,9 @@ pub fn review_report(conv: Conversation, report: Untrusted<Str>, briefs: [Untrus
   match result(|| consul(reviewed, Kind.report, goals, light: light) with { budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       if not list.is_empty(value.failed) {
-        context.notice(conv, "Consul's review of the subagent's report is incomplete. Check the report yourself before building on it.", data: json.stringify(value))
+        context.notice(conv, "Consul's review of the subagent's report is incomplete. Check the report yourself before building on it.", data: json.stringify(shown_critique(value)))
       } else if not (value.verdict is accept) {
-        context.notice(conv, "Consul reviewed the subagent's report and did not accept it. Check the findings before building on the report.", data: json.stringify(value))
+        context.notice(conv, "Consul reviewed the subagent's report and did not accept it. Check the findings before building on the report.", data: json.stringify(shown_critique(value)))
       }
     },
     Err { error } => {

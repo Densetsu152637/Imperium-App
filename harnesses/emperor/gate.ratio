@@ -45,7 +45,8 @@ pub fn gate_holds(g: Gate) -> Bool {
   (g.stop is reviewing or g.stop is converged) and g.rounds < GATE_ROUND_BUDGET
 }
 
-/// The gate after a complete review `c`. It converges when `c` holds no acceptance-changing
+/// The gate after a complete review `c`, decided on every unresolved finding: `c` holds them all, and
+/// the gate keeps `c` itself for the next delta review, never the bounded view a model is shown. It converges when `c` holds no acceptance-changing
 /// finding; it stops on no progress when a delta round resolves nothing and adds no new
 /// acceptance-changing finding, or only brings back findings an earlier revision resolved; it stops
 /// at the budget; otherwise it keeps reviewing.
@@ -75,8 +76,8 @@ pub fn gate_after(g: Gate, c: Review) -> Gate {
   }
 }
 
-/// No progress (workflow triage stop b). Consul's delta review already drops a new finding that
-/// repeats a standing one, so what is left to catch is a round that resolves nothing and adds
+/// No progress (workflow triage stop b). Consul's delta review already drops a new finding that is
+/// the same as a standing one, and never cuts a new one, so what is left to catch is a round that resolves nothing and adds
 /// nothing that blocks, and findings that oscillate: every new blocking finding is one an earlier
 /// revision resolved.
 fn stalled(added: [CriticFinding], resolved: [Untrusted<Str>], fixed: [CriticFinding]) -> Bool {

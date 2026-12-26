@@ -321,6 +321,38 @@ fn a_delta_review_ignores_a_resolved_id_the_prior_never_had() {
     assert_eq!(c["resolved"], serde_json::json!(["f1"]));
 }
 
+#[test]
+fn a_delta_review_shows_a_bounded_list_and_keeps_every_finding() {
+    // f13 is not shown, so the reviewer cannot resolve it.
+    let ran = run_when("delta_many", &plan_replies(&[(DELTA, r#"{"findings": [], "resolved": ["f1", "f13"]}"#)]));
+    let at = ran.systems.iter().position(|s| s.contains(DELTA)).expect("the delta review ran");
+    let request = &ran.requests[at];
+    assert!(request.contains("The blocker comes last."), "a blocker is always shown: {request}");
+    assert!(request.contains("Improvement number 11."), "{request}");
+    assert!(!request.contains("Improvement number 12."), "twelve findings are shown: {request}");
+    assert!(request.contains("holds 3 more finding(s) that are not shown"), "{request}");
+    let c = ran.json();
+    assert_eq!(c["resolved"], serde_json::json!(["f1"]));
+    let ids: Vec<&str> = findings(&c).iter().map(|f| f["id"].as_str().unwrap()).collect();
+    let expected: Vec<String> = (2..=15).map(|i| format!("f{i}")).collect();
+    assert_eq!(ids, expected, "every unresolved finding stands: {c}");
+    assert_eq!(c["verdict"], "revise");
+}
+
+#[test]
+fn a_finding_two_methods_word_differently_is_kept_twice() {
+    // The host cannot verify that the two have one origin: only the fix differs.
+    let zero = weighed_finding("high", "check");
+    let other = zero.replace("Freeze writes first.", "Copy in one transaction.");
+    let replies = [(WARRANT, zero.as_str()), (VERIFY, SUPPORTED), (DEFEAT, other.as_str()), (VERIFY, SUPPORTED)];
+    let c = run_when("clean_plan", &plan_replies(&replies)).json();
+    assert_eq!(findings(&c).len(), 2, "{c}");
+    // Control: word for word the same finding, on the same quote, is one.
+    let replies = [(WARRANT, zero.as_str()), (VERIFY, SUPPORTED), (DEFEAT, zero.as_str()), (VERIFY, SUPPORTED)];
+    let c = run_when("clean_plan", &plan_replies(&replies)).json();
+    assert_eq!(findings(&c).len(), 1, "{c}");
+}
+
 /// The H2 path: the runner's message is parsed and the critique validates against the H2
 /// scorer's schema (Imperium-Models `models/consul/src/consul/schema.py`), when CONSUL_EVAL_DIR
 /// names that folder and `uv` is on the path.
@@ -656,8 +688,8 @@ fn a_medium_confidence_check_and_a_cited_source_finding_still_block() {
 }
 
 #[test]
-fn a_source_finding_the_merge_relabels_as_judgement_is_demoted_too() {
-    // No given source is cited, so `merge` labels the finding judgement; it must not block.
+fn a_source_finding_relabelled_as_judgement_is_demoted_too() {
+    // No given source is cited, so the finding counts as judgement; it must not block.
     let f = weighed_finding("high", "source");
     let c = run_when("clean_plan", &plan_replies(&[(WARRANT, &f), (VERIFY, SUPPORTED)])).json();
     assert_eq!(findings(&c).len(), 1, "{c}");
@@ -735,7 +767,7 @@ fn a_method_that_returns_four_findings_keeps_all_four_and_verifies_three() {
     );
     assert_eq!(verify_calls(&ran), 3, "{:?}", order(&ran));
     let c = ran.json();
-    assert_eq!(findings(&c).len(), 4, "the cap is advisory: {c}");
+    assert_eq!(findings(&c).len(), 4, "the prompt's cap is advisory: {c}");
 }
 
 #[test]

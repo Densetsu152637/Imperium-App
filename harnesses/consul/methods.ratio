@@ -8,7 +8,7 @@
 
 import "./review.ratio" {
   ArtifactKind, Severity, Confidence, Basis, Method, RawFinding, MethodFindings, Finding, Reviewed,
-  ConsulCritique, Improvement, ImprovementOut, tag, kind_name, source_urls, cited_urls, location_of,
+  ConsulCritique, Improvement, ImprovementOut, in_view, tag, kind_name, source_urls, cited_urls, location_of,
   ranked, deferred
 }
 import "./shots.ratio" { clean_shots, nothing_wrong }
@@ -280,8 +280,7 @@ fn settle(m: Method, raw: Untrusted<MethodFindings>, given: [Untrusted<Str>]) ->
 /// the first `MAX_VERIFIED` get a `think.verify` pass of their impact against their own quote
 /// alone; a finding it refutes is dropped and counted. The rest stay, unverified and never
 /// dropped for the cap, so a limit on model calls cannot hide a blocker. A finding the quote
-/// neither supports nor refutes stays too: a defect is often an inference from the words. The
-/// total is bounded by the critique's own cap (`MAX_FINDINGS`, in `merge`).
+/// neither supports nor refutes stays too: a defect is often an inference from the words.
 fn verified(raw: [Untrusted<RawFinding>]) -> ([Untrusted<RawFinding>], Int) {
   let quoted = list.sort_by([x for x in raw if x.quote != none], |x| if x.severity is acceptance_changing { 0 } else { 1 })
   var out: [Untrusted<RawFinding>] = []
@@ -766,20 +765,26 @@ pub fn precedent_allowed(web: Bool, headless: Bool) -> Bool {
 type DeltaOut = { findings: [RawFinding], resolved: [Str] "Ids of earlier findings the revision fixes" }
 
 /// Delta review: the earlier critique against the revision. Returns new findings and the ids of
-/// the earlier findings the revision resolves.
+/// the earlier findings the revision resolves. The prompt shows a bounded list of the earlier findings
+/// that holds every blocker (`in_view`) and says how many it leaves out. Those stay unresolved: only a
+/// finding the reviewer was shown can be resolved.
 pub harness delta(b: Brief, prior: ConsulCritique) -> (Reviewed, [Untrusted<Str>])
   with { context: none, tools: [], permissions: { mode: plan }, title: "consul: delta review" }
 {
+  let view = in_view(prior.findings)
   let out = model.generate_as::<DeltaOut>(prompt {
     system DELTA_SYSTEM
     system FINDING_RULES
+    if view.left_out > 0 {
+      instruct "Your earlier critique holds {view.left_out} more finding(s) that are not shown. None of them is acceptance-changing, and they all still stand."
+    }
     data b.goals as "goals"
-    data text.show(prior.findings) as "your earlier findings"
+    data json.stringify(view.findings) as "your earlier findings"
     data b.artifact as "the revision"
     data b.sources as "sources you may cite"
     format DeltaOut
   }, { sampling: { max_tokens: b.most }, quote: { ground: ["the revision"], repair: false } })
-  (settle(Method.delta, { findings: out.findings }, source_urls(b.sources)), out.resolved)
+  (settle(Method.delta, { findings: out.findings }, source_urls(b.sources)), [id for id in out.resolved if list.any(view.findings, _.id == id)])
 }
 
 /// The improvement pass (workflow: improvement pass): one model pass over an artifact whose review

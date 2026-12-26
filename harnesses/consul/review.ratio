@@ -54,7 +54,10 @@ pub type MethodFindings = { findings: [RawFinding] }
 /// refuted them (audited in the critique's summary).
 pub type Reviewed = { findings: [Finding], dropped: Int }
 
-/// One finding in Consul's critique.
+/// One finding in Consul's critique. `quote` is its evidence: the words of the artifact the defect is
+/// in, found there by Ratio; a finding of a deterministic check has none, since its impact names what
+/// it checked. The quote stays in the program's state and is shown only where it tells two findings
+/// apart (`in_view`).
 pub type Finding = {
   id: Str,
   method: Method,
@@ -65,6 +68,7 @@ pub type Finding = {
   basis: Basis,
   fix_or_check: Untrusted<Str>,
   sources: [Untrusted<Str>],
+  quote?: Untrusted<Str>,
 }
 
 /// One improvement the improvement pass proposes to an artifact whose review converged, ranked
@@ -78,7 +82,9 @@ pub type Improvement = {
   check: Untrusted<Str>,
 }
 
-/// Consul's critique: the shape of CRITIQUE_SCHEMA, plus the methods that ran, the methods that
+/// Consul's critique. `findings` is the complete set of unresolved findings, never cut: the verdict,
+/// the gates and the next delta review read all of it, and only what a model or the user is shown is
+/// bounded (`displayed`). It has the shape of CRITIQUE_SCHEMA, plus the methods that ran, the methods that
 /// failed (a critique with a failed method is incomplete and never accepts) and the review round
 /// (1 for a first review, then one more per delta review). `improvements` and `out_of_scope` are
 /// empty except after an improvement pass (`improve`); the H2 scorer ignores them.
@@ -114,7 +120,8 @@ pub type ImprovementOut = {
 pub const MAX_IMPROVEMENTS = 3
 pub const MAX_OUT_OF_SCOPE = 5
 
-/// The most findings a critique keeps (schema.py MAX_FINDINGS).
+/// The most findings one view of a critique shows (schema.py MAX_FINDINGS), unless more than that
+/// block acceptance: those are all shown.
 pub const MAX_FINDINGS = 12
 
 /// Above this many characters the debate of rival hypotheses is skipped: it costs four model
@@ -237,37 +244,71 @@ fn confidence_rank(c: Confidence) -> Int {
   }
 }
 
-/// Two findings are the same when they point at the same place and say nearly the same thing.
+/// Whether two findings are one: both rest on the same words of the artifact (the `quote` Ratio found
+/// there, or for a deterministic check the impact it wrote itself) and agree word for word on the
+/// place, the impact and the fix. That is all the host can verify. Findings that only sound alike may
+/// come from different failing inputs, so they stay apart.
 pub fn same_finding(a: Finding, b: Finding) -> Bool {
-  same(a, b)
+  text.trim(a.location) == text.trim(b.location)
+    and text.trim(a.impact) == text.trim(b.impact)
+    and text.trim(a.fix_or_check) == text.trim(b.fix_or_check)
+    and a.quote == b.quote
 }
 
-fn same(a: Finding, b: Finding) -> Bool {
-  text.lower(text.trim(a.location)) == text.lower(text.trim(b.location))
-    and text.similarity(a.impact, b.impact) >= 0.8
+/// Whether `held` already says all that `x` says: the same finding, at least as serious. A blocker is
+/// never covered by a copy that does not block.
+pub fn covers(held: Finding, x: Finding) -> Bool {
+  same_finding(held, x) and severity_rank(held.severity) <= severity_rank(x.severity)
 }
 
-/// Merge (design.md, flow step 3): duplicates are dropped, keeping the more serious and more
-/// certain copy; findings are ranked by impact and numbered: f1, f2, ... in a first review, and
-/// r2f1, r2f2, ... in round 2, so a delta review's ids never collide with the ids it resolves. A
-/// finding citing a source but left with none is labelled judgement.
+/// The finding with the basis it has earned: one citing a source but left with none is judgement.
+pub fn with_basis(x: Finding) -> Finding {
+  if x.basis is source and list.is_empty(x.sources) { { ..x, basis: Basis.judgement } } else { x }
+}
+
+/// Merge (design.md, flow step 3): copies of one finding (`same_finding`) become one, keeping the more
+/// serious and more certain copy and the sources of all; findings are ranked by impact and numbered:
+/// f1, f2, ... in a first review, and r2f1, r2f2, ... in round 2, so a delta review's ids never collide
+/// with the ids it resolves. Nothing is cut. A finding citing a source but left with none is labelled
+/// judgement.
 pub fn merge(found: [Finding], round: Int = 1) -> [Finding] {
   let prefix = if round <= 1 { "f" } else { "r{round}f" }
   let ranked = list.sort_by(found, |x| severity_rank(x.severity) * 10 + confidence_rank(x.confidence))
   let unique = list.fold(ranked, [], |acc: [Finding], x| {
-    if list.any(acc, |y| same(x, y)) { acc } else { list.push(acc, x) }
+    if list.any(acc, |y| same_finding(x, y)) {
+      list.map(acc, |y| if same_finding(x, y) { { ..y, sources: list.unique(list.concat(y.sources, x.sources)) } } else { y })
+    } else {
+      list.push(acc, x)
+    }
   })
-  let kept = list.take(unique, MAX_FINDINGS)
-  list.map_indexed(kept, |i, x| {
-    let basis = if x.basis is source and list.is_empty(x.sources) { Basis.judgement } else { x.basis }
-    { ..x, id: "{prefix}{i + 1}", basis: basis }
-  })
+  list.map_indexed(unique, |i, x| { ..with_basis(x), id: "{prefix}{i + 1}" })
 }
 
-/// At most MAX_FINDINGS, the most serious first, keeping order otherwise (a delta review's standing
-/// findings come before its new ones of the same severity).
-pub fn cap(found: [Finding]) -> [Finding] {
-  list.take(list.sort_by(found, |x| severity_rank(x.severity)), MAX_FINDINGS)
+/// The part of a set of findings that is shown, and how many findings it leaves out.
+pub type View = { findings: [Finding], left_out: Int }
+
+/// What a model or the user is shown of `found`: the most serious first, at most MAX_FINDINGS, but
+/// always every acceptance-changing finding, so only findings that do not block are left out. A quote
+/// is shown only where another finding shown has the same place and impact, to tell them apart; the
+/// rest would cost tokens and repeat the artifact.
+pub fn in_view(found: [Finding]) -> View {
+  let ranked = list.sort_by(found, |x| severity_rank(x.severity))
+  let blocking = list.count(ranked, _.severity is acceptance_changing)
+  let kept = list.take(ranked, if blocking > MAX_FINDINGS { blocking } else { MAX_FINDINGS })
+  let alike = |x: Finding| list.count(kept, |y| y.location == x.location and y.impact == x.impact) > 1
+  {
+    findings: [if alike(x) { x } else { { ..x, quote: none } } for x in kept],
+    left_out: list.len(ranked) - list.len(kept),
+  }
+}
+
+/// The critique as a model or the user is shown it (`in_view`), its summary saying how many findings
+/// were left out. The verdict stays that of the complete set. Never the critique a gate keeps or a
+/// delta review starts from.
+pub fn displayed(c: ConsulCritique) -> ConsulCritique {
+  let view = in_view(c.findings)
+  let note = if view.left_out == 0 { "" } else { " Not shown: {view.left_out} more finding(s), none of them acceptance-changing." }
+  { ..c, findings: view.findings, summary: "{c.summary}{note}" }
 }
 
 /// The verdict follows the findings: accept with no acceptance-changing finding; reject when three
@@ -355,6 +396,7 @@ pub fn tag(m: Method, raw: Untrusted<MethodFindings>, given: [Untrusted<Str>]) -
       basis: r.basis,
       fix_or_check: r.fix_or_check,
       sources: [u for u in [normal_url(v) for v in r.sources.unwrap_or([])] if list.contains(given, u)],
+      quote: r.quote.map(|q| q.text),
     }
   })
 }
@@ -477,6 +519,77 @@ test "merge drops duplicates, ranks by impact and numbers the findings" {
   assert(out[0].severity is acceptance_changing, "the serious copy is kept")
   assert(out[1].basis is judgement, "a source finding without a source is judgement")
   assert(verdict(out) is revise, "one acceptance-changing finding means revise")
+}
+
+fn boundary(n: Int, severity: Severity) -> Finding {
+  {
+    id: "f{n}",
+    method: Method.warrant,
+    severity: severity,
+    location: "Boundary {n}",
+    impact: "The boundary check failed.",
+    confidence: Confidence.high,
+    basis: Basis.check,
+    fix_or_check: "Retest boundary {n}.",
+    sources: [],
+    quote: "Boundary {n} uses the interior result.",
+  }
+}
+
+test "merge keeps findings apart that differ only in the input or in the words they rest on" {
+  let a = { ..boundary(1, Severity.acceptance_changing), fix_or_check: "Test input zero." }
+  let other_input = { ..a, fix_or_check: "Test the upper boundary." }
+  let other_words = { ..a, quote: "Another sentence of the artifact." }
+  let copy = { ..a, method: Method.defeaters, confidence: Confidence.low, sources: ["https://docs.example/a"] }
+  let out = merge([a, other_input, other_words, copy])
+  assert_eq(list.len(out), 3)
+  assert_eq([x.fix_or_check for x in out], ["Test input zero.", "Test the upper boundary.", "Test input zero."])
+  assert_eq(out[0].sources, ["https://docs.example/a"])
+  assert(out[0].confidence is high, "the more certain copy is kept")
+  assert(out[2].quote == other_words.quote, "each keeps the words it rests on")
+}
+
+test "merge cuts nothing" {
+  let many = [boundary(n, Severity.acceptance_changing) for n in list.range(1, 31)]
+  assert_eq(list.len(merge(many, round: 2)), 30)
+}
+
+test "a blocker is never covered by a copy that does not block" {
+  let minor = boundary(1, Severity.improvement)
+  let blocker = boundary(1, Severity.acceptance_changing)
+  assert(covers(blocker, minor), "the blocker says it all")
+  assert(not covers(minor, blocker), "the improvement does not block")
+}
+
+test "a view leaves out only findings that do not block, and says how many" {
+  let minor = [boundary(n, Severity.improvement) for n in list.range(1, 13)]
+  let few = in_view(list.concat(minor, [boundary(n, Severity.acceptance_changing) for n in list.range(13, 16)]))
+  assert_eq(list.len(few.findings), MAX_FINDINGS)
+  assert_eq(few.left_out, 3)
+  assert_eq([x.id for x in list.take(few.findings, 3)], ["f13", "f14", "f15"])
+  let many = in_view(list.concat(minor, [boundary(n, Severity.acceptance_changing) for n in list.range(13, 27)]))
+  assert_eq(list.len(many.findings), 14)
+  assert_eq(many.left_out, 12)
+  assert(list.all(many.findings, _.severity is acceptance_changing), "every blocker is shown")
+}
+
+test "a view shows a quote only where it tells two findings apart" {
+  let a = boundary(1, Severity.acceptance_changing)
+  let twin = { ..a, id: "f2", quote: "Another sentence of the artifact." }
+  let view = in_view([a, twin, boundary(3, Severity.acceptance_changing)])
+  assert_eq([x.quote != none for x in view.findings], [true, true, false])
+}
+
+test "a displayed critique keeps its verdict and counts what it leaves out" {
+  let findings = [boundary(n, Severity.improvement) for n in list.range(1, 15)]
+  let c: ConsulCritique = {
+    verdict: Verdict.accept, summary: "14 findings.", findings: findings, resolved: [], methods: [],
+    failed: [], round: 1, improvements: [], out_of_scope: [],
+  }
+  let out = displayed(c)
+  assert_eq(list.len(out.findings), MAX_FINDINGS)
+  assert_eq(out.summary, "14 findings. Not shown: 2 more finding(s), none of them acceptance-changing.")
+  assert_eq(displayed({ ..c, findings: list.take(findings, 2) }).summary, "14 findings.")
 }
 
 const SAMPLE_BLOCK = r"""{"schema":"doctrine-result/1","task_id":"agent-1","status":"blocked","commits":["abc1234"],"paths":["src/a.rs"]}"""

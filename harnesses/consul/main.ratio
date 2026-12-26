@@ -11,8 +11,8 @@ meta {
 
 import "./review.ratio" as mod_review {
   ArtifactKind, Severity, Confidence, Basis, Verdict, Method, Finding, ConsulCritique, Abilities,
-  Improvement, Reviewed, features, triage, skipped, merge, verdict, summary, method_name, same_finding, cap,
-  converged, report_artifact
+  Improvement, Reviewed, features, triage, skipped, merge, verdict, summary, method_name, same_finding,
+  covers, with_basis, displayed, converged, report_artifact
 }
 import "./methods.ratio" as m
 
@@ -172,7 +172,7 @@ pub harness consul(
   }
 
   // Delta review (plan-gate rule 6): the earlier findings the revision does not resolve still
-  // stand with their ids, and a new finding that repeats one of them is dropped.
+  // stand with their ids, all of them, and a new finding that one of them covers is dropped.
   let round = if let p = prior { p.round + 1 } else { 1 }
   var standing: [Finding] = []
   var resolved: [Untrusted<Str>] = []
@@ -180,7 +180,7 @@ pub harness consul(
     match result(|| if light { timeout(METHOD_TIME, || m.delta(b, p)) } else { m.delta(b, p) }) {
       Ok { value } => {
         let (new, fixed) = value
-        resolved = [id for id in fixed if list.any(p.findings, _.id == id)]
+        resolved = fixed
         found = list.concat(found, new.findings)
         dropped = dropped + new.dropped
       },
@@ -195,21 +195,17 @@ pub harness consul(
   // Stop rule (design.md, flow step 4), version 2: a method that failed is tried once more, and
   // otherwise every chosen method runs once. Evidence over opinion: a finding that rests on
   // judgement alone, or that its own author holds with low confidence, cannot block. It is kept, as
-  // an improvement. The rule runs after `merge`, which labels a `source` finding with no given source
-  // as judgement, so that finding is demoted too. The cap of three findings per method is the
-  // prompt's alone: no call limit may hide a blocker.
-  // The rule runs twice. Before `merge`, so that a blocker on judgement never displaces a real
-  // blocker that `merge` dedupes it against (it keeps the higher-ranked copy), and so that the cut
-  // to MAX_FINDINGS ranks by effective severity. After `merge`, for what it relabelled. A finding is
-  // counted once: the second pass sees only findings the first left as blockers.
-  let early = list.count(found, demotable)
-  let eased = list.map(found, demote)
-  let fresh = [x for x in eased if not list.any(standing, same_finding(x, _))]
-  let merged = merge(fresh, round: round)
-  let demoting = early + list.count(merged, demotable)
-  let weighed = list.map(merged, demote)
-  let findings = cap(list.concat(standing, weighed))
-  eval.metric("consul_demoted", math.to_float(demoting))
+  // an improvement. A `source` finding with no given source counts as judgement, so it is demoted
+  // too. The cap of three findings per method is the prompt's alone: no call limit may hide a blocker.
+  // The rule runs on relabelled findings (`with_basis`) and before `merge`, so that a blocker on
+  // judgement never displaces the real blocker it copies: `merge` keeps the higher-ranked copy.
+  // Nothing is cut here: the critique holds every unresolved finding, standing and new, and only
+  // what is shown is bounded (`displayed`).
+  let labelled = list.map(found, with_basis)
+  let eased = list.map(labelled, demote)
+  let fresh = [x for x in eased if not list.any(standing, covers(_, x))]
+  let findings = list.concat(standing, merge(fresh, round: round))
+  eval.metric("consul_demoted", math.to_float(list.count(labelled, demotable)))
   eval.metric("consul_methods", math.to_float(list.len(methods)))
   eval.metric("consul_findings", math.to_float(list.len(findings)))
   {
@@ -289,10 +285,16 @@ pub fn settled(c: ConsulCritique) -> Bool {
   converged(c)
 }
 
-/// Whether two findings are the same finding (same place, nearly the same impact), for callers
-/// that look for findings that come back after a revision resolved them.
+/// Whether two findings are the same finding (`same_finding`: the same words of the artifact, place,
+/// impact and fix), for callers that look for findings that come back after a revision resolved them.
 pub fn repeats(a: Finding, b: Finding) -> Bool {
   same_finding(a, b)
+}
+
+/// A critique as a caller shows it to a model or the user: bounded, with every blocker, and saying how
+/// many findings it leaves out. A gate keeps the critique itself.
+pub fn shown_critique(c: ConsulCritique) -> ConsulCritique {
+  displayed(c)
 }
 
 /// The improvement pass (workflow: improvement pass), on an artifact whose review `review`
@@ -342,12 +344,13 @@ pub harness critic(work: Untrusted<Str>, goals: Untrusted<Str>, kind: Str) -> Un
   let window = model.window(PRINCEPS).unwrap_or(FALLBACK_WINDOW)
   let light = on_local(PRINCEPS)
   let c = consul(work, artifact_kind, goals, light: light) with { budget: review_budget(window), thinking: { off: light } }
-  let issues = [issue_of(f) for f in c.findings]
+  let view = displayed(c)
+  let issues = [issue_of(f) for f in view.findings]
   let failed_note = if list.is_empty(c.failed) { "" } else { " Incomplete: some methods failed." }
   {
     pass: list.is_empty(c.failed) and c.verdict is accept and not list.any(issues, not (_.severity is minor)),
     issues: issues,
-    summary: "{c.summary}{failed_note}",
+    summary: "{view.summary}{failed_note}",
   }
 }
 
@@ -457,7 +460,12 @@ pub harness turn(turn: Turn) -> Reply
     let names = text.join([method_name(x) for x in c.failed], ", ")
     raise fail("consul_incomplete", "Consul's review is incomplete: these methods failed: {names}")
   }
-  let reply = json.stringify(c)
+  // The reply is for the user and the H2 scorer: a bounded view, without the quotes, which
+  // CRITIQUE_SCHEMA does not have.
+  let view = displayed(c)
+  let bare: [Finding] = [{ ..f, quote: none } for f in view.findings]
+  let shown: ConsulCritique = { ..view, findings: bare }
+  let reply = json.stringify(shown)
   context.append_assistant(conv, reply)
   { text: reply, status: ReplyStatus.done }
 }
