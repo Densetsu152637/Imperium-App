@@ -1943,7 +1943,10 @@ harness), and is pinned when chosen:
   replaced, offered; profiles), `harnesses.check` (compile a name or file; with `test`, run its
   `test` blocks against Ratio's testing host) and `harnesses.source` (the files of a package).
   `imperium harness list | check | test` call them. None installs, edits or deletes a package.
-  They, and the prompt preview, pass no project, so a `project:` harness reports "not trusted" there.
+  The user's own client can pass an open `session_id` to `harnesses.check` to use that session's
+  project and settings. An unknown or closed session ID returns `SESSION_NOT_FOUND`. With
+  `session_id` omitted, the check uses user sources. Listing, source inspection and the prompt
+  preview also pass no project, so a `project:` harness reports "not trusted" there.
 - **Replaying a turn.** `harnesses.replay` (0.124) runs a recorded harness turn of a session again
   from its tape: `imperium harness replay <session> <turn>`. No model is called and no tool runs. A
   session keeps the tapes of its 20 newest harness turns. A turn recorded by another Ratio version,
