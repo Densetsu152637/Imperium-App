@@ -3,61 +3,30 @@
 //! moving the whole tree when `workspaces.root` changes (refused for a folder that is not empty,
 //! and the configuration unchanged when it is).
 
+mod common;
+
+use common::config::environment;
+
+use common::http::record_system_prompt as fake_model;
+
+use common::http::sse;
+use common::rpc::immediate_result as call;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::routing::post;
 use imperium_core::{Connection, DaemonState, SessionOptions};
 use imperium_protocol::jsonrpc::{ErrorObject, Outcome, Response};
 use imperium_protocol::methods::EnvironmentCreateParams;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-/// Answers every request "ok" and keeps the system prompt of each.
-async fn fake_model(prompts: Arc<Mutex<Vec<String>>>) -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(body): axum::Json<Value>| {
-            let prompts = Arc::clone(&prompts);
-            async move {
-                let system = body["messages"][0]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                prompts.lock().unwrap().push(system);
-                (
-                    [("content-type", "text/event-stream")],
-                    sse(json!({"choices":[{"delta":{"content":"ok"}}]})),
-                )
-            }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
-}
 
 fn settings(base_url: &str) -> imperium_config::Settings {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{base_url}\"\n\
          [workflow]\nenabled = false\n"
     );
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
+    common::config::settings(config)
 }
 
 fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
@@ -66,18 +35,6 @@ fn daemon(home: &Path, base_url: &str) -> Arc<DaemonState> {
         settings(base_url),
         None,
     )
-}
-
-fn environment(state: &DaemonState, name: &str, folder: &Path) -> String {
-    state
-        .environments()
-        .create(EnvironmentCreateParams {
-            name: name.into(),
-            folders: vec![folder.display().to_string()],
-            ..EnvironmentCreateParams::default()
-        })
-        .unwrap()
-        .id
 }
 
 fn root_of(home: &Path) -> PathBuf {
@@ -111,23 +68,6 @@ fn handshake(connection: &mut Connection) {
         json!({"client": {"name": "test", "version": "0"}, "protocol": {"major": 0, "minor": 2}}),
     )
     .unwrap();
-}
-
-fn call(
-    connection: &mut Connection,
-    id: i64,
-    method: &str,
-    params: Value,
-) -> Result<Value, ErrorObject> {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => Ok(value),
-        Outcome::Error(error) => Err(error),
-    }
 }
 
 /// `config.set` of `workspaces.root`: answered later, off the connection.
@@ -535,9 +475,7 @@ async fn a_setting_that_cannot_be_saved_leaves_the_folders_where_they_were() {
 /// Saves an environment memory on its first call, then finishes.
 async fn saving_model() -> String {
     let calls = Arc::new(Mutex::new(0usize));
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(move |axum::Json(_body): axum::Json<Value>| {
+    common::http::serve_completions(move |axum::Json(_body): axum::Json<Value>| {
             let calls = Arc::clone(&calls);
             async move {
                 let mut calls = calls.lock().unwrap();
@@ -552,12 +490,7 @@ async fn saving_model() -> String {
                 };
                 ([("content-type", "text/event-stream")], body)
             }
-        }),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+        }).await
 }
 
 #[derive(Debug, Default)]
@@ -589,15 +522,7 @@ async fn a_session_without_a_scratch_folder_writes_memory_under_the_new_root_aft
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nwrite = {{ environment = \"auto\" }}\n"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     state.use_runner(Arc::new(NoRemote));
     let env = state

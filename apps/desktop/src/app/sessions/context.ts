@@ -10,6 +10,7 @@ import type { ConfirmOptions } from "@imperium/ui";
 
 import { turnCallerFor, userCaller } from "../../daemon/userCall";
 import type { Report } from "../useFailures";
+import type { BudgetPrompt } from "./sendAttempts";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
@@ -45,6 +46,7 @@ export type SessionCtx = {
   setSearchFocus: Setter<SearchFocus>;
   /** Asks the user a yes/no question in the app's own dialog. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
+  askSendBudget: (prompt: BudgetPrompt, source: DaemonClient) => Promise<boolean>;
   report: Report;
   fail: (title: string) => (error: unknown) => void;
 };

@@ -27,7 +27,7 @@ Steps
 Success criteria
 
 - Every file kind is shown or explained; keyboard-only flow tree -> viewer -> tree works; the open file and expanded folders survive a panel move or reload of the window (record what is restored).
-- A file the session changed says "Changed in this session" beside its name; *Show diff* opens the Review panel at that file's first changed line: the row is unfolded and focused, its name stays in view above the line when the panel has the height, and nothing moves when both already show.
+- A file the session changed says "Changed in this session" beside its name; *Show diff* opens the Review panel at that file's first changed line: the row is unfolded and focused, its name stays in view above the line when the panel has the height, and nothing moves when both already show. If a crowded rail hides Review, the rail scrolls to the pane and its divider when both fit. For a taller pane it scrolls just far enough to show the requested diff and its filename when there is room.
 - A link that leads to the Files or the Review panel (a path in the transcript or the terminal, *Open file*, *Show diff*) gives that panel a usable height in its stack, the other panels sharing the rest. Only the panel the last link led to has it, and only until the user moves a divider of that stack: the drag starts from the heights as drawn, so nothing snaps. Sizes the user set and folded panels stay as they are. In a window too narrow for the panel's column it opens as a sheet; Esc returns focus to the link that opened the first sheet, also after *Show diff* swapped the Files sheet for the Review sheet.
 
 Edge and error branches

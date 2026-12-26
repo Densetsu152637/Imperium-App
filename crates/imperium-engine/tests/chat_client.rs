@@ -1,6 +1,8 @@
 //! A model client registered under its own endpoint kind is used for a session's model calls,
 //! and context breakdowns ask its tokenizer.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -84,8 +86,6 @@ async fn a_session_calls_the_client_registered_for_its_endpoint_kind() {
     });
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "client".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(ResolvedModel {
             spec: "custom:model-x".into(),
             // Never contacted: the scripted client answers.
@@ -100,37 +100,13 @@ async fn a_session_calls_the_client_registered_for_its_endpoint_kind() {
             kind: "scripted".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
         clients,
-        routing: imperium_config::RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 3,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "client".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();
@@ -175,8 +151,6 @@ async fn a_session_calls_the_client_registered_for_its_endpoint_kind() {
 async fn an_unknown_endpoint_kind_fails_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "unknown".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(ResolvedModel {
             spec: "custom:model".into(),
             endpoint: Endpoint {
@@ -190,37 +164,12 @@ async fn an_unknown_endpoint_kind_fails_the_turn() {
             kind: "anthropic".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        clients: ChatClients::default(),
-        routing: imperium_config::RoutingSettings::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 3,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "unknown".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

@@ -9,6 +9,8 @@
 //! Every wait is bounded. The daemon's log is captured at TRACE for the whole run, so a test can
 //! check that no terminal byte reaches it.
 
+mod common;
+
 #[path = "terminal/protocol.rs"]
 mod protocol;
 
@@ -162,19 +164,9 @@ fn settings(extra: &str) -> imperium_config::Settings {
 mode = \"warn\"
 "
     };
-    imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            format!(
-                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n{mode}{extra}"
-            )
-            .parse()
-            .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
+    common::config::settings(format!(
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n{mode}{extra}"
+    ))
 }
 
 fn toml_string(path: &Path) -> String {

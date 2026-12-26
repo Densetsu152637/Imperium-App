@@ -179,6 +179,7 @@ impl LocalRuntime {
                 gpu_profiles,
             )),
         );
+        supervisor.use_recovery_store(paths.data_dir());
         supervisor.set_cpu_pinned(cpu_pins(settings));
         supervisor.set_not_offered(switched_off(&supervisor, settings));
         // Memory estimates corrected by what benchmark runs measured on this hardware.
@@ -484,6 +485,7 @@ impl LocalRuntime {
             repo: model.repo.clone(),
             mmproj: model.mmproj.as_ref().map(|path| path.display().to_string()),
             problem: self.model_problem(model),
+            recovery: self.supervisor.recovery_problem(&model.id),
             refusals_removed: model.refusals_removed(),
             architecture: model.info.architecture.clone(),
             quantization: model.info.quantization_label(&model.path),

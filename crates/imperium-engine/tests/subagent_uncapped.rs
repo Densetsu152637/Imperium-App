@@ -5,6 +5,8 @@
 //! one). A subagent that stops before it is done (a cap the user set) is continued in its own
 //! conversation: one spawn, one conversation, and no "earlier attempt" duplicate.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,7 +19,6 @@ use imperium_engine::ratio::{
     compile,
 };
 use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
@@ -320,58 +321,19 @@ async fn start_with(spawn: Value, setup: Setup) -> Run {
         ..Default::default()
     };
     let resolver = Arc::new(Registry);
-    let session_model = ResolvedModel {
-        spec: "fake:m".into(),
-        endpoint: Endpoint {
-            base_url: url,
-            api_key: None,
-        },
-        model: "m".into(),
-        pricing: None,
-        local: false,
-        context_window: None,
-        kind: "openai".into(),
-        reasoning: None,
-    };
+    let session_model = common::openai_model("m", url);
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace,
             model: Some(session_model.clone()),
             catalog: catalog(&session_model, setup.escalations),
             routing: imperium_config::RoutingSettings {
                 escalation_attempts: setup.escalations,
                 ..Default::default()
             },
-            clients: Default::default(),
-            local: None,
-            tools: Vec::new(),
-            notices: Vec::new(),
             extensions,
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
             resume,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: setup.max_steps,
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
-            harness: Default::default(),
-            loop_guard: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.path().join("s.jsonl"),
+            ..common::session_config("s".into(), workspace, journal.path().join("s.jsonl"))
         },
         SessionOptions {
             subagent_harnesses: registry

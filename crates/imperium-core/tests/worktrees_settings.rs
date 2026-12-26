@@ -1,29 +1,16 @@
 //! `[worktrees]`: where worktrees go, what their branches are called and made from, how many
 //! may exist, and when sessions start on one.
 
+mod common;
+
+use common::git::with_identity as git;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.email=t@example.com", "-c", "user.name=t"])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 fn repository() -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
@@ -43,21 +30,14 @@ fn daemon(home: &Path, extra: &str) -> Arc<DaemonState> {
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     DaemonState::new(imperium_config::Paths::under(home), settings, None)
 }
 
 fn try_call(connection: &mut Connection, method: &str, params: Value) -> Result<Value, String> {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let Some(Response { outcome, .. }) = connection.handle_text(&frame.to_string()).response else {
+    let Some(Response { outcome, .. }) =
+        common::rpc::request(connection, 1, method, params).response
+    else {
         panic!("no reply to {method}");
     };
     match outcome {

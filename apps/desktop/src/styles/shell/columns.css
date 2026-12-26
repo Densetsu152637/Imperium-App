@@ -73,7 +73,8 @@
 }
 
 .split-column > .split-cell + .split-cell {
-  border-top: 1px solid var(--border);
+  --stack-divider: 1px;
+  border-top: var(--stack-divider) solid var(--border);
 }
 
 /* Folding a stacked panel: it shrinks to its header and the open ones grow into its room. */
@@ -87,6 +88,39 @@
 
 .split-column > .split-cell.collapsed {
   flex: 0 0 auto;
+}
+
+.split-column.rail,
+.panel-window {
+  --preview-validation-text-h: calc(3 * var(--fs-md) * var(--lh-ui));
+}
+
+/* Leave each open panel room for its header, body padding and a useful first row. Only the
+   stack scrolls when the cells cannot fit; every body still scrolls through its own content. */
+.split-column.rail {
+  --stack-panel-min: calc(var(--panel-header-h) + var(--sp-1) + 2 * var(--sp-2) + var(--control-h) + var(--sp-4));
+  overflow-y: auto;
+}
+
+.split-column.rail > .split-cell:where(:not(.collapsed, .away)) {
+  --stack-drag-height: 0px;
+  min-height: calc(max(var(--stack-panel-min), var(--stack-drag-height)) + var(--stack-divider, 0px));
+}
+
+/* These populated panels lead with a card or a section title followed by a budget control. */
+.split-column.rail > .split-cell:has(> .panel .models > .models-local-summary, > .panel .usage .budget-row) {
+  --stack-panel-min: calc(var(--panel-header-h) + var(--sp-1) + 3 * var(--sp-2) + var(--control-h) + var(--sp-8));
+}
+
+/* Preview's address and bounded validation notice share the space needed to stay visible. */
+.split-column.rail > .split-cell:has(> .panel > .panel-body > .preview[data-validation]) {
+  --stack-panel-min: calc(
+    var(--panel-header-h) + var(--control-h) + 2 * var(--sp-1) + 3 * var(--sp-2) + 2px + var(--preview-validation-text-h)
+  );
+}
+
+.split-column.rail > .split-cell > .panel:not(.collapsed) {
+  min-height: var(--stack-panel-min);
 }
 
 /* The panel a link last led to keeps the height to show what the link points at (LED_MIN,
@@ -300,6 +334,12 @@ button.icon-only.panel-tool .lucide {
   padding: var(--sp-1) var(--sp-2) var(--sp-2);
 }
 
+/* Align the resting viewport to complete rows. A focused body has its full scrolling area. */
+.split-column.rail > .split-cell > .panel > .panel-body:not(:focus-within) {
+  --panel-rest-trim: 0px;
+  margin-bottom: var(--panel-rest-trim);
+}
+
 /* A body that clips its content is a Tab stop (layout/scrollStop.ts); its ring sits inside its
    edge, where the body's own overflow cannot clip it. */
 .panel-body:focus-visible {
@@ -314,7 +354,7 @@ button.icon-only.panel-tool .lucide {
    title, a hint with all its lines, a bar, an action) moves to a second column, outside the clip,
    in order, so what comes first shows first. The empty ::before is the first item, so the real
    first one can go too. The column is tight (no padding of its own, 2 px between items): a
-   default window's stacked panel then holds a title and a one-line hint. A body with content (a list, a table, a diff) is not touched: it scrolls.
+   default window's stacked panel then holds a title and a one-line hint. Populated bodies scroll.
    While something inside holds focus the body scrolls as usual, so focus is never on a hidden
    control. */
 .panel-body > .empty-state.compact,
@@ -353,7 +393,8 @@ button.icon-only.panel-tool .lucide {
    error or a command is never left out (docs/22), it is scrolled to. */
 .panel-body > .empty-state.compact:focus-within,
 .panel-body > :has(> .empty-state.compact):focus-within,
-.panel-body > :has(> .empty-state.compact):has(> .notice-box, > .review-command) {
+.panel-body > :has(> .empty-state.compact):has(> .notice-box, > .review-command),
+.panel-body > .preview[data-validation] {
   flex-wrap: nowrap;
   max-height: none;
   overflow: visible;

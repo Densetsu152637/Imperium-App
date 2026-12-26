@@ -81,8 +81,11 @@ test("a selection in an assistant message is commented, listed, and sent quoted 
 
   // A second comment, then the first removed and re-added: the numbers follow the order.
   await select(page, assistant, "Second reply");
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await page.getByLabel("Comment", { exact: true }).fill("And this one?");
+  const secondOffer = page.getByRole("button", { name: "Comment", exact: true });
+  await expect(secondOffer).toBeInViewport({ ratio: 1 });
+  await secondOffer.click();
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await input.fill("And this one?");
   await page.getByLabel("Comment", { exact: true }).press("Enter");
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await page.getByRole("button", { name: "Remove comment 2" }).click();
@@ -164,6 +167,11 @@ test("a selection made the moment the message appears is offered for comment", a
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           const at = node.textContent!.indexOf("drops the last token");
           if (at < 0) continue;
+          // Put the actual selected text below the viewport, independent of follow-scroll.
+          const paragraph = node.parentElement;
+          if (!paragraph) continue;
+          paragraph.style.position = "fixed";
+          paragraph.style.top = "calc(100vh + 24px)";
           watcher.disconnect();
           const range = document.createRange();
           range.setStart(node, at);
@@ -180,8 +188,69 @@ test("a selection made the moment the message appears is offered for comment", a
   });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-selected-early", "");
+  await expect.poll(() => page.evaluate(() => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return false;
+    return selection.getRangeAt(0).getBoundingClientRect().top >= window.innerHeight;
+  })).toBe(true);
+  const button = page.getByRole("button", { name: "Comment", exact: true });
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await button.click();
+  const input = page.getByLabel("Comment", { exact: true });
+  await expect(input).toBeFocused();
+  const popup = page.getByRole("group", { name: "Comment on selection" });
+  await expect(popup).toBeInViewport({ ratio: 1 });
+  await input.fill("Check the delimiter.");
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("the test needs a desktop viewport");
+  await page.setViewportSize({ ...viewport, height: viewport.height - 128 });
+  await expect(popup).toBeInViewport({ ratio: 1 });
+  await expect(input).toBeFocused();
+  await input.press("Enter");
+  const list = page.getByRole("list", { name: "Pending comments" });
+  await expect(list).toContainText("drops the last token");
+  await expect(list).toContainText("Check the delimiter.");
+});
+
+test("layout editing suspends a comment draft until the Session pane is available again", async ({ page, daemon }) => {
+  conversation(daemon, []);
+  await page.goto("/");
+  await expect(page.locator(assistant).first()).toBeVisible();
+  const body = page.locator('[data-panel="session"] > .panel-body');
+  // Attempt a queued submit when editing adds inert, before the portal's observer handles it.
+  await body.evaluate((owner) => {
+    const observer = new MutationObserver(() => {
+      if (!owner.hasAttribute("inert")) return;
+      observer.disconnect();
+      const form = document.querySelector<HTMLFormElement>('form[aria-label="Comment on selection"]');
+      if (!form) return;
+      form.addEventListener("submit", () => owner.setAttribute("data-comment-submit-attempted", ""), { once: true });
+      form.requestSubmit();
+    });
+    observer.observe(owner, { attributes: true, attributeFilter: ["inert"] });
+  });
+
+  await select(page, assistant, "drops the last token");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(page.getByLabel("Comment", { exact: true })).toBeFocused();
+  const input = page.getByLabel("Comment", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("Keep this draft.");
+  await page.getByRole("banner").getByRole("button", { name: "Edit layout" }).click();
+
+  await expect(body).toHaveAttribute("inert", "");
+  await expect(body).toHaveAttribute("data-comment-submit-attempted", "");
+  await expect(input).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
+
+  await page.getByRole("region", { name: "Layout editor" }).getByRole("button", { name: "Done", exact: true }).click();
+  const list = page.getByRole("list", { name: "Pending comments" });
+  await expect(list).toHaveCount(0);
+  await expect(input).toHaveValue("Keep this draft.");
+  await expect(input).not.toBeFocused();
+  await input.press("Enter");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText("drops the last token");
+  await expect(list).toContainText("Keep this draft.");
 });
 
 test("no Comment button for a user message, tool output, or a selection across messages", async ({ page, daemon }) => {

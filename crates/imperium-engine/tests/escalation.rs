@@ -3,6 +3,10 @@
 //! never from an unsure local model to a hosted one, and not while a budget waits for approval or
 //! the daemon chooses the models.
 
+mod common;
+
+use common::text_body;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -17,14 +21,6 @@ use imperium_engine::{
 use imperium_models::Endpoint;
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::Workspace;
-
-fn text_body(text: &str) -> String {
-    let chunk = serde_json::json!({"choices":[{"delta":{"content":text}}]});
-    format!(
-        "data: {chunk}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":10}}"#
-    )
-}
 
 fn call_body(name: &str, arguments: &str) -> String {
     let call =
@@ -223,8 +219,6 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
         .then(|| Arc::new(Initiative) as Arc<dyn SessionLauncher>);
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "test".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
         model: Some(model("fake:model", &root)),
         catalog: vec![
             row(
@@ -254,30 +248,10 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
                 .collect(),
             ..imperium_config::RoutingSettings::default()
         },
-        clients: Default::default(),
         local,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
         launcher,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
         budget_gate: Some(gate),
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -285,10 +259,11 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join(".journal/test.jsonl"),
+        ..common::session_config(
+            "test".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join(".journal/test.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

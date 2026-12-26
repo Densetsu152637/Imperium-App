@@ -4,6 +4,11 @@
 //! report (conflicts reported, never resolved), and the worktrees go with the session on the
 //! same terms as a session's own.
 
+mod common;
+
+use common::git::with_identity as git;
+use common::rpc::immediate_value_id_1 as call;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,26 +22,9 @@ use imperium_core::{Connection, DaemonState, GitWriterTrees};
 use imperium_engine::{ResolvedModel, Session, SessionConfig};
 use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules, Target};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::SessionEvent;
 use imperium_tools::{Invocation, Workspace, WriterTrees};
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.email=t@example.com", "-c", "user.name=t"])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 fn repository() -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
@@ -475,32 +463,13 @@ fn an_unmergeable_writer_is_reported_and_nothing_is_merged() {
     );
 }
 
-fn call(connection: &mut Connection, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let Some(Response { outcome, .. }) = connection.handle_text(&frame.to_string()).response else {
-        panic!("no reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
-    }
-}
-
 #[tokio::test]
 async fn deleting_the_session_removes_its_writers_worktrees_and_keeps_their_branches() {
     let home = tempfile::tempdir().unwrap();
     let repo = repository();
     let config = "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n\
                   [workflow]\nenabled = false\n[memory]\nenabled = false\n";
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let paths = imperium_config::Paths::under(home.path());
     let state = DaemonState::new(paths.clone(), settings, None);
     let mut connection = Connection::new(Arc::clone(&state)).as_desktop_app_for_tests();
@@ -1246,15 +1215,7 @@ async fn a_daemon_session_gives_its_writers_worktrees_and_records_them() {
          [permissions]\nmode = \"full\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n",
         endpoint.base_url
     );
-    let settings = imperium_config::Config::from_layers([
-        imperium_config::Layer::defaults(),
-        imperium_config::Layer::new(
-            imperium_config::Source::User("test".into()),
-            config.parse().unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap();
+    let settings = common::config::settings(config);
     let paths = imperium_config::Paths::under(home.path());
     let state = DaemonState::new(paths.clone(), settings, None);
     let (session, mut events) = state

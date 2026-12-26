@@ -1,3 +1,7 @@
+mod common;
+
+use common::text_body;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -43,14 +47,6 @@ fn tool_call_body(name: &str, arguments: &str) -> String {
     )
 }
 
-fn text_body(text: &str) -> String {
-    let chunk = serde_json::json!({"choices":[{"delta":{"content":text}}]});
-    format!(
-        "data: {chunk}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":10}}"#
-    )
-}
-
 /// The next event, skipping status changes (tested on their own in tests/usage_limits.rs) and
 /// context breakdowns (tests/context.rs).
 async fn next(events: &mut broadcast::Receiver<AgentEvent>) -> SessionEvent {
@@ -90,8 +86,6 @@ fn start_with(
 
 fn config(endpoint: Endpoint, dir: &std::path::Path, workspace: Workspace) -> SessionConfig {
     SessionConfig {
-        id: "test".into(),
-        workspace,
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint,
@@ -106,37 +100,8 @@ fn config(endpoint: Endpoint, dir: &std::path::Path, workspace: Workspace) -> Se
                 cached_input_usd_per_mtok: None,
             }),
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal/test.jsonl"),
+        ..common::session_config("test".into(), workspace, dir.join(".journal/test.jsonl"))
     }
 }
 

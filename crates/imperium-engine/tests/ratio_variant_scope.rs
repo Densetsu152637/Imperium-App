@@ -6,6 +6,8 @@
 //! session, calls by a name that is the engine's own, and sessions without a variant run as they
 //! did.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,8 +21,7 @@ use imperium_api::{
 use imperium_engine::ratio::{
     Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
-use imperium_engine::{ResolvedModel, Session, SessionConfig, SessionOptions};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_policy::permissions::{Permissions, SharedRules};
 use imperium_protocol::methods::ToolEdits;
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
@@ -62,10 +63,7 @@ async fn serve(name: &'static str, arguments: Value) -> String {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 /// Compiles a one-file user package.
@@ -322,52 +320,14 @@ async fn run(renames: &[(&str, &str)], tool: &'static str, frame: &str, caller: 
     };
     let session = Session::spawn_with(
         SessionConfig {
-            id: "s".into(),
-            workspace: Workspace::new(&root).unwrap().with_permissions(permissions),
-            model: Some(ResolvedModel {
-                spec: "fake:m".into(),
-                endpoint: Endpoint {
-                    base_url: url,
-                    api_key: None,
-                },
-                model: "m".into(),
-                pricing: None,
-                local: false,
-                context_window: None,
-                kind: "openai".into(),
-                reasoning: None,
-            }),
-            catalog: Vec::new(),
-            routing: imperium_config::RoutingSettings::default(),
-            clients: Default::default(),
-            local: None,
+            model: Some(common::openai_model("m", url)),
             tools: vec![Arc::new(Server(Arc::clone(&sent))) as Arc<dyn ToolProvider>],
-            notices: Vec::new(),
-            extensions: Default::default(),
-            memory: None,
-            context: None,
-            enforce: imperium_config::Enforce::Warn,
-            pre_approved: Vec::new(),
-            launcher: None,
-            resume: false,
-            resume_policy: imperium_engine::default_resume_policy(),
-            instructions: None,
-            personality: None,
             max_steps: 6,
-            loop_guard: Default::default(),
-            auto_compact: false,
-            auto_compact_at: None,
-            attended: true,
-            attachments: Default::default(),
-            auto_permissions: Default::default(),
-            harness: Default::default(),
-            background: None,
-            checkpoints: None,
-            budget_gate: None,
-            keep_agent_state: true,
-            effort: Default::default(),
-            knowledge: Default::default(),
-            journal_path: journal.path().join("s.jsonl"),
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(&root).unwrap().with_permissions(permissions),
+                journal.path().join("s.jsonl"),
+            )
         },
         options,
     )

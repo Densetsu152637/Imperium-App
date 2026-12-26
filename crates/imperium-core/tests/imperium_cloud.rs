@@ -2,6 +2,10 @@
 //! on `imperium:` runs against the fake gateway, budgets count the gateway's charge, the key
 //! goes only to the locked host, and with no `imperium` endpoint nothing connects (G1).
 
+mod common;
+
+use common::rpc::immediate_value as call;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +15,6 @@ use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::routing::post;
 use imperium_config::{CloudSecret, CloudSecrets, MemorySecrets, SecretStore};
 use imperium_core::{Connection, DaemonState};
-use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
@@ -100,21 +103,15 @@ async fn pass_through(
 /// A plain model server that answers "Done." and counts nothing: the daemon's default model in
 /// the tests that have no `imperium` endpoint.
 async fn plain_model() -> String {
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post(|| async {
-            let text = json!({"choices":[{"delta":{"content":"Done."}}]});
-            let usage = json!({"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":4}});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
-            )
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::http::serve_completions(|| async {
+        let text = json!({"choices":[{"delta":{"content":"Done."}}]});
+        let usage = json!({"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":4}});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await
 }
 
 struct Daemon {
@@ -158,18 +155,6 @@ fn daemon(config: &str, key: Option<&str>) -> Daemon {
         warnings,
         secrets,
         _home: home,
-    }
-}
-
-fn call(connection: &mut Connection, id: i64, method: &str, params: Value) -> Value {
-    let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let handled = connection.handle_text(&frame.to_string());
-    let Some(Response { outcome, .. }) = handled.response else {
-        panic!("no immediate reply to {method}");
-    };
-    match outcome {
-        Outcome::Result(value) => value,
-        Outcome::Error(error) => panic!("{method}: {error:?}"),
     }
 }
 

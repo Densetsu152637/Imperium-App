@@ -15,7 +15,7 @@ use windows_sys::Win32::Security::{
     OWNER_SECURITY_INFORMATION, PSID,
 };
 
-use super::{Descriptor, set_protected_dacl, take_wide, wide_path};
+use super::{Descriptor, current_user_sid, set_protected_dacl, take_wide, wide_path};
 
 /// The accounts trusted to change a machine-wide file: the system, the Administrators group and
 /// TrustedInstaller (which owns Windows' own folders).
@@ -72,6 +72,27 @@ impl Guard {
 ///
 /// When Windows cannot read the file's owner or permissions.
 pub fn other_writer(path: &Path, guard: Guard) -> io::Result<Option<String>> {
+    untrusted_access(path, guard.rights(), None)
+}
+
+/// Finds access outside the current user and host administrators. Contents must be private;
+/// ancestors may be readable but may not allow another account to swap the guarded path.
+///
+/// # Errors
+///
+/// When Windows cannot verify the owner or permissions.
+pub fn other_user_access(path: &Path, guard: Guard) -> io::Result<Option<String>> {
+    const FILE_READ_DATA: u32 = 0x1; // also FILE_LIST_DIRECTORY on a folder
+    const GENERIC_READ: u32 = 0x8000_0000;
+    let mut rights = guard.rights();
+    if guard == Guard::Contents {
+        rights |= FILE_READ_DATA | GENERIC_READ;
+    }
+    untrusted_access(path, rights, Some(&current_user_sid()?))
+}
+
+fn untrusted_access(path: &Path, rights: u32, user: Option<&str>) -> io::Result<Option<String>> {
+    let trusted = |sid: &str| TRUSTED.contains(&sid) || user == Some(sid);
     let wide = wide_path(path);
     let mut owner: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
@@ -96,7 +117,7 @@ pub fn other_writer(path: &Path, guard: Guard) -> io::Result<Option<String>> {
     }
     let _descriptor = Descriptor(descriptor);
     let owner = sid_text(owner)?;
-    if !TRUSTED.contains(&owner.as_str()) {
+    if !trusted(&owner) {
         return Ok(Some(format!("owner {owner}")));
     }
     if dacl.is_null() {
@@ -132,13 +153,13 @@ pub fn other_writer(path: &Path, guard: Guard) -> io::Result<Option<String>> {
                 (&raw mut (*allowed).SidStart).cast::<c_void>(),
             )
         };
-        if mask & guard.rights() == 0 {
+        if mask & rights == 0 {
             continue;
         }
         let sid = sid_text(sid)?;
         // CREATOR OWNER only means something when inherited; on the object itself it grants
         // nothing.
-        if !TRUSTED.contains(&sid.as_str()) && sid != "S-1-3-0" {
+        if !trusted(&sid) && sid != "S-1-3-0" {
             return Ok(Some(sid));
         }
     }
@@ -177,6 +198,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let found = other_writer(dir.path(), Guard::Contents).unwrap();
         assert!(found.is_some(), "{found:?}");
+    }
+
+    #[test]
+    fn permissive_user_owned_paths_are_not_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let sid = current_user_sid().unwrap();
+        let private = format!("D:P(A;OICI;FA;;;{sid})");
+        let permissive = format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;WD)");
+        set_protected_dacl(path, &permissive).unwrap();
+        for guard in [Guard::Contents, Guard::Ancestor] {
+            assert_eq!(
+                other_user_access(path, guard).unwrap().as_deref(),
+                Some("S-1-1-0"),
+            );
+        }
+        set_protected_dacl(path, &private).unwrap();
+        assert_eq!(other_user_access(path, Guard::Contents).unwrap(), None);
     }
 
     #[test]

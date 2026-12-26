@@ -4,6 +4,10 @@
 //! restored ahead of its next model call (`ensure_resident`), after a resume or a steer. The
 //! runtime is a fake that records what it was asked.
 
+mod common;
+
+use common::sse;
+
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -104,10 +108,6 @@ impl LocalModels for Runtime {
     }
 }
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// The first call reads a file slowly; the next answers.
 async fn model_server() -> String {
     server_calling("read_file", "{\"path\":\"a.txt\"}", 600).await
@@ -132,16 +132,11 @@ async fn server_calling(tool: &'static str, arguments: &'static str, delay_ms: u
             ([("content-type", "text/event-stream")], reply)
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(local: Arc<dyn LocalModels>, dir: &std::path::Path) -> Session {
     Session::spawn(SessionConfig {
-        id: "s".into(),
-        workspace: Workspace::new(dir).unwrap(),
         model: Some(ResolvedModel {
             spec: "llamacpp:q".into(),
             endpoint: Endpoint {
@@ -155,32 +150,8 @@ fn start(local: Arc<dyn LocalModels>, dir: &std::path::Path) -> Session {
             kind: "llamacpp".into(),
             reasoning: None,
         }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
         local: Some(local),
-        tools: Vec::new(),
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 6,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
         harness: imperium_config::HarnessSettings {
             dereference: imperium_config::HarnessMode::Off,
             state: imperium_config::HarnessMode::Off,
@@ -188,10 +159,11 @@ fn start(local: Arc<dyn LocalModels>, dir: &std::path::Path) -> Session {
             clarify: imperium_config::HarnessMode::Off,
             ..Default::default()
         },
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.join(".journal.jsonl"),
+        ..common::session_config(
+            "s".into(),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal.jsonl"),
+        )
     })
     .unwrap()
 }

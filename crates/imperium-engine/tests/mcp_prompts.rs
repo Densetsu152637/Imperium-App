@@ -4,6 +4,8 @@
 //! prompt says runs a tool, and a skill keeps its name over a prompt. Only a message the user
 //! typed is read this way: one an agent or the daemon wrote reaches the model as written.
 
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,10 +14,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::response::IntoResponse;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_extensions::Sources;
 use imperium_mcp::{Launch, McpTools, ServerSpec};
-use imperium_models::Endpoint;
 use imperium_protocol::session::{AgentEvent, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -56,10 +57,7 @@ async fn model(script: Vec<Option<(&'static str, Value)>>, seen: Arc<Mutex<Vec<S
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    url
+    common::serve_chat(app).await
 }
 
 fn start(config: &Path, project: &Path, model_url: String, mcp: McpTools) -> Session {
@@ -79,52 +77,15 @@ fn start(config: &Path, project: &Path, model_url: String, mcp: McpTools) -> Ses
     });
     assert!(extensions.notices.is_empty(), "{:?}", extensions.notices);
     Session::spawn(SessionConfig {
-        id: "prompts".into(),
-        workspace: Workspace::new(project).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", model_url)),
         tools: vec![Arc::new(mcp)],
-        notices: Vec::new(),
         extensions,
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 10,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: project.join(".journal.jsonl"),
+        ..common::session_config(
+            "prompts".into(),
+            Workspace::new(project).unwrap(),
+            project.join(".journal.jsonl"),
+        )
     })
     .unwrap()
 }

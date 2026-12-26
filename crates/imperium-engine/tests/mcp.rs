@@ -1,15 +1,18 @@
 //! An agent calls an MCP server's tools: an allowed tool runs without asking, another asks
 //! first, and a server that cannot start is reported as a notice.
 
+mod common;
+
+use common::sse;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
-use imperium_engine::{ResolvedModel, Session, SessionConfig};
+use imperium_engine::{Session, SessionConfig};
 use imperium_mcp::{Launch, McpTools, ServerSpec};
-use imperium_models::Endpoint;
 use imperium_protocol::session::{PermissionDecision, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -49,10 +52,6 @@ async fn mcp_server(calls: Arc<AtomicUsize>) -> String {
     format!("{}/mcp", serve(app).await)
 }
 
-fn sse(chunk: Value) -> String {
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
 /// A model that calls lookup, then delete, then answers; it records the tools it was offered.
 async fn model(offered: Arc<std::sync::Mutex<Vec<String>>>) -> String {
     let step = Arc::new(AtomicUsize::new(0));
@@ -90,25 +89,10 @@ async fn agents_call_mcp_tools_with_approval_rules() {
     let offered = Arc::new(std::sync::Mutex::new(Vec::new()));
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "mcp".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url: model(Arc::clone(&offered)).await,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model(
+            "model",
+            model(Arc::clone(&offered)).await,
+        )),
         tools: vec![Arc::new(McpTools::new(vec![
             ServerSpec {
                 read_only: Vec::new(),
@@ -136,31 +120,12 @@ async fn agents_call_mcp_tools_with_approval_rules() {
             },
         ]))],
         notices: vec!["hello from the daemon".into()],
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
-        checkpoints: None,
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "mcp".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     let mut events = session.subscribe();

@@ -7,13 +7,15 @@
 //! with its own pin; the reserved slots and a flood leave the owner a way in; and the calls only
 //! the local socket may make stay refused over it, with `-32010` on a server.
 
+mod common;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use imperium_config::{Config, DirectorySecrets, Layer, Paths, Settings, Source};
+use imperium_config::{DirectorySecrets, Paths, Settings};
 use imperium_core::DaemonState;
 use imperium_core::remote_tls::{self, RemoteTls, StartError};
 use imperium_protocol::PROTOCOL_VERSION;
@@ -29,19 +31,9 @@ use tokio_tungstenite::tungstenite::{self, Message};
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn settings(extra: &str) -> Settings {
-    Config::from_layers([
-        Layer::defaults(),
-        Layer::new(
-            Source::User("test".into()),
-            format!(
-                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n{extra}"
-            )
-            .parse()
-            .unwrap(),
-        ),
-    ])
-    .settings()
-    .unwrap()
+    common::config::settings(format!(
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://127.0.0.1:9/v1\"\n[workflow]\nenabled = false\n{extra}"
+    ))
 }
 
 /// A home with a secrets folder (as Docker secrets are) holding `secrets`.

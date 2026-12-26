@@ -3,6 +3,8 @@
 //! for it showed nothing meanwhile. A tool call, which could change a file, still waits for it,
 //! and so does the end of the turn.
 
+mod common;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -11,8 +13,7 @@ use std::time::Duration;
 use axum::routing::post;
 use axum::{Json, Router};
 use imperium_api::{StartFuture, ToolCheck, ToolContext, ToolFuture, ToolProvider, ToolSpec};
-use imperium_engine::{ResolvedModel, Session, SessionConfig, TurnCheckpoints};
-use imperium_models::Endpoint;
+use imperium_engine::{Session, SessionConfig, TurnCheckpoints};
 use imperium_protocol::session::{AgentEvent, SessionEvent};
 use imperium_tools::Workspace;
 use serde_json::{Value, json};
@@ -100,54 +101,17 @@ fn session_with(
     });
     let dir = tempfile::tempdir().unwrap();
     let session = Session::spawn(SessionConfig {
-        id: "checkpoint".into(),
-        workspace: Workspace::new(dir.path()).unwrap(),
-        model: Some(ResolvedModel {
-            spec: "fake:model".into(),
-            endpoint: Endpoint {
-                base_url,
-                api_key: None,
-            },
-            model: "model".into(),
-            pricing: None,
-            local: false,
-            context_window: None,
-            kind: "openai".into(),
-            reasoning: None,
-        }),
-        catalog: Vec::new(),
-        routing: imperium_config::RoutingSettings::default(),
-        clients: Default::default(),
-        local: None,
+        model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::new(Marker {
             order: Arc::clone(order),
         }) as Arc<dyn ToolProvider>],
-        notices: Vec::new(),
-        extensions: Default::default(),
-        memory: None,
-        context: None,
-        enforce: imperium_config::Enforce::Warn,
-        pre_approved: Vec::new(),
-        launcher: None,
-        resume: false,
-        resume_policy: imperium_engine::default_resume_policy(),
-        instructions: None,
-        personality: None,
         max_steps: 5,
-        loop_guard: Default::default(),
-        background: None,
         checkpoints: Some(checkpoints),
-        budget_gate: None,
-        auto_compact: false,
-        auto_compact_at: None,
-        attended: true,
-        attachments: Default::default(),
-        auto_permissions: Default::default(),
-        harness: Default::default(),
-        keep_agent_state: true,
-        effort: Default::default(),
-        knowledge: Default::default(),
-        journal_path: dir.path().join("journal.jsonl"),
+        ..common::session_config(
+            "checkpoint".into(),
+            Workspace::new(dir.path()).unwrap(),
+            dir.path().join("journal.jsonl"),
+        )
     })
     .unwrap();
     (session, release, dir)

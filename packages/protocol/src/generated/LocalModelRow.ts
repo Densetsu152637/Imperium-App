@@ -39,6 +39,10 @@ mmproj: string | null,
  */
 problem: string | null, 
 /**
+ * Why automatic loading is paused and how to retry it.
+ */
+recovery?: string, 
+/**
  * Why the model reads as one whose refusals were removed (abliterated, uncensored), such as
  * `the file name says "abliterated"`: it never decides auto-mode permissions unless the user
  * allows it. Absent when nothing says so.

@@ -6,6 +6,9 @@
 //! lazily) wakes nothing and does not flap the card. GitHub is the fake server, Git is real with
 //! a local bare repository as `origin`, and the model is a scripted server.
 
+mod common;
+
+#[path = "common/pr_world.rs"]
 mod pr_world;
 
 use pr_world::{Poll, REPO, Script, World, git};

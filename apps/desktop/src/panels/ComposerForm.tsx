@@ -1,0 +1,253 @@
+import { ArrowUp, ListPlus, Mic, Paperclip, X } from "lucide-react";
+import type { SendMode } from "@imperium/protocol";
+import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
+import { SlashPicker, slashOptionId } from "../components/SlashPicker";
+import { IconButton } from "../components/IconButton";
+import type { useSettings } from "../settings/settings";
+import { formatElapsed } from "../sessions/voice";
+import { sendKeyLabel } from "./composerSend";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
+import type { useComposerCompletions } from "./composerCompletions";
+import type { useComposerVoice } from "./composerVoice";
+
+type Voice = ReturnType<typeof useComposerVoice>;
+type Settings = ReturnType<typeof useSettings>;
+
+export function ComposerVoiceStatus({ ptt, now, dispatch }: Voice) {
+  return (
+    <>
+      {ptt.phase !== "idle" && (
+        <div className={`ptt-status ${ptt.phase}`} role="status">
+          {ptt.phase === "recording" && (
+            <>
+              <span className="ptt-dot" aria-hidden="true" /> Recording {formatElapsed(now - ptt.since)} · release to
+              transcribe, Esc to cancel
+            </>
+          )}
+          {ptt.phase === "transcribing" && "Transcribing…"}
+          {ptt.phase === "error" && (
+            <>
+              <span>{ptt.message}</span>
+              <IconButton icon={X} label="Dismiss" size="sm" onClick={() => dispatch({ type: "dismiss" })} />
+            </>
+          )}
+        </div>
+      )}
+
+    </>
+  );
+}
+
+function ComposerMic({ ptt, pttRef, dispatch, shortcut }: Voice & { shortcut: Settings["pushToTalkKey"] }) {
+  const recording = ptt.phase === "recording";
+  return (
+    <IconButton
+      icon={Mic}
+      label={recording ? "Recording: release to transcribe" : "Hold to talk"}
+      tooltip={
+        shortcut === "off"
+          ? "Hold to talk; release to transcribe into the message"
+          : `Hold to talk (or hold ${shortcut}); release to transcribe into the message`
+      }
+      className={`composer-tool mic${recording ? " recording" : ""}`}
+      aria-pressed={recording}
+      disabled={ptt.phase === "transcribing"}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        dispatch({ type: "press", at: Date.now() });
+      }}
+      onPointerUp={() => dispatch({ type: "release", at: Date.now() })}
+      onPointerCancel={() => dispatch({ type: "cancel" })}
+      onClick={(event) => {
+        // A keyboard click (no pointer) toggles: first starts, second transcribes.
+        if (event.detail !== 0) return;
+        dispatch(
+          pttRef.current.phase === "recording" ? { type: "release", at: Date.now() } : { type: "press", at: Date.now() },
+        );
+      }}
+    />
+
+  );
+}
+
+type MessageFieldProps = {
+  field: RefObject<HTMLTextAreaElement | null>;
+  draft: string;
+  placeholder: string;
+  setDraft: (text: string) => void;
+  completions: ReturnType<typeof useComposerCompletions>;
+  attachFiles: (files: File[]) => void;
+  send: (mode?: SendMode) => void;
+  sendKey: Settings["sendKey"];
+};
+
+function ComposerMessageField({ field, draft, placeholder, setDraft, completions, attachFiles, send, sendKey }: MessageFieldProps) {
+  const { pickerId, pickerOpen, found, picked, setPicked, chooseMention, setCaret,
+    slashOpen, slashChoices, slashPicked, setSlashPicked, chooseSlash } = completions;
+  return (
+    <>
+      {slashOpen && (
+        <SlashPicker
+          id={pickerId}
+          options={slashChoices}
+          index={Math.min(slashPicked, slashChoices.length - 1)}
+          onChoose={chooseSlash}
+          onHover={setSlashPicked}
+        />
+      )}
+      {pickerOpen && (
+        <MentionPicker
+          id={pickerId}
+          files={found.files}
+          index={picked}
+          truncated={found.truncated}
+          onChoose={chooseMention}
+          onHover={setPicked}
+        />
+      )}
+      <textarea
+        ref={field}
+        value={draft}
+        aria-label="Message"
+        placeholder={placeholder}
+        role={pickerOpen || slashOpen ? "combobox" : undefined}
+        aria-expanded={pickerOpen || slashOpen || undefined}
+        aria-controls={pickerOpen || slashOpen ? pickerId : undefined}
+        aria-activedescendant={
+          pickerOpen
+            ? mentionOptionId(pickerId, picked)
+            : slashOpen
+              ? slashOptionId(pickerId, Math.min(slashPicked, slashChoices.length - 1))
+              : undefined
+        }
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setCaret(event.target.selectionStart);
+        }}
+        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+        onPaste={(event) => {
+          const files = [...event.clipboardData.files];
+          if (files.length === 0) return;
+          event.preventDefault();
+          attachFiles(files);
+        }}
+        onKeyDown={(event) => handleMessageKey(event, completions, send, sendKey)}
+        rows={1}
+      />
+
+    </>
+  );
+}
+
+function handleMessageKey(
+  event: ReactKeyboardEvent<HTMLTextAreaElement>, completions: MessageFieldProps["completions"],
+  send: MessageFieldProps["send"], sendKey: MessageFieldProps["sendKey"],
+) {
+  const { mention, found, picked, pickerOpen, setPicked, setDismissed,
+    slashOpen, slashQuery, slashChoices, slashPicked, setSlashPicked, setSlashDismissed, chooseSlash, chooseMention } = completions;
+  if (slashOpen) {
+    const last = slashChoices.length - 1;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setSlashPicked((index) => (index + step < 0 ? last : index + step > last ? 0 : index + step));
+      return;
+    }
+    // Tab completes; Enter completes too unless the name is already whole, which sends it.
+    const chosen = slashChoices[Math.min(slashPicked, last)];
+    if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && chosen.name !== slashQuery)) {
+      event.preventDefault();
+      chooseSlash(chosen);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setSlashDismissed(true);
+      return;
+    }
+  }
+  if (pickerOpen && mention) {
+    const last = found.files.length - 1;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setPicked((index) => (index + step < 0 ? last : index + step > last ? 0 : index + step));
+      return;
+    }
+    if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+      event.preventDefault();
+      chooseMention(found.files[Math.min(picked, last)]);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setDismissed(mention.start);
+      return;
+    }
+  }
+  if (event.key !== "Enter") return;
+  const modified = event.ctrlKey || event.metaKey;
+  if (modified && event.shiftKey) {
+    event.preventDefault();
+    send("steer");
+    return;
+  }
+  const sends = sendKey === "enter" ? !event.shiftKey && !modified : modified;
+  if (sends) {
+    event.preventDefault();
+    send();
+  }
+}
+
+type FormProps = Omit<MessageFieldProps, "sendKey"> & {
+  picker: RefObject<HTMLInputElement | null>;
+  choose: () => Promise<void>;
+  voice: Voice;
+  settings: Pick<Settings, "sendKey" | "pushToTalkKey">;
+  busy: boolean;
+  ready: boolean;
+  offline: boolean;
+};
+
+export function ComposerForm({ picker, choose, voice, settings, busy, ready, offline, ...fieldProps }: FormProps) {
+  const { send, attachFiles } = fieldProps;
+  return (
+    <form
+      className="composer"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <IconButton
+        icon={Paperclip}
+        label="Attach files"
+        tooltip="Attach files (or paste, or drop them here)"
+        className="composer-tool"
+        onClick={() => void choose()}
+      />
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          attachFiles([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      <ComposerMessageField {...fieldProps} sendKey={settings.sendKey} />
+      <ComposerMic {...voice} shortcut={settings.pushToTalkKey} />
+      <IconButton
+        type="submit"
+        icon={busy ? ListPlus : ArrowUp}
+        label={busy ? "Queue" : "Send"}
+        tooltip={offline ? "Imperium Core is not connected" : `${busy ? "Queue for after this turn" : "Send"} (${sendKeyLabel(settings.sendKey)})`}
+        variant="primary"
+        className="send"
+        disabled={!ready || offline}
+      />
+    </form>
+  );
+}
