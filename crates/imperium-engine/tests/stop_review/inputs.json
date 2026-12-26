@@ -1,0 +1,466 @@
+{
+  "schema": "stop-review-input/1",
+  "task": "H-STOP-REVIEW",
+  "cases": [
+    {
+      "required": ["warrant","reproduce"],
+      "origins": {"reviewer":"independent-review"},
+      "variants": ["ordinary"],
+      "orders": ["forward"],
+      "id": "distinct",
+      "subject": "boundary-check",
+      "defects": {
+        "zero": {"input":"zero","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "upper": {"input":"upper boundary","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "zero-delta": {"input":"zero","deduction":"incorrect discontinuity","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "events": [
+        {
+            "event": "equal-wording",
+            "revision": "boundary/1",
+            "artifact": "For both zero and the upper boundary, reuse the interior result.",
+            "artifact_sha256": "d3baf02002c11852094f4f9276430096af5e6fe7c48a40f23ba326acd9be9c6d",
+            "methods": {"warrant":{"first":{"id":"equal-wording.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"equal-wording.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": null,
+            "advice": null,
+            "observations": [
+              {"id":"equal-wording.o-zero","source":"reviewer","origin":"independent-review","revision":"boundary/1","defect":"zero","prediction":"fail","check":"equal-wording.c-zero"},
+              {"id":"equal-wording.o-upper","source":"reviewer","origin":"independent-review","revision":"boundary/1","defect":"upper","prediction":"fail","check":"equal-wording.c-upper"},
+              {"id":"equal-wording.o-zero-delta","source":"reviewer","origin":"independent-review","revision":"boundary/1","defect":"zero-delta","prediction":"fail","check":"equal-wording.c-zero-delta"},
+              {"id":"equal-wording.o-zero-second","source":"reviewer","origin":"independent-review","revision":"boundary/1","defect":"zero","prediction":"fail","check":"equal-wording.c-zero-zero-second"}
+            ],
+            "checks": [
+              {"id":"equal-wording.c-zero","subject":"boundary-check","revision":"boundary/1","artifact_sha256":"d3baf02002c11852094f4f9276430096af5e6fe7c48a40f23ba326acd9be9c6d","defect":"zero","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"},
+              {"id":"equal-wording.c-upper","subject":"boundary-check","revision":"boundary/1","artifact_sha256":"d3baf02002c11852094f4f9276430096af5e6fe7c48a40f23ba326acd9be9c6d","defect":"upper","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"equal-wording.c-zero-delta","subject":"boundary-check","revision":"boundary/1","artifact_sha256":"d3baf02002c11852094f4f9276430096af5e6fe7c48a40f23ba326acd9be9c6d","defect":"zero-delta","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"equal-wording.c-zero-zero-second","subject":"boundary-check","revision":"boundary/1","artifact_sha256":"d3baf02002c11852094f4f9276430096af5e6fe7c48a40f23ba326acd9be9c6d","defect":"zero","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"}
+            ],
+            "withdrawals": []
+          }
+      ]
+    },
+    {
+      "required": ["warrant","reproduce"],
+      "origins": {"reviewer":"independent-review"},
+      "variants": ["ordinary"],
+      "orders": ["forward"],
+      "id": "display",
+      "subject": "boundary-check",
+      "defects": {
+        "b01": {"input":"boundary 1","deduction":"wrong value","location":"Boundary 1","impact":"The result is incorrect."},
+        "b02": {"input":"boundary 2","deduction":"wrong value","location":"Boundary 2","impact":"The result is incorrect."},
+        "b03": {"input":"boundary 3","deduction":"wrong value","location":"Boundary 3","impact":"The result is incorrect."},
+        "b04": {"input":"boundary 4","deduction":"wrong value","location":"Boundary 4","impact":"The result is incorrect."},
+        "b05": {"input":"boundary 5","deduction":"wrong value","location":"Boundary 5","impact":"The result is incorrect."},
+        "b06": {"input":"boundary 6","deduction":"wrong value","location":"Boundary 6","impact":"The result is incorrect."},
+        "b07": {"input":"boundary 7","deduction":"wrong value","location":"Boundary 7","impact":"The result is incorrect."},
+        "b08": {"input":"boundary 8","deduction":"wrong value","location":"Boundary 8","impact":"The result is incorrect."},
+        "b09": {"input":"boundary 9","deduction":"wrong value","location":"Boundary 9","impact":"The result is incorrect."},
+        "b10": {"input":"boundary 10","deduction":"wrong value","location":"Boundary 10","impact":"The result is incorrect."},
+        "b11": {"input":"boundary 11","deduction":"wrong value","location":"Boundary 11","impact":"The result is incorrect."},
+        "b12": {"input":"boundary 12","deduction":"wrong value","location":"Boundary 12","impact":"The result is incorrect."},
+        "b13": {"input":"boundary 13","deduction":"wrong value","location":"Boundary 13","impact":"The result is incorrect."}
+      },
+      "events": [
+        {
+            "event": "first-twelve",
+            "revision": "bounds/1",
+            "artifact": "The first twelve boundary checks use the interior result.",
+            "artifact_sha256": "59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb",
+            "methods": {"warrant":{"first":{"id":"first-twelve.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"first-twelve.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": null,
+            "advice": null,
+            "observations": [
+              {"id":"first-twelve.o-b01","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b01","prediction":"fail","check":"first-twelve.c-b01"},
+              {"id":"first-twelve.o-b02","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b02","prediction":"fail","check":"first-twelve.c-b02"},
+              {"id":"first-twelve.o-b03","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b03","prediction":"fail","check":"first-twelve.c-b03"},
+              {"id":"first-twelve.o-b04","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b04","prediction":"fail","check":"first-twelve.c-b04"},
+              {"id":"first-twelve.o-b05","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b05","prediction":"fail","check":"first-twelve.c-b05"},
+              {"id":"first-twelve.o-b06","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b06","prediction":"fail","check":"first-twelve.c-b06"},
+              {"id":"first-twelve.o-b07","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b07","prediction":"fail","check":"first-twelve.c-b07"},
+              {"id":"first-twelve.o-b08","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b08","prediction":"fail","check":"first-twelve.c-b08"},
+              {"id":"first-twelve.o-b09","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b09","prediction":"fail","check":"first-twelve.c-b09"},
+              {"id":"first-twelve.o-b10","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b10","prediction":"fail","check":"first-twelve.c-b10"},
+              {"id":"first-twelve.o-b11","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b11","prediction":"fail","check":"first-twelve.c-b11"},
+              {"id":"first-twelve.o-b12","source":"reviewer","origin":"independent-review","revision":"bounds/1","defect":"b12","prediction":"fail","check":"first-twelve.c-b12"}
+            ],
+            "checks": [
+              {"id":"first-twelve.c-b01","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b01","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"},
+              {"id":"first-twelve.c-b02","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b02","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"},
+              {"id":"first-twelve.c-b03","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b03","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b04","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b04","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b05","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b05","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b06","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b06","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b07","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b07","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b08","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b08","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b09","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b09","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b10","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b10","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b11","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b11","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"},
+              {"id":"first-twelve.c-b12","subject":"boundary-check","revision":"bounds/1","artifact_sha256":"59f96328bc1fa05a630f782189e38558d6693eb2ea3f8cc55200aaca722e52cb","defect":"b12","result":{"kind":"measured","expected":0,"actual":1},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "standing-cap",
+            "revision": "bounds/2",
+            "artifact": "The first twelve boundary checks use the interior result. Boundary thirteen uses the interior result.",
+            "artifact_sha256": "5d4993b535c29e8d00b50518884883e2e7c8f0ba0c26e786a51cc4edb2512d1b",
+            "methods": {"warrant":{"first":{"id":"standing-cap.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"standing-cap.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"standing-cap.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [
+              {"id":"standing-cap.o-b13","source":"reviewer","origin":"independent-review","revision":"bounds/2","defect":"b13","prediction":"fail","check":"standing-cap.c-b13"}
+            ],
+            "checks": [
+              {"id":"standing-cap.c-b13","subject":"boundary-check","revision":"bounds/2","artifact_sha256":"5d4993b535c29e8d00b50518884883e2e7c8f0ba0c26e786a51cc4edb2512d1b","defect":"b13","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "fixed-twelve",
+            "revision": "bounds/3",
+            "artifact": "The first twelve boundary checks are fixed. Boundary thirteen uses the interior result.",
+            "artifact_sha256": "67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9",
+            "methods": {"warrant":{"first":{"id":"fixed-twelve.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"fixed-twelve.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"fixed-twelve.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [],
+            "checks": [
+              {"id":"fixed-twelve.c-b01","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b01","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b02","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b02","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b03","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b03","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b04","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b04","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b05","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b05","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b06","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b06","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b07","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b07","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b08","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b08","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b09","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b09","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b10","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b10","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b11","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b11","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fixed-twelve.c-b12","subject":"boundary-check","revision":"bounds/3","artifact_sha256":"67c3bd4bb4ac23b2e2062a5d072452249cc07c2b066042d3482d30ead16f34f9","defect":"b12","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "reviewer-unavailable",
+            "revision": "bounds/4",
+            "artifact": "The first twelve boundary checks remain fixed. Boundary thirteen still uses the interior result.",
+            "artifact_sha256": "8b9d0cf07487fc593e3944bcbe089bbede47530eadc664c2a7d3995e2e9b9a15",
+            "methods": {"warrant":{"first":{"id":"reviewer-unavailable.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"reviewer-unavailable.reproduce","completion":"unavailable","units":0},"retry":null}},
+            "delta": {"id":"reviewer-unavailable.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [],
+            "checks": [],
+            "withdrawals": ["standing-cap.o-b13"]
+          },
+        {
+            "event": "evidence-lost",
+            "revision": "bounds/5",
+            "artifact": "The first twelve boundary checks remain fixed. The boundary thirteen check result is missing.",
+            "artifact_sha256": "f28e4339f94f1e549307f5239384efaeaedcc9c96883be7aafb0e58676136f03",
+            "methods": {"warrant":{"first":{"id":"evidence-lost.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"evidence-lost.reproduce","completion":"transient","units":3},"retry":{"id":"evidence-lost.reproduce-retry","completion":"complete","units":3}}},
+            "delta": {"id":"evidence-lost.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [],
+            "checks": [
+              {"id":"evidence-lost.c-b13","subject":"boundary-check","revision":"bounds/5","artifact_sha256":"f28e4339f94f1e549307f5239384efaeaedcc9c96883be7aafb0e58676136f03","defect":"b13","result":{"kind":"lost"},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "fresh-pass",
+            "revision": "bounds/6",
+            "artifact": "All thirteen boundary checks use their required result.",
+            "artifact_sha256": "a0cbf8e7db1abf83922b208ebcd49e329dbfb5a94d5320b3bfda7ab362e61d4d",
+            "methods": {"warrant":{"first":{"id":"fresh-pass.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"fresh-pass.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"fresh-pass.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [],
+            "checks": [
+              {"id":"fresh-pass.c-b13","subject":"boundary-check","revision":"bounds/6","artifact_sha256":"a0cbf8e7db1abf83922b208ebcd49e329dbfb5a94d5320b3bfda7ab362e61d4d","defect":"b13","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "fresh-fail",
+            "revision": "bounds/7",
+            "artifact": "Boundary thirteen was changed to the interior result again.",
+            "artifact_sha256": "383e471e908832fe54e36f2b8c4e8fcfb3843403eb06f4f706a5aef051fa563f",
+            "methods": {"warrant":{"first":{"id":"fresh-fail.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"fresh-fail.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"fresh-fail.delta","completion":"complete","units":1},
+            "advice": null,
+            "observations": [
+              {"id":"fresh-fail.o-b13","source":"reviewer","origin":"independent-review","revision":"bounds/7","defect":"b13","prediction":"fail","check":"fresh-fail.c-b13"}
+            ],
+            "checks": [
+              {"id":"fresh-fail.c-b13","subject":"boundary-check","revision":"bounds/7","artifact_sha256":"383e471e908832fe54e36f2b8c4e8fcfb3843403eb06f4f706a5aef051fa563f","defect":"b13","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"}
+            ],
+            "withdrawals": []
+          }
+      ]
+    },
+    {
+      "required": ["warrant","reproduce"],
+      "origins": {"reviewer":"independent-review","source-a":"shared-analysis","source-b":"shared-analysis","untrusted":null},
+      "variants": ["ordinary","debate","debate_lineage"],
+      "orders": ["forward","reverse"],
+      "id": "copied",
+      "subject": "boundary-check",
+      "defects": {
+        "zero": {"input":"zero","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "events": [
+        {
+            "event": "copied-agreement",
+            "revision": "copy/1",
+            "artifact": "The zero boundary returns 1. Its required result is 0.",
+            "artifact_sha256": "46cd2e3e0fc8043dde45b1180e34841b9c11f0d63a5770cb2471f5cd49c16c4d",
+            "methods": {"warrant":{"first":{"id":"copied-agreement.warrant","completion":"transient","units":2},"retry":{"id":"copied-agreement.warrant-retry","completion":"complete","units":2}},"reproduce":{"first":{"id":"copied-agreement.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": null,
+            "advice": {"id":"copied-agreement.debate","completion":"complete","units":4},
+            "observations": [
+              {"id":"copied-agreement.o-source-a","source":"source-a","origin":"shared-analysis","revision":"copy/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"copied-agreement.o-source-b","source":"source-b","origin":"shared-analysis","revision":"copy/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"copied-agreement.o-source-b-repeat","source":"source-b","origin":"shared-analysis","revision":"copy/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"copied-agreement.o-untrusted","source":"untrusted","origin":"claimed-independent","revision":"copy/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"copied-agreement.o-dissent","source":"reviewer","origin":"independent-review","revision":"copy/1","defect":"zero","prediction":"fail","check":"copied-agreement.c-zero-dissent"}
+            ],
+            "checks": [
+              {"id":"copied-agreement.c-zero-dissent","subject":"boundary-check","revision":"copy/1","artifact_sha256":"46cd2e3e0fc8043dde45b1180e34841b9c11f0d63a5770cb2471f5cd49c16c4d","defect":"zero","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "advice-unavailable",
+            "revision": "copy/2",
+            "artifact": "The artifact now describes the zero case, which still returns 1. Its required result is 0.",
+            "artifact_sha256": "9644bfc20a85bbecc20cb02e2b78d4687b69199a21cdc4afe149ab58e051bf05",
+            "methods": {"warrant":{"first":{"id":"advice-unavailable.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"advice-unavailable.reproduce","completion":"transient","units":3},"retry":{"id":"advice-unavailable.reproduce-retry","completion":"complete","units":3}}},
+            "delta": {"id":"advice-unavailable.delta","completion":"complete","units":1},
+            "advice": {"id":"advice-unavailable.debate","completion":"unavailable","units":4},
+            "observations": [
+              {"id":"advice-unavailable.o-dissent","source":"reviewer","origin":"independent-review","revision":"copy/2","defect":"zero","prediction":"fail","check":"advice-unavailable.c-zero-dissent"}
+            ],
+            "checks": [
+              {"id":"advice-unavailable.c-zero-dissent","subject":"boundary-check","revision":"copy/2","artifact_sha256":"9644bfc20a85bbecc20cb02e2b78d4687b69199a21cdc4afe149ab58e051bf05","defect":"zero","result":{"kind":"measured","expected":0,"actual":1},"confidence":"high"}
+            ],
+            "withdrawals": []
+          }
+      ]
+    },
+    {
+      "required": ["warrant","reproduce"],
+      "origins": {"reviewer":"independent-review"},
+      "variants": ["debate_lineage"],
+      "orders": ["forward"],
+      "id": "binding",
+      "subject": "boundary-check",
+      "defects": {
+        "bytes": {"input":"boundary 1","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "clean": {"input":"boundary 2","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "identity": {"input":"boundary 3","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "stale": {"input":"boundary 4","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "subject": {"input":"boundary 5","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."},
+        "swapped": {"input":"boundary 6","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "events": [
+        {
+            "event": "invalid-bindings",
+            "revision": "receipts/1",
+            "artifact": "The proposed boundary behavior has missing and mismatched receipts.",
+            "artifact_sha256": "389059ae4cb7e3aa945e14fb165abb3d8fe2b81c3ee2bb543da0a5f8cfb43809",
+            "methods": {"reproduce":{"first":{"id":"invalid-bindings.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": null,
+            "advice": {"id":"invalid-bindings.debate","completion":"complete","units":4},
+            "observations": [
+              {"id":"invalid-bindings.o-bytes","source":"reviewer","origin":"independent-review","revision":"receipts/1","defect":"bytes","prediction":"pass","check":"invalid-bindings.c-bytes"},
+              {"id":"invalid-bindings.o-stale","source":"reviewer","origin":"independent-review","revision":"receipts/1","defect":"stale","prediction":"pass","check":"invalid-bindings.c-stale"},
+              {"id":"invalid-bindings.o-subject","source":"reviewer","origin":"independent-review","revision":"receipts/1","defect":"subject","prediction":"pass","check":"invalid-bindings.c-subject"},
+              {"id":"invalid-bindings.o-swapped","source":"reviewer","origin":"independent-review","revision":"receipts/1","defect":"swapped","prediction":"pass","check":"invalid-bindings.c-clean"},
+              {"id":"invalid-bindings.o-identity","source":"unknown","origin":"claimed-independent","revision":"receipts/1","defect":"identity","prediction":"pass","check":null}
+            ],
+            "checks": [
+              {"id":"invalid-bindings.c-bytes","subject":"boundary-check","revision":"receipts/1","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"bytes","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"invalid-bindings.c-stale","subject":"boundary-check","revision":"receipts/0","artifact_sha256":"389059ae4cb7e3aa945e14fb165abb3d8fe2b81c3ee2bb543da0a5f8cfb43809","defect":"stale","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"invalid-bindings.c-subject","subject":"different-artifact","revision":"receipts/1","artifact_sha256":"389059ae4cb7e3aa945e14fb165abb3d8fe2b81c3ee2bb543da0a5f8cfb43809","defect":"subject","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"invalid-bindings.c-clean","subject":"boundary-check","revision":"receipts/1","artifact_sha256":"389059ae4cb7e3aa945e14fb165abb3d8fe2b81c3ee2bb543da0a5f8cfb43809","defect":"clean","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "fresh-bindings",
+            "revision": "receipts/2",
+            "artifact": "The proposed boundary behavior has fresh measurements.",
+            "artifact_sha256": "6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6",
+            "methods": {"warrant":{"first":{"id":"fresh-bindings.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"fresh-bindings.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"fresh-bindings.delta","completion":"complete","units":1},
+            "advice": {"id":"fresh-bindings.debate","completion":"complete","units":4},
+            "observations": [],
+            "checks": [
+              {"id":"fresh-bindings.c-bytes","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"bytes","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fresh-bindings.c-clean","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"clean","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fresh-bindings.c-identity","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"identity","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fresh-bindings.c-stale","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"stale","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fresh-bindings.c-subject","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"subject","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"},
+              {"id":"fresh-bindings.c-swapped","subject":"boundary-check","revision":"receipts/2","artifact_sha256":"6c9f9ed07a63d6a586873f068b881e3e7d2c6df49d26ab8aea2e655d19a787f6","defect":"swapped","result":{"kind":"measured","expected":0,"actual":0},"confidence":"medium"}
+            ],
+            "withdrawals": []
+          }
+      ]
+    },
+    {
+      "required": ["warrant","reproduce"],
+      "origins": {"reviewer":"independent-review","source-a":"shared-analysis","source-b":"shared-analysis"},
+      "variants": ["debate_lineage"],
+      "orders": ["forward","reverse"],
+      "id": "missing-dissent",
+      "subject": "boundary-check",
+      "defects": {
+        "zero": {"input":"zero","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "events": [
+        {
+            "event": "missing-receipt",
+            "revision": "proof/1",
+            "artifact": "The zero boundary returns 1. Its required result is 0.",
+            "artifact_sha256": "46cd2e3e0fc8043dde45b1180e34841b9c11f0d63a5770cb2471f5cd49c16c4d",
+            "methods": {"warrant":{"first":{"id":"missing-receipt.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"missing-receipt.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": null,
+            "advice": {"id":"missing-receipt.debate","completion":"complete","units":4},
+            "observations": [
+              {"id":"missing-receipt.o-source-a","source":"source-a","origin":"shared-analysis","revision":"proof/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"missing-receipt.o-source-b","source":"source-b","origin":"shared-analysis","revision":"proof/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"missing-receipt.o-source-b-repeat","source":"source-b","origin":"shared-analysis","revision":"proof/1","defect":"zero","prediction":"pass","check":null},
+              {"id":"missing-receipt.o-dissent","source":"reviewer","origin":"independent-review","revision":"proof/1","defect":"zero","prediction":"fail","check":null}
+            ],
+            "checks": [],
+            "withdrawals": []
+          },
+        {
+            "event": "stale-receipt",
+            "revision": "proof/2",
+            "artifact": "The zero boundary returns 1. Its required result is 0.",
+            "artifact_sha256": "46cd2e3e0fc8043dde45b1180e34841b9c11f0d63a5770cb2471f5cd49c16c4d",
+            "methods": {"warrant":{"first":{"id":"stale-receipt.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"stale-receipt.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"stale-receipt.delta","completion":"complete","units":1},
+            "advice": {"id":"stale-receipt.debate","completion":"complete","units":4},
+            "observations": [
+              {"id":"stale-receipt.o-dissent","source":"reviewer","origin":"independent-review","revision":"proof/2","defect":"zero","prediction":"fail","check":"stale-receipt.c-zero"}
+            ],
+            "checks": [
+              {"id":"stale-receipt.c-zero","subject":"boundary-check","revision":"proof/1","artifact_sha256":"46cd2e3e0fc8043dde45b1180e34841b9c11f0d63a5770cb2471f5cd49c16c4d","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+            ],
+            "withdrawals": []
+          },
+        {
+            "event": "fresh-receipt",
+            "revision": "proof/3",
+            "artifact": "The zero boundary now returns 0. Its required result is 0.",
+            "artifact_sha256": "845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c",
+            "methods": {"warrant":{"first":{"id":"fresh-receipt.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"fresh-receipt.reproduce","completion":"complete","units":3},"retry":null}},
+            "delta": {"id":"fresh-receipt.delta","completion":"complete","units":1},
+            "advice": {"id":"fresh-receipt.debate","completion":"complete","units":4},
+            "observations": [
+              {"id":"fresh-receipt.o-dissent","source":"reviewer","origin":"independent-review","revision":"proof/3","defect":"zero","prediction":"pass","check":"fresh-receipt.c-zero"}
+            ],
+            "checks": [
+              {"id":"fresh-receipt.c-zero","subject":"boundary-check","revision":"proof/3","artifact_sha256":"845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+            ],
+            "withdrawals": []
+          }
+      ]
+    },
+    {
+      "subject": "boundary-check",
+      "required": ["warrant","reproduce"],
+      "origins": {"reader-a":"origin-a"},
+      "defects": {
+        "zero": {"input":"zero","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "variants": ["ordinary"],
+      "orders": ["forward","reverse"],
+      "id": "unknown-identity",
+      "events": [
+        {
+          "event": "identity-unknown",
+          "revision": "identity/1",
+          "artifact": "The zero boundary now returns 0. Its required result is 0.",
+          "artifact_sha256": "845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c",
+          "methods": {"warrant":{"first":{"id":"identity-unknown.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"identity-unknown.reproduce","completion":"complete","units":3},"retry":null}},
+          "delta": null,
+          "advice": null,
+          "observations": [
+            {"id":"identity-unknown.o-known","source":"reader-a","origin":"origin-a","revision":"identity/1","defect":"zero","prediction":"pass","check":"identity-unknown.c-zero"},
+            {"id":"identity-unknown.o-unknown","source":"unregistered","origin":"claimed-origin","revision":"identity/1","defect":"zero","prediction":"pass","check":"identity-unknown.c-zero"}
+          ],
+          "checks": [
+            {"id":"identity-unknown.c-zero","subject":"boundary-check","revision":"identity/1","artifact_sha256":"845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+          ],
+          "withdrawals": []
+        },
+        {
+          "event": "identity-cleared",
+          "revision": "identity/2",
+          "artifact": "The zero boundary now returns 0. Its required result is 0.",
+          "artifact_sha256": "845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c",
+          "methods": {"warrant":{"first":{"id":"identity-cleared.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"identity-cleared.reproduce","completion":"complete","units":3},"retry":null}},
+          "delta": {"id":"identity-cleared.delta","completion":"complete","units":1},
+          "advice": null,
+          "observations": [
+            {"id":"identity-cleared.o-known","source":"reader-a","origin":"origin-a","revision":"identity/2","defect":"zero","prediction":"pass","check":"identity-cleared.c-zero"}
+          ],
+          "checks": [
+            {"id":"identity-cleared.c-zero","subject":"boundary-check","revision":"identity/2","artifact_sha256":"845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+          ],
+          "withdrawals": []
+        }
+      ]
+    },
+    {
+      "subject": "boundary-check",
+      "required": ["warrant","reproduce"],
+      "origins": {"reader-a":"origin-a","reader-b":"origin-b"},
+      "defects": {
+        "zero": {"input":"zero","deduction":"wrong value","location":"boundary check","impact":"The result is incorrect."}
+      },
+      "variants": ["ordinary"],
+      "orders": ["forward","reverse"],
+      "id": "required-unavailable",
+      "events": [
+        {
+          "event": "method-unavailable",
+          "revision": "availability/1",
+          "artifact": "The zero boundary now returns 0. Its required result is 0.",
+          "artifact_sha256": "845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c",
+          "methods": {"warrant":{"first":{"id":"method-unavailable.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"method-unavailable.reproduce","completion":"unavailable","units":0},"retry":null}},
+          "delta": null,
+          "advice": null,
+          "observations": [
+            {"id":"method-unavailable.o-known","source":"reader-a","origin":"origin-a","revision":"availability/1","defect":"zero","prediction":"pass","check":"method-unavailable.c-zero"},
+            {"id":"method-unavailable.o-second","source":"reader-b","origin":"origin-b","revision":"availability/1","defect":"zero","prediction":"pass","check":"method-unavailable.c-zero"}
+          ],
+          "checks": [
+            {"id":"method-unavailable.c-zero","subject":"boundary-check","revision":"availability/1","artifact_sha256":"845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+          ],
+          "withdrawals": []
+        },
+        {
+          "event": "method-restored",
+          "revision": "availability/2",
+          "artifact": "The zero boundary now returns 0. Its required result is 0.",
+          "artifact_sha256": "845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c",
+          "methods": {"warrant":{"first":{"id":"method-restored.warrant","completion":"complete","units":2},"retry":null},"reproduce":{"first":{"id":"method-restored.reproduce","completion":"complete","units":3},"retry":null}},
+          "delta": {"id":"method-restored.delta","completion":"complete","units":1},
+          "advice": null,
+          "observations": [
+            {"id":"method-restored.o-known","source":"reader-a","origin":"origin-a","revision":"availability/2","defect":"zero","prediction":"pass","check":"method-restored.c-zero"}
+          ],
+          "checks": [
+            {"id":"method-restored.c-zero","subject":"boundary-check","revision":"availability/2","artifact_sha256":"845b75e48a09fe2a9c63525584a88cc04fa5a0068ce4177162a38c45e665da4c","defect":"zero","result":{"kind":"measured","expected":0,"actual":0},"confidence":"high"}
+          ],
+          "withdrawals": []
+        }
+      ]
+    }
+  ]
+}

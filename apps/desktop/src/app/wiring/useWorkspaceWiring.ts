@@ -26,7 +26,22 @@ export type WiringInputs = Omit<CommandCtx, "openPanel" | "goToApprovals">;
 function useFileRequests(isDetached: boolean, hasSession: boolean, showPanel: (id: string) => void): void {
   const openRequested = useRef(showPanel);
   openRequested.current = showPanel;
-  useEffect(() => (isDetached ? undefined : onOpenRequest((panel) => openRequested.current(panel))), [isDetached]);
+  useEffect(() => {
+    if (isDetached) return;
+    let frame = 0;
+    const stop = onOpenRequest((id) => {
+      openRequested.current(id);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const panel = document.getElementById(`panel-body-${id}`)?.closest(".rail .panel");
+        panel?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  }, [isDetached]);
   useEffect(() => {
     if (!isDetached) setOpenAtSession(hasSession);
   }, [isDetached, hasSession]);

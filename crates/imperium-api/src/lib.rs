@@ -30,8 +30,8 @@ pub use chat::{BillingCurrency, Charged, ChatMessage, FunctionCall, ToolCall, To
 pub use effort::{Effort, UnknownEffort, reasoning_by_name, reasoning_from_tags, template_reasons};
 pub use load::{Load, LoadView};
 pub use local::{
-    AcquireError, AcquireFuture, Availability, LoadedFuture, LocalLease, LocalModels,
-    LocalPresence, LocalRequest, LocalWait, Priority, ResumeFuture, SuspendFuture,
+    AcquireError, AcquireFuture, Availability, LoadedFuture, LocalFailureReporter, LocalLease,
+    LocalModels, LocalPresence, LocalRequest, LocalWait, Priority, ResumeFuture, SuspendFuture,
     UNUSABLE_MODEL_MARKER, holder, holder_session,
 };
 pub use permissions::{

@@ -21,6 +21,7 @@ serde_json = "1.0.154"
 sha2 = "0.11.1"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 tar = "0.4.46"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.1"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time", "process", "macros", "net", "fs", "io-util"] }
@@ -51,5 +52,4 @@ imperium-engine = { path = "../imperium-engine" }
 imperium-models = { path = "../imperium-models" }
 imperium-protocol = { path = "../imperium-protocol" }
 imperium-tools = { path = "../imperium-tools" }
-tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "test-util"] }

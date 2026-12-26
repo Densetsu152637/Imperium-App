@@ -284,7 +284,37 @@ test.describe("the merged list in its own window", () => {
     await expect
       .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("imperium.store.layout") ?? "{}").collapsedProjects))
       .toEqual(["env-demo"]);
-    await panel(own, "Projects").getByRole("button", { name: "Dock", exact: true }).click();
+    const dock = panel(own, "Projects").getByRole("button", { name: "Dock", exact: true });
+    const dockClickKey = `imperium.e2e.projects.dock.${crypto.randomUUID()}`;
+    // Closing the popup also docks through pagehide. Record the pointer click before React can close it.
+    await dock.evaluate((button, key) => {
+      button.addEventListener("click", (event) => {
+        if (event.isTrusted && event instanceof MouseEvent && event.detail > 0) {
+          localStorage.setItem(key, "clicked");
+        }
+      }, { capture: true });
+    }, dockClickKey);
+
+    expect(own.isClosed(), "The Projects popup is open before clicking Dock").toBe(false);
+    const [closed, clicked] = await Promise.allSettled([
+      own.waitForEvent("close", { timeout: 5_000 }),
+      dock.click(),
+    ]);
+    // The press can close its own target before Playwright acknowledges the click.
+    if (clicked.status === "rejected") {
+      const error: unknown = clicked.reason;
+      if (!(error instanceof Error) ||
+          !/^locator\.click: Target page, context or browser has been closed(?:\r?\n|$)/.test(error.message)) {
+        throw error;
+      }
+    }
+    if (closed.status === "rejected") throw closed.reason;
+
+    await expect
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), dockClickKey), {
+        message: "A trusted pointer click reached the popup's Dock button",
+      })
+      .toBe("clicked");
     await expect(panel(page, "Projects").getByRole("button", { name: "Sessions in demo", exact: true })).toHaveAttribute("aria-expanded", "false");
   });
 });

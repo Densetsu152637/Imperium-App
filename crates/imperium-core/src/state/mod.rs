@@ -279,6 +279,7 @@ pub struct DaemonState {
     environments: Environments,
     /// Set at start when there are model folders, or after the first download.
     local: OnceLock<LocalRuntime>,
+    local_start_closed: Mutex<bool>,
     downloads: Downloads,
     bench: Bench,
     /// The latest llama.cpp runtime pack installation (`runtime.install`).
@@ -486,6 +487,7 @@ impl DaemonState {
             eval_as_user_tcp: std::sync::atomic::AtomicBool::new(false),
             environments,
             local: local.map(OnceLock::from).unwrap_or_default(),
+            local_start_closed: Mutex::default(),
             downloads: Downloads::default(),
             bench: Bench::default(),
             runtime_install: Mutex::new(None),

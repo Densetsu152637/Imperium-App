@@ -2913,7 +2913,9 @@ environment folder and none of the launcher's environment.
   returns an unconfined command, and there is no setting that runs the server without the
   sandbox. The desktop `deb` and `rpm` packages depend on `bubblewrap`.
 - **Tests.** `crates/imperium-tools/tests/confine.rs` runs a probe program under the profile
-  (Linux, macOS and Windows, with `IMPERIUM_REQUIRE_CONFINE=1` in CI so a missing sandbox fails). The
+  on Linux, macOS and Windows. The CI `rust` job sets `IMPERIUM_REQUIRE_CONFINE=1` on all three
+  runners, so an unavailable sandbox fails the tests. On Windows this includes failures to set
+  up the AppContainer or grant it access to the test fixture. The
   probe and a copy of itself that it starts must fail to read a canary in the home folder, the
   workspace or the data folder, to write outside the temporary folder (the environment folder
   included), to connect to a loopback or

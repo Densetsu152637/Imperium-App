@@ -20,6 +20,7 @@ Steps
 | 10 | Project layout | Row "Project layout": "Save as project layout" / "Use global layout" | The environment gets its own layout (titlebar badge "Project layout", title "<env> uses its own layout; Settings -> Panels switches back to the global one"); a repo layout shows the badge "Repo layout" (title "...from .imperium/layout.json in the repository...") or "Repo layout ignored" with the reason |
 | 11 | Reset | "Reset layout" (also in Data and storage) | Defaults restored (Files starts closed) |
 | 12 | Narrow window | Resize below the column minimums | A window exactly as wide as the minimums (220 + 360 + 280) still shows every column: the gutter comes out of the sheets, not the minimums. Narrower, panels move into sheets with a close button ("Close <label>"); titlebar "More panels" reaches the rest. Below 600 px "Edit layout" is dimmed but focusable (aria-disabled); pressing it shows the toast "Editing the layout needs a window at least 600 px wide. Widen the window, then try again." and no editor opens |
+| 13 | Reach each open panel | At 700 px high, scroll a crowded side rail, then drag a divider between two open panels and reopen the app at the same height | Each open body has room for a complete line or control. The rail scrolls to panels below the fold. Dragging grows the panel above the divider, adding rail scroll height when the next panel is already at its minimum. The resized height is restored on reopening. Resting bodies show complete lines and controls at their lower edge. |
 
 Settings covered here (app settings / local layout documents)
 Panel visibility, layout and detached windows are stored in the layout document (not in `AppSettings`); `restoreSession` is exercised in SHL-06.
@@ -36,16 +37,19 @@ Edge and error branches
 | 9 | Preset names a panel that does not exist | Skipped with a note |
 | 10 | Repo layout file malformed | "Repo layout ignored" badge with the reason |
 | 12 | Sheet open and Esc | Closes the sheet and returns focus to the opener |
+| 13 | Resources starts with a watchdog warning taller than its body | The body shows complete warning lines from the top. Scroll inside Resources to read the rest. |
+| 13 | A crowded rail starts Approvals with a tall pending card | The summary starts with a complete line. Scroll inside the panel to read the rest and reach Allow or Deny. |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
 | 1-2 | Switches reachable | each named by the panel | n/a | stays |
 | 5-6 | Moving panels must be possible without a mouse (record the keys; failure = finding) | handles named | drop targets visible beyond colour | focus remains on the moved panel |
 | 12 | Sheet is a dialog with a focus trap | "Close <label>" button | sheet scrim contrast | returns to the opener |
+| 13 | Tab to a control below the fold | Control keeps its accessible name | focus ring visible | Rail scrolls the focused control into view |
 
 Variants
 
-- 1440x900, 1024x700, 860x900 (the exact fit), 560x800; light/dark; reduced transparency (the sheets are solid and the gutter shows the flat background); reduced motion (no sliding sheets).
+- 1440, 1200 and 860 px wide at 900 and 700 px high for stacked panels. Also 1024x700 and 560x800; light/dark; reduced transparency (the sheets are solid and the gutter shows the flat background); reduced motion (no sliding sheets).
 
 What changed
 
@@ -56,3 +60,4 @@ What changed
 - 2026-12-22 UIX/3/fix-r1: step 5: the editor's bar and its Windows strip are sheets with the gutter, a pane's edge and a solid fill (no text on the backdrop, no full-width rule under the strip). Walk step 5 and 7 in light, dark and reduced. The journey's screenshots now include 860x900.
 - 2026-12-22 UIX/3/walk-fix-r1: the default window at 1440 px: a side panel's empty-state hint has its panel's whole width (the gutter had narrowed the side column, the hints wrapped, and the second line was cut). Still cut: a hint that needs two lines in a stacked panel about 92 px high (Telemetry at 1440 px; most at 860 px), as before UIX/3.
 - 2026-12-22 UIX/3/walk-fix-r2: stacked side panels at 1440, 1200 and 860 px by 900 and 700 px: an empty state, and a bar or card beside one, is shown whole or left out (title first, then a hint with all its lines, then the action), so the note above about hints still cut no longer holds. At 860 px Preview's two-row address bar does not fit and its panel is blank until it has room or the keyboard reaches the field. A panel with content (Resources' meters, Usage's budgets) scrolls and can still meet its body's edge mid-line. Walked in chromium at 1440 and 860 px.
+- 2026-12-26 APP-752: open panels keep room for useful content, including in a short window with a crowded rail. A link scrolls its destination panel into view. Step 13 covers rail scrolling, keyboard focus and divider resizing.

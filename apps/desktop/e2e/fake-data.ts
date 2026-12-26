@@ -418,31 +418,53 @@ export function localModel(id: string, loaded: boolean): LocalModelRow {
  * progress), and a test that loads it (`models.test`). Each step finishes as soon as it is asked
  * for. Returns the state, as it changes.
  */
-export function fakeLocalModels(daemon: FakeDaemon): { on: boolean; runtimeInstalled: boolean; models: LocalModelRow[] } {
-  const state = { on: false, runtimeInstalled: false, models: [] as LocalModelRow[] };
+export function fakeLocalModels(daemon: FakeDaemon) {
+  let nextListing: (() => Promise<void>) | undefined;
+  const state = {
+    on: false,
+    runtimeInstalled: false,
+    models: [] as LocalModelRow[],
+    holdNextListing: () => {
+      let captured = () => {};
+      let release = () => {};
+      const started = new Promise<void>((resolve) => { captured = resolve; });
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      nextListing = () => {
+        captured();
+        return held;
+      };
+      return { started, release };
+    },
+  };
   const RELEASE = "b6000";
   daemon.on(
     "models.local",
-    (): LocalModelListResult => ({
-      enabled: state.models.length > 0,
-      folders: ["/models"],
-      configured_folders: [],
-      default_model: null,
-      models: state.models,
-      skipped: [],
-      hardware: {
-        gpus: [],
-        ram_total_bytes: 32 * GIB,
-        ram_available_bytes: 24 * GIB,
-        cpu_cores: 8,
-        unified_memory: false,
-        overridden: false,
-        budget_vram_bytes: 0,
-        budget_ram_bytes: 24 * GIB,
-      },
-      runtime: { pack: "cpu", server_path: state.runtimeInstalled ? "/runtime/llama-server" : "", installed: state.runtimeInstalled, llama_cpp_ref: RELEASE, auto_install: false },
-      local_enabled: state.on,
-    }),
+    async (): Promise<LocalModelListResult> => {
+      const snapshot: LocalModelListResult = {
+        enabled: state.models.length > 0,
+        folders: ["/models"],
+        configured_folders: [],
+        default_model: null,
+        models: [...state.models],
+        skipped: [],
+        hardware: {
+          gpus: [],
+          ram_total_bytes: 32 * GIB,
+          ram_available_bytes: 24 * GIB,
+          cpu_cores: 8,
+          unified_memory: false,
+          overridden: false,
+          budget_vram_bytes: 0,
+          budget_ram_bytes: 24 * GIB,
+        },
+        runtime: { pack: "cpu", server_path: state.runtimeInstalled ? "/runtime/llama-server" : "", installed: state.runtimeInstalled, llama_cpp_ref: RELEASE, auto_install: false },
+        local_enabled: state.on,
+      };
+      const wait = nextListing;
+      nextListing = undefined;
+      await wait?.();
+      return snapshot;
+    },
   );
   daemon.on("config.set", (params) => {
     const { key, value } = params as { key: string; value: unknown };

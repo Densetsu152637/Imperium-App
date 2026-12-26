@@ -1,0 +1,4 @@
+#!/bin/sh
+# Execute the real CLI by its canonical path, beside the bundled daemon and worker.
+sidecars=$(CDPATH= cd -P "${0%/*}/../../../MacOS" && pwd -P) || exit 1
+exec "$sidecars/imperium" "$@"
