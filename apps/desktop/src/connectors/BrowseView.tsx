@@ -9,6 +9,7 @@ import { matches } from "./common";
 
 export function BrowseView({
   entries,
+  serverMode = false,
   query,
   category,
   onCategory,
@@ -20,6 +21,7 @@ export function BrowseView({
   overrideFile,
 }: {
   entries: CatalogServer[];
+  serverMode?: boolean;
   query: string;
   category: string | null;
   onCategory: (category: string | null) => void;
@@ -36,6 +38,7 @@ export function BrowseView({
       (!category || entry.category === category) &&
       matches(query, entry.name, entry.description, entry.category, entry.publisher, entry.id),
   );
+  const needsServerSecret = (entry: CatalogServer) => serverMode && entry.fields.some((field) => field.kind === "secret");
   if (loading) return <LoadingState label="Loading the directory…" />;
   return (
     <>
@@ -53,7 +56,7 @@ export function BrowseView({
       ))}
       <div className="connector-grid">
         {shown.map((entry) => (
-          <article key={entry.id} className={`card connector-card${added.has(entry.id) ? "" : " interactive"}`} onClick={added.has(entry.id) ? undefined : () => onAdd(entry)}>
+          <article key={entry.id} className={`card connector-card${added.has(entry.id) || needsServerSecret(entry) ? "" : " interactive"}`} onClick={added.has(entry.id) || needsServerSecret(entry) ? undefined : () => onAdd(entry)}>
             <div className="connector-card-head">
               <ConnectorIcon icon={entry.icon} />
               <div className="connector-card-title">
@@ -70,6 +73,8 @@ export function BrowseView({
                 <Badge tone="ok" icon={Check} title="Already installed">
                   Added
                 </Badge>
+              ) : needsServerSecret(entry) ? (
+                <Badge>Requires server secrets</Badge>
               ) : (
                 <button
                   className="primary small"

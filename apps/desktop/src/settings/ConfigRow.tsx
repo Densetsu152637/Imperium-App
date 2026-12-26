@@ -17,7 +17,7 @@ const SOURCE_LABEL: Record<ConfigEntry["source"], string> = {
 };
 
 /** One daemon setting; text fields save when they lose focus, on Enter, or when Esc closes Settings. */
-export function ConfigRow({ entry, disabled, onSet }: { entry: ConfigEntry; disabled: boolean; onSet: (key: string, value: unknown) => void }) {
+export function ConfigRow({ entry, disabled, onSet, server = false, readOnly = false }: { entry: ConfigEntry; disabled: boolean; server?: boolean; /** The value is shown and cannot be changed or reset. */ readOnly?: boolean; onSet: (key: string, value: unknown) => void }) {
   const text = (value: unknown) =>
     Array.isArray(value) ? value.join("\n") : value === null || value === undefined ? "" : String(value);
   const [draft, setDraft] = useState(text(entry.value));
@@ -53,7 +53,7 @@ export function ConfigRow({ entry, disabled, onSet }: { entry: ConfigEntry; disa
     <>
       {entry.restart && <Badge>Needs restart</Badge>}
       {overridden && <Badge>{overridden}</Badge>}
-      {entry.source === "user" && (
+      {entry.source === "user" && !readOnly && (
         <button className="ghost reset-link" onClick={() => onSet(entry.key, null)} aria-label={`Reset ${entry.label} to its default`}>
           Reset
         </button>
@@ -67,14 +67,14 @@ export function ConfigRow({ entry, disabled, onSet }: { entry: ConfigEntry; disa
 
   let control: ReactNode;
   if (entry.kind === "bool") {
-    control = <Toggle checked={entry.value === true} onChange={(next) => onSet(entry.key, next)} label={entry.label} disabled={disabled} />;
+    control = <Toggle checked={entry.value === true} onChange={(next) => onSet(entry.key, next)} label={entry.label} disabled={disabled || readOnly} />;
   } else if (entry.kind === "enum") {
     control = (
       <Select
         value={text(entry.value)}
-        options={enumOptions(entry)}
+        options={enumOptions(entry).filter((option) => !server || entry.key !== "isolation.tier" || option.value !== "container")}
         onChange={(next) => onSet(entry.key, next)}
-        disabled={disabled}
+        disabled={disabled || readOnly}
         placeholder={entry.default === null || entry.default === undefined ? "Not set" : `Default: ${optionLabel(entry.key, text(entry.default))}`}
         aria-label={entry.label}
       />
@@ -89,7 +89,7 @@ export function ConfigRow({ entry, disabled, onSet }: { entry: ConfigEntry; disa
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={commitOnEscape}
-        disabled={disabled}
+        disabled={disabled || readOnly}
         aria-label={entry.label}
       />
     );
@@ -107,7 +107,7 @@ export function ConfigRow({ entry, disabled, onSet }: { entry: ConfigEntry; disa
           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
           commitOnEscape(event);
         }}
-        disabled={disabled}
+        disabled={disabled || readOnly}
         aria-label={entry.label}
       />
     );

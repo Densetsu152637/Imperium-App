@@ -6,7 +6,7 @@ import type { McpSaveResult, McpServerConfig, McpServerInfo } from "@imperium/pr
 import { Field } from "../components/Field";
 import { IconButton } from "../components/IconButton";
 import { Select } from "../components/Select";
-import { userCaller } from "../daemon/userCall";
+import { userCaller, type Caller } from "../daemon/userCall";
 import { message, missingSecretIndex, nameProblem, urlProblem } from "./common";
 import { FormShell, FieldGroup, focusField } from "./FormParts";
 
@@ -41,12 +41,16 @@ const secretName = (server: string, key: string) =>
 
 export function CustomForm({
   editing,
+  caller = userCaller,
+  serverMode = false,
   taken,
   onBack,
   onSaved,
 }: {
   editing: McpServerInfo | null;
   taken: Set<string>;
+  caller?: Caller;
+  serverMode?: boolean;
   onBack: () => void;
   onSaved: (server: McpServerInfo) => void;
 }) {
@@ -126,7 +130,7 @@ export function CustomForm({
     };
     setBusy(true);
     try {
-      const result = await userCaller.call<McpSaveResult>("mcp.save", { name, config: next, secrets, create: !editing });
+      const result = await caller.call<McpSaveResult>("mcp.save", { name, config: next, secrets, create: !editing });
       onSaved(result.server);
     } catch (failure) {
       setError(message(failure));
@@ -191,7 +195,7 @@ export function CustomForm({
           <Field label="Environment" hint="KEY=value, one per line. Put tokens under secret variables instead.">
             <textarea rows={2} value={env} onChange={(event) => setEnv(event.target.value)} spellCheck={false} />
           </Field>
-          <FieldGroup
+          {!serverMode && <FieldGroup
             id={`${base}-secrets`}
             label="Secret variables"
             error={problems.secrets}
@@ -237,7 +241,7 @@ export function CustomForm({
             <button type="button" className="small add-secret" onClick={() => setSecretRows((all) => [...all, { id: crypto.randomUUID(), key: "", value: "", existing: null }])}>
               <Plus aria-hidden="true" /> Add secret variable
             </button>
-          </FieldGroup>
+          </FieldGroup>}
         </>
       ) : (
         <>
@@ -254,7 +258,7 @@ export function CustomForm({
               spellCheck={false}
             />
           </Field>
-          <Field
+          {!serverMode && <Field
             label="Bearer token"
             hint={
               <>
@@ -270,8 +274,8 @@ export function CustomForm({
               placeholder={config?.bearer_secret ? "Saved · type to replace" : "optional"}
               onChange={(event) => setBearer(event.target.value)}
             />
-          </Field>
-          {config?.bearer_secret && (
+          </Field>}
+          {!serverMode && config?.bearer_secret && (
             <label className="inline-check">
               <input type="checkbox" checked={clearBearer} onChange={(event) => setClearBearer(event.target.checked)} /> Don't send the saved token
             </label>

@@ -3,7 +3,7 @@
 
 import type { EnvironmentInfo, LocalModelListResult, ModListResult, ModelListResult } from "@imperium/protocol";
 
-import { userCaller } from "../daemon/userCall";
+import { isAttachedDaemon, wideningCaller } from "../daemon/userCall";
 import type { EnvironmentActions } from "../panels/NavigationPanels";
 import type { AppState } from "./useAppState";
 
@@ -13,12 +13,13 @@ export type WorkspaceCtx = Pick<AppState, "client" | "data" | "envs" | "overlays
 /** The actions, bound to this render's state. */
 export type WorkspaceActions = ReturnType<typeof workspaceActions>;
 
-/** Approving is the user's own call: the daemon answers it only on the app's own connection. */
+/** Approving is the user's own call: a desktop daemon answers it only on the app's own connection, a server on this one. */
 const respondToApproval = ({ client, data, failures }: WorkspaceCtx) => (id: number, approve: boolean) => {
   if (!client) return;
-  userCaller
+  wideningCaller(client)
     .call("approvals.respond", { id, approve })
-    .then(() => data.setApprovals((all) => all.filter((a) => a.id !== id)), failures.fail("Could not answer the approval"));
+    // Another daemon's list may hold a request with the same number.
+    .then(() => data.setApprovals((all) => (isAttachedDaemon(client) ? all.filter((a) => a.id !== id) : all)), failures.fail("Could not answer the approval"));
 };
 
 /** Drops a withdrawn request from the list; nothing is sent to the daemon, which no longer has it. */

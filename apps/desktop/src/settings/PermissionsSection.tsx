@@ -8,6 +8,7 @@ import { Notice } from "@imperium/ui";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
 import { userCaller } from "../daemon/userCall";
+import { ServerReadOnly } from "./ServerReadOnly";
 import { useUnsavedEdit } from "./unsavedEdits";
 
 /** Global path grants and permission rules (`permissions.get` / `permissions.set`), saved to the config file. */
@@ -33,6 +34,7 @@ export function PermissionsSection({ client }: { client: DaemonClient }) {
     };
   }, [client]);
 
+  const readOnly = client.daemon?.server === true;
   const changed = saved !== null && !samePermissions(draft, saved.global);
 
   const save = async (): Promise<boolean> => {
@@ -61,25 +63,28 @@ export function PermissionsSection({ client }: { client: DaemonClient }) {
 
   return (
     <>
+      {readOnly && <ServerReadOnly />}
       <Row
         label="Every environment"
         description="Paths and rules here apply to every session, beside its environment's own (edit an environment to add those). Environments in a container, WSL, or over SSH get only their own paths, since these are paths on this computer."
       />
-      <PermissionsEditor value={draft} onChange={setDraft} presets={saved.presets} disabled={busy} />
+      <PermissionsEditor value={draft} onChange={setDraft} presets={saved.presets} disabled={busy || readOnly} />
       {error && (
         <Notice tone="danger">
           {error}
         </Notice>
       )}
       {notice && !changed && <Notice tone="ok">{notice}</Notice>}
-      <div className="permissions-actions">
-        <button onClick={() => setDraft(saved.global)} disabled={busy || !changed}>
-          Revert
-        </button>
-        <button className="primary" onClick={() => void save()} disabled={busy || !changed}>
-          Save
-        </button>
-      </div>
+      {!readOnly && (
+        <div className="permissions-actions">
+          <button onClick={() => setDraft(saved.global)} disabled={busy || !changed}>
+            Revert
+          </button>
+          <button className="primary" onClick={() => void save()} disabled={busy || !changed}>
+            Save
+          </button>
+        </div>
+      )}
     </>
   );
 }

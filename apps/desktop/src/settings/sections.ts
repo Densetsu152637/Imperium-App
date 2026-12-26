@@ -118,7 +118,7 @@ export function searchEntries<E extends { key: string; section: string; label: s
 /** A pane's label, for search. */
 export function paneLabel(pane: string): string {
   const config = pane.startsWith("config:") ? CONFIG_SECTIONS[pane.slice("config:".length)] : undefined;
-  return config ?? [...APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
+  return config ?? [...APP_SECTIONS, SERVERS_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
 }
 
 export type Section = { id: string; label: string; group: string };
@@ -135,6 +135,8 @@ export const APP_SECTIONS: Section[] = [
   { id: "updates", label: "Updates", group: "Imperium" },
   { id: "connectors", label: "Connectors", group: "Imperium" },
 ];
+
+export const SERVERS_SECTION: Section = { id: "servers", label: "Servers", group: "Agent and daemon" };
 
 export const PERMISSIONS_SECTION: Section = { id: "permissions", label: "Permissions", group: "Agent and daemon" };
 
@@ -188,6 +190,7 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
 /** Sections by id and label, for the command palette's "Settings: …" commands. */
 export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
   ...APP_SECTIONS,
+  SERVERS_SECTION,
   ...Object.entries(CONFIG_SECTIONS).map(([id, label]) => ({ id: `config:${id}`, label })),
   PERMISSIONS_SECTION,
   BUDGETS_SECTION,

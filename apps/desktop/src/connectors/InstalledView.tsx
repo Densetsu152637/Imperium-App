@@ -72,6 +72,7 @@ export function InstalledView({
   testing,
   onTest,
   onSignIn,
+  serverMode = false,
   onSignOut,
   signInAddress,
   onDismissSignIn,
@@ -89,6 +90,7 @@ export function InstalledView({
   testing: Set<string>;
   onTest: (name: string) => void;
   onSignIn: (name: string) => void;
+  serverMode?: boolean;
   onSignOut: (name: string) => void;
   signInAddress: { name: string; url: string } | null;
   onDismissSignIn: () => void;
@@ -143,7 +145,7 @@ export function InstalledView({
                     <StatusPill status={server.status} busy={busy} />
                   </div>
                   <div className="connector-row-actions">
-                    {server.status.sign_in === "needs_sign_in" && server.config.enabled && (
+                    {!serverMode && server.status.sign_in === "needs_sign_in" && server.config.enabled && (
                       <button className="small primary" onClick={() => onSignIn(server.name)}>
                         <LogIn aria-hidden="true" /> Sign in
                       </button>
@@ -157,7 +159,7 @@ export function InstalledView({
                           disabled: busy || !server.config.enabled,
                           onSelect: () => onTest(server.name),
                         },
-                        ...(server.config.url && !server.config.bearer_secret && !hasAuthorizationHeader(server)
+                        ...(!serverMode && server.config.url && !server.config.bearer_secret && !hasAuthorizationHeader(server)
                           ? [
                               server.status.sign_in === "signed_in" || server.status.sign_in === "signing_in"
                                 ? {
@@ -200,7 +202,7 @@ export function InstalledView({
                         {server.status.error}
                       </Notice>
                     )}
-                    {server.status.sign_in === "signing_in" && signInAddress?.name === server.name && (
+                    {!serverMode && server.status.sign_in === "signing_in" && signInAddress?.name === server.name && (
                       <Notice
                         tone="info"
                         className="connector-row-notice"
@@ -244,7 +246,7 @@ export function InstalledView({
                     {confirming === server.name && (
                       <div className="connector-confirm" role="alertdialog" aria-label={`Remove ${server.name}`}>
                         <span>Remove {server.name} from your config?</span>
-                        {(server.config.bearer_secret || Object.keys(server.config.secret_env).length > 0) && (
+                        {!serverMode && (server.config.bearer_secret || Object.keys(server.config.secret_env).length > 0) && (
                           <label>
                             <input type="checkbox" checked={forget} onChange={(event) => setForget(event.target.checked)} /> Also
                             delete its saved secrets
@@ -254,7 +256,7 @@ export function InstalledView({
                           className="danger small"
                           onClick={() => {
                             setConfirming(null);
-                            onRemove(server.name, forget);
+                            onRemove(server.name, !serverMode && forget);
                           }}
                         >
                           Remove

@@ -32,7 +32,8 @@ const appInvoke = (command: string, args: Record<string, unknown>): Promise<unkn
 export function BrowserPanel({ session, client }: { session: SessionState | null; client: DaemonClient | null }) {
   const sessionId = session?.summary.session_id ?? null;
   const mirror = session?.browserTabs ?? null;
-  const driving = session?.driver === "user";
+  const canControl = !!client && client.daemon?.server !== true;
+  const driving = canControl && session?.driver === "user";
   // The tab on screen: the one the user chose to look at, or (always, while driving) the active one.
   const [chosen, setChosen] = useState<string | null>(null);
   const shown = shownTab(mirror, driving ? null : chosen);
@@ -49,7 +50,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
 
   const act = useCallback(
     (action: BrowserAction) => {
-      if (!client || !sessionId) return;
+      if (!canControl || !sessionId) return;
       queue.current = queue.current.then(async () => {
         try {
           await actInBrowser(appInvoke, sessionId, action);
@@ -59,7 +60,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
         }
       });
     },
-    [client, sessionId],
+    [canControl, sessionId],
   );
 
   const flushTyping = useCallback(() => {
@@ -103,7 +104,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   );
 
   const control = async (user: boolean) => {
-    if (!client || !sessionId) return;
+    if (!canControl || !sessionId) return;
     setWorking(true);
     try {
       await controlBrowser(appInvoke, sessionId, user);
@@ -232,9 +233,11 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
         ) : (
           <>
             <span className="muted browser-who">{view ? "The agent drives." : "No page yet."}</span>
-            <button className="ghost small" onClick={() => void control(true)} disabled={working}>
-              {working ? "Taking over…" : "Take over"}
-            </button>
+            {canControl && (
+              <button className="ghost small" onClick={() => void control(true)} disabled={working}>
+                {working ? "Taking over…" : "Take over"}
+              </button>
+            )}
           </>
         )}
       </div>

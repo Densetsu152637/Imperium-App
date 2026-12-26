@@ -1033,6 +1033,7 @@ pub async fn terminal_open<R: Runtime>(
     rows: u16,
     on_event: Channel<TerminalEvent>,
 ) -> Result<TerminalInfo, String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1059,6 +1060,7 @@ pub async fn terminal_attach<R: Runtime>(
     since: Option<u64>,
     on_event: Channel<TerminalEvent>,
 ) -> Result<TerminalAttachResult, String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1104,6 +1106,7 @@ pub async fn terminal_input<R: Runtime>(
     terminal_id: String,
     data: String,
 ) -> Result<(), String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1127,6 +1130,7 @@ pub async fn terminal_resize<R: Runtime>(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1148,6 +1152,7 @@ pub async fn terminal_close<R: Runtime>(
     url: String,
     terminal_id: String,
 ) -> Result<(), String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1169,6 +1174,7 @@ pub async fn terminal_list<R: Runtime>(
     url: String,
     session_id: String,
 ) -> Result<TerminalListResult, String> {
+    crate::remote_servers::refuse_local(&window)?;
     relay.gate(
         window.label(),
         window.url().ok().as_ref(),
@@ -1949,6 +1955,7 @@ mod tests {
         mock_builder()
             .manage(Guard::from_names([]))
             .manage(relay_every(daemon, MODS_EVERY))
+            .manage(crate::remote_servers::RemoteServers::default())
             .register_uri_scheme_protocol(crate::mod_frames::SCHEME, |context, request| {
                 crate::mod_frames::serve(context.app_handle(), request)
             })
@@ -2072,6 +2079,41 @@ mod tests {
             }
         }
         assert!(called(&daemon, "terminal.list") >= 1);
+    }
+
+    #[test]
+    fn a_remote_window_cannot_use_a_local_terminal_even_with_its_valid_url() {
+        use tauri::Manager as _;
+
+        let daemon = fake();
+        let app = app(&daemon);
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let page = main.url().unwrap().origin().ascii_serialization();
+        app.state::<crate::remote_servers::RemoteServers>()
+            .reserve("main", "11111111-1111-1111-1111-111111111111".into())
+            .unwrap();
+
+        for command in COMMANDS
+            .into_iter()
+            .filter(|command| *command != "terminal_detach")
+        {
+            let denied = tauri::test::get_ipc_response(&main, request(command, &page, arguments()))
+                .expect_err(command);
+            assert!(
+                denied
+                    .to_string()
+                    .contains("attached to another imperium-core"),
+                "{command}: {denied}"
+            );
+        }
+        assert!(lock(&daemon.0.calls).is_empty());
+
+        let detached =
+            tauri::test::get_ipc_response(&main, request("terminal_detach", &page, arguments()));
+        assert!(detached.is_ok(), "{detached:?}");
+        assert_eq!(called(&daemon, "terminal.detach"), 1);
     }
 
     /// Every command is in `build.rs`, `main.rs` and the capability: a missing permission would
