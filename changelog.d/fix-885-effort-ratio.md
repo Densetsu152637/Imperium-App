@@ -12,3 +12,7 @@ section: Changed
   (sent as high)* (#885).
 - A server that refuses a request because of its reasoning effort is sent it once more without it,
   instead of failing the turn.
+- A reply of a Claude model on Anthropic's own endpoint is no longer cut at 9,000 to 32,000 tokens,
+  thinking included, when an effort is sent, in chat and code sessions: it may be as long as the
+  model allows, or the thinking budget plus 32,000 tokens for a model Imperium does not know. A
+  reply limit a program sets still holds.

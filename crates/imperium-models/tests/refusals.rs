@@ -1,5 +1,6 @@
 //! A server that refuses a request's reasoning effort gets the request again without it, so a
-//! model that takes none is called all the same.
+//! model that takes none is called all the same; one that refuses the reply limit sent with a
+//! thinking budget gets it again with a lower one.
 
 use std::sync::{Arc, Mutex};
 
@@ -125,4 +126,68 @@ async fn a_request_refused_without_its_effort_too_fails_and_teaches_nothing() {
         efforts(&bodies),
         [high.clone(), Value::Null, high, Value::Null]
     );
+}
+
+const TOO_HIGH: &str = r#"{"error":{"message":"max_tokens: 36096 > 20000, which is the maximum allowed number of output tokens for m"}}"#;
+const NO_ROOM: &str = r#"{"error":{"message":"input length and `max_tokens` exceed context limit: 180000 + 36096 > 200000"}}"#;
+
+/// A stand-in for Anthropic's endpoint, by its own name, that answers `refusal` to a reply limit
+/// above 20,000; and the limit and thinking budget of each request.
+async fn anthropic(
+    refusal: &'static str,
+) -> (OpenAiCompatible, Arc<Mutex<Vec<(u64, Option<u64>)>>>) {
+    let seen: Arc<Mutex<Vec<(u64, Option<u64>)>>> = Arc::default();
+    let kept = Arc::clone(&seen);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let limit = body["max_tokens"].as_u64().unwrap();
+            let budget = body["thinking"]["budget_tokens"].as_u64();
+            kept.lock().unwrap().push((limit, budget));
+            async move {
+                if limit > 20_000 {
+                    return (StatusCode::BAD_REQUEST, refusal).into_response();
+                }
+                let reply =
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+                ([("content-type", "text/event-stream")], reply).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    // The name resolves to the stand-in, so nothing leaves this machine.
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("api.anthropic.com", address)
+        .build()
+        .unwrap();
+    let endpoint = Endpoint {
+        base_url: format!("http://api.anthropic.com:{}/v1", address.port()),
+        api_key: None,
+    };
+    (OpenAiCompatible::new(http, endpoint), seen)
+}
+
+#[tokio::test]
+async fn a_reply_limit_the_model_does_not_take_is_lowered_and_that_is_remembered() {
+    let (client, seen) = anthropic(TOO_HIGH).await;
+    for _ in 0..2 {
+        let sent = ask(&client, Effort::Medium).await.unwrap();
+        assert_eq!(sent.completion.text, "ok");
+        assert!(!sent.effort_fitted, "the effort went as asked");
+    }
+    let (high, low) = ((36_096, Some(4_096)), (12_096, Some(4_096)));
+    assert_eq!(*seen.lock().unwrap(), [high, low, low]);
+}
+
+#[tokio::test]
+async fn a_reply_limit_too_high_for_one_prompt_is_tried_again_with_the_next() {
+    let (client, seen) = anthropic(NO_ROOM).await;
+    for _ in 0..2 {
+        ask(&client, Effort::Medium).await.unwrap();
+    }
+    let (high, low) = ((36_096, Some(4_096)), (12_096, Some(4_096)));
+    assert_eq!(*seen.lock().unwrap(), [high, low, high, low]);
 }

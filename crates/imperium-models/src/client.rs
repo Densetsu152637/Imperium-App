@@ -819,7 +819,7 @@ mod tests {
     /// Anthropic's endpoint is chosen by its address, so its body is built rather than sent.
     #[test]
     fn anthropics_endpoint_is_sent_a_tools_image_after_its_result() {
-        use crate::chat::{ReasoningStyle, request_body};
+        use crate::chat::{ReasoningStyle, ReplyLimit, request_body};
         let messages = image_tool_result();
         let style = ReasoningStyle::for_base_url("https://api.anthropic.com/v1");
         assert_eq!(style, ReasoningStyle::AnthropicThinking);
@@ -833,6 +833,7 @@ mod tests {
                 effort: Some(imperium_api::Effort::Medium),
             },
             style,
+            ReplyLimit::Most,
         );
         assert!(body["thinking"].is_object(), "{body}");
         assert_image_follows_its_tool_result(&body);

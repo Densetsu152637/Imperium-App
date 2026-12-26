@@ -191,3 +191,102 @@ pub(super) fn caps_itself(opts: Option<&Value>, most: Option<u64>) -> bool {
     .and_then(|m| u64::try_from(m).ok())
     .is_some_and(|asked| most.is_none_or(|most| asked <= most))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::ModelRuntime;
+
+    /// The model `m` of the agent whose turn runs, hosted at `base_url` by an endpoint of `kind`.
+    fn hosted(kind: &str, base_url: &str) -> ModelEntry {
+        let model = crate::ResolvedModel {
+            spec: "hosted:m".into(),
+            endpoint: imperium_models::Endpoint {
+                base_url: base_url.into(),
+                api_key: None,
+            },
+            model: "m".into(),
+            pricing: None,
+            local: false,
+            context_window: None,
+            kind: kind.into(),
+            reasoning: Some(true),
+        };
+        let clients = imperium_models::ChatClients::default();
+        let runtime = ModelRuntime::new(clients, reqwest::Client::new(), None);
+        let card = ::ratio::frame::Card {
+            max_output: None,
+            window: None,
+            prices: None,
+            local: false,
+            structured: ::ratio::host::Structured::None,
+            logprobs: false,
+            thinking_cap: false,
+            reasoning_stream: false,
+        };
+        ModelEntry::new("root", model, Arc::new(runtime), card).agents_own(true)
+    }
+
+    fn with_temperature() -> RequestSeam {
+        RequestSeam {
+            temperature: Some(0.0),
+            ..RequestSeam::default()
+        }
+    }
+
+    fn with_schema() -> RequestSeam {
+        RequestSeam {
+            schema: Some("{}".into()),
+            ..RequestSeam::default()
+        }
+    }
+
+    /// Whether a plain call, one with a temperature, one with a schema and one the program caps
+    /// have the agent's effort.
+    fn inherits(entry: &ModelEntry) -> [bool; 4] {
+        let plain = RequestSeam::default();
+        [
+            (&plain, None),
+            (&with_temperature(), None),
+            (&with_schema(), None),
+            (&plain, Some(500)),
+        ]
+        .map(|(seam, max_tokens)| has_agents_effort(entry, None, seam, max_tokens))
+    }
+
+    #[test]
+    fn openrouter_gets_the_agents_effort_only_beside_no_other_option() {
+        let entry = hosted("openai", "https://openrouter.ai/api/v1");
+        assert_eq!(inherits(&entry), [true, false, false, false]);
+    }
+
+    #[test]
+    fn anthropic_gets_the_agents_effort_only_beside_no_other_option_or_limit() {
+        let mut entry = hosted("openai", "https://api.anthropic.com/v1");
+        assert_eq!(inherits(&entry), [true, false, false, false]);
+        // Not even with the model's own limit, which Ratio fills in when the card has one.
+        entry.card.max_output = Some(8_192);
+        let plain = RequestSeam::default();
+        assert!(!has_agents_effort(&entry, None, &plain, Some(8_192)));
+    }
+
+    #[test]
+    fn imperium_cloud_gets_the_agents_effort_only_beside_no_other_option() {
+        let entry = hosted(imperium_config::IMPERIUM_KIND, "https://cloud.invalid/v1");
+        assert_eq!(inherits(&entry), [true, false, false, false]);
+    }
+
+    #[test]
+    fn a_server_that_takes_the_plain_field_gets_it_beside_other_options() {
+        let entry = hosted("openai", "https://api.openai.com/v1");
+        assert_eq!(inherits(&entry), [true, true, true, false]);
+    }
+
+    #[test]
+    fn another_model_and_an_endpoint_without_efforts_get_none() {
+        let entry = hosted("openai", "https://api.openai.com/v1").agents_own(false);
+        assert_eq!(inherits(&entry), [false; 4]);
+        let entry = hosted("openai", "https://api.deepseek.com/v1");
+        assert_eq!(inherits(&entry), [false; 4]);
+    }
+}
