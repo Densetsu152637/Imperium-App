@@ -322,7 +322,7 @@ impl Agent {
         *attached = None;
         // A cancelled turn does not wait for a quiet machine: it ends at the safe point.
         tokio::select! {
-            () = crate::wait_for_quiet(&*background.load, run_now, None) => {}
+            _ = crate::wait_for_quiet(&*background.load, run_now, None) => {}
             () = self.cancelled() => {}
         }
         *attached = self

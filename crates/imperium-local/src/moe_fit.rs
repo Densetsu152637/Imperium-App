@@ -587,7 +587,8 @@ mod tests {
     }
 
     fn balanced_cases() -> Vec<Case> {
-        let models: [(fn(u32) -> Footprint, u32); 3] = [
+        type Model = (fn(u32) -> Footprint, u32);
+        let models: [Model; 3] = [
             (logged_35b_now, 1_048_576),
             (qwen4_35b, LIMIT),
             (qwen3_coder_30b, LIMIT),

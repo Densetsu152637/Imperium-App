@@ -142,6 +142,8 @@ pub(crate) enum Loaded<T> {
     /// not be parsed when a whole replacement was read in its place (nothing is lost by that).
     Good {
         value: T,
+        /// Read by the tests only.
+        #[cfg_attr(not(test), allow(dead_code))]
         source: Source,
         damage: Option<String>,
     },
