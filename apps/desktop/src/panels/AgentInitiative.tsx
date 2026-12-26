@@ -19,7 +19,7 @@ import { Notice } from "@imperium/ui";
 import { Select } from "../components/Select";
 import { Tooltip } from "../components/Tooltip";
 import type { DaemonClient } from "@imperium/client";
-import { userCaller, callGated } from "../daemon/userCall";
+import { callGated, wideningCaller } from "../daemon/userCall";
 
 type Props = {
   environmentId: string;
@@ -77,8 +77,8 @@ export function AgentInitiative({ environmentId, agent, client, disabled, onOpen
   };
 
   const setMode = (next: Initiative) =>
-    attempt(() =>
-      userCaller.call("environments.agent_update", {
+    attempt((c) =>
+      wideningCaller(c).call("environments.agent_update", {
         environment_id: environmentId,
         agent_id: agent.id,
         initiative: next,
@@ -143,8 +143,8 @@ export function AgentInitiative({ environmentId, agent, client, disabled, onOpen
                       className="primary small"
                       disabled={disabled || busy}
                       onClick={() =>
-                        void attempt(async () => {
-                          const started = await userCaller.call<InitiativeStartResult>("initiative.start", {
+                        void attempt(async (c) => {
+                          const started = await wideningCaller(c).call<InitiativeStartResult>("initiative.start", {
                             ...ref,
                             suggestion_id: suggestion.id,
                           });

@@ -13,6 +13,7 @@ import { Menu } from "../components/Menu";
 import { LoadingState, Spinner } from "../components/LoadingState";
 import type { DaemonClient } from "@imperium/client";
 import { userCaller } from "../daemon/userCall";
+import { ServerUnavailable } from "../shared/ServerUnavailable";
 import {
   AgentFilesModel,
   filesOf,
@@ -33,10 +34,10 @@ export function AgentFilesView({ client, environment, query }: { client: DaemonC
     void model?.load();
   }, [model]);
   if (!model) return <EmptyState icon={Bot} title="Not connected" body="Connect to Imperium Core to manage agent files." />;
-  return <Loaded model={model} query={query} />;
+  return <Loaded model={model} query={query} readOnly={client?.daemon?.server === true} />;
 }
 
-function Loaded({ model, query }: { model: AgentFilesModel; query: string }) {
+function Loaded({ model, query, readOnly }: { model: AgentFilesModel; query: string; readOnly: boolean }) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const editing = state.editor !== null;
   // Escape steps back from the editor, as in the other forms, instead of closing the window with
@@ -64,6 +65,7 @@ function Loaded({ model, query }: { model: AgentFilesModel; query: string }) {
   const { list } = state;
   return (
     <>
+      {readOnly && <ServerUnavailable>A server saves and deletes agent files for no connection. Edit the files on the server.</ServerUnavailable>}
       {state.error && (
         <Notice tone="danger" className="connectors-notice">
           {state.error}
@@ -82,6 +84,7 @@ function Loaded({ model, query }: { model: AgentFilesModel; query: string }) {
         total={filesOf(list, "user").length}
         model={model}
         state={state}
+        readOnly={readOnly}
       />
       {list.project_dir && (
         <FileSection
@@ -105,6 +108,7 @@ function Loaded({ model, query }: { model: AgentFilesModel; query: string }) {
           total={filesOf(list, "project").length}
           model={model}
           state={state}
+          readOnly={readOnly}
         />
       )}
       {list.problems.length > 0 && (
@@ -130,6 +134,7 @@ function FileSection({
   total,
   model,
   state,
+  readOnly,
 }: {
   id: string;
   title: string;
@@ -139,14 +144,18 @@ function FileSection({
   total: number;
   model: AgentFilesModel;
   state: AgentFilesState;
+  /** The files are a server's, which takes no change to them from a connection. */
+  readOnly: boolean;
 }) {
   return (
     <section className="connectors-section" aria-labelledby={`${id}-heading`}>
       <div className="connectors-section-head">
         <h3 id={`${id}-heading`}>{title}</h3>
-        <button className="small" onClick={() => model.startNew(scope)}>
-          <Plus aria-hidden="true" /> New agent
-        </button>
+        {!readOnly && (
+          <button className="small" onClick={() => model.startNew(scope)}>
+            <Plus aria-hidden="true" /> New agent
+          </button>
+        )}
       </div>
       <p className="connectors-note">{note}</p>
       {total === 0 ? (
@@ -155,9 +164,11 @@ function FileSection({
           title={scope === "user" ? "No agent files yet" : "No agent files in this project"}
           body="An agent file names a helper the main agent can delegate to, with its own instructions and, if you like, a narrower set of tools."
           action={
-            <button className="primary" onClick={() => model.startNew(scope)}>
-              New agent
-            </button>
+            readOnly ? undefined : (
+              <button className="primary" onClick={() => model.startNew(scope)}>
+                New agent
+              </button>
+            )
           }
         />
       ) : files.length === 0 ? (
@@ -165,7 +176,7 @@ function FileSection({
       ) : (
         <ul className="connector-rows">
           {files.map((file) => (
-            <FileRow key={keyOf(file)} file={file} model={model} confirming={state.confirming === keyOf(file)} />
+            <FileRow key={keyOf(file)} file={file} model={model} confirming={state.confirming === keyOf(file)} readOnly={readOnly} />
           ))}
         </ul>
       )}
@@ -173,7 +184,7 @@ function FileSection({
   );
 }
 
-function FileRow({ file, model, confirming }: { file: AgentFileEntry; model: AgentFilesModel; confirming: boolean }) {
+function FileRow({ file, model, confirming, readOnly }: { file: AgentFileEntry; model: AgentFilesModel; confirming: boolean; readOnly: boolean }) {
   const shown = plain(file.name) || file.file;
   const reason = notLoadedReason(file);
   return (
@@ -188,7 +199,7 @@ function FileRow({ file, model, confirming }: { file: AgentFileEntry; model: Age
         {file.tools && <Badge title={file.tools.join(", ")}>{file.tools.length === 0 ? "No tools" : `${file.tools.length} tool${file.tools.length === 1 ? "" : "s"}`}</Badge>}
       </div>
       <div className="connector-row-actions">
-        {file.editable ? (
+        {readOnly ? null : file.editable ? (
           <>
             <button className="small" onClick={() => model.open(file)}>
               <Pencil aria-hidden="true" /> {file.scope === "user" || file.problem ? "Edit" : "View and edit"}

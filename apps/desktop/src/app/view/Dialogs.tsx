@@ -99,7 +99,7 @@ export function ModelDialogs({ app }: DialogsProps) {
   const { cloudPicker, setCloudPicker, showModelBrowser, setShowModelBrowser, modelDialog, setModelDialog, setLocalPageOpen, openLocalModels } = app.state.overlays;
   return (
     <>
-      {cloudPicker && cloudCall && (
+      {cloudPicker && cloudCall && client?.daemon?.server !== true && (
         <CloudModelPicker
           call={cloudCall}
           callAsUser={(method, params) => userCaller.call(method, params ?? {})}

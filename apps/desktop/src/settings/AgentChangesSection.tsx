@@ -9,7 +9,7 @@ import { Badge, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
-import { userCaller } from "../daemon/userCall";
+import { wideningCaller } from "../daemon/userCall";
 
 /** What agents changed in the app config (`config.changes`), newest first, each with Undo (`config.undo`). */
 export function AgentChangesSection({ client, onChanged }: { client: DaemonClient; onChanged?: () => void }) {
@@ -31,7 +31,7 @@ export function AgentChangesSection({ client, onChanged }: { client: DaemonClien
     setError(null);
     setNotice(null);
     try {
-      const result = await userCaller.call<ConfigUndoResult>("config.undo", { id: change.id });
+      const result = await wideningCaller(client).call<ConfigUndoResult>("config.undo", { id: change.id });
       setNotice(result.message);
       load();
       onChanged?.();

@@ -36,8 +36,8 @@ import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
 import { PersonalityRow } from "./PersonalityRow";
 import { ConfigRow } from "./ConfigRow";
-import { userOnlySetting } from "./userOnlySettings";
-import { userCaller } from "../daemon/userCall";
+import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
+import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
@@ -102,12 +102,16 @@ export function SettingsWindow(props: Props) {
   });
   const { edits, visited } = guard;
   // The draft panes keep the connection they loaded with while they hold drafts, so a disconnect
-  // or a restart does not unmount them and lose the drafts (their saves go through the app's own
-  // connection, userCall.ts); with no drafts they follow the current connection.
-  const [paneClient, setPaneClient] = useState(client);
+  // or a restart does not unmount them and lose the drafts (they are saved on the current
+  // one); with no drafts they follow the current connection.
+  const daemonName = props.selectedServer ?? null;
+  const [pane, setPane] = useState({ client, daemonName });
+  const paneClient = pane.client;
   useEffect(() => {
-    if (client && (!guard.dirty || !paneClient)) setPaneClient(client);
-  }, [client, guard.dirty, paneClient]);
+    if (client && (!guard.dirty || !paneClient)) setPane({ client, daemonName });
+  }, [client, daemonName, guard.dirty, paneClient]);
+  // A draft made for one daemon is never saved on another: its old connection then refuses it.
+  const saveClient = client && daemonName === pane.daemonName ? client : paneClient;
   // Restart now with drafts: save them first, or keep editing.
   const [restartQuestion, confirmRestart] = useConfirm();
   const saveBeforeRestart = async (): Promise<boolean> => {
@@ -168,9 +172,10 @@ export function SettingsWindow(props: Props) {
     setConfigError(null);
     try {
       // Every setting but the few an agent may set is the user's own to change: the daemon
-      // answers them only on the app's own connection (`runtime_user_call`), not the webview's.
+      // answers them only on the app's own connection (`runtime_user_call`), not the webview's; a
+      // server answers most of them on this window's (`wideningCaller`).
       const result = userOnlySetting(key)
-        ? await userCaller.call<ConfigSetResult>("config.set", { key, value })
+        ? await wideningCaller(client).call<ConfigSetResult>("config.set", { key, value })
         : await client.call<ConfigSetResult>("config.set", { key, value });
       setConfig((current) =>
         current && {
@@ -193,9 +198,8 @@ export function SettingsWindow(props: Props) {
         <FieldRow key={field.key} field={field} value={settings[field.key]} onChange={set} />
       ),
     );
-  // The desktop saves a user-only setting on this computer's daemon alone (`setConfigValue`).
   const onServer = client?.daemon?.server === true;
-  const readOnly = (entry: ConfigEntry) => onServer && userOnlySetting(entry.key);
+  const readOnly = (entry: ConfigEntry) => onServer && serverRefusesSetting(entry.key);
   const configRow = (entry: ConfigEntry) =>
     readOnly(entry) ? (
       <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
@@ -214,8 +218,7 @@ export function SettingsWindow(props: Props) {
     const entries = paneEntries(config?.entries ?? [], pane);
     return (
       <>
-        {/* The Permissions pane says it above its own editor. */}
-        {pane !== "permissions" && entries.some(readOnly) && <ServerReadOnly />}
+        {entries.some(readOnly) && <ServerReadOnly />}
         {groupEntries(entries, paneLabel(pane)).map((group) =>
           group.heading === null ? (
             <Fragment key="rows">{configRows(group.entries)}</Fragment>
@@ -239,11 +242,11 @@ export function SettingsWindow(props: Props) {
     if (id === "permissions")
       return (
         <>
-          <PermissionsSection client={paneClient} />
+          <PermissionsSection client={paneClient} saveOn={saveClient} />
           {paneRows("permissions")}
         </>
       );
-    if (id === "budgets") return <BudgetsSection client={paneClient} />;
+    if (id === "budgets") return <BudgetsSection client={paneClient} saveOn={saveClient} />;
     if (client?.daemon?.server === true) {
       return <Notice tone="info">The server operator manages the API and its Docker secret on the server.</Notice>;
     }
@@ -296,7 +299,7 @@ export function SettingsWindow(props: Props) {
       if (id !== "models") return rows;
       return (
         <>
-          <ModelsHead onOpenModels={guard.closeThen(props.onOpenModels)} onAddFolder={() => void addFolder()} />
+          <ModelsHead onOpenModels={guard.closeThen(props.onOpenModels)} onAddFolder={onServer ? undefined : () => void addFolder()} />
           {rows}
           <BenchmarkSection client={client} />
         </>
@@ -435,7 +438,7 @@ export function SettingsWindow(props: Props) {
           imperium-core is not connected. Your unsaved changes are kept; save them once it is back.
         </Notice>
       )}
-      {needsRestart && <RestartNotice daemon={props.daemon} beforeRestart={saveBeforeRestart} onRestarted={() => setNeedsRestart(false)} />}
+      {needsRestart && <RestartNotice daemon={onServer ? null : props.daemon} beforeRestart={saveBeforeRestart} onRestarted={() => setNeedsRestart(false)} />}
       {configError && <Notice tone="danger">{configError}</Notice>}
     </>
   );

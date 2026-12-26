@@ -17,10 +17,10 @@ import { IconButton } from "../../components/IconButton";
 import { Spinner } from "../../components/LoadingState";
 import { Switch } from "../../components/Switch";
 import { Tooltip } from "../../components/Tooltip";
-import { callAsUser, callGated } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 import { HiddenGroupRow, ModelMarkButtons } from "../../panels/ModelMarks";
 import { localDescription, localSpec, memoryPlan } from "../../panels/ModelSelect";
-import { ModelSetup, addModelFolder } from "../../panels/ModelSetup";
+import { MODEL_FOLDER_ON_SERVER, ModelSetup, addModelFolder } from "../../panels/ModelSetup";
 import { prefersReducedMotion, useModelMarks } from "../../settings/settings";
 import { HOUSE_MODELS, approxSize } from "../houseModels";
 import { LOCAL_OFF_NOTE, localEnabled, offReason, rowIsOff, runRescan, setLocalEnabled, setModelEnabled, type Call, type RescanState } from "../localModels";
@@ -88,20 +88,20 @@ const callOf =
   (method, params) =>
     client.call(method, params);
 
-/** The app's own connection (`callAsUser`), as the pure helpers take it: for the user's own settings and files. */
+/** The user's own connection (`wideningCaller`), as the pure helpers take it: for the user's own settings and files. */
 const asUser =
   (client: DaemonClient): Call =>
   (method, params) =>
-    callAsUser(client, method, params);
+    wideningCaller(client).call(method, params);
 
 /**
  * `callOf`, except that a save of model settings (`models.set_config`, the user's own call) goes
- * through the app's own connection.
+ * through the user's own connection.
  */
 const savingAsUser =
   (client: DaemonClient): Call =>
   <T,>(method: string, params?: unknown) =>
-    method === "models.set_config" ? callAsUser<T>(client, method, params) : client.call<T>(method, params);
+    method === "models.set_config" ? wideningCaller(client).call<T>(method, params) : client.call<T>(method, params);
 
 export function LocalOverview({
   listing,
@@ -202,6 +202,7 @@ function FolderList({ listing, client, onChanged }: { listing: LocalModelListRes
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const downloads = downloadFolders(listing);
+  const onServer = client?.daemon?.server === true;
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -218,10 +219,13 @@ function FolderList({ listing, client, onChanged }: { listing: LocalModelListRes
     <section className="local-folders" aria-labelledby="local-folders-title">
       <div className="section-head">
         <h3 id="local-folders-title">Model folders</h3>
-        <button className="ghost small" disabled={!client || busy} onClick={() => client && void run(() => addModelFolder(client))}>
-          <FolderPlus aria-hidden="true" /> Add folder
-        </button>
+        {!onServer && (
+          <button className="ghost small" disabled={!client || busy} onClick={() => client && void run(() => addModelFolder(client))}>
+            <FolderPlus aria-hidden="true" /> Add folder
+          </button>
+        )}
       </div>
+      {onServer && <p className="muted">{MODEL_FOLDER_ON_SERVER}</p>}
       <ul className="local-folder-list">
         {listing.folders.map((folder) => (
           <li key={folder}>
@@ -267,7 +271,7 @@ function LocalSwitchCard({
     setBusy(true);
     setError(null);
     try {
-      // `models.local.enabled` is the user's own setting: made through the app's own connection.
+      // `models.local.enabled` is the user's own setting: made through `wideningCaller`.
       await setLocalEnabled(asUser(client), next);
       onChanged();
     } catch (failure) {
@@ -569,6 +573,7 @@ function ModelTableRow({
             disabled={!client || busyTuning || row.problem != null || row.recovery != null || rowIsOff(listing, row)}
             onTune={() => tuning.tune(row.id)}
             onCancel={tuning.cancel}
+            onServer={client?.daemon?.server === true}
           />
         ) : null
       }

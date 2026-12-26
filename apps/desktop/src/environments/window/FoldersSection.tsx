@@ -15,37 +15,43 @@ import type { WindowState } from "./windowState";
 export function FoldersSection({ w, a }: { w: WindowState; a: WindowActions }) {
   const { environment, client, creating, builtin, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir, inheritedWorktreePath, typedFolder, setTypedFolder, runtimeChanged, folders, disabled } = w;
   const { addFolder, removeFolder } = a;
+  const remote = isRemote(runtime);
+  // The folder picker shows this computer's folders, which are not the server's.
+  const typed = remote || client?.daemon?.server === true;
+  const runtimeUnsaved = remote && runtimeChanged;
   return (
     <div className="environment-section">
       <Row
         label="Folders"
         description={
-          isRemote(runtime)
+          remote
             ? "Paths inside the runtime. The first is the working directory."
-            : "Sessions can work in these folders; the first is the working directory. Removing one leaves it on disk."
+            : typed
+              ? "Folders on the server that sessions can work in; the first is the working directory. Removing one leaves it on disk."
+              : "Sessions can work in these folders; the first is the working directory. Removing one leaves it on disk."
         }
       >
-        {!isRemote(runtime) && (
+        {!typed && (
           <button type="button" onClick={() => void addFolder()} disabled={disabled}>
             <FolderPlus aria-hidden="true" /> Add folder
           </button>
         )}
       </Row>
-      {isRemote(runtime) && (
-        <Group label="Folder path" hint="A path inside the runtime, such as /home/me/project.">
+      {typed && (
+        <Group label="Folder path" hint={remote ? "A path inside the runtime, such as /home/me/project." : "A path on the server, such as /srv/project."}>
           <span className="environment-inline">
             <input
               type="text"
               className="field"
               aria-label="Folder path"
-              placeholder="/home/me/project"
+              placeholder={remote ? "/home/me/project" : "/srv/project"}
               value={typedFolder}
               onChange={(event) => setTypedFolder(event.target.value)}
             />
             <button
               type="button"
-              disabled={disabled || !typedFolder.trim() || runtimeChanged}
-              title={runtimeChanged ? "Save the runtime first" : "Add this path inside the runtime"}
+              disabled={disabled || !typedFolder.trim() || runtimeUnsaved}
+              title={runtimeUnsaved ? "Save the runtime first" : remote ? "Add this path inside the runtime" : "Add this path on the server"}
               onClick={() => {
                 void addFolder(typedFolder.trim());
                 setTypedFolder("");

@@ -5,6 +5,7 @@ import type { CatalogServer } from "@imperium/protocol";
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { ConnectorIcon } from "./connectorIcons";
+import { ConnectorsOnServer } from "./ConnectorsOnServer";
 import { matches } from "./common";
 
 export function BrowseView({
@@ -38,7 +39,6 @@ export function BrowseView({
       (!category || entry.category === category) &&
       matches(query, entry.name, entry.description, entry.category, entry.publisher, entry.id),
   );
-  const needsServerSecret = (entry: CatalogServer) => serverMode && entry.fields.some((field) => field.kind === "secret");
   if (loading) return <LoadingState label="Loading the directory…" />;
   return (
     <>
@@ -54,9 +54,10 @@ export function BrowseView({
           {problem}
         </Notice>
       ))}
+      {serverMode && <ConnectorsOnServer />}
       <div className="connector-grid">
         {shown.map((entry) => (
-          <article key={entry.id} className={`card connector-card${added.has(entry.id) || needsServerSecret(entry) ? "" : " interactive"}`} onClick={added.has(entry.id) || needsServerSecret(entry) ? undefined : () => onAdd(entry)}>
+          <article key={entry.id} className={`card connector-card${added.has(entry.id) || serverMode ? "" : " interactive"}`} onClick={added.has(entry.id) || serverMode ? undefined : () => onAdd(entry)}>
             <div className="connector-card-head">
               <ConnectorIcon icon={entry.icon} />
               <div className="connector-card-title">
@@ -73,8 +74,8 @@ export function BrowseView({
                 <Badge tone="ok" icon={Check} title="Already installed">
                   Added
                 </Badge>
-              ) : needsServerSecret(entry) ? (
-                <Badge>Requires server secrets</Badge>
+              ) : serverMode ? (
+                <Badge>Added on the server</Badge>
               ) : (
                 <button
                   className="primary small"
@@ -90,7 +91,7 @@ export function BrowseView({
             </div>
           </article>
         ))}
-        {!query && !category && (
+        {!serverMode && !query && !category && (
           <article className="card interactive connector-card custom" onClick={onCustom}>
             <div className="connector-card-head">
               <ConnectorIcon icon="terminal" />

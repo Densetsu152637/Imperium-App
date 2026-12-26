@@ -61,7 +61,7 @@ const daemonPanels = ({ state, actions }: PanelCtx): PanelSpec[] => {
   const { modelTable, localModels } = state.data;
   const { setModelDialog, setCloudPicker, openLocalModels } = overlays;
   return [
-    { id: "models", title: "Models", body: <ModelsPanel table={modelTable} localOn={localEnabled(localModels)} local={localModels} onOpenLocal={openLocalModels} onConfigure={() => setModelDialog({ tab: "table" })} onAddCloudModel={client ? () => setCloudPicker(true) : undefined} /> },
+    { id: "models", title: "Models", body: <ModelsPanel table={modelTable} localOn={localEnabled(localModels)} local={localModels} onOpenLocal={openLocalModels} onConfigure={() => setModelDialog({ tab: "table" })} onAddCloudModel={client && client.daemon?.server !== true ? () => setCloudPicker(true) : undefined} onServer={client?.daemon?.server === true} /> },
     { id: "telemetry", title: "Telemetry", body: <TelemetryPanel sessions={state.store.allSessions} models={modelTable?.models ?? []} /> },
     { id: "resources", title: "Resources", body: <ResourcesPanel client={client} /> },
     { id: "usage", title: "Usage", body: <UsagePanel client={client} /> },

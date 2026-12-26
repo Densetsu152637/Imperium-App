@@ -8,9 +8,17 @@ import { Notice } from "@imperium/ui";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
 import { callAsUser } from "../daemon/userCall";
+import { ServerUnavailable } from "../shared/ServerUnavailable";
 import { legacyNotice } from "./worktreeLocation";
 
-export function WorktreeLocationNotice({ client, onMoved }: { client: DaemonClient; onMoved: () => void }) {
+export function WorktreeLocationNotice(props: { client: DaemonClient; onMoved: () => void }) {
+  if (props.client.daemon?.server === true) {
+    return <ServerUnavailable>A server does not tell a connection where its worktrees go. The settings below still apply there.</ServerUnavailable>;
+  }
+  return <WorktreeLocation {...props} />;
+}
+
+function WorktreeLocation({ client, onMoved }: { client: DaemonClient; onMoved: () => void }) {
   const [result, setResult] = useState<WorktreesLocationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);

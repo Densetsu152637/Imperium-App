@@ -72,6 +72,7 @@ export function ConfigBody(props: ConfigBodyProps) {
           preview={preview}
           previewError={previewError}
           updating={updating}
+          server={client?.daemon?.server === true}
           on={!avail.off.has(localSpecOf(selectedLocal))}
           onSwitch={(on) => edits.switchLocal(selectedLocal, on)}
           defaultChoice={defaultChoice(localSpecOf(selectedLocal))}

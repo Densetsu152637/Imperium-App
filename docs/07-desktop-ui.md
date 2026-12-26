@@ -515,9 +515,17 @@ offers session archiving and turning existing auto-merge off. The desktop omits 
 erasure, moves between projects, browser takeover, auto-merge enable and method selection,
 plugin and skill approval, mod trust, connector sign-in, and the container isolation tier.
 Branch merge previews and confirmations go to the selected server, and so do new sessions,
-messages, permission answers with their saved rules, approvals, mode changes, and confirmed
-commits and pull requests. Permissions, Budgets and the daemon settings only the user may change
-are shown read-only with the reason, since the desktop saves them on this computer's daemon alone.
+messages, permission answers with their saved rules, approvals, permission mode changes, and
+confirmed commits and pull requests. Environments and their agents, an agent's initiative, model
+settings, Permissions, Budgets, the undo of an agent's config change and most daemon settings are
+changed on the server too. Folders are typed there, since the system's picker shows this computer.
+
+Some calls a server refuses to every connection, because nobody can be told from a person there.
+The app leaves these out and says why: a session's chat or code mode, connectors, agent files, the
+Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's extra arguments,
+Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
+Change those on the server.
+
 While a server cannot be reached, the banner offers Retry, **Use local daemon** and **Server
 settings**.
 

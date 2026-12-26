@@ -1,11 +1,11 @@
-// Settings the desktop app saves only on this computer's daemon, shown while a server is attached.
+// Settings a server takes from no connection, shown while one is attached.
 
 import { Notice } from "@imperium/ui";
 
-/** Why the settings below cannot be changed here, and where to change them. */
+/** Why some of the settings below cannot be changed here, and where to change them. */
 export const ServerReadOnly = () => (
-  <Notice tone="info" title="Read-only on a server">
-    The desktop app changes these settings only on this computer's daemon. On the server, use <code>imperium config set</code> or
-    edit its configuration file.
+  <Notice tone="info" title="Some settings are read-only on a server">
+    A server takes changes to its phone, API, terminal, trusted project and runtime program settings from no connection. Change them in
+    the server's configuration file.
   </Notice>
 );

@@ -21,8 +21,7 @@ import type {
 
 import { describeUsage, formatShare } from "../models/budgets";
 import { type DaemonClient, formatTokens } from "@imperium/client";
-import { userCaller } from "../daemon/userCall";
-import { ServerReadOnly } from "../settings/ServerReadOnly";
+import { wideningCaller } from "../daemon/userCall";
 import { useUnsavedEdit } from "../settings/unsavedEdits";
 import { LoadingState } from "./LoadingState";
 import { Notice } from "@imperium/ui";
@@ -91,7 +90,7 @@ function newBudget(): Budget {
   };
 }
 
-export function BudgetsSection({ client }: { client: DaemonClient }) {
+export function BudgetsSection({ client, saveOn }: { client: DaemonClient; /** The connection to save on: the current one to the same daemon. */ saveOn: DaemonClient | null }) {
   const [saved, setSaved] = useState<BudgetsResult | null>(null);
   const [draft, setDraft] = useState<BudgetSettings | null>(null);
   const [environments, setEnvironments] = useState<EnvironmentInfo[]>([]);
@@ -127,8 +126,6 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
     };
   }, [client]);
 
-  const readOnly = client.daemon?.server === true;
-  const locked = busy || readOnly;
   const changed = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(saved.settings);
 
   const save = async (): Promise<boolean> => {
@@ -137,7 +134,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
     setError(null);
     setNotice(null);
     try {
-      const result = await userCaller.call<BudgetsResult>("budgets.set", draft);
+      const result = await wideningCaller(saveOn ?? client).call<BudgetsResult>("budgets.set", draft);
       setSaved(result);
       setDraft(result.settings);
       setNotice("Saved. Budgets apply at once; usage already recorded in the current windows counts.");
@@ -158,7 +155,6 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
 
   return (
     <>
-      {readOnly && <ServerReadOnly />}
       <Row
         label="Week starts on"
         description="Weekly budgets reset at midnight (this computer's time) on this day."
@@ -167,7 +163,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
           aria-label="Week starts on"
           value={draft.week_start}
           options={DAYS.map((day) => ({ value: day, label: capital(day) }))}
-          disabled={locked}
+          disabled={busy}
           onChange={(day) => setDraft({ ...draft, week_start: day as WeekStart })}
         />
       </Row>
@@ -179,7 +175,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
           max={28}
           aria-label="Month resets on day"
           value={draft.month_start_day}
-          disabled={locked}
+          disabled={busy}
           onChange={(event) =>
             setDraft({ ...draft, month_start_day: Math.min(28, Math.max(1, Math.round(Number(event.target.value) || 1))) })
           }
@@ -191,7 +187,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
       >
         <ThresholdsField
           value={draft.thresholds}
-          disabled={locked}
+          disabled={busy}
           ariaLabel="Default alert thresholds"
           onChange={(thresholds) => setDraft({ ...draft, thresholds: thresholds ?? [50, 80, 100] })}
         />
@@ -200,7 +196,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
       <section className="settings-section budgets-editor" aria-label="Budgets">
         <div className="settings-section-head">
           <h3 className="settings-subhead">Budgets</h3>
-          <button type="button" disabled={locked} onClick={() => setDraft({ ...draft, limits: [...draft.limits, newBudget()] })}>
+          <button type="button" disabled={busy} onClick={() => setDraft({ ...draft, limits: [...draft.limits, newBudget()] })}>
             <Plus aria-hidden="true" /> Add budget
           </button>
         </div>
@@ -230,7 +226,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   aria-label="Name"
                   placeholder="Name (optional)"
                   value={budget.name}
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(event) => setBudget(index, { name: event.target.value })}
                 />
                 <button
@@ -238,7 +234,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   className="ghost icon-only"
                   aria-label={`Remove budget ${budget.name || index + 1}`}
                   title="Remove this budget"
-                  disabled={locked}
+                  disabled={busy}
                   onClick={() => setDraft({ ...draft, limits: draft.limits.filter((_, i) => i !== index) })}
                 >
                   <X />
@@ -249,7 +245,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   aria-label="Scope"
                   value={budget.scope}
                   options={SCOPES}
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(scope) =>
                     setBudget(index, {
                       scope: scope as BudgetScope,
@@ -263,7 +259,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                     value={budget.target}
                     placeholder="Choose an environment"
                     options={environments.map((env) => ({ value: env.id, label: env.name }))}
-                    disabled={locked}
+                    disabled={busy}
                     onChange={(target) => setBudget(index, { target })}
                   />
                 )}
@@ -275,7 +271,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                     placeholder={budget.scope === "endpoint" ? "endpoint, e.g. openrouter" : "endpoint:model"}
                     spellCheck={false}
                     value={budget.target}
-                    disabled={locked}
+                    disabled={busy}
                     onChange={(event) => setBudget(index, { target: event.target.value })}
                   />
                 )}
@@ -283,7 +279,7 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   aria-label="Window"
                   value={budget.window}
                   options={WINDOWS}
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(window) => setBudget(index, { window: window as BudgetWindow })}
                 />
               </div>
@@ -293,14 +289,14 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   placeholder="no token limit"
                   value={budget.tokens}
                   whole
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(tokens) => setBudget(index, { tokens })}
                 />
                 <LimitField
                   label="US$"
                   placeholder="no cost limit"
                   value={budget.cost_usd}
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(cost_usd) => setBudget(index, { cost_usd })}
                 />
               </div>
@@ -309,13 +305,13 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
                   aria-label="When used up"
                   value={budget.action}
                   options={ACTIONS}
-                  disabled={locked}
+                  disabled={busy}
                   onChange={(action) => setBudget(index, { action: action as BudgetAction })}
                 />
                 <ThresholdsField
                   value={budget.thresholds}
                   defaults={draft.thresholds}
-                  disabled={locked}
+                  disabled={busy}
                   ariaLabel="Alert thresholds for this budget"
                   onChange={(thresholds) => setBudget(index, { thresholds })}
                 />
@@ -336,16 +332,14 @@ export function BudgetsSection({ client }: { client: DaemonClient }) {
         </Notice>
       )}
       {notice && !changed && <Notice tone="ok">{notice}</Notice>}
-      {!readOnly && (
-        <div className="permissions-actions">
-          <button onClick={() => setDraft(saved.settings)} disabled={busy || !changed}>
-            Revert
-          </button>
-          <button className="primary" onClick={() => void save()} disabled={busy || !changed}>
-            Save
-          </button>
-        </div>
-      )}
+      <div className="permissions-actions">
+        <button onClick={() => setDraft(saved.settings)} disabled={busy || !changed}>
+          Revert
+        </button>
+        <button className="primary" onClick={() => void save()} disabled={busy || !changed}>
+          Save
+        </button>
+      </div>
     </>
   );
 }

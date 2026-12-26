@@ -22,6 +22,7 @@ import { Dialog } from "../components/Dialog";
 import { IconButton } from "../components/IconButton";
 import { LoadingState } from "../components/LoadingState";
 import { callAsUser } from "../daemon/userCall";
+import { ServerUnavailable } from "../shared/ServerUnavailable";
 import { MergeDialog } from "../sessions/MergeDialog";
 import { actionsFor, blockedLines, distance, folderName, formatBytes, groupByRepo, holdsWork, ownerLabel, shortRepo } from "../worktrees/model";
 
@@ -32,17 +33,27 @@ type Asking =
   | { kind: "merge"; row: WorktreeInfo; result: WorktreesMergeResult | null; error: string | null; busy: boolean }
   | { kind: "sync"; row: WorktreeInfo; result: WorktreesSyncResult | null; error: string | null; busy: boolean };
 
-export function WorktreesPanel({
-  client,
-  environmentId,
-  onOpen,
-}: {
+type Props = {
   client: DaemonClient | null;
   /** The environment the sessions list is scoped to; the panel then shows only its repositories. */
   environmentId: string | null;
   /** Starts a session on the worktree's folder. */
   onOpen: (row: WorktreeInfo) => void;
-}) {
+};
+
+export function WorktreesPanel(props: Props) {
+  if (props.client?.daemon?.server === true) {
+    return (
+      <ServerUnavailable>
+        A server lists, merges and removes worktrees for no connection. Merge a session's branch from the session itself, or use Git on the
+        server.
+      </ServerUnavailable>
+    );
+  }
+  return <LocalWorktrees {...props} />;
+}
+
+function LocalWorktrees({ client, environmentId, onOpen }: Props) {
   const [rows, setRows] = useState<WorktreeInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);

@@ -10,6 +10,7 @@ import { Badge, Notice, useConfirm } from "@imperium/ui";
 
 import { Spinner } from "../components/LoadingState";
 import { callAsUser } from "../daemon/userCall";
+import { ServerUnavailable } from "../shared/ServerUnavailable";
 import { DISCLOSURE, STATE_BADGES, approval, cardState, downloadMib, pausedEngines, pausedText, type LocalSearchChange } from "./localSearch";
 
 /** How often a running install is asked how far it is. */
@@ -68,6 +69,7 @@ export function LocalSearchCard({ client, settings }: { client: DaemonClient; se
   const state = status && cardState(status);
   const badge = state && STATE_BADGES[state];
   const idle = !busy && !installing;
+  const onServer = client.daemon?.server === true;
   return (
     <section className="card runtime-card" aria-labelledby="local-search-title">
       {question}
@@ -85,6 +87,7 @@ export function LocalSearchCard({ client, settings }: { client: DaemonClient; se
       )}
       {status && (
         <>
+          {onServer && <ServerUnavailable>A server installs, updates and removes local search for no connection. Its state is shown here.</ServerUnavailable>}
           {state === "unused" ? (
             <p>Local search is not installed, and your search provider is another one. To use it, choose local as the web search provider below; you then see what it downloads before anything is.</p>
           ) : (
@@ -96,9 +99,11 @@ export function LocalSearchCard({ client, settings }: { client: DaemonClient; se
               <Notice tone="danger" title="Local search stopped starting">
                 It failed several times in a row, so it is not started again until you say so.
               </Notice>
-              <button className="small" disabled={!idle} onClick={() => void change("local_search.use", { commit: status.commit ?? "" })}>
-                Try again
-              </button>
+              {!onServer && (
+                <button className="small" disabled={!idle} onClick={() => void change("local_search.use", { commit: status.commit ?? "" })}>
+                  Try again
+                </button>
+              )}
             </>
           )}
           {status.problem !== null && <Log label="What local search said last" text={status.problem} />}
@@ -108,7 +113,7 @@ export function LocalSearchCard({ client, settings }: { client: DaemonClient; se
             </Notice>
           ))}
           {status.job && status.job.state !== "done" && <Job job={status.job} />}
-          {status.offer && state !== "unused" && !installing && (
+          {!onServer && status.offer && state !== "unused" && !installing && (
             <Offer
               offer={status.offer}
               update={status.commit !== null}
@@ -121,7 +126,7 @@ export function LocalSearchCard({ client, settings }: { client: DaemonClient; se
               }}
             />
           )}
-          {status.commit !== null && (
+          {!onServer && status.commit !== null && (
             <div className="models-toolbar">
               <button className="small" disabled={!idle} onClick={() => void remove()}>
                 Remove local search

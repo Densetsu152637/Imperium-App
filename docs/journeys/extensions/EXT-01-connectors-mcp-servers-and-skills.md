@@ -43,7 +43,7 @@ Edge and error branches
 | 5 | Timeout | "Error" with timeout text; adjust "Timeout (seconds)" |
 | 6 | Browser blocked | Use "Copy address" |
 | 8 | Server in use by a running session | Removal applies to new sessions; note shown |
-| 1 | Server mode (`daemon.server`) | Some actions refused; clients are told |
+| 1 | Server mode (`daemon.server`) | Connectors and agent files are shown without the buttons that change them, and a notice says why and where to change them |
 | any | Not connected | Empty state "Not connected - Connect to imperium-core to manage connectors." |
 
 Accessibility per step
