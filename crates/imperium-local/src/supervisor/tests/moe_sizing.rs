@@ -66,14 +66,11 @@ fn with(policy: MoeContextPolicy) -> LocalModelSettings {
 }
 
 #[test]
-fn balanced_is_the_default_and_keeps_the_larger_ceiling() {
+fn context_is_the_default_and_keeps_the_larger_ceiling() {
     let default = launch_of(moe_model(), 15, LocalModelSettings::default());
     let context = launch_of(moe_model(), 15, with(MoeContextPolicy::Context));
-    assert_eq!(default.moe_context_policy, MoeContextPolicy::Balanced);
-    assert_eq!(
-        (default.context, default.pool_max),
-        (context.context, context.pool_max)
-    );
+    assert_eq!(default.moe_context_policy, MoeContextPolicy::Context);
+    assert_eq!(default.pool_max, context.pool_max);
     assert!(default.pool_max > 100_000, "{}", default.pool_max);
 }
 
