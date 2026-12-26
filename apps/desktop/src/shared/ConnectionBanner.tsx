@@ -13,10 +13,16 @@ export function ConnectionBanner({
   status,
   onConnect,
   daemon,
+  onUseLocal,
+  onOpenServers,
 }: {
   status: Status;
   onConnect: (connection?: DaemonConnection) => void;
   daemon: Daemon | null;
+  /** Leaves the selected server for this computer's daemon. */
+  onUseLocal?: () => void;
+  /** Opens Settings on the saved servers; absent in a window without Settings. */
+  onOpenServers?: () => void;
 }) {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -41,7 +47,11 @@ export function ConnectionBanner({
         </button>
       )}
       {insideTauri() ? (
-        <button onClick={() => onConnect()}>Retry</button>
+        <>
+          <button onClick={() => onConnect()}>Retry</button>
+          {status.serverName && onUseLocal && <button onClick={onUseLocal}>Use local daemon</button>}
+          {status.serverName && onOpenServers && <button onClick={onOpenServers}>Server settings</button>}
+        </>
       ) : (
         <form
           className="connection-form"

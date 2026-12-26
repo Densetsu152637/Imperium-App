@@ -44,6 +44,7 @@ import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
 import type { Status } from "../shared/ConnectionBanner";
+import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
 import { insideTauri } from "../daemon/connection";
 import { DRAFT_PANES, UnsavedEditsContext, UnsavedEditsQuestion, useSettingsGuard } from "./unsavedEdits";
@@ -192,29 +193,42 @@ export function SettingsWindow(props: Props) {
         <FieldRow key={field.key} field={field} value={settings[field.key]} onChange={set} />
       ),
     );
+  // The desktop saves a user-only setting on this computer's daemon alone (`setConfigValue`).
+  const onServer = client?.daemon?.server === true;
+  const readOnly = (entry: ConfigEntry) => onServer && userOnlySetting(entry.key);
   const configRow = (entry: ConfigEntry) =>
-    entry.key === "policy.personality" && client ? (
+    readOnly(entry) ? (
+      <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
+    ) : entry.key === "policy.personality" && client ? (
       <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "harness.select" && client ? (
       <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : (
-      <ConfigRow key={entry.key} entry={entry} server={client?.daemon?.server === true} disabled={!client} onSet={setConfigValue} />
+      <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
   const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
-  const groupedRows = (pane: string) =>
-    groupEntries(paneEntries(config?.entries ?? [], pane), paneLabel(pane)).map((group) =>
-      group.heading === null ? (
-        <Fragment key="rows">{configRows(group.entries)}</Fragment>
-      ) : (
-        <section key={group.heading} className="settings-section" aria-label={group.heading}>
-          <h3 className="settings-subhead">{group.heading}</h3>
-          {configRows(group.entries)}
-        </section>
-      ),
+  const groupedRows = (pane: string) => {
+    const entries = paneEntries(config?.entries ?? [], pane);
+    return (
+      <>
+        {/* The Permissions pane says it above its own editor. */}
+        {pane !== "permissions" && entries.some(readOnly) && <ServerReadOnly />}
+        {groupEntries(entries, paneLabel(pane)).map((group) =>
+          group.heading === null ? (
+            <Fragment key="rows">{configRows(group.entries)}</Fragment>
+          ) : (
+            <section key={group.heading} className="settings-section" aria-label={group.heading}>
+              <h3 className="settings-subhead">{group.heading}</h3>
+              {configRows(group.entries)}
+            </section>
+          ),
+        )}
+      </>
     );
+  };
 
   /** The daemon settings a pane with controls of its own shows below them. */
   const paneRows = (pane: string) => (config && !OWN_CONTROL_PANES.has(pane) ? groupedRows(pane) : null);
@@ -252,6 +266,7 @@ export function SettingsWindow(props: Props) {
       return (
         <>
           {fieldRows(fields)}
+          {entries.some(readOnly) && <ServerReadOnly />}
           {configRows(entries)}
         </>
       );

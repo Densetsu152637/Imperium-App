@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Notice } from "@imperium/ui";
 import type { Status } from "../shared/ConnectionBanner";
 import { Row } from "../components/SettingsRow";
-import { serverProfiles, testServer, type ServerProfile, type ServerTarget } from "../daemon/remoteConnection";
+import { serverProfiles, testServer, type SavedServer, type ServerProfile, type ServerTarget } from "../daemon/remoteConnection";
 
 type Props = {
   selected: string | null;
@@ -11,6 +11,19 @@ type Props = {
 };
 
 const detail = ({ target }: ServerProfile) => target.kind === "tls" ? target.url : `${target.destination} · ${target.folder}`;
+
+/** Where a saved server is and, for TLS, the command that stores its credential on this computer. */
+const describe = (profile: SavedServer) =>
+  profile.credential ? (
+    <>
+      {detail(profile)}
+      <br />
+      To store its credential, run <code>imperium secret set {profile.credential}</code> in a local terminal and enter the token at the
+      prompt.
+    </>
+  ) : (
+    detail(profile)
+  );
 
 export function ServersSection({ selected, status, onSelect }: Props) {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof serverProfiles>> | null>(null);
@@ -51,7 +64,7 @@ export function ServersSection({ selected, status, onSelect }: Props) {
         <button type="button" disabled={busy || !selected} onClick={() => void run(() => onSelect(null))}>Use local daemon</button>
       </Row>
       {catalog?.profiles.map((profile) => (
-        <Row key={profile.name} label={profile.name} description={detail(profile)} badge={selected === profile.name && <Badge>Selected</Badge>}>
+        <Row key={profile.name} label={profile.name} description={describe(profile)} badge={selected === profile.name && <Badge>Selected</Badge>}>
           <div className="connection-form">
             <button type="button" aria-label={`Test ${profile.name}`} disabled={busy} onClick={() => void run(async () => {
               const result = await testServer(profile.name);
@@ -107,7 +120,7 @@ function AddServer({ ssh, busy, onAdd }: { ssh: boolean; busy: boolean; onAdd: (
           </Row>
           <Row
             label="Server credential"
-            description={<>In a local terminal run <code>imperium secret set remote.desktop.{name || "NAME"}.token</code> and enter the token at the prompt.</>}
+            description="After you add the server, its row shows the command that stores the token on this computer. The token belongs to this address and key pin: a server with another address or pin needs its own."
           />
         </>
       ) : (

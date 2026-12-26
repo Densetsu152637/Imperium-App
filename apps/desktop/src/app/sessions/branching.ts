@@ -113,7 +113,7 @@ function requestMerge(ctx: SessionCtx, pending: NonNullable<SessionCtx["merging"
   const { branch, client } = pending;
   const params: SessionMergeParams = { session_id: branch, dry_run: dryRun, archive_branch: archiveBranch };
   // The server authorizes both the branch and source on the selected connection.
-  const caller = client.daemon?.server === true ? client : turnCaller(ctx, branch, client);
+  const caller = turnCaller(ctx, branch, client);
   void caller
     .call<SessionMergeResult>("session.merge", params)
     .then((result) => finishMerge(ctx, pending, { result }))

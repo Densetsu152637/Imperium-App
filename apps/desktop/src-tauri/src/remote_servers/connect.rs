@@ -54,15 +54,20 @@ async fn open_tls(
     peer: Peer,
     lease: Option<launch::LeaseRequest>,
 ) -> Result<Connection, &'static str> {
+    // The bearer is looked up for this profile's own address and pin, and sent only there.
+    let (profile, token) = tokio::task::spawn_blocking(move || {
+        let token = records::tls_token(&profile);
+        (profile, token)
+    })
+    .await
+    .map_err(|_| CONNECT_ERROR)?;
+    let token = token?;
     let Target::Tls { url, pin } = profile.target else {
         return Err(CONNECT_ERROR);
     };
     let pin = pin
         .parse()
         .map_err(|_| "The saved server key pin is invalid.")?;
-    let token = tokio::task::spawn_blocking(move || records::tls_token(&profile.name))
-        .await
-        .map_err(|_| CONNECT_ERROR)??;
     let endpoint = DaemonEndpoint {
         url,
         token,

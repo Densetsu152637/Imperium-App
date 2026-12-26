@@ -3,19 +3,21 @@
 Persona: developer with a self-hosted Imperium server.
 Goal: use the desktop workspace on that server and return to the local daemon.
 Entry state: desktop app running, with a disposable server profile to add.
-Preconditions: a running development fixture or test server with pinned TLS, or a Unix desktop with a known SSH host and agent access to a mounted server socket folder. For TLS, obtain the URL, token and key pin from the operator, then provision the token through the native secret store as described in [Desktop server connections](../../07-desktop-ui.md#desktop-server-connections).
+Preconditions: a running development fixture or test server with pinned TLS, or a Unix desktop with a known SSH host and agent access to a mounted server socket folder. For TLS, obtain the URL, token and key pin from the operator. Step 2 provisions the token through the native secret store as described in [Desktop server connections](../../07-desktop-ui.md#desktop-server-connections).
 
 Steps
 
 | # | Intent | Action | Expected visible result |
 | --- | --- | --- | --- |
 | 1 | Open server settings | Open Settings, then select Servers | Local daemon, any saved servers and an Add server form are visible. |
-| 2 | Save a profile | Enter a short name, select Pinned TLS or SSH socket, complete the address and pin or SSH destination and host socket folder, then select Add server | The new profile is listed with Test, Connect and Remove. The SSH socket option is available on Unix. |
+| 2 | Save a profile | Enter a short name, select Pinned TLS or SSH socket, complete the address and pin or SSH destination and host socket folder, then select Add server | The new profile is listed with Test, Connect and Remove. A TLS profile also shows the `imperium secret set` command for its token; run it in a local terminal and enter the token at the prompt. The SSH socket option is available on Unix. |
 | 3 | Verify the destination | Select Test | Settings reports the authenticated server mode. The workspace stays on its current daemon. |
 | 4 | Use the server | Select Connect and close Settings | The title bar shows Server. The projects and sessions belong to the server. The session menu offers Archive. Delete and Move are absent, including Move on the project menu. Browser takeover, auto-merge enable and plugin approval are absent. |
-| 5 | Inspect a plugin's secret requirements | Open Plugins, select Installed and open Secrets on a fixture plugin with required secrets | The panel lists the Docker secret file paths and marks missing files. The panel contains no input for a value. |
-| 6 | Restore the local workspace | Return to Settings → Servers and select Use local daemon | The Server badge disappears and the local projects return. Delete and Move appear again for eligible local sessions, and the project menu offers to move the open session. |
-| 7 | Clean up | Select Remove on the fixture profile | The profile disappears. Reload reopens the local connection. |
+| 5 | Work in a server session | Start a session, send a message, choose Always allow on a request and change the permission mode | Each takes effect in the server's session, also in a project with its own permission rules. |
+| 6 | See what cannot be changed here | Open Settings, then Permissions, Budgets and a daemon section | A notice says the settings are read-only on a server and where to change them. Their controls are disabled and Save is absent. |
+| 7 | Inspect a plugin's secret requirements | Open Plugins, select Installed and open Secrets on a fixture plugin with required secrets | The panel lists the Docker secret file paths and marks missing files. The panel contains no input for a value. |
+| 8 | Restore the local workspace | Return to Settings → Servers and select Use local daemon | The Server badge disappears and the local projects return. Delete and Move appear again for eligible local sessions, and the project menu offers to move the open session. |
+| 9 | Clean up | Select Remove on the fixture profile | The profile disappears and its stored token is deleted. Reload reopens the local connection. |
 
 Success criteria
 
@@ -33,14 +35,16 @@ Edge and error branches
 | 4 | A request to allow, deny, or answer a question is refused | The request stays open with the failure notice. A successful answer updates the current server's transcript. |
 | 4 | Merge a branch with its own worktree | The merge preview and confirmed result come from the selected server. |
 | 4 | Switch while a move or merge is open | The old confirmation closes. A response received after the switch cannot reopen it for a session with the same ID. |
-| 4 | Server closes the connection | The disconnected banner appears. Retry reopens the profile and repeats verification. Use local daemon switches back explicitly. |
+| 4 | Server closes the connection | The disconnected banner appears. Retry reopens the profile and repeats verification. Use local daemon switches back explicitly. Server settings opens Settings on Servers. |
+| 9 | The secret store refuses to delete the token | The profile stays listed and Settings shows the error. Unlock the store and select Remove again. |
+| 2–3 | A removed name is added again, or with another address or pin | Test asks for the credential. No token stored for the earlier server is sent. |
 
 Accessibility per step
 
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
 | --- | --- | --- | --- | --- |
 | 1–3 | Tab enters each named field and action, and Enter submits | Settings and the selected server pane have accessible names. Test reports its result in a notice. | Check light and dark themes | Focus follows the active Settings control. |
-| 4–7 | Use Tab and Enter for connection actions and session menus | The connection status changes and the Server badge has visible text. | Check narrow and wide widths | After closing Settings, the workspace controls are reachable. |
+| 4–9 | Use Tab and Enter for connection actions and session menus | The connection status changes and the Server badge has visible text. | Check narrow and wide widths | After closing Settings, the workspace controls are reachable. |
 
 Variants
 
@@ -50,3 +54,4 @@ Variants
 What changed
 
 - 2026-12-26 63/10 added desktop server profiles, the native connection, authenticated capability filtering and return to the local daemon.
+- 2026-12-27 63/10 moved the credential command from the form to the saved server's row (step 2). Remove deletes the token (step 9). Steps 5 and 6 are new: server sessions and read-only settings. The disconnected banner offers the local daemon and Server settings.

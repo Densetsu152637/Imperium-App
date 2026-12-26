@@ -80,9 +80,10 @@ export const createSession = (ctx: SessionCtx) => async ({ environmentId, model,
   };
   // A session in an environment whose own permissions allow more, or on a profile other than
   // native, is the user's own call: the daemon answers it only on the app's own connection, which
-  // does not stay subscribed, so the webview subscribes itself afterwards.
+  // does not stay subscribed, so the webview subscribes itself afterwards. A server takes it on
+  // this window's connection, which is the only one that reaches it.
   const wide = widensRules(env.permissions);
-  const outcome = await createWithProfile({ webview: client, own: isTauri() ? userCaller : null }, params, wide);
+  const outcome = await createWithProfile({ webview: client, own: isTauri() && client.daemon?.server !== true ? userCaller : null }, params, wide);
   if (!outcome.ok) throw outcome.error;
   const { created, viaOwn, refused } = outcome.value;
   if (viaOwn) await client.call<SessionSubscribeResult>("session.subscribe", { session_id: created.session_id });

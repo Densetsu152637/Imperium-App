@@ -8,7 +8,7 @@ import type { EnvironmentInfo, LocalModelListResult, ModelListResult, SessionMer
 import type { DaemonClient, SessionState } from "@imperium/client";
 import type { ConfirmOptions } from "@imperium/ui";
 
-import { turnCallerFor, userCaller } from "../../daemon/userCall";
+import { turnCallerFor, wideningCaller } from "../../daemon/userCall";
 import type { Report } from "../useFailures";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
@@ -54,11 +54,11 @@ export const notConnected = () => new Error("Imperium Core is not connected.");
 
 /**
  * The connection a turn in `sessionId` is started or steered on (`turnCallerFor`): the app's own
- * (`userCaller`) when the daemon's summary says the session reaches further than a plain one,
- * else the webview's.
+ * when the daemon's summary says the session reaches further than a plain one, else the
+ * webview's. On a server both are the window's connection (`wideningCaller`).
  */
-export const turnCaller = (ctx: SessionCtx, sessionId: string, daemon: Pick<DaemonClient, "call">) =>
-  turnCallerFor(ctx.sessionsRef.current[sessionId]?.summary, userCaller, daemon);
+export const turnCaller = (ctx: SessionCtx, sessionId: string, daemon: Pick<DaemonClient, "call" | "daemon">) =>
+  turnCallerFor(ctx.sessionsRef.current[sessionId]?.summary, wideningCaller(daemon), daemon);
 
 /** Changes one session's state here, if it is listed. */
 export const changeSession = (ctx: SessionCtx, id: string, change: (session: SessionState) => SessionState) =>

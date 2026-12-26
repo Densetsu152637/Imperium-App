@@ -18,7 +18,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { PermissionSet, SessionSummary } from "@imperium/protocol";
 
-import type { DaemonConnection } from "@imperium/client";
+import type { DaemonClient, DaemonConnection } from "@imperium/client";
 import { cell } from "../shared/cell.ts";
 
 /** The Tauri command bridge, injected so a test can stand in for it. */
@@ -116,6 +116,16 @@ export const makeUserCaller = (
 
 /** The window's user caller (see `makeUserCaller`). */
 export const userCaller: Caller = makeUserCaller();
+
+/**
+ * The connection a call goes on that a desktop daemon answers only to the user's own process and
+ * a server answers to every token holder (imperium-core `rpc/access.rs` `user_only_widening`):
+ * the captured `client` on a server, since the app's own connection reaches only the local
+ * daemon, else `userCaller`. Use it only for calls the user makes at that moment: background
+ * writes stay on `userCaller`, so they never change a shared server.
+ */
+export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): Caller =>
+  client.daemon?.server === true ? client : userCaller;
 
 /**
  * The daemon methods the app makes through `callGated`, because the daemon answers them (some only

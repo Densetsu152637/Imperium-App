@@ -7,7 +7,9 @@ export type ServerTarget =
   | { kind: "tls"; url: string; pin: string }
   | { kind: "ssh"; destination: string; folder: string };
 export type ServerProfile = { name: string; target: ServerTarget };
-type Catalog = { ssh: boolean; profiles: ServerProfile[] };
+/** A saved profile with the name of the native secret for its credential (none for SSH). */
+export type SavedServer = ServerProfile & { credential: string | null };
+type Catalog = { ssh: boolean; profiles: SavedServer[] };
 type CatalogAction = { action: "list" } | { action: "add"; profile: ServerProfile } | { action: "remove"; name: string };
 
 export const serverProfiles = (action: CatalogAction) => invoke<Catalog>("remote_profiles", { action });

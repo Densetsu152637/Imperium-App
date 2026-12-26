@@ -492,25 +492,34 @@ daemon** returns the workspace to the daemon on this computer. The app remembers
 profile name and opens a fresh authenticated connection after restart or Retry.
 
 - For pinned TLS, use the listener's `wss://` address and the key pin printed by
-  `imperium server info`. Before testing, run `imperium secret set remote.desktop.NAME.token` on
-  the desktop computer, substituting the lowercase profile name, and enter the bearer at its
-  hidden prompt. The desktop reads the native store each time it connects. A malformed or
-  mismatched pin stops the connection before an authenticated upgrade.
+  `imperium server info`. After you add the server, its row shows the
+  `imperium secret set remote.desktop.…` command for its bearer. Run it on the desktop computer
+  before testing and enter the bearer at its hidden prompt. The secret's name is derived from the
+  profile name, address and key pin together, so a bearer is never looked up for another address
+  or key: a profile with either changed needs its own. The desktop reads the native store each
+  time it connects. A malformed or mismatched pin stops the connection before an authenticated
+  upgrade.
 - On Unix, **SSH socket** uses a destination from OpenSSH and the absolute host folder that
   contains `endpoint.json` and `daemon.sock`. Set up the known host and SSH agent first.
   The app and CLI use the same server argument builders. The app reads the endpoint and opens
-  its own private forward without starting the server. On Windows use pinned TLS.
+  its own private forward without starting the server. It stores no bearer. On Windows use
+  pinned TLS.
 - Profile files under the desktop configuration directory contain the name, transport and
-  address or folder, with the TLS key pin when applicable. Removing a profile removes that
-  metadata. Remove the separately provisioned TLS token with
-  `imperium secret delete remote.desktop.NAME.token` when it is no longer needed.
+  address or folder, with the TLS key pin when applicable. Removing a profile deletes its
+  TLS bearer from the native store and then that metadata. If the store refuses, the profile stays
+  listed and Settings shows the error.
 
 The native connection holds the bearer and relays RPC and notifications to its window through
 an opaque handle. The **Server** badge comes from the authenticated daemon handshake. A server
 offers session archiving and turning existing auto-merge off. The desktop omits permanent session
 erasure, moves between projects, browser takeover, auto-merge enable and method selection,
 plugin and skill approval, mod trust, connector sign-in, and the container isolation tier.
-Branch merge previews and confirmations go to the selected server.
+Branch merge previews and confirmations go to the selected server, and so do new sessions,
+messages, permission answers with their saved rules, approvals, mode changes, and confirmed
+commits and pull requests. Permissions, Budgets and the daemon settings only the user may change
+are shown read-only with the reason, since the desktop saves them on this computer's daemon alone.
+While a server cannot be reached, the banner offers Retry, **Use local daemon** and **Server
+settings**.
 
 In the server package, an agent command in the default isolation tier cannot read
 `/run/secrets`, the daemon's data folder, `/run/imperium/endpoint.json` or the credential files

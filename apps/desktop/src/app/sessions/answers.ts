@@ -1,9 +1,9 @@
-// Ordinary answers on a server go to the connection that showed the request. Desktop-only
-// changes still use the local user connection.
+// On a server every answer goes to the connection that showed the request; on this computer's
+// daemon it goes on the app's own connection (`wideningCaller`).
 import type { PermissionDecision, PermissionRule } from "@imperium/protocol";
 import { markAnswered, markQuestionsAnswered, type DaemonClient, type SessionState } from "@imperium/client";
 
-import { isAttachedDaemon, userCaller } from "../../daemon/userCall";
+import { isAttachedDaemon, wideningCaller } from "../../daemon/userCall";
 import { modJustSwitched } from "../../mods/switchGuard";
 import type { SessionCtx } from "./context";
 
@@ -31,24 +31,23 @@ export const respond = (ctx: SessionCtx) => async (requestId: number, decision: 
   if (!client || !selected || !isAttachedDaemon(client)) return;
   // Denying grants nothing, so a recent switch from a mod does not hold it back.
   if (decision !== "deny" && modJustSwitched()) return;
-  const lasting = typeof decision === "object" ? "allow_always" in decision : decision === "allow_and_switch_mode";
-  const caller = client.daemon?.server === true && !lasting ? client : userCaller;
   try {
-    await accepted(caller.call("session.respond", { session_id: selected, request_id: requestId, decision }));
+    await accepted(wideningCaller(client).call("session.respond", { session_id: selected, request_id: requestId, decision }));
     mark(ctx, client, selected, (session) => markAnswered(session, requestId, decision));
   } catch (error) {
     report(ctx, client, "Could not send your answer", error);
   }
 };
 
-/** Saves a rule for a legacy daemon, then answers the request on the same local connection. */
+/** Saves a rule for a legacy daemon, then answers the request on the same connection. */
 export const alwaysAllow = (ctx: SessionCtx) => async (requestId: number, rule: PermissionRule) => {
   const { client, selected } = ctx;
   if (!client || !selected || !isAttachedDaemon(client) || modJustSwitched()) return;
+  const caller = wideningCaller(client);
   try {
-    await userCaller.call("permissions.add_rule", { session_id: selected, rule });
+    await caller.call("permissions.add_rule", { session_id: selected, rule });
     if (!isAttachedDaemon(client)) return;
-    await accepted(userCaller.call("session.respond", { session_id: selected, request_id: requestId, decision: "allow" }));
+    await accepted(caller.call("session.respond", { session_id: selected, request_id: requestId, decision: "allow" }));
     mark(ctx, client, selected, (session) => markAnswered(session, requestId, "allow"));
   } catch (error) {
     report(ctx, client, "Could not save the permission rule", error);
@@ -59,9 +58,8 @@ export const alwaysAllow = (ctx: SessionCtx) => async (requestId: number, rule: 
 export const answer = (ctx: SessionCtx) => async (requestId: number, answers: string[]) => {
   const { client, selected } = ctx;
   if (!client || !selected || !isAttachedDaemon(client) || modJustSwitched()) return;
-  const caller = client.daemon?.server === true ? client : userCaller;
   try {
-    await accepted(caller.call("session.answer", { session_id: selected, request_id: requestId, answers }));
+    await accepted(wideningCaller(client).call("session.answer", { session_id: selected, request_id: requestId, answers }));
     mark(ctx, client, selected, (session) => markQuestionsAnswered(session, requestId));
   } catch (error) {
     report(ctx, client, "Could not send your answers", error);

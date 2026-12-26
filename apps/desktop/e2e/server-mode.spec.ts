@@ -1,9 +1,9 @@
 // A native-command stand-in exercises the actual desktop renderer without real servers or credentials.
-import type { AgentEvent, HandshakeResult, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
+import type { AgentEvent, ConfigEntry, HandshakeResult, PermissionRule, SessionMergeResult, SessionMoveResult, SessionSummary } from "@imperium/protocol";
 import type { Page } from "@playwright/test";
 import { expect, test, type NativeCommands } from "./fixtures.ts";
 import { fakeEnvironment, fakeSession, type FakeDaemon } from "./fake-daemon.ts";
-import { openApp, panel } from "./journeys/journey.ts";
+import { choose, messageBox, openApp, panel } from "./journeys/journey.ts";
 
 const profile = {
   name: "example",
@@ -91,6 +91,10 @@ async function pretendServer(native: NativeCommands, daemon: FakeDaemon) {
     })
     .on("remote_close", () => null);
 }
+
+/** What the server got of `method` over the native relay, in order. */
+const relayed = (native: NativeCommands, method: string) =>
+  native.calls.filter(({ command, args }) => command === "remote_call" && args.method === method).map(({ args }) => args.params);
 
 async function switchFromAnotherWindow(page: Page) {
   await page.evaluate(() => {
@@ -250,4 +254,144 @@ test("a pending move completion cannot move the new server's copy of the session
   const demo = projects.getByRole("list", { name: "Sessions in demo" });
   await expect(demo.getByRole("button", { name: /Fix the parser/ }).first()).toBeVisible();
   await expect(projects.getByRole("list", { name: "Sessions in tools" }).getByRole("button", { name: /Fix the parser/ })).toHaveCount(0);
+});
+
+test("a server session that reaches further is created, sent to, answered and switched over the relay", async ({ page, daemon, native }) => {
+  const rule: PermissionRule = { tool: "run_command", pattern: "git status", action: "allow" };
+  daemon.environments = [{ ...fakeEnvironment("env-demo", "demo", "/work/demo"), permissions: { grants: [], rules: [rule] } }];
+  daemon.sessions = [{ ...fakeSession("s1", "Fix the parser"), reaches_further: true }];
+  await pretendServer(native, daemon);
+  const asked = (request_id: number, summary: string, extra: object): AgentEvent =>
+    ({ agent_id: "root", event: { type: "permission_requested", request_id, tool: "run_command", summary, ...extra } }) as AgentEvent;
+  const options = ["allow", "allow_always", "allow_and_switch_mode", "deny"];
+  daemon.on("session.subscribe", (params) => ({
+    history: (params as { session_id: string }).session_id === "s1"
+      ? [
+          asked(1, "git status", { options, suggested_rules: [rule] }),
+          asked(2, "git diff", { options, suggested_rules: [rule] }),
+          // A daemon that predates `options`: the rule is saved first, then the request answered.
+          asked(3, "git log", { suggested_rule: rule }),
+        ]
+      : [],
+  }));
+  daemon.on("session.respond", () => ({}));
+  daemon.on("permissions.add_rule", () => ({}));
+  daemon.on("session.send", () => ({ queued: false }));
+
+  await openApp(page);
+  await switchFromAnotherWindow(page);
+  await panel(page, "Projects").getByRole("list", { name: "Sessions in demo" }).getByRole("button", { name: /Fix the parser/ }).first().click();
+  const session = panel(page, "Session");
+  const request = (summary: string) => session.getByRole("group", { name: "Permission request" }).filter({ hasText: summary });
+
+  await request("git status").getByRole("button", { name: "Always…" }).click();
+  await request("git status").getByRole("button", { name: "Always allow git status" }).click();
+  await expect(request("git status").getByText("Always allowed", { exact: true })).toBeVisible();
+  await request("git diff").getByRole("button", { name: "Always…" }).click();
+  await request("git diff").getByRole("button", { name: "Allow and switch to auto mode" }).click();
+  await expect(request("git diff").getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+  await request("git log").getByRole("button", { name: "Always…" }).click();
+  await request("git log").getByRole("button", { name: "Always allow git status" }).click();
+  await expect(request("git log").getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+  expect(relayed(native, "session.respond")).toEqual([
+    { session_id: "s1", request_id: 1, decision: { allow_always: { rules: [rule] } } },
+    { session_id: "s1", request_id: 2, decision: "allow_and_switch_mode" },
+    { session_id: "s1", request_id: 3, decision: "allow" },
+  ]);
+  expect(relayed(native, "permissions.add_rule")).toEqual([{ session_id: "s1", rule }]);
+
+  await choose(page, session, "Permission mode", /^Accept edits/);
+  await expect(session.getByRole("combobox", { name: "Permission mode" })).toHaveText(/Accept edits/);
+  expect(relayed(native, "session.control")).toEqual([expect.objectContaining({ session_id: "s1", action: "set_permission_mode", permission_mode: "accept_edits" })]);
+
+  await choose(page, session, "Session mode", /^Code/);
+  await expect.poll(() => relayed(native, "session.control")).toHaveLength(2);
+  expect(relayed(native, "session.control")[1]).toEqual(expect.objectContaining({ session_id: "s1", action: "set_mode", mode: "code" }));
+
+  await messageBox(page).fill("Carry on");
+  await session.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => relayed(native, "session.send")).toEqual([expect.objectContaining({ session_id: "s1", text: "Carry on" })]);
+
+  await panel(page, "Projects").getByRole("button", { name: "New session" }).click();
+  await messageBox(page).fill("Start here");
+  await session.getByRole("button", { name: "Start session" }).click();
+  await expect.poll(() => relayed(native, "session.create")).toEqual([{ environment_id: "env-demo" }]);
+  await expect.poll(() => relayed(native, "session.send")).toEqual([
+    expect.objectContaining({ session_id: "s1", text: "Carry on" }),
+    expect.objectContaining({ session_id: "s2", text: "Start here" }),
+  ]);
+  // Every one of them reached the daemon once, by the relay and not by the app's local connection.
+  for (const method of ["session.respond", "permissions.add_rule", "session.control", "session.send", "session.create"]) {
+    expect(daemon.called(method)).toEqual(relayed(native, method));
+  }
+});
+
+test("an approval on a server is answered over the relay", async ({ page, daemon, native }) => {
+  await pretendServer(native, daemon);
+  daemon.on("approvals.list", () => ({ approvals: [{ id: 9, kind: "push", summary: "Push fix/parser to origin", requested_at: new Date().toISOString() }] }));
+  daemon.on("approvals.respond", () => ({ found: true }));
+  await openApp(page);
+  await switchFromAnotherWindow(page);
+  const approvals = page.getByRole("region", { name: /^Approvals/ });
+  await approvals.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(approvals.getByText("Push fix/parser to origin")).toHaveCount(0);
+  expect(relayed(native, "approvals.respond")).toEqual([{ id: 9, approve: true }]);
+});
+
+test("settings the desktop saves only locally are read-only on a server and say why", async ({ page, daemon, native }) => {
+  const entry = { section: "harness", description: "", kind: "bool", options: [], default: false, value: true, source: "user", restart: false } as const;
+  const rows: ConfigEntry[] = [
+    { ...entry, options: [], key: "harness.example", label: "Example of the user's own" },
+    { ...entry, options: [], key: "pets.enabled", section: "pets", label: "Example an agent may set" },
+  ];
+  daemon.config = rows;
+  await pretendServer(native, daemon);
+  await openApp(page);
+  await switchFromAnotherWindow(page);
+  const settings = await openServers(page);
+  const reason = settings.getByText("Read-only on a server");
+  await settings.getByRole("searchbox", { name: "Search settings" }).fill("Example");
+  await expect(settings.getByRole("switch", { name: "Example of the user's own" })).toBeDisabled();
+  await expect(settings.getByRole("button", { name: "Reset Example of the user's own to its default" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "Example an agent may set" })).toBeEnabled();
+  await expect(reason).toBeVisible();
+  await settings.getByRole("searchbox", { name: "Search settings" }).fill("");
+
+  const sections = settings.getByRole("navigation", { name: "Settings sections" });
+  for (const name of ["Permissions", "Budgets"]) {
+    await sections.getByRole("button", { name, exact: true }).click();
+    await expect(reason.filter({ visible: true })).toHaveCount(1);
+    await expect(settings.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  }
+  await expect(settings.getByRole("button", { name: "Add budget" })).toBeDisabled();
+});
+
+test("a server that cannot be reached offers its settings and the local daemon", async ({ page, native }) => {
+  native
+    .on("remote_profiles", () => ({ ssh: false, profiles: [{ ...profile, credential: "remote.desktop.0123" }] }))
+    .on("remote_open", ({ name }) => { if (name) throw new Error("The server took too long to answer."); return null; })
+    .on("remote_close", () => null);
+  await page.addInitScript(() => localStorage.setItem("imperium.desktopServer", "example"));
+  await page.goto("/");
+  const banner = page.getByRole("status").filter({ hasText: "Imperium Core is not connected." });
+  await expect(banner.getByRole("button", { name: "Retry" })).toBeVisible();
+  await banner.getByRole("button", { name: "Server settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByText("imperium secret set remote.desktop.0123")).toBeVisible();
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await banner.getByRole("button", { name: "Use local daemon" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(panel(page, "Projects").getByRole("list", { name: "Sessions in demo" })).toBeVisible();
+});
+
+test("a server whose credential cannot be deleted stays listed with the error", async ({ page, native }) => {
+  native.on("remote_profiles", ({ action }) => {
+    if ((action as { action: string }).action === "remove") throw new Error("Could not delete the server credential, so the server was not removed.");
+    return { ssh: false, profiles: [profile] };
+  });
+  await openApp(page);
+  const settings = await openServers(page);
+  await settings.getByRole("button", { name: "Remove example" }).click();
+  await expect(settings.getByText(/Could not delete the server credential/)).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Connect to example" })).toBeVisible();
 });

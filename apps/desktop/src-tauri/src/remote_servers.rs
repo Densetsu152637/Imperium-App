@@ -130,7 +130,26 @@ pub(crate) enum CatalogAction {
 #[derive(Serialize)]
 pub(crate) struct Catalog {
     ssh: bool,
-    profiles: Vec<ServerProfile>,
+    profiles: Vec<SavedServer>,
+}
+
+/// A saved profile and the name of the native secret its bearer is stored under, for the command
+/// the user stores it with; never the bearer itself.
+#[derive(Serialize)]
+struct SavedServer {
+    #[serde(flatten)]
+    profile: ServerProfile,
+    credential: Option<String>,
+}
+
+impl SavedServer {
+    fn new(profile: ServerProfile) -> Result<Self, &'static str> {
+        let credential = profile.credential_name()?.map(|name| name.to_string());
+        Ok(Self {
+            profile,
+            credential,
+        })
+    }
 }
 
 #[tauri::command]
@@ -143,7 +162,10 @@ pub(crate) async fn remote_profiles(action: CatalogAction) -> Result<Catalog, &'
         }
         Ok(Catalog {
             ssh: cfg!(unix),
-            profiles: records::list()?,
+            profiles: records::list()?
+                .into_iter()
+                .map(SavedServer::new)
+                .collect::<Result<_, _>>()?,
         })
     })
     .await
