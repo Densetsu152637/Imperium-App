@@ -13,6 +13,7 @@ import { NewSessionPanel } from "../../panels/NewSessionPanel";
 import { SessionPanel } from "../../panels/SessionPanel";
 import { branchRun, comparisonMembers, comparisonOpen } from "../../sessions/branches";
 import { inNoProject } from "../../sessions/moveSession";
+import { daemonKey } from "../../shared/ConnectionBanner";
 import type { PanelCtx } from "./context";
 
 /** A subagent task as the session store lists it. */
@@ -131,6 +132,8 @@ const newSessionBody = ({ state, actions, workspace }: PanelCtx): ReactNode => {
   const { openLocalModels, setSettingsRequest, setShowSettings } = state.overlays;
   return (
     <NewSessionPanel
+      key={daemonKey(state.status)}
+      daemon={daemonKey(state.status)}
       environments={envs.environments}
       gitEnvironments={envs.gitEnvironments}
       environmentId={envs.envId}

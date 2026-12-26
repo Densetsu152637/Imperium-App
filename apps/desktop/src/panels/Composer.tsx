@@ -25,6 +25,7 @@ import { kept } from "../sessions/keptDrafts";
 import { useKept } from "../sessions/useKept";
 import { withoutMention } from "../sessions/mentions";
 import { failedDraftsKey, NO_CHIPS, NO_FAILED_DRAFTS, restoreFailedDraft, retainFailedDraft } from "./composerSend";
+import { Notice } from "@imperium/ui";
 import { canSubmitComposer, submitComposer, type ComposerCommand, type ComposerSend } from "./composerDelivery";
 import { ComposerRecovery } from "./ComposerRecovery";
 import { useComposerAttachments } from "./composerAttachments";
@@ -74,6 +75,7 @@ export function Composer({
   const [chips, setChips] = useKept(`${draftKey}:chips`, NO_CHIPS);
   const [failedDrafts] = useKept(failedDraftsKey(draftKey), NO_FAILED_DRAFTS);
   const [dragging, setDragging] = useState(false);
+  const [dropRefused, setDropRefused] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -85,7 +87,7 @@ export function Composer({
   });
   useComposerPrefill({ prefill, draftKey, setDraft, field });
 
-  const attachments = useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker });
+  const attachments = useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker, onRefused: () => setDropRefused(true) });
   const voice = useComposerVoice({ client, hidden, shortcut: settings.pushToTalkKey, field, root, setDraft });
   const { attachFiles, choose } = attachments;
   // ---- Sending ----
@@ -136,6 +138,11 @@ export function Composer({
           if (restoreFailedDraft(kept, draftKey)) field.current?.focus();
         }}
       />
+      {dropRefused && attachments.blocked !== null && (
+        <Notice tone="info" action={<button type="button" className="small" onClick={() => setDropRefused(false)}>Dismiss</button>}>
+          {attachments.blocked}
+        </Notice>
+      )}
       <CommentList comments={comments} onRemove={(id) => onRemoveComment?.(id)} />
       <ComposerChips
         chips={chips}
@@ -147,7 +154,7 @@ export function Composer({
       />
       <ComposerForm
         {...{ field, picker, draft, placeholder, completions, setDraft, attachFiles, choose, send, voice,
-          settings, busy, ready, offline }}
+          settings, busy, ready, offline, attachBlocked: attachments.blocked }}
       />
     </div>
   );

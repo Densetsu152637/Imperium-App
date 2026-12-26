@@ -15,7 +15,7 @@ Steps
 | 4 | Use the server | Select Connect and close Settings | The title bar shows Server. The projects and sessions belong to the server. The session menu offers Archive. Delete and Move are absent, including Move on the project menu. Browser takeover, auto-merge enable and plugin approval are absent. |
 | 5 | Work in a server session | Start a session, send a message, choose Always allow on a request and change the permission mode | Each takes effect in the server's session, also in a project with its own permission rules. The chat or code mode is locked and its tooltip says the server does not let a connection change it. |
 | 6 | Change the server's settings | In Settings, change a budget or a permission rule and save, then open a section with a terminal or phone setting. Edit a project, type a folder path and add an agent | The changes are saved on the server. The refused settings are disabled under a notice with the reason. No folder picker is offered. |
-| 7 | See what cannot be changed here | Open Connectors, its Agents tab, the Worktrees panel, and Local models | Each shows "Not available on a server" with what to do instead. No button there leads to a refusal. |
+| 7 | See what cannot be changed here | Open Connectors, its Agents tab, the Worktrees and Terminal panels, and Local models. Point at the paperclip, drop a file on the message box, and open the Files menu | Each shows "Not available on a server" with what to do instead. The paperclip's tooltip, the notice after the drop and the disabled *Reveal in folder* give their reasons, and nothing is attached. No button there leads to a refusal. |
 | 8 | Inspect a plugin's secret requirements | Open Plugins, select Installed and open Secrets on a fixture plugin with required secrets | The panel lists the Docker secret file paths and marks missing files. The panel contains no input for a value. |
 | 9 | Restore the local workspace | Return to Settings → Servers and select Use local daemon | The Server badge disappears and the local projects return. Delete and Move appear again for eligible local sessions, and the project menu offers to move the open session. |
 | 10 | Clean up | Select Remove on the fixture profile | The profile disappears and its stored token is deleted. Reload reopens the local connection. |
@@ -36,6 +36,7 @@ Edge and error branches
 | 4 | A request to allow, deny, or answer a question is refused | The request stays open with the failure notice. A successful answer updates the current server's transcript. |
 | 4 | Merge a branch with its own worktree | The merge preview and confirmed result come from the selected server. |
 | 4 | Switch while a move or merge is open | The old confirmation closes. A response received after the switch cannot reopen it for a session with the same ID. |
+| 6 | Switch daemons with an unsaved environment, model form or setting | The draft is gone and nothing is saved on the other daemon. A lost connection to the same daemon keeps it. |
 | 4 | Server closes the connection | The disconnected banner appears. Retry reopens the profile and repeats verification. Use local daemon switches back explicitly. Server settings opens Settings on Servers. |
 | 10 | The secret store refuses to delete the token | The profile stays listed and Settings shows the error. Unlock the store and select Remove again. |
 | 2–3 | A removed name is added again, or with another address or pin | Test asks for the credential. No token stored for the earlier server is sent. |
@@ -56,4 +57,4 @@ What changed
 
 - 2026-12-26 63/10 added desktop server profiles, the native connection, authenticated capability filtering and return to the local daemon.
 - 2026-12-27 63/10 moved the credential command from the form to the saved server's row (step 2). Remove deletes the token (step 9). Steps 5 and 6 are new: server sessions and read-only settings. The disconnected banner offers the local daemon and Server settings.
-- 2026-12-27 #886 projects, agents, permissions, budgets and most settings are changed on the server (step 6). What it refuses is left out with the reason (step 7), and the chat or code mode is locked (step 5). Later steps moved down by one.
+- 2026-12-27 #886 projects, agents, permissions, budgets and most settings are changed on the server (step 6). What it refuses is left out with the reason (step 7), and the chat or code mode is locked (step 5). Later steps moved down by one. Attaching files, the terminal and *Reveal in folder* are left out too, and drafts do not cross daemons.

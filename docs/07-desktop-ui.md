@@ -526,6 +526,16 @@ Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's
 Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
 Change those on the server.
 
+What needs this computer is left out on a server too, with the reason: the Terminal panel,
+*Reveal in folder*, and attaching files with the paperclip or by dropping them. The app hands those
+files over as paths of this computer, which mean nothing on the server. Uploading them is a separate
+feature that is not built. A pasted image is uploaded and works, and so does `@` with a file of the
+project on the server.
+
+Each draft belongs to the daemon it was written for. Switching to another drops an unsaved
+environment, model form, setting or mod lookup. An unsent first message is kept per daemon, and an
+unsaved Permissions or Budgets draft can only be saved on its own. Losing the connection keeps them.
+
 While a server cannot be reached, the banner offers Retry, **Use local daemon** and **Server
 settings**.
 

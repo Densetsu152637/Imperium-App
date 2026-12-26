@@ -41,3 +41,14 @@ export async function switchFromAnotherWindow(page: Page) {
   });
   await expect(page.getByRole("banner").getByText("Server", { exact: true })).toBeVisible();
 }
+
+/** Returns the window to the daemon on this computer, as another window choosing it does. */
+export async function returnToLocal(page: Page) {
+  await page.evaluate(() => {
+    const key = "imperium.desktopServer";
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+  });
+  await expect(page.getByRole("banner").getByText("Server", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Sessions in demo" })).toBeVisible();
+}

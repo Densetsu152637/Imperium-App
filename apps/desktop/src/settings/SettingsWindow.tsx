@@ -43,7 +43,7 @@ import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
-import type { Status } from "../shared/ConnectionBanner";
+import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
 import { insideTauri } from "../daemon/connection";
@@ -129,7 +129,10 @@ export function SettingsWindow(props: Props) {
     return false;
   };
 
-  const [config, setConfig] = useState<ConfigDescribeResult | null>(null);
+  // The settings of the daemon they were read from: after a switch they are not shown, so a value
+  // half typed for one daemon is dropped and never saved on the next.
+  const [described, setDescribed] = useState<{ daemonName: string | null; result: ConfigDescribeResult } | null>(null);
+  const config = described !== null && described.daemonName === daemonName ? described.result : null;
   const [configError, setConfigError] = useState<string | null>(null);
   const [needsRestart, setNeedsRestart] = useState(false);
 
@@ -137,9 +140,9 @@ export function SettingsWindow(props: Props) {
     if (!client) return;
     client
       .call<ConfigDescribeResult>("config.describe", {})
-      .then(setConfig)
+      .then((result) => setDescribed({ daemonName, result }))
       .catch((error: unknown) => setConfigError(String(error instanceof Error ? error.message : error)));
-  }, [client]);
+  }, [client, daemonName]);
   useEffect(loadConfig, [loadConfig]);
 
   /** Picks a folder of models and adds it to `models.folders` (scanned at once). */
@@ -177,11 +180,10 @@ export function SettingsWindow(props: Props) {
       const result = userOnlySetting(key)
         ? await wideningCaller(client).call<ConfigSetResult>("config.set", { key, value })
         : await client.call<ConfigSetResult>("config.set", { key, value });
-      setConfig((current) =>
-        current && {
-          ...current,
-          entries: current.entries.map((entry) => (entry.key === key ? result.entry : entry)),
-        },
+      setDescribed((current) =>
+        current && current.daemonName === daemonName
+          ? { daemonName, result: { ...current.result, entries: current.result.entries.map((entry) => (entry.key === key ? result.entry : entry)) } }
+          : current,
       );
       if (result.restart) setNeedsRestart(true);
       if (result.overridden) setConfigError(`${result.entry.label} is set by an environment variable, a project file, or the model configuration, which wins over this change.`);
@@ -320,7 +322,7 @@ export function SettingsWindow(props: Props) {
           />
         );
       case "mods":
-        return <ModsSection server={client?.daemon?.server === true} mods={props.mods} settings={settings} onChange={onChange} client={client} onInstalled={props.onModsChanged} />;
+        return <ModsSection daemon={daemonKey({ serverName: daemonName })} server={client?.daemon?.server === true} mods={props.mods} settings={settings} onChange={onChange} client={client} onInstalled={props.onModsChanged} />;
       case "shortcuts":
         return <ShortcutsSection settings={settings} onChange={onChange} />;
       case "servers":

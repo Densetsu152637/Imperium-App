@@ -19,6 +19,7 @@ export function ModsSection({
   onChange,
   client = null,
   server = false,
+  daemon = "local",
   onInstalled = () => {},
 }: {
   mods: ModListResult | null;
@@ -27,6 +28,8 @@ export function ModsSection({
   /** The daemon client the install dialog inspects a source with. */
   client?: Caller | null;
   server?: boolean;
+  /** Which daemon the window belongs to (`daemonKey`): a mod inspected for one is not installed on another. */
+  daemon?: string;
   /** Called after the dialog installed a mod, to list the mods again. */
   onInstalled?: () => void;
 }) {
@@ -38,7 +41,7 @@ export function ModsSection({
   return (
     <>
       {installing ? (
-        <ModInstallDialog client={client} server={server} onInstalled={onInstalled} onClose={() => setInstalling(false)} />
+        <ModInstallDialog key={daemon} client={client} server={server} onInstalled={onInstalled} onClose={() => setInstalling(false)} />
       ) : (
         <div className="row-actions">
           <button onClick={() => setInstalling(true)} disabled={!client}>
