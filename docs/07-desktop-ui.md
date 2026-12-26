@@ -2182,7 +2182,8 @@ tooltip. The menu has *Rename*, *Pin*/*Unpin*, *Archive*, and *Show* its environ
 a few words, written in the background by a model that is cheap to ask at that moment (the
 session's own model when it is local and loaded with a free slot, another loaded local model,
 or the session's hosted model). It never loads a model for a title and the turn never waits;
-without such a model, and for background sessions and project agents, the title is the first
+without such a model, for background sessions and project agents, and when the model's answer is
+not a title (a remark about the request, a refusal, more than one line), the title is the first
 message's first words. Double-clicking a title (or *Rename* in its menu) edits it in place:
 Enter or leaving the field keeps it, Escape cancels, and an empty title hands it back to
 automatic titling. A title the user gives is kept by the daemon (`session.control` `rename`)
