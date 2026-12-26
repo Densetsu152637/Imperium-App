@@ -161,6 +161,9 @@ method session.branch
 method session.browser_act
 method session.browser_control
 method session.builtin
+method session.bundle
+method session.bundle_read
+method session.bundle_remove
 method session.checkpoints
 method session.compare
 method session.compare_pick

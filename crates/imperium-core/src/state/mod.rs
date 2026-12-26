@@ -282,6 +282,8 @@ pub struct DaemonState {
     local_start_closed: Mutex<bool>,
     downloads: Downloads,
     bench: Bench,
+    /// The session bundles (`session.bundle`).
+    pub(crate) bundles: crate::bundle::Bundles,
     /// The latest llama.cpp runtime pack installation (`runtime.install`).
     pub(crate) runtime_install: Mutex<Option<imperium_protocol::methods::RuntimeInstallJob>>,
     /// The latest package-manager update of an external `llama-server`.
@@ -490,6 +492,7 @@ impl DaemonState {
             local_start_closed: Mutex::default(),
             downloads: Downloads::default(),
             bench: Bench::default(),
+            bundles: crate::bundle::Bundles::default(),
             runtime_install: Mutex::new(None),
             runtime_update: Mutex::new(None),
             hub: OnceLock::new(),

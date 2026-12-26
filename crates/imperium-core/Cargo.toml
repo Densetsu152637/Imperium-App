@@ -75,6 +75,8 @@ tower-service = "0.3.3"
 toml = "1.2.1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# Session bundles (`bundle.rs`); the version and features imperium-local already uses.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 # The account's shell for terminals (`terminal/shell.rs`), through nix's safe `getpwuid`.

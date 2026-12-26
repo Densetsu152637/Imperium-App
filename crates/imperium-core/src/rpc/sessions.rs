@@ -135,6 +135,58 @@ impl Connection {
                     async move { blocking(move || crate::export::export(&state, &params)).await }
                 },
             ),
+            SessionBundle::NAME => call_later::<SessionBundle, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleParams| {
+                    let admitted = self.bundle_gate("make a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || {
+                            state
+                                .bundle_session(&params)
+                                .map_err(|error| error.to_string())
+                        })
+                        .await
+                    }
+                },
+            ),
+            SessionBundleRead::NAME => call_later::<SessionBundleRead, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleReadParams| {
+                    let admitted = self.bundle_gate("read a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || {
+                            state
+                                .read_bundle(&params)
+                                .map_err(|error| error.to_string())
+                        })
+                        .await
+                    }
+                },
+            ),
+            SessionBundleRemove::NAME => call_later::<SessionBundleRemove, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionBundleRemoveParams| {
+                    let admitted = self.bundle_gate("delete a session bundle");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || {
+                            state
+                                .remove_bundle(&params.name)
+                                .map_err(|error| error.to_string())
+                        })
+                        .await?;
+                        Ok(Accepted {})
+                    }
+                },
+            ),
             SessionSearch::NAME => call_later::<SessionSearch, _>(
                 c.params.take(),
                 c.later,

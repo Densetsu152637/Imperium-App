@@ -315,6 +315,18 @@ impl Connection {
         self.user_or_phone(phone_may, what)
     }
 
+    /// The gate of `session.bundle` and of reading and deleting a bundle: what leaves is redacted
+    /// and previewed, so whoever holds a full-scope token may ask for it over the remote TLS
+    /// listener, where [`Self::user_only`] lets nobody in. Refused to a paired phone, to an
+    /// agent's process and over loopback TCP, which a mod's page can open. **On a server** an
+    /// agent's command cannot be told from a person, as in [`Self::user_only_widening`].
+    pub(super) fn bundle_gate(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.allowed.is_none() && (self.remote_tls || self.on_server()) {
+            return Ok(());
+        }
+        self.user_only(what)
+    }
+
     /// [`Self::user_only_widening`] for the options of an evaluation session, which a person logged
     /// in over SSH from another machine may give too ([`crate::peer::is_remote_ssh`]). No other
     /// call has this exception.

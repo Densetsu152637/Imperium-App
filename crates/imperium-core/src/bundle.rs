@@ -1,0 +1,437 @@
+//! `session.bundle`: a session as one `.imperium-session` file to hand to someone else.
+//!
+//! A bundle is a ZIP of the redacted session: `manifest.json`, `journal.jsonl`,
+//! `conversation.json`, `turns.jsonl`, `agents/` and `artefacts/`. It is made from the redaction
+//! pass ([`crate::export::redaction`]) and never from the session's own files, which hold private
+//! paths and secrets. The written file is then read back and every entry searched again by the
+//! kind it was added as ([`final_scan`]); a finding, or an entry of no known kind, deletes it.
+//!
+//! Nothing is written until the same session has been previewed (`dry_run`), so what is shared is
+//! what was looked at.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use imperium_protocol::methods::{
+    BUNDLE_CHUNK_BYTES, BUNDLE_FORMAT, BundleEntry, BundleFile, BundleManifest, RedactionOptions,
+    SessionBundleParams, SessionBundleReadParams, SessionBundleReadResult, SessionBundleResult,
+};
+use sha2::{Digest as _, Sha256};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::export::redaction::{self, FinalScan, RedactedSession, RedactionError, Revision};
+use crate::state::DaemonState;
+use exports::Exports;
+
+mod artefacts;
+mod exports;
+#[cfg(test)]
+mod tests;
+
+/// How often bundles over a day old are looked for.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How many previews are remembered, over every session.
+const PREVIEWS: usize = 32;
+
+/// The kinds of entry, which decide how the final scan reads each.
+const TEXT: &str = "text";
+const SIGNATURE: &str = "signature";
+const BINARY: &str = "binary";
+
+const MANIFEST: &str = "manifest.json";
+
+/// What a bundle and the folder of bundles may hold.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// All entries of one bundle together, before compression.
+    bundle_bytes: u64,
+    bundle_entries: usize,
+    /// An entry's size over its compressed size. A reader refuses more, as a ZIP bomb.
+    ratio: u64,
+    /// Everything in the folder.
+    folder_bytes: u64,
+    folder_files: usize,
+    /// How long a bundle is kept.
+    keep: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    bundle_bytes: 256 * 1024 * 1024,
+    bundle_entries: 10_000,
+    ratio: 100,
+    folder_bytes: 4 * 1024 * 1024 * 1024,
+    folder_files: 16,
+    keep: Duration::from_secs(24 * 60 * 60),
+};
+
+/// Why there is no bundle. No message holds a secret that was found.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BundleError {
+    #[error(transparent)]
+    Redaction(#[from] RedactionError),
+    #[error(
+        "preview the session first (dry_run): it was not previewed with these choices, or it has changed since"
+    )]
+    NotPreviewed,
+    #[error("the artefact {0} holds a secret, so no bundle with it is made: leave it out")]
+    BinarySecret(String),
+    #[error("{0} takes the bundle over its limit of {1} bytes before compression")]
+    TooLarge(String, u64),
+    #[error("the session has {0} files, and a bundle holds at most {1}")]
+    TooManyEntries(usize, usize),
+    #[error(
+        "the folder of bundles is full ({files} files, {bytes} bytes; at most {max_files} files and {max_bytes} bytes): delete one with session.bundle_remove, or wait until it is a day old. It holds: {names}"
+    )]
+    FolderFull {
+        files: usize,
+        bytes: u64,
+        max_files: usize,
+        max_bytes: u64,
+        names: String,
+    },
+    #[error(
+        "the final check found a secret, or something it cannot read, in {0}: no bundle was made"
+    )]
+    FinalScan(String),
+    #[error("{0} is of no kind the final check knows: no bundle was made")]
+    UnknownKind(String),
+    #[error("no bundle of this daemon's is called that (it may be over a day old)")]
+    NoBundle,
+    #[error("read 1 to {} bytes at a time", BUNDLE_CHUNK_BYTES)]
+    ChunkSize,
+    #[error("the bundle could not be written or read: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("the bundle could not be written or read: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("the bundle could not be written: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// The daemon's state for bundles.
+#[derive(Debug, Default)]
+pub(crate) struct Bundles {
+    /// Held by whatever changes the folder of bundles, so two bundles cannot both take its last
+    /// place.
+    folder: Mutex<()>,
+    /// What was previewed last, newest at the back.
+    previews: Mutex<VecDeque<Revision>>,
+}
+
+impl Bundles {
+    fn folder(&self) -> MutexGuard<'_, ()> {
+        self.folder.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn previews(&self) -> MutexGuard<'_, VecDeque<Revision>> {
+        self.previews.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note_preview(&self, revision: Revision) {
+        let mut previews = self.previews();
+        previews.retain(|known| *known != revision);
+        previews.push_back(revision);
+        if previews.len() > PREVIEWS {
+            previews.pop_front();
+        }
+    }
+}
+
+/// One file to put in a bundle.
+struct Entry {
+    name: String,
+    /// `None` is a mistake of the builder's, which the final scan refuses.
+    kind: Option<&'static str>,
+    bytes: Vec<u8>,
+}
+
+impl Entry {
+    fn new(name: impl Into<String>, kind: &'static str, bytes: Vec<u8>) -> Self {
+        Entry {
+            name: name.into(),
+            kind: Some(kind),
+            bytes,
+        }
+    }
+}
+
+impl DaemonState {
+    /// `session.bundle`. It reads the secret store and the session's files and compresses them, so
+    /// call it off the async threads.
+    pub(crate) fn bundle_session(
+        &self,
+        params: &SessionBundleParams,
+    ) -> Result<SessionBundleResult, BundleError> {
+        bundle(self, params, LIMITS)
+    }
+
+    /// `session.bundle_read`.
+    pub(crate) fn read_bundle(
+        &self,
+        params: &SessionBundleReadParams,
+    ) -> Result<SessionBundleReadResult, BundleError> {
+        self.exports(LIMITS)
+            .read(&params.name, params.offset, params.len)
+    }
+
+    /// `session.bundle_remove`.
+    pub(crate) fn remove_bundle(&self, name: &str) -> Result<(), BundleError> {
+        let _changing = self.bundles.folder();
+        self.exports(LIMITS).remove(name)
+    }
+
+    /// Deletes the bundles that are over a day old at `now`, and what a crash left half written.
+    pub(crate) fn sweep_bundles(&self, now: SystemTime) -> std::io::Result<()> {
+        let _changing = self.bundles.folder();
+        self.exports(LIMITS).sweep(now)
+    }
+
+    fn exports(&self, limits: Limits) -> Exports {
+        Exports::new(self.data_dir(), limits)
+    }
+
+    /// Deletes old bundles now and every hour, for as long as the daemon runs.
+    pub fn start_bundle_sweep(self: &std::sync::Arc<Self>) {
+        let daemon = std::sync::Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(state) = daemon.upgrade() {
+                let swept =
+                    tokio::task::spawn_blocking(move || state.sweep_bundles(SystemTime::now()));
+                if let Ok(Err(error)) = swept.await {
+                    tracing::warn!(%error, "could not delete old session bundles");
+                }
+                tokio::time::sleep(SWEEP_EVERY).await;
+            }
+        });
+    }
+}
+
+fn bundle(
+    state: &DaemonState,
+    params: &SessionBundleParams,
+    limits: Limits,
+) -> Result<SessionBundleResult, BundleError> {
+    let options = RedactionOptions {
+        keep_personal: params.include_personal,
+        keep_memories: params.include_memory,
+        include_binary: params.include_binary.clone(),
+        keep: params.keep.clone(),
+    };
+    let id = &params.session_id;
+    let artefacts = artefacts::collect(state, id, &params.include_binary, limits.bundle_bytes)?;
+    let (session, scan) = redaction::redact(state, id, artefacts, &options, params.dry_run)?;
+    if params.dry_run {
+        state.bundles.note_preview(session.revision);
+        return Ok(SessionBundleResult {
+            report: session.report,
+            file: None,
+            manifest: None,
+        });
+    }
+    if !state.bundles.previews().contains(&session.revision) {
+        return Err(BundleError::NotPreviewed);
+    }
+    if let Some(name) = session.refused.first() {
+        return Err(BundleError::BinarySecret(name.clone()));
+    }
+    let report = session.report.clone();
+    let stem = crate::export::slug(&session.title, id);
+    let created_at = redaction::summary_of(state, id).and_then(|summary| summary.created_at);
+    let (manifest, entries) = entries(id, created_at, session)?;
+    let _changing = state.bundles.folder();
+    let file = publish(&state.exports(limits), &scan, &stem, &entries)?;
+    Ok(SessionBundleResult {
+        report,
+        file: Some(file),
+        manifest: Some(manifest),
+    })
+}
+
+/// The files of the bundle, the manifest first.
+fn entries(
+    id: &str,
+    created_at: Option<u64>,
+    session: RedactedSession,
+) -> Result<(BundleManifest, Vec<Entry>), BundleError> {
+    let binary: BTreeSet<&str> = session
+        .report
+        .artefacts
+        .iter()
+        .filter(|artefact| artefact.binary)
+        .map(|artefact| artefact.name.as_str())
+        .collect();
+    let conversation = session
+        .conversation
+        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+    let mut entries = vec![
+        Entry::new("journal.jsonl", TEXT, lines(&session.events)?),
+        Entry::new(
+            "conversation.json",
+            TEXT,
+            serde_json::to_vec(&conversation)?,
+        ),
+        Entry::new("turns.jsonl", TEXT, lines(&session.turns)?),
+    ];
+    let mut names = BTreeSet::new();
+    for (index, (name, agent)) in session.agents.iter().enumerate() {
+        // A replacement may have left a name no file can have, or the same one twice.
+        let lower = name.to_ascii_lowercase();
+        let own = artefacts::portable(name) && !lower.starts_with("agent-");
+        let name = if own && names.insert(lower) {
+            name.clone()
+        } else {
+            format!("agent-{index}.json")
+        };
+        entries.push(Entry::new(
+            format!("agents/{name}"),
+            TEXT,
+            serde_json::to_vec(agent)?,
+        ));
+    }
+    for (name, bytes) in session.artefacts {
+        let kind = if binary.contains(name.as_str()) {
+            BINARY
+        } else {
+            TEXT
+        };
+        entries.push(Entry::new(format!("artefacts/{name}"), kind, bytes));
+    }
+
+    let mut redaction = session.report;
+    // For the user's eyes only: they name the user's own secrets and quote the session.
+    redaction.too_short.clear();
+    redaction.spans.clear();
+    let manifest = BundleManifest {
+        format: BUNDLE_FORMAT.into(),
+        session_id: id.into(),
+        title: session.title,
+        created_at,
+        bundled_at: imperium_api::time::unix_ms(),
+        app_version: crate::BUILD_VERSION.into(),
+        environment: session.environment,
+        models: session.models,
+        redaction,
+        files: entries
+            .iter()
+            .map(|entry| BundleEntry {
+                name: entry.name.clone(),
+                size: entry.bytes.len() as u64,
+                sha256: sha256(&entry.bytes),
+            })
+            .collect(),
+    };
+    entries.insert(
+        0,
+        Entry::new(MANIFEST, TEXT, serde_json::to_vec_pretty(&manifest)?),
+    );
+    Ok((manifest, entries))
+}
+
+/// One JSON document a line.
+fn lines<T: serde::Serialize>(items: &[T]) -> Result<Vec<u8>, serde_json::Error> {
+    let mut out = Vec::new();
+    for item in items {
+        serde_json::to_writer(&mut out, item)?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+/// Writes `entries` as a bundle called after `stem`, scans it and gives it its name. The caller
+/// holds [`Bundles::folder`].
+fn publish(
+    exports: &Exports,
+    scan: &FinalScan,
+    stem: &str,
+    entries: &[Entry],
+) -> Result<BundleFile, BundleError> {
+    exports.sweep(SystemTime::now())?;
+    let size = entries.iter().map(|entry| entry.bytes.len() as u64).sum();
+    exports.admit(entries.len(), size)?;
+    let (temporary, name) = exports.start(stem)?;
+    write_zip(temporary.path(), entries, &BTreeSet::new())?;
+    let dense = over_ratio(temporary.path(), exports.limits().ratio)?;
+    if !dense.is_empty() {
+        write_zip(temporary.path(), entries, &dense)?;
+    }
+    final_scan(temporary.path(), entries, scan)?;
+    exports.finish(temporary, name)
+}
+
+/// Writes the ZIP at `path`, a file that exists. The entries named in `stored` are not
+/// compressed.
+fn write_zip(path: &Path, entries: &[Entry], stored: &BTreeSet<String>) -> Result<(), BundleError> {
+    let file = File::options().write(true).truncate(true).open(path)?;
+    let mut zip = ZipWriter::new(std::io::BufWriter::new(file));
+    for entry in entries {
+        let method = if stored.contains(&entry.name) {
+            CompressionMethod::Stored
+        } else {
+            CompressionMethod::Deflated
+        };
+        let options = SimpleFileOptions::default().compression_method(method);
+        zip.start_file(entry.name.as_str(), options)?;
+        zip.write_all(&entry.bytes)?;
+    }
+    let mut writer = zip.finish()?;
+    writer.flush()?;
+    writer.get_ref().sync_all()?;
+    Ok(())
+}
+
+/// The entries that shrank to less than one `ratio`th, which a reader takes for a ZIP bomb.
+fn over_ratio(path: &Path, ratio: u64) -> Result<BTreeSet<String>, BundleError> {
+    let mut archive = ZipArchive::new(File::open(path)?)?;
+    let mut dense = BTreeSet::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        if entry.size() > entry.compressed_size().saturating_mul(ratio) {
+            dense.insert(entry.name()?.into_owned());
+        }
+    }
+    Ok(dense)
+}
+
+/// Reads the bundle at `path` back and searches every entry for secrets the way its kind asks,
+/// whatever the redaction pass did. This table is closed: an entry of another kind, or one the
+/// builder did not record, fails.
+fn final_scan(path: &Path, entries: &[Entry], scan: &FinalScan) -> Result<(), BundleError> {
+    let kinds: BTreeMap<&str, Option<&'static str>> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.kind))
+        .collect();
+    let mut archive = ZipArchive::new(File::open(path)?)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name()?.into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes)?;
+        // The name itself may be what holds the secret.
+        let shown = || {
+            if scan.text_holds_secret(name.as_bytes()) {
+                "a file's name".to_string()
+            } else {
+                name.clone()
+            }
+        };
+        let fails = match kinds.get(name.as_str()).copied().flatten() {
+            Some(TEXT) => scan.text_holds_secret(&bytes),
+            Some(SIGNATURE) => bytes.len() != 64,
+            Some(BINARY) => scan.bytes_hold_secret(&bytes),
+            _ => return Err(BundleError::UnknownKind(shown())),
+        };
+        if fails {
+            return Err(BundleError::FinalScan(shown()));
+        }
+    }
+    Ok(())
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    imperium_api::encoding::hex(&Sha256::digest(bytes))
+}

@@ -371,6 +371,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         Err(error) => tracing::warn!(%error, "GitHub auto-fix did not start"),
     }
     daemon.start_auto_archive();
+    daemon.start_bundle_sweep();
     daemon.start_terminal_sweeper();
     daemon.start_session_index();
     // A daemon a client started for itself exits when no client and no work uses it. The clock

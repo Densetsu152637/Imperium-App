@@ -670,7 +670,8 @@ async fn upgrade(State(state): State<Upgrade>, ws: WebSocketUpgrade) -> Response
     ws.protocols([crate::server::SUBPROTOCOL])
         .on_upgrade(move |socket| async move {
             let announcements = daemon.announcements();
-            crate::server::run_connection(socket, Connection::new(daemon), announcements).await;
+            let connection = Connection::new(daemon).over_remote_tls();
+            crate::server::run_connection(socket, connection, announcements).await;
             // The authenticated slot is held until the WebSocket ends.
             drop(slot);
         })

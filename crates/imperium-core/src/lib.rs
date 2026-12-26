@@ -13,6 +13,7 @@ mod bench;
 mod browser_control;
 mod budgets;
 pub use budgets::{CallGate, CallUsage};
+mod bundle;
 mod checkpoints;
 mod cloud;
 pub use cloud::{Cloud, OpenUrl, Redacting, SystemBrowser};

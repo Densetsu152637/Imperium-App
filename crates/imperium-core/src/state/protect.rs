@@ -131,7 +131,7 @@ pub(super) fn guard_plugin_dir(dir: &Path) {
 }
 
 /// What the daemon keeps for itself that no command may read: the sessions' transcripts with the
-/// index built from them, the users' attachments and the daemon's logs, then the keys it signs
+/// index built from them, the users' attachments, the session bundles and the daemon's logs, then the keys it signs
 /// its own files with, the TLS listeners' folders (their private keys) and the daemon's own log
 /// file.
 pub(super) fn daemon_private_paths(paths: &Paths) -> Vec<PathBuf> {
@@ -149,7 +149,7 @@ pub(super) fn session_owned_parents(paths: &Paths) -> [PathBuf; 2] {
 }
 
 fn transcript_paths(paths: &Paths) -> Vec<PathBuf> {
-    ["sessions", "index", "attachments", "logs"]
+    ["sessions", "index", "attachments", "exports", "logs"]
         .map(|name| paths.data_dir().join(name))
         .into()
 }

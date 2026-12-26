@@ -64,6 +64,10 @@ pub struct RedactionOptions {
     /// refused when their bytes hold a known secret.
     #[serde(default)]
     pub include_binary: Vec<String>,
+    /// Findings to leave as they are, by the `id` of their span in a dry run. Naming a `certain`
+    /// one fails the call.
+    #[serde(default)]
+    pub keep: Vec<String>,
 }
 
 /// What kind of text the redaction pass replaced.
@@ -107,6 +111,9 @@ pub struct RedactionCount {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RedactionSpan {
+    /// Names the finding in `keep`: the same for the same text anywhere in the session, and only
+    /// while the session is as it was.
+    pub id: String,
     /// Where it was, such as `event 12` or `artefact notes.txt`.
     pub place: String,
     pub class: RedactionClass,

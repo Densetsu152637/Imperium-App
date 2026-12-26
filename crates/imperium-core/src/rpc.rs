@@ -28,14 +28,15 @@ use imperium_protocol::methods::{
     Ping, PingParams, PingResult, ProjectAgentRow, ProjectList, ProjectListParams,
     ProjectListResult, ProjectMessage, ProjectMessageParams, ProjectMessageResult, ScheduleList,
     ScheduleListParams, ScheduleListResult, ScheduleRun, ScheduleRunParams, ScheduleRunResult,
-    SessionAnswer, SessionAnswerParams, SessionCreate, SessionCreateParams, SessionCreateResult,
-    SessionDelete, SessionDeleteParams, SessionErase, SessionEraseParams, SessionExport,
-    SessionExportParams, SessionList, SessionListParams, SessionListResult, SessionRespond,
-    SessionRespondParams, SessionRunTool, SessionRunToolParams, SessionRunToolResult,
-    SessionSearch, SessionSearchParams, SessionSend, SessionSendParams, SessionSubscribe,
-    SessionSubscribeParams, SessionSubscribeResult, SessionToolResult, SessionToolResultParams,
-    SessionToolResultResult, SessionTools, SessionToolsParams, SessionToolsResult, Shutdown,
-    ShutdownParams, ShutdownResult,
+    SessionAnswer, SessionAnswerParams, SessionBundle, SessionBundleParams, SessionBundleRead,
+    SessionBundleReadParams, SessionBundleRemove, SessionBundleRemoveParams, SessionCreate,
+    SessionCreateParams, SessionCreateResult, SessionDelete, SessionDeleteParams, SessionErase,
+    SessionEraseParams, SessionExport, SessionExportParams, SessionList, SessionListParams,
+    SessionListResult, SessionRespond, SessionRespondParams, SessionRunTool, SessionRunToolParams,
+    SessionRunToolResult, SessionSearch, SessionSearchParams, SessionSend, SessionSendParams,
+    SessionSubscribe, SessionSubscribeParams, SessionSubscribeResult, SessionToolResult,
+    SessionToolResultParams, SessionToolResultResult, SessionTools, SessionToolsParams,
+    SessionToolsResult, Shutdown, ShutdownParams, ShutdownResult,
 };
 use imperium_protocol::methods::{ApiGet, ApiGetParams, ApiSet, ApiToken};
 use imperium_protocol::methods::{
@@ -260,6 +261,8 @@ pub struct Connection {
     /// The process id the daemon is judged by when a caller must be a person's own process
     /// (its own, outside a test).
     daemon_pid: u32,
+    /// The connection came in on the remote TLS listener, with its token.
+    remote_tls: bool,
     /// The identity of the other end of a local-socket connection, for plugin approvals.
     identity: Option<Arc<crate::app_identity::Peer>>,
     /// The plugin-approval challenges issued to this connection and not yet answered.
@@ -305,6 +308,7 @@ impl Connection {
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
+            remote_tls: false,
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
@@ -335,6 +339,13 @@ impl Connection {
     #[must_use]
     pub fn with_peer(mut self, peer: Option<(u32, u64)>) -> Self {
         self.peer = peer;
+        self
+    }
+
+    /// This connection, as one the remote TLS listener admitted.
+    #[must_use]
+    pub(crate) fn over_remote_tls(mut self) -> Self {
+        self.remote_tls = true;
         self
     }
 
@@ -385,6 +396,7 @@ impl Connection {
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
+            remote_tls: false,
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
