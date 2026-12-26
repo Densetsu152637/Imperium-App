@@ -591,16 +591,46 @@ fn a_copied_folder_and_its_origin_both_keep_their_heads() {
     assert_eq!(f.secrets.names().len(), 3, "a key and two anchors");
 }
 
-/// An older version that runs again in between makes entries of its own, with a new key and a new
-/// chain: they are the newer ones, and are moved at each return.
+/// A session with saved state whose older version ran since: it made `key`, and `newer` once it
+/// saved state.
+fn an_older_version_runs(
+    f: &Fixture<LimitedSecrets>,
+    session: &str,
+    key: [u8; 32],
+    newer: Option<&Head>,
+) {
+    f.store(&format!("imperium.ratio.key.{session}"), &hex(&key));
+    if let Some(head) = newer {
+        f.state()
+            .journal(session)
+            .append(&Batch {
+                chain: head.chain.clone(),
+                ..batch("root")
+            })
+            .unwrap();
+        f.store(
+            &format!("imperium.ratio.head.{session}.root"),
+            &serde_json::to_string(head).unwrap(),
+        );
+    }
+}
+
+/// A session of this version with state it saved.
+fn with_saved_state(f: &Fixture<LimitedSecrets>, session: &str) -> Keys {
+    f.session(session, true);
+    let keys = f.state().session_keys(session).unwrap();
+    let journal = f.state().journal(session);
+    journal.append(&batch("root")).unwrap();
+    journal.set_head("root", &head(1)).unwrap();
+    keys
+}
+
+/// An older version that saved state in between has the newest: a new key and a new chain. They are
+/// moved at each return.
 #[test]
-fn state_of_an_older_version_that_ran_since_wins_and_its_entries_go() {
+fn state_an_older_version_saved_since_wins_and_its_entries_go() {
     let f = Fixture::new(LimitedSecrets::new(10));
-    f.session("s1", true);
-    f.session("s2", true);
-    f.state().session_keys("s1").unwrap();
-    f.state().journal("s1").set_head("root", &head(7)).unwrap();
-    f.state().move_legacy_entries();
+    with_saved_state(&f, "s1");
     let entries = f.secrets.names();
     for round in 1u8..4 {
         let key = [round; 32];
@@ -608,11 +638,7 @@ fn state_of_an_older_version_that_ran_since_wins_and_its_entries_go() {
             chain: format!("older version {round}"),
             ..head(1)
         };
-        f.store("imperium.ratio.key.s1", &hex(&key));
-        f.store(
-            "imperium.ratio.head.s1.root",
-            &serde_json::to_string(&newer).unwrap(),
-        );
+        an_older_version_runs(&f, "s1", key, Some(&newer));
         // At the start, or when the session is opened first.
         if round < 3 {
             f.state().move_legacy_entries();
@@ -624,12 +650,126 @@ fn state_of_an_older_version_that_ran_since_wins_and_its_entries_go() {
         assert_eq!(f.state().journal("s1").head("root"), Some(newer));
         assert_eq!(f.secrets.names(), entries);
     }
-    // On the same chain the further one wins.
-    f.state().journal("s1").set_head("root", &head(9)).unwrap();
+}
+
+/// An older version makes a key at every resume, before any turn. Without a head it holds nothing:
+/// the state saved before stays, and the entry goes.
+#[test]
+fn a_legacy_key_without_a_head_keeps_the_saved_state() {
+    for session_first in [true, false] {
+        let f = Fixture::new(LimitedSecrets::new(10));
+        let keys = with_saved_state(&f, "s1");
+        let entries = f.secrets.names();
+        an_older_version_runs(&f, "s1", [5; 32], None);
+        let state = f.state();
+        if session_first {
+            assert_eq!(state.session_keys("s1").unwrap().redact(), keys.redact());
+        }
+        state.move_legacy_entries();
+        for state in [state, f.state()] {
+            assert_eq!(state.session_keys("s1").unwrap().redact(), keys.redact());
+            assert_eq!(state.journal("s1").head("root"), Some(head(1)));
+        }
+        assert_eq!(f.secrets.names(), entries);
+    }
+}
+
+/// The entries of a session whose head names a chain this folder never had are those of a copy
+/// where the older version still runs: nothing changes, here or there.
+#[test]
+fn a_head_of_a_chain_absent_here_changes_nothing() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    let keys = with_saved_state(&f, "s1");
+    let elsewhere = Head {
+        chain: "of a copy".into(),
+        ..head(1)
+    };
+    f.store("imperium.ratio.key.s1", &hex(&[5; 32]));
     f.store(
         "imperium.ratio.head.s1.root",
-        &serde_json::to_string(&head(8)).unwrap(),
+        &serde_json::to_string(&elsewhere).unwrap(),
     );
-    assert_eq!(f.state().journal("s1").head("root"), Some(head(9)));
+    let entries = f.secrets.names();
+    let before = sealed_files(f.dir.path());
+    let state = f.state();
+    state.move_legacy_entries();
+    for state in [state, f.state()] {
+        assert_eq!(state.session_keys("s1").unwrap().redact(), keys.redact());
+        assert_eq!(state.journal("s1").head("root"), Some(head(1)));
+    }
     assert_eq!(f.secrets.names(), entries);
+    assert_eq!(sealed_files(f.dir.path()), before);
+}
+
+/// A move that ended between the key and the heads goes on at the next start, and never puts an
+/// older head over a newer one of the same chain.
+#[test]
+fn an_interrupted_move_goes_on() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    with_saved_state(&f, "s1");
+    let entries = f.secrets.names();
+    for (stored, wins) in [(head(4), 4), (head(2), 4)] {
+        f.store(
+            "imperium.ratio.head.s1.root",
+            &serde_json::to_string(&stored).unwrap(),
+        );
+        f.state().move_legacy_entries();
+        assert_eq!(f.state().journal("s1").head("root"), Some(head(wins)));
+        assert_eq!(f.secrets.names(), entries);
+    }
+}
+
+/// A slow store with hundreds of recorded sessions: the start goes on at once, a session that opens
+/// meanwhile asks for its own entries only, and each is asked for once.
+#[test]
+fn hundreds_of_sessions_in_a_slow_store_hold_up_neither_the_start_nor_a_session() {
+    const SESSIONS: usize = 300;
+    let delay = std::time::Duration::from_millis(5);
+    let f = Fixture::new(LimitedSecrets::new(SESSIONS + 10).with_delay(delay));
+    let id = |n: usize| format!("{n:016x}");
+    for n in 0..SESSIONS {
+        f.session(&id(n), true);
+    }
+    let last = id(SESSIONS - 1);
+    let key = [7u8; 32];
+    f.store(&format!("imperium.ratio.key.{last}"), &hex(&key));
+    let state = f.state();
+
+    let before = f.secrets.calls();
+    let moving = state.start_moving_legacy_entries().unwrap();
+    assert!(
+        f.secrets.calls() - before < SESSIONS / 2,
+        "the start waited"
+    );
+    let keys = state.session_keys(&last).unwrap();
+    assert_eq!(keys.redact(), Keys::derive(&key).redact());
+    assert!(!moving.is_finished(), "the session waited for the others");
+
+    moving.join().unwrap();
+    assert_eq!(f.secrets.names(), [TAPE_KEY]);
+    // Two look-ups for each session, a key and a head, and a few for the user's key.
+    let moved = f.secrets.calls() - before;
+    assert!(moved < SESSIONS * 2 + 30, "{moved} calls");
+    // Seen to once: opening them again asks for nothing more.
+    let before = f.secrets.calls();
+    for n in 0..SESSIONS {
+        state.session_keys(&id(n)).unwrap();
+    }
+    assert_eq!(f.secrets.calls(), before);
+}
+
+/// The sessions a start resumes, before it serves, do not each ask the store: the folder shows that
+/// no other version ran.
+#[test]
+fn resuming_moved_sessions_asks_the_store_for_the_users_key_only() {
+    let f = Fixture::new(LimitedSecrets::new(10));
+    for n in 0..20 {
+        with_saved_state(&f, &format!("s{n}"));
+    }
+    let before = f.secrets.calls();
+    let state = f.state();
+    for n in 0..20 {
+        state.session_keys(&format!("s{n}")).unwrap();
+    }
+    assert_eq!(f.secrets.calls() - before, 1);
 }

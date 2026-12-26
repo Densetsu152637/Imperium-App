@@ -604,16 +604,18 @@ Each file names the key it is sealed under, without telling anything of it.
   full, a write fails with error 8, "not enough memory resources". Versions up to 0.2.557 made an
   entry for each session (`imperium.ratio.key.<session>`) and one for each agent's head
   (`imperium.ratio.head.<session>.<agent>`).
-- **Older entries.** Every start moves the entries of the sessions the folder has, archived ones
+- **Older entries.** After every start, in the background, the daemon moves the entries of the sessions the folder has, archived ones
   included, into the files, and removes those of its deleted sessions (a journal without a record;
-  `ratio-entries-removed` lists the ones done). When one fails, the next start tries again. An entry
+  `ratio-entries-removed` lists the ones done). A session that opens meanwhile waits for
+  its own entries only. When one fails, the next start tries again. An entry
   of a session the data folder does not know stays, because it may belong to an installation with another
   data folder. Once every installation of yours has started in a newer version, the
   `imperium.ratio.key.…` and `imperium.ratio.head.…` entries that are left belong to no session and
   can be removed in Credential Manager.
 - **Going back to an older version.** It does not find the moved state and starts it empty, with
-  entries of its own. When a newer version starts again, those entries are the newer state: they
-  replace the files' and are removed.
+  entries of its own. When a newer version starts again, the state that counts is the older version's
+  if it saved any for the session in this folder, else the one saved before. Its entries are removed.
+  Entries that belong to a copy of the folder stay.
 - **A deleted session** takes its sealed key and its store heads with it. An archived one keeps
   them, in the files only.
 - **A full store** is named in one notice in each session it affects, not again after a restart.

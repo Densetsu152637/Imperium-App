@@ -1,6 +1,8 @@
 //! A [`SecretStore`] with the limits of Windows Credential Manager, for tests.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::secrets::{MemorySecrets, Sealed, SecretError, SecretName, SecretStore, Unguarded};
 
@@ -16,6 +18,8 @@ const MAX_BLOB_BYTES: usize = 2560;
 pub struct LimitedSecrets {
     inner: MemorySecrets,
     max_entries: usize,
+    delay: Duration,
+    calls: AtomicUsize,
     /// Held over the count and the write that follows it.
     writing: Mutex<()>,
 }
@@ -25,7 +29,28 @@ impl LimitedSecrets {
         LimitedSecrets {
             inner: MemorySecrets::new(),
             max_entries,
+            delay: Duration::ZERO,
+            calls: AtomicUsize::new(0),
             writing: Mutex::new(()),
+        }
+    }
+
+    /// The store with every call taking `delay`, as a keychain behind a slow service does.
+    #[must_use]
+    pub fn with_delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    /// How many calls (loads, stores and deletes) the store was asked for.
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn called(&self) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
         }
     }
 
@@ -44,6 +69,7 @@ impl SecretStore for LimitedSecrets {
         name: &SecretName,
         guard: &Unguarded,
     ) -> Result<Option<String>, SecretError> {
+        self.called();
         self.inner.load_raw(name, guard)
     }
 
@@ -53,6 +79,7 @@ impl SecretStore for LimitedSecrets {
         value: &str,
         guard: &Unguarded,
     ) -> Result<(), SecretError> {
+        self.called();
         let _writing = self
             .writing
             .lock()
@@ -71,6 +98,7 @@ impl SecretStore for LimitedSecrets {
     }
 
     fn delete_raw(&self, name: &SecretName, guard: &Unguarded) -> Result<bool, SecretError> {
+        self.called();
         self.inner.delete_raw(name, guard)
     }
 }

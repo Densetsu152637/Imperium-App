@@ -254,6 +254,8 @@ pub struct DaemonState {
     config_layers: Mutex<Option<Vec<Layer>>>,
     /// Where API keys and tokens are read from: the OS keychain unless the caller chose another.
     secrets: Arc<dyn SecretStore>,
+    /// The sessions' Ratio state, in the data folder and in `secrets`.
+    ratio: crate::ratio_state::RatioState,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Each session's environment and folders, by session id.
     placements: Mutex<HashMap<String, Placement>>,
@@ -472,6 +474,7 @@ impl DaemonState {
         let approvals = Approvals::load(paths.data_dir());
         let cloud =
             crate::cloud::Cloud::new(imperium_config::CloudSecrets::new(Arc::clone(&secrets)));
+        let ratio = crate::ratio_state::RatioState::new(paths.data_dir(), Arc::clone(&secrets));
         let state = Arc::new_cyclic(|me| DaemonState {
             me: me.clone(),
             started: Instant::now(),
@@ -480,6 +483,7 @@ impl DaemonState {
             config_saves: Mutex::new(()),
             config_journal: Mutex::new(()),
             config_layers: Mutex::new(None),
+            ratio,
             secrets,
             sessions: Mutex::new(HashMap::new()),
             placements: Mutex::new(HashMap::new()),

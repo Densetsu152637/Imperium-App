@@ -412,13 +412,15 @@ impl DaemonState {
 
     /// Where this daemon's sessions keep their Ratio state.
     pub(crate) fn ratio_state(&self) -> crate::ratio_state::RatioState {
-        crate::ratio_state::RatioState::new(self.paths.data_dir(), Arc::clone(self.secrets()))
+        self.ratio.clone()
     }
 
-    /// Moves what older versions kept of the sessions' Ratio state in the secret store. Called
-    /// once at start, before any session resumes.
-    pub fn move_legacy_ratio_entries(&self) {
-        self.ratio_state().move_legacy_entries();
+    /// Moves what older versions kept of the sessions' Ratio state in the secret store, in the
+    /// background. A session that opens meanwhile sees to its own.
+    pub fn start_moving_ratio_entries(&self) {
+        if let Err(error) = self.ratio.start_moving_legacy_entries() {
+            tracing::warn!(%error, "could not start moving older Ratio entries out of the secret store");
+        }
     }
 
     /// The engine's harness for an interactive session: its key and store journal in the data

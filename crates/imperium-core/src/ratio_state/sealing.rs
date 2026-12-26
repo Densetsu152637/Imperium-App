@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use imperium_config::SecretStore;
 use imperium_engine::ratio::purpose_key;
 
-use super::{KeyError, decode_hex};
+use super::KeyError;
+use super::ring::Ring;
 
 /// What a sealed file holds.
 pub(super) enum Sealed<T> {
@@ -29,17 +29,6 @@ pub(super) fn key_id(root: &[u8; 32]) -> String {
     id
 }
 
-/// The key of the secret store that `id` names.
-fn key_named(secrets: &dyn SecretStore, id: &str) -> Result<Option<[u8; 32]>, KeyError> {
-    for name in imperium_config::ratio_key_names() {
-        let key = secrets.load(&name)?.and_then(|stored| decode_hex(&stored));
-        if let Some(key) = key.filter(|key| key_id(key) == id) {
-            return Ok(Some(key));
-        }
-    }
-    Ok(None)
-}
-
 /// The text of a file that holds `plain`, sealed under `root` for `purpose` and `context`.
 pub(super) fn seal(
     root: &[u8; 32],
@@ -58,7 +47,7 @@ pub(super) fn seal(
 /// When the file or the secret store cannot be read, or the store lacks the file's key
 /// ([`KeyError::is_key_missing`]).
 pub(super) fn read<T>(
-    secrets: &dyn SecretStore,
+    ring: &Ring,
     path: &Path,
     purpose: &str,
     context: &str,
@@ -76,7 +65,7 @@ pub(super) fn read<T>(
     else {
         return Ok(Sealed::Damaged);
     };
-    let Some(root) = key_named(secrets, id)? else {
+    let Some(root) = ring.named(id)? else {
         return Err(KeyError::key_missing());
     };
     let value = imperium_config::open_sealed(&purpose_key(&root, purpose), context, sealed)

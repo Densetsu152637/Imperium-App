@@ -17,11 +17,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use imperium_config::{SecretName, SecretStore};
+use imperium_config::SecretName;
 use imperium_engine::ratio::Head;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::ring::Ring;
 use super::sealing::{self, Sealed};
 use super::{KeyError, secret};
 
@@ -75,14 +76,14 @@ fn digest(text: &str) -> String {
 /// The heads of one data folder's sessions.
 pub(super) struct Heads<'a> {
     folder: PathBuf,
-    secrets: &'a dyn SecretStore,
+    ring: &'a Ring,
 }
 
 impl<'a> Heads<'a> {
-    pub(super) fn new(data_dir: &Path, secrets: &'a dyn SecretStore) -> Heads<'a> {
+    pub(super) fn new(data_dir: &Path, ring: &'a Ring) -> Heads<'a> {
         Heads {
             folder: data_dir.to_owned(),
-            secrets,
+            ring,
         }
     }
 
@@ -114,24 +115,22 @@ impl<'a> Heads<'a> {
         })
     }
 
-    /// Records `head`, sealed under `root`. Whether it is the first of its chain.
+    /// Records `head`, sealed under `root`.
     pub(super) fn set(
         &self,
         root: &[u8; 32],
         session: &str,
         agent: &str,
         head: &Head,
-    ) -> Result<bool, KeyError> {
+    ) -> Result<(), KeyError> {
         let _using = using();
         let found = self.read()?;
-        let mut replaced = None;
         self.write(root, found, |sessions| {
-            replaced = sessions
+            sessions
                 .entry(session.to_owned())
                 .or_default()
                 .insert(agent.to_owned(), head.clone());
-        })?;
-        Ok(replaced.is_none_or(|old| old.chain != head.chain))
+        })
     }
 
     /// Removes a session's heads.
@@ -160,16 +159,31 @@ impl<'a> Heads<'a> {
         }
     }
 
+    fn open(&self) -> Result<Sealed<Table>, KeyError> {
+        sealing::read(self.ring, &self.file(), PURPOSE, CONTEXT, |plain| {
+            serde_json::from_slice(plain).ok()
+        })
+    }
+
+    /// The chain the file names for an agent, without asking the secret store whether the file is
+    /// the newest: a hint only.
+    pub(super) fn chain_hint(&self, session: &str, agent: &str) -> Option<String> {
+        match self.open().ok()? {
+            Sealed::Open { value, .. } => {
+                let head = value.sessions.get(session)?.get(agent)?;
+                Some(head.chain.clone())
+            }
+            Sealed::Missing | Sealed::Damaged => None,
+        }
+    }
+
     /// # Errors
     ///
     /// Also when the secret store holds no anchor for a table that opens: like a missing key, that
     /// is another store than the one the table was written with, and no reason to replace it.
     fn read(&self) -> Result<Found, KeyError> {
         let file = self.file();
-        let sealed = sealing::read(self.secrets, &file, PURPOSE, CONTEXT, |plain| {
-            serde_json::from_slice::<Table>(plain).ok()
-        })?;
-        let (table, text) = match sealed {
+        let (table, text) = match self.open()? {
             Sealed::Missing => return Ok(Found::Nothing),
             Sealed::Damaged => {
                 tracing::warn!(file = %file.display(), "the Ratio store heads are damaged");
@@ -178,7 +192,8 @@ impl<'a> Heads<'a> {
             Sealed::Open { value, text } => (value, text),
         };
         let anchored = self
-            .secrets
+            .ring
+            .store()
             .load(&anchor_name(&table.id)?)?
             .ok_or_else(KeyError::key_missing)?;
         if anchored == digest(&text) || table.prev.as_ref() == Some(&anchored) {
@@ -223,9 +238,9 @@ impl<'a> Heads<'a> {
             // When the anchor cannot be replaced the file stays: it follows the anchor, which a
             // call that timed out may still replace.
             imperium_config::write_sealed_file(&file, &text)?;
-            self.secrets.store(&anchor, &digest(&text))?;
+            self.ring.store().store(&anchor, &digest(&text))?;
         } else {
-            self.secrets.store(&anchor, &digest(&text))?;
+            self.ring.store().store(&anchor, &digest(&text))?;
             if refused {
                 sealing::set_aside(&file)?;
             }

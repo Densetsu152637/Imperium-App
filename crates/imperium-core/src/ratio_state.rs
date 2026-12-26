@@ -25,10 +25,14 @@ use imperium_engine::ratio::{Batch, Head, Keys, StoreJournal};
 
 mod heads;
 mod legacy;
+mod ring;
 mod sealing;
+mod sessions;
 
 use heads::Heads;
+use ring::Ring;
 use sealing::Sealed;
+use sessions::{Sessions, Stage};
 
 fn secret(name: String) -> Result<SecretName, String> {
     SecretName::internal_owned(name.clone()).ok_or_else(|| format!("`{name}` is not a secret name"))
@@ -202,18 +206,23 @@ const KEY_FILE: &str = "ratio-key.sealed";
 /// The file of a session's agents folder that says the user was told its state is not saved.
 const UNSAVED_FILE: &str = "ratio-unsaved";
 
-/// The Ratio state of one data folder's sessions.
+/// The Ratio state of one data folder's sessions. A daemon has one, and clones share what it has
+/// read and done.
 #[derive(Debug, Clone)]
 pub struct RatioState {
     data_dir: PathBuf,
     secrets: Arc<dyn SecretStore>,
+    ring: Arc<Ring>,
+    sessions: Arc<Sessions>,
 }
 
 impl RatioState {
     pub fn new(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> RatioState {
         RatioState {
             data_dir: data_dir.to_owned(),
+            ring: Arc::new(Ring::new(Arc::clone(&secrets))),
             secrets,
+            sessions: Arc::default(),
         }
     }
 
@@ -226,7 +235,7 @@ impl RatioState {
     }
 
     fn heads(&self) -> Heads<'_> {
-        Heads::new(&self.data_dir, self.secrets.as_ref())
+        Heads::new(&self.data_dir, &self.ring)
     }
 
     fn key_file(&self, session: &str) -> PathBuf {
@@ -240,15 +249,14 @@ impl RatioState {
     /// When the secret store cannot be read or written, or holds a malformed key; and when it
     /// holds none though the folder has sealed files, whose key a new one would supplant.
     pub fn tape_key(&self) -> Result<[u8; 32], KeyError> {
-        let secrets = self.secrets.as_ref();
-        if let Some(key) = stored_tape_key(secrets)? {
+        if let Some(key) = self.ring.first()? {
             return Ok(key);
         }
         if !self.holds_sealed_files()? {
-            return user_tape_key(secrets);
+            return self.ring.first_or_new();
         }
         // Another session may have made the key and sealed a file since the first look.
-        stored_tape_key(secrets)?.ok_or_else(KeyError::key_missing)
+        self.ring.first()?.ok_or_else(KeyError::key_missing)
     }
 
     fn holds_sealed_files(&self) -> Result<bool, KeyError> {
@@ -279,31 +287,28 @@ impl RatioState {
     }
 
     /// The session's keys, from its sealed key, which is made (from the operating system's
-    /// generator) on first use. A key an older version kept in the secret store is moved.
+    /// generator) on first use. What an older version kept in the secret store is moved first; the
+    /// store is asked for it only when the folder does not show that there is nothing newer.
     ///
     /// # Errors
     ///
     /// When the secret store or the file cannot be read or written, or the secret store holds a
     /// malformed key.
     pub fn session_keys(&self, session: &str) -> Result<Keys, KeyError> {
-        // Two starts of one session agree on its key.
-        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _opening = OPENING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = self.tape_key()?;
-        let keys = |key: &[u8; 32]| Keys::derive(key).with_user_tape(&root);
-        // First, as an older version that ran since made a newer key.
-        if let Some(key) = self.adopt_legacy_key(session)? {
-            return Ok(keys(&key));
+        // Two starts of one session agree on its key, and one is not changed meanwhile.
+        let mut held = self.sessions.hold(session);
+        if held.stage == Stage::Unseen {
+            let sealed = matches!(self.sealed_key(session)?, Sealed::Open { .. });
+            held.stage = if sealed && !self.another_version_ran(session) {
+                Stage::InUse
+            } else {
+                self.adopt_legacy_entries(session, true)?;
+                Stage::Done
+            };
         }
         if let Sealed::Open { value, .. } = self.sealed_key(session)? {
-            return Ok(keys(&value));
-        }
-        if let Ok(name) = key_name(session)
-            && self.secrets.load(&name)?.is_some()
-        {
-            return Err(KeyError::other("the session's Ratio key is malformed"));
+            return Ok(Keys::derive(&value).with_user_tape(&root));
         }
         let (key, fresh) = Keys::fresh().map_err(KeyError::other)?;
         self.seal_key(&root, session, &key)?;
@@ -331,8 +336,12 @@ impl RatioState {
     /// Removes a deleted session's key and its agents' heads, with what an older version kept of
     /// them in the secret store. Its agents folder still has to be there: it names the agents.
     pub fn forget_session(&self, session: &str) {
+        let mut held = self.sessions.hold(session);
+        held.stage = Stage::Done;
         let _ = std::fs::remove_file(self.key_file(session));
-        let heads = stored_tape_key(self.secrets.as_ref())
+        let heads = self
+            .ring
+            .first()
             .and_then(|root| root.map_or(Ok(()), |root| self.heads().forget(&root, session)));
         if let Err(error) = heads {
             tracing::warn!(%error, session, "could not remove the deleted session's Ratio store heads");
@@ -350,7 +359,7 @@ impl RatioState {
     /// The session's key from its file.
     fn sealed_key(&self, session: &str) -> Result<Sealed<[u8; 32]>, KeyError> {
         let sealed = sealing::read(
-            self.secrets.as_ref(),
+            &self.ring,
             &self.key_file(session),
             SESSION_SEAL,
             &key_context(session),
@@ -398,10 +407,7 @@ impl SessionJournal {
 
     fn save_head(&self, agent: &str, head: &Head) -> Result<(), KeyError> {
         let root = self.state.tape_key()?;
-        if self.state.heads().set(&root, &self.session, agent, head)? {
-            self.state.drop_legacy_head(&self.session, agent);
-        }
-        Ok(())
+        self.state.heads().set(&root, &self.session, agent, head)
     }
 }
 
@@ -437,20 +443,8 @@ impl StoreJournal for SessionJournal {
     }
 
     fn head(&self, agent: &str) -> Option<Head> {
-        let agent = part(agent);
-        // An older version that ran since left a newer one.
-        match self.state.adopt_legacy_head(&self.session, &agent) {
-            Ok(Some(head)) => return Some(head),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, session = self.session, "could not move an older Ratio head");
-                // It still counts where it is.
-                if let Ok(Some((_, head))) = self.state.legacy_head(&self.session, &agent) {
-                    return Some(head);
-                }
-            }
-        }
-        self.state.heads().get(&self.session, &agent).ok()?
+        let heads = self.state.heads();
+        heads.get(&self.session, &part(agent)).ok()?
     }
 
     /// While the secret store takes nothing, only the first failure is an error, which the user

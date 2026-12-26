@@ -312,8 +312,6 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.migrate_memory();
     // Before any session loads plugins: records what is installed so nothing that runs today stops.
     daemon.migrate_plugins();
-    // Before a resumed session reads its Ratio state.
-    daemon.move_legacy_ratio_entries();
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
     let resumed = daemon.resume_sessions();
@@ -400,6 +398,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
         daemon.clone(),
         wait_for_stop(stop.subscribe()),
     ));
+    // Only now: it asks the secret store about every recorded session.
+    daemon.start_moving_ratio_entries();
     // Ctrl+C, SIGTERM (`docker stop`, a service manager), or a client's `system.shutdown` (the
     // desktop app's Stop, `imperium daemon stop`).
     tokio::select! {
