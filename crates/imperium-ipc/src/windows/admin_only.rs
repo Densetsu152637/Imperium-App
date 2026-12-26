@@ -75,24 +75,32 @@ pub fn other_writer(path: &Path, guard: Guard) -> io::Result<Option<String>> {
     untrusted_access(path, guard.rights(), None)
 }
 
-/// Finds access outside the current user and host administrators. Contents must be private;
-/// ancestors may be readable but may not allow another account to swap the guarded path.
+/// Like [`other_writer`], for a path of the current user's own: that account and the apps it
+/// runs may change it too. Rights that only read are not reported.
 ///
 /// # Errors
 ///
 /// When Windows cannot verify the owner or permissions.
-pub fn other_user_access(path: &Path, guard: Guard) -> io::Result<Option<String>> {
-    const FILE_READ_DATA: u32 = 0x1; // also FILE_LIST_DIRECTORY on a folder
-    const GENERIC_READ: u32 = 0x8000_0000;
-    let mut rights = guard.rights();
-    if guard == Guard::Contents {
-        rights |= FILE_READ_DATA | GENERIC_READ;
-    }
-    untrusted_access(path, rights, Some(&current_user_sid()?))
+pub fn other_user_writer(path: &Path, guard: Guard) -> io::Result<Option<String>> {
+    untrusted_access(path, guard.rights(), Some(&current_user_sid()?))
+}
+
+/// Whether `sid` names one packaged app, or a capability derived from a name. Windows puts such
+/// entries on profile folders. They let in no other account: a packaged app reaches a file only
+/// when the account that runs it may reach it too. The short SIDs any app can hold (all
+/// packages, `internetClient`) do not count.
+fn names_an_app(sid: &str) -> bool {
+    /// The parts of a package SID after its prefix; a derived capability has at least as many.
+    const PACKAGE_PARTS: usize = 7;
+    ["S-1-15-2-", "S-1-15-3-"]
+        .iter()
+        .find_map(|prefix| sid.strip_prefix(prefix))
+        .is_some_and(|rest| rest.split('-').count() >= PACKAGE_PARTS)
 }
 
 fn untrusted_access(path: &Path, rights: u32, user: Option<&str>) -> io::Result<Option<String>> {
     let trusted = |sid: &str| TRUSTED.contains(&sid) || user == Some(sid);
+    let trusted_app = |sid: &str| user.is_some() && names_an_app(sid);
     let wide = wide_path(path);
     let mut owner: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
@@ -159,7 +167,7 @@ fn untrusted_access(path: &Path, rights: u32, user: Option<&str>) -> io::Result<
         let sid = sid_text(sid)?;
         // CREATOR OWNER only means something when inherited; on the object itself it grants
         // nothing.
-        if !trusted(&sid) && sid != "S-1-3-0" {
+        if !trusted(&sid) && !trusted_app(&sid) && sid != "S-1-3-0" {
             return Ok(Some(sid));
         }
     }
@@ -200,22 +208,51 @@ mod tests {
         assert!(found.is_some(), "{found:?}");
     }
 
-    #[test]
-    fn permissive_user_owned_paths_are_not_private() {
+    /// The capability entry seen on a real `AppData`, and made-up SIDs of the other kinds.
+    const CAPABILITY: &str =
+        "S-1-15-3-3341216897-4095693681-4044676149-3869843891-295116153-1837759590-1619291860";
+    const NAMED_CAPABILITY: &str = "S-1-15-3-1024-1-2-3-4-5-6-7-8";
+    const PACKAGE: &str = "S-1-15-2-1-2-3-4-5-6-7";
+    const ALL_PACKAGES: &str = "S-1-15-2-1";
+    const INTERNET_CLIENT: &str = "S-1-15-3-1";
+    const OTHER_ACCOUNT: &str = "S-1-5-21-1-2-3-1001";
+    const EVERYONE: &str = "S-1-1-0";
+
+    /// Who besides the user and their apps may change a folder that gives `sid` these `rights`.
+    fn found_with(rights: &str, sid: &str, guard: Guard) -> Option<String> {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
-        let sid = current_user_sid().unwrap();
-        let private = format!("D:P(A;OICI;FA;;;{sid})");
-        let permissive = format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;WD)");
-        set_protected_dacl(path, &permissive).unwrap();
+        let user = current_user_sid().unwrap();
+        let sddl = format!(
+            "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})(A;OICI;{rights};;;{sid})"
+        );
+        set_protected_dacl(dir.path(), &sddl).unwrap();
+        other_user_writer(dir.path(), guard).unwrap()
+    }
+
+    #[test]
+    fn another_account_that_can_write_to_the_users_folder_is_found() {
         for guard in [Guard::Contents, Guard::Ancestor] {
+            for sid in [OTHER_ACCOUNT, EVERYONE, ALL_PACKAGES, INTERNET_CLIENT] {
+                assert_eq!(found_with("FA", sid, guard).as_deref(), Some(sid));
+            }
+            // "Modify", as a shared temporary folder grants it.
             assert_eq!(
-                other_user_access(path, guard).unwrap().as_deref(),
-                Some("S-1-1-0"),
+                found_with("0x1301bf", OTHER_ACCOUNT, guard).as_deref(),
+                Some(OTHER_ACCOUNT)
             );
         }
-        set_protected_dacl(path, &private).unwrap();
-        assert_eq!(other_user_access(path, Guard::Contents).unwrap(), None);
+    }
+
+    #[test]
+    fn the_users_apps_and_other_accounts_reads_are_accepted() {
+        for guard in [Guard::Contents, Guard::Ancestor] {
+            for sid in [CAPABILITY, NAMED_CAPABILITY, PACKAGE] {
+                assert_eq!(found_with("FA", sid, guard), None, "{sid}");
+            }
+            for sid in [OTHER_ACCOUNT, EVERYONE, ALL_PACKAGES] {
+                assert_eq!(found_with("FRFX", sid, guard), None, "{sid}");
+            }
+        }
     }
 
     #[test]

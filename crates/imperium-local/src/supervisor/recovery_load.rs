@@ -2,6 +2,7 @@
 
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
+use super::recovery::STOPPING;
 use super::*;
 
 pub(super) struct Publication<'a> {
@@ -56,12 +57,12 @@ impl Supervisor {
             ))
         });
         if let Err(error) = written {
-            server.stop().await;
-            reservation.cancel();
-            if error.kind() == std::io::ErrorKind::Interrupted {
+            if error.kind() == std::io::ErrorKind::Interrupted || server.exited().is_some() {
+                server.stop().await;
+                reservation.cancel();
                 return Err("The model's server stopped while recovery was being verified.".into());
             }
-            return Err(lock(&self.state).note_write_error(reservation.id, &error));
+            warn_clear_unsaved(reservation.id, &error);
         }
 
         reservation.publish()?;
@@ -84,10 +85,17 @@ impl Supervisor {
             state.publish_load(id, call, mode, loaded, seconds);
             return Ok(Publish::Complete);
         }
+        if state.recovery_storage.closing() {
+            return Err(STOPPING.to_owned());
+        }
         let clear = state
             .recovery_storage
-            .clear(id, Arc::downgrade(&loaded.server));
-        let Some(done) = clear.map_err(|error| state.note_write_error(id, &error))? else {
+            .clear(id, Arc::downgrade(&loaded.server))
+            .unwrap_or_else(|error| {
+                warn_clear_unsaved(id, &error);
+                None
+            });
+        let Some(done) = clear else {
             state.publish_load(id, call, mode, loaded, seconds);
             return Ok(Publish::Complete);
         };
@@ -160,6 +168,17 @@ impl Drop for Reservation<'_> {
             });
         }
     }
+}
+
+/// The user's test proved the model works, so a journal that cannot be updated does not take it
+/// away. The entry left behind can only pause the model again after a restart.
+fn warn_clear_unsaved(model: &str, error: &std::io::Error) {
+    tracing::warn!(
+        model,
+        %error,
+        "could not clear a tested model's pause in the GPU recovery journal; it may be paused \
+         again after the daemon restarts"
+    );
 }
 
 fn take_reserved(state: &mut State, id: &str, pool: &Arc<SlotPool>) -> Option<Loaded> {

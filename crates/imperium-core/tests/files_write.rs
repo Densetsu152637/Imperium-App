@@ -807,7 +807,9 @@ async fn sessions_folders_inside_the_data_folder_are_saved_to_and_the_rest_is_no
 async fn a_workspace_root_cannot_reopen_the_gpu_recovery_folder() {
     let f = fixture();
     let data = f.home.path().join("data");
-    let recovery = imperium_local::supervisor::prepare_gpu_recovery_dir(&data).unwrap();
+    let recovery = data.join(imperium_local::supervisor::GPU_RECOVERY_DIR);
+    // The daemon makes no journal below a folder that other accounts can change.
+    fs::create_dir_all(&recovery).unwrap();
     let canonical = fs::canonicalize(&recovery).unwrap();
     let session = start(&f.daemon, &canonical);
     fs::write(recovery.join("paused.json"), "synthetic recovery record").unwrap();
