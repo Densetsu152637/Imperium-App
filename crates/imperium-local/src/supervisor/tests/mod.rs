@@ -200,11 +200,15 @@ fn supervisor(launcher: Arc<FakeLauncher>) -> Arc<Supervisor> {
 async fn an_effort_the_models_template_does_not_know_is_reported_as_the_one_sent() {
     use imperium_api::{Effort, LocalModels, TemplateEfforts};
     let supervisor = supervisor(Arc::new(FakeLauncher::default()));
+    let refusing = |list: &str| {
+        TemplateEfforts::declared(&format!(
+            "{{% if reasoning_effort not in {list} %}}{{{{ raise_exception('no') }}}}{{% endif %}}"
+        ))
+    };
     let mut listing = model("listing", 1);
-    listing.info.template_efforts =
-        TemplateEfforts::declared("reasoning_effort not in ('xhigh', 'high', 'low', 'off')");
+    listing.info.template_efforts = refusing("('xhigh', 'high', 'low', 'off')");
     let mut only_off = model("only-off", 1);
-    only_off.info.template_efforts = TemplateEfforts::declared("reasoning_effort not in ('off',)");
+    only_off.info.template_efforts = refusing("('off',)");
     supervisor.set_models(vec![listing, only_off, model("free", 1)]);
     let sent = |id: &str| Effort::ALL.map(|effort| supervisor.effort_sent(id, effort));
     assert_eq!(sent("listing"), [None, Some("high".into()), None, None]);

@@ -12,14 +12,14 @@ const SCALE: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 impl TemplateEfforts {
     /// The efforts `template` declares: the literal list of a `reasoning_effort not in (...)`
-    /// test, by which it tells the levels it knows from the rest (those in every list, when it
-    /// has several). `None` when it has no such test; its levels are then unknown, and any
-    /// effort is sent as it is.
+    /// test whose branch raises an exception (those in every such list, when it has several).
+    /// `None` when it refuses none that way; its levels are then unknown, and any effort is
+    /// sent as it is.
     pub fn declared(template: &str) -> Option<Self> {
+        const VARIABLE: &str = "reasoning_effort";
         template
-            .split("reasoning_effort")
-            .skip(1)
-            .filter_map(listed)
+            .match_indices(VARIABLE)
+            .filter_map(|(at, _)| refused_unless_listed(&template[at + VARIABLE.len()..]))
             .reduce(|known, more| known.into_iter().filter(|it| more.contains(it)).collect())
             .map(TemplateEfforts)
     }
@@ -46,17 +46,41 @@ fn rank(level: &str) -> Option<usize> {
         .position(|name| name.eq_ignore_ascii_case(level))
 }
 
-/// The strings of the list in `not in (...)`, when that is what `rest` starts with; `None` for
-/// anything else, a list with something other than plain strings included.
-fn listed(rest: &str) -> Option<Vec<String>> {
+/// The strings of the list in `not in (...)`, when that is what `rest` starts with and the
+/// branch it opens raises an exception; `None` for anything else, a list with something other
+/// than plain strings included.
+fn refused_unless_listed(rest: &str) -> Option<Vec<String>> {
     let rest = rest.trim_start().strip_prefix("not")?;
     let rest = rest.trim_start().strip_prefix("in")?.trim_start();
-    let (inside, _) = rest
+    let (inside, after) = rest
         .strip_prefix('(')
         .and_then(|rest| rest.split_once(')'))
         .or_else(|| rest.strip_prefix('[')?.split_once(']'))?;
+    if !branch_raises(after) {
+        return None;
+    }
     let items = inside.trim().trim_end_matches(',').split(',');
     items.map(|item| string_literal(item.trim())).collect()
+}
+
+/// Whether `raise_exception` stands before the next `elif`, `else` or `endif` tag of `rest`,
+/// which starts inside the condition of an `if`.
+fn branch_raises(mut rest: &str) -> bool {
+    const RAISES: &str = "raise_exception";
+    while let Some((before, tag)) = rest.split_once("{%") {
+        if before.contains(RAISES) {
+            return true;
+        }
+        let name = tag.trim_start_matches(['-', '+']).trim_start();
+        if ["elif", "else", "endif"]
+            .iter()
+            .any(|end| name.starts_with(end))
+        {
+            return false;
+        }
+        rest = tag;
+    }
+    rest.contains(RAISES)
 }
 
 fn string_literal(text: &str) -> Option<String> {
@@ -85,31 +109,56 @@ mod tests {
         ] {
             assert_eq!(qwen4.nearest(asked), Some(sent), "{asked}");
         }
-        let upper = TemplateEfforts::declared("reasoning_effort not in [ \"High\", \"Max\", ]");
+        let upper = TemplateEfforts::declared(&refusing("[ \"High\", \"Max\", ]"));
         assert_eq!(upper.unwrap().nearest("low"), Some("High"), "its spelling");
+    }
+
+    /// A template that raises an exception on an effort outside `list`.
+    fn refusing(list: &str) -> String {
+        format!(
+            "{{%- if reasoning_effort not in {list} -%}}{{%- set said = 1 -%}}{{{{- raise_exception('no') -}}}}{{%- endif -%}}"
+        )
     }
 
     #[test]
     fn an_effort_never_becomes_no_thinking() {
-        let none = TemplateEfforts::declared("reasoning_effort not in ('off', 'none', 'turbo')");
+        let none = TemplateEfforts::declared(&refusing("('off', 'none', 'turbo')"));
         assert_eq!(none.unwrap().nearest("low"), None);
     }
 
+    /// Lists that only choose what is written, as a template that takes any effort may have.
+    const CHOOSING: [&str; 2] = [
+        "{% if reasoning_effort not in ('none', 'off') %}<think>{% endif %}",
+        "{% if reasoning_effort not in ('low', 'medium') %}Think hard{% else %}{{ raise_exception('elsewhere') }}{% endif %}",
+    ];
+
     #[test]
-    fn only_a_plain_list_of_refused_levels_is_a_declaration() {
+    fn only_a_plain_list_whose_branch_raises_is_a_declaration() {
         for template in [
             "Reasoning: {{ reasoning_effort }}",
             "{% if reasoning_effort in ('high',) %}Think hard.{% endif %}",
-            "{% if reasoning_effort not in efforts %}{% endif %}",
-            "{% if reasoning_effort not in ('low', other) %}{% endif %}",
-            "{% if reasoning_effort not in ('low'",
             "",
+            CHOOSING[0],
+            CHOOSING[1],
+            &refusing("efforts"),
+            &refusing("('low', other)"),
+            &refusing("('low'"),
         ] {
             assert_eq!(TemplateEfforts::declared(template), None, "{template}");
         }
-        let both = "reasoning_effort not in ('low', 'high') reasoning_effort not in ('high',)";
+    }
+
+    #[test]
+    fn a_choosing_list_beside_a_refusing_one_does_not_count() {
+        let list = "('xhigh', 'high', 'low', 'off')";
+        let mixed = [CHOOSING[0], &refusing(list), CHOOSING[1]].concat();
+        let known = TemplateEfforts::declared(&mixed);
+        assert_eq!(known, TemplateEfforts::declared(&refusing(list)));
+        assert_eq!(known.unwrap().nearest("medium"), Some("high"));
+        // A level has to pass every list that refuses.
+        let both = [refusing("('low', 'high')"), refusing("('high',)")].concat();
         assert_eq!(
-            TemplateEfforts::declared(both),
+            TemplateEfforts::declared(&both),
             Some(TemplateEfforts(vec!["high".into()]))
         );
     }

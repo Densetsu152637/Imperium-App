@@ -276,6 +276,9 @@ impl Agent {
         let mut stop = self.shared.controls.stop_signal();
         let streamed = tokio::select! {
             result = ticket.client.stream_seam(request, &seam, &mut on_delta) => {
+                if let (Ok(sent), Some(effort), None) = (&result, plan.effort, resume) {
+                    self.shared.effort.note_sent(&self.model.spec, effort, sent);
+                }
                 Streamed::Done(result.map(|sent| sent.completion))
             }
             // Dropping the request ends the generation, as a stop does.

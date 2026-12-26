@@ -736,21 +736,6 @@ impl DaemonState {
             .join(format!("{id}.meta.json"))
     }
 
-    /// Sets a session's reasoning effort from its agents' next model calls on, records it with
-    /// the session so it survives a restart, and tells every client.
-    pub fn set_effort(&self, session: &Session, effort: imperium_api::Effort) {
-        session.set_effort(effort);
-        // Sessions that are not remembered (project agents) have no meta file; their effort
-        // lasts until the daemon stops.
-        self.update_meta(session.id(), |meta| {
-            meta.insert("effort".into(), effort.as_str().into());
-        });
-        self.announce(
-            imperium_protocol::methods::SESSION_UPDATED,
-            self.summary(session),
-        );
-    }
-
     /// Sets a session's permission mode from its agents' next calls on, records it with the
     /// session so it survives a restart, and tells every client. An evaluation session is held to
     /// `default` for its whole life, not only when it is made: a wider mode becomes `default`.
@@ -791,24 +776,6 @@ impl DaemonState {
         runtime
             .and_then(|runtime| LocalModels::reasons(&*runtime.supervisor, model))
             .unwrap_or_else(|| imperium_api::reasoning_by_name(model))
-    }
-
-    /// The effort the session's model really gets when its chat template does not know the
-    /// session's own ([`LocalModels::effort_sent`]); `None` when it gets that one, does not
-    /// reason, or is not a local model.
-    pub fn effort_sent(&self, session: &Session) -> Option<String> {
-        let spec = session.model().filter(|spec| self.model_reasons(spec))?;
-        let settings = self.settings();
-        let catalog = &settings.models.catalog;
-        let row = catalog.iter().find(|it| it.spec == spec || it.id == spec);
-        let (endpoint, model) = row
-            .map_or(spec.as_str(), |entry| entry.spec.as_str())
-            .split_once(':')?;
-        if !imperium_config::is_local_endpoint(endpoint) {
-            return None;
-        }
-        let runtime = self.local.get()?;
-        LocalModels::effort_sent(&*runtime.supervisor, model, session.effort())
     }
 
     /// Pins or unpins a session, records it with the session so it survives a restart, and

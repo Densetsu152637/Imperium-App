@@ -354,6 +354,7 @@ impl Assembler {
             logprobs: (asked_logprobs && !logprobs.is_empty()).then_some(logprobs),
             enforced,
             effort: None,
+            effort_fitted: false,
         }
     }
 }

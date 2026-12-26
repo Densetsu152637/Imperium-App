@@ -242,13 +242,14 @@ pub async fn stream_chat_seam(
         merge_extra(&mut body, extra);
     }
     let support = wire.map_or_else(SeamSupport::default, |wire| wire.support);
-    settle_thinking(http, endpoint, support, &mut body).await;
+    let effort_fitted = settle_thinking(http, endpoint, support, &mut body).await;
     if enforced.is_some() {
         require_parameters(&mut body, &endpoint.base_url);
     }
     let effort = effort_sent(&body);
     let finish = move |assembler: Assembler| SeamCompletion {
         effort,
+        effort_fitted,
         ..assembler.finish_seam(enforced, asked_logprobs)
     };
     let mut builder = http.post(url).json(&body);
@@ -430,41 +431,61 @@ const TEMPLATE_EFFORT: &str = "/chat_template_kwargs/reasoning_effort";
 /// The template is the server's own answer (`/props`). A request that leaves this machine is sent
 /// as the user configured it, except to a server whose switch the engine itself sets
 /// ([`SeamSupport::thinking_switch`]).
+///
+/// Returns whether a level was changed to fit (not whether one went with switched-off thinking).
 async fn settle_thinking(
     http: &reqwest::Client,
     endpoint: &Endpoint,
     support: SeamSupport,
     body: &mut serde_json::Value,
-) {
+) -> bool {
+    // The request itself and its template options: the effort can stand in either.
+    const PLACES: [&str; 2] = ["", "/chat_template_kwargs"];
     let named = body.get("reasoning_effort").is_some() || body.pointer(TEMPLATE_EFFORT).is_some();
     if !named || !(support.thinking_switch || crate::client::on_this_machine(&endpoint.base_url)) {
-        return;
+        return false;
     }
     let template = crate::llamacpp::chat_template(http, endpoint).await;
     let switch = body.pointer("/chat_template_kwargs/enable_thinking");
     let off = switch.and_then(serde_json::Value::as_bool) == Some(false);
     let reads_switch = |template: &String| template.contains("enable_thinking");
+    let mut places = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>) -> bool| {
+        PLACES
+            .into_iter()
+            .filter(|place| {
+                let object = body.pointer_mut(place);
+                object
+                    .and_then(serde_json::Value::as_object_mut)
+                    .is_some_and(change)
+            })
+            .count()
+    };
     if off && template.as_ref().is_none_or(reads_switch) {
-        for object in ["", "/chat_template_kwargs"] {
-            remove_effort(body.pointer_mut(object));
-        }
-        return;
+        places(&|fields| fields.remove("reasoning_effort").is_some());
+        return false;
     }
-    let known = template.as_deref().and_then(TemplateEfforts::declared);
-    let Some(known) = known else { return };
-    let asked = body.get("reasoning_effort").and_then(|it| it.as_str());
-    let asked = asked.map(str::to_owned);
-    match asked.as_deref().map(|asked| known.nearest(asked)) {
-        Some(Some(level)) => body["reasoning_effort"] = json!(level),
-        Some(None) => remove_effort(Some(body)),
-        None => {}
-    }
+    let Some(known) = template.as_deref().and_then(TemplateEfforts::declared) else {
+        return false;
+    };
+    places(&|fields| fit_effort(fields, &known)) > 0
 }
 
-fn remove_effort(object: Option<&mut serde_json::Value>) {
-    if let Some(fields) = object.and_then(serde_json::Value::as_object_mut) {
-        fields.remove("reasoning_effort");
-    }
+/// Moves the effort among `fields` to the nearest level in `known`, or takes it out when there
+/// is none; whether that changed it.
+fn fit_effort(
+    fields: &mut serde_json::Map<String, serde_json::Value>,
+    known: &TemplateEfforts,
+) -> bool {
+    let asked = fields.get("reasoning_effort").and_then(|it| it.as_str());
+    let Some(asked) = asked.map(str::to_owned) else {
+        return false;
+    };
+    match known.nearest(&asked) {
+        Some(level) if level == asked => return false,
+        Some(level) => fields.insert("reasoning_effort".into(), json!(level)),
+        None => fields.remove("reasoning_effort"),
+    };
+    true
 }
 
 /// The effort a request names, wherever its endpoint takes it; `None` when it names none (a

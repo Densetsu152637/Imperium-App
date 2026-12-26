@@ -36,9 +36,10 @@ async fn serve(template: Option<&'static str>) -> (Endpoint, Arc<Mutex<Vec<Value
                 let off = body["chat_template_kwargs"]["enable_thinking"] == json!(false);
                 let options = &body["chat_template_kwargs"];
                 let unknown = lists
-                    && body["reasoning_effort"]
-                        .as_str()
-                        .is_some_and(|level| !["xhigh", "high", "low", "off"].contains(&level));
+                    && [&body, &body["chat_template_kwargs"]]
+                        .into_iter()
+                        .filter_map(|place| place["reasoning_effort"].as_str())
+                        .any(|level| !["xhigh", "high", "low", "off"].contains(&level));
                 let effort =
                     body["reasoning_effort"].is_string() || options["reasoning_effort"].is_string();
                 kept.lock().unwrap().push(body);
@@ -191,6 +192,7 @@ async fn an_effort_the_template_does_not_know_is_sent_as_the_nearest_it_does() {
     ] {
         let sent = send(&client, asked, false).await.unwrap();
         assert_eq!(sent.effort.as_deref(), Some(level), "{asked}");
+        assert_eq!(sent.effort_fitted, asked == Effort::Medium, "{asked}");
     }
     // Every way to call the client, and an evaluation's client, does the same.
     let messages = [ChatMessage::user("hi")];
@@ -222,4 +224,18 @@ async fn a_template_that_lists_no_efforts_is_sent_the_one_asked_for() {
         let sent = send(&client, Effort::Medium, false).await.unwrap();
         assert_eq!(sent.effort.as_deref(), Some("medium"), "{template:?}");
     }
+}
+
+#[tokio::test]
+async fn an_effort_among_the_template_options_is_fitted_too() {
+    let (endpoint, bodies) = serve(Some(LISTS_ITS_EFFORTS)).await;
+    let nested = configured(endpoint.clone(), &json!({"reasoning_effort": "medium"}));
+    let sent = send(&nested, Effort::Low, false).await.unwrap();
+    assert!(sent.effort_fitted);
+    let known = configured(endpoint, &json!({"reasoning_effort": "low"}));
+    let sent = send(&known, Effort::High, false).await.unwrap();
+    assert!(!sent.effort_fitted);
+    let bodies = bodies.lock().unwrap();
+    let options = |at: usize| bodies[at]["chat_template_kwargs"]["reasoning_effort"].clone();
+    assert_eq!((options(0), options(1)), (json!("high"), json!("low")));
 }

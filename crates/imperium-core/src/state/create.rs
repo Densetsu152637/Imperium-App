@@ -1600,6 +1600,7 @@ impl DaemonState {
             }
             crate::resources::watch_session(&me, id.clone(), session.subscribe());
             me.watch_release(id.clone(), session.subscribe());
+            super::effort::watch(&me, id.clone(), session.subscribe());
             crate::budgets::watch_session(
                 &me,
                 id.clone(),
