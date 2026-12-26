@@ -148,6 +148,24 @@ pub struct Settings {
     /// `[attachments]`: describing images for models that cannot see them (see docs/07).
     #[serde(default)]
     pub attachments: AttachmentSettings,
+    /// `[plan]`: whether an agent's plan waits for the user.
+    #[serde(default)]
+    pub plan: PlanSettings,
+    /// `[update]`: the release channel.
+    #[serde(default)]
+    pub update: UpdateSettings,
+    /// `[browser]`: the browser tools' cookies, diagnostics and blocked sites.
+    #[serde(default)]
+    pub browser: BrowserSettings,
+    /// `[handover]`: taking over conversations from the user's other computers.
+    #[serde(default)]
+    pub handover: HandoverSettings,
+    /// `[tools]`: switches for single built-in tools.
+    #[serde(default)]
+    pub tools: ToolsSettings,
+    /// `[eval]`: evaluation before a promotion.
+    #[serde(default)]
+    pub eval: EvalSettings,
     /// `[permissions]`: path grants and rules for every environment (see docs/05).
     #[serde(default)]
     pub permissions: crate::PermissionSettings,
@@ -500,6 +518,19 @@ impl Settings {
 
     /// Resume and web checks.
     fn validate_resume_and_web(&self) -> Result<(), String> {
+        if !(1..=32).contains(&self.scheduler.max_running) {
+            return Err("scheduler.max_running must be between 1 and 32".into());
+        }
+        if self
+            .media
+            .image
+            .as_ref()
+            .is_some_and(|image| image.backend == "sidecar")
+        {
+            return Err(
+                "media.image.backend = \"sidecar\" is not supported: use openai or comfyui".into(),
+            );
+        }
         if !matches!(
             self.resume.mode.as_str(),
             "wait_for_reset" | "at_time" | "retry_every" | "stop"

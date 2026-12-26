@@ -144,6 +144,8 @@ pub struct HarnessSettings {
     pub user_edit_notes: bool,
     /// Offer agents the language servers' diagnostics tool.
     pub diagnostics_tool: bool,
+    /// Offer agents the tool that queries the code index.
+    pub code_query: bool,
 }
 
 impl Default for HarnessSettings {
@@ -190,6 +192,7 @@ impl Default for HarnessSettings {
             stale_write_check: true,
             user_edit_notes: true,
             diagnostics_tool: true,
+            code_query: true,
         }
     }
 }

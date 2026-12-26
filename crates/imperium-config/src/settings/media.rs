@@ -9,6 +9,58 @@ pub struct MediaSettings {
     pub speech: Option<MediaServiceSettings>,
     #[serde(default)]
     pub transcription: Option<MediaServiceSettings>,
+    /// `[media.video]`: video generation through ComfyUI.
+    #[serde(default)]
+    pub video: Option<VideoSettings>,
+    /// `[media.sidecar]`: the managed local media process.
+    #[serde(default)]
+    pub sidecar: Option<MediaSidecarSettings>,
+}
+
+/// `[media.video]`. The workflows are API-format ComfyUI files containing `{{prompt}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VideoSettings {
+    pub comfyui_url: Option<String>,
+    /// Text to video.
+    pub workflow: Option<PathBuf>,
+    /// Image to video.
+    pub image_workflow: Option<PathBuf>,
+    pub timeout_minutes: u32,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            comfyui_url: None,
+            workflow: None,
+            image_workflow: None,
+            timeout_minutes: 30,
+        }
+    }
+}
+
+/// `[media.sidecar]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MediaSidecarSettings {
+    pub enabled: bool,
+    /// `auto`, or the device the models run on.
+    pub device: String,
+    pub models: Vec<String>,
+    /// Minutes without a job before the process stops.
+    pub idle_minutes: u32,
+}
+
+impl Default for MediaSidecarSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            device: "auto".into(),
+            models: Vec::new(),
+            idle_minutes: 10,
+        }
+    }
 }
 
 /// Image generation through an `[endpoints]` entry's OpenAI-compatible images API, or ComfyUI.
@@ -27,11 +79,20 @@ pub struct ImageSettings {
     pub workflow: Option<PathBuf>,
 }
 
+fn openai_backend() -> String {
+    "openai".into()
+}
+
 /// An OpenAI-compatible speech or transcription service from `[endpoints]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MediaServiceSettings {
+    /// An `[endpoints]` id; empty for a speech backend that needs none.
+    #[serde(default)]
     pub endpoint: String,
     pub model: String,
+    /// Speech only: `openai` (the endpoint's API) or `sidecar`.
+    #[serde(default = "openai_backend")]
+    pub backend: String,
     /// Speech only.
     #[serde(default)]
     pub voice: Option<String>,

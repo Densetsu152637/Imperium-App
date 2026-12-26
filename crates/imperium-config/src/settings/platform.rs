@@ -1,5 +1,6 @@
-//! `[scheduler]`, `[profile]`, `[pool]` and `[editor]`. Declarations: the features that read
-//! them own their behaviour, and an unset table is the safe default.
+//! `[scheduler]`, `[profile]`, `[pool]`, `[editor]`, `[plan]`, `[update]`, `[browser]`,
+//! `[handover]`, `[tools]` and `[eval]`. Declarations: the features that read them own their
+//! behaviour, and an unset table is the safe default.
 
 use super::*;
 
@@ -17,10 +18,145 @@ pub enum HardwareLockMode {
 }
 
 /// `[scheduler]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SchedulerSettings {
     pub hardware_lock: HardwareLockMode,
+    /// Scheduled runs at once, 1 to 32.
+    pub max_running: u32,
+    /// Do not disturb: every due run is deferred.
+    pub dnd: bool,
+    /// How long a run waits for an answer from the user before it stops, such as `24h`.
+    pub pause_limit: String,
+    /// The highest cost budget, in US dollars, a task an agent creates or changes may name.
+    pub agent_max_budget_usd: f64,
+}
+
+impl Default for SchedulerSettings {
+    fn default() -> Self {
+        Self {
+            hardware_lock: HardwareLockMode::default(),
+            max_running: 2,
+            dnd: false,
+            pause_limit: "24h".into(),
+            agent_max_budget_usd: 1.0,
+        }
+    }
+}
+
+/// Whether an agent's plan waits for the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanApproval {
+    #[default]
+    Auto,
+    Review,
+}
+
+/// `[plan]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PlanSettings {
+    pub approval: PlanApproval,
+}
+
+/// Which releases an update takes. Any other value is refused.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Experimental,
+}
+
+/// `[update]`: shared by `imperium update` and the desktop updater.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub channel: UpdateChannel,
+}
+
+/// Which cookie store the browser tools use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserCookies {
+    Off,
+    /// One store for every attended session.
+    #[default]
+    Shared,
+    PerSession,
+}
+
+/// `[browser]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BrowserSettings {
+    /// Only the user's own config.toml and the environment set it.
+    pub cookies: BrowserCookies,
+    /// Console, network and eval tools, for sessions started afterwards. Only the user's own
+    /// config.toml and the environment set it.
+    pub diagnostics: bool,
+    /// Sites the browser tools refuse.
+    pub blocked_sites: Vec<String>,
+}
+
+/// `[handover]`: taking over conversations from the user's other computers. Only the user's own
+/// config.toml and the environment set it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct HandoverSettings {
+    /// Whether this computer takes hand-overs.
+    pub accept: bool,
+    /// The second copy of the ownership marker, outside the data folder.
+    pub marker_file: Option<PathBuf>,
+}
+
+/// `[tools.cas]`: the computer algebra tool.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CasToolSettings {
+    pub enabled: bool,
+}
+
+impl Default for CasToolSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// `[tools]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ToolsSettings {
+    pub cas: CasToolSettings,
+}
+
+/// `[eval.suites.<name>]`: the SHA-256 pins the user recorded on importing a suite.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EvalSuitePins {
+    pub suite_sha256: String,
+    pub split_sha256: String,
+    pub canary_sha256: String,
+}
+
+/// `[eval]`: evaluation before a promotion.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EvalSettings {
+    /// Tokens one evaluation may use before it stops.
+    pub token_ceiling: u64,
+    /// Only the user's own config.toml and the environment set them.
+    pub suites: BTreeMap<String, EvalSuitePins>,
+}
+
+impl Default for EvalSettings {
+    fn default() -> Self {
+        Self {
+            token_ceiling: 1_000_000,
+            suites: BTreeMap::new(),
+        }
+    }
 }
 
 /// `[profile]`: the new names of `harness.select` and `harness.offered`. Unset keeps the
