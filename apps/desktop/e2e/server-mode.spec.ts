@@ -313,7 +313,7 @@ test("a server session that reaches further is created, sent to, answered and sw
   await expect.poll(() => relayed(native, "session.send")).toEqual([expect.objectContaining({ session_id: "s1", text: "Carry on" })]);
 
   await panel(page, "Projects").getByRole("button", { name: "New session" }).click();
-  await messageBox(page).fill("Start here");
+  await session.getByLabel("First message").fill("Start here");
   await session.getByRole("button", { name: "Start session" }).click();
   await expect.poll(() => relayed(native, "session.create")).toEqual([{ environment_id: "env-demo" }]);
   await expect.poll(() => relayed(native, "session.send")).toEqual([
