@@ -487,11 +487,14 @@ fn a_reply_cap_is_sent_only_when_set() {
     };
     let plain = ReasoningStyle::ReasoningEffort;
     assert!(
-        request_body(request(None), plain)
+        request_body(request(None), plain, ReplyLimit::Most)
             .get("max_tokens")
             .is_none()
     );
-    assert_eq!(request_body(request(Some(512)), plain)["max_tokens"], 512);
+    assert_eq!(
+        request_body(request(Some(512)), plain, ReplyLimit::Most)["max_tokens"],
+        512
+    );
 }
 
 #[test]
@@ -505,9 +508,9 @@ fn llama_cpp_slots_are_requested_only_when_the_call_has_one() {
         effort: None,
     };
     let style = ReasoningStyle::ReasoningEffort;
-    let plain = request_body(request(None), style);
+    let plain = request_body(request(None), style, ReplyLimit::Most);
     assert!(plain.get("id_slot").is_none() && plain.get("cache_prompt").is_none());
-    let pinned = request_body(request(Some(1)), style);
+    let pinned = request_body(request(Some(1)), style, ReplyLimit::Most);
     assert_eq!(pinned["id_slot"], 1);
     assert_eq!(pinned["cache_prompt"], true);
 }
@@ -557,6 +560,7 @@ fn body_with(effort: Option<Effort>, max_tokens: Option<u32>, url: &str) -> serd
             effort,
         },
         ReasoningStyle::for_base_url(url),
+        ReplyLimit::Most,
     )
 }
 
@@ -611,7 +615,7 @@ fn anthropic_gets_a_thinking_budget_below_max_tokens() {
         let cap = body["max_tokens"].as_u64().unwrap();
         assert_eq!(body["thinking"]["type"], "enabled");
         assert!(budget >= 1024 && budget > last, "{effort}");
-        assert!(cap > budget && cap <= 32_000, "{effort}");
+        assert_eq!(cap, budget + 32_000, "{effort}: room for a long answer");
         assert!(body.get("reasoning_effort").is_none());
         last = budget;
     }
@@ -635,6 +639,7 @@ fn slot_body(effort: Option<Effort>, slot: Option<u32>, url: &str) -> serde_json
             effort,
         },
         ReasoningStyle::for_base_url(url),
+        ReplyLimit::Most,
     )
 }
 
