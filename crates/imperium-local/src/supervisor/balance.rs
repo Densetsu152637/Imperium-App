@@ -404,6 +404,20 @@ impl Supervisor {
         self.drain(state, id, false)
     }
 
+    /// Ends the growth the call `seq` asked for: it has its slot, failed or was cancelled. The
+    /// model would else stay flagged to restart with nobody waiting for it. Another call that
+    /// needs a larger pool starts its own when it looks again.
+    pub(super) fn end_growth_of(&self, state: &mut State, seq: u64) {
+        let grown_for = state
+            .loaded
+            .iter()
+            .find(|(_, entry)| entry.growth.is_some_and(|growth| growth.owner == seq))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = grown_for {
+            self.end_growth(state, &id);
+        }
+    }
+
     /// Holds new calls back from `id`, and has the queued ones hand their places back, while it
     /// `drains`; lets them through again when not. Whether that changed.
     fn drain(&self, state: &mut State, id: &str, drains: bool) -> bool {

@@ -1,7 +1,8 @@
-//! Larger balanced pools that do not start: remembered also when the start paused the model, so the
-//! user's test begins with a pool that worked.
+//! Growths of a balanced pool that come to nothing. A larger pool that does not start is
+//! remembered also when the start paused the model, so the user's test begins with a pool that
+//! worked; and a call that is cancelled takes its growth with it.
 
-use super::balanced::{balanced, load, needs, pool, starts};
+use super::balanced::{balanced, load, needs, pool, run, starts, wait_s};
 use super::*;
 
 const DEVICE_LOST: &str = "backend failed: VK_ERROR_DEVICE_LOST";
@@ -55,4 +56,27 @@ async fn a_larger_pool_that_fails_during_a_test_falls_back_too() {
     );
     assert_eq!(supervisor.recovery_problem("main"), None);
     assert_eq!(supervisor.unusable_cause("main"), None);
+}
+
+/// The user stops the turn whose call needs a larger pool while the running reply is waited for:
+/// the model is not left flagged to restart, so the controller does not unload it.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_call_takes_its_growth_with_it() {
+    let (supervisor, launcher) = balanced();
+    let started = load(&supervisor).await;
+    let reply = run(&supervisor, "s/long", 60_000, 20);
+    wait_s(1).await;
+    let large = run(&supervisor, "s/large", 208_192, 5);
+    wait_s(1).await;
+    assert!(supervisor.loaded()[0].stale, "it drains to restart");
+    large.abort();
+    assert!(large.await.unwrap_err().is_cancelled());
+    assert!(!supervisor.loaded()[0].stale);
+    // Nobody is held back meanwhile.
+    let small = run(&supervisor, "s/small", 20_000, 1).await.unwrap();
+    assert_eq!(small.0, started);
+    assert!(!reply.is_finished());
+    reply.await.unwrap();
+    assert!(!supervisor.loaded()[0].stale);
+    assert_eq!((pool(&supervisor), starts(&launcher)), (started, 1));
 }

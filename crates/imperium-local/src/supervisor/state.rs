@@ -398,9 +398,10 @@ pub(super) struct Ticket<'a> {
 
 impl Drop for Ticket<'_> {
     fn drop(&mut self) {
-        lock(&self.supervisor.state)
-            .calls
-            .retain(|call| call.seq != self.seq);
+        let mut state = lock(&self.supervisor.state);
+        state.calls.retain(|call| call.seq != self.seq);
+        self.supervisor.end_growth_of(&mut state, self.seq);
+        drop(state);
         self.supervisor.changed.notify_waiters();
     }
 }
