@@ -6,8 +6,9 @@
 
 #### What you will notice
 
-- **Local models.** A large model that does not fit whole on your graphics card should keep its
-  layers on the GPU and load once. A server that runs out of GPU memory as it starts is retried
+- **Local models.** A large mixture-of-experts model, or one that only lacked room for its context,
+  should keep its layers on the GPU and load once. Other models too big for the card still run
+  partly on the CPU. A server that runs out of GPU memory as it starts is retried
   with a smaller plan.
 - **After a graphics failure.** If the graphics device is lost, or the model server keeps crashing
   on the GPU, Imperium stops reloading local models by itself. Press Test in Local models, or run
@@ -34,6 +35,9 @@
 - **Resource caps on local connectors.** Process limits you set for a local MCP connector are now
   applied. If Imperium cannot set up resource caps and `limits.mode` is `enforce` (the default), it
   does not start local MCP servers or the browser; `imperium limits status` says why.
+- **A memory cap on the browser on Windows.** The agent's browser now runs under default resource
+  caps there: 4 GiB of memory and 512 processes. A heavy page can reach them and end the browser; you
+  can raise the memory cap with `limits.browser.memory_mb`.
 - A failed Ratio compaction summary now counts against the model-call budget.
 - `imperium runtime ncm use` now needs the full path to the server program.
 
@@ -66,11 +70,12 @@
 - Ignore process limits on an MCP server reached by URL with a warning instead of rejecting the whole settings file.
 - On Windows, release a browser profile only when every process of the previous browser is gone, not when its job reports none.
 - On a machine with very little or unreadable memory, the automatic session and total memory caps are at least 2 GiB instead of 0, which stopped every command as it started.
-- A large local model on a card it does not fit whole now keeps its layers on the GPU and loads
-  once: per-layer embedding tables that always stay in RAM no longer count as GPU memory, the
-  shared context pool no longer takes layers from the GPU, memory read while a model is being
-  swapped out is ignored, and a waiting reply no longer restarts the model for a few more
-  layers (#876).
+- A large mixture-of-experts model, or one that only lacked room for its context, on a card it does
+  not fit whole now keeps its layers on the GPU and loads once. Other models too big for the card
+  still run partly on the CPU. For the first two: per-layer embedding tables that always stay in RAM
+  no longer count as GPU memory, the shared context pool no longer takes layers from the GPU, memory
+  read while a model is being swapped out is ignored, and a waiting reply no longer restarts the
+  model for a few more layers (#876).
 - A local model whose server runs out of GPU memory as it starts is now started with a smaller
   plan, which is remembered, instead of the same one again (#876).
 - By default a mixture-of-experts model still gets the longest context that fits with every layer
