@@ -20,10 +20,10 @@ pub struct MemorySettings {
     pub recall: bool,
     pub max_index_tokens: usize,
     pub max_recall_tokens: usize,
-    /// Index session journals in the background for `session.search` and offer agents the
-    /// `search_sessions` tool.
     /// Consolidate memories in the background (model calls).
     pub consolidate: MemoryConsolidate,
+    /// Index session journals in the background for `session.search` and offer agents the
+    /// `search_sessions` tool.
     pub session_search: bool,
     /// Which sessions an agent's `search_sessions` reaches: its own environment, or every
     /// environment.
