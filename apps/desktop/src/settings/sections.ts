@@ -190,6 +190,7 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
 /** Sections by id and label, for the command palette's "Settings: …" commands. */
 export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
   ...APP_SECTIONS,
+  SERVERS_SECTION,
   ...Object.entries(CONFIG_SECTIONS).map(([id, label]) => ({ id: `config:${id}`, label })),
   PERMISSIONS_SECTION,
   BUDGETS_SECTION,

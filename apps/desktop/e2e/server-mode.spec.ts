@@ -346,9 +346,11 @@ test("settings the desktop saves only locally are read-only on a server and say 
   ];
   daemon.config = rows;
   await pretendServer(native, daemon);
+  native.on("remote_profiles", () => ({ ssh: false, profiles: [profile] }));
   await openApp(page);
   await switchFromAnotherWindow(page);
   const settings = await openServers(page);
+  await expect(settings.getByRole("button", { name: "Connect to example" })).toBeVisible();
   const reason = settings.getByText("Read-only on a server");
   await settings.getByRole("searchbox", { name: "Search settings" }).fill("Example");
   await expect(settings.getByRole("switch", { name: "Example of the user's own" })).toBeDisabled();
