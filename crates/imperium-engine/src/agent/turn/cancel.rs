@@ -130,6 +130,7 @@ impl Agent {
             self.emit(SessionEvent::TurnFailed {
                 message: cancelled_text(cause).into(),
                 stopped: Some(cause),
+                reason: None,
             });
         }
         if closed > 0 {
@@ -211,6 +212,7 @@ mod tests {
         SessionEvent::TurnFailed {
             message: "no".into(),
             stopped: None,
+            reason: None,
         }
     }
 

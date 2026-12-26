@@ -474,6 +474,7 @@ impl Loop<'_> {
             SessionEvent::TurnFailed {
                 message: crate::status::cancelled_text(cause).into(),
                 stopped: Some(cause),
+                reason: None,
             },
         );
         shared.controls.set_turn_message(None);
@@ -490,6 +491,7 @@ impl Loop<'_> {
             SessionEvent::TurnFailed {
                 message: crate::status::cancelled_text(cause).into(),
                 stopped: Some(cause),
+                reason: None,
             },
         );
         shared.controls.set_turn_message(None);

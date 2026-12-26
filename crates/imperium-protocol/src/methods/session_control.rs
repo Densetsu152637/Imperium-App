@@ -207,13 +207,13 @@ pub struct SessionControlParams {
     /// same switch seen as a mode; added in 0.120), or `cancel_turn` (end the running turn now,
     /// where `stop` holds it: its open calls get a result, it ends with one `turn_failed` whose
     /// `stopped` says who cancelled it, and the session takes its next message without a
-    /// `resume`; answered once the turn has ended, also when none was running; a daemon that
-    /// does not know the action refuses it as invalid), or `recover_previous` and
+    /// `resume`; answered once the turn has ended, also when none was running; added in
+    /// 0.130), or `recover_previous` and
     /// `recover_empty` (for a session that could not be loaded because its saved conversation
     /// cannot be read; `session.list` shows it as `needs_attention` with the reason in
     /// `status_detail`. The first opens the conversation's previous copy, the second starts
     /// again with an empty conversation; neither deletes a file, and both are the user's own
-    /// call).
+    /// call; added in 0.130).
     #[ts(
         type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\" | \"cancel_turn\" | \"recover_previous\" | \"recover_empty\""
     )]

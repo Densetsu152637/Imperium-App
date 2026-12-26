@@ -286,6 +286,7 @@ async fn a_cancel_during_a_model_request_ends_the_turn_at_once_with_one_cancelle
             SessionEvent::TurnFailed {
                 stopped: Some(StopCause::User),
                 message,
+                ..
             } if message == "Cancelled by the user."
         ),
         "{:?}",
@@ -323,6 +324,7 @@ async fn a_cancel_by_the_daemon_says_so_and_leaves_the_turn_failed() {
             SessionEvent::TurnFailed {
                 stopped: Some(StopCause::Timeout),
                 message,
+                ..
             } if message == "Cancelled at a time limit."
         ),
         "{:?}",
