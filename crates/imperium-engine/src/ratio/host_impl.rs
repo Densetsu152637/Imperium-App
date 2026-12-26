@@ -26,7 +26,7 @@ impl Host for RatioHost {
         let required = req.require_schema;
         let builtin = req.builtin.clone();
         Box::pin(async move {
-            let got = collect(&mut stream, None).await?;
+            let got = collect(&mut stream, None, None).await?;
             if got.end.finish == ::ratio::host::Finish::Cancelled {
                 return Err(HostError::Cancelled(if remote {
                     ::ratio::host::CancelOutcome::Abandoned

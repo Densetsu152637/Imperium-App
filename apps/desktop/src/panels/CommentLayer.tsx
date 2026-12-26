@@ -7,10 +7,12 @@
 // messages offers nothing.
 
 import { MessageSquarePlus } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
 import { commentableMessage, comments, isCommentable } from "../sessions/comments";
 import { sequence } from "../shared/cell.ts";
+import { canUseCommentTranscript, observeCommentAvailability, observeCommentPosition } from "./commentPlacement";
 
 /** Marks an assistant message's element: the only place a selection can be commented on. */
 export const COMMENT_TARGET = "data-comment-message";
@@ -51,121 +53,81 @@ const idOf = (element: Element | null): string | null => {
   return id;
 };
 
-type Pending = { range: Range; excerpt: string };
+type Pending = { range: Range; excerpt: string; message: Element; session: string };
 
-/** Where the selection can be commented on, as a copy of its range with its text; null when nowhere. */
-function commentableSelection(container: HTMLElement | null): Pending | null {
+/** Get a copy of the current commentable selection, with its originating message and session. */
+function commentableSelection(container: HTMLElement | null, session: string): Pending | null {
   const selection = window.getSelection();
-  if (!container || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed || !canUseCommentTranscript(container)) return null;
   const range = selection.getRangeAt(0);
-  const inside = (element: Element | null) => (element && container.contains(element) ? element : null);
-  // The range's text, not the selection's: WebKit's `toString` can be empty for a selection made without focus.
+  const message = messageOf(range.startContainer);
+  if (!message || !container.contains(message)) return null;
+  // WebKit's selection.toString can be empty for a selection made without focus.
   const text = range.toString();
-  const found = commentableMessage(
-    idOf(inside(messageOf(range.startContainer))),
-    idOf(inside(messageOf(range.endContainer))),
-    text,
-  );
-  return found === null ? null : { range: range.cloneRange(), excerpt: text.trim() };
+  const found = commentableMessage(idOf(message), idOf(messageOf(range.endContainer)), text);
+  return found === null ? null : { range: range.cloneRange(), excerpt: text.trim(), message, session };
 }
 
-/** A viewport position just under the end of a range. */
-function anchorOf(range: Range): { top: number; left: number } {
-  const rects = range.getClientRects();
-  const last = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
-  return { top: last.bottom + 6, left: Math.max(8, Math.min(last.right, window.innerWidth - 280)) };
+function sameSelection(offer: Pending, selected: Pending): boolean {
+  return offer.message === selected.message
+    && offer.excerpt === selected.excerpt
+    && offer.range.startContainer === selected.range.startContainer
+    && offer.range.startOffset === selected.range.startOffset
+    && offer.range.endContainer === selected.range.endContainer
+    && offer.range.endOffset === selected.range.endOffset;
 }
 
-export function CommentLayer({ sessionId, container }: { sessionId: string; container: RefObject<HTMLElement | null> }) {
-  const [offer, setOffer] = useState<Pending | null>(null);
-  const [writing, setWriting] = useState<Pending | null>(null);
-  const [text, setText] = useState("");
-  const [, moved] = useState(0);
+type CommentControlsProps = {
+  selection: Pending;
+  container: RefObject<HTMLElement | null>;
+  writing: boolean;
+  text: string;
+  onOpen: () => void;
+  onChange: (text: string) => void;
+  onCancel: () => void;
+  onAdd: () => void;
+};
+
+function CommentControls({ selection, container, writing, text, onOpen, onChange, onCancel, onAdd }: CommentControlsProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const writingNow = useRef(false);
-  writingNow.current = writing !== null;
+  const [available, setAvailable] = useState(false);
 
-  // Follow the selection (not while a comment is being written: the input then holds the focus).
-  useEffect(() => {
-    const update = () => {
-      if (!writingNow.current) setOffer(commentableSelection(container.current));
-    };
-    document.addEventListener("selectionchange", update);
-    // A selection made before this effect ran has already had its event (#853): read what is selected now.
-    update();
-    return () => document.removeEventListener("selectionchange", update);
+  useLayoutEffect(() => {
+    const transcript = container.current;
+    if (!transcript) return;
+    return observeCommentAvailability(transcript, (canInteract) => {
+      const overlay = popup.current ?? button.current;
+      // Prevent focus while React processes the availability change.
+      if (overlay) overlay.inert = !canInteract;
+      setAvailable(canInteract);
+    });
   }, [container]);
 
-  // The anchor follows its text when the conversation scrolls or the window resizes.
-  useEffect(() => {
-    const move = () => moved((n) => n + 1);
-    window.addEventListener("scroll", move, true);
-    window.addEventListener("resize", move);
-    return () => {
-      window.removeEventListener("scroll", move, true);
-      window.removeEventListener("resize", move);
-    };
-  }, []);
+  useLayoutEffect(() => {
+    const overlay = writing ? popup.current : button.current;
+    const transcript = container.current;
+    if (!available || !overlay || !transcript) return;
+    return observeCommentPosition(overlay, selection.range, transcript, selection.message);
+  }, [available, container, selection, writing]);
 
-  // A comment's highlight goes when the comment does (removed, or sent); another session's shows
-  // when it is opened. A draft or button does not follow to another session.
-  const pending = useSessionComments(sessionId);
-  useEffect(() => {
-    const live = new Set(pending.map((comment) => comment.id));
-    for (const [id, entry] of ranges) if (id !== DRAFT && entry.session === sessionId && !live.has(id)) ranges.delete(id);
-    paint(sessionId);
-  }, [pending, sessionId]);
-  useEffect(() => {
-    return () => {
-      ranges.delete(DRAFT);
-      paint(sessionId);
-      setWriting(null);
-      setOffer(null);
-      setText("");
-    };
-  }, [sessionId]);
+  useLayoutEffect(() => {
+    // Only opening the draft moves focus. Restoring the pane leaves focus where it is.
+    if (writing) input.current?.focus({ preventScroll: true });
+  }, [writing]);
 
-  const cancel = () => {
-    ranges.delete(DRAFT);
-    paint(sessionId);
-    setWriting(null);
-    setOffer(null);
-    setText("");
-  };
-
-  const open = () => {
-    if (!offer) return;
-    ranges.set(DRAFT, { session: sessionId, range: offer.range });
-    paint(sessionId);
-    setWriting(offer);
-    setOffer(null);
-    setText("");
-    window.requestAnimationFrame(() => input.current?.focus());
-  };
-
-  const add = () => {
-    if (!writing || !isCommentable(text)) return;
-    const comment = comments.add(sessionId, writing.excerpt, text);
-    ranges.delete(DRAFT);
-    ranges.set(comment.id, { session: sessionId, range: writing.range });
-    paint(sessionId);
-    setWriting(null);
-    setText("");
-    window.getSelection()?.removeAllRanges();
-  };
-
-  const shown = writing ?? offer;
-  if (!shown) return null;
-  const at = anchorOf(shown.range);
-  return writing ? (
+  if (!available) return null;
+  // Fixed descendants of a contained panel can still be clipped by its rail in WebKit.
+  return createPortal(writing ? (
     <form
+      ref={popup}
       className="comment-popup"
       role="group"
       aria-label="Comment on selection"
-      style={{ top: at.top, left: at.left }}
       onSubmit={(event) => {
         event.preventDefault();
-        add();
+        onAdd();
       }}
     >
       <input
@@ -174,26 +136,113 @@ export function CommentLayer({ sessionId, container }: { sessionId: string; cont
         aria-label="Comment"
         placeholder="Comment on this…"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            cancel();
+            onCancel();
           }
         }}
       />
     </form>
   ) : (
     <button
+      ref={button}
       type="button"
       className="comment-button"
-      style={{ top: at.top, left: at.left }}
       // Keeps the selection while the button is pressed.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={open}
+      onClick={onOpen}
     >
       <MessageSquarePlus aria-hidden="true" /> Comment
     </button>
+  ), document.body);
+}
+
+/** Offers a comment on a selection in this session and keeps its excerpt highlighted while pending. */
+export function CommentLayer({ sessionId, container }: { sessionId: string; container: RefObject<HTMLElement | null> }) {
+  const [offer, setOffer] = useState<Pending | null>(null);
+  const [draft, setDraft] = useState<Pending | null>(null);
+  const [text, setText] = useState("");
+  const writing = draft?.session === sessionId ? draft : null;
+  const shown = writing ?? (offer?.session === sessionId ? offer : null);
+  const current = useRef({ sessionId, writing: false });
+
+  useLayoutEffect(() => {
+    current.current = { sessionId, writing: writing !== null };
+  }, [sessionId, writing]);
+
+  useEffect(() => {
+    const update = () => {
+      if (!current.current.writing) setOffer(commentableSelection(container.current, current.current.sessionId));
+    };
+    document.addEventListener("selectionchange", update);
+    // A selection made before this effect ran has already had its event (#853).
+    update();
+    return () => document.removeEventListener("selectionchange", update);
+  }, [container]);
+
+  const pending = useSessionComments(sessionId);
+  useEffect(() => {
+    const live = new Set(pending.map((comment) => comment.id));
+    for (const [id, entry] of ranges) if (id !== DRAFT && entry.session === sessionId && !live.has(id)) ranges.delete(id);
+    paint(sessionId);
+  }, [pending, sessionId]);
+  useEffect(() => {
+    return () => {
+      if (ranges.get(DRAFT)?.session === sessionId) ranges.delete(DRAFT);
+      paint(sessionId);
+      setDraft(null);
+      setOffer(null);
+      setText("");
+    };
+  }, [sessionId]);
+
+  const cancel = () => {
+    ranges.delete(DRAFT);
+    paint(sessionId);
+    setDraft(null);
+    setOffer(null);
+    setText("");
+  };
+
+  const open = () => {
+    if (!shown || writing) return;
+    const selected = commentableSelection(container.current, sessionId);
+    if (!selected || !sameSelection(shown, selected)) {
+      setOffer(selected);
+      return;
+    }
+    current.current.writing = true;
+    ranges.set(DRAFT, { session: sessionId, range: shown.range });
+    paint(sessionId);
+    setDraft(shown);
+    setOffer(null);
+    setText("");
+  };
+
+  const add = () => {
+    if (!writing || !isCommentable(text) || !canUseCommentTranscript(container.current)) return;
+    const comment = comments.add(sessionId, writing.excerpt, text);
+    ranges.delete(DRAFT);
+    ranges.set(comment.id, { session: sessionId, range: writing.range });
+    paint(sessionId);
+    setDraft(null);
+    setText("");
+    window.getSelection()?.removeAllRanges();
+  };
+
+  return shown && (
+    <CommentControls
+      selection={shown}
+      container={container}
+      writing={writing !== null}
+      text={text}
+      onOpen={open}
+      onChange={setText}
+      onCancel={cancel}
+      onAdd={add}
+    />
   );
 }
