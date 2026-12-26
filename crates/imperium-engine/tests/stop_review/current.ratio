@@ -27,7 +27,7 @@ fn delta_reply(baseline: Json, pointer: Str) -> ScriptedReply {
   { when: DELTA_PROMPT, json: obtain(baseline, pointer) }
 }
 
-test "the shipped review merges distinct inputs with equal wording" {
+test "the shipped review keeps distinct inputs with equal wording apart" {
   let baseline = eval.fixture("baseline")
   let artifact = json.decode::<Str>(obtain(baseline, "/same_location/artifact"))
   eval.script_model([
@@ -37,8 +37,10 @@ test "the shipped review merges distinct inputs with equal wording" {
   ])
   let critique = consul(artifact, Kind.plan, GOAL, only: [CriticMethod.warrant])
   assert_eq(critique.failed, [])
-  assert(critique.verdict is revise, "at least one blocker survives")
-  assert_eq(list.len(critique.findings), json.decode::<Int>(obtain(baseline, "/same_location/displayed")))
+  assert(critique.verdict is revise, "two high-confidence blockers mean revise")
+  let fixes = [x for x in json.decode::<[Str]>(obtain(baseline, "/same_location/fixes"))]
+  assert_eq([x.fix_or_check for x in critique.findings], fixes)
+  assert(list.all(critique.findings, _.quote != none), "each finding keeps its evidence")
 }
 
 fn earlier(count: Int, high_count: Int) -> Review {
@@ -62,78 +64,94 @@ fn earlier(count: Int, high_count: Int) -> Review {
   }
 }
 
-test "the shipped review stops with an open gate when all twelve findings stand" {
+/// The replies to one review of the baseline's `event`, with one verify reply for each of `fresh`
+/// findings.
+fn replies(baseline: Json, event: Str, fresh: Int) -> [ScriptedReply] {
+  let first = list.push(list.repeat(verify_reply(baseline), fresh), delta_reply(baseline, "/{event}/delta_reply"))
+  list.concat([warrant_reply(baseline, "/{event}/warrant_reply")], first)
+}
+
+/// The review of the baseline's `event` against `prior`. The test scripts its `replies` first.
+fn review_event(baseline: Json, event: Str, prior: Review?) -> Review {
+  let artifact = json.decode::<Str>(obtain(baseline, "/{event}/artifact"))
+  consul(artifact, Kind.plan, GOAL, prior: prior, only: [CriticMethod.warrant])
+}
+
+test "the shipped review keeps a new blocker when twelve findings stand" {
   let baseline = eval.fixture("baseline")
   let prior = earlier(12, 2)
   let standing = gate_after(new_gate(), prior)
   assert(standing.open and gate_holds(standing), "the standing findings permit another review")
 
-  let artifact = json.decode::<Str>(obtain(baseline, "/standing_cap/artifact"))
-  eval.script_model([
-    warrant_reply(baseline, "/standing_cap/warrant_reply"),
-    verify_reply(baseline),
-    delta_reply(baseline, "/standing_cap/delta_reply"),
-  ])
-  let next = consul(artifact, Kind.plan, GOAL, prior: standing.prior, only: [CriticMethod.warrant])
+  eval.script_model(replies(baseline, "standing_cap", 1))
+  let next = review_event(baseline, "standing_cap", standing.prior)
   assert_eq(next.failed, [])
   assert_eq(next.resolved, [])
-  assert(next.verdict is revise, "the third high-confidence blocker fell outside the final cap")
-  assert_eq([x.id for x in next.findings], [x.id for x in prior.findings])
+  assert(next.verdict is reject, "the third high-confidence blocker counts")
+  assert_eq([x.id for x in next.findings], list.concat([x.id for x in prior.findings], ["r2f1"]))
+  assert(list.any(next.findings, |x| x.id == "r2f1" and x.location == "Boundary 13"), "the fresh blocker is kept")
 
-  let stopped = gate_after(standing, next)
-  assert(stopped.open and stopped.stop is no_progress, "the gate stopped with findings open")
-  assert(not gate_holds(stopped), "Emperor does not schedule another review for this gate")
-  assert_eq(stopped.rounds, 2)
+  let continuing = gate_after(standing, next)
+  assert(continuing.open and continuing.stop is reviewing, "the new blocker is progress")
+  assert(gate_holds(continuing), "Emperor can schedule the next changed-plan review")
+  assert_eq(continuing.rounds, 2)
 
-  // Hypothetical direct Consul call after Emperor has stopped scheduling.
-  let fix = json.decode::<Str>(obtain(baseline, "/hypothetical_fix/artifact"))
-  eval.script_model([
-    warrant_reply(baseline, "/hypothetical_fix/warrant_reply"),
-    delta_reply(baseline, "/hypothetical_fix/delta_reply"),
-  ])
-  let hypothetical = consul(fix, Kind.plan, GOAL, prior: next, only: [CriticMethod.warrant])
-  assert_eq(hypothetical.failed, [])
-  assert_eq(list.len(hypothetical.resolved), 12)
-  assert(hypothetical.verdict is accept, "a direct review cannot recover the omitted finding")
+  // Fixing the first twelve does not close the gate: the thirteenth still stands.
+  eval.script_model(replies(baseline, "standing_fix", 0))
+  let partial = review_event(baseline, "standing_fix", continuing.prior)
+  assert_eq(partial.failed, [])
+  assert_eq(list.len(partial.resolved), 12)
+  assert_eq([x.id for x in partial.findings], ["r2f1"])
+  assert(partial.verdict is revise, "the thirteenth blocker is unresolved")
+  let waiting = gate_after(continuing, partial)
+  assert(waiting.open and waiting.stop is reviewing, "the gate waits for the thirteenth")
+
+  eval.script_model(replies(baseline, "standing_closed", 0))
+  let clean = review_event(baseline, "standing_closed", waiting.prior)
+  assert_eq(clean.resolved, ["r2f1"])
+  assert(clean.verdict is accept, "every finding was resolved")
+  let closed = gate_after(waiting, clean)
+  assert(closed.stop is converged and not closed.open, "the gate converges on the full set")
+  assert_eq(closed.rounds, 4)
+  assert_eq(list.len(closed.fixed), 13)
 }
 
-test "the shipped review continues when a new blocker survives the cap" {
+test "the shipped review does not converge while one of two new blockers is unresolved" {
   let baseline = eval.fixture("baseline")
   let prior = earlier(11, 1)
   let standing = gate_after(new_gate(), prior)
   assert(standing.open and gate_holds(standing), "the standing findings permit another review")
 
-  let artifact = json.decode::<Str>(obtain(baseline, "/continued_cap/artifact"))
-  eval.script_model([
-    warrant_reply(baseline, "/continued_cap/warrant_reply"),
-    verify_reply(baseline),
-    verify_reply(baseline),
-    delta_reply(baseline, "/continued_cap/delta_reply"),
-  ])
-  let next = consul(artifact, Kind.plan, GOAL, prior: standing.prior, only: [CriticMethod.warrant])
+  eval.script_model(replies(baseline, "continued_cap", 2))
+  let next = review_event(baseline, "continued_cap", standing.prior)
   assert_eq(next.failed, [])
   assert_eq(next.resolved, [])
-  assert(next.verdict is revise, "the final cap still omits the third high-confidence blocker")
-  assert_eq([x.id for x in next.findings], list.concat([x.id for x in prior.findings], ["r2f1"]))
-  assert(list.any(next.findings, |x| x.id == "r2f1" and x.location == "Boundary 12"), "the first fresh finding survives")
+  assert(next.verdict is reject, "the third high-confidence blocker counts")
+  assert_eq([x.id for x in next.findings], list.concat([x.id for x in prior.findings], ["r2f1", "r2f2"]))
+  assert(list.any(next.findings, |x| x.id == "r2f1" and x.location == "Boundary 12"), "the first fresh finding is kept")
+  assert(list.any(next.findings, |x| x.id == "r2f2" and x.location == "Boundary 13"), "and so is the second")
 
   let continuing = gate_after(standing, next)
-  assert(continuing.open and continuing.stop is reviewing, "the new finding is progress")
+  assert(continuing.open and continuing.stop is reviewing, "the new findings are progress")
   assert(gate_holds(continuing), "Emperor can schedule the next changed-plan review")
   assert_eq(continuing.rounds, 2)
 
-  let fix = json.decode::<Str>(obtain(baseline, "/continued_fix/artifact"))
-  eval.script_model([
-    warrant_reply(baseline, "/continued_fix/warrant_reply"),
-    delta_reply(baseline, "/continued_fix/delta_reply"),
-  ])
-  assert(fix != artifact, "the successor reviews a changed plan")
-  let reviewed = consul(fix, Kind.plan, GOAL, prior: continuing.prior, only: [CriticMethod.warrant])
-  assert_eq(reviewed.failed, [])
-  assert_eq(reviewed.resolved, [x.id for x in next.findings])
-  assert(reviewed.verdict is accept, "all visible findings were resolved")
-  let closed = gate_after(continuing, reviewed)
-  assert(closed.stop is converged and not closed.open, "the scheduled successor converges")
-  assert_eq(closed.rounds, 3)
-  assert_eq(list.len(closed.fixed), 12)
+  eval.script_model(replies(baseline, "continued_fix", 0))
+  let partial = review_event(baseline, "continued_fix", continuing.prior)
+  assert_eq(partial.failed, [])
+  assert_eq(list.len(partial.resolved), 12)
+  assert_eq([x.id for x in partial.findings], ["r2f2"])
+  assert(partial.verdict is revise, "the second new blocker is unresolved")
+  let waiting = gate_after(continuing, partial)
+  assert(waiting.open and waiting.stop is reviewing, "the gate does not converge yet")
+  assert_eq(waiting.rounds, 3)
+
+  eval.script_model(replies(baseline, "continued_closed", 0))
+  let clean = review_event(baseline, "continued_closed", waiting.prior)
+  assert_eq(clean.resolved, ["r2f2"])
+  assert(clean.verdict is accept, "every finding was resolved")
+  let closed = gate_after(waiting, clean)
+  assert(closed.stop is converged and not closed.open, "the gate converges on the full set")
+  assert_eq(closed.rounds, 4)
+  assert_eq(list.len(closed.fixed), 13)
 }

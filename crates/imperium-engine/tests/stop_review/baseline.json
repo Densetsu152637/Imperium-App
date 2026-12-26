@@ -1,15 +1,15 @@
 {
   "schema": "stop-review-baseline/1",
   "task": "H-STOP-REVIEW",
-  "revision": "812d177dd4cccc065b5d3ab4e8b13f4ccd51e713",
+  "revision": "9ff3cbf569b4c2790f0843bbe02cda6884720d2f",
   "ratio_version": "0.10.0",
   "ratio_revision": "694384d324858c212b5753ce1b83d2ec0718858e",
   "source_sha256": {
-    "harnesses/consul/main.ratio": "aa33c823dbe22e98487b4ad0dd4af802b2fde7ce38e4ab9e5fd1132cee2c317c",
-    "harnesses/consul/review.ratio": "f5024fbfad75b27582bfae830cd1288e5431c4833595186c444ad02aebd5c1cd",
-    "harnesses/consul/methods.ratio": "d59c91ce964bb497855b1a23d4a4bdd87904f7a4fffa27acf4556e975e710130",
+    "harnesses/consul/main.ratio": "e1cefbab1f76a6b171e07cfd2b5105c022f8629ea866acab9ac717565df2810f",
+    "harnesses/consul/review.ratio": "0ea40a7d201b0e1b2609a297d83ae9b3188a3652bfc54ac3e9ec4bb877ff9d72",
+    "harnesses/consul/methods.ratio": "2874632d7fa8345a41866bf9b99c38f0a832f5d5f7970987f72b0c865075f6b1",
     "harnesses/consul/shots.ratio": "adcfe8437353cdcff82d8db487678fcb42045efecb88c37d478d03e86f3387a9",
-    "harnesses/emperor/gate.ratio": "da0c6ed1a4a9103009b1fec56cef3c73590dfd3f0dabb726456d3e5fca0b7772"
+    "harnesses/emperor/gate.ratio": "fb6de2965191fe975e25a7ded805403512963ca01a9af16ee4d0553701a59192"
   },
   "verify_reply": {
     "status": "unknown",
@@ -42,7 +42,7 @@
         }
       ]
     },
-    "displayed": 1
+    "fixes": ["Test input zero.", "Test the upper boundary."]
   },
   "standing_cap": {
     "event": "standing-cap",
@@ -66,8 +66,8 @@
       "resolved": []
     }
   },
-  "hypothetical_fix": {
-    "event": "hypothetical-fixed-twelve",
+  "standing_fix": {
+    "event": "standing-fixed-twelve",
     "subject": "boundary-check",
     "artifact": "The first twelve boundary checks are fixed. Boundary thirteen uses the interior result.",
     "warrant_reply": {
@@ -88,6 +88,20 @@
         "f10",
         "f11",
         "f12"
+      ]
+    }
+  },
+  "standing_closed": {
+    "event": "standing-closed",
+    "subject": "boundary-check",
+    "artifact": "All thirteen boundary checks are fixed.",
+    "warrant_reply": {
+      "findings": []
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": [
+        "r2f1"
       ]
     }
   },
@@ -144,6 +158,20 @@
         "f10",
         "f11",
         "r2f1"
+      ]
+    }
+  },
+  "continued_closed": {
+    "event": "continued-closed",
+    "subject": "boundary-check",
+    "artifact": "All thirteen boundary checks are fixed.",
+    "warrant_reply": {
+      "findings": []
+    },
+    "delta_reply": {
+      "findings": [],
+      "resolved": [
+        "r2f2"
       ]
     }
   }

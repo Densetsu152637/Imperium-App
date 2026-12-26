@@ -76,6 +76,9 @@ fn the_gates_stop_as_the_workflow_does() {
         "a reply with no risks is unchanged",
         "the harness appends the open risks to the reply",
         "an incomplete review lists its findings and says it was incomplete",
+        "a standing finding reworded is no progress, and both stay open",
+        "a resolved finding that returns reworded is oscillation",
+        "near-equal words at another place are progress",
     ];
     let ran = cases("stop_cases", &names);
     assert!(ran.systems.is_empty(), "the gate's stops make no model call");

@@ -5,7 +5,7 @@ meta { name: "drive", version: "0.1.0", description: "Scenarios that call the Co
 // reply list maps to methods one to one (see the driver's tests).
 
 import user:consul {
-  consul, critic, improve, Kind, Review, parse_request,
+  consul, critic, improve, Kind, Review, parse_request, reply_text,
   CriticFinding, CriticMethod, CriticSeverity, CriticConfidence, CriticBasis, CriticVerdict
 }
 
@@ -349,6 +349,17 @@ pub fn delta() -> Untrusted<Str> {
   show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, prior: prior))
 }
 
+/// A delta review of a critique with fourteen improvements, f1 to f14, before its one blocker, f15:
+/// more findings than one view shows.
+pub fn delta_many() -> Untrusted<Str> {
+  let minor: [CriticFinding] = [
+    { ..blocking("f{i}", "Step {i}", "Improvement number {i}."), severity: CriticSeverity.improvement }
+    for i in list.range(1, 15)
+  ]
+  let prior = critique(list.push(minor, blocking("f15", "Step 15", "The blocker comes last.")), [], 1)
+  show(consul(PLAN, Kind.plan, "Goal: Move the report data with no data loss.", sources: SOURCES, prior: prior))
+}
+
 /// The H2 `@turn` path without the entry: parse the runner's message, review, reply.
 pub fn h2_message() -> Untrusted<Str> {
   let msg = """
@@ -411,6 +422,11 @@ fn critique(findings: [CriticFinding], resolved: [Untrusted<Str>], round: Int) -
   }
 }
 
+/// The headless reply for a critique of fourteen blockers, more than its schema holds.
+pub fn long_reply() -> Untrusted<Str> {
+  reply_text(critique([blocking("f{i}", "Step {i}", "Problem {i} is in a new place.") for i in list.range(1, 15)], [], 1))
+}
+
 /// The gate's stops, without a model: each case's result, in order, for the Rust test.
 pub fn stop_cases() -> [Bool] {
   let a = blocking("f1", "Step 2", "Copying while writes continue loses rows.")
@@ -423,6 +439,10 @@ pub fn stop_cases() -> [Bool] {
   let only_minor = gate_after(first, critique([a, minor], [], 2))
   let moved = gate_after(first, critique([b], ["f1"], 2))
   let back = gate_after(moved, critique([a_again], ["r2f1"], 3))
+  let a_reworded = { ..a, id: "r2f1", impact: "Copying while writes continue loses some rows.", fix_or_check: "Freeze the writes." }
+  let restated = gate_after(first, critique([a, a_reworded], [], 2))
+  let returned = gate_after(moved, critique([{ ..a_reworded, id: "r3f1" }], ["r2f1"], 3))
+  let elsewhere = gate_after(first, critique([a, { ..a_reworded, location: "Step 4" }], [], 2))
   let reconverged = gate_after(after_improvement(converged), critique([], [], 2))
   let reopened = gate_after(converged, critique([b], [], 2))
   let failed = gate_unreviewed(first, none)
@@ -491,6 +511,11 @@ pub fn stop_cases() -> [Bool] {
     with_risks("Done.", risk_lines(spent, new_gate(), 2, false, [])) == "Done.\n\nOpen risks:\n- Plan r8f1 at Step 8: Problem 8 is in a new place.\n- 2 edits not reviewed.",
     // 36: an incomplete review lists its findings and says it was incomplete
     risk_lines(partial, new_gate(), 0, false, []) == ["Plan f1 at Step 2: Copying while writes continue loses rows.", "Plan: the latest review was incomplete."],
+    // 37-39: a reworded finding is no progress, standing or returning, but both stay open; the same
+    // words at another place are progress
+    restated.stop is no_progress and restated.open and list.len(open_findings(restated)) == 2,
+    returned.stop is no_progress and returned.open,
+    elsewhere.stop is reviewing,
   ]
 }
 
