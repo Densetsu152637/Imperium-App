@@ -472,6 +472,17 @@ scripts and other files keep their text, apart from the plugin-root placeholder.
 Links rooted with `${CLAUDE_PLUGIN_ROOT}/` also use skill references when the destination
 is in a pack skill.
 
+A pack's `workflows/<name>.js` files need another host's workflow runner, so a link to one is
+never served as it is. When the pack declares a Ratio package of that name under
+`[ratio.packages]`, the link names that orchestration (`<pack>:orchestrations/<name>/main.ratio`)
+and a note says the script cannot run here. Otherwise the link keeps only the script's path, with
+a note to follow the written steps. The pack's files are not changed.
+
+With the bundled pack active, every agent is told to read it by reference with `context_load`. No
+prompt names its installed folder: file tools refuse that folder and auto mode asks about each
+command that touches it, and reading files there directly would pass by the role and lane rules
+above. The pack's own Node scripts are therefore not for agents to run.
+
 For a pack, the manifest lists the entry index and any Imperium host entry as required
 items. It lists all packs' entries before role files and task matches, so a context
 budget cut preserves the startup instructions first. `context_load` serves each entry

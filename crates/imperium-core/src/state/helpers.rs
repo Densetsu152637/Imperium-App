@@ -51,32 +51,27 @@ pub(super) fn bundled_pack() -> Option<PathBuf> {
         .find(|candidate| candidate.join("AGENTS.md").is_file())
 }
 
-/// Tells every agent of a session, subagents included, where the bundled pack's Node tools are.
-/// It offers no tool of its own: the tools run through the shell, under its permission checks.
+/// Tells every agent of a session, subagents included, how to reach the bundled pack: by
+/// reference. The pack's folder is not named, as file tools refuse it and commands may not use
+/// it without asking, so its scripts are not for the agent to run.
 #[derive(Debug)]
-pub(super) struct BundledTools(String);
+pub(super) struct BundledPackNote(String);
 
-impl BundledTools {
+impl BundledPackNote {
     /// The note for a session whose packs are `index`: `None` unless the bundled pack is one of
-    /// them and has a `scripts` folder.
+    /// them.
     pub(super) fn of(index: &ContextIndex) -> Option<Self> {
-        let pack = bundled_pack()?;
-        let bundled = pack.to_string_lossy();
-        let active = index
+        let bundled = bundled_pack()?;
+        let bundled = bundled.to_string_lossy();
+        index
             .packs()
             .iter()
-            .any(|active| same_path(&active.root.to_string_lossy(), &bundled));
-        if !active {
-            return None;
-        }
-        let path = std::env::var_os("PATH")
-            .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-            .unwrap_or_default();
-        tools_note(&pack, &path).map(Self)
+            .find(|active| same_path(&active.root.to_string_lossy(), &bundled))
+            .map(|pack| Self(pack_note(&pack.name)))
     }
 }
 
-impl ToolProvider for BundledTools {
+impl ToolProvider for BundledPackNote {
     fn instructions(&self) -> Option<&str> {
         Some(&self.0)
     }
@@ -103,41 +98,15 @@ impl ToolProvider for BundledTools {
     }
 }
 
-/// One line about the tools of `pack`, given the folders of `PATH`. Node is looked for as a file
-/// only: no process is started, so its version is not checked.
-fn tools_note(pack: &Path, path: &[PathBuf]) -> Option<String> {
-    // Node runs nothing from a `\\?\` path, yet exits 0. The desktop app's resource folder is
-    // one on Windows, and `absolute` keeps the prefix.
-    let scripts = crate::safe_git::plain(&std::path::absolute(pack.join("scripts")).ok()?);
-    if !scripts.is_dir() {
-        return None;
-    }
-    let node = if cfg!(windows) { "node.exe" } else { "node" };
-    // A relative entry would be resolved against the daemon's folder, not the agent's.
-    let found = path
-        .iter()
-        .any(|folder| folder.is_absolute() && is_program(&folder.join(node)));
-    Some(if found {
-        format!(
-            "Bundled tools (the roadmap tool among them) are Node 24+ scripts in \"{}\", listed \
-             in its README.md; run one with node \"<script path>\".",
-            scripts.display()
-        )
-    } else {
-        "The bundled pack tools are unavailable: Node 24 or newer is not installed.".into()
-    })
-}
-
-#[cfg(unix)]
-fn is_program(file: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(file)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_program(file: &Path) -> bool {
-    file.is_file()
+/// One line about reading the bundled pack `name`, without its folder.
+fn pack_note(name: &str) -> String {
+    format!(
+        "Read the files of the workflow pack {name} only by reference (`{name}:<path>` or \
+         `skill:...`, as its links give them) with context_load. Its installed folder is not open \
+         to file tools or commands, so the pack's own scripts (`node scripts/...`, `workflows/*.js`) \
+         cannot run here: where its text says to run one, do that step with your own tools, or say \
+         that it was not done."
+    )
 }
 
 /// Where files shipped with Imperium may be, most specific first: the folder named by
@@ -253,79 +222,4 @@ pub(crate) fn answer_with_recommendations(
         .map(|question| question.recommended.clone())
         .collect();
     let _ = session.answer(request_id, answers);
-}
-
-#[cfg(test)]
-mod tool_note_tests {
-    use super::*;
-
-    const NODE: &str = if cfg!(windows) { "node.exe" } else { "node" };
-
-    /// A pack with a `scripts` folder, and a folder holding a `node` program, both under paths
-    /// with spaces.
-    fn pack_and_node(base: &Path) -> (PathBuf, PathBuf) {
-        let pack = base.join("a pack");
-        std::fs::create_dir_all(pack.join("scripts")).unwrap();
-        let bin = base.join("node bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join(NODE), "").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(bin.join(NODE), mode).unwrap();
-        }
-        (pack, bin)
-    }
-
-    #[test]
-    fn the_note_quotes_the_absolute_scripts_folder() {
-        let base = tempfile::tempdir().unwrap();
-        let (pack, bin) = pack_and_node(base.path());
-        let note = tools_note(&pack, &[base.path().join("empty"), bin]).unwrap();
-        let scripts = std::path::absolute(pack.join("scripts")).unwrap();
-        assert!(scripts.is_absolute());
-        assert!(
-            note.contains(&format!("\"{}\"", scripts.display())),
-            "{note}"
-        );
-        assert!(!note.contains('\n'), "{note}");
-    }
-
-    #[test]
-    fn without_node_the_note_says_the_tools_are_unavailable() {
-        let base = tempfile::tempdir().unwrap();
-        let (pack, _) = pack_and_node(base.path());
-        // A folder called `node` is not Node, and a relative entry is not searched.
-        let folder = base.path().join("folder");
-        std::fs::create_dir_all(folder.join(NODE)).unwrap();
-        for path in [vec![], vec![folder], vec![PathBuf::from(".")]] {
-            let note = tools_note(&pack, &path).unwrap();
-            assert!(note.contains("unavailable"), "{note}");
-            assert!(note.contains("Node 24 or newer is not installed"), "{note}");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_verbatim_pack_path_is_shown_without_its_prefix() {
-        let base = tempfile::tempdir().unwrap();
-        let (pack, bin) = pack_and_node(base.path());
-        let pack = pack.canonicalize().unwrap();
-        assert!(pack.display().to_string().starts_with(r"\\?\"));
-        let note = tools_note(&pack, &[bin]).unwrap();
-        assert!(!note.contains(r"\\?\"), "{note}");
-        let scripts = crate::safe_git::plain(&pack.join("scripts"));
-        assert!(
-            note.contains(&format!("\"{}\"", scripts.display())),
-            "{note}"
-        );
-    }
-
-    #[test]
-    fn a_pack_without_scripts_has_no_note() {
-        let base = tempfile::tempdir().unwrap();
-        let (_, bin) = pack_and_node(base.path());
-        assert_eq!(tools_note(base.path(), &[bin]), None);
-    }
 }

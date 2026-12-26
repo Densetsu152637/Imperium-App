@@ -1,6 +1,6 @@
-//! With the bundled pack active, every agent of a session, subagents included, is told where the
-//! pack's Node tools are, or that they are unavailable. How the note is worded with and without
-//! Node is tested beside it, with an injected `PATH`.
+//! With the bundled pack active, every agent of a session, subagents included, is told to read the
+//! pack by reference, and no system prompt names the pack's folder, which the file tools refuse and
+//! auto mode asks about (issue #878).
 
 mod common;
 
@@ -90,19 +90,16 @@ fn root_and_subagent(prompts: &[String]) -> [&String; 2] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_root_and_its_subagents_are_told_about_the_bundled_tools() {
+async fn the_root_and_its_subagents_read_the_bundled_pack_by_reference_only() {
     // The pack beside the program, where a build of the app put one, or the source tree's.
-    let folder = std::path::Path::new("policy")
-        .join("imperium-doctrine")
-        .join("scripts");
-    let quoted = format!("{}\"", folder.display());
+    let folder = std::path::Path::new("policy").join("imperium-doctrine");
+    let native = folder.display().to_string();
     let prompts = prompts_of_a_turn("default_pack = true").await;
     for prompt in root_and_subagent(&prompts) {
-        // Whichever it is depends on whether this machine has Node.
-        assert!(
-            prompt.contains(&quoted) || prompt.contains("Node 24 or newer is not installed"),
-            "{prompt}"
-        );
+        assert!(prompt.contains("`imperium-doctrine:<path>`"), "{prompt}");
+        assert!(prompt.contains("cannot run here"), "{prompt}");
+        assert!(!prompt.contains(&native), "{prompt}");
+        assert!(!prompt.contains("policy/imperium-doctrine"), "{prompt}");
     }
 }
 
@@ -110,6 +107,9 @@ async fn the_root_and_its_subagents_are_told_about_the_bundled_tools() {
 async fn without_the_bundled_pack_nothing_is_said() {
     let prompts = prompts_of_a_turn("default_pack = false").await;
     for prompt in root_and_subagent(&prompts) {
-        assert!(!prompt.contains("Node 24"), "{prompt}");
+        assert!(
+            !prompt.contains("workflow pack imperium-doctrine"),
+            "{prompt}"
+        );
     }
 }
