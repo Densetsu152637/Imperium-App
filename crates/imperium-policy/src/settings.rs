@@ -203,6 +203,8 @@ mod tests {
             "permissions.auto.model",
             "files.write_enabled",
             "permissions.auto.flagged_model",
+            "permissions.auto.classifier",
+            "permissions.auto.hard_deny",
             "isolation.tier",
             "hooks",
             "mcp.servers.x",

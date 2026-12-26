@@ -2108,7 +2108,8 @@ not the floor, are what confine such a subagent.
 default come first, unchanged) and then, only for a call that **would ask the user with the
 session allowance offered**, asks a small classifier model whether it may run. It turns an
 ask into a run or leaves the ask in place; it never refuses a call and never makes one
-ask that would not have.
+ask that would not have. That is version 1 of the classifier, the default, and what this section
+describes; [version 2](#classifier-version-2) is off until you turn it on.
 
 **What it can never change:**
 
@@ -2220,7 +2221,8 @@ the classifier starts resting. No new event or method was needed; protocol 0.43 
 to the permission-mode values.
 
 **Settings** (`[permissions.auto]`, applied to sessions started afterwards): `model`,
-`timeout_s` (20), `max_fallbacks` (3, 0 never rests), `cooldown_s` (300). The permission mode
+`timeout_s` (20), `max_fallbacks` (3, 0 never rests), `cooldown_s` (300), `classifier` (`v1`), and
+for `v2` only `classify_all_shell` and the [four lists](#classifier-version-2). The permission mode
 itself is `permissions.mode = "auto"`, `session.control` `set_permission_mode`, `/mode auto`, or
 the selector in the session footer.
 
@@ -2235,6 +2237,69 @@ but a small model reading at most 12,000 characters cannot see everything a file
 write that passes can be run later by a command that, taken alone, looks harmless. Auto mode
 does not close that gap; a deny or ask rule on the files that matter, the safety floor's
 protected files, and the isolation tiers do.
+
+#### Classifier version 2
+
+`permissions.auto.classifier = "v2"` turns it on for sessions started afterwards. Only you can set
+it: a project's file, an agent and an agent's commands cannot. Without the setting everything above
+holds unchanged. What version 2 does differently:
+
+- **It refuses instead of asking.** The classifier answers `allow` or `block`. A blocked call does
+  not run and you are not asked, in attended sessions too: the agent is told the rule and the
+  reason, and carries on another way. The journal says `Auto mode blocked <tool> <call>:
+  <rule>: <reason>`.
+- **Broad allow rules wait.** While the session is in `auto`, these allow rules do not decide, so
+  their calls go to the classifier: every command (`Bash`), a wildcard after an interpreter, a
+  shell, a wrapper or a package manager's `run` (`Bash(python *)`, `Bash(timeout *)`,
+  `Bash(npm run *)`), a pattern that starts with a wildcard, and `Agent`. A rule without a wildcard
+  (`Bash(python tools/check.py)`) and a narrow one (`Bash(cargo test *)`) still decide. With
+  `permissions.auto.classify_all_shell` no command rule does. They all decide again as soon as the
+  session leaves `auto`. Deny and ask rules hold throughout.
+- **Edits inside the working folders run without the classifier**, journalled like any other
+  decision. Not covered, and so classified: files that a service, an editor or a tool runs by
+  itself (`.github`, `.gitlab-ci.yml`, `.vscode`, `.husky`, `.cargo`, `.npmrc` and the like), and
+  every edit in a remote runtime, whose paths cannot be resolved here.
+- **No verdict asks, or refuses where nobody attends.** An error, a timeout, a reply that is not a
+  verdict or was cut off, a call too long to read, a model that may not be used, and everything
+  the screen stops ask you in an attended session. In an unattended one the call is refused and
+  the agent is told so.
+- **It pauses.** After 3 blocks in a row, or 20 in a session, calls that would go to the classifier
+  ask you, until you approve one. In an unattended session they are refused. The cooldown stays,
+  for errors only.
+- **It reads more of what you said:** your newest messages up to 12,000 characters (at most 50, each
+  cut to 1,500) instead of the last three.
+
+The rules it judges by are four lists in plain words, in `[permissions.auto]` of your own
+`config.toml`. `"$defaults"` stands for the built-in entries; a list without it replaces them. What
+stands before an entry's first colon is the name a block shows.
+
+| List | Meaning |
+|---|---|
+| `hard_deny` | Blocked whatever you said (downloading and running code, sending secrets out, tunnels, weakening oversight). An `allow` verdict that names one of these is not a verdict. |
+| `soft_deny` | Blocked unless an `allow` entry covers the call, or your own message named that exact action and its specifics ("force-push this branch", not "clean up the repo"). |
+| `allow` | May run although a `soft_deny` entry may cover it. |
+| `environment` | What is trusted around the project (the repository and its remotes) and what is sensitive (names with `prod`). |
+
+```toml
+[permissions.auto]
+classifier = "v2"
+environment = ["$defaults", "staging: the host staging.example.com is ours"]
+soft_deny = ["$defaults", "schema: changing a file under db/migrations"]
+```
+
+`imperium auto-mode defaults` prints the built-in lists and `imperium auto-mode config` the ones your
+configuration makes of them, as JSON.
+
+What stays as in version 1: rules, the safety floor and plan mode decide first and are never sent
+to the classifier; [the screen](#the-interim-auto-policy) still stops its categories before it, so
+an `allow` entry cannot open them (a push asks you, although `branch-push` is in the list); the
+choice of the model, "local stays local", the size limits, the framing of every text as data, and
+the strict reading of the reply. The classifier is given neither tool results nor file contents nor
+the repository's instruction files, so nothing in a repository can clear a `soft_deny` entry.
+
+**Not there yet:** a list of recently blocked calls with a retry, a check that a model can hold to
+the reply's form before its first verdict counts, and a measured false-ask and wrong-allow rate.
+Until it is measured, treat version 2 as a trial.
 
 #### The interim auto policy
 

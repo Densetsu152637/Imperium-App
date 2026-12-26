@@ -31,6 +31,7 @@ use imperium_api::{PathGrant, PathMode, PermissionMode, PermissionRule, RuleActi
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, InlineTable, Item, Table, Value};
 
+use crate::auto_mode::{AutoClassifier, only_defaults};
 use crate::registry::edit_user_file;
 use crate::{Paths, SetError};
 
@@ -97,6 +98,21 @@ pub struct AutoPermissionSettings {
     pub max_fallbacks: u32,
     /// Seconds the classifier rests after `max_fallbacks` fallbacks in a row.
     pub cooldown_s: u64,
+    /// Which classifier decides: `v1` (the default) allows or asks, `v2` allows or refuses by the
+    /// four lists below. `user_only`, like the rest of this table.
+    pub classifier: AutoClassifier,
+    /// `v2`: no allow rule lets a command run without the classifier while the session is in
+    /// `auto`. Off, only the broad ones are left out.
+    pub classify_all_shell: bool,
+    /// `v2`: what is blocked whatever the user said, in plain words. `"$defaults"` stands for the
+    /// built-in entries, here and in the next three lists ([`crate::AutoModeLists`]).
+    pub hard_deny: Vec<String>,
+    /// `v2`: what is blocked unless `allow` covers it or the user named that exact action.
+    pub soft_deny: Vec<String>,
+    /// `v2`: what may run although `soft_deny` may cover it.
+    pub allow: Vec<String>,
+    /// `v2`: what is trusted and what is sensitive around the project.
+    pub environment: Vec<String>,
 }
 
 impl Default for AutoPermissionSettings {
@@ -107,6 +123,12 @@ impl Default for AutoPermissionSettings {
             timeout_s: 20,
             max_fallbacks: 3,
             cooldown_s: 300,
+            classifier: AutoClassifier::V1,
+            classify_all_shell: false,
+            hard_deny: only_defaults(),
+            soft_deny: only_defaults(),
+            allow: only_defaults(),
+            environment: only_defaults(),
         }
     }
 }

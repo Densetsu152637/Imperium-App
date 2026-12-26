@@ -620,3 +620,39 @@ fn a_line_the_posix_reader_gives_up_on_is_read_for_variables_before_programs() {
         Err(Stop::System)
     ));
 }
+
+#[test]
+fn a_plain_edit_is_inside_the_folders_and_nothing_runs_it_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let here = scope(&work, &root);
+    let edit = |path: &Path| Target::Path {
+        absolute: path.to_string_lossy().replace('\\', "/"),
+        relative: None,
+    };
+    for name in ["src/new.rs", "README.md", "github/notes.md"] {
+        assert!(plain_edit(&edit(&work.join(name)), &here), "{name}");
+    }
+    for name in [
+        ".github/workflows/ci.yml",
+        ".GitHub/workflows/ci.yml",
+        ".vscode/tasks.json",
+        ".husky/pre-commit",
+        ".npmrc",
+        ".git/config",
+        ".claude/settings.json",
+        ".imperium/config.toml",
+    ] {
+        assert!(!plain_edit(&edit(&work.join(name)), &here), "{name}");
+    }
+    assert!(!plain_edit(&edit(&root.join("outside.txt")), &here));
+    assert!(!plain_edit(&command("touch a.txt"), &here));
+    // A path that cannot be resolved here (a remote runtime's) is left to the classifier.
+    let remote = Scope {
+        local: false,
+        ..here
+    };
+    assert!(!plain_edit(&edit(&work.join("src/new.rs")), &remote));
+}

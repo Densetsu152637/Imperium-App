@@ -4,6 +4,7 @@
 pub(crate) mod agents;
 pub(crate) mod api;
 pub(crate) mod approvals;
+pub(crate) mod auto_mode;
 pub(crate) mod cloud;
 pub(crate) mod config;
 pub(crate) mod daemon;

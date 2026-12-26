@@ -12,6 +12,7 @@
 
 #![warn(unreachable_pub)]
 
+mod auto_mode;
 mod budgets;
 mod build_profile;
 mod cloud_endpoint;
@@ -37,6 +38,7 @@ mod settings;
 
 pub mod ssh_server;
 
+pub use auto_mode::{AutoClassifier, AutoModeLists, LIST_DEFAULTS, auto_rule_name};
 pub use budgets::{
     Budget, BudgetAction, BudgetScope, BudgetSettings, BudgetWindow, DEFAULT_THRESHOLDS, SOURCES,
     WeekStart, save_budgets,

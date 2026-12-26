@@ -19,7 +19,7 @@ pub(super) enum Approval {
 
 impl Approval {
     /// Whether the call may run.
-    fn allows(&self) -> bool {
+    pub(super) fn allows(&self) -> bool {
         matches!(self, Approval::Allowed | Approval::AllowedUnread)
     }
 }
@@ -1305,6 +1305,9 @@ impl Agent {
             if gate == AutoGate::Stopped {
                 return finish(false, STOPPED_BEFORE_RUNNING.into());
             }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return finish(false, refusal);
+            }
             if gate != AutoGate::Allowed
                 && let approval = self
                     .approve_decided(
@@ -1331,7 +1334,7 @@ impl Agent {
                                 && imperium_policy::permissions::user_only_call(kind, &target)),
                     )
                     .await
-                && !approval.allows()
+                && !self.auto_answered(&gate, &approval)
             {
                 return self.denied_approval(call, name, &approval);
             }
@@ -2606,6 +2609,9 @@ impl Agent {
             if gate == AutoGate::Stopped {
                 return finish(false, STOPPED_BEFORE_RUNNING.into());
             }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return finish(false, refusal);
+            }
             if gate != AutoGate::Allowed
                 && let approval = self
                     .approve_decided(
@@ -2625,7 +2631,7 @@ impl Agent {
                                 || imperium_policy::permissions::user_only_call(kind, &target)),
                     )
                     .await
-                && !approval.allows()
+                && !self.auto_answered(&gate, &approval)
             {
                 return self.denied_approval(call, &call.function.name, &approval);
             }
