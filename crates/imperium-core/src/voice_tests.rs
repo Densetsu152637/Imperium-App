@@ -277,12 +277,12 @@ async fn local_transcription_without_a_model_says_what_to_set() {
 }
 
 #[tokio::test]
-async fn hosted_stays_the_default_and_points_at_the_local_option() {
+async fn an_unset_choice_takes_the_hosted_path_and_points_at_the_local_option() {
     let home = tempfile::tempdir().unwrap();
     let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
     assert_eq!(
         settings.voice.transcription,
-        imperium_config::VoiceTranscription::Hosted
+        imperium_config::VoiceTranscription::Auto
     );
     let state = DaemonState::new(Paths::under(home.path()), settings, None);
     let error = crate::attachments::transcribe(state, recording(b"abc"))

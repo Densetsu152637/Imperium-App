@@ -1,0 +1,35 @@
+use super::super::*;
+use crate::{Config, Layer, Source};
+
+fn load(text: &str) -> Result<Settings, String> {
+    Config::from_layers([
+        Layer::defaults(),
+        Layer::new(Source::User("u".into()), text.parse().unwrap()),
+    ])
+    .settings()
+    .map_err(|error| error.to_string())
+}
+
+#[test]
+fn unset_shared_keys_are_the_safe_defaults() {
+    let settings = load("[media.speech]\nendpoint = 'openrouter'\nmodel = 'tts'").unwrap();
+    assert_eq!(settings.plan.approval, PlanApproval::Auto);
+    assert_eq!(settings.update.channel, UpdateChannel::Stable);
+    assert_eq!(settings.browser.cookies, BrowserCookies::Shared);
+    assert!(!settings.browser.diagnostics && !settings.handover.accept);
+    assert_eq!(settings.scheduler.max_running, 2);
+    assert_eq!(settings.scheduler.pause_limit, "24h");
+    assert!(settings.tools.cas.enabled && settings.harness.code_query);
+    assert!(!settings.mcp.builtin.lookup.enabled);
+    assert_eq!(settings.agents.max_concurrent, 0);
+    assert_eq!(settings.media.speech.unwrap().backend, "openai");
+}
+
+#[test]
+fn values_outside_what_is_offered_are_refused() {
+    assert!(load("[update]\nchannel = 'experimental'").is_ok());
+    assert!(load("[update]\nchannel = 'nightly'").is_err());
+    assert!(load("[scheduler]\nmax_running = 33").is_err());
+    let error = load("[media.image]\nbackend = 'sidecar'").unwrap_err();
+    assert!(error.contains("openai or comfyui"), "{error}");
+}

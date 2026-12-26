@@ -138,6 +138,14 @@ pub struct HarnessSettings {
     pub select: Option<String>,
     /// The packages a model may name (patterns such as `std:*`), the user's own to set.
     pub offered: Vec<String>,
+    /// Refuse an agent's write over a file that changed since it read it.
+    pub stale_write_check: bool,
+    /// Tell the next turn which files the user saved.
+    pub user_edit_notes: bool,
+    /// Offer agents the language servers' diagnostics tool.
+    pub diagnostics_tool: bool,
+    /// Offer agents the tool that queries the code index.
+    pub code_query: bool,
 }
 
 impl Default for HarnessSettings {
@@ -181,6 +189,10 @@ impl Default for HarnessSettings {
             settings: BTreeMap::new(),
             select: None,
             offered: vec!["std:*".into()],
+            stale_write_check: true,
+            user_edit_notes: true,
+            diagnostics_tool: true,
+            code_query: true,
         }
     }
 }

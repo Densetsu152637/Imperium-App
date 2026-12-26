@@ -126,6 +126,19 @@ pub use settings::{
     is_local_endpoint, moves_listener, same_marketplace_source,
 };
 pub use settings::{
+    BrowserCookies, BrowserSettings, CasToolSettings, EvalSettings, EvalSuitePins,
+    HandoverSettings, LOOKUP_SERVER_DEFAULT, McpBuiltinSettings, McpLookupSettings,
+    MediaSidecarSettings, PlanApproval, PlanSettings, ToolsSettings, UpdateChannel, UpdateSettings,
+    VideoSettings,
+};
+pub use settings::{
+    EditorLangSettings, EditorLanguageSettings, EditorServerSettings, EditorSettings,
+    HardwareLockMode, MemoryConsolidate, OnSave, PoolAvailability, PoolCountsAsLocal,
+    PoolDispatchSettings, PoolGpuUse, PoolSettings, PoolWorkerSettings, PoolWriters,
+    ProfileSettings, RustCheck, SchedulerSettings, SemanticHighlighting, VoiceEngine,
+    VoiceInputMode, VoiceInputSettings, VoiceSpeakSettings, WorkflowTriggers,
+};
+pub use settings::{
     GITHUB_TOKEN_SECRET, GithubTokenSource, REMOTE_TOKEN_SECRET, RemoteSettings, RemoteTlsInfo,
     RemoteTlsSettings, SecretsSettings, SecretsStore,
 };

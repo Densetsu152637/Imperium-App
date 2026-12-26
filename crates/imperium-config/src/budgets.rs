@@ -117,6 +117,11 @@ pub struct BudgetSettings {
     /// Percentages of a budget that alert, by default.
     pub thresholds: Vec<u32>,
     pub limits: Vec<Budget>,
+    /// Tokens a day each agent's unattended turns may use on hosted models; 0 turns the limit
+    /// off.
+    pub unattended_daily_tokens: u64,
+    /// The same limit in US dollars; 0 turns it off.
+    pub unattended_daily_cost_usd: f64,
 }
 
 /// The names a [`BudgetScope::Source`] budget may target.
@@ -131,6 +136,8 @@ impl Default for BudgetSettings {
             week_start: WeekStart::Monday,
             month_start_day: 1,
             thresholds: DEFAULT_THRESHOLDS.to_vec(),
+            unattended_daily_tokens: 2_000_000,
+            unattended_daily_cost_usd: 2.0,
             limits: Vec::new(),
         }
     }
@@ -147,6 +154,9 @@ impl BudgetSettings {
             ));
         }
         check_thresholds(&self.thresholds, "budgets.thresholds")?;
+        if !(self.unattended_daily_cost_usd.is_finite() && self.unattended_daily_cost_usd >= 0.0) {
+            return Err("budgets.unattended_daily_cost_usd must be 0 or more".into());
+        }
         let mut ids = std::collections::HashSet::new();
         for budget in &self.limits {
             let id = budget.id.trim();
@@ -165,7 +175,8 @@ impl BudgetSettings {
                     BudgetScope::Environment
                     | BudgetScope::Endpoint
                     | BudgetScope::Model
-                    | BudgetScope::Source,
+                    | BudgetScope::Source
+                    | BudgetScope::Agent,
                     true,
                 ) => {
                     return Err(format!("budget {id:?} needs a target for its scope"));
@@ -361,6 +372,8 @@ mod tests {
         let wanted = BudgetSettings {
             week_start: WeekStart::Sunday,
             month_start_day: 15,
+            unattended_daily_tokens: 2_000_000,
+            unattended_daily_cost_usd: 2.0,
             thresholds: vec![25, 90],
             limits: vec![
                 Budget {

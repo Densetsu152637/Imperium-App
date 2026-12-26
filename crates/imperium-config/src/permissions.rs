@@ -39,6 +39,12 @@ use crate::{Paths, SetError};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PermissionSettings {
+    /// Refuse the `full` mode everywhere. Only the user's own config.toml and the environment
+    /// set it.
+    pub disable_bypass_mode: bool,
+    /// Refuse the `auto` mode everywhere. Only the user's own config.toml and the environment
+    /// set it.
+    pub disable_auto_mode: bool,
     pub grants: Vec<PathGrant>,
     pub rules: Vec<PermissionRule>,
     /// Claude Code's `allow` list (`Bash(cargo test *)`), as written.

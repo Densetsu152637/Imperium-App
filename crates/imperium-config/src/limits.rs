@@ -243,6 +243,10 @@ pub struct LimitsSettings {
     pub hooks: ClassLimits,
     pub browser: ClassLimits,
     pub internal: ClassLimits,
+    /// Language servers.
+    pub lsp: ClassLimits,
+    /// The built-in reference server.
+    pub lookup: ClassLimits,
     pub models: ModelLimits,
     pub session: GroupLimits,
     pub total: GroupLimits,
@@ -281,6 +285,8 @@ pub struct Effective {
     pub hooks: ClassCaps,
     pub browser: ClassCaps,
     pub internal: ClassCaps,
+    pub lsp: ClassCaps,
+    pub lookup: ClassCaps,
     pub session: GroupCaps,
     pub total: GroupCaps,
     pub watchdog_enabled: bool,
@@ -295,6 +301,7 @@ pub struct Effective {
 const COMMAND_TASKS_PER_PROCESS: u64 = 16;
 const MCP_TASKS_PER_PROCESS: u64 = 16;
 const HOOK_TASKS_PER_PROCESS: u64 = 16;
+const LOOKUP_TASKS_PER_PROCESS: u64 = 64;
 const BROWSER_TASKS_PER_PROCESS: u64 = 8;
 const INTERNAL_TASKS_PER_PROCESS: u64 = 8;
 const SESSION_TASKS_PER_PROCESS: u64 = 8;
@@ -382,6 +389,22 @@ impl LimitsSettings {
             128,
             INTERNAL_TASKS_PER_PROCESS,
         );
+        let lsp = class_caps(
+            self.lsp.memory_mb,
+            self.lsp.processes,
+            self.lsp.cpu_percent,
+            4 * GIB,
+            128,
+            INTERNAL_TASKS_PER_PROCESS,
+        );
+        let lookup = class_caps(
+            self.lookup.memory_mb,
+            self.lookup.processes,
+            self.lookup.cpu_percent,
+            GIB,
+            4,
+            LOOKUP_TASKS_PER_PROCESS,
+        );
         let reserve_bytes = match self.watchdog.reserve_mb {
             Cap::Auto => (ram_bytes / 100 * 8).max(2 * GIB),
             Cap::Value(value) => mib(value),
@@ -443,6 +466,8 @@ impl LimitsSettings {
             hooks,
             browser,
             internal,
+            lsp,
+            lookup,
             session,
             total,
             watchdog_enabled: self.watchdog.enabled,
@@ -482,6 +507,8 @@ impl LimitsSettings {
             ("hooks", &self.hooks),
             ("browser", &self.browser),
             ("internal", &self.internal),
+            ("lsp", &self.lsp),
+            ("lookup", &self.lookup),
         ] {
             memory(&format!("{name}.memory_mb"), class.memory_mb)?;
             processes(&format!("{name}.processes"), class.processes)?;
@@ -593,6 +620,8 @@ impl Effective {
             && class(&self.hooks, &base.hooks)
             && class(&self.browser, &base.browser)
             && class(&self.internal, &base.internal)
+            && class(&self.lsp, &base.lsp)
+            && class(&self.lookup, &base.lookup)
             && group(&self.session, &base.session)
             && group(&self.total, &base.total)
             && (self.watchdog_enabled || !base.watchdog_enabled)
@@ -626,6 +655,8 @@ impl Effective {
         raise(&mut raised, "hooks", &self.hooks, &old.hooks);
         raise(&mut raised, "browser", &self.browser, &old.browser);
         raise(&mut raised, "internal", &self.internal, &old.internal);
+        raise(&mut raised, "lsp", &self.lsp, &old.lsp);
+        raise(&mut raised, "lookup", &self.lookup, &old.lookup);
         for (name, caps) in &self.servers {
             raise(
                 &mut raised,

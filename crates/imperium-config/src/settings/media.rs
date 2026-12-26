@@ -9,6 +9,58 @@ pub struct MediaSettings {
     pub speech: Option<MediaServiceSettings>,
     #[serde(default)]
     pub transcription: Option<MediaServiceSettings>,
+    /// `[media.video]`: video generation through ComfyUI.
+    #[serde(default)]
+    pub video: Option<VideoSettings>,
+    /// `[media.sidecar]`: the managed local media process.
+    #[serde(default)]
+    pub sidecar: Option<MediaSidecarSettings>,
+}
+
+/// `[media.video]`. The workflows are API-format ComfyUI files containing `{{prompt}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VideoSettings {
+    pub comfyui_url: Option<String>,
+    /// Text to video.
+    pub workflow: Option<PathBuf>,
+    /// Image to video.
+    pub image_workflow: Option<PathBuf>,
+    pub timeout_minutes: u32,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            comfyui_url: None,
+            workflow: None,
+            image_workflow: None,
+            timeout_minutes: 30,
+        }
+    }
+}
+
+/// `[media.sidecar]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MediaSidecarSettings {
+    pub enabled: bool,
+    /// `auto`, or the device the models run on.
+    pub device: String,
+    pub models: Vec<String>,
+    /// Minutes without a job before the process stops.
+    pub idle_minutes: u32,
+}
+
+impl Default for MediaSidecarSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            device: "auto".into(),
+            models: Vec::new(),
+            idle_minutes: 10,
+        }
+    }
 }
 
 /// Image generation through an `[endpoints]` entry's OpenAI-compatible images API, or ComfyUI.
@@ -27,11 +79,20 @@ pub struct ImageSettings {
     pub workflow: Option<PathBuf>,
 }
 
+fn openai_backend() -> String {
+    "openai".into()
+}
+
 /// An OpenAI-compatible speech or transcription service from `[endpoints]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MediaServiceSettings {
+    /// An `[endpoints]` id; empty for a speech backend that needs none.
+    #[serde(default)]
     pub endpoint: String,
     pub model: String,
+    /// Speech only: `openai` (the endpoint's API) or `sidecar`.
+    #[serde(default = "openai_backend")]
+    pub backend: String,
     /// Speech only.
     #[serde(default)]
     pub voice: Option<String>,
@@ -41,19 +102,111 @@ pub struct MediaServiceSettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceTranscription {
-    /// The `[media.transcription]` endpoint, which may be hosted.
+    /// Unset: the `[media.transcription]` endpoint when one is configured, else local.
     #[default]
+    Auto,
+    /// The `[media.transcription]` endpoint, which may be hosted.
     Hosted,
     /// A whisper.cpp `whisper-server` the daemon runs on this machine ([`LocalWhisperSettings`]).
     Local,
 }
 
 /// `[voice]`: push-to-talk transcription (see docs/07-desktop-ui.md#attachments-and-voice-input-implemented).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct VoiceSettings {
     pub transcription: VoiceTranscription,
     pub local: LocalWhisperSettings,
+    /// A language tag, or `auto`.
+    pub language: String,
+    /// Live partial transcripts.
+    pub partials: HarnessMode,
+    pub input: VoiceInputSettings,
+    pub speak: VoiceSpeakSettings,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            transcription: VoiceTranscription::default(),
+            local: LocalWhisperSettings::default(),
+            language: "auto".into(),
+            partials: HarnessMode::Auto,
+            input: VoiceInputSettings::default(),
+            speak: VoiceSpeakSettings::default(),
+        }
+    }
+}
+
+/// How the recording key works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceInputMode {
+    #[default]
+    Push,
+    Toggle,
+}
+
+/// `[voice.input]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VoiceInputSettings {
+    pub mode: VoiceInputMode,
+    /// The recording shortcut; empty keeps the app's own.
+    pub key: String,
+    /// Toggle mode stops by itself after this long.
+    pub max_seconds: u32,
+}
+
+impl Default for VoiceInputSettings {
+    fn default() -> Self {
+        Self {
+            mode: VoiceInputMode::Push,
+            key: String::new(),
+            max_seconds: 120,
+        }
+    }
+}
+
+/// The engine that reads replies aloud; `auto` takes the first available.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEngine {
+    #[default]
+    Auto,
+    Kokoro,
+    Piper,
+    Os,
+    Hosted,
+}
+
+/// `[voice.speak]`: reading replies aloud.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VoiceSpeakSettings {
+    pub engine: VoiceEngine,
+    /// A voice id; empty is the engine's default.
+    pub voice: String,
+    /// Playback speed, 0.5 to 2.0.
+    pub rate: f64,
+    /// Read each finished reply of the focused session.
+    pub auto_read: bool,
+    pub read_code: bool,
+    /// `auto`, `off`, or a voice id.
+    pub personality_voice: String,
+}
+
+impl Default for VoiceSpeakSettings {
+    fn default() -> Self {
+        Self {
+            engine: VoiceEngine::Auto,
+            voice: String::new(),
+            rate: 1.0,
+            auto_read: false,
+            read_code: false,
+            personality_voice: "auto".into(),
+        }
+    }
 }
 
 /// `[voice.local]`: the supervised whisper.cpp server used when `voice.transcription = "local"`.

@@ -8,6 +8,9 @@ pub struct AgentSettings {
     pub loop_repeat_limit: u32,
     pub loop_window: u32,
     pub resume_days: u64,
+    /// Agents running at once; further spawns wait. 0 is no cap.
+    #[serde(default)]
+    pub max_concurrent: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

@@ -648,6 +648,18 @@ pub(crate) const USER_ONLY_SETTINGS: &[&str] = &[
     "escalation.threshold",
     // The whole table, so a key added to it later is covered too.
     "remote.tls",
+    // Opening a listener, and naming a program to run.
+    "pool.worker.listen",
+    "pool.worker.allow_lan",
+    "editor.lang.servers",
+    // What widens a permission mode, the browser's reach, or lets another computer in.
+    "permissions.disable_bypass_mode",
+    "permissions.disable_auto_mode",
+    "browser.cookies",
+    "browser.diagnostics",
+    "handover.accept",
+    "handover.marker_file",
+    "eval.suites",
 ];
 
 /// `layer` without the [`USER_ONLY_SETTINGS`], each one it held named in `warnings`.

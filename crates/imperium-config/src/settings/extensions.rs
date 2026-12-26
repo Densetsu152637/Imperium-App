@@ -61,6 +61,34 @@ pub struct McpSettings {
     /// but not run, since a cloned repository could otherwise run any command.
     #[serde(default)]
     pub trusted_projects: Vec<PathBuf>,
+    /// `[mcp.builtin]`: the servers Imperium ships.
+    #[serde(default)]
+    pub builtin: McpBuiltinSettings,
+}
+
+/// Whether the built-in `lookup` server is on when no file says.
+pub const LOOKUP_SERVER_DEFAULT: bool = false;
+
+/// `[mcp.builtin.lookup]`: the built-in reference server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct McpLookupSettings {
+    pub enabled: bool,
+}
+
+impl Default for McpLookupSettings {
+    fn default() -> Self {
+        Self {
+            enabled: LOOKUP_SERVER_DEFAULT,
+        }
+    }
+}
+
+/// `[mcp.builtin]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct McpBuiltinSettings {
+    pub lookup: McpLookupSettings,
 }
 
 impl McpSettings {
