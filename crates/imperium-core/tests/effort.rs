@@ -14,7 +14,7 @@ use std::time::Duration;
 use imperium_api::Effort;
 use imperium_core::{Connection, DaemonState};
 use imperium_protocol::jsonrpc::codes;
-use imperium_protocol::methods::SessionControlResult;
+use imperium_protocol::methods::{SessionControlResult, SessionMode};
 use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
@@ -183,14 +183,31 @@ async fn server_without_medium() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) 
 }
 
 /// A daemon whose sessions start at medium effort on the server at `base_url`.
-fn daemon_on(home: &std::path::Path, base_url: &str, ratio: bool) -> Arc<DaemonState> {
+fn daemon_on(home: &std::path::Path, base_url: &str) -> Arc<DaemonState> {
     let config = format!(
-        "[models]\ndefault = \"a:o3\"\neffort = \"medium\"\n[endpoints.a]\nbase_url = \"{base_url}\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = {ratio}\n"
+        "[models]\ndefault = \"a:o3\"\neffort = \"medium\"\n[endpoints.a]\nbase_url = \"{base_url}\"\n[workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = true\n"
     );
     // An in-memory secret store: a Ratio session keeps keys, and the real OS keychain blocks on a
     // headless macOS runner.
     let secrets = Arc::new(imperium_config::MemorySecrets::new());
     common::config::configured_daemon(home, &config, secrets)
+}
+
+/// A session in `mode`, which is asserted: without one the default is chat outside an environment.
+fn session_in(
+    state: &Arc<DaemonState>,
+    project: &std::path::Path,
+    mode: SessionMode,
+) -> Arc<imperium_engine::Session> {
+    let options = imperium_core::SessionOptions {
+        mode: Some(mode),
+        ..imperium_core::SessionOptions::default()
+    };
+    let (session, _) = state
+        .create_session_with(&project.display().to_string(), None, options)
+        .unwrap();
+    assert_eq!(state.summary(&session).mode, Some(mode));
+    session
 }
 
 /// The efforts the requests carried, one for each that named one.
@@ -225,7 +242,7 @@ pub harness turn(turn: Turn) -> Reply
 async fn a_ratio_harness_shows_the_effort_its_model_was_really_sent() {
     let (base_url, bodies) = server_without_medium().await;
     let home = tempfile::tempdir().unwrap();
-    let state = daemon_on(home.path(), &base_url, true);
+    let state = daemon_on(home.path(), &base_url);
     let folder = imperium_config::Paths::under(home.path())
         .config_dir()
         .join("harnesses/asks");
@@ -250,34 +267,32 @@ async fn a_ratio_harness_shows_the_effort_its_model_was_really_sent() {
     told_high(&mut told, "a:o3").await;
 }
 
-/// The default harness asks for no effort, so a configured server is sent none and no other
-/// level is shown.
+/// The default harness of a code session asks for no effort, so a configured server is sent none
+/// and no other level is shown.
 #[tokio::test]
 async fn the_default_harness_sends_a_configured_server_no_effort() {
     let (base_url, bodies) = server_without_medium().await;
     let home = tempfile::tempdir().unwrap();
-    let state = daemon_on(home.path(), &base_url, true);
+    let state = daemon_on(home.path(), &base_url);
     let project = tempfile::tempdir().unwrap();
-    let (session, _) = state
-        .create_session(&project.path().display().to_string(), None)
-        .unwrap();
+    let session = session_in(&state, project.path(), SessionMode::Code);
+    let harness = state.summary(&session).harness.expect("a harness runs");
+    assert_eq!(harness.name, "std:default");
     run_turn(&session).await;
     assert!(!bodies.lock().unwrap().is_empty(), "the model was called");
     assert_eq!(efforts(&bodies), Vec::<Value>::new());
     assert_eq!(state.effort_sent(&session), None);
 }
 
-/// The native loop (Ratio is off): the clients are told which level the model is sent as soon as
+/// The native loop, which a chat session runs: the clients are told which level the model is sent as soon as
 /// a call has shown it, after a switch of model too.
 #[tokio::test]
 async fn a_configured_local_server_shows_the_effort_it_was_really_sent() {
     let (base_url, bodies) = server_without_medium().await;
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
-    let state = daemon_on(home.path(), &base_url, false);
-    let (session, _) = state
-        .create_session(&project.path().display().to_string(), None)
-        .unwrap();
+    let state = daemon_on(home.path(), &base_url);
+    let session = session_in(&state, project.path(), SessionMode::Chat);
     assert_eq!(state.effort_sent(&session), None, "nothing is known yet");
 
     let mut told = state.announcements();

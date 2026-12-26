@@ -354,8 +354,9 @@ pub(super) struct StreamRequest {
 
 impl StreamRequest {
     /// Tells the session how `sent`, the answer to this request, carried the effort it was asked
-    /// for. Not for a raw completion, which carries none, nor for a call with its thinking off,
-    /// whose effort is not the one the program or the user chose.
+    /// for. Not for a raw completion, which carries none, nor for a call of a local model with its
+    /// thinking off, which is sent none. A program that turns thinking off for any other model
+    /// asks for the low effort instead (`thinking_for`), and that is recorded as it was sent.
     pub(super) fn note_effort(&self, sent: &SeamCompletion) {
         if self.raw.is_none()
             && !self.thinking.off
