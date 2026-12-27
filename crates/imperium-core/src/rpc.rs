@@ -38,11 +38,12 @@ use imperium_protocol::methods::{
     SessionBundleReadParams, SessionBundleRemove, SessionBundleRemoveParams, SessionCreate,
     SessionCreateParams, SessionCreateResult, SessionDelete, SessionDeleteParams, SessionErase,
     SessionEraseParams, SessionExport, SessionExportParams, SessionList, SessionListParams,
-    SessionListResult, SessionRespond, SessionRespondParams, SessionRunTool, SessionRunToolParams,
-    SessionRunToolResult, SessionSearch, SessionSearchParams, SessionSend, SessionSendParams,
-    SessionSubscribe, SessionSubscribeParams, SessionSubscribeResult, SessionToolResult,
-    SessionToolResultParams, SessionToolResultResult, SessionTools, SessionToolsParams,
-    SessionToolsResult, Shutdown, ShutdownParams, ShutdownResult,
+    SessionListResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionRespond,
+    SessionRespondParams, SessionRunTool, SessionRunToolParams, SessionRunToolResult,
+    SessionSearch, SessionSearchParams, SessionSend, SessionSendParams, SessionSubscribe,
+    SessionSubscribeParams, SessionSubscribeResult, SessionToolResult, SessionToolResultParams,
+    SessionToolResultResult, SessionTools, SessionToolsParams, SessionToolsResult, Shutdown,
+    ShutdownParams, ShutdownResult,
 };
 use imperium_protocol::methods::{ApiGet, ApiGetParams, ApiSet, ApiToken};
 use imperium_protocol::methods::{
@@ -1303,6 +1304,10 @@ mod tests {
             (
                 SessionRespond::NAME,
                 json!({"session_id": session, "request_id": 1, "decision": "allow_for_session"}),
+            ),
+            (
+                SessionPlanReviewRespond::NAME,
+                json!({"session_id": session, "request_id": 1, "approved": true}),
             ),
             (
                 SessionAnswer::NAME,

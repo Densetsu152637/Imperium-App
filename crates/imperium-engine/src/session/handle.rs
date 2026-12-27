@@ -513,7 +513,7 @@ impl Session {
 
     /// How the session's calls are approved beside the rules.
     pub fn permission_mode(&self) -> PermissionMode {
-        self.workspace.permissions().mode()
+        self.workspace.permissions().stored_mode()
     }
 
     /// Changes the session's permission mode from every agent's next call on, also while a
@@ -869,6 +869,27 @@ impl Session {
             shared.broker.note_program(request_id);
         }
         self.respond(request_id, decision)
+    }
+
+    /// Answers a `plan_review_requested`: the user's own call. False when no review with the
+    /// id waits. An edited `plan` replaces the agent's; `comment` says what to change.
+    pub fn respond_plan_review(
+        &self,
+        request_id: u64,
+        approved: bool,
+        plan: Option<String>,
+        comment: Option<String>,
+    ) -> bool {
+        self.shared.0.get().is_some_and(|shared| {
+            shared.plan_reviews.resolve(
+                request_id,
+                crate::plan_review::PlanAnswer {
+                    approved,
+                    plan,
+                    comment,
+                },
+            )
+        })
     }
 
     /// Whether the permission request still waits for an answer. Its events stay in the history

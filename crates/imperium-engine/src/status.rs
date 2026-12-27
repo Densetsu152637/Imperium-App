@@ -365,12 +365,14 @@ impl Controls {
                 tracker.paused = false;
                 tracker.hold = None;
             }
-            SessionEvent::PermissionRequested { .. } | SessionEvent::QuestionsAsked { .. } => {
+            SessionEvent::PermissionRequested { .. }
+            | SessionEvent::QuestionsAsked { .. }
+            | SessionEvent::PlanReviewRequested { .. } => {
                 *tracker.asking.entry(event.agent_id.clone()).or_default() += 1;
             }
             // A withdrawn request ends one wait without the agent moving on. Counting it here, not
             // at the call site, keeps a history replayed on resume from leaving it asking.
-            SessionEvent::PermissionWithdrawn { .. } => {
+            SessionEvent::PermissionWithdrawn { .. } | SessionEvent::PlanReviewResolved { .. } => {
                 if let Some(count) = tracker.asking.get_mut(&event.agent_id) {
                     *count = count.saturating_sub(1);
                     if *count == 0 {

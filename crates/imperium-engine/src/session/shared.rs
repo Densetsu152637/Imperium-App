@@ -95,6 +95,8 @@ pub(crate) struct Shared {
     pub artefacts: Artefacts,
     /// Pending `ask_user` batches.
     pub questions: QuestionBroker,
+    /// Plan reviews that wait for the user.
+    pub plan_reviews: crate::plan_review::PlanBroker,
     /// Limits how many chunk subagents of `delegate_chunks` run at once.
     pub chunk_gate: Arc<Semaphore>,
     /// Chunk agents started so far, across all `delegate_chunks` calls.
