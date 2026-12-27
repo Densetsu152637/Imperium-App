@@ -2,6 +2,7 @@
 //! capped as class `lsp`, at the strictest tier of the project's sessions. What a server says is
 //! untrusted: its edits are held for review and never written.
 
+pub(crate) mod diagnostics;
 mod edits;
 mod guard;
 mod hooks;
@@ -56,6 +57,8 @@ struct Running {
     held: VecDeque<HeldEdit>,
     actions: Vec<Value>,
     acted: Option<Instant>,
+    /// The last list each server published for a file, and whether it is stale.
+    problems: HashMap<PathBuf, (Vec<LangDiagnostic>, bool)>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,8 @@ struct Inner {
     /// The folders of background commands that are running, one entry a command.
     background: Vec<PathBuf>,
     hooked: bool,
+    /// The diagnostics tool can read this daemon's servers.
+    diagnosable: bool,
 }
 
 #[derive(Default)]
@@ -386,6 +391,7 @@ async fn start(
                 held: VecDeque::new(),
                 actions: Vec::new(),
                 acted: None,
+                problems: HashMap::new(),
             },
         );
     }
@@ -446,6 +452,8 @@ fn listen(state: Weak<DaemonState>, key: Key, mut events: UnboundedReceiver<Even
                         stale,
                         dropped,
                     };
+                    let kept = (event.diagnostics.clone(), stale);
+                    running.problems.insert(path, kept);
                     notify(LANG_DIAGNOSTICS, &event);
                 }
                 Event::ApplyEdit(edit) => {

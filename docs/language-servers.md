@@ -76,3 +76,13 @@ running until every process it left has ended.
 
 Code in a remote runtime and `node_modules` changed by a command (beyond its lock file) are not
 seen as they happen.
+
+## The agents' `diagnostics` tool
+
+A read tool in every mode (`harness.diagnostics_tool`, on by default; eval variants offer it only
+with the `diagnostics_tool` flag). It returns what running servers published for open files, else
+the built-in checks of the named file; it starts no server. Arguments: `path`, `disk_only` and
+`limit` (100, at most 200). Messages are cut to 1 KiB and framed as data. A file appears only if
+`read_file` of it would run with nobody asked for the calling agent (so tool hooks on `read_file`
+also hide it). A result from a buffer with unsaved changes says `from_unsaved_buffer: true`.
+Remote sessions get built-in checks only.
