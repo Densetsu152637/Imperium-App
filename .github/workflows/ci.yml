@@ -69,6 +69,7 @@ jobs:
           bash scripts/ci/test-failed-jobs.sh
           bash scripts/ci/test-build-matrix.sh
           bash scripts/ci/test-check-protocol.sh
+          bash scripts/ci/test-kani-guard.sh
           bash scripts/ci/test-check-cloud-hosts.sh
           python3 scripts/ci/check-cloud-hosts.py
       - id: detect
@@ -790,8 +791,27 @@ jobs:
   source:
     name: source branch
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
+      # The pull request's merge commit and its first parent, the base branch as merged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The base branch's copy of the guard runs, so a pull request cannot edit its own check.
+      - name: Kani bounds, assumptions and stubs
+        if: github.event_name == 'pull_request'
+        env:
+          KANI_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'kani-review') }}
+        run: |
+          if ! git cat-file -e HEAD^1:scripts/ci/kani-guard.sh 2>/dev/null; then
+            git rev-parse --verify --quiet HEAD^1 >/dev/null
+            echo "::notice::The base branch has no Kani guard yet."
+            exit 0
+          fi
+          git show HEAD^1:scripts/ci/kani-guard.sh > "$RUNNER_TEMP/kani-guard.sh"
+          bash "$RUNNER_TEMP/kani-guard.sh" HEAD^1 HEAD
       - name: Only experimental merges into main
         env:
           BASE: ${{ github.base_ref }}

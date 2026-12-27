@@ -121,6 +121,28 @@ and the presence headless probes. The Linux-only presence end-to-end test (`pres
 minutes) is not a leg of that family but a required job that must succeed. `scripts/ci/test-gate-any-os.sh`
 (no network, no `jq`) and the `OS_FAMILIES` cases of `test-gate.sh` check both halves.
 
+### Kani proofs and protected paths
+
+`kani.yml` proves the command screen's form readers (`scripts/ci/kani-mutants.sh`); it informs and
+does not gate. A proof says little if the bounds or assumptions under it can be narrowed unseen, so
+two guards protect them.
+
+- **CI gate.** The `source branch` job fails a pull request whose `kani::unwind`, `kani::assume`,
+  `kani::stub` or `kani::stub_verified` constructs, or `use` lines naming kani, differ from the
+  base, in any Rust file, unless it has the label `kani-review`. `scripts/ci/kani-guard.sh` compares
+  each construct whole (all its lines, without comments and layout) with the name of its function,
+  so moving a harness to another file is no change. The base branch's copy of the script runs;
+  `scripts/ci/test-kani-guard.sh` tests it. Pushes, the merge queue and scheduled runs have no pull
+  request and skip it. The workflow file itself comes from the pull request, so a change to this
+  step in `ci.yml` needs a reviewer's eye. Bounds set outside Rust source (Kani options in the
+  script or a manifest) and the bodies of stub functions are not compared.
+- **Path guard.** `.doctrine/protected-paths` lists the proofs, the screen's property, oracle and
+  corpus tests, the fuzz targets, both Kani scripts and itself, one glob per line. It is read by
+  Imperium Doctrine's `PreToolUse` hook, which is to refuse `Edit`, `Write`, `NotebookEdit` and
+  `apply_patch` on a matching path by implementer subagents; the root agent and other roles are not
+  affected. The hook does not see writes made by shell commands, so it prevents accidents only: CI
+  and review are the real gate. A repository without the file has no guard.
+
 ### Temporary merge-train pushes
 
 Doctrine pushes the combined commit to a temporary `train/**` branch. Every push runs
