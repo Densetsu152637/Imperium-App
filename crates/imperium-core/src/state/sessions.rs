@@ -1253,7 +1253,8 @@ impl DaemonState {
         // archived one counts as gone), and a throwaway one left by a daemon that stopped, are
         // removed; placing a session waits for it.
         service.remove_orphans(&|id| {
-            self.journal_path(id).exists() && !self.archived_map().contains_key(id)
+            imperium_engine::journal_exists(&self.journal_path(id))
+                && !self.archived_map().contains_key(id)
         });
         service
     }

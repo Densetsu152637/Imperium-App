@@ -375,6 +375,11 @@ impl Session {
         self.controls.set_turn_priority(priority);
     }
 
+    /// Sets the journal's active segment aside whenever it holds `bytes`.
+    pub fn rotate_journal(&self, bytes: u64) {
+        self.emitter.rotate_journal(bytes);
+    }
+
     /// Released when a person says to run the session now, whatever the load.
     pub fn run_now(&self) -> &RunNow {
         self.controls.run_now()

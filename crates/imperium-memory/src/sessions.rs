@@ -17,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -1010,10 +1010,18 @@ fn journal_parts(journal: &Path) -> io::Result<(Vec<(PathBuf, u64)>, bool)> {
         Err(error) => return Err(error),
     }
     numbered.sort();
-    let complete = numbered
-        .iter()
-        .zip(1u32..)
-        .all(|((number, _), expected)| *number == expected);
+    // The first line of a segment made by rotation names its number: all before it must be
+    // there.
+    let head = File::open(journal).ok().and_then(|file| {
+        let mut first = String::new();
+        BufRead::read_line(&mut io::BufReader::new(file), &mut first).ok()?;
+        serde_json::from_str::<serde_json::Value>(&first).ok()?["segment"].as_u64()
+    });
+    let complete = head.is_none_or(|head| numbered.len() as u64 + 1 >= head)
+        && numbered
+            .iter()
+            .zip(1u32..)
+            .all(|((number, _), expected)| *number == expected);
     let mut paths: Vec<PathBuf> = numbered.into_iter().map(|(_, path)| path).collect();
     paths.push(journal.to_path_buf());
     let mut parts = Vec::new();

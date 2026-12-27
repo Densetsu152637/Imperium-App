@@ -2889,3 +2889,10 @@ A running session holds at most 20,000 events. Past that, the older half is drop
 except what running state is rebuilt from: labels, loaded tools, scope fingerprints and the first
 message. The journal keeps everything, and `session.subscribe` returns the whole history, read
 from the journal for the trimmed part, so indexes and clients are unchanged.
+
+### Rotation
+
+Off by default. With `IMPERIUM_JOURNAL_ROTATION=1` in the daemon's environment, a persistent
+agent's journal sets its active segment aside at 8 MiB. Each new segment starts with a line
+naming its number, so the loss of the segment before it is noticed. A restart reads every
+segment; there is no state snapshot. Turning rotation off again changes nothing about reading.

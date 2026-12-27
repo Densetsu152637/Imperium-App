@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
@@ -9,6 +9,36 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug)]
 pub(crate) struct Journal {
     file: File,
+    path: PathBuf,
+    /// The size past which the active segment is set aside; `None` (the default): never.
+    rotate_at: Option<u64>,
+}
+
+/// The size of a segment of a persistent agent's journal, when rotation is on.
+pub const SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The first line of a segment made by rotation: its number, so that the loss of the segment
+/// before it is noticed. Not an event: readers of events skip it.
+#[derive(Serialize, Deserialize)]
+struct SegmentHead {
+    segment: u32,
+}
+
+/// Whether a journal is there: its active segment, or older ones (a crash between setting the
+/// active segment aside and starting the next one leaves only those).
+pub fn journal_exists(journal: &Path) -> bool {
+    journal.exists() || segments_dir(journal).is_dir()
+}
+
+/// The segment number the head of the active segment names, when it has one.
+fn head_number(journal: &Path) -> Option<u32> {
+    let mut first = String::new();
+    BufReader::new(File::open(journal).ok()?)
+        .read_line(&mut first)
+        .ok()?;
+    serde_json::from_str::<SegmentHead>(&first)
+        .ok()
+        .map(|head| head.segment)
 }
 
 #[derive(Serialize)]
@@ -24,13 +54,57 @@ impl Journal {
             std::fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
-        Ok(Journal { file })
+        Ok(Journal {
+            file,
+            path: path.to_path_buf(),
+            rotate_at: None,
+        })
+    }
+
+    /// Sets the active segment aside once it holds `bytes`.
+    pub(crate) fn rotate_at(&mut self, bytes: u64) {
+        self.rotate_at = Some(bytes);
+    }
+
+    /// Moves a full active segment to `<id>.journal/NNNN.jsonl` and starts the next. A line is
+    /// only ever in one of the two: the move is one rename.
+    fn rotate(&mut self) -> std::io::Result<()> {
+        let Some(limit) = self.rotate_at else {
+            return Ok(());
+        };
+        if self.file.metadata()?.len() < limit {
+            return Ok(());
+        }
+        let folder = segments_dir(&self.path);
+        std::fs::create_dir_all(&folder)?;
+        let older = journal_files(&self.path).0.len() - 1;
+        let number = u32::try_from(older + 1).unwrap_or(u32::MAX);
+        let to = folder.join(format!("{number:04}.jsonl"));
+        // Never over a segment that is there (a gap would make this number one in use).
+        if to.exists() {
+            return Ok(());
+        }
+        self.file.sync_data()?;
+        std::fs::rename(&self.path, &to)?;
+        self.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        let mut head = serde_json::to_vec(&SegmentHead {
+            segment: number.saturating_add(1),
+        })?;
+        head.push(b'\n');
+        self.file.write_all(&head)
     }
 
     pub(crate) fn record(&mut self, event: &AgentEvent) -> std::io::Result<()> {
         let at_ms = imperium_api::time::unix_ms();
         let mut line = serde_json::to_vec(&Line { at_ms, event })?;
         line.push(b'\n');
+        // Before the line is written: a failed rotation leaves it going to the active segment.
+        if let Err(error) = self.rotate() {
+            tracing::warn!(path = %self.path.display(), %error, "could not rotate the journal");
+        }
         self.file.write_all(&line)
     }
 
@@ -77,6 +151,10 @@ fn journal_files(journal: &Path) -> (Vec<PathBuf>, bool) {
         Err(_) => complete = false,
     }
     numbered.sort();
+    // The active segment says which it is: every one before it has to be there.
+    if let Some(number) = head_number(journal) {
+        complete &= numbered.len() + 1 >= number as usize;
+    }
     complete &= numbered
         .iter()
         .zip(1u32..)
@@ -292,5 +370,68 @@ mod tests {
         // A folder where a segment's file should be cannot be read.
         std::fs::create_dir_all(segments_dir(&journal).join("0001.jsonl")).unwrap();
         assert_eq!(read_events(&journal), [missing_part()]);
+    }
+
+    fn labelled(labels: u32) -> AgentEvent {
+        AgentEvent {
+            agent_id: ROOT_AGENT.to_owned(),
+            event: SessionEvent::ConversationLabelled {
+                conversation: 1,
+                message: 0,
+                labels,
+            },
+        }
+    }
+
+    #[test]
+    fn a_rotated_journal_replays_the_same_and_keeps_its_first_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("s.jsonl");
+        let mut events = vec![labelled(2)];
+        events.push(AgentEvent {
+            agent_id: ROOT_AGENT.to_owned(),
+            event: SessionEvent::ModelChanged {
+                from: "a".into(),
+                to: "b".into(),
+                compacted: false,
+            },
+        });
+        events.extend((0..40).map(|n| said(&n.to_string())));
+        let mut writer = Journal::open(&journal).unwrap();
+        writer.rotate_at(200);
+        for event in &events {
+            writer.record(event).unwrap();
+        }
+        assert!(segments_dir(&journal).join("0002.jsonl").is_file());
+        // A reader needs no rotation setting, and loses and repeats nothing.
+        assert_eq!(read_events(&journal), events);
+        assert_eq!(journalled_model(&journal).as_deref(), Some("b"));
+        assert_eq!(
+            crate::agent::journalled_labels(&read_events(&journal), &[ROOT_AGENT]),
+            2
+        );
+        // A crash between the move and the new segment: everything is still read.
+        let last = std::fs::read(&journal).unwrap();
+        let count = journal_files(&journal).0.len();
+        let aside = segments_dir(&journal).join(format!("{count:04}.jsonl"));
+        std::fs::rename(&journal, &aside).unwrap();
+        assert!(journal_exists(&journal));
+        assert_eq!(read_events(&journal), events);
+        // The head of the active segment tells the loss of the one before it.
+        std::fs::rename(&aside, &journal).unwrap();
+        assert_eq!(std::fs::read(&journal).unwrap(), last);
+        std::fs::remove_file(segments_dir(&journal).join(format!("{:04}.jsonl", count - 1)))
+            .unwrap();
+        assert_eq!(read_events(&journal)[0], missing_part());
+    }
+
+    #[test]
+    fn a_journal_is_not_rotated_unless_it_is_asked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("s.jsonl");
+        write(&journal, &["a", "b", "c"]);
+        assert!(!segments_dir(&journal).exists());
+        let text = std::fs::read_to_string(&journal).unwrap();
+        assert_eq!(text.lines().count(), 3);
     }
 }

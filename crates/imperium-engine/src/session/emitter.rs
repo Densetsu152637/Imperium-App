@@ -159,6 +159,10 @@ impl Emitter {
         self.history.bound(HISTORY_LIMIT);
     }
 
+    pub(super) fn rotate_journal(&self, bytes: u64) {
+        lock(&self.journal).rotate_at(bytes);
+    }
+
     /// How many events the session has recorded.
     pub(crate) fn event_count(&self) -> usize {
         self.history.lock().recorded()

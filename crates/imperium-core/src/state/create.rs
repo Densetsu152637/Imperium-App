@@ -1354,6 +1354,9 @@ impl DaemonState {
             }),
         });
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // Off unless the user turns it on: only a persistent agent's journal grows without end.
+        let rotate = options.persistent
+            && std::env::var("IMPERIUM_JOURNAL_ROTATION").is_ok_and(|value| value == "1");
         let session = Session::spawn_with(
             SessionConfig {
                 attended,
@@ -1579,6 +1582,9 @@ impl DaemonState {
             },
         )
         .map_err(|error| CreateError::Start(error.to_string()))?;
+        if rotate {
+            session.rotate_journal(imperium_engine::SEGMENT_BYTES);
+        }
         // The folders' identities are recorded now (a resumed session keeps the ones it had).
         let root_ids = if eval.is_none() {
             self.files()
