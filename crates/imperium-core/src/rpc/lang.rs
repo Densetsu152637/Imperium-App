@@ -121,6 +121,51 @@ impl Connection {
                 LangRunActionParams,
                 |s: Arc<DaemonState>, p| async move { crate::lang::run_action(&s, p).await }
             ),
+            LangResume::NAME => lang!(
+                self,
+                c,
+                LangResume,
+                LangProjectParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::resume(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangKeepPaused::NAME => lang!(
+                self,
+                c,
+                LangKeepPaused,
+                LangProjectParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::keep_paused(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangSetBuildCode::NAME => lang!(
+                self,
+                c,
+                LangSetBuildCode,
+                LangSetBuildCodeParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::set_build_code(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangConsent::NAME => lang!(
+                self,
+                c,
+                LangConsent,
+                LangConsentParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::consent(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangApproveProgram::NAME => lang!(
+                self,
+                c,
+                LangApproveProgram,
+                LangApproveProgramParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::approve_program(&s, &p).map(|()| Accepted::default())
+                }
+            ),
             _ => return None,
         })
     }

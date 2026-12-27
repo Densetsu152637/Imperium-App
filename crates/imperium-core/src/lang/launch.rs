@@ -87,6 +87,7 @@ async fn answer(
 pub(super) async fn argv(
     server: &Server,
     configured: Option<&Path>,
+    approved: bool,
     neutral: &Path,
     project: &Path,
 ) -> Result<(Vec<String>, PathBuf), String> {
@@ -94,12 +95,17 @@ pub(super) async fn argv(
     let dirs = search_dirs(project);
     let folder = |path: &Path| path.parent().map_or_else(|| path.into(), Path::to_path_buf);
     if let Some(program) = configured {
-        if !discover::runnable(program, project) {
+        // Inside the project only as the bytes the user approved.
+        let program = if discover::runnable(program, project) {
+            program.to_path_buf()
+        } else if approved {
+            project.join(program)
+        } else {
             return Err("the configured program must be outside the project".into());
-        }
-        let mut argv = vec![text(program)];
+        };
+        let mut argv = vec![text(&program)];
         argv.extend(server.args.iter().cloned());
-        return Ok((argv, folder(program)));
+        return Ok((argv, folder(&program)));
     }
     let Some(npm) = &server.npm else {
         let program = discover::find(&server.program, &dirs, project)

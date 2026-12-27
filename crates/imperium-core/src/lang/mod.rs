@@ -3,7 +3,11 @@
 //! untrusted: its edits are held for review and never written.
 
 mod edits;
+mod guard;
+mod hooks;
 mod launch;
+
+pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -61,6 +65,11 @@ struct Inner {
     crashes: HashMap<Key, (Vec<Instant>, String)>,
     failures: HashMap<Key, (LangServerState, String)>,
     ticking: bool,
+    /// The buffers of stopped servers, kept for their next start.
+    parked: HashMap<Key, HashMap<PathBuf, Doc>>,
+    /// The folders of agent commands that are running.
+    commands: Vec<PathBuf>,
+    hooked: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +125,23 @@ fn gate(
         return Err((
             LangServerState::Untrusted,
             "trust this project to start language servers".into(),
+        ));
+    }
+    let data = state.paths().data_dir();
+    let why = |why: String| (LangServerState::Unsupported, why);
+    if guard::denied(data, root, server).map_err(why)? {
+        return Err((
+            LangServerState::Disabled,
+            "you turned this server off for the project".into(),
+        ));
+    }
+    if let Some(paused) = guard::paused(data, root).map_err(why)? {
+        return Err((LangServerState::Paused, paused.reason));
+    }
+    if hooks::commanding(state, root) && hooks::runs_project_code(data, root, server) {
+        return Err((
+            LangServerState::Stopped,
+            "waiting for an agent's command to end".into(),
         ));
     }
     let runtime = state
@@ -209,15 +235,18 @@ fn restart(state: Weak<DaemonState>, key: Key, docs: HashMap<PathBuf, Doc>, dela
         let Some(server) = discover::catalog().into_iter().find(|s| s.id == key.1) else {
             return;
         };
-        if start(&state, &key.0, &server).await.is_ok()
-            && let Some(running) = state.lang.lock().running.get_mut(&key)
-        {
-            for (path, doc) in docs {
-                for _ in 0..doc.tabs {
-                    running.client.open(&path, &doc.language, &doc.text);
+        let started = start(&state, &key.0, &server).await.is_ok();
+        let mut inner = state.lang.lock();
+        match inner.running.get_mut(&key) {
+            Some(running) if started => {
+                for (path, doc) in docs {
+                    for _ in 0..doc.tabs {
+                        running.client.open(&path, &doc.language, &doc.text);
+                    }
+                    running.docs.insert(path, doc);
                 }
-                running.docs.insert(path, doc);
             }
+            _ => inner.parked.entry(key).or_default().extend(docs),
         }
     });
 }
@@ -243,6 +272,7 @@ async fn start(
 ) -> Result<(), (LangServerState, String)> {
     let _one = state.lang.starting.lock().await;
     let key = (root.to_path_buf(), server.id.clone());
+    hooks::sweep(state, root);
     let (tier, sandbox) = gate(state, root, &server.id)?;
     if state.lang.lock().running.contains_key(&key) {
         return Ok(());
@@ -256,9 +286,28 @@ async fn start(
     let configured = own.and_then(|own| own.command.as_deref()).map(Path::new);
     let data = state.paths().data_dir().to_path_buf();
     let failed = |why: String| (LangServerState::NotInstalled, why);
-    let (argv, program_folder) = launch::argv(&server, configured, &data.join("lsp-work"), root)
-        .await
-        .map_err(failed)?;
+    // A program inside the project runs only as the bytes the user approved.
+    if let Some(program) = configured
+        && !discover::runnable(program, root)
+        && !guard::approved(&data, root, program)
+    {
+        return Err((
+            LangServerState::NeedsApproval,
+            format!(
+                "approve {} (sha256 {})",
+                program.display(),
+                guard::program_hash(&root.join(program))
+            ),
+        ));
+    }
+    let approved = configured.is_some_and(|program| guard::approved(&data, root, program));
+    // What the server is started over; a later difference pauses it.
+    guard::start_baseline(&data, root).map_err(failed)?;
+    hooks::register(state);
+    let (argv, program_folder) =
+        launch::argv(&server, configured, approved, &data.join("lsp-work"), root)
+            .await
+            .map_err(failed)?;
     let cache = data.join("lsp-cache").join(&server.id);
     std::fs::create_dir_all(&cache).map_err(|_| failed("no cache folder".into()))?;
     let mut command = if tier == 0 {
@@ -307,8 +356,18 @@ async fn start(
         return Err(failed("no standard streams".into()));
     };
     let (client, events) = Client::over_stream(stdout, stdin, root);
+    let code = guard::build_code(&data, root, &server.id);
+    let options = if server.id == "rust-analyzer" {
+        json!({
+            "cargo": {"buildScripts": {"enable": code}},
+            "procMacro": {"enable": code},
+            "checkOnSave": code,
+        })
+    } else {
+        Value::Null
+    };
     client
-        .initialize()
+        .initialize_with(options)
         .await
         .map_err(|error| failed(error.to_string()))?;
     {
@@ -430,6 +489,7 @@ fn target(
         return Err("the file is outside the project folder".into());
     }
     let server = discover::server_for(&path);
+    hooks::sweep(state, &root);
     Ok((root, path, server))
 }
 
@@ -459,7 +519,7 @@ fn server_status(state: &DaemonState, root: &Path, server: &Server) -> LangServe
         .running
         .get(&key)
         .map(|running| u64::from(running.tier));
-    let (status, detail) = match (tier, allowed) {
+    let (status, mut detail) = match (tier, allowed) {
         (Some(_), _) => (LangServerState::Running, None),
         (None, Err((status, why))) => (status, Some(why)),
         (None, Ok(_)) => inner
@@ -469,6 +529,11 @@ fn server_status(state: &DaemonState, root: &Path, server: &Server) -> LangServe
                 (*status, Some(why.clone()))
             }),
     };
+    if status == LangServerState::NotInstalled
+        && let Some(install) = &server.install
+    {
+        detail = Some(format!("not installed; to install it, run: {install}"));
+    }
     LangServerStatus {
         server: server.id.clone(),
         language: server.language.clone(),
@@ -489,7 +554,7 @@ pub(crate) fn status(
             .iter()
             .map(|server| server_status(state, root, server))
             .collect(),
-        paused: None,
+        paused: hooks::paused(state, root),
     })
 }
 
@@ -504,7 +569,22 @@ pub(crate) async fn open(
     };
     let key = (root.clone(), server.id.clone());
     if let Err(refused) = start(state, &root, &server).await {
-        state.lang.lock().failures.insert(key, refused);
+        let deferred = matches!(
+            refused.0,
+            LangServerState::Paused | LangServerState::Stopped
+        );
+        let mut inner = state.lang.lock();
+        if deferred {
+            let doc = Doc {
+                language: server.language.clone(),
+                text: params.text,
+                version: params.version,
+                tabs: 1,
+            };
+            inner.parked.entry(key).or_default().insert(path, doc);
+        } else {
+            inner.failures.insert(key, refused);
+        }
     } else if let Some(running) = state.lang.lock().running.get_mut(&key) {
         running.used = Instant::now();
         running.client.open(&path, &server.language, &params.text);
@@ -520,7 +600,7 @@ pub(crate) async fn open(
     }
     Ok(LangStatusResult {
         servers: vec![server_status(state, &root, &server)],
-        paused: None,
+        paused: hooks::paused(state, &root),
     })
 }
 
@@ -542,6 +622,15 @@ pub(crate) fn change(state: &Arc<DaemonState>, params: LangOpenParams) -> Result
 }
 
 pub(crate) fn did_save(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(), String> {
+    let root = state.lang_root(
+        file.session_id.as_deref(),
+        file.environment_id.as_deref(),
+        Path::new(&file.path),
+    )?;
+    let path = root.join(&file.path);
+    if imperium_lsp::inside(&root, &path) {
+        guard::accept(state.paths().data_dir(), &root, &path)?;
+    }
     with_running(state, file, |running, path| {
         running.client.did_save(path);
         running.client.file_changed(path, 2);

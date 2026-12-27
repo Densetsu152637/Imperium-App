@@ -1,0 +1,245 @@
+//! Stopping servers that could run what an agent changes, and the app's own answers.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use imperium_lsp::exec_files;
+use imperium_protocol::methods::*;
+use imperium_tools::ProjectHook;
+
+use super::{DaemonState, Key, Running, guard, notify, restart};
+
+/// Whether `server` may execute files of the project while it serves it.
+pub(super) fn runs_project_code(data: &Path, root: &Path, server: &str) -> bool {
+    // TypeScript loads the plugins its `tsconfig.json` names from `node_modules`.
+    server == "typescript" || guard::build_code(data, root, server)
+}
+
+fn overlaps(a: &Path, b: &Path) -> bool {
+    imperium_lsp::inside(a, b) || imperium_lsp::inside(b, a)
+}
+
+fn data(state: &DaemonState) -> PathBuf {
+    state.paths().data_dir().to_path_buf()
+}
+
+/// Whether a command that overlaps `root` is running.
+pub(super) fn commanding(state: &DaemonState, root: &Path) -> bool {
+    state
+        .lang
+        .lock()
+        .commands
+        .iter()
+        .any(|cwd| overlaps(cwd, root))
+}
+
+/// Kills the servers `which` picks and keeps their buffers for a later start.
+fn halt(state: &DaemonState, which: impl Fn(&Key) -> bool) {
+    let halted: Vec<Running> = {
+        let mut inner = state.lang.lock();
+        let keys: Vec<Key> = inner
+            .running
+            .keys()
+            .filter(|key| which(key))
+            .cloned()
+            .collect();
+        let mut halted = Vec::new();
+        for key in keys {
+            if let Some(mut running) = inner.running.remove(&key) {
+                let docs = std::mem::take(&mut running.docs);
+                inner.parked.entry(key).or_default().extend(docs);
+                halted.push(running);
+            }
+        }
+        halted
+    };
+    // Dropping the handle kills the process tree at once: no orderly shutdown to wait for.
+    drop(halted);
+}
+
+/// Starts the parked servers of projects that overlap `root`; the gate still decides.
+fn unpark(state: &Arc<DaemonState>, root: &Path) {
+    let parked: Vec<_> = {
+        let mut inner = state.lang.lock();
+        let keys: Vec<Key> = inner
+            .parked
+            .keys()
+            .filter(|key| overlaps(&key.0, root))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| inner.parked.remove(&key).map(|docs| (key, docs)))
+            .collect()
+    };
+    for (key, docs) in parked {
+        restart(Arc::downgrade(state), key, docs, Duration::ZERO);
+    }
+}
+
+fn pause(state: &DaemonState, root: &Path, reason: &str, files: Vec<String>) {
+    halt(state, |key| key.0 == root);
+    let paused = guard::Paused {
+        reason: reason.to_owned(),
+        files,
+    };
+    if guard::pause(&data(state), root, paused.clone()).is_ok() {
+        notify(LANG_PAUSED, &shown(root, paused));
+    }
+}
+
+fn shown(root: &Path, paused: guard::Paused) -> LangPaused {
+    LangPaused {
+        project: root.to_string_lossy().into_owned(),
+        reason: paused.reason,
+        files: paused
+            .files
+            .into_iter()
+            .map(|path| LangChangedFile {
+                path,
+                ..LangChangedFile::default()
+            })
+            .collect(),
+        ..LangPaused::default()
+    }
+}
+
+pub(super) fn paused(state: &DaemonState, root: &Path) -> Option<LangPaused> {
+    guard::paused(&data(state), root)
+        .ok()
+        .flatten()
+        .map(|paused| shown(root, paused))
+}
+
+/// Pauses `root` when a build file differs from what was accepted. Run before anything is
+/// forwarded to a server, before a start and after a command.
+pub(super) fn sweep(state: &DaemonState, root: &Path) {
+    match guard::changed(&data(state), root) {
+        Ok(files) if files.is_empty() => {}
+        Ok(files) => pause(state, root, "the project's build files changed", files),
+        Err(_) => halt(state, |key| key.0 == root),
+    }
+}
+
+struct Hook(Weak<DaemonState>);
+
+impl ProjectHook for Hook {
+    fn before_write(&self, path: &Path) {
+        let Some(state) = self.0.upgrade() else {
+            return;
+        };
+        let roots: Vec<PathBuf> = {
+            let inner = state.lang.lock();
+            inner.running.keys().map(|key| key.0.clone()).collect()
+        };
+        for root in roots {
+            if let Ok(relative) = path.strip_prefix(&root)
+                && exec_files::affects_build(relative)
+            {
+                let file = relative.to_string_lossy().replace('\\', "/");
+                pause(
+                    &state,
+                    &root,
+                    "an agent is changing a build file",
+                    vec![file],
+                );
+            }
+        }
+    }
+
+    fn command_started(&self, root: &Path) {
+        let Some(state) = self.0.upgrade() else {
+            return;
+        };
+        state.lang.lock().commands.push(root.to_path_buf());
+        let data = data(&state);
+        halt(&state, |key| {
+            overlaps(&key.0, root) && runs_project_code(&data, &key.0, &key.1)
+        });
+    }
+
+    fn command_ended(&self, root: &Path) {
+        let Some(state) = self.0.upgrade() else {
+            return;
+        };
+        let roots: Vec<PathBuf> = {
+            let mut inner = state.lang.lock();
+            if let Some(at) = inner.commands.iter().position(|cwd| cwd == root) {
+                inner.commands.swap_remove(at);
+            }
+            if inner.commands.iter().any(|cwd| overlaps(cwd, root)) {
+                return;
+            }
+            inner
+                .running
+                .keys()
+                .chain(inner.parked.keys())
+                .map(|key| key.0.clone())
+                .filter(|project| overlaps(project, root))
+                .collect()
+        };
+        for project in &roots {
+            sweep(&state, project);
+        }
+        // A test or a shutdown may end a command with no runtime left to start anything.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            unpark(&state, root);
+        }
+    }
+}
+
+pub(super) fn register(state: &Arc<DaemonState>) {
+    let first = !std::mem::replace(&mut state.lang.lock().hooked, true);
+    if first {
+        imperium_tools::add_project_hook(Arc::new(Hook(Arc::downgrade(state))));
+    }
+}
+
+/// `lang.resume`: the user accepts the project as it is.
+pub(crate) fn resume(state: &Arc<DaemonState>, params: &LangProjectParams) -> Result<(), String> {
+    let root = Path::new(&params.path);
+    state.lang_runtime(root)?;
+    guard::resume(&data(state), root)?;
+    unpark(state, root);
+    Ok(())
+}
+
+/// `lang.keep_paused`: nothing changes; the pause is already on disk.
+pub(crate) fn keep_paused(
+    state: &Arc<DaemonState>,
+    params: &LangProjectParams,
+) -> Result<(), String> {
+    state.lang_runtime(Path::new(&params.path)).map(|_| ())
+}
+
+pub(crate) fn set_build_code(
+    state: &Arc<DaemonState>,
+    params: &LangSetBuildCodeParams,
+) -> Result<(), String> {
+    let root = Path::new(&params.project);
+    state.lang_runtime(root)?;
+    guard::set_build_code(&data(state), root, &params.server, params.enabled)?;
+    // The choice is read at start, so the running server is started again.
+    halt(state, |key| key.0 == root && key.1 == params.server);
+    unpark(state, root);
+    Ok(())
+}
+
+pub(crate) fn consent(state: &Arc<DaemonState>, params: &LangConsentParams) -> Result<(), String> {
+    let root = Path::new(&params.project);
+    state.lang_runtime(root)?;
+    guard::consent(&data(state), root, &params.server, params.allow)?;
+    if !params.allow {
+        halt(state, |key| key.0 == root && key.1 == params.server);
+    }
+    Ok(())
+}
+
+pub(crate) fn approve_program(
+    state: &Arc<DaemonState>,
+    params: &LangApproveProgramParams,
+) -> Result<(), String> {
+    let root = Path::new(&params.project);
+    state.lang_runtime(root)?;
+    guard::approve(&data(state), root, Path::new(&params.program), &params.hash)
+}
