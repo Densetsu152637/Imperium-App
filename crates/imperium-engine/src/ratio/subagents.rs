@@ -96,6 +96,57 @@ fn engine_budget(budget: &Json) -> Result<Json, HostError> {
 }
 
 impl RatioHost {
+    /// Where a journalled workflow run notes what its program started, beside its tape.
+    fn started_file(&self) -> Option<std::path::PathBuf> {
+        let journal = self.workflow.as_ref()?.journal()?;
+        Some(journal.tape.with_extension("agents.json"))
+    }
+
+    fn started(file: &std::path::Path) -> Map<String, Json> {
+        std::fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Notes what a join needs of subagent `id`: a resumed run's spawn is answered from the
+    /// tape, so its new host never sees the start.
+    fn keep_started(&self, id: &str, task: &SubagentTask) {
+        let Some(file) = self.started_file() else {
+            return;
+        };
+        // Parallel spawns write one after another.
+        let _writing = super::lock(&self.subagents);
+        let mut all = Self::started(&file);
+        all.insert(
+            id.to_owned(),
+            json!({
+                "tags": task.tags,
+                "model": task.model,
+                "schema": task.schema,
+                "package": task.package,
+            }),
+        );
+        if let Err(error) = std::fs::write(&file, Json::Object(all).to_string()) {
+            tracing::warn!(%error, "a workflow run's subagent could not be noted");
+        }
+    }
+
+    /// The subagent `id` an earlier attempt of this run started.
+    fn recall_started(&self, id: &str) -> Option<SubagentTask> {
+        let all = Self::started(&self.started_file()?);
+        let noted = all.get(id)?;
+        let task = SubagentTask {
+            tags: serde_json::from_value(noted["tags"].clone()).unwrap_or_default(),
+            model: noted["model"].as_str().unwrap_or_default().to_owned(),
+            schema: Some(noted["schema"].clone()).filter(|schema| !schema.is_null()),
+            package: noted["package"] == json!(true),
+            ..SubagentTask::default()
+        };
+        super::lock(&self.subagents).insert(id.to_owned(), task.clone());
+        Some(task)
+    }
+
     /// What the program's subagents did, by task id.
     #[allow(dead_code)] // Read by workflow runs.
     pub(crate) fn subagent_tasks(&self) -> std::collections::BTreeMap<String, SubagentTask> {
@@ -131,7 +182,8 @@ impl RatioHost {
                     Some(id) => id.to_owned(),
                     None => return ready(Err(invalid("`task` is not a subagent task"))),
                 };
-                let Some(task) = super::lock(&self.subagents).get(&id).cloned() else {
+                let known = super::lock(&self.subagents).get(&id).cloned();
+                let Some(task) = known.or_else(|| self.recall_started(&id)) else {
                     return ready(Err(HostError::NotFound {
                         message: format!("`{id}` is not a subagent this program started"),
                     }));
@@ -306,7 +358,9 @@ impl RatioHost {
                 .ok_or_else(|| invalid("no subagent task id came back"))?
                 .to_owned();
             let model = started["model"].as_str().unwrap_or_default().to_owned();
-            super::lock(&host.subagents).insert(id.clone(), SubagentTask { model, ..task });
+            let task = SubagentTask { model, ..task };
+            host.keep_started(&id, &task);
+            super::lock(&host.subagents).insert(id.clone(), task);
             Ok(id)
         }))
     }
