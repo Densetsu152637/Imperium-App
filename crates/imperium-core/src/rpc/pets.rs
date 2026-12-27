@@ -50,6 +50,10 @@ impl Connection {
             }),
             PetInteract::NAME => {
                 call::<PetInteract>(c.params.take(), |params: PetInteractParams| {
+                    if let Some(device) = &self.device {
+                        let kind: String = params.kind.chars().take(16).collect();
+                        tracing::info!(%device, ?kind, "pet.interact from a paired phone");
+                    }
                     if let Some(pets) = self.state.pets() {
                         let animation = match params.kind.as_str() {
                             "hide" => "duck-in",
