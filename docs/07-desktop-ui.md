@@ -739,6 +739,22 @@ socket with a token any mod's page could also open, so the app's native side
   (turning the mod off or removing it does not lift it, since it may already have run), and every
   attachment is dropped.
 
+### File save relay
+
+`files.write` is answered only to the installed desktop app, so the webview saves through the
+`files_write` command (`src-tauri/src/file_write.rs`, used by `src/files/bridge.ts` alone). It
+refuses, sending nothing, unless the call comes from the app's own page in one of its own windows,
+the app's environment holds no loader, WebView2 or inspector override, and the daemon token the
+window names is the local socket daemon's (never a remote server's window). It asks `mods.list`
+before every save. A daemon refusal reaches the webview as `{code, message, data}`; the app's own
+refusals have `code: null`.
+
+Saving and terminals share one latch (`src-tauri/src/mod_latch.rs`): a trusted main-context mod
+seen by either refuses both until the app restarts. On Windows both are also refused while
+`HKCU\Software\Policies\Microsoft\Edge\WebView2` sets `AdditionalBrowserArguments`,
+`BrowserExecutableFolder`, `ReleaseChannelPreference` or `ChannelSearchKind` for
+`imperium-desktop.exe` or `*`. macOS and Linux have no such policy check.
+
 ## Panels
 
 The whole interface is made of **panels**. There is no fixed main screen: the window is a

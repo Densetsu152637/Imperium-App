@@ -129,6 +129,13 @@ printf 'x\n' > Cargo.lock
 git add Cargo.lock
 git commit -qm lock
 expect "an edit of a watched file" true "$(presence "$(git rev-parse HEAD~1)")"
+for watched in file_write webview2_policy; do
+  mkdir -p apps/desktop/src-tauri/src
+  printf 'x\n' > "apps/desktop/src-tauri/src/$watched.rs"
+  git add apps
+  git commit -qm "$watched"
+  expect "an edit of $watched.rs" true "$(presence "$(git rev-parse HEAD~1)")"
+done
 expect "an unreadable base" true "$(presence deadbeefdeadbeefdeadbeefdeadbeefdeadbeef)"
 expect "no base" true "$(presence "")"
 

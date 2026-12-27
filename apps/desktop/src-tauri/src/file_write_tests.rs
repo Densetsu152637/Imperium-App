@@ -29,7 +29,7 @@ impl Daemon for Handle {
     }
 
     fn connect(&self) -> Boxed<'_, Result<Box<dyn Session>, String>> {
-        Box::pin(async { Ok(Box::new(self.clone()) as Box<dyn Session>) })
+        Box::pin(async move { Ok(Box::new(self.clone()) as Box<dyn Session>) })
     }
 }
 
@@ -43,7 +43,7 @@ impl Session for Handle {
                 None => Ok(json!({"hash": "h", "file_id": "f", "size": 2, "modified_ms": 1})),
             },
         };
-        Box::pin(async { answer })
+        Box::pin(async move { answer })
     }
 }
 
