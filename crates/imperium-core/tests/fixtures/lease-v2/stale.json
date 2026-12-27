@@ -1,0 +1,21 @@
+{
+  "v": 2,
+  "leaseId": "lease-stale",
+  "sessionId": "session-demo",
+  "agentId": "",
+  "hardware": "compile",
+  "reason": "build",
+  "class": "cargo",
+  "amounts": {
+    "cpu": 4,
+    "ram": 4096
+  },
+  "exclusive": [],
+  "kind": "command",
+  "reservedUntil": 0,
+  "shared": false,
+  "acquiredAt": 1699999979999,
+  "expectedEndAt": 1700000900000,
+  "heartbeatAt": 1699999979999,
+  "token": "fixture-token"
+}

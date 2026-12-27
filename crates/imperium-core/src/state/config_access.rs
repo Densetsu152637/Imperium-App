@@ -105,6 +105,36 @@ impl DaemonState {
             .unwrap_or_default()
     }
 
+    /// The video memory local models may take (`None`: unknown), and what loading each of
+    /// `models` that is not loaded would take.
+    pub(crate) fn local_room(
+        &self,
+        models: &[String],
+    ) -> (
+        Option<u64>,
+        std::collections::HashMap<String, imperium_api::Placement>,
+    ) {
+        let Some(local) = self.local.get() else {
+            return Default::default();
+        };
+        let budget = Some(local.supervisor.budget().vram_bytes).filter(|bytes| *bytes > 0);
+        let estimates = local
+            .supervisor
+            .models()
+            .into_iter()
+            .filter(|model| models.contains(&model.id))
+            .filter_map(|model| {
+                let (placed, _) = local.supervisor.estimate(&model)?;
+                let placement = imperium_api::Placement {
+                    vram_bytes: placed.vram_bytes,
+                    ram_bytes: placed.ram_bytes,
+                };
+                Some((model.id, placement))
+            })
+            .collect();
+        (budget, estimates)
+    }
+
     /// Unloads an idle local model now.
     ///
     /// A model with a slot in use, a call queued, or an agent mid-turn on it is not unloaded.
