@@ -8,14 +8,14 @@ use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
     AgentActivityParams, AgentActivityResult, AgentFreshConversationParams, AgentItemParams,
-    AgentNoteDecideParams, AgentNoteWriteParams, AgentNotes, EnvironmentAgentActivity,
-    EnvironmentAgentCreate, EnvironmentAgentCreateParams, EnvironmentAgentCreated,
-    EnvironmentAgentDelete, EnvironmentAgentFreshConversation, EnvironmentAgentItemContinue,
-    EnvironmentAgentItemDiscard, EnvironmentAgentList, EnvironmentAgentListParams,
-    EnvironmentAgentListResult, EnvironmentAgentNoteDecide, EnvironmentAgentNoteWrite,
-    EnvironmentAgentNotes, EnvironmentAgentNotesClear, EnvironmentAgentPause, EnvironmentAgentRef,
-    EnvironmentAgentRestart, EnvironmentAgentRestore, EnvironmentAgentResume,
-    EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, NoteProposal,
+    AgentNoteDecideParams, AgentNoteWriteParams, AgentNotes, AgentPauseResult,
+    EnvironmentAgentActivity, EnvironmentAgentCreate, EnvironmentAgentCreateParams,
+    EnvironmentAgentCreated, EnvironmentAgentDelete, EnvironmentAgentFreshConversation,
+    EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard, EnvironmentAgentList,
+    EnvironmentAgentListParams, EnvironmentAgentListResult, EnvironmentAgentNoteDecide,
+    EnvironmentAgentNoteWrite, EnvironmentAgentNotes, EnvironmentAgentNotesClear,
+    EnvironmentAgentPause, EnvironmentAgentRef, EnvironmentAgentRestart, EnvironmentAgentRestore,
+    EnvironmentAgentResume, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, NoteProposal,
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{

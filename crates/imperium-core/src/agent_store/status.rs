@@ -185,6 +185,14 @@ fn record(daemon: &DaemonState, agent_id: &str, note: Note, session_id: Option<S
 }
 
 /// A session the agent has (its own, or one it launched) started.
+/// Forgets where the agent stood, for a conversation that starts afresh.
+pub(crate) fn forget(daemon: &DaemonState, agent_id: &str) {
+    daemon.project_agents().statuses().lock().remove(agent_id);
+    if let Ok(store) = AgentStore::open(daemon.data_dir(), agent_id) {
+        store.save(super::Saved::default());
+    }
+}
+
 pub(crate) fn session_started(daemon: &DaemonState, agent_id: &str, session_id: &str) {
     let note = (
         AgentActivityKind::SessionStarted,

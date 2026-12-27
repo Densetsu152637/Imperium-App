@@ -1013,6 +1013,16 @@ impl DaemonState {
         sessions
     }
 
+    /// The persistent agent that started the session, if one did.
+    pub(crate) fn started_by_agent(&self, id: &str) -> Option<String> {
+        self.placements
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .and_then(|placement| placement.started_by.as_ref())
+            .map(|started| started.agent_id.clone())
+    }
+
     /// Stops tracking a session; once its other handles are gone it ends after its current
     /// turn. Its journal stays, so it can be resumed later.
     pub fn forget_session(&self, id: &str) {

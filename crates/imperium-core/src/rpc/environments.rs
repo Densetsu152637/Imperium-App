@@ -179,6 +179,12 @@ impl Connection {
                     let mut agents = env.agents;
                     self.state.project_agents().fill_start_errors(&mut agents);
                     crate::agent_store::status::fill(&self.state, &mut agents);
+                    if p.include_deleted {
+                        agents.extend(crate::project_agent::deleted_agents(
+                            &self.state,
+                            &p.environment_id,
+                        ));
+                    }
                     Ok(EnvironmentAgentListResult { agents })
                 });
             }
@@ -414,11 +420,8 @@ impl Connection {
                 call::<EnvironmentAgentDelete>(params, |p: EnvironmentAgentRef| {
                     // Removing a persistent agent ends its work and forgets its initiative.
                     self.user_only_widening(false, "remove a persistent agent")?;
-                    envs.remove_agent(&p.environment_id, &p.agent_id)
-                        .map_err(failed)?;
-                    self.state.sync_environment_agent(&p.environment_id);
-                    self.state.initiative().forget_agent(&p.agent_id);
-                    crate::agent_store::remove(self.state.data_dir(), &p.agent_id);
+                    crate::project_agent::delete_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map_err(refused)?;
                     Ok(Accepted {})
                 })
             }
@@ -443,6 +446,7 @@ impl Connection {
                             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
                     }
                     envs.delete(&p.id).map_err(failed)?;
+                    crate::project_agent::purge_environment(&self.state, &p.id);
                     for agent_id in &agents {
                         crate::agent_store::remove(self.state.data_dir(), agent_id);
                     }
@@ -511,34 +515,49 @@ impl Connection {
                 })
             }
             EnvironmentAgentPause::NAME => {
-                call::<EnvironmentAgentPause>(params, |_: EnvironmentAgentRef| {
-                    self.user_only_widening(false, "pause a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentPause::NAME))
+                call::<EnvironmentAgentPause>(params, |p: EnvironmentAgentRef| {
+                    // Open to every caller: it only takes rights away.
+                    crate::project_agent::pause_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|stopped| AgentPauseResult { stopped })
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentResume::NAME => {
-                call::<EnvironmentAgentResume>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentResume>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "resume a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentResume::NAME))
+                    crate::project_agent::resume_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentRestart::NAME => {
-                call::<EnvironmentAgentRestart>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentRestart>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "restart a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentRestart::NAME))
+                    crate::project_agent::restart_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentFreshConversation::NAME => call::<EnvironmentAgentFreshConversation>(
                 params,
-                |_: AgentFreshConversationParams| {
+                |p: AgentFreshConversationParams| {
                     self.user_only_widening(false, "start an agent's conversation afresh")?;
-                    Err(not_served_yet(EnvironmentAgentFreshConversation::NAME))
+                    crate::project_agent::fresh_conversation(
+                        &self.state,
+                        &p.environment_id,
+                        &p.agent_id,
+                        p.clear_notes,
+                    )
+                    .map(|()| Accepted {})
+                    .map_err(refused)
                 },
             ),
             EnvironmentAgentRestore::NAME => {
-                call::<EnvironmentAgentRestore>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentRestore>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "restore a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentRestore::NAME))
+                    crate::project_agent::restore_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentItemContinue::NAME => {
@@ -652,4 +671,8 @@ impl Connection {
             max_bytes: self.state.settings().initiative.notes_max_chars,
         })
     }
+}
+
+fn refused(message: String) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message)
 }

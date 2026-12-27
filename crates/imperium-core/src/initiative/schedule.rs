@@ -224,6 +224,7 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
 pub(crate) async fn tick(daemon: &Arc<DaemonState>) -> Vec<String> {
     let now = unix_ms();
     let mut reviewed = Vec::new();
+    crate::project_agent::purge_deleted_agents(daemon, now);
     for env in daemon.environments().list() {
         for agent in &env.agents {
             if agent.initiative == Initiative::Off {

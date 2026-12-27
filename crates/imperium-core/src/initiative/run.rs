@@ -115,6 +115,9 @@ fn admit(
         .environments()
         .find_agent_anywhere(agent_id)
         .ok_or_else(|| "no such agent".to_string())?;
+    if crate::agent_store::is_paused(daemon.data_dir(), &agent.id) {
+        return Err("the agent is paused".to_string());
+    }
     let session = gate(daemon, &env, &agent, trigger)?;
     if let Err(stop) = crate::budgets::check(daemon, session.id(), false) {
         return Err(stop.message);

@@ -139,6 +139,69 @@ pub(crate) fn activity(
     Ok(entries)
 }
 
+const PAUSED_FILE: &str = "paused";
+const DELETED_FILE: &str = "deleted.json";
+
+/// Whether the agent is paused. A store that cannot be looked into counts as paused.
+pub(crate) fn is_paused(data_dir: &Path, agent_id: &str) -> bool {
+    folder(data_dir, agent_id).is_some_and(|dir| dir.join(PAUSED_FILE).try_exists().unwrap_or(true))
+}
+
+/// Keeps the pause across daemon restarts, or lifts it.
+pub(crate) fn set_paused(data_dir: &Path, agent_id: &str, paused: bool) -> Result<(), String> {
+    let dir = AgentStore::open(data_dir, agent_id)?.dir;
+    let marker = dir.join(PAUSED_FILE);
+    let done = if paused {
+        std::fs::write(marker, [])
+    } else {
+        match std::fs::remove_file(marker) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+    done.map_err(|error| format!("the agent's pause cannot be kept: {error}"))
+}
+
+/// What is kept of a deleted agent until it is purged.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Tombstone {
+    pub(crate) environment_id: String,
+    pub(crate) agent: imperium_protocol::agents::EnvironmentAgent,
+    pub(crate) deleted_at: u64,
+}
+
+pub(crate) fn write_tombstone(data_dir: &Path, tombstone: &Tombstone) -> Result<(), String> {
+    let dir = AgentStore::open(data_dir, &tombstone.agent.id)?.dir;
+    let bytes = serde_json::to_vec(tombstone).map_err(|error| error.to_string())?;
+    std::fs::write(dir.join(DELETED_FILE), bytes)
+        .map_err(|error| format!("the deleted agent cannot be kept: {error}"))
+}
+
+pub(crate) fn tombstone(data_dir: &Path, agent_id: &str) -> Option<Tombstone> {
+    let dir = folder(data_dir, agent_id)?;
+    serde_json::from_slice(&std::fs::read(dir.join(DELETED_FILE)).ok()?).ok()
+}
+
+pub(crate) fn drop_tombstone(data_dir: &Path, agent_id: &str) {
+    if let Some(dir) = folder(data_dir, agent_id)
+        && let Err(error) = std::fs::remove_file(dir.join(DELETED_FILE))
+    {
+        tracing::warn!(%error, "could not drop a restored agent's deletion record");
+    }
+}
+
+/// Every deleted agent still kept, oldest deletion first.
+pub(crate) fn tombstones(data_dir: &Path) -> Vec<Tombstone> {
+    let mut found: Vec<Tombstone> =
+        std::fs::read_dir(data_dir.join(crate::state::protect::AGENTS_DIR))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| tombstone(data_dir, entry.ok()?.file_name().to_str()?))
+            .collect();
+    found.sort_by_key(|tombstone| tombstone.deleted_at);
+    found
+}
+
 /// Deletes the agent's folder with the agent.
 pub(crate) fn remove(data_dir: &Path, agent_id: &str) {
     notes::remove(data_dir, agent_id);
