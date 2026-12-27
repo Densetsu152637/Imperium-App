@@ -392,7 +392,7 @@ impl Scheduler {
             let session_id = session.id().to_string();
             lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
             lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
-            *lock(&spent_by.session) = Some(session_id);
+            *lock(&spent_by.session) = Some(Arc::clone(session));
             crate::budgets::check(daemon, session.id(), false)
                 .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
         };
@@ -554,13 +554,15 @@ impl Scheduler {
 /// what the user does in the session afterwards is not the run's.
 struct SpendingEntry<'a> {
     spending: &'a std::sync::Mutex<HashMap<String, Arc<RunBudget>>>,
-    session: std::sync::Mutex<Option<String>>,
+    session: std::sync::Mutex<Option<Arc<Session>>>,
 }
 
 impl Drop for SpendingEntry<'_> {
     fn drop(&mut self) {
         if let Some(session) = lock(&self.session).take() {
-            lock(self.spending).remove(&session);
+            lock(self.spending).remove(session.id());
+            // Later turns are the user's own and go on across a restart like any other.
+            session.keep_turns(true);
         }
     }
 }

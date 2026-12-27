@@ -1766,10 +1766,12 @@ impl DaemonState {
             .join("sessions")
             .join(format!("{id}.jsonl"));
         // A scheduled run's turn that the daemon stopped under does not go on: the budget and
-        // the stop that held it were in that daemon.
-        if resume && options.schedule.is_none() && placement.marks.schedule.is_some() {
-            imperium_engine::forget_running_turn_of(&journal_path);
-        }
+        // the stop that held it were in that daemon. A run that ended leaves the user's own
+        // later turns as any session's.
+        let run_cut_off = options.schedule.is_none()
+            && placement.marks.schedule.as_ref().is_some_and(|run| {
+                crate::scheduler::run_was_cut_off(self.paths().data_dir(), &run.run_id)
+            });
         // Recorded with the session, so a later change of the default does not reach it.
         // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
         let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
@@ -2235,8 +2237,8 @@ impl DaemonState {
                 },
             },
             imperium_engine::SessionOptions {
-                // A scheduled run's session opened again: its run, budget and time limit are over.
-                end_cut_off: !scheduled && placement.marks.schedule.is_some(),
+                // A cut-off run's session opened again: its budget and time limit are over.
+                end_cut_off: run_cut_off,
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
                 queue_store: options.queue_store,

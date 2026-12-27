@@ -105,6 +105,20 @@ pub(super) struct RunLog {
     unsaved: bool,
 }
 
+/// Whether run `run_id` had not ended when its daemon stopped, or has not ended yet. Read from
+/// the file: sessions resume before the scheduler starts.
+pub(crate) fn run_was_cut_off(data_dir: &Path, run_id: &str) -> bool {
+    let Ok(bytes) = std::fs::read(data_dir.join("schedules").join("runs.jsonl")) else {
+        return false;
+    };
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Run>(line).ok())
+        .filter(|run| run.run_id == run_id)
+        .last()
+        .is_some_and(|run| !run.ended() || run.reason.as_deref() == Some(DAEMON_STOPPED))
+}
+
 /// Where a run log that cannot be read in full is kept.
 fn set_aside(path: &Path, now: DateTime<Local>) -> PathBuf {
     path.with_extension(format!("jsonl.damaged-{}", now.timestamp()))
@@ -442,6 +456,26 @@ mod tests {
         let mut marks = Marks::load(folder.path().join("state.json"));
         marks.count_runs(log.ids());
         assert_eq!(marks.next_run("t"), 3);
+    }
+
+    #[test]
+    fn only_a_run_the_daemon_stopped_under_counts_as_cut_off() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("schedules");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (path, history) = (folder.join("runs.jsonl"), folder.join("history.json"));
+        let now = Local::now();
+        let mut log = RunLog::load(path.clone(), &history, now);
+        log.add(run(1, now - Duration::hours(2), "completed"));
+        let mut open = run(2, now - Duration::hours(1), "running");
+        open.start = Some(now);
+        open.end = None;
+        log.add(open);
+        assert!(!run_was_cut_off(data.path(), "t-1"));
+        assert!(run_was_cut_off(data.path(), "t-2"));
+        // Still so once the next daemon has recorded it as failed.
+        RunLog::load(path, &history, now);
+        assert!(run_was_cut_off(data.path(), "t-2"));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub(crate) mod gate;
 pub(crate) mod lease;
 mod runs;
 mod store;
+
+pub(crate) use runs::run_was_cut_off;
 mod tasks;
 
 use gate::ConfigApprovals;
@@ -1346,14 +1348,18 @@ async fn act(
         let summary = "the session closed before it started".into();
         return (false, summary, session_id);
     }
-    match daemon.wait_for_turn(&session, events, timeout).await {
+    let outcome = daemon.wait_for_turn(&session, events, timeout).await;
+    let outcome = match outcome {
         Ok(reply) => (true, truncate(&reply), session_id),
         Err(message) => {
             // The run is over: nothing of it goes on, least of all where no stop reaches it.
             session.stop();
             (false, truncate(&message), session_id)
         }
-    }
+    };
+    // Later turns are the user's own and go on across a restart like any other.
+    session.keep_turns(true);
+    outcome
 }
 
 async fn run_command(
