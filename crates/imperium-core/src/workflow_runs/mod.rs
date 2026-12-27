@@ -437,7 +437,9 @@ impl DaemonState {
         self.journal_update(&id, |header| header.status = status);
         // Nothing starts and no call is made from here on, then the agents are reported and
         // cancelled. A completed run's agents are done with.
-        if status != WorkflowStatus::Completed {
+        if status == WorkflowStatus::Completed {
+            session.halt_workflow();
+        } else {
             lock(&self.workflow_runs.queue).retain(|pending| pending.session.id() != id);
             session.cancel_workflow();
             for agent in agents {

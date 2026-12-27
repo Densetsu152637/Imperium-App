@@ -511,6 +511,14 @@ impl Session {
         self.controls.workflow.set(guard);
     }
 
+    /// Closes a completed run: it takes no further message, agent or model call, which nothing
+    /// would count any more.
+    pub fn halt_workflow(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+    }
+
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
     /// session is cancelled, whatever it does or waits for. Unlike [`Self::stop`], nothing of
     /// them goes on later.
