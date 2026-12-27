@@ -152,7 +152,17 @@ impl ModelRuntime {
                 &self.http,
                 &model.kind,
                 model.endpoint.clone(),
-            )?;
+            )
+            .map_err(|error| {
+                if model.kind.starts_with("pool") {
+                    CallError(format!("`{}`: not available in this build", model.spec))
+                } else {
+                    error
+                }
+            })?;
+            if let Some(message) = client.first_use_notice() {
+                emit(SessionEvent::Notice { message });
+            }
             return Ok(CallTicket {
                 client,
                 lease: None,
