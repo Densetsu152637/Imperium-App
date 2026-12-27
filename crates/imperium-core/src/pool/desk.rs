@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
-    PoolUnavailable, PoolWorkerGpu, PoolWorkerLoad, PoolWorkerReport,
+    PoolRequest, PoolUnavailable, PoolWorkerGpu, PoolWorkerLoad, PoolWorkerReport,
 };
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
 use super::infer::{self, Calls, DaemonRunner};
-use super::{Pool, availability, pairing};
+use super::{Pool, availability, cache, pairing};
 use crate::DaemonState;
 use crate::remote_tls::gate::Slot;
 
@@ -69,6 +69,27 @@ fn status_of(daemon: &Weak<DaemonState>, pool: &Pool) -> Status {
     }
 }
 
+/// The snapshot requests of the paired computer `peer`, answered from its own cache. An upload
+/// is refused while this computer takes no work; asking and forgetting are not.
+fn snapshot_files(daemon: Weak<DaemonState>, pool: Arc<Pool>, peer: String) -> infer::Files {
+    Arc::new(move |request| {
+        let Some(daemon) = daemon.upgrade() else {
+            return Err("this computer is stopping".to_string());
+        };
+        if matches!(request, PoolRequest::SnapshotPut(_))
+            && let Some(reason) = availability::unavailable(&daemon, &pool.worker)
+        {
+            return Err(words(reason).to_string());
+        }
+        let settings = daemon.settings();
+        let limits = cache::Limits {
+            upload: settings.pool.worker.max_upload_mb.saturating_mul(1 << 20),
+            cache: settings.pool.worker.cache_max_mb.saturating_mul(1 << 20),
+        };
+        cache::Cache::new(daemon.data_dir(), limits).answer(&peer, request)
+    })
+}
+
 /// One paired computer's side of the scope, for as long as its channel is open.
 pub(super) struct Desk {
     daemon: Weak<DaemonState>,
@@ -83,7 +104,12 @@ pub(super) struct Desk {
 }
 
 impl Desk {
-    pub(super) fn new(daemon: Weak<DaemonState>, pool: Arc<Pool>, slot: Arc<Slot>) -> Self {
+    pub(super) fn new(
+        daemon: Weak<DaemonState>,
+        pool: Arc<Pool>,
+        slot: Arc<Slot>,
+        peer: String,
+    ) -> Self {
         let mut changes = interval(STATUS_EVERY);
         changes.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let settings = daemon.upgrade().map(|daemon| daemon.settings());
@@ -97,8 +123,9 @@ impl Desk {
             daemon: Weak::clone(&daemon),
             slots: Arc::clone(slots),
         };
+        let files = snapshot_files(Weak::clone(&daemon), Arc::clone(&pool), peer);
         Desk {
-            calls: Calls::new(Arc::new(runner), Duration::from_secs(lease)),
+            calls: Calls::new(Arc::new(runner), Duration::from_secs(lease)).with_files(files),
             daemon,
             pool,
             changes,

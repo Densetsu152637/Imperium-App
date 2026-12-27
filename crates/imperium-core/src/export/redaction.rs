@@ -156,6 +156,18 @@ impl Revision {
 pub(crate) struct FinalScan(Known);
 
 impl FinalScan {
+    /// The look for what leaves outside a share: every secret `state` can reach for `session`.
+    #[allow(dead_code)] // The pool dispatch that calls this is a later piece.
+    pub(crate) fn of_session(state: &DaemonState, session: &str) -> Result<Self, RedactionError> {
+        Known::collect(state, session, &BTreeSet::new()).map(FinalScan)
+    }
+
+    /// Test switch: a scan that knows exactly `values`.
+    #[cfg(all(test, feature = "pool"))]
+    pub(crate) fn of_values(values: &[&str]) -> Self {
+        FinalScan(Known::of(values))
+    }
+
     /// Whether a text file holds a secret, or is not text.
     pub(crate) fn text_holds_secret(&self, bytes: &[u8]) -> bool {
         let Ok(text) = std::str::from_utf8(bytes) else {

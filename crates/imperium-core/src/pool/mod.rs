@@ -20,6 +20,7 @@
 mod activity;
 mod audit;
 mod availability;
+mod cache;
 mod channel;
 mod client;
 mod desk;
@@ -30,6 +31,7 @@ mod peers;
 mod placement;
 mod presence;
 mod requests;
+mod snapshot;
 mod worker;
 
 pub(crate) use infer::register as register_models;
