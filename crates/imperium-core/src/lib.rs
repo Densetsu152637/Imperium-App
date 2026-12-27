@@ -32,6 +32,7 @@ mod export;
 mod extension_install;
 pub mod files;
 mod github_token;
+pub mod handover;
 pub mod harnesses;
 mod hub_tags;
 mod initiative;

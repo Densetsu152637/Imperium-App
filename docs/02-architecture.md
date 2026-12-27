@@ -700,3 +700,11 @@ for; only the caller sees those.
 `imperium session bundle <id>` shows the preview; `--yes` makes the bundle and `-o <file>` copies it
 to a file here, also from a `--remote` daemon, checks its hash and deletes the daemon's copy.
 Checkpoints are not part of a bundle, and a bundle cannot be imported yet.
+
+## Who may run a handed-over session
+
+`imperium-core::handover` holds the ownership record of a session moved to another computer: the states
+of both sides, the epoch that refuses older messages, tombstones, and the marker that tells a restored
+data folder. A record that cannot be read freezes the session. A record is written and flushed before
+the message that depends on it. Nothing calls it yet: the freeze on session calls, the outside copy of
+the marker, start-up recovery and the floor verbs are still to be built.
