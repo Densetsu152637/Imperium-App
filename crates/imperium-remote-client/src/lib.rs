@@ -7,6 +7,9 @@
 
 #![warn(unreachable_pub)]
 
+/// What a phone's notification code opens a push title with.
+pub use imperium_config::{PushTitle, open_push};
+
 mod relay;
 pub mod signin;
 mod ticket;

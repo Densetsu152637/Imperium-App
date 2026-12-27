@@ -292,3 +292,14 @@ the relay to refuse its tickets, at once or at the next connection. Your own cli
 ### The phone's relay path
 
 `imperium-remote-client` implements the phone link's transport through the hosted relay, so the phone's handshake, resume and reconnection are the same as on the local network. The local network is tried first. The phone signs in with PKCE in the system browser, keeps the account key, a relay key per computer and its ticket in Keystore or Keychain, and sends the account key only to the built-in relay host. Every relay failure can be retried: the relay cannot unpair a phone.
+
+### Push through the relay
+
+While remote access is on, a waiting approval sends a push request for each paired phone that has
+registered a push handle. The phone gets its push key in a `relay.push_key` message on the
+end-to-end channel and answers with `relay.push_handle` `{handle, titles}`; a `null` handle removes
+it. Without `titles: true` the request carries no title. With it, the first line of the approval's
+summary is sealed (XChaCha20-Poly1305, associated data `imperium-push/v1 || handle || counter`,
+at most 256 bytes), which `imperium_remote_client::open_push` opens, refusing forged and replayed
+blobs. The phone app does not register for push yet: the iOS notification extension and the FCM
+service need store setup.
