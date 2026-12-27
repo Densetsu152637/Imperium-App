@@ -25,7 +25,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use imperium_api::encoding::hex;
-use zbus::zvariant::Value;
+use zbus::Variant;
 use zbus::{Connection, block_on};
 
 use super::Presence;
@@ -212,7 +212,7 @@ fn verdict((authorized, challenge, details): AuthorizationResult) -> Presence {
 
 /// This process as a polkit `unix-process` subject: its pid, its start time (`/proc/self/stat`
 /// field 22, which with the pid names one process) and its user.
-fn own_subject() -> Result<(&'static str, HashMap<&'static str, Value<'static>>), String> {
+fn own_subject() -> Result<(&'static str, HashMap<&'static str, Variant<'static>>), String> {
     let stat = std::fs::read("/proc/self/stat").map_err(|error| error.to_string())?;
     let start = super::super::linux::start_ticks(&stat)
         .ok_or("this process's start time could not be read")?;
@@ -221,9 +221,9 @@ fn own_subject() -> Result<(&'static str, HashMap<&'static str, Value<'static>>)
     Ok((
         "unix-process",
         HashMap::from([
-            ("pid", Value::from(std::process::id())),
-            ("start-time", Value::from(start)),
-            ("uid", Value::from(uid)),
+            ("pid", Variant::from(std::process::id())),
+            ("start-time", Variant::from(start)),
+            ("uid", Variant::from(uid)),
         ]),
     ))
 }
@@ -295,7 +295,7 @@ mod tests {
     fn the_subject_is_this_process() {
         let (kind, subject) = own_subject().unwrap();
         assert_eq!(kind, "unix-process");
-        assert_eq!(subject["pid"], Value::from(std::process::id()));
-        assert!(matches!(subject["start-time"], Value::U64(ticks) if ticks > 0));
+        assert_eq!(subject["pid"], Variant::from(std::process::id()));
+        assert!(matches!(subject["start-time"], Variant::U64(ticks) if ticks > 0));
     }
 }

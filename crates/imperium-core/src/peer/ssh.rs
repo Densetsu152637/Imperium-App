@@ -132,8 +132,7 @@ mod logind {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-    use zbus::{Connection, block_on};
+    use zbus::{Connection, OwnedObjectPath, OwnedVariant, block_on};
 
     const LOGIN: &str = "org.freedesktop.login1";
     const NO_SESSION: &str = "org.freedesktop.login1.NoSessionForPID";
@@ -206,7 +205,7 @@ mod logind {
             }
             Err(error) => return Err(error.to_string()),
         };
-        let properties: HashMap<String, OwnedValue> = block_on(bus.call_method(
+        let properties: HashMap<String, OwnedVariant> = block_on(bus.call_method(
             Some(LOGIN),
             &path,
             Some("org.freedesktop.DBus.Properties"),
