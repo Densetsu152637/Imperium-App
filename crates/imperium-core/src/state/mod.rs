@@ -53,6 +53,7 @@ mod archive;
 mod branch;
 mod caller_keys;
 mod create;
+mod default_auto;
 mod effort;
 mod envelopes;
 mod environments;
@@ -384,6 +385,8 @@ pub struct DaemonState {
     /// The notice naming saved allow rules that are not applied because they would run any code,
     /// until the first session started after load shows it.
     over_broad_notice: Mutex<Option<String>>,
+    /// The models `auto` may be the default with, when a test names its own.
+    passed_models: Mutex<Option<Arc<[imperium_engine::PassedModel]>>>,
     /// How an unset `isolation.tier` is resolved ([`DaemonState::resolve_isolation_default`]),
     /// what the probe found (it runs once), and why the default fell back to `policy`.
     isolation_probe: OnceLock<isolation::OsTierProbe>,
@@ -581,6 +584,7 @@ impl DaemonState {
             resources: Arc::default(),
             permissions,
             over_broad_notice: Mutex::new(over_broad_notice),
+            passed_models: Mutex::new(None),
             isolation_probe: OnceLock::new(),
             isolation_probed: OnceLock::new(),
             isolation_fallback: Mutex::new(None),

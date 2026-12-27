@@ -118,6 +118,16 @@ fn model(spec: &str, url: &str) -> ResolvedModel {
 }
 
 fn start(dir: &Path, fake: &Fake, attended: bool, rules: Vec<PermissionRule>) -> Session {
+    start_in(dir, fake, attended, rules, imperium_tools::Sandbox::Policy)
+}
+
+fn start_in(
+    dir: &Path,
+    fake: &Fake,
+    attended: bool,
+    rules: Vec<PermissionRule>,
+    sandbox: imperium_tools::Sandbox,
+) -> Session {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let permissions = Permissions::new(SharedRules::new(rules), SharedRules::default());
@@ -143,7 +153,10 @@ fn start(dir: &Path, fake: &Fake, attended: bool, rules: Vec<PermissionRule>) ->
         keep_agent_state: false,
         ..common::session_config(
             format!("auto-v2-{number}"),
-            Workspace::new(dir).unwrap().with_permissions(permissions),
+            Workspace::new(dir)
+                .unwrap()
+                .with_permissions(permissions)
+                .with_sandbox(sandbox),
             dir.join(format!(".journal-{number}.jsonl")),
         )
     })
@@ -335,4 +348,43 @@ async fn three_blocks_in_a_row_pause_until_the_user_approves_a_call() {
     assert!(made("four") && made("five"), "{:?}", turn.finished);
     assert_eq!(turn.noticed("Auto mode is paused"), 1);
     assert_eq!(turn.noticed("Auto mode carries on"), 1);
+}
+
+/// Marks the session as in `auto` by default with an empty passed list, and counts the moves.
+fn by_default(session: &Session) -> Arc<AtomicUsize> {
+    let left = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&left);
+    session.set_default_auto(imperium_engine::DefaultAuto {
+        passed: Vec::new().into(),
+        on_leave: Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }),
+    });
+    left
+}
+
+#[tokio::test]
+async fn a_default_auto_session_leaves_before_an_unlisted_model_or_the_policy_tier_decides() {
+    let container = imperium_tools::Sandbox::Container {
+        runtime: "no-such-runtime".into(),
+        image: "img".into(),
+        network: false,
+    };
+    for sandbox in [imperium_tools::Sandbox::Policy, container] {
+        let fake = fake(vec![mkdir("one")], vec![allow()]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = start_in(dir.path(), &fake, true, Vec::new(), sandbox);
+        let left = by_default(&session);
+        let turn = run(&session, "make the folder", no()).await;
+
+        assert_eq!(session.permission_mode(), PermissionMode::Default);
+        assert!(!session.is_default_auto());
+        assert_eq!(left.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            turn.noticed("Auto mode was chosen for this session by default"),
+            1
+        );
+        assert_eq!(turn.asked.len(), 1, "{:?}", turn.asked);
+        assert!(fake.classifier.lock().unwrap().is_empty());
+    }
 }

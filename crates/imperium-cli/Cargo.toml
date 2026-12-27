@@ -19,6 +19,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.6.7", features = ["derive"] }
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-client = { version = "0.2.0", path = "../imperium-client" }
+imperium-engine = { version = "0.2.0", path = "../imperium-engine" }
+imperium-models = { version = "0.2.0", path = "../imperium-models" }
 imperium-config = { version = "0.2.0", path = "../imperium-config" }
 imperium-limits = { version = "0.2.0", path = "../imperium-limits" }
 imperium-media = { version = "0.2.0", path = "../imperium-media" }

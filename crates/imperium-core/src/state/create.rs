@@ -1154,7 +1154,7 @@ impl DaemonState {
             settings.permissions.mode
         });
         // A mode the user turned off since (a resumed session, a saved default) is `default`.
-        let permission_mode = self.settings().permissions.allowed_mode(permission_mode);
+        let mut permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
         // `plan.approval = "review"`: writes are refused until the user approves a plan. A
         // session nobody watches has nobody to ask, and is left as it was.
@@ -1253,6 +1253,37 @@ impl DaemonState {
         } else {
             self.session_catalog()
         };
+        // `auto` as the default: a new session that qualifies, or a resumed one still marked.
+        let new_default_auto = self.starts_in_default_auto(&default_auto::DefaultAutoFacts {
+            options: &options,
+            settings,
+            workspace: &workspace,
+            model: model.as_ref(),
+            catalog: &catalog,
+        });
+        if new_default_auto {
+            permission_mode = imperium_api::PermissionMode::Auto;
+        }
+        let default_auto = new_default_auto
+            || (permission_mode == imperium_api::PermissionMode::Auto
+                && options
+                    .resume_id
+                    .as_deref()
+                    .is_some_and(|id| self.recorded_default_auto(id)));
+        // A default `auto` is judged by classifier v2, whatever the version setting says.
+        let mut auto_permissions = self.settings().permissions.auto.clone();
+        if default_auto {
+            auto_permissions.classifier = imperium_config::AutoClassifier::V2;
+            let rules = workspace
+                .permissions()
+                .clone()
+                .with_auto_allows(auto_allows(&auto_permissions));
+            workspace = workspace.with_permissions(rules);
+            workspace.permissions().set_mode(permission_mode);
+        }
+        if new_default_auto {
+            notices.extend(self.default_auto_notice());
+        }
         // Connectors added or changed in the app since the daemon started apply to new sessions.
         let fresh = crate::connectors::saved_settings(&self.paths);
         // The servers the environment's own file adds (it needs the user's trust for that) start
@@ -1978,7 +2009,7 @@ impl DaemonState {
                     },
                 },
                 attachments: self.settings().attachments.clone(),
-                auto_permissions: self.settings().permissions.auto.clone(),
+                auto_permissions,
                 keep_agent_state: remember && self.settings().sessions.agent_state_keep,
                 knowledge: imperium_engine::KnowledgeConfig {
                     settings: match &eval_flags {
@@ -2091,6 +2122,7 @@ impl DaemonState {
                 "persistent": placement.persistent,
                 "effort": effort.as_str(),
                 "permission_mode": permission_mode.as_str(),
+                "auto_by_default": default_auto,
                 "agent_id": options.agent_id,
                 "agent_permissions": bound.as_ref().map(|(_, permissions)| permissions),
                 // `super::harness::ROOT_PROFILE_KEY`.
@@ -2141,6 +2173,9 @@ impl DaemonState {
         }));
         if scheduled {
             session.set_always_unattended();
+        }
+        if default_auto {
+            session.set_default_auto(self.default_auto_mark(&id));
         }
         let session = Arc::new(session);
         if let Some(eval) = &eval {

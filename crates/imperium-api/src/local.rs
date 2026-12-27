@@ -243,6 +243,12 @@ pub type ResumeFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Se
 
 /// Local models the router may place work on.
 pub trait LocalModels: Send + Sync + fmt::Debug {
+    /// The digest of the file `model` is served from, when the runtime knows it. Auto mode
+    /// chosen by default counts a local model as measured only by this.
+    fn model_digest(&self, _model: &str) -> Option<String> {
+        None
+    }
+
     /// Where the model with this id stands, without loading anything.
     fn availability(&self, model: &str) -> Availability;
     /// Whether the runtime has a model with this id (found in the model folders), without

@@ -107,6 +107,8 @@ pub(crate) struct Controls {
     /// Every turn of this session is unattended (a schedule's session).
     always_unattended: std::sync::atomic::AtomicBool,
     unattended_turns: std::sync::OnceLock<std::sync::Arc<dyn crate::UnattendedTurns>>,
+    /// Set while the session is in `auto` because that was the default (see `DefaultAuto`).
+    default_auto: Mutex<Option<crate::DefaultAuto>>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
@@ -157,6 +159,7 @@ impl Controls {
             turn_priority: Default::default(),
             always_unattended: Default::default(),
             unattended_turns: Default::default(),
+            default_auto: Mutex::new(None),
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
@@ -376,6 +379,19 @@ impl Controls {
 
     pub(crate) fn set_unattended_turns(&self, host: std::sync::Arc<dyn crate::UnattendedTurns>) {
         let _ = self.unattended_turns.set(host);
+    }
+
+    pub(crate) fn default_auto(&self) -> Option<crate::DefaultAuto> {
+        lock(&self.default_auto).clone()
+    }
+
+    pub(crate) fn set_default_auto(&self, chosen: crate::DefaultAuto) {
+        *lock(&self.default_auto) = Some(chosen);
+    }
+
+    /// Clears the mark, once: the caller that gets it records the change.
+    pub(crate) fn take_default_auto(&self) -> Option<crate::DefaultAuto> {
+        lock(&self.default_auto).take()
     }
 
     pub(crate) fn run_now(&self) -> &RunNow {

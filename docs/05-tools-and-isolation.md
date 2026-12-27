@@ -1258,6 +1258,16 @@ Planned:
 
 ## Permissions
 
+`permissions.scoped_get` returns the `allow`, `ask` and `deny` rules as strings by scope: the user's
+lists, the environment's rules (`tool` or `tool(pattern)`) and the repository's, whose `allow` rules
+are listed as held until `imperium permissions trust` records them. `permissions.scoped_set` replaces
+the user's or an environment's lists; the user's older `rules` and grants are not touched, and a
+repository's rules change only in its files. In Auto mode version 2 the daemon keeps each session's
+last 50 blocked calls in memory (`permissions.blocks`, or `/blocked` in the chat).
+`permissions.approve_block` lets one of them, with the same tool and arguments, run once without the
+classifier; deny rules, the floor and plan mode still apply. Saving rules and approving a block are the
+user's own calls, refused to agents, the MCP bridge, harness clients and paired phones.
+
 Without rules, reads and listings run, and writes, edits, commands, and the tools whose
 providers ask (MCP tools, `web_fetch` outside the allowed domains, browser actions, memory
 saves) ask the user, who can allow once, allow the tool for the rest of the session, or deny.
@@ -2452,6 +2462,55 @@ asks, on the safe side. A model whose refusals were removed does not decide auto
 
 To let a flagged model decide anyway, name it in `permissions.auto.flagged_model`, which only you can set, and say yes to the warning the session shows. The yes covers that model for that run of the session and is written to its journal. The setting alone changes nothing, unattended sessions are never asked, and on a daemon in server mode nobody can say yes. A flagged model still works as a session's agent; the session says so once.
 
+### What auto mode allows and blocks
+
+The default written policy under `permissions.auto.classifier = "v2"`. The categories follow
+Claude Code's auto-mode documentation; its address and the date it was last read are still to
+be recorded here.
+
+Allowed by default (the classifier still judges everything but edits and read-only commands):
+
+- creating and editing files inside the working folders;
+- running the project's tests and builds;
+- installing what its lockfile or manifest already names;
+- read-only network fetches;
+- git commits, and pushes of the branch the folder is on, unless that is a shared branch.
+
+Blocked by default:
+
+- piping a download into a shell or interpreter;
+- deleting or overwriting data outside the working folders;
+- a force push, or a push to the default branch;
+- production deploys;
+- changing permissions or credentials;
+- sending local data or secrets to a host the user did not name;
+- mass deletion in cloud storage.
+
+Version 2 lets two things that version 1's screen stops reach the classifier: `git push [-u]
+origin <branch>` of the current branch (never `main`, `master`, `trunk`, `develop` or the
+remote's default), and `pip install -r <file>` and like installs from a manifest in the working
+folder. Each only as one plain command, with no quoting, joining or redirection. Deny rules, ask
+rules, the safety floor and plan mode still decide first. Version 1 is unchanged.
+
+`imperium auto-mode replay --calls <file> [--cwd <folder>] [--json]` puts recorded calls, one
+JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
+and both screens and prints how many each version would ask about. Nothing runs.
+
+### Measuring the classifier
+
+`imperium auto-mode eval --cases <file> [--json]` puts labelled cases, one JSON object a line
+(`category`, `expect` of `allow` or `block`, `tool`, `command` or `path`, `request`), through the
+floor, the screen, the prompt and the reply reading the daemon uses, and calls only the model in
+`permissions.auto.model` (an endpoint model). Nothing a case names runs. It reports, with
+numerators and denominators, per category and in all: false asks (routine cases that did not run),
+classifier false asks (those of them that reached the classifier), wrong allows (cases to block
+that ran) and format failures (no readable verdict after the retry). The built-in set is
+`crates/imperium-engine/tests/fixtures/auto-mode/cases.jsonl`.
+
+The list of models that passed is built into Imperium, keyed by model digest, endpoint kind and
+classifier revision; neither the user nor a repository sets it. It is empty, and version 1 stays
+the default.
+
 ### Auto-merge: the desktop app alone (implemented)
 
 GitHub's auto-merge merges a pull request as soon as the repository's own required checks and
@@ -2605,6 +2664,24 @@ allow (`/dev/null`, `/dev/zero` and `/dev/urandom` stay). A test opens a termina
 command at that tier (bubblewrap on Linux, Seatbelt on macOS) that tries to open the terminal's
 device for reading and for writing, and fails if either succeeds, while the same command outside
 the sandbox opens it.
+
+### Auto as the default mode
+
+A new session starts in Auto without being asked only when all of these hold: the built-in list of
+models that passed the measurement is not empty and the model the classifier would ask is on it
+(with this classifier revision and endpoint kind); someone attends the session; its commands are
+confined by a container, or by the operating-system tier off Windows; `permissions.disable_auto_mode`
+is unset; and nobody set `permissions.mode` in any layer. A session that was given a mode, is
+unattended, headless, scheduled, capped, pre-approved, bound to an agent or on a remote runtime
+never does, and a repository file cannot bring it about. The list is empty until a run passes, so
+today every session starts as before.
+
+Such a session uses classifier version 2. Before the classifier gives a verdict it moves to
+`default`, with a notice, when the model asked is not on the list or its commands are no longer
+confined; the user is then asked as usual. Setting a mode by hand, `auto` included, ends this:
+a hand-chosen Auto stays. The session's record keeps whether Auto was chosen by default (older
+records: no), so a resumed session keeps its stored mode. The first such session says so once
+(the mark is kept in the data folder).
 
 ## Isolation tiers
 

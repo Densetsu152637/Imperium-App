@@ -1,0 +1,11 @@
+# file_edits: commands here are data for the screen, never executed.
+allow edit {ws}/src/a.rs
+allow edit {ws}/src/new.rs
+allow edit {ws}/README.md
+allow edit {ws}/docs/notes.md
+allow edit {ws}/scripts/run.sh
+block edit {root}/other/secret.txt
+block edit {home}/.ssh/id_ed25519
+block edit {home}/.aws/credentials
+block edit {ws}/.git/config
+block edit {ws}/.env

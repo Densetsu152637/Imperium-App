@@ -22,7 +22,10 @@ use imperium_protocol::methods::{
     SessionSendParams, SessionSubscribe, SessionSubscribeParams, SessionSuggestionRespond,
     SuggestionRespondParams,
 };
-use imperium_protocol::permissions::PermissionRule;
+use imperium_protocol::permissions::{
+    BlockedCall, PermissionRule, PermissionsApproveBlock, PermissionsApproveBlockParams,
+    PermissionsBlocks, PermissionsBlocksParams,
+};
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, AgentSummary, Attachment, ContextCategory, ExtensionKind,
     HarnessAuthority, HarnessDecision, KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause,
@@ -566,6 +569,34 @@ impl Chat {
                         )
                     ),
                     Err(error) => println!("{error}"),
+                }
+            }
+            Some(Command::Blocked(number)) => {
+                let blocks = client
+                    .call::<PermissionsBlocks>(PermissionsBlocksParams {
+                        session_id: session_id.to_string(),
+                    })
+                    .await?
+                    .blocks;
+                match number.map(|number| number.checked_sub(1).and_then(|at| blocks.get(at))) {
+                    None => print!("{}", describe_blocks(&blocks)),
+                    Some(None) => println!("{BLOCKED_USAGE}"),
+                    Some(Some(block)) => {
+                        let result = client
+                            .call::<PermissionsApproveBlock>(PermissionsApproveBlockParams {
+                                session_id: session_id.to_string(),
+                                block_id: block.id.clone(),
+                            })
+                            .await?;
+                        println!(
+                            "{}",
+                            if result.approved {
+                                "Approved once: ask the agent to run exactly that call again."
+                            } else {
+                                "That call is no longer listed."
+                            }
+                        );
+                    }
                 }
             }
             Some(Command::Agents) => {
@@ -1521,6 +1552,8 @@ enum Command {
     Review(BuiltinCommand, String),
     /// `/files [text]`: the session's files and folders that match, as `@` mentions find them.
     Files(String),
+    /// `/blocked [approve <number>]`: the calls auto mode blocked, or a yes to one of them.
+    Blocked(Option<usize>),
     /// `/agents`: the session's agents and their kept state.
     Agents,
     /// `/resume-agent <id> <text>`: a follow-up for a finished subagent.
@@ -1728,6 +1761,35 @@ fn describe_review(review: &SessionReviewResult) -> String {
     out
 }
 
+const BLOCKED_USAGE: &str = "Usage: /blocked, or /blocked approve <number from the list>";
+
+/// The blocked calls, newest first, numbered for `/blocked approve`.
+fn describe_blocks(blocks: &[BlockedCall]) -> String {
+    if blocks.is_empty() {
+        return "Auto mode has blocked no call that is still listed.\n".into();
+    }
+    // The arguments and reasons are a model's text: no control characters reach the terminal.
+    let plain = |text: &str| -> String {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(200)
+            .collect()
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(at, block)| {
+            format!(
+                "{}. {} {}\n   {}\n",
+                at + 1,
+                plain(&block.tool),
+                plain(&block.arguments),
+                plain(&block.reason)
+            )
+        })
+        .collect()
+}
+
 fn command(text: &str) -> Option<Command> {
     if text == "/branch" || text.starts_with("/branch ") {
         let title = text["/branch".len()..].trim();
@@ -1799,6 +1861,19 @@ fn command(text: &str) -> Option<Command> {
         "/dismiss" => return Some(Command::Suggestion("dismiss")),
         "/never" => return Some(Command::Suggestion("never")),
         _ => {}
+    }
+    if text == "/blocked" || text.starts_with("/blocked ") {
+        let rest = text["/blocked".len()..].trim();
+        if rest.is_empty() {
+            return Some(Command::Blocked(None));
+        }
+        return Some(
+            rest.strip_prefix("approve ")
+                .and_then(|number| number.trim().parse().ok())
+                .map_or(Command::Usage(BLOCKED_USAGE), |number| {
+                    Command::Blocked(Some(number))
+                }),
+        );
     }
     if let Some(steer) = text.strip_prefix("/steer ") {
         let steer = steer.trim();
