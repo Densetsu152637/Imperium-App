@@ -52,6 +52,8 @@ struct Daemon {
 
 impl Daemon {
     async fn start(config: &str) -> Daemon {
+        let (program, launch_args) = launcher();
+        imperium_core::set_sandbox_launcher(program, launch_args);
         let data = tempfile::tempdir().unwrap();
         let settings = Config::from_layers([
             Layer::defaults(),
@@ -1874,12 +1876,48 @@ const REFUSAL: &str = "Commands run only in a throwaway sandbox, and none is ava
 /// Whether this machine has a working throwaway sandbox backend (bubblewrap on Linux, Seatbelt on
 /// macOS).
 fn has_throwaway() -> bool {
-    use imperium_sandbox::{Backend as _, Bubblewrap, RunRoot};
+    use imperium_sandbox::{Backend as _, RunRoot};
     let Some(root) = RunRoot::default_path().map(RunRoot::new) else {
         return false;
     };
-    // Headless runs have no backend switched on but bubblewrap.
-    cfg!(target_os = "linux") && Bubblewrap::discover(root).probe().is_available()
+    #[cfg(windows)]
+    {
+        let (program, args) = launcher();
+        imperium_sandbox::AppContainer::new(root, (program, args))
+            .probe()
+            .is_available()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        imperium_sandbox::Seatbelt::discover(root)
+            .probe()
+            .is_available()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        imperium_sandbox::Bubblewrap::discover(root)
+            .probe()
+            .is_available()
+    }
+}
+
+/// What starts an AppContainer command for the daemon these tests run in-process: the built
+/// `imperium`, since a test binary cannot be a launcher.
+fn launcher() -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
+    (
+        env!("CARGO_BIN_EXE_imperium").into(),
+        ["sandbox", "exec", "--"]
+            .map(std::ffi::OsString::from)
+            .to_vec(),
+    )
+}
+
+/// A command that never ends, for `cmd`, which has no `sleep`.
+const SPIN: &str = "for /L %i in (0,0,1) do @rem";
+
+/// `sh` on Unix, `cmd` on Windows: a throwaway command runs in the host's shell.
+fn script<'a>(unix: &'a str, windows: &'a str) -> &'a str {
+    if cfg!(windows) { windows } else { unix }
 }
 
 /// `extra`, with `--sandbox none` first: every command is refused, and the working folder is the
@@ -2933,7 +2971,7 @@ async fn a_headless_task_invokes_a_plugin_skill_by_name() {
     assert!(error.to_string().contains("is not a folder"), "{error:#}");
 }
 
-// A headless run with a throwaway sandbox (bubblewrap on Linux): its commands
+// A headless run with a throwaway sandbox (this OS's backend): its commands
 // run against a copy of the workspace that is deleted when the run ends, and reach the host only
 // through `--sandbox-apply`. Skipped where there is no backend, unless
 // `IMPERIUM_REQUIRE_THROWAWAY=1`.
@@ -2943,8 +2981,7 @@ fn throwaway_or_skip() -> bool {
         return true;
     }
     assert!(
-        !cfg!(target_os = "linux")
-            || std::env::var("IMPERIUM_REQUIRE_THROWAWAY").as_deref() != Ok("1"),
+        std::env::var("IMPERIUM_REQUIRE_THROWAWAY").as_deref() != Ok("1"),
         "IMPERIUM_REQUIRE_THROWAWAY=1 and this machine has no throwaway sandbox"
     );
     eprintln!("skipped: no throwaway sandbox here");
@@ -2993,8 +3030,16 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
     for apply in [false, true] {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("seed.txt"), "seed").unwrap();
-        let (url, seen) =
-            commands_endpoint(&["pwd", "python3 -c \"open('a.txt','w').write('x')\"", "ls"]).await;
+        let (url, seen) = commands_endpoint(&[
+            script("pwd", "cd"),
+            // `set /p` writes `x` with no newline; `ver` clears the status it leaves.
+            script(
+                "python3 -c \"open('a.txt','w').write('x')\"",
+                "(<nul set /p =x>a.txt) & ver >nul",
+            ),
+            script("ls", "dir /b"),
+        ])
+        .await;
         let mut extra = vec!["--json"];
         if apply {
             extra.push("--sandbox-apply");
@@ -3020,6 +3065,8 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
         assert_eq!(sandbox["available"], true, "{out:#}");
         let backend = if cfg!(target_os = "macos") {
             "seatbelt"
+        } else if cfg!(windows) {
+            "appcontainer"
         } else {
             "bwrap"
         };
@@ -3169,19 +3216,28 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
     let before = snapshot(workspace.path());
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
-    let outside = format!(
-        "echo x > '{}'",
-        workspace.path().join("edited.txt").display()
-    );
-    let fetch = format!(
-        "python3 -c \"import urllib.request; urllib.request.urlopen('http://{}/', timeout=5)\"",
-        server.local_addr().unwrap()
-    );
+    let target = workspace.path().join("edited.txt");
+    let outside = if cfg!(windows) {
+        format!("echo x>\"{}\"", target.display())
+    } else {
+        format!("echo x > '{}'", target.display())
+    };
+    let address = server.local_addr().unwrap();
+    let fetch = if cfg!(windows) {
+        format!("curl.exe -sS --max-time 5 http://{address}/")
+    } else {
+        format!(
+            "python3 -c \"import urllib.request; urllib.request.urlopen('http://{address}/', timeout=5)\""
+        )
+    };
     let (url, seen) = commands_endpoint(&[
-        "pwd",
+        script("pwd", "cd"),
         &outside,
         &fetch,
-        "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
+        script(
+            "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
+            "echo after>edited.txt && echo new>src\\new.txt && del gone.txt",
+        ),
     ])
     .await;
     let outcome = daemon
@@ -3277,8 +3333,11 @@ async fn a_secret_file_never_reaches_the_copy() {
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env"), "API_KEY=canary-0451").unwrap();
-    let (url, seen) =
-        commands_endpoint(&["cat .env", "python3 -c \"print(open('.env').read())\""]).await;
+    let (url, seen) = commands_endpoint(&[
+        script("cat .env", "type .env"),
+        script("python3 -c \"print(open('.env').read())\"", "type .\\.env"),
+    ])
+    .await;
     let outcome = daemon
         .run(&run_args("Read .env.", workspace.path(), &url, &["--json"]))
         .await;
@@ -3288,7 +3347,9 @@ async fn a_secret_file_never_reaches_the_copy() {
         let result = command_result(&seen, n);
         assert!(!result.contains("canary-0451"), "{result}");
         assert!(
-            result.contains("No such file") || result.contains("not found"),
+            result.contains("No such file")
+                || result.contains("not found")
+                || result.contains("cannot find"),
             "{result}"
         );
     }
@@ -3309,7 +3370,11 @@ async fn full_mode_cannot_reach_the_original_workspace_from_the_sandbox() {
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
     let target = workspace.path().join("marker");
-    let command = format!("echo x > '{}'", target.display());
+    let command = if cfg!(windows) {
+        format!("echo x>\"{}\"", target.display())
+    } else {
+        format!("echo x > '{}'", target.display())
+    };
     let (url, seen) = commands_endpoint(&[command.as_str()]).await;
     let outcome = daemon
         .run(&run_args(
@@ -3335,7 +3400,7 @@ async fn the_run_folder_goes_when_the_client_stops_mid_run() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "sleep 60"]).await;
+    let (url, seen) = commands_endpoint(&[script("pwd", "cd"), script("sleep 60", SPIN)]).await;
     let outcome = daemon
         .run(&run_args(
             "Wait.",
@@ -3369,7 +3434,7 @@ async fn the_run_folder_goes_when_the_client_is_killed_mid_command() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "sleep 60"]).await;
+    let (url, seen) = commands_endpoint(&[script("pwd", "cd"), script("sleep 60", SPIN)]).await;
     let list = run_args("Wait.", workspace.path(), &url, &["--json"]);
     let mut client = daemon.client().await;
     let runner = tokio::spawn(async move {
@@ -3406,7 +3471,14 @@ async fn deadline_stops_a_writer() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&["pwd", "while :; do echo x >> grow.txt; done"]).await;
+    let (url, seen) = commands_endpoint(&[
+        script("pwd", "cd"),
+        script(
+            "while :; do echo x >> grow.txt; done",
+            "for /L %i in (0,0,1) do @echo x>>grow.txt",
+        ),
+    ])
+    .await;
     let outcome = daemon
         .run(&run_args(
             "Write forever.",
