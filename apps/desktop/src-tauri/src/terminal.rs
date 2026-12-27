@@ -50,6 +50,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::mod_latch::ModLatch;
 use crate::plugin_approval::{Guard, local_endpoint, own_window};
 
 /// How long the daemon may take to answer one call.
@@ -202,7 +203,7 @@ impl Link for SocketLink {
 /// The first of WebKitGTK's remote-inspector variables in `names`. They would let another
 /// process drive the window that types into terminals, so the relay refuses them on top of the
 /// shared list (`Guard`); the shared list leaves them alone, as the plugin approval does.
-fn inspector_variable<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
+pub(crate) fn inspector_variable<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
     names
         .into_iter()
         .find(|name| {
@@ -227,7 +228,7 @@ fn own_origin(url: &tauri::Url) -> bool {
 /// anything the page says), and any `Origin` the request carries is that page's. The access
 /// control list treats a page on the app's registered `imperium-mod` protocol as local to the
 /// window that holds it, so this refusal is what keeps a mod's page out.
-fn own_page(
+pub(crate) fn own_page(
     window_url: Option<&tauri::Url>,
     headers: &tauri::http::HeaderMap,
 ) -> Result<(), String> {
@@ -273,12 +274,6 @@ fn decoded_len(base64: &str) -> u64 {
 /// Whether `value` is plain text for an id: 1 to 256 characters, none a control character.
 fn plain_id(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= 256 && !value.chars().any(char::is_control)
-}
-
-/// Whether an installed mod could run in the app's own window and was trusted to: what the
-/// daemon's install state says, nothing from the webview.
-fn runs_in_main_window(module: &imperium_protocol::methods::ModInfo) -> bool {
-    module.main_context && module.trusted && !module.modified
 }
 
 /// A piece of output.
@@ -487,8 +482,8 @@ struct Inner {
     connection: tokio::sync::Mutex<Option<Live>>,
     epoch: AtomicU64,
     routes: Mutex<Routes>,
-    /// Why terminals are refused until the app restarts, once a main-context mod was seen.
-    latched: Mutex<Option<String>>,
+    /// What refuses terminals until the app restarts, shared with file saving.
+    latch: ModLatch,
     last_clear: Mutex<Option<Instant>>,
     /// The remote-inspector variable the app was started with, if any (see [`inspector_variable`]).
     inspector: Option<String>,
@@ -499,16 +494,17 @@ struct Inner {
 pub struct Relay(Arc<Inner>);
 
 impl Relay {
-    pub fn new() -> Self {
+    pub fn new(latch: ModLatch) -> Self {
         let names: Vec<String> = std::env::vars_os()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
-        Self::with_environment(
+        Self::build(
             Arc::new(Local),
             Timing {
                 mods_every: MODS_EVERY,
             },
             names.iter().map(String::as_str),
+            latch,
         )
     }
 
@@ -517,10 +513,21 @@ impl Relay {
         Self::with_environment(connector, timing, [])
     }
 
+    #[cfg(test)]
     pub(crate) fn with_environment<'a>(
         connector: Arc<dyn Connector>,
         timing: Timing,
         environment: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let latch = ModLatch::with_policy(Box::new(|| None));
+        Self::build(connector, timing, environment, latch)
+    }
+
+    fn build<'a>(
+        connector: Arc<dyn Connector>,
+        timing: Timing,
+        environment: impl IntoIterator<Item = &'a str>,
+        latch: ModLatch,
     ) -> Self {
         Relay(Arc::new(Inner {
             inspector: inspector_variable(environment),
@@ -529,7 +536,7 @@ impl Relay {
             connection: tokio::sync::Mutex::new(None),
             epoch: AtomicU64::new(0),
             routes: Mutex::new(Routes::default()),
-            latched: Mutex::new(None),
+            latch,
             last_clear: Mutex::new(None),
         }))
     }
@@ -796,12 +803,6 @@ impl Relay {
     }
 }
 
-impl Default for Relay {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Inner {
     fn lock_routes(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.routes
@@ -811,14 +812,7 @@ impl Inner {
 
     /// `Err` with the reason when terminals are refused until the app restarts.
     fn refusal(&self) -> Result<(), String> {
-        match &*self
-            .latched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        {
-            Some(reason) => Err(reason.clone()),
-            None => Ok(()),
-        }
+        self.latch.refusal()
     }
 
     /// The live connection, made first when there is none (or it ended). Boxed: the watcher it
@@ -866,7 +860,11 @@ impl Inner {
     /// Refuses when a main-context mod is installed (see the module's step 5): always when
     /// `force`, otherwise when the last answer is older than the interval.
     async fn ensure_clear(self: &Arc<Self>, force: bool) -> Result<(), String> {
-        self.refusal()?;
+        // The other relay may have latched: then the attachments here end too.
+        if let Err(reason) = self.refusal() {
+            self.shut(reason.clone()).await;
+            return Err(reason);
+        }
         if !force {
             let last = *self
                 .last_clear
@@ -878,13 +876,8 @@ impl Inner {
         }
         // A failed question refuses this call and nothing more: only an answer latches.
         let list = self.call::<ModList>(ModListParams {}).await?;
-        if let Some(module) = list.mods.iter().find(|module| runs_in_main_window(module)) {
-            let reason = format!(
-                "terminals are off: the mod `{}` is trusted to run in the app's own window and \
-                 could type into a terminal. Remove it and restart Imperium to use terminals.",
-                module.id
-            );
-            self.latch(reason.clone()).await;
+        if let Err(reason) = self.latch.judge(&list) {
+            self.shut(reason.clone()).await;
             return Err(reason);
         }
         *self
@@ -894,16 +887,11 @@ impl Inner {
         Ok(())
     }
 
-    /// Refuses terminals until the app restarts: every window is told, every attachment is
-    /// dropped, and the connection ends.
-    async fn latch(self: &Arc<Self>, reason: String) {
-        *self
-            .latched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reason.clone());
+    /// Ends terminals once refused: every window is told, every attachment is dropped, and the
+    /// connection ends.
+    async fn shut(self: &Arc<Self>, reason: String) {
         self.lock_routes()
             .end_all(&TerminalEvent::Refused { reason });
-        tracing::warn!("terminals refused until restart: a main-context mod is installed");
         self.connection.lock().await.take();
     }
 
@@ -2114,6 +2102,43 @@ mod tests {
             tauri::test::get_ipc_response(&main, request("terminal_detach", &page, arguments()));
         assert!(detached.is_ok(), "{detached:?}");
         assert_eq!(called(&daemon, "terminal.detach"), 1);
+    }
+
+    /// A latch either relay sets refuses both: the file relay's `judge` ends terminals here.
+    #[tokio::test]
+    async fn a_latch_set_outside_the_relay_refuses_terminals() {
+        let daemon = fake();
+        let relay = relay(&daemon);
+        let list = serde_json::from_value(json!({
+            "mods": [module(true, true, false)], "problems": []
+        }))
+        .unwrap();
+        assert!(relay.0.latch.judge(&list).is_err());
+        assert!(relay.list("s1".into()).await.is_err());
+        let guard = Guard::from_names([]);
+        assert!(
+            relay
+                .gate("main", Some(&page()), &none(), &guard, URL)
+                .is_err()
+        );
+        assert!(lock(&daemon.0.calls).is_empty());
+    }
+
+    /// The `WebView2` policy check refuses terminals as it refuses file saves.
+    #[test]
+    fn a_policy_refuses_terminals() {
+        let daemon = fake();
+        let relay = Relay::build(
+            Arc::new(daemon),
+            Timing {
+                mods_every: MODS_EVERY,
+            },
+            [],
+            ModLatch::with_policy(Box::new(|| Some("policy".into()))),
+        );
+        let guard = Guard::from_names([]);
+        let refused = relay.gate("main", Some(&page()), &none(), &guard, URL);
+        assert_eq!(refused, Err("policy".to_string()));
     }
 
     /// Every command is in `build.rs`, `main.rs` and the capability: a missing permission would

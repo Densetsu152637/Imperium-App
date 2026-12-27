@@ -41,6 +41,7 @@
     "allow-terminal-resize",
     "allow-terminal-close",
     "allow-terminal-list",
+    "allow-files-write",
     "allow-mod-load-trusted",
     "allow-reveal-file",
     "allow-window-glass",

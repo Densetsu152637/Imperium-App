@@ -311,7 +311,7 @@ pub(crate) fn attached_daemon_is_local<R: Runtime>(
 
 /// `Ok` when the daemon the webview names (`attached`, its per-launch token) is the one on this
 /// computer's local socket (`local`); compared in constant time.
-fn attached_to_local(attached: &str, local: &str) -> Result<(), String> {
+pub(crate) fn attached_to_local(attached: &str, local: &str) -> Result<(), String> {
     let same = attached.len() == local.len()
         && attached
             .bytes()
