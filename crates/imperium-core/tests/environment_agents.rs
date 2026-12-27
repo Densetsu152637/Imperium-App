@@ -827,6 +827,81 @@ async fn an_agent_that_cannot_start_is_added_and_says_why() {
     assert!(started.get("reason").is_none());
 }
 
+#[tokio::test]
+async fn a_first_task_waits_for_the_agent_and_is_sent_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let url = fake_model(Arc::clone(&log)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let empty = call(
+        &mut connection,
+        "environments.create",
+        json!({"name": "Empty", "folders": []}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let created = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": empty, "name": "Planner", "first_task": "map the work",
+               "request_expiry_minutes": 7}),
+    );
+    assert_eq!(created["started"], false, "{created}");
+    assert_eq!(created["request_expiry_minutes"], 7);
+    assert!(model_asked(&log, "map the work").is_none());
+
+    // The daemon restarts before the agent can start: the task is still there.
+    drop(connection);
+    drop(state);
+    let state = daemon(home.path(), &url);
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    call(
+        &mut connection,
+        "environments.add_folder",
+        json!({"id": empty, "folder": folder.path()}),
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while model_asked(&log, "map the work").is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the first task reaches the model");
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": empty}),
+    );
+    assert_eq!(listed["missing_folders"], json!([]));
+    let kept = find_file(home.path(), "inbox.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+    assert_eq!(kept["items"], json!([]), "sent once: {kept}");
+}
+
+#[tokio::test]
+async fn an_agent_list_names_folders_that_do_not_exist() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &fake_model(Arc::default()).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    drop(folder);
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": id}),
+    );
+    assert_eq!(
+        listed["missing_folders"].as_array().unwrap().len(),
+        1,
+        "{listed}"
+    );
+}
+
 // --- agent permission profiles -------------------------------------------------------------
 
 /// The tools the model was offered on the request whose last user message is `said`.

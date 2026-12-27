@@ -172,6 +172,11 @@ impl Connection {
                 })
             }
             EnvironmentAgentList::NAME => {
+                let environment_id = params
+                    .as_ref()
+                    .and_then(|params| params["environment_id"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
                 return call::<EnvironmentAgentList>(params, |p: EnvironmentAgentListParams| {
                     let env = envs.get(&p.environment_id).ok_or_else(|| {
                         failed(EnvironmentError::NotFound(p.environment_id.clone()))
@@ -186,9 +191,12 @@ impl Connection {
                         ));
                     }
                     Ok(EnvironmentAgentListResult { agents })
-                });
+                })
+                .map(|listed| with_missing_folders(&self.state, &environment_id, listed));
             }
             EnvironmentAgentCreate::NAME => {
+                // Not in the protocol's params: read from the same object.
+                let first_task = first_task_of(params.as_ref());
                 call::<EnvironmentAgentCreate>(params, |p: EnvironmentAgentCreateParams| {
                     // A persistent agent runs on its own (unrestricted when it has no profile):
                     // adding one is the user's own call.
@@ -214,9 +222,22 @@ impl Connection {
                     .map_err(failed)?;
                     let effort = run_setting::<imperium_api::Effort>(p.effort.as_deref(), "effort")
                         .map_err(failed)?;
+                    let first_task = first_task.map_err(failed)?;
+                    // No sync starts the agent before its first task is in its inbox.
+                    let starting = self.state.project_agents().sync_lock(&p.environment_id);
+                    let starting = starting
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let agent = envs
                         .add_agent(&p.environment_id, &p.name, p.role.as_deref())
                         .map_err(failed)?;
+                    if let Some(task) = &first_task {
+                        if let Err(message) = keep_first_task(&self.state, &agent.id, task) {
+                            // A task that cannot be kept adds no agent, so the form can retry.
+                            let _ = envs.remove_agent(&p.environment_id, &agent.id);
+                            return Err(failed(EnvironmentError::Invalid(message)));
+                        }
+                    }
                     if let Some(initiative) = p.initiative {
                         envs.set_agent_initiative(&p.environment_id, &agent.id, initiative)
                             .map_err(failed)?;
@@ -241,6 +262,11 @@ impl Connection {
                             .map_err(failed)?,
                         None => agent,
                     };
+                    if let Some(minutes) = p.request_expiry_minutes {
+                        envs.set_agent_request_expiry(&p.environment_id, &agent.id, minutes)
+                            .map_err(failed)?;
+                    }
+                    drop(starting);
                     // Started at once; an environment without folders starts it when one is
                     // added. Whether it did, and if not why, goes back with it.
                     let failed = crate::project_agent::sync_environment_agent_report(
@@ -268,6 +294,7 @@ impl Connection {
                         || p.model.is_some()
                         || p.permission_mode.is_some()
                         || p.effort.is_some()
+                        || p.request_expiry_minutes.is_some()
                     {
                         self.user_only_widening(
                             false,
@@ -306,6 +333,10 @@ impl Connection {
                             p.role.as_deref(),
                         )
                         .map_err(failed)?;
+                    if let Some(minutes) = p.request_expiry_minutes {
+                        envs.set_agent_request_expiry(&p.environment_id, &p.agent_id, minutes)
+                            .map_err(failed)?;
+                    }
                     // A changed profile applies at once to the agent's running sessions and
                     // to the ones it started, without a restart.
                     let agent = match &permissions {
@@ -646,6 +677,47 @@ fn run_setting<T: std::str::FromStr>(
             "unknown {what} {value:?}"
         ))),
     }
+}
+
+/// The most bytes a first task may hold.
+const MAX_FIRST_TASK: usize = 32_000;
+
+/// `first_task` of `environments.agent_create`: the first message to the new agent.
+fn first_task_of(params: Option<&Value>) -> Result<Option<String>, EnvironmentError> {
+    match params.and_then(|params| params.get("first_task")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(task)) if task.len() > MAX_FIRST_TASK => Err(EnvironmentError::Invalid(
+            format!("the first task is longer than {MAX_FIRST_TASK} bytes"),
+        )),
+        Some(Value::String(task)) => Ok(Some(task.trim().to_string()).filter(|t| !t.is_empty())),
+        Some(_) => Err(EnvironmentError::Invalid(
+            "the first task must be text".to_string(),
+        )),
+    }
+}
+
+/// Puts the first task in the new agent's inbox, where the session that starts finds it.
+fn keep_first_task(state: &DaemonState, agent_id: &str, task: &str) -> Result<(), String> {
+    let store = crate::agent_store::AgentStore::open(state.data_dir(), agent_id)?;
+    // `q0` is below every id a session gives its own messages.
+    crate::agent_store::inbox::Inbox::open(&store)?.add_user_item("q0", task)
+}
+
+/// Adds `missing_folders` to an agent list: the environment's folders that do not exist. Left out
+/// when the daemon cannot tell (another runtime than this machine).
+fn with_missing_folders(state: &DaemonState, environment_id: &str, mut listed: Value) -> Value {
+    let env = state.environments().get(environment_id);
+    if let Some(env) =
+        env.filter(|env| env.runtime == imperium_protocol::methods::EnvironmentRuntime::Local)
+    {
+        let missing: Vec<&String> = env
+            .folders
+            .iter()
+            .filter(|folder| !std::path::Path::new(folder.as_str()).is_dir())
+            .collect();
+        listed["missing_folders"] = serde_json::json!(missing);
+    }
+    listed
 }
 
 fn refused(message: impl Into<String>) -> ErrorObject {

@@ -212,6 +212,27 @@ impl Inbox {
             .collect())
     }
 
+    /// A message of the user's kept before the agent has a session: the session that starts
+    /// restores it, so it is delivered once, whenever that is.
+    pub(crate) fn add_user_item(&mut self, id: &str, text: &str) -> Result<(), String> {
+        let message = QueuedMessage {
+            id: id.to_string(),
+            text: text.to_string(),
+            steer: false,
+            attachments: Vec::new(),
+            user_typed: false,
+            priority: Default::default(),
+            sender: Default::default(),
+            count: Default::default(),
+        };
+        let item = Item::new(&message, |_| (Origin::User, Some(Limit::Nothing)));
+        self.change(|kept| {
+            // Taken in already, so the journal of a restart does not add it a second time.
+            kept.imported.insert(item.message.id.clone());
+            kept.items.push(item);
+        })
+    }
+
     /// The session's queue as it now is. A held item is not in that queue, so it stays.
     pub(crate) fn keep(
         &mut self,

@@ -214,7 +214,7 @@ impl ProjectAgents {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn sync_lock(&self, environment_id: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn sync_lock(&self, environment_id: &str) -> Arc<Mutex<()>> {
         Arc::clone(
             self.sync_locks
                 .lock()
