@@ -18,6 +18,7 @@ mod mod_frames;
 mod mod_latch;
 mod plugin_approval;
 mod pool_indicator;
+mod quit_menu;
 mod remote_servers;
 mod reveal;
 mod runtime_call;
@@ -195,7 +196,7 @@ fn main() {
     let background = update::background();
     // What refuses both native relays, shared (see `mod_latch`).
     let latch = mod_latch::ModLatch::new();
-    tauri::Builder::default()
+    quit_menu::install(tauri::Builder::default())
         .plugin(microphone::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
