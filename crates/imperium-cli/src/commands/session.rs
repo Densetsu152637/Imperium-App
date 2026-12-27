@@ -176,9 +176,10 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             output,
             yes,
         ),
-        SessionCommand::Import { .. }
-        | SessionCommand::ContinueOn { .. }
-        | SessionCommand::BringBack { .. } => super::not_available("session"),
+        SessionCommand::Import { file, searchable } => session::import(&file, searchable),
+        SessionCommand::ContinueOn { .. } | SessionCommand::BringBack { .. } => {
+            super::not_available("session")
+        }
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

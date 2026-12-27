@@ -201,6 +201,12 @@ impl DaemonState {
         journal: &Path,
         worktree: bool,
     ) -> Result<(Arc<Session>, broadcast::Receiver<AgentEvent>), CreateError> {
+        // An imported session is someone else's content and never runs here, whatever asks.
+        if !meta["imported_from"].is_null() {
+            return Err(CreateError::Start(format!(
+                "session {id} was imported and is read-only"
+            )));
+        }
         let id = id.to_string();
         {
             let journal = journal.to_path_buf();

@@ -84,6 +84,8 @@ pub enum ArchiveError {
         "session {0}: its worktrees are being removed after it was archived; try again in a moment"
     )]
     Cleaning(String),
+    #[error("session {0} was imported: it is read-only and cannot be continued")]
+    Imported(String),
     #[error("no session {0:?}")]
     NotFound(String),
     #[error("session {0} is a persistent or project agent, which runs while the daemon does")]
@@ -626,6 +628,9 @@ impl DaemonState {
     pub fn unarchive(&self, id: &str) -> Result<SessionSummary, ArchiveError> {
         if let Some(session) = self.session(id) {
             return Ok(self.summary(&session));
+        }
+        if self.session_marks(id).imported_from.is_some() {
+            return Err(ArchiveError::Imported(id.to_string()));
         }
         // Its worktrees are being removed: resuming now would start it on folders going away.
         if self.cleanups().cleaning.contains(id) {

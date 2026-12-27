@@ -68,6 +68,7 @@ export const commandListings = (ctx: CommandCtx) => {
       title: sessionTitle(session),
       model: session.summary.model,
       archived: session.summary.archived,
+      imported: !!session.summary.imported_from,
       pinned: session.summary.pinned,
     },
     environments: envs.environments,

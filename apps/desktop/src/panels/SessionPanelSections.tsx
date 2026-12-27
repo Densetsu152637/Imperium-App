@@ -173,8 +173,12 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
     <>
       {archived && (
         <div className="archived-note" role="status">
-          <span>This session is archived: it is not running and keeps its history. Unarchive it to continue.</span>
-          {onUnarchive && (
+          <span>
+            {session.summary.imported_from
+              ? "Imported, unsigned: who made this session cannot be checked. It is read-only."
+              : "This session is archived: it is not running and keeps its history. Unarchive it to continue."}
+          </span>
+          {onUnarchive && !session.summary.imported_from && (
             <button className="primary" onClick={onUnarchive}>
               Unarchive
             </button>

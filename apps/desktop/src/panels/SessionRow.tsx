@@ -78,6 +78,7 @@ const hoverText = (lines: string[]): ReactNode =>
 /** The pin, move and archive items: an archived session can only come back; an environment's agent stays where it is. */
 const filingItems = (session: SessionState, persistent: boolean, actions: SessionRowActions): MenuItem[] => {
   const id = session.summary.session_id;
+  if (session.summary.imported_from) return [];
   if (session.summary.archived) return [{ label: "Unarchive", icon: ArchiveRestore, onSelect: () => actions.onSetArchived(id, false) }];
   return [
     session.summary.pinned
