@@ -115,6 +115,14 @@ impl Loop<'_> {
                 Next::Again
             }
             Some(Command::Message(message)) => {
+                // It leaves the way here for the turn without passing the queue. Named as the
+                // turn's first, so a sender never sees it in neither place.
+                let controls = &self.shared.controls;
+                controls.set_turn_message(Some(message.id.clone()));
+                if controls.in_transit().remove(&message.id) == Some(true) {
+                    controls.set_turn_message(None);
+                    return Next::Again;
+                }
                 // It may have been chosen while this waited.
                 self.apply_next_model(root);
                 queue.hold(&message);
