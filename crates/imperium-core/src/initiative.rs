@@ -130,6 +130,10 @@ const KEEP_PROPOSALS: usize = 8;
 struct AgentBook {
     #[serde(default)]
     suggestions: Vec<WorkSuggestion>,
+    /// Ids of the suggestions recorded with no forge text in front of the agent. Any other,
+    /// one kept from before this list included, counts as written from it.
+    #[serde(default)]
+    own_suggestions: std::collections::BTreeSet<String>,
     /// Notes the agent proposed; none reaches a prompt until the user accepts it.
     #[serde(default)]
     note_proposals: Vec<PendingNote>,
@@ -230,6 +234,9 @@ struct Live {
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
     /// only ones it may cite as a source.
     forge: HashMap<String, HashSet<String>>,
+    /// Agents that read back a suggestion written from forge text, until their next review
+    /// begins or ends.
+    read_forge: HashSet<String>,
 }
 
 #[derive(Debug)]

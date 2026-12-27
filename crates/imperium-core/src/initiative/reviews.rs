@@ -15,6 +15,7 @@ impl InitiativeBook {
         if live.reviews.contains_key(agent_id) {
             return false;
         }
+        live.read_forge.remove(agent_id);
         live.reviews.insert(agent_id.to_string(), review);
         true
     }
@@ -35,6 +36,7 @@ impl InitiativeBook {
     pub(crate) fn take_review(&self, agent_id: &str) -> Option<Review> {
         let mut live = lock(&self.inner.live);
         live.forge.remove(agent_id);
+        live.read_forge.remove(agent_id);
         live.reviews.remove(agent_id)
     }
 
@@ -49,7 +51,18 @@ impl InitiativeBook {
     /// Whether the running review was shown issues or pull requests (even none that passed the
     /// filters): text other people wrote is then in its context.
     pub(crate) fn forge_shown(&self, agent_id: &str) -> bool {
-        lock(&self.inner.live).forge.contains_key(agent_id)
+        let live = lock(&self.inner.live);
+        live.forge.contains_key(agent_id) || live.read_forge.contains(agent_id)
+    }
+
+    /// Notes that the agent is reading suggestion `id` back: one that may have been written
+    /// from forge text puts that text in front of it again.
+    pub(crate) fn read_back(&self, agent_id: &str, id: &str) {
+        if !self.snapshot(agent_id).own_suggestions.contains(id) {
+            lock(&self.inner.live)
+                .read_forge
+                .insert(agent_id.to_string());
+        }
     }
 
     /// Whether `source` is an issue or pull request the running review showed the agent
