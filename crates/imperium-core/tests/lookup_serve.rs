@@ -41,10 +41,7 @@ async fn the_daemons_client_lists_reads_and_calls_the_lookup_server() {
     let tools = client.request("tools/list", json!({})).await.unwrap();
     assert_eq!(tools["tools"][0]["name"], "lookup");
     let described = tools["tools"][0]["description"].as_str().unwrap();
-    assert!(
-        described.contains("Installed packs: fixture-dict@"),
-        "{described}"
-    );
+    assert!(described.contains("Packs: fixture-dict@"), "{described}");
 
     let resources = client.request("resources/list", json!({})).await.unwrap();
     assert_eq!(resources["resources"][0]["uri"], "imperium-lookup://packs");

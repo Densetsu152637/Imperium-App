@@ -52,6 +52,8 @@ imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }
 imperium-engine = { path = ".", features = ["testing"] }
 imperium-extensions = { path = "../imperium-extensions" }
+# The reference server's real tool description, for the tool-search recall test.
+imperium-lookup = { path = "../imperium-lookup" }
 imperium-mcp = { path = "../imperium-mcp" }
 imperium-media = { path = "../imperium-media" }
 imperium-memory = { path = "../imperium-memory" }

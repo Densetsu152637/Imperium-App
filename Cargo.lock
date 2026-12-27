@@ -3210,6 +3210,7 @@ dependencies = [
  "imperium-engine",
  "imperium-extensions",
  "imperium-mcp",
+ "imperium-lookup",
  "imperium-media",
  "imperium-memory",
  "imperium-models",

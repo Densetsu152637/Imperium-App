@@ -1645,3 +1645,51 @@ stripped of hostile characters.
 its hash or lacks a licence field is left out, and every answer says why. A bad message, an empty
 query or an over-long one is an error and the server goes on. The server does not confine itself;
 its launcher does (see the `lookup` profile in `05-tools-and-isolation.md`).
+
+### Using the lookup tool
+
+Turn on `mcp.builtin.lookup.enabled` and install at least one core pack
+(`imperium lookup install wordnet`). Sessions then have the tool
+`mcp__imperium_lookup__lookup`: ask for a word or an API name in plain text. Each answer quotes
+the packs, with their source and licence. Without a match it says `no entry`, with close
+headwords when there are any.
+
+With tool loading on (`harness.tool_loading`; `auto` turns it on for local models with a context
+of up to 65,536 tokens) the tool's schema is not in the per-call tool list. The model finds it
+with `tool_search` and runs it with `call_tool`, under the same permission checks as a direct
+call.
+
+### Answering from passages in a harness
+
+The `passages` of a result have the shape of Ratio's `Passage` (`id`, `text`, optional
+`source`, no other field), so a harness can take them as an argument and answer from them alone
+with `think.answer_from`:
+
+```ratio
+pub fn main(question: Untrusted<Str>, passages: [Passage]) -> Untrusted<Json> {
+  match think.answer_from(passages, question) {
+    Answered { answer, cites, .. } => json.encode({ answer: answer, cites: cites }),
+    Insufficient { why, .. } => json.encode({ why: why }),
+  }
+}
+```
+
+Pass the `passages` array of a `lookup` result unchanged. `cites` are positions in that array.
+The answer is untrusted text, and with no passages the result is `Insufficient` without a model
+call.
+
+### Trace contract (`lookup_schema = 1`)
+
+A trace of a `lookup` call, such as the tool calls recorded by `imperium run --headless --json`,
+holds the call's arguments and the result's `passages`. These are fixed under
+`lookup_schema = 1`; a change to any of them raises the number.
+
+- Tool `lookup` of the server `imperium_lookup`, arguments `query` (string, required), `kind`
+  (`auto`, `word` or `api`), `sources` (pack names) and `limit` (1 to 8).
+- A passage is `{id, text, source}` and nothing else. `id` is
+  `<pack>:<version>:<entry-key>#<ordinal>`, with the key percent-encoded. `text` ends with the
+  pack's name, version, licence and licence address.
+- The same query over the same pack versions gives the same ids in the same order. A result
+  lists the packs searched as `name@version`, so a trace records the versions.
+- Keep the passage ids and short quotes in a stored trace. Pack text is adapted material under
+  the pack's licence.
