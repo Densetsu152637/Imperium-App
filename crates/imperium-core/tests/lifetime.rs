@@ -645,7 +645,7 @@ async fn a_queued_item_or_initiative_keeps_the_daemon_up_unless_the_agent_is_pau
     let daemon = daemon_with("", dir.path());
     let (env, agent) = an_agent(&daemon);
     assert!(!keeps_up(&daemon));
-    queue_one(&Paths::under(dir.path()).data_dir, &agent);
+    queue_one(Paths::under(dir.path()).data_dir(), &agent);
     assert!(keeps_up(&daemon));
     daemon
         .environments()
@@ -658,7 +658,7 @@ async fn a_queued_item_or_initiative_keeps_the_daemon_up_unless_the_agent_is_pau
     // A pause, the user's or a budget's, is the same marker.
     std::fs::write(
         Paths::under(dir.path())
-            .data_dir
+            .data_dir()
             .join("agents")
             .join(&agent)
             .join("paused"),
