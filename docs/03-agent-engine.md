@@ -2739,9 +2739,20 @@ evaluation session never has them, and neither does a subagent.
   journalled as `harness_approved`: the package, its version, the closure hash, the authority and the
   decision (`once`, `session` or `denied`). A run that an earlier answer covers has no event.
 - **Not yet.** A diff from the version approved before; the environment's area (`authored:env/`);
-  `spawn_agent` with an authored package; and `meta.harness` and `meta.author`, which answer
-  `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
-  `meta.harness` returns.
+  `spawn_agent` with an authored package; and `meta.author`, which answers `Unsupported`.
+
+**Loading by name (`meta.harness`).** Only packages declared when the turn was prepared load: the
+newest version of each package the session wrote (with `ratio.authored`, under the same provider
+rule as a contained run), and each `user:`, `plugin:` or `project:` package a
+`[harness.settings]` value names (`critic = "user:consul.critic"`). A package written during a turn
+loads from the next one; anything else is a named `NotFound` and runs nothing. An authored, plugin
+or project harness runs contained: no tool, memory or question to the user, the session's own
+model only, and one contained budget of model calls and tokens for the turn's such frames. It never
+runs at the caller's authority this way. Ratio types its results untrusted. A turn keeps the
+authored versions it declared, so a resumed turn loads no newer one.
+`std:consul_escalation`'s `critic` setting works this way; a setting that names no loadable harness
+leaves the inline critic reviewing, with a warning. Scripted scenarios for both are in
+`crates/imperium-engine/tests/ratio_consul.rs`.
 
 ## Reviewing candidates (implemented in part)
 

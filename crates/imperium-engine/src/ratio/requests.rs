@@ -29,6 +29,21 @@ impl RatioHost {
         }
     }
 
+    /// A contained harness calls the root's model only, within the turn's contained budget.
+    pub(super) fn admit_contained(&self, path: &str, alias: &str) -> Result<(), HostError> {
+        if !self.frames.contained(path) {
+            return Ok(());
+        }
+        let asked = self.model(alias)?;
+        let root = self.model(crate::ratio::ROOT_MODEL)?;
+        if asked.model_id != root.model_id || asked.spec != root.spec {
+            return Err(crate::ratio::host_impl::contained_refusal(
+                "model but the caller's",
+            ));
+        }
+        self.frames.contained_call()
+    }
+
     /// Starts a model request through the stream every model call takes.
     pub(super) fn open_stream(
         &self,
@@ -38,6 +53,7 @@ impl RatioHost {
     ) -> Result<models::HostStream, HostError> {
         let entry = self.model(&req.model.0)?.clone();
         entry.refuse_unavailable()?;
+        self.admit_contained(&frame.path, &req.model.0)?;
         let labels = request_labels(req);
         if (req.secret || !labels.is_empty()) && entry.location != Location::Local {
             return Err(HostError::secrecy(format!(

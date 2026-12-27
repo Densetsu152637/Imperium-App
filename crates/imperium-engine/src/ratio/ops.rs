@@ -510,6 +510,12 @@ impl RatioHost {
                 model_card(self.model(&named)?)
             }
             "meta.setting" => self.setting(op),
+            "meta.harness" => self.declared_harness(op),
+            "meta.has_harness" => Ok(Value::bool(
+                self.frames
+                    .declared(&text_arg(op, "name").unwrap_or_default())
+                    .is_some(),
+            )),
             "tools.offered" | "tools.spec" | "tools.skills" | "tools.mcp_servers"
             | "tools.plugins" => self.tools_read(frame, op),
             name if name.starts_with("commitments.") => self.commitments_operation(frame, op),
@@ -517,6 +523,21 @@ impl RatioHost {
                 "`{other}` is not answered by RatioHost yet"
             ))),
         }
+    }
+
+    /// `meta.harness(name)`: the declared package and public harness it names. Ratio checks the
+    /// trust rules and the signature, and builds the value.
+    fn declared_harness(&self, op: &Operation) -> Result<Value, HostError> {
+        let name = text_arg(op, "name").unwrap_or_default();
+        let not_found = || HostError::NotFound {
+            message: "no package of that name was declared when this turn was prepared".to_owned(),
+        };
+        let (package, harness) = self.frames.declared(&name).ok_or_else(not_found)?;
+        Value::record(vec![
+            ("package", Value::text(&package)),
+            ("harness", Value::text(&harness)),
+        ])
+        .map_err(|_| invalid("a `meta.harness` answer could not be built"))
     }
 
     /// `meta.setting(key)`: `[harness.settings."<package>"]` of the user's configuration only,

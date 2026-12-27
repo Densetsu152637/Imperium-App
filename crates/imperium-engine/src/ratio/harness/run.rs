@@ -503,6 +503,30 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.hooked = side.hooked;
     config.evaluation = side.evaluation.clone();
     let host = RatioHost::new(config);
+    let authoring = side.authored.as_ref().and_then(|shared| {
+        let store = shared.authored.as_ref()?;
+        Some(crate::ratio::declared::Authoring {
+            store,
+            model_ok: super::called::provider_tools_off(&side.model, &store.config.provider_tools),
+        })
+    });
+    let (declared, left_out) = crate::ratio::declared::declare(
+        &harness.program,
+        &harness.settings,
+        authoring,
+        index,
+        side.resume.is_some(),
+    );
+    for notice in left_out {
+        host.notice(notice);
+    }
+    let program = match declared {
+        Some((program, declaration)) => {
+            host.frames.declare(declaration);
+            std::borrow::Cow::Owned(program)
+        }
+        None => std::borrow::Cow::Borrowed(&harness.program),
+    };
     let input = match side.task.clone() {
         Some(task) => EntryInput::Task(task),
         None => EntryInput::Turn(TurnInput {
@@ -537,7 +561,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
         Some(Ok(taped)) => {
             run_taped(
                 &host,
-                &harness.program,
+                &program,
                 &input,
                 harness.limits,
                 side.cancel.clone(),
@@ -550,7 +574,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
         None => {
             crate::ratio::run_entry(
                 &host,
-                &harness.program,
+                &program,
                 &input,
                 harness.limits,
                 side.cancel.clone(),

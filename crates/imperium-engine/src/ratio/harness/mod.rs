@@ -146,6 +146,9 @@ pub trait HarnessWatch: std::fmt::Debug + Send + Sync {
 
 /// What a harness turn needs of its agent.
 pub(crate) struct AgentSide {
+    /// The session, when this agent writes and runs harnesses (`ratio.authored`), which
+    /// `meta.harness` declares its packages from.
+    pub(crate) authored: Option<Arc<crate::session::Shared>>,
     /// An interrupted turn this one resumes.
     pub(crate) resume: Option<crate::ratio::Claimed>,
     /// Whether the turn is only its message, so a restart can run it again from its tape.

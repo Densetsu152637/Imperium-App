@@ -47,6 +47,10 @@ pub struct Program {
     /// The closure hash (the package with everything it imports), in hexadecimal.
     pub closure_hash: String,
     pub prepared: Arc<Prepared>,
+    /// The load `prepared` came from, which a turn composes its declared packages with.
+    pub(super) loaded: Arc<::ratio::Loaded>,
+    /// Where the packages the user's settings name are loaded from, when the host has one.
+    pub(super) registry: Option<super::declared::Declarable>,
     /// Every built-in that makes an effect, by name, over the whole program (imports included).
     pub effects: BTreeSet<String>,
     /// The harnesses declared with `tool`, over the whole program, in source order.
@@ -70,6 +74,11 @@ pub struct Program {
 }
 
 impl Program {
+    /// The registry `meta.harness` packages named by settings are loaded from.
+    pub fn declare_from(&mut self, registry: super::declared::Declarable) {
+        self.registry = Some(registry);
+    }
+
     /// The `@turn` entry, as the evaluation starts it, and the origin its frame carries.
     pub fn turn_entry(&self) -> Option<(Entry, FrameOrigin)> {
         self.entry_of(self.turn.as_ref()?)
@@ -336,6 +345,8 @@ pub(super) fn compile_loaded(
     let hooks =
         super::hooks::load(&program, &prepared, name, at).map_err(|why| error(name, [why]))?;
     Ok(Program {
+        loaded: Arc::new(loaded.clone()),
+        registry: None,
         overlay: None,
         name: name.to_owned(),
         version,

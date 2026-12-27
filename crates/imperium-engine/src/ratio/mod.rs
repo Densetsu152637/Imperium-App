@@ -54,8 +54,9 @@
 //! (`authored.rs`) and runs one of their harnesses, or an offered package's (`harness/called.rs`).
 //! Contained, it has no tool, no main conversation, no secret, the caller's own model and a small
 //! budget. At the caller tier it has the caller's own tools, once the user approved that version
-//! at that authority (`authored/approval.rs`). `meta.harness` stays `Unsupported`: this host
-//! declares no packages for it when it prepares a turn. It offers no scoped context either
+//! at that authority (`authored/approval.rs`). `meta.harness` loads only the packages declared
+//! when the turn was prepared, and an untrusted one runs contained (`declared.rs`). The host
+//! offers no scoped context
 //! (`Host::offers_scoped_context` keeps its default), so Ratio refuses `context.scope_open`,
 //! `scope_close`, `recall`, `cull_candidates` and `cull` without asking it.
 //!
@@ -73,6 +74,7 @@ mod call;
 mod candidates;
 mod chat;
 mod conv;
+mod declared;
 mod fit;
 mod frames;
 mod gate;
@@ -80,6 +82,7 @@ mod harness;
 mod hooks;
 mod host_impl;
 mod journal;
+pub use declared::Declarable;
 pub use host_impl::EMBEDDING_ALIAS;
 mod models;
 mod observe;

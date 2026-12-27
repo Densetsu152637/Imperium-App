@@ -327,6 +327,10 @@ impl Agent {
             })
             .flatten();
         crate::ratio::AgentSide {
+            authored: self
+                .authored_unlabelled()
+                .ok()
+                .map(|_| Arc::clone(&self.shared)),
             resume: None,
             resumable: false,
             early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),
