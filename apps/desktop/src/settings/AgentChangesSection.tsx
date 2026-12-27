@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ConfigChange, ConfigChangesResult, ConfigUndoResult } from "@imperium/protocol";
 import { formatAgo } from "../shared/ago";
 import { changeDetails, undoLabel } from "./configChanges";
-import { Badge, Notice } from "@imperium/ui";
+import { Badge, Notice, Tooltip } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
@@ -60,9 +60,11 @@ export function AgentChangesSection({ client, onChanged }: { client: DaemonClien
             badge={undone ? <Badge>undone</Badge> : undefined}
             description={[formatAgo(change.at_unix_ms) && `${formatAgo(change.at_unix_ms)} ago`, ...details].filter(Boolean).join(" · ")}
           >
-            <button onClick={() => void undo(change)} disabled={undone || busy !== null} aria-label={`Undo: ${undoLabel(change)}`}>
-              <Undo2 aria-hidden="true" /> Undo
-            </button>
+            <Tooltip text={undoLabel(change)}>
+              <button onClick={() => void undo(change)} disabled={undone || busy !== null}>
+                <Undo2 aria-hidden="true" /> Undo
+              </button>
+            </Tooltip>
           </Row>
         );
       })}

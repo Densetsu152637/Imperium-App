@@ -1,7 +1,6 @@
 // The Settings sidebar: four groups, at most 16 entries, and every section reachable.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { SECTION_ICONS, SECTION_PANES, SETTINGS_PAGES, SETTINGS_SECTIONS, settingsPages } from "../src/settings/sections.ts";
@@ -22,12 +21,4 @@ test("a section that is not available is left out, and so is a page with none", 
   const pages = settingsPages((part) => part !== "servers" && !part.startsWith("config:web") && part !== "config:github");
   assert.ok(!pages.some((page) => page.label === "Web and GitHub"));
   assert.deepEqual(pages.find((page) => page.label === "Phone, servers and API")?.parts, ["config:phone", "api"]);
-});
-
-test("the settings panes use no native title tooltips", () => {
-  const folder = new URL("../src/settings/", import.meta.url);
-  for (const name of readdirSync(folder).filter((file) => file.endsWith(".tsx"))) {
-    const source = readFileSync(new URL(name, folder), "utf8");
-    assert.doesNotMatch(source, /<(button|span|div|input|a|label|code)\b[^>]*\stitle=/, name);
-  }
 });
