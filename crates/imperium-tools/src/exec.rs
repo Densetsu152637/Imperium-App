@@ -150,6 +150,15 @@ pub(crate) async fn run_command(
     .await?;
     drop(foreground);
     if let Some(lingering) = output.lingering {
+        // What is left may still change the project: watched as a background command is.
+        let watched = crate::project_hooks::background(workspace.root());
+        let left = lingering.clone();
+        tokio::spawn(async move {
+            while left.alive() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            drop(watched);
+        });
         workspace.processes().keep(lingering);
     }
     let status = match (&output.limited, output.code) {
