@@ -420,7 +420,9 @@ pub(super) async fn run_escalating(
     // What routing falls back to when nothing fits. It is an escalation target only when it is
     // also a real table row; the fallback itself is never accepted as a route.
     let mut failed_spec = agent.model.spec.clone();
-    let mut failed_local = agent.model.local;
+    // A local model placed on a pool worker reads as not local; its work still stays off a
+    // hosted model.
+    let mut failed_local = agent.model.local || agent.model.kind.starts_with("pool");
     let own_model = agent.model.clone();
     // Only a native subagent is continued here: a harness one needs its frame.
     let native = agent.ratio.is_none();
@@ -505,7 +507,7 @@ pub(super) async fn run_escalating(
             &report,
         );
         failed_spec = spec;
-        failed_local = next.model.local;
+        failed_local = next.model.local || next.model.kind.starts_with("pool");
         report = run_subagent(next.pausable(), text, None, false).await;
     }
     if let Some(words) = critic {

@@ -51,7 +51,9 @@ impl Agent {
             .map(|critic| critic.model)
             .collect();
         used.insert(self.model.spec.clone());
-        let confined = self.model.local || (self.labelled | self.shared.labels_of(&self.id)) != 0;
+        let confined = self.model.local
+            || self.model.kind.starts_with("pool")
+            || (self.labelled | self.shared.labels_of(&self.id)) != 0;
         self.shared
             .catalog
             .iter()

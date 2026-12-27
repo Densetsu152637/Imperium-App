@@ -453,7 +453,9 @@ impl Agent {
                 if fits {
                     routed.model = self.model.clone();
                     deadline_note(&routed.model.spec, &def.name, &mut file_notes);
-                } else if self.model.local && !routed.model.local {
+                } else if (self.model.local || self.model.kind.starts_with("pool"))
+                    && !routed.model.local
+                {
                     return Err(from_file(named_rule.refusal(
                         &self.model.spec,
                         "it is the session's local model, which the file inherits and which does \
