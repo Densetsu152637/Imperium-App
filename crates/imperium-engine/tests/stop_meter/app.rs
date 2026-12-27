@@ -190,7 +190,19 @@ fn spawn(
     local: Option<Arc<Runtime>>,
     max_steps: u32,
 ) -> Session {
+    spawn_compacting(dir, id, model, local, max_steps, None)
+}
+
+fn spawn_compacting(
+    dir: &std::path::Path,
+    id: &str,
+    model: ResolvedModel,
+    local: Option<Arc<Runtime>>,
+    max_steps: u32,
+    auto_compact_at: Option<f64>,
+) -> Session {
     Session::spawn(SessionConfig {
+        auto_compact_at,
         model: Some(model),
         local: local.map(|runtime| runtime as Arc<dyn LocalModels>),
         max_steps,
@@ -372,7 +384,10 @@ async fn a_preflight_summary_is_sent_under_a_one_call_cap() {
     let (wire, url) = serve(&[]).await;
     let dir = tempfile::tempdir().unwrap();
     // One model call a turn: the App's own cap.
-    let session = spawn(dir.path(), "preflight", hosted(&url, 40_000), None, 1);
+    // The summary before a call is the App's at its default `context.auto_compact_at`; without
+    // it the context guarantee gives up old messages and asks no model.
+    let model = hosted(&url, 40_000);
+    let session = spawn_compacting(dir.path(), "preflight", model, None, 1, Some(0.85));
     let mut in_turn = Vec::new();
     for _ in 0..10 {
         let before = wire.sent().len();

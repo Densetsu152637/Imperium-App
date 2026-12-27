@@ -76,7 +76,9 @@ fn start(
             model: "model".into(),
             pricing: None,
             local: false,
-            context_window: Some(10_000),
+            // The built-in tools and the system prompt take about 7,000 tokens: the third read
+            // is the one that crosses 0.85 of this window.
+            context_window: Some(12_000),
             kind: "openai".into(),
             reasoning: None,
         }),
