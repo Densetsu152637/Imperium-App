@@ -420,6 +420,10 @@ impl Agent {
     /// The state a turn's steps share, set up as the turn's first model call is about to be
     /// made.
     fn begin_run(&mut self) -> TurnRun {
+        // A session without a context index has no manifest to fit, and is measured here.
+        if self.lean.get().is_none() {
+            self.settle_fixed(None);
+        }
         let (tools, tool_texts) = self.offered_tools();
         self.last_tools.clone_from(&tools);
         self.asked_this_turn = 0;
@@ -702,6 +706,11 @@ impl Agent {
         self.emit(self.with_growing_window(breakdown));
         if let Some(usage) = completion.usage.filter(|usage| usage.prompt_tokens > 0) {
             self.last_reported = Some((self.messages.len(), usage.prompt_tokens));
+            let accepted = self
+                .accepted_prompts
+                .entry(self.model.spec.clone())
+                .or_default();
+            *accepted = (*accepted).max(usage.prompt_tokens);
         }
     }
 

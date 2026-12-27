@@ -49,6 +49,11 @@ impl TurnRequests {
         )
     }
 
+    /// How many summary calls the turn has left.
+    pub(super) fn summaries_left(&self) -> u32 {
+        ladder::MAX_SUMMARY_CALLS.saturating_sub(self.summaries.load(Ordering::SeqCst))
+    }
+
     pub(super) fn summary_asked(&self) {
         self.summaries.fetch_add(1, Ordering::SeqCst);
     }
@@ -739,7 +744,6 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
         }
         // A refused size is for the caller to fit to, while nothing of a reply was streamed.
         if let Ended::Done(Err(error)) = &ended
-            && req.entry.model.local
             && error.is_prompt_too_large()
             && counts.deltas.load(Ordering::SeqCst) == 0
         {

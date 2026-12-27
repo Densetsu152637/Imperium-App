@@ -53,6 +53,7 @@ mod effort_policy;
 mod ejection;
 mod fork;
 mod guarantee;
+mod lean;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
@@ -320,6 +321,14 @@ pub(crate) struct Agent {
     /// limit from then on, when smaller than the planned one, until the runtime plans a
     /// different window (the model was restarted with a new pool).
     learned_window: Option<(String, u64, Option<u64>)>,
+    /// The windows hosted providers reported in refusals, by model spec, for this session.
+    hosted_windows: HashMap<String, u64>,
+    /// The largest prompt each model accepted, by spec: a hint where its window is unknown.
+    accepted_prompts: HashMap<String, u64>,
+    /// The assumed window of an unknown-window model while a summary is offered.
+    assumed_window: Option<u64>,
+    /// The assumed window a summary was last offered at.
+    summary_offered_at: u64,
     /// The instruction files the conversation holds; read from it on first use.
     instructions: Option<instructions::Tracker>,
     /// Whether the latest tool call succeeded (only successful file calls load instruction
@@ -417,6 +426,9 @@ pub(crate) struct Agent {
     /// Reactive tool loading: whether the agent's deferred
     /// tools are numerous enough to be worth a loader; decided once.
     loader_worth: std::sync::OnceLock<bool>,
+    /// Whether a persistent agent's fixed context was over its share of a small window at its
+    /// first request; unset until then ([`Agent::settle_fixed`]).
+    lean: std::sync::OnceLock<bool>,
     /// Whether `activate_plugin` stays offered for the whole session; decided once.
     plugin_loader: std::sync::OnceLock<bool>,
     /// The fixed description of `tool_search`; written once.
@@ -739,6 +751,10 @@ impl Agent {
             rules_lost: 0,
             compact_skip_noticed: false,
             learned_window: None,
+            hosted_windows: HashMap::new(),
+            accepted_prompts: HashMap::new(),
+            assumed_window: None,
+            summary_offered_at: 0,
             instructions: None,
             last_tool_ok: std::sync::atomic::AtomicBool::new(false),
             dispatch_gate: Mutex::new(None),
@@ -774,6 +790,7 @@ impl Agent {
             fork: None,
             named: None,
             loader_worth: std::sync::OnceLock::new(),
+            lean: std::sync::OnceLock::new(),
             plugin_loader: std::sync::OnceLock::new(),
             search_text: std::sync::OnceLock::new(),
             loaded_tools: Mutex::new(Vec::new()),

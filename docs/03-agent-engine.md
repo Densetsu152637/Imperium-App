@@ -556,6 +556,13 @@ once for each model the agent has, and follows a model switch at the turn bounda
 `on` or `off` wins on every window. With it off nothing changes: the tools sent are byte-identical
 to before and dispatch is exactly as it was.
 
+A persistent agent on a window of 65,536 tokens or fewer goes further when its system prompt,
+tools and load manifest take more than 35% of the window at its first request: `list_dir`, `glob`,
+`run_script` and `activate_plugin` are deferred too, and the manifest drops suggestions,
+documentation pointers and then the list of other rules (required rules stay). A notice says what
+changed, and a share still exceeded warns on the agent's status
+([record](journeys/environments/ENV-07-fixed-context-record.md)).
+
 **The threshold.** In a measured session with the usual integrations the full list took 10,684
 tokens, the system prompt 3,033 and loaded workflow references 9,978: 23,695 tokens before any
 work. A [compaction](#switching-models-and-compaction) aims at 60% of the budget, which is 51% of
@@ -1720,6 +1727,23 @@ effort](04-models-and-routing.md#reasoning-effort) (`session.control` `set_effor
 when the session's model cannot reason. The desktop has a model picker, and an effort selector
 beside it for models that can reason, in the session footer
 ([07](07-desktop-ui.md#environments-and-sessions-implemented)).
+
+**Summary requests.** A summary is asked in parts, each sized to the window of the model that
+reads it and each carrying the summary so far: at most the summary calls the turn has left (six
+for `/compact` and a model switch). Tool results and long messages are cut harder until the
+transcript fits. An empty reply is asked again once, counted as a call. The transcript is data:
+role headings and closing tags inside messages are escaped, and the summariser is told that a
+summary never carries approvals and must keep the user's restrictions. The stored block says a
+model wrote it; blocks written by earlier releases still read.
+
+**Unknown windows and hosted refusals.** A model with no known window is given an assumed one
+(32k tokens, or the largest prompt it has accepted) that can only start a summary, never trim,
+drop or block. A hosted provider's context-length refusal (OpenAI-compatible or Anthropic wording)
+is recovered like a local one: the reported window, if at least 4096 tokens, is kept for the
+session, the conversation is shrunk and the call is sent once more.
+
+**Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
+kept and the notice names the same file: no second copy is written.
 
 ## Queueing and steering
 

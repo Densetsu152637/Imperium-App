@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use imperium_api::{ChatMessage, truncate_chars};
 
 use super::{
-    BELOW_TRIGGER_PERCENT, ITEM_SEP, MAX_SUMMARY_TOKENS, MIN_SUMMARY_TOKENS, PINNED_CLOSE,
-    PINNED_HEAD, SUMMARY_INTRO, TARGET_PERCENT,
+    BELOW_TRIGGER_PERCENT, ITEM_SEP, MAX_SUMMARY_TOKENS, MIN_SUMMARY_TOKENS, OLD_SUMMARY_INTRO,
+    PINNED_CLOSE, PINNED_HEAD, SUMMARY_INTRO, TARGET_PERCENT,
 };
 use crate::agent::effective_call;
 use crate::breakdown::{Category, PART_SEPARATOR, Spans, estimate_tokens, restored_spans};
@@ -533,7 +533,10 @@ pub(crate) fn earlier_summary<'a>(
         return "";
     };
     let block = summary_part(1, content, spans.get(&1));
-    let Some(inner) = block.strip_prefix(SUMMARY_INTRO) else {
+    let Some(inner) = block
+        .strip_prefix(SUMMARY_INTRO)
+        .or_else(|| block.strip_prefix(OLD_SUMMARY_INTRO))
+    else {
         return "";
     };
     // The engine's blocks follow the text, whose own tags are broken ([`defang`]).

@@ -26,6 +26,11 @@ const CORE_TOOLS: [&str; 16] = [
     crate::board::BOARD_POST,
 ];
 
+/// The core tools a lean persistent agent (`Agent::is_lean`) loads on demand too: the file
+/// and command tools it keeps can do their work.
+pub(in crate::agent) const RARE_CORE_TOOLS: [&str; 4] =
+    ["list_dir", "glob", "run_script", ACTIVATE_PLUGIN];
+
 /// What the system prompt says about the two loader tools while loading is on.
 pub(in crate::agent) const LOADER_SENTENCE: &str = "Tools that are not in your tool list are used in two steps: tool_search finds them and shows their parameters, and call_tool runs one by name with those arguments.";
 

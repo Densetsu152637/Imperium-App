@@ -28,6 +28,8 @@ pub(crate) struct Shared {
     pub max_steps: u32,
     pub loop_guard: crate::LoopGuardConfig,
     pub auto_compact_at: Option<f64>,
+    /// A long-lived session ([`super::SessionConfig::auto_compact`]): a persistent agent's.
+    pub long_lived: bool,
     /// The harness aids for small models (`[harness]`).
     pub harness: imperium_config::HarnessSettings,
     /// Describing images for models that cannot see them (`[attachments]`).

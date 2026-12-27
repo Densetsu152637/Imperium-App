@@ -128,7 +128,10 @@ impl Agent {
             .filter(|core| !core.is_empty())
         {
             Some(core) => core.to_vec(),
-            None => core_names(),
+            None => core_names()
+                .into_iter()
+                .filter(|name| !(self.is_lean() && RARE_CORE_TOOLS.contains(&name.as_str())))
+                .collect(),
         }
     }
 
@@ -140,7 +143,7 @@ impl Agent {
             .filter(|core| !core.is_empty())
         {
             Some(core) => core.iter().any(|tool| tool == name),
-            None => is_core(name),
+            None => is_core(name) && !(self.is_lean() && RARE_CORE_TOOLS.contains(&name)),
         }
     }
 

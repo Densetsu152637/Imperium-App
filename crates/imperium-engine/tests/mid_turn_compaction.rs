@@ -22,6 +22,8 @@ const SUMMARY: &str = "Summary: the agent read a.txt several times.";
 #[derive(Default)]
 struct Fake {
     requests: Mutex<Vec<Value>>,
+    /// The summariser replies with nothing.
+    empty_summaries: bool,
 }
 
 impl Fake {
@@ -73,7 +75,7 @@ async fn serve(fake: Arc<Fake>, finish_on_summary: bool) -> String {
                 let reply = if is_summary(&body) {
                     format!(
                         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                        json!({"choices": [{"delta": {"content": SUMMARY}}]}),
+                        json!({"choices": [{"delta": {"content": if fake.empty_summaries { "" } else { SUMMARY }}}]}),
                         json!({"choices": [], "usage": {"prompt_tokens": 700, "completion_tokens": 40}})
                     )
                 } else if (summarised && finish_on_summary) || fake.turns().len() > 8 {
@@ -474,4 +476,26 @@ async fn a_stop_during_a_compaction_sends_no_summary_request() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fake.summaries(), 0);
     assert_eq!(fake.turns().len(), turns, "no call while stopped");
+}
+
+#[tokio::test]
+async fn an_empty_summary_is_asked_again_once_and_the_turn_goes_on() {
+    let fake = Arc::new(Fake {
+        empty_summaries: true,
+        ..Fake::default()
+    });
+    let url = serve(Arc::clone(&fake), false).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "word ".repeat(1_500)).unwrap();
+    let session = start(&url, dir.path(), Some(0.85));
+
+    let events = turn(&session, "read a.txt until you are done").await;
+
+    // One retry, and never more than the turn's three summary calls.
+    assert!((2..=3).contains(&fake.summaries()), "{}", fake.summaries());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnCompleted { .. }))
+    );
 }

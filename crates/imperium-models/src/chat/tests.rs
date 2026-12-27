@@ -886,3 +886,25 @@ fn ignored_efforts_are_named_by_claude_version() {
         assert!(!ignores_effort(model), "{model}");
     }
 }
+
+#[test]
+fn hosted_overflow_wordings_are_recognised_with_their_limits() {
+    let status = |body: &str| ModelError::Status {
+        status: 400,
+        body: body.into(),
+        retry_after_s: None,
+    };
+    let openai = r#"{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens.","code":"context_length_exceeded"}}"#;
+    let anthropic = r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215000 tokens > 200000 maximum"}}"#;
+    let bare = r#"{"error":{"code":"context_length_exceeded"}}"#;
+    for (body, limit, prompt) in [
+        (openai, Some(128_000), None),
+        (anthropic, Some(200_000), Some(215_000)),
+        (bare, None, None),
+    ] {
+        let error = status(body);
+        assert!(error.is_context_overflow() && error.is_prompt_too_large());
+        assert_eq!(error.context_limit(), limit);
+        assert_eq!(error.refused_prompt_tokens(), prompt);
+    }
+}

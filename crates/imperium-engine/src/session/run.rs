@@ -250,6 +250,7 @@ fn build_shared(
         max_steps: config.max_steps,
         loop_guard: config.loop_guard,
         auto_compact_at: config.auto_compact_at,
+        long_lived: config.auto_compact,
         harness: config.harness,
         attachments: config.attachments,
         auto_permissions: config.auto_permissions,

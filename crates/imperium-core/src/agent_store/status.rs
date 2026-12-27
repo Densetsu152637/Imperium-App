@@ -18,6 +18,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 const SUMMARY_WARNING: u32 = 3;
 /// How the engine's notice of a failed summary begins (`agent/compaction.rs`).
 const SUMMARY_FAILED: &str = "the conversation could not be compacted: ";
+/// How the engine's notice of a fixed context over its share begins (`agent/lean.rs`).
+const FIXED_OVER: &str = "the fixed context is over its share of the window: ";
 
 /// What the events of one agent's session have said so far.
 #[derive(Debug, Default)]
@@ -27,6 +29,9 @@ struct Tracker {
     /// Requests waiting for the user: permissions, questions and plan reviews.
     asks: HashSet<(u8, u64)>,
     saved: Saved,
+    /// The engine's notice that the fixed context stays over its share of the window. Not
+    /// saved: a restarted agent is measured again.
+    fixed_over: Option<String>,
     /// The running step of the plan and the steps done and in total.
     plan: Option<(String, usize, usize)>,
     /// The status last announced.
@@ -112,6 +117,10 @@ impl Tracker {
                 self.saved.summary_failures = self.saved.summary_failures.saturating_add(1);
                 Some((Kind::Failure, message.clone(), None))
             }
+            SessionEvent::Notice { message } if message.starts_with(FIXED_OVER) => {
+                self.fixed_over = Some(message.clone());
+                None
+            }
             // The drop of old rounds is told in a notice (`compact/ladder.rs`).
             SessionEvent::Notice { message } if message.contains(" oldest messages") => {
                 Some((Kind::RoundsDropped, message.clone(), None))
@@ -149,7 +158,8 @@ impl Tracker {
             (State::Idle, None)
         };
         let warning = (self.saved.summary_failures >= SUMMARY_WARNING)
-            .then(|| "the conversation could not be summarised several times in a row".to_string());
+            .then(|| "the conversation could not be summarised several times in a row".to_string())
+            .or_else(|| self.fixed_over.clone());
         PersistentAgentStatus {
             state,
             reason,
@@ -400,6 +410,13 @@ mod tests {
     #[test]
     fn three_failed_summaries_warn_and_a_summary_clears_it() {
         let mut tracker = Tracker::default();
+        let over = SessionEvent::Notice {
+            message: format!("{FIXED_OVER}about 20000 tokens"),
+        };
+        tracker.apply(&over);
+        let warning = tracker.status(false, false).warning;
+        assert!(warning.is_some_and(|text| text.contains("20000 tokens")));
+        tracker.fixed_over = None;
         let failed = SessionEvent::Notice {
             message: format!("{SUMMARY_FAILED}no model"),
         };

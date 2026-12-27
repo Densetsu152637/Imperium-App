@@ -31,6 +31,9 @@ pub(super) struct Called {
     pub(super) reserved_output: Option<u32>,
 }
 
+/// The smallest window believed from a hosted refusal.
+const MIN_LEARNED_WINDOW: u64 = 4_096;
+
 /// How often one step's call has been sent again, and why.
 #[derive(Default)]
 struct Retries {
@@ -403,7 +406,7 @@ impl Agent {
         }
         // The server refused the prompt as larger than its context: learn the size it
         // reports, compact the conversation to it, and send the call again once.
-        if self.model.local && !retries.compacted && error.is_context_overflow() {
+        if !retries.compacted && error.is_context_overflow() {
             retries.compacted = true;
             if self.shrink_to_server(run, error).await {
                 return None;
@@ -438,7 +441,7 @@ impl Agent {
         None
     }
 
-    /// Answers a local server's context-overflow refusal: takes the `n_ctx` it reported as this
+    /// Answers a context-overflow refusal: takes the `n_ctx` it reported as this
     /// model's window (when it is smaller than what was planned) and the prompt size it counted
     /// as the conversation's, then compacts or trims the conversation against them. True when the conversation got smaller, so the call is worth
     /// sending again.
@@ -450,11 +453,23 @@ impl Agent {
             }
             let current = self.learned_for(&self.model);
             if current.is_none_or(|current| limit < current) {
-                self.learned_window = Some((
-                    self.model.model.clone(),
-                    limit,
-                    self.planned_for(&self.model),
-                ));
+                if self.model.local {
+                    self.learned_window = Some((
+                        self.model.model.clone(),
+                        limit,
+                        self.planned_for(&self.model),
+                    ));
+                } else if limit >= MIN_LEARNED_WINDOW {
+                    // A smaller figure from a remote endpoint is not believed.
+                    self.hosted_windows.insert(self.model.spec.clone(), limit);
+                    self.emit(SessionEvent::Notice {
+                        message: format!(
+                            "{} holds {limit} tokens, as its refusal says; that is planned with \
+                             for the rest of the session",
+                            self.model.spec
+                        ),
+                    });
+                }
             }
         }
         // The server counted the refused prompt: size the conversation by that, not by the
@@ -471,18 +486,19 @@ impl Agent {
         // that cannot be fitted stays as it is, and the refusal ends the turn.
         let _ = self.fit_without_model(&run.tool_texts);
         let mut after = self.context_tokens(&run.tool_texts);
-        if after >= before
-            && let Some(room) = self.context_room()
-        {
+        let room = self.context_room();
+        if after >= before && (room.is_some() || !self.model.local) {
             // The estimate may be under the limit where the server's count was not.
-            self.trim_to(after, room.target.min(after * 80 / 100));
+            let target = after * 80 / 100;
+            self.trim_to(after, room.map_or(target, |room| room.target.min(target)));
             after = self.context_tokens(&run.tool_texts);
         }
         let smaller = after < before;
         if smaller {
             self.emit(SessionEvent::Notice {
                 message: format!(
-                    "the local server refused the request as larger than its context{}; the conversation was shrunk from about {before} to about {after} tokens and the call starts again",
+                    "the {} refused the request as larger than its context{}; the conversation was shrunk from about {before} to about {after} tokens and the call starts again",
+                    if self.model.local { "local server" } else { "provider" },
                     error
                         .context_limit()
                         .map_or(String::new(), |limit| format!(" ({limit} tokens)")),

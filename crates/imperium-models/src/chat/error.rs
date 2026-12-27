@@ -130,6 +130,13 @@ pub struct CloudFailure {
     pub cost_unknown: bool,
 }
 
+/// The number that follows `before` in `text`.
+fn number_after(text: &str, before: &str) -> Option<u64> {
+    let tail = text.split(before).nth(1)?;
+    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 impl ModelError {
     /// Whether the provider refused for now (rate or usage limit, overload) rather than for
     /// good, so waiting and retrying can succeed.
@@ -152,12 +159,16 @@ impl ModelError {
         text.contains("Context size has been exceeded") || self.is_prompt_too_large()
     }
 
-    /// Whether llama.cpp refused the prompt alone as larger than its context, so only a smaller
+    /// Whether the provider refused the prompt alone as larger than the model's context (llama.cpp,
+    /// OpenAI-compatible and Anthropic wordings), so only a smaller
     /// prompt helps: dropping the output cap and sending it again would fail the same way.
     pub fn is_prompt_too_large(&self) -> bool {
         let text = self.to_string();
         text.contains("exceed_context_size_error")
             || text.contains("exceeds the available context size")
+            || text.contains("context_length_exceeded")
+            || text.contains("maximum context length is")
+            || text.contains("prompt is too long:")
     }
 
     /// The context size (`n_ctx`, in tokens) the server reported in a context-overflow refusal,
@@ -181,7 +192,16 @@ impl ModelError {
             let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
             digits.parse::<u64>().ok()
         };
-        from_json.or_else(from_text).filter(|limit| *limit > 0)
+        // OpenAI-compatible and Anthropic: "maximum context length is N tokens",
+        // "prompt is too long: M tokens > N maximum".
+        let hosted = || {
+            number_after(body, "maximum context length is ")
+                .or_else(|| number_after(body.split("prompt is too long:").nth(1)?, "> "))
+        };
+        from_json
+            .or_else(from_text)
+            .or_else(hosted)
+            .filter(|limit| *limit > 0)
     }
 
     /// The prompt size, in tokens, the server counted when it refused the prompt as larger than
@@ -205,7 +225,11 @@ impl ModelError {
             let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
             digits.parse::<u64>().ok()
         };
-        from_json.or_else(from_text).filter(|tokens| *tokens > 0)
+        // Anthropic: "prompt is too long: M tokens > N maximum".
+        from_json
+            .or_else(from_text)
+            .filter(|tokens| *tokens > 0)
+            .or_else(|| number_after(body, "prompt is too long: "))
     }
 
     /// What the gateway charged for a call that failed anyway (a charged `409`, a stream that

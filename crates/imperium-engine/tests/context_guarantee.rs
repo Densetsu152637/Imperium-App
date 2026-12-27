@@ -791,3 +791,44 @@ async fn a_blocked_queue_stays_blocked_over_a_restart() {
     assert_eq!(failures(&drain(&mut events).await), 0);
     assert_eq!(session.queue(None).unwrap().len(), 1);
 }
+
+/// One round that reads `f0.txt` in a window with `room` tokens beside the fixed part; the request
+/// sizes, the limit and the result the last request carried.
+async fn one_read(room: u64) -> (Vec<u64>, u64, String) {
+    let fixed = fixed_tokens().await;
+    let (window, limit) = window_for(fixed + room);
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|_: &[Value], before: usize| {
+        if before == 0 {
+            Reply::Read(vec!["f0.txt".into()])
+        } else {
+            Reply::Text("finished")
+        }
+    });
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), window, None, 300);
+    let events = turn(&session, RESTRICTION).await;
+    assert!(completed(&events), "the turn completed: {events:?}");
+    let turns = fake.turns();
+    let result = tool_texts(turns.last().unwrap()).remove(0);
+    (request_sizes(&events), limit, result)
+}
+
+#[tokio::test]
+async fn a_result_larger_than_the_room_left_is_cut_before_the_next_request() {
+    let (sizes, limit, result) = one_read(RESULT_TOKENS / 2).await;
+
+    assert!(result.starts_with("[spilled tool result]"), "{result}");
+    assert!(
+        sizes.iter().all(|size| *size <= limit),
+        "{sizes:?} of {limit}"
+    );
+}
+
+#[tokio::test]
+async fn a_result_smaller_than_the_room_left_is_appended_unchanged() {
+    let (_, _, result) = one_read(3 * RESULT_TOKENS).await;
+
+    assert_eq!(result.matches("word ").count() as u64, RESULT_TOKENS);
+}

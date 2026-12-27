@@ -40,7 +40,7 @@ impl Agent {
     /// need no model ([`Self::fit_without_model`]). A failure is a notice, and old tool results
     /// give way instead. When it is skipped because the
     /// system prompt, tools, and current task alone take most of the trigger, one notice says
-    /// so, once for the agent's lifetime (`compact_skip_noticed`), not once per turn. Right after
+    /// so, once until compacting can help again (`compact_skip_noticed`), not once per turn. Right after
     /// a required reference was loaded it waits for one more call while the conversation is
     /// within its budget: leaving the reference out again before the write it was loaded for
     /// would hold that write for good.
@@ -53,6 +53,7 @@ impl Agent {
             return;
         }
         let Some(window) = self.known_window(&self.model) else {
+            self.offer_summary(tools, at).await;
             return;
         };
         let headroom = self.reply_headroom();
@@ -113,6 +114,8 @@ impl Agent {
             }
             return;
         }
+        // The next time it would not help is told again.
+        self.compact_skip_noticed = false;
         if !compact::ladder::may_summarise(
             self.summary_calls.load(Ordering::SeqCst),
             self.summary_failures,
@@ -178,6 +181,40 @@ impl Agent {
     /// ([`compact::ladder::trim_rounds`]). The system prompt, the user's messages and pins, the
     /// calls, loaded skills, required references and the newest round stay. Returns the tokens
     /// freed.
+    /// A summary for a model whose window is unknown, at the trigger of an assumed one, once per
+    /// growth of it. The assumption is only a hint: it never trims, drops or blocks.
+    async fn offer_summary(&mut self, tools: &[(Category, String)], at: f64) {
+        let assumed = assumed_window(self.accepted_prompts.get(&self.model.spec).copied());
+        if assumed <= self.summary_offered_at
+            || self.context_tokens(tools) < compact::trigger_tokens(assumed, at, 0)
+            || !compact::ladder::may_summarise(
+                self.summary_calls.load(Ordering::SeqCst),
+                self.summary_failures,
+            )
+        {
+            return;
+        }
+        self.summary_offered_at = assumed;
+        self.assumed_window = Some(assumed);
+        let model = self.model.clone();
+        let trigger = compact::trigger_tokens(assumed, at, 0);
+        let fitted = self.fit_with(&model, false, Some(trigger)).await;
+        self.assumed_window = None;
+        match fitted {
+            Ok(fit) => {
+                if fit.compaction.is_some() {
+                    self.checkpoint();
+                }
+            }
+            Err(error) => {
+                self.summary_failures += 1;
+                self.emit(SessionEvent::Notice {
+                    message: format!("the conversation could not be summarised: {error}"),
+                });
+            }
+        }
+    }
+
     pub(super) fn trim_to(&mut self, tokens: u64, target: u64) -> u64 {
         let need = tokens.saturating_sub(target);
         if need == 0 {
@@ -240,6 +277,7 @@ impl Agent {
     pub(super) fn fit_manifest(&self, manifest: &mut imperium_workflow::LoadManifest) {
         let window = self.tool_window().unwrap_or(DEFAULT_WINDOW_TOKENS);
         manifest.fit(required_budget(window, manifest.core_tokens));
+        self.settle_fixed(Some(manifest));
         if !manifest.skipped.is_empty() || !manifest.demoted.is_empty() {
             self.emit(SessionEvent::Notice {
                 message: manifest_notice(manifest, window),
@@ -492,6 +530,7 @@ impl Agent {
             (Some(window), Some(learned)) => Some(window.min(learned)),
             (window, learned) => learned.or(window),
         };
+        let window = window.or(self.assumed_window);
         let Some(window) = window else {
             if force {
                 return Err(SwitchError::UnknownWindow(target.spec.clone()));
@@ -731,6 +770,11 @@ pub(super) fn reported_after_trim(
 
 /// Share of the model's window, in percent, that required workflow context may take; the rest
 /// of what the workflow names is suggested.
+/// The window taken for a model that has none known, after the largest prompt it accepted.
+fn assumed_window(accepted: Option<u64>) -> u64 {
+    accepted.unwrap_or(0).max(DEFAULT_WINDOW_TOKENS)
+}
+
 const CONTEXT_SHARE_PERCENT: u64 = 25;
 
 /// The tokens of required workflow context a session may be made to load: a share of its
@@ -776,6 +820,13 @@ mod trim_tests {
         );
         assert_eq!(reported_after_trim(Some((12, 1_000)), 2_500), Some((12, 0)));
         assert_eq!(reported_after_trim(None, 2_500), None);
+    }
+
+    #[test]
+    fn an_accepted_prompt_raises_the_assumed_window_to_at_least_its_size() {
+        assert_eq!(assumed_window(None), DEFAULT_WINDOW_TOKENS);
+        assert_eq!(assumed_window(Some(10_000)), DEFAULT_WINDOW_TOKENS);
+        assert_eq!(assumed_window(Some(90_000)), 90_000);
     }
 
     #[test]
