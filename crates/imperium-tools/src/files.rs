@@ -371,6 +371,7 @@ pub(crate) async fn write_file(
         return Ok(format!("wrote {} bytes to {shown}", content.len()));
     }
     let (full, _lock) = lock_target(workspace, path).await?;
+    crate::project_hooks::before_write(&full);
     let existed = tokio::fs::try_exists(&full).await.unwrap_or(false);
     if let Some(parent) = full.parent() {
         tokio::fs::create_dir_all(parent)
@@ -425,6 +426,7 @@ pub(crate) async fn edit_file(
         return Ok(with_syntax_note(out, &shown, &text, &replaced));
     }
     let (full, _lock) = lock_target(workspace, path).await?;
+    crate::project_hooks::before_write(&full);
     let mut file = open_checked(workspace, path, &full, false).await?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)

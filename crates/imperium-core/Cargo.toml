@@ -34,6 +34,7 @@ imperium-github = { version = "0.2.0", path = "../imperium-github" }
 imperium-ipc = { version = "0.2.0", path = "../imperium-ipc" }
 # The caps on every process the daemon starts (`limits.rs`) and the hidden `limit` subcommand.
 imperium-limits = { path = "../imperium-limits" }
+imperium-lsp = { path = "../imperium-lsp" }
 imperium-local = { version = "0.2.0", path = "../imperium-local" }
 imperium-mcp = { version = "0.2.0", path = "../imperium-mcp" }
 imperium-media = { version = "0.2.0", path = "../imperium-media" }

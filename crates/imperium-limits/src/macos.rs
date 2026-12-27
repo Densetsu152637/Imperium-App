@@ -133,7 +133,7 @@ impl Prepared {
             .unwrap_or_default();
         crate::lower_priority(self.spec.class, pgid);
         let interval = match self.spec.class {
-            Class::Cas | Class::Script | Class::Hook | Class::Lookup => FAST_POLL,
+            Class::Cas | Class::Script | Class::Hook | Class::Lookup | Class::Lsp => FAST_POLL,
             _ => POLL,
         };
         Ok((
@@ -158,6 +158,32 @@ pub(crate) struct UnitOs {
 }
 
 impl UnitOs {
+    /// Stops the process group (the kernel signals all of it at once, a forking child included)
+    /// and waits until its leader shows stopped.
+    pub(crate) fn freeze(&self, within: Duration) -> bool {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            self.signal_group(Signal::STOP);
+            if bsd_info(self.pgid).is_some_and(|info| info.pbi_status == STOPPED) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn thaw(&self) {
+        self.signal_group(Signal::CONT);
+    }
+
+    fn signal_group(&self, signal: Signal) {
+        if let Some(pgid) = Pid::from_raw(self.pgid) {
+            let _ = rustix::process::kill_process_group(pgid, signal);
+        }
+    }
+
     pub(crate) fn caps(&self) -> Caps {
         *self
             .caps
@@ -411,6 +437,9 @@ struct TreeSample {
     members: Vec<(i32, Option<u64>)>,
     unresolved: bool,
 }
+
+/// `SSTOP` of `sys/proc.h`.
+const STOPPED: u32 = 4;
 
 fn signal_checked(pid: i32, start: u64, signal: Signal) {
     if started(pid) == Some(start)

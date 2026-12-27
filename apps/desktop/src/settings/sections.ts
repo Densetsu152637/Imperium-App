@@ -1,6 +1,6 @@
 // The sections of the Settings window, their order and icons.
 
-import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
+import { FileCode, Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
 
 /**
  * The panes made of daemon settings (`config:<id>` in the sidebar), with their labels. Which
@@ -131,6 +131,7 @@ export const APP_SECTIONS: Section[] = [
   { id: "panels", label: "Panels", group: "Imperium" },
   { id: "mods", label: "Mods", group: "Imperium" },
   { id: "shortcuts", label: "Keyboard", group: "Imperium" },
+  { id: "editor", label: "Editor", group: "Imperium" },
   { id: "daemon", label: "Daemon", group: "Imperium" },
   { id: "updates", label: "Updates", group: "Imperium" },
   { id: "connectors", label: "Connectors", group: "Imperium" },
@@ -162,6 +163,7 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
   notifications: Bell,
   panels: PANELS_ICON,
   shortcuts: Keyboard,
+  editor: FileCode,
   daemon: Server,
   updates: Download,
   connectors: Plug,

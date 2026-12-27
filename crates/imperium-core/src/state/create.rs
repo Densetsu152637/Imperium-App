@@ -907,9 +907,8 @@ impl DaemonState {
         let (mut mcp, mcp_notices) = if eval.is_some() {
             (Vec::new(), Vec::new())
         } else {
-            crate::mcp::session_servers(&mcp_settings, project_dir_path, |name| {
-                self.secrets.load(name)
-            })
+            let held = crate::project_trust::verified(&self.paths, &mcp_settings, project_dir_path);
+            crate::mcp::session_servers(&held, project_dir_path, |name| self.secrets.load(name))
         };
         notices.extend(mcp_notices);
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.

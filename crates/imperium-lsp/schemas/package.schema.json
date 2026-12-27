@@ -1,0 +1,13 @@
+{
+  "$comment": "Written for Imperium; not copied from SchemaStore. Chosen by file name only.",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "maxLength": 214 },
+    "version": { "type": "string" },
+    "private": { "type": "boolean" },
+    "type": { "enum": ["module", "commonjs"] },
+    "scripts": { "type": "object", "additionalProperties": { "type": "string" } },
+    "dependencies": { "type": "object", "additionalProperties": { "type": "string" } },
+    "devDependencies": { "type": "object", "additionalProperties": { "type": "string" } }
+  }
+}

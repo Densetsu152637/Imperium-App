@@ -8,7 +8,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DaemonClient, SessionState } from "@imperium/client";
-import type { FileRoot, FilesListResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
+import type { LangCheckResult, LangStatusResult } from "@imperium/protocol";
+import type { Check } from "../editor/lang/builtinChecks.ts";
+import { pausedFound } from "../editor/lang/pausedList.ts";
+import type { FileRoot, FilesListResult, FilesBaselineResult, FileStat, FilesStatResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
 
 import {
   absolutePath,
@@ -42,6 +45,8 @@ export type CopyKind = "absolute" | "relative";
 export type FilesModel = {
   /** Whether a session is open, and the daemon is there to ask. */
   sessionId: string | null;
+  /** The built-in checks of a text (66/E10a), when the daemon is there. */
+  check?: Check;
   connected: boolean;
   rootsError: string | null;
   retryRoots(): void;
@@ -71,6 +76,10 @@ export type FilesModel = {
   open(root: number, path: string, line?: number, column?: number): void;
   refresh(): void;
   retry(): void;
+  /** The text of a file before the session changed it. */
+  baseline(root: number, path: string): Promise<FilesBaselineResult>;
+  /** What is at the path now, with its hash. */
+  stat(root: number, path: string): Promise<FileStat | undefined>;
   copy(kind: CopyKind): void;
   /** Whether *Reveal in folder* can run: only in the desktop app, through its own `reveal_file`. */
   canReveal: boolean;
@@ -101,6 +110,10 @@ const NOTHING: Held = { sessionId: null, roots: null, rootsError: null, shown: {
 export function useFiles({ session, client, active }: { session: SessionState | null; client: DaemonClient | null; active: boolean }): FilesModel {
   const sessionId = session?.summary.session_id ?? null;
   const connected = client !== null;
+  const check = useMemo<Check | undefined>(
+    () => (client ? (path, text) => client.call<LangCheckResult>("lang.check", { path, text }) : undefined),
+    [client],
+  );
   /** `files.*` are the user's own calls (caller.ts). */
   const own = useMemo(() => (client ? fileCaller(client) : null), [client]);
   const [held, setHeld] = useState<Held>(NOTHING);
@@ -156,6 +169,23 @@ export function useFiles({ session, client, active }: { session: SessionState | 
       live = false;
     };
   }, [active, own, sessionId, roots, rootsAttempt, update]);
+
+  // A project whose language servers are still paused says so again when its files are shown.
+  useEffect(() => {
+    if (!client || roots === null) return;
+    let live = true;
+    for (const root of roots) {
+      if (root.kind === "scratch") continue;
+      client
+        .call<LangStatusResult>("lang.status", { path: root.path })
+        .then((status) => live && status.paused && pausedFound(status.paused))
+        // An older daemon has no such method; there is then nothing to show.
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [client, roots]);
 
   /** Reads the file again, showing a loading state when it is not the one already on screen. */
   const read = useCallback(
@@ -343,6 +373,7 @@ export function useFiles({ session, client, active }: { session: SessionState | 
   return {
     sessionId,
     connected,
+    check,
     rootsError,
     retryRoots: () => setRootsAttempt((n) => n + 1),
     target,
@@ -362,6 +393,18 @@ export function useFiles({ session, client, active }: { session: SessionState | 
     open,
     refresh,
     retry: refresh,
+    baseline: useCallback(
+      (root: number, path: string) =>
+        own && sessionId
+          ? own.call<FilesBaselineResult>("files.baseline", { session_id: sessionId, root, path })
+          : Promise.reject(new Error("The daemon is not connected.")),
+      [own, sessionId],
+    ),
+    stat: useCallback(
+      async (root: number, path: string) =>
+        own && sessionId ? (await own.call<FilesStatResult>("files.stat", { session_id: sessionId, files: [{ root, path }], hash: true })).files[0] : undefined,
+      [own, sessionId],
+    ),
     copy,
     canReveal,
     onServer: client?.daemon?.server === true,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-projects-trust"
+description = "Enables the projects_trust command without any pre-configured scope."
+commands.allow = ["projects_trust"]
+
+[[permission]]
+identifier = "deny-projects-trust"
+description = "Denies the projects_trust command without any pre-configured scope."
+commands.deny = ["projects_trust"]
