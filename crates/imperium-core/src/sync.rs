@@ -853,6 +853,28 @@ api_key = { secret = "openrouter-api-key" }
     }
 
     #[test]
+    fn an_imported_rule_reaches_a_running_session_and_undo_takes_it_back() {
+        use imperium_policy::permissions::{RuleAction, Target};
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path(), "");
+        let session = state.permissions().for_session(None);
+        let target = Target::Command("ls all".into());
+        let file = "format = 1\n[permissions]\nallow = [\"Bash(ls *)\"]\n";
+        let (result, _) = import(&state, file, false).unwrap();
+        accept(&state, &result.proposals[0].id).unwrap();
+        assert_eq!(
+            session.evaluate("run_command", &target),
+            Some(RuleAction::Allow)
+        );
+        let change = crate::config_changes::list(&state)[0].id;
+        crate::config_changes::undo(&state, change).unwrap();
+        assert_ne!(
+            session.evaluate("run_command", &target),
+            Some(RuleAction::Allow)
+        );
+    }
+
+    #[test]
     fn accept_and_decline_can_be_undone_and_a_changed_value_refuses_accept() {
         let home = tempfile::tempdir().unwrap();
         let state = daemon(home.path(), "");
