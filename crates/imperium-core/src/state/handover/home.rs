@@ -1023,4 +1023,16 @@ mod tests {
         drop(first);
         assert!(Busy::take("s-busy").is_ok());
     }
+
+    #[tokio::test]
+    async fn an_older_far_side_gets_the_conversation_alone_and_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let plan = state.plan_files("s1", true, false).await.unwrap();
+        assert!(plan.taken.is_none());
+        assert!(plan.line.contains("does not take files"), "{}", plan.line);
+    }
 }

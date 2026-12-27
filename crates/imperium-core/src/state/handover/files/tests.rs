@@ -131,3 +131,41 @@ fn a_folder_without_git_carries_no_files() {
     let dir = tempfile::tempdir().unwrap();
     assert!(!carries_files(dir.path()));
 }
+
+#[test]
+fn a_repeat_after_a_rewrite_keeps_the_branch_and_says_where_it_starts() {
+    let t = trip(|far| std::fs::write(far.join("a.txt"), "far\n").unwrap());
+    let branch = "refs/heads/imperium/returned/s1-1";
+    let first = git(&t.home, &["rev-parse", branch]);
+    git(
+        &t.home,
+        &["commit", "--quiet", "--amend", "-m", "rewritten"],
+    );
+    let again = make_branch(&t.dir, "s1", false).unwrap();
+    assert_eq!(git(&t.home, &["rev-parse", branch]), first);
+    assert!(again.summary.contains("kept snapshot"), "{}", again.summary);
+}
+
+#[test]
+fn refused_files_are_an_error_and_write_nothing() {
+    let t = trip(|far| std::fs::write(far.join("a.txt"), "far\n").unwrap());
+    std::fs::write(t.dir.join("returned.bundle"), "not a bundle").unwrap();
+    assert!(make_branch(&t.dir, "s1", false).is_err());
+    assert_eq!(read(&t.home, "a.txt"), "one\n");
+}
+
+#[test]
+fn without_the_setting_no_files_are_taken_or_applied() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+        .settings()
+        .unwrap();
+    let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+    assert!(!state.handover_files_on());
+    assert!(
+        state
+            .far_put_files("s1", Epoch(1), 0, b"x", true, &[])
+            .is_err()
+    );
+    assert!(state.returned_files("s1", "apply").is_err());
+}
