@@ -140,3 +140,26 @@ async fn agents_generate_images_and_audio() {
         );
     }
 }
+
+#[test]
+fn video_is_offered_only_when_configured_and_asks_first() {
+    use imperium_api::ToolProvider;
+    let tools = |video| {
+        MediaTools::new(Arc::new(Media {
+            video,
+            ..Media::default()
+        }))
+    };
+    assert!(tools(None).specs().is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = dir.path().join("video.json");
+    std::fs::write(&workflow, r#"{"1": {"text": "{{prompt}}"}}"#).unwrap();
+    let url = Some("http://127.0.0.1:8188");
+    let video = imperium_media::Video::load(url, Some(&workflow), None, 30).unwrap();
+    let configured = tools(video);
+    assert_eq!(configured.specs()[0].name, "media_video");
+    let check = configured
+        .check("media_video", r#"{"prompt": "waves"}"#)
+        .unwrap();
+    assert!(check.ask, "{}", check.summary);
+}

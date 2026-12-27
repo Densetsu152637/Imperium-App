@@ -133,3 +133,11 @@ async fn images_that_are_not_project_images_are_refused() {
         assert!(call(&url, dir.path(), arguments).await.is_err(), "{image}");
     }
 }
+
+#[test]
+fn only_the_user_says_where_project_images_go() {
+    for key in ["comfyui_url", "workflow", "image_workflow"] {
+        let key = format!("media.video.{key}");
+        assert!(imperium_policy::settings::user_only(&key), "{key}");
+    }
+}
