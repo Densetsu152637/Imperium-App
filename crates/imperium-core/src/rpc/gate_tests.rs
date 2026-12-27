@@ -1249,3 +1249,26 @@ async fn a_capped_turn_does_not_open_a_full_mode_session() {
     session.set_permission_mode(imperium_api::PermissionMode::Default);
     assert!(!daemon.state.session_reaches_further(&id));
 }
+
+/// What an agent starts takes the agent's own fixed mode where that is the stricter one.
+#[test]
+fn a_launched_session_keeps_the_agents_fixed_mode() {
+    use imperium_api::PermissionMode::{Ask, Default};
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let (env, _) = daemon
+        .state
+        .environments()
+        .for_folder_marked(&folder.path().to_string_lossy(), true, None)
+        .unwrap();
+    let environments = daemon.state.environments();
+    let agent = environments.add_agent(&env.id, "Planner", None).unwrap();
+    let mode =
+        || crate::project_agent::launched_mode(&daemon.state, Some(&env.id), Some(&agent.id));
+    for (fixed, launched) in [("ask", Ask), ("full", Default), ("accept_edits", Default)] {
+        environments
+            .set_agent_run_settings(&env.id, &agent.id, Some(Some(fixed.into())), None)
+            .unwrap();
+        assert_eq!(mode().unwrap(), launched, "{fixed}");
+    }
+}
