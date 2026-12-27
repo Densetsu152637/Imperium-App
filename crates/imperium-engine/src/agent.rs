@@ -410,6 +410,9 @@ pub(crate) struct Agent {
     /// The tools whose parameters this agent has seen in a `tool_search` result or that it
     /// ran through `call_tool`.
     loaded_tools: Mutex<Vec<String>>,
+    /// The loaded tools put at the end of the tool list, in the order they were first loaded.
+    /// Only grows, so the list stays a prefix of the next request's.
+    appended_tools: Mutex<Vec<String>>,
     /// The tools whose parameters the model has seen first-hand since the last compaction
     /// (searched, run through `call_tool`, or already advised): schema advice is given once
     /// per tool, and again after a compaction removed the earlier result.
@@ -749,6 +752,7 @@ impl Agent {
             plugin_loader: std::sync::OnceLock::new(),
             search_text: std::sync::OnceLock::new(),
             loaded_tools: Mutex::new(Vec::new()),
+            appended_tools: Mutex::new(Vec::new()),
             schema_seen: Mutex::new(HashSet::new()),
             reported_tools: Mutex::new(HashSet::new()),
             call_started: std::sync::atomic::AtomicBool::new(false),

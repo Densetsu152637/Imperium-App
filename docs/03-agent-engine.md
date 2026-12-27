@@ -510,8 +510,8 @@ than in a sequential run.
 Every model call used to carry every tool schema the agent
 may use: 21 tools and 14,375 bytes of tool JSON for a headless root, a floor of about 4,500
 prompt tokens on each call of a small local model. With `harness.tool_loading` on, an agent is
-offered a small **fixed** list instead (5,328 bytes in the same run) and reaches every other
-tool on demand. The setting is `auto`, `on` or `off` in `[harness]`
+offered a small list instead (5,328 bytes in the same run, before the index below) and reaches
+every other tool on demand. The setting is `auto`, `on` or `off` in `[harness]`
 ([10](10-configuration.md)). `auto`, the default, is on for an agent whose own model runs on this
 machine with a **small context**: at most 65,536 tokens, or a window nobody knows. It is decided
 once for each model the agent has, and follows a model switch at the turn boundary. A setting of
@@ -526,11 +526,13 @@ leaves about 9,700 tokens for the task, the summary and the recent messages. Up 
 full list is therefore loaded on demand; above it, the list is offered whole.
 
 **What the agent sees** below the threshold: its file and command tools with full schemas, then
-`tool_search`, whose description names the built-in tools that are not listed, and `call_tool`;
+`tool_search`, whose description indexes the tools that are not listed, `call_tool`, and then the
+tools the agent has loaded;
 and one sentence in the system prompt that says how the two are used. Above it, or with `off`,
 it sees every tool and no such sentence.
 
-**The list.** The core tools in their usual order, then `tool_search`, then `call_tool`. The core
+**The list.** The core tools in their usual order, then `tool_search`, then `call_tool`, then each
+loaded tool. The core
 is `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` and `run_command`, and the
 loop's own protocol tools when the agent has them (`context_load`, `load_skill`,
 `activate_plugin`, `request_clarification`, `update_state`). Everything else of the agent's
@@ -539,9 +541,14 @@ delegation family, `keep_as_knowledge`, the knowledge and memory tools, built-in
 MCP servers' tools and activated plugins' tools. The universe is the list the agent would be
 offered with loading off (after the permission profile, shell lock, MCP and plugin allowlists,
 named-agent narrowing, `can_delegate`, `can_ask`, fork state and harness gating), recomputed at
-dispatch time for every call; the offered list is derived from it once and does not change within
-a session, through plugin activations, MCP servers connecting or changing their tools, compaction,
-initiative reviews and restarts. The exceptions are a model switch that changes the mode and a
+dispatch time for every call. The part of the offered list up to `call_tool` is derived from it
+once and does not change within a session. A tool shown by `tool_search` or run through
+`call_tool` is appended after it, in the order first loaded, with its schema, and is then called
+by its own name (`call_tool` still works); permission checks, hooks, approvals and narrowed Ratio
+frames judge that call like any other. The list and the system prompt are therefore only appended
+to, and **a load costs at most one prompt-cache miss**: the request after it carries a longer tool
+list, which precedes the messages. Plugin activations, MCP servers connecting or changing their
+tools, compaction and initiative reviews append nothing by themselves. The exceptions are a model switch that changes the mode and a
 permission change that removes a core tool (the shell lock removing `run_command`). An agent
 whose deferred catalog would hold fewer than three tools gets everything.
 
@@ -553,8 +560,15 @@ schemas, then up to ten more as `name: first sentence` lines; neither lists the 
 holds at most 8,000 bytes of schemas (the first, and every schema asked for by exact name, is
 always whole); the rest are listed in `more`. The result is JSON (`tools`, `more`, `unknown`
 with close names). It is read-only, needs no approval, and works in plan mode, in a question fork
-and during an initiative review. Its description is fixed when the session starts: one sentence
-and the names of the deferred built-in tools then.
+and during an initiative review. Its description is fixed when the session starts: the fixed
+sentences, one line for each deferred built-in tool then (name and first sentence, at most 100
+characters), and the MCP and plugin tools of that moment by name only (plain names, at most 1,500
+bytes of them). No text a server or plugin wrote enters it or the system prompt.
+
+**What the index costs.** Estimated from the tool definitions' source (30 deferred built-in
+tools): about 2,500 characters of index lines (about 640 tokens) against about 23,700 characters
+of full schemas (about 5,900 tokens), 11%. The target is at most 15%, which
+`tests/reactive_tools.rs` holds on the running list.
 
 **`call_tool(name, arguments)`** runs a tool of the universe. A call is dispatched in this order:
 (1) `call_tool` becomes an effective call, the inner name and arguments with the outer call's id,
@@ -585,8 +599,9 @@ turns, and appends to the summary a delimited `<loaded-tools>` block of the load
 the universe, most recently used first, at most 1,500 bytes: MCP and plugin tools by name only
 (their text is outside text), built-in tools with the first sentence of their description. An
 earlier compaction's block is dropped from the transcript before summarising, so blocks do not
-stack. The model gets full schemas again only through a new `tool_search`. **Subagents** get the
-fixed list of their own universe and start with the parent's loaded tools they also have. A
+stack. Appended tools stay in the tool list through a compaction, and a resumed session appends
+those of its `tools_loaded` events again. **Subagents** get the
+core list of their own universe and start with the parent's loaded tools they also have. A
 **named agent** whose file lists `tools` is offered exactly those, directly, with no loader. A
 **question fork** keeps its source's frozen list; `call_tool`'s inner name goes through the fork
 refusal. During an **initiative review** the loader tools are exempt from the review's limits and

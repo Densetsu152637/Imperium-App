@@ -117,9 +117,17 @@ impl Agent {
         // Offered whatever narrows the other tools (it only delivers the report), and ahead of
         // the outside tools, whose list may grow.
         if let Some(tool) = self.report_tool() {
-            let at = groups
+            // With loading on, loaded tools follow the loaders: the report tool stays before
+            // them, so loading one leaves the prefix as it was.
+            let at = specs
                 .iter()
-                .position(|group| *group != Category::ToolsBuiltin)
+                .position(|spec| spec.name == super::CALL_TOOL)
+                .map(|index| index + 1)
+                .or_else(|| {
+                    groups
+                        .iter()
+                        .position(|group| *group != Category::ToolsBuiltin)
+                })
                 .unwrap_or(groups.len());
             specs.insert(at, tool);
             groups.insert(at, Category::ToolsBuiltin);
