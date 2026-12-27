@@ -47,6 +47,8 @@ pub const BUILTIN_ORIGIN: &str = "builtin";
 /// One named subagent, as its file defines it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDef {
+    /// `machine`: the paired computer whose model runs it, or `here`.
+    pub machine: Option<String>,
     /// Kebab-case; what `spawn_agent`'s `agent` argument names.
     pub name: String,
     /// What the agent is for and when to use it.
@@ -334,12 +336,14 @@ pub fn parse(text: &str, origin: &str, path: &Path) -> Result<(AgentDef, Vec<Str
     let mut skills = Vec::new();
     let mut harness = None;
     let mut harness_settings = BTreeMap::new();
+    let mut machine = None;
     for (key, value) in fields {
         match key.as_str() {
             "name" => name = Some(scalar(&key, value)?),
             "description" => description = Some(scalar(&key, value)?),
             "model" => model = Some(scalar(&key, value)?),
             "tier" => tier = Some(scalar(&key, value)?),
+            "machine" => machine = Some(scalar(&key, value)?.trim().to_string()),
             // A repeated `skills` key adds to the earlier items (the YAML reader already folds
             // repeats, so this holds one value).
             "skills" => {
@@ -394,6 +398,7 @@ pub fn parse(text: &str, origin: &str, path: &Path) -> Result<(AgentDef, Vec<Str
         prompt,
         harness,
         harness_settings,
+        machine: machine.filter(|name: &String| !name.is_empty()),
         origin: origin.to_string(),
         path: path.to_path_buf(),
     };
@@ -488,6 +493,7 @@ pub fn builtin_profiles(packages: &[&str]) -> Vec<AgentDef> {
             prompt: String::new(),
             harness: Some(format!("ratio:user:{name}")),
             harness_settings: BTreeMap::new(),
+            machine: None,
             origin: BUILTIN_ORIGIN.to_owned(),
             path: PathBuf::new(),
         })
@@ -922,6 +928,14 @@ mod tests {
     }
 
     #[test]
+    fn a_file_names_a_machine_apart_from_a_models_placement() {
+        let text = "---\nname: far\ndescription: d\nmachine: desk\nplacement: cpu\n---\nBody\n";
+        let (agent, ignored) = parse(text, "user", Path::new("far.md")).unwrap();
+        assert_eq!(agent.machine.as_deref(), Some("desk"));
+        assert!(ignored.iter().any(|note| note.contains("placement")));
+    }
+
+    #[test]
     fn the_index_shortens_a_long_description_and_counts_the_agents_it_leaves_out() {
         let agent = |name: String, description: String| AgentDef {
             name,
@@ -935,6 +949,7 @@ mod tests {
             prompt: "p".into(),
             harness: None,
             harness_settings: BTreeMap::new(),
+            machine: None,
             origin: "user".into(),
             path: PathBuf::new(),
         };

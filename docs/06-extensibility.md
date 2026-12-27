@@ -533,7 +533,9 @@ You review code. Report only problems you can point to ...
   list or a YAML list; `model` is a model id or spec, or `inherit`; `tier` is `economy`,
   `specialist` or `frontier` (see below); `skills` is a comma list or a
   YAML list of skill names, each loaded through the skill loader when the agent starts (see
-  below). Any other key (`color`, `hooks`, ...) is ignored with one notice per file. The front matter is read as the YAML subset
+  below). `machine` names a paired pool worker, or `here`, for the local model calls; only your own
+  agent files are obeyed ([placement](15-mobile-and-remote.md#placing-subagents-on-workers)). Any
+  other key (`color`, `hooks`, ...) is ignored with one notice per file. The front matter is read as the YAML subset
   these files use (plain, quoted and block scalars, block and inline lists); malformed YAML skips
   the file with a notice.
 - **Sources, lowest precedence first, by name:** plugins' `agents/`, the user's
