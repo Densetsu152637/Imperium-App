@@ -510,7 +510,11 @@ pub(crate) fn scoped_set(
             let saved =
                 imperium_config::save_permission_lists(state.paths(), &settings, std::env::vars())
                     .map_err(|error| invalid(error.to_string()))?;
-            state.permissions().set_lists(&saved);
+            // The running lists are the file's with the team's laid over them, as `set` applies.
+            let mut live = (*state.settings()).clone();
+            live.permissions = saved;
+            imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+            state.permissions().set_lists(&live.permissions);
         }
         wire::RuleScope::Environment => {
             let id = params
@@ -552,24 +556,7 @@ pub(crate) fn add_rule(
     params: wire::PermissionAddRuleParams,
 ) -> Result<wire::PermissionAddRuleResult, ErrorObject> {
     validate_rule(&rule_from_wire(&params.rule)).map_err(invalid)?;
-    let environment_id = match (&params.environment_id, &params.session_id) {
-        (Some(id), _) => Some(id.clone()),
-        (None, Some(session_id)) => {
-            let session = state
-                .session(session_id)
-                .ok_or_else(|| invalid(format!("no session {session_id:?}")))?;
-            let environment = state.summary(&session).environment_id;
-            if environment.as_deref() == Some(UNSORTED_ENVIRONMENT) {
-                return Err(invalid(
-                    "this session is in no project, so there is nowhere to keep a rule for it \
-                     alone: allow this call only, or add a global rule in Settings",
-                ));
-            }
-            environment
-        }
-        (None, None) => None,
-    };
-    match environment_id {
+    match rule_environment(state, &params)? {
         Some(id) => {
             let env = state
                 .environments()
@@ -591,6 +578,61 @@ pub(crate) fn add_rule(
             })
         }
     }
+}
+
+/// The environment `add_rule` keeps the rule in: the one named or the session's, `None` for the
+/// global rules.
+fn rule_environment(
+    state: &DaemonState,
+    params: &wire::PermissionAddRuleParams,
+) -> Result<Option<String>, ErrorObject> {
+    Ok(match (&params.environment_id, &params.session_id) {
+        (Some(id), _) => Some(id.clone()),
+        (None, Some(session_id)) => {
+            let session = state
+                .session(session_id)
+                .ok_or_else(|| invalid(format!("no session {session_id:?}")))?;
+            let environment = state.summary(&session).environment_id;
+            if environment.as_deref() == Some(UNSORTED_ENVIRONMENT) {
+                return Err(invalid(
+                    "this session is in no project, so there is nowhere to keep a rule for it \
+                     alone: allow this call only, or add a global rule in Settings",
+                ));
+            }
+            environment
+        }
+        (None, None) => None,
+    })
+}
+
+/// Whether adding this rule would take away a saved deny rule for the same tool and pattern.
+pub(crate) fn replaces_a_deny(
+    state: &DaemonState,
+    params: &wire::PermissionAddRuleParams,
+) -> Result<bool, ErrorObject> {
+    let rule = rule_to_wire(&rule_from_wire(&params.rule));
+    if rule.action == wire::RuleAction::Deny {
+        return Ok(false);
+    }
+    let kept: Vec<wire::PermissionRule> = match rule_environment(state, params)? {
+        Some(id) => {
+            state
+                .environments()
+                .find(&id)
+                .map_err(|error| invalid(error.to_string()))?
+                .permissions
+                .rules
+        }
+        None => saved(state)?.rules.iter().map(rule_to_wire).collect(),
+    };
+    Ok(kept
+        .iter()
+        .map(|saved| rule_to_wire(&rule_from_wire(saved)))
+        .any(|saved| {
+            saved.action == wire::RuleAction::Deny
+                && saved.tool == rule.tool
+                && saved.pattern == rule.pattern
+        }))
 }
 
 /// Saves an environment's grants and rules, applies the rules to its running sessions, and

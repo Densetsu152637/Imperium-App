@@ -453,7 +453,9 @@ impl Agent {
                 if fits {
                     routed.model = self.model.clone();
                     deadline_note(&routed.model.spec, &def.name, &mut file_notes);
-                } else if self.model.local && !routed.model.local {
+                } else if (self.model.local || self.model.kind.starts_with("pool"))
+                    && !routed.model.local
+                {
                     return Err(from_file(named_rule.refusal(
                         &self.model.spec,
                         "it is the session's local model, which the file inherits and which does \
@@ -623,7 +625,9 @@ impl Agent {
         route_notes.extend(note);
         // The whole task on the worker: only one that reads, and only where its model would run.
         let remote = if args.run_there {
+            // The wire carries neither an agent file's instructions nor its tool list.
             if writes
+                || named.is_some()
                 || args.single_call
                 || sub_harness.is_some()
                 || report.is_some()

@@ -127,7 +127,7 @@ fn project_name(env: Option<&EnvironmentInfo>) -> &str {
 }
 
 /// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
-fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+pub(crate) fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
     // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
     if matches!(
         (a, b),

@@ -98,23 +98,14 @@ impl Header {
     }
 }
 
-fn rank(mode: PermissionMode) -> u8 {
-    match mode {
-        PermissionMode::Default => 1,
-        PermissionMode::Auto => 2,
-        PermissionMode::AcceptEdits => 3,
-        PermissionMode::Full => 4,
-        _ => 0,
-    }
-}
-
 /// The narrower of what the run started with and what its session has now.
 pub(crate) fn narrower(recorded: PermissionMode, now: PermissionMode) -> PermissionMode {
-    if rank(now) < rank(recorded) {
-        now
-    } else {
-        recorded
+    use PermissionMode::{AcceptEdits, Auto, Default};
+    // Neither of these two holds the other: only `default` is within both.
+    if matches!((recorded, now), (Auto, AcceptEdits) | (AcceptEdits, Auto)) {
+        return Default;
     }
+    crate::state::stricter(recorded, now)
 }
 
 #[cfg(test)]
@@ -194,9 +185,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         save(tmp.path(), &header()).unwrap();
         assert_eq!(load(tmp.path()).unwrap(), header());
-        use PermissionMode::{Ask, Default, Full};
+        use PermissionMode::{AcceptEdits, Ask, Auto, Default, DontAsk, Full, Plan};
         assert_eq!(narrower(Default, Full), Default);
         assert_eq!(narrower(Full, Ask), Ask);
+        assert_eq!(narrower(DontAsk, Plan), Plan);
+        assert_eq!(narrower(Ask, Plan), Plan);
+        assert_eq!(narrower(DontAsk, Ask), Plan);
+        assert_eq!(narrower(Auto, AcceptEdits), Default);
         assert!(dir(tmp.path(), "../x").is_none());
     }
 }

@@ -61,8 +61,11 @@ impl Connection {
             }),
             PermissionsAddRule::NAME => call::<PermissionsAddRule>(c.params.take(), |params| {
                 // Deny wins over ask and ask over allow, so a deny or ask rule only narrows and
-                // anyone may add one; an allow rule is the user's own.
-                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow {
+                // anyone may add one. An allow rule is the user's own, and so is an ask rule that
+                // would replace a saved deny for the same tool and pattern.
+                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow
+                    || crate::permissions::replaces_a_deny(&self.state, &params)?
+                {
                     self.user_only_widening(false, "add a permission rule")?;
                 }
                 crate::permissions::add_rule(&self.state, params)

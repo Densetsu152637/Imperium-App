@@ -433,7 +433,13 @@ async fn destructive_environment_calls_are_the_users() {
     };
     let mode = loosen("permission_mode", "auto");
     let effort = loosen("effort", "low");
+    let role = loosen("role", "Other instructions.");
+    let name = loosen("name", "Other");
+    let runtime = json!({"id": id, "runtime": {"kind": "local"}});
     for (method, params) in [
+        ("environments.agent_update", &role),
+        ("environments.agent_update", &name),
+        ("environments.update", &runtime),
         ("environments.agent_update", &mode),
         ("environments.agent_update", &effort),
         ("environments.remove_folder", &remove_folder),
@@ -1114,5 +1120,48 @@ async fn the_cli_agent_changes_that_widen_are_the_users() {
         let send = json!({"session_id": session_id, "text": "do it"});
         let refused = call(&mut other(&daemon), "session.send", send).await;
         assert_refused(&refused, "session.send");
+    }
+}
+
+#[tokio::test]
+async fn an_ask_rule_that_replaces_a_saved_deny_is_the_users() {
+    let daemon = daemon();
+    let mut mine = user(&daemon);
+    let rule = |action: &str| json!({"rule": {"tool": "run_command", "pattern": "make *", "action": action}});
+    call(&mut mine, "permissions.add_rule", rule("deny"))
+        .await
+        .expect("the user denies it");
+    let refused = call(&mut other(&daemon), "permissions.add_rule", rule("ask")).await;
+    assert_refused(&refused, "permissions.add_rule");
+    call(&mut mine, "permissions.add_rule", rule("ask"))
+        .await
+        .expect("the user may soften it");
+}
+
+#[tokio::test]
+async fn a_session_that_runs_without_asking_is_steered_by_the_user_alone() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let session = new_session(&mut mine, folder.path()).await;
+    call(
+        &mut mine,
+        "session.control",
+        json!({"session_id": session, "action": "set_permission_mode", "permission_mode": "full"}),
+    )
+    .await
+    .expect("the user chooses full");
+    for (method, params) in [
+        (
+            "session.send",
+            json!({"session_id": session, "text": "go on"}),
+        ),
+        (
+            "workflows.run",
+            json!({"session_id": session, "workflow": "std:none"}),
+        ),
+    ] {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
     }
 }

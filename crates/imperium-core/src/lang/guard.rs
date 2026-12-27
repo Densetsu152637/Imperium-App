@@ -10,7 +10,7 @@ use imperium_lsp::exec_files;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const FILE: &str = "lsp-approvals.json";
+use crate::state::protect::LANG_APPROVALS_FILE as FILE;
 /// A larger build file is compared by its size alone.
 const MAX_HASHED: u64 = 4 * 1024 * 1024;
 

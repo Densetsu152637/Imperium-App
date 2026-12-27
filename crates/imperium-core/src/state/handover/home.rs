@@ -940,8 +940,10 @@ impl DaemonState {
         for (name, content) in &far.files {
             if let Some(("agents", file)) = name.split_once('/')
                 && sent.files.get(name) != Some(content)
+                && let Some(record) =
+                    returned_agent(file, std::fs::read(agents.join(file)).ok(), content)
             {
-                write_flushed(&agents.join(file), content).map_err(say)?;
+                write_flushed(&agents.join(file), &record).map_err(say)?;
             }
         }
 
@@ -1049,6 +1051,79 @@ fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
     }
 }
 
+/// The parts of an agent's record that are its conversation and results. Everything else says
+/// what it may do and which model it uses, and is home's to say.
+const RETURNED_FIELDS: [&str; 12] = [
+    "conversation",
+    "program_calls",
+    "turn_started_ms",
+    "status",
+    "resumable",
+    "turns",
+    "messages",
+    "usage",
+    "cost_usd",
+    "plan",
+    "last_report",
+    "updated_at_ms",
+];
+
+/// What to keep of the agent record `file` that came back: home's record with the far
+/// conversation and results, or for an agent home does not know, one with no instructions,
+/// tool list or model choice of its own, under the limit of a turn. `None` for a file that is
+/// not an agent's record, or when home's own cannot be read.
+fn returned_agent(file: &str, home: Option<Vec<u8>>, far: &[u8]) -> Option<Vec<u8>> {
+    let Ok(Value::Object(mut far)) = serde_json::from_slice::<Value>(far) else {
+        return None;
+    };
+    let id = far.get("agent_id")?.as_str()?;
+    if file.strip_suffix(".json") != Some(id) {
+        return None;
+    }
+    let record = match home {
+        Some(home) => {
+            let Ok(Value::Object(mut home)) = serde_json::from_slice::<Value>(&home) else {
+                return None;
+            };
+            for field in RETURNED_FIELDS {
+                if let Some(value) = far.remove(field) {
+                    home.insert(field.into(), value);
+                }
+            }
+            // A report's schema is home's; what was submitted against it comes back.
+            if let (Some(Value::Object(report)), Some(Value::Object(sent))) =
+                (home.get_mut("report"), far.remove("report"))
+            {
+                for (key, value) in sent {
+                    if key != "schema" && key != "repairs" {
+                        report.insert(key, value);
+                    }
+                }
+            }
+            if far.get("turn_capped") == Some(&Value::Bool(true)) {
+                home.insert("turn_capped".into(), true.into());
+            }
+            home
+        }
+        None => {
+            for field in [
+                "named",
+                "chosen",
+                "frozen",
+                "pool",
+                "kind",
+                "harness",
+                "knowledge",
+            ] {
+                far.remove(field);
+            }
+            far.insert("turn_capped".into(), true.into());
+            far
+        }
+    };
+    serde_json::to_vec(&record).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1137,5 +1212,24 @@ mod tests {
         let plan = state.plan_files("s1", true, false).await.unwrap();
         assert!(plan.taken.is_none());
         assert!(plan.line.contains("does not take files"), "{}", plan.line);
+    }
+
+    #[test]
+    fn a_returned_agent_record_changes_no_rights() {
+        let home = br#"{"agent_id":"t1","model":"local","turn_capped":true,"named":{"name":"r","prompt":"p","tools":["read_file"]},"conversation":[]}"#;
+        let far = br#"{"agent_id":"t1","model":"hosted","turn_capped":false,"chosen":"hosted","named":{"name":"r","prompt":"other","tools":null},"conversation":[1]}"#;
+        let kept = returned_agent("t1.json", Some(home.to_vec()), far).unwrap();
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        let home: Value = serde_json::from_slice(home).unwrap();
+        for field in ["model", "turn_capped", "named"] {
+            assert_eq!(kept[field], home[field], "{field}");
+        }
+        assert_eq!(kept.get("chosen"), None);
+        assert_eq!(kept["conversation"], serde_json::json!([1]));
+        let new = returned_agent("t1.json", None, far).unwrap();
+        let new: Value = serde_json::from_slice(&new).unwrap();
+        assert_eq!((new.get("chosen"), new.get("named")), (None, None));
+        assert_eq!(new["turn_capped"], Value::Bool(true));
+        assert_eq!(returned_agent("ratio-key.sealed", None, far), None);
     }
 }

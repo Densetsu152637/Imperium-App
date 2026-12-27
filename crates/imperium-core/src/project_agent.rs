@@ -1591,12 +1591,21 @@ impl Launcher {
             };
             let options = SessionOptions {
                 background: true,
-                permission_mode: Some(match environment_id {
-                    Some(id) => {
-                        daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings)
-                    }
-                    None => imperium_api::PermissionMode::Default,
-                }),
+                // An agent fixed to a stricter mode keeps it in what it starts.
+                permission_mode: Some(launch_mode(
+                    match environment_id {
+                        Some(id) => {
+                            daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings)
+                        }
+                        None => imperium_api::PermissionMode::Default,
+                    },
+                    self.agent_id
+                        .as_deref()
+                        .and_then(|id| daemon.environments().find_agent_anywhere(id))
+                        .map(|(_, agent)| fixed_settings(&agent))
+                        .transpose()?
+                        .and_then(|(mode, _)| mode),
+                )),
                 started_by,
                 agent_id: self.agent_id.clone(),
                 ..SessionOptions::default()
@@ -1891,6 +1900,31 @@ mod report_tests {
 
 /// The mode and effort the agent is fixed to; `None` follows the global setting. A saved value
 /// this daemon does not know keeps the agent from starting rather than loosening it.
+/// The mode of a session an agent starts: the unattended one, or the agent's fixed mode where
+/// that is stricter.
+fn launch_mode(
+    unattended: imperium_api::PermissionMode,
+    fixed: Option<imperium_api::PermissionMode>,
+) -> imperium_api::PermissionMode {
+    fixed.map_or(unattended, |fixed| {
+        crate::state::stricter(unattended, fixed)
+    })
+}
+
+#[cfg(test)]
+mod launch_mode_tests {
+    use imperium_api::PermissionMode::{AcceptEdits, Ask, Default, Full, Plan};
+
+    #[test]
+    fn an_agents_stricter_mode_reaches_what_it_starts() {
+        assert_eq!(super::launch_mode(Default, Some(Ask)), Ask);
+        assert_eq!(super::launch_mode(Default, Some(Plan)), Plan);
+        assert_eq!(super::launch_mode(Default, Some(Full)), Default);
+        assert_eq!(super::launch_mode(Default, Some(AcceptEdits)), Default);
+        assert_eq!(super::launch_mode(Default, None), Default);
+    }
+}
+
 fn fixed_settings(
     agent: &EnvironmentAgent,
 ) -> Result<

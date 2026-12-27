@@ -134,6 +134,9 @@ struct AgentBook {
     /// one kept from before this list included, counts as written from it.
     #[serde(default)]
     own_suggestions: std::collections::BTreeSet<String>,
+    /// Ids of the suggestions recorded by a review that was shown issues or pull requests.
+    #[serde(default)]
+    from_forge: Vec<String>,
     /// Notes the agent proposed; none reaches a prompt until the user accepts it.
     #[serde(default)]
     note_proposals: Vec<PendingNote>,

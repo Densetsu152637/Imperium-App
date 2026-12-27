@@ -160,6 +160,7 @@ export const GATED_METHODS = [
   "notices.mark_read",
   "signing.pins",
   "signing.pin",
+  "phone.devices",
   "schedules.run",
   "schedules.list",
   "schedules.history",
