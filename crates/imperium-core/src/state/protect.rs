@@ -143,6 +143,10 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         &paths.data_dir().join("sessions").join("*.scopes"),
         imperium_policy::permissions::SCOPE_STORE_ADVICE,
     );
+    // A branch's waiting memory changes (MG/6): they become the user's memory when it is merged.
+    imperium_policy::permissions::refuse_access_under(
+        &paths.data_dir().join("sessions").join("*.memory"),
+    );
     // The harnesses a session's model wrote: the daemon checked each version as it was stored, and
     // reads it back as that version.
     imperium_policy::permissions::refuse_access_with(

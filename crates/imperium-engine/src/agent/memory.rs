@@ -15,10 +15,14 @@ const MAX_FOUND: usize = 8;
 
 impl Agent {
     pub(super) fn memory(&self) -> Result<&SessionMemory, String> {
-        self.shared
+        let memory = self
+            .shared
             .memory
             .as_ref()
-            .ok_or_else(|| "memory is disabled".to_string())
+            .ok_or_else(|| "memory is disabled".to_string())?;
+        // A branch sees what the shared memory holds now, under its own changes.
+        memory.store.refresh();
+        Ok(memory)
     }
 
     /// Who the history of memory names for a write by this agent's `tool`.

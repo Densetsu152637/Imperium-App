@@ -1426,7 +1426,7 @@ impl DaemonState {
                     load: self.load_view(),
                 }),
                 memory: (self.settings().memory.enabled && eval.is_none()).then(|| {
-                    SessionMemory {
+                    let mut memory = SessionMemory {
                         // The global store only; an environment's Memory.md lives in its working folder,
                         // outside the project, so a read-only session may write it (under the policy).
                         store: Store::new(self.paths.data_dir())
@@ -1457,7 +1457,18 @@ impl DaemonState {
                                 })
                                 .with_sink(environment, history)
                             }),
+                    };
+                    // A branch's writes wait in its overlay until it is merged (MG/6).
+                    if placement.branched_from.is_some() {
+                        let (store, environment) = imperium_memory::overlay::branch(
+                            self.paths.data_dir(),
+                            &id,
+                            memory.environment.take(),
+                        );
+                        memory.store = store;
+                        memory.environment = environment;
                     }
+                    memory
                 }),
                 max_steps: eval_flags
                     .as_ref()

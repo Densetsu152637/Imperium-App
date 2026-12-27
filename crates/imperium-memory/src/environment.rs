@@ -942,6 +942,10 @@ pub(crate) fn upsert_section(text: &str, name: &str, section: &str) -> (String, 
 }
 
 /// Where the section `name` is in `text`, heading to the next section; the first one of that name.
+pub(crate) fn text_of(text: &str, name: &str) -> Option<String> {
+    span_of(text, name).map(|span| text[span].to_string())
+}
+
 fn span_of(text: &str, name: &str) -> Option<Range<usize>> {
     spans(text)
         .into_iter()

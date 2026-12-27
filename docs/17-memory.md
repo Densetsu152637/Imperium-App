@@ -535,6 +535,22 @@ folder that holds a `Memory.md`, and line endings are not rewritten.
 - Without git, or if a commit fails, the write still happens; the daemon logs one warning and
   `memory.history` returns it.
 
+## Branch overlays (MG/6)
+
+A branched session writes memory to its own overlay (`<data>/sessions/<id>.memory/`), and reads the
+shared memory with its changes on top. Its subagents share it. Other sessions see only the shared
+memory. File tools and commands are refused the folder.
+
+`session.merge` applies the overlay, also for a branch that changed no file, works in its source's
+folders or whose source keeps no checkpoints; undo those with memory history. A file conflict or
+uncommitted files stop the whole merge and the overlay stays. A dry run names the changes. An entry
+changed in the shared memory since the branch read it is left waiting, not overwritten. Deleting the
+branch drops the overlay; archiving keeps it.
+
+Not yet there: the `memory.branch_writes = shared` setting, approving or dropping an overlay on its
+own, and a separate prompt for each change under `ask` (asking to merge is the approval). Apply
+skips the duplicate check of the write rules.
+
 ## PageRank experiment (MG/7)
 
 `fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.

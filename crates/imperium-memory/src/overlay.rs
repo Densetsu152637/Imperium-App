@@ -1,13 +1,15 @@
 //! A branch's memory changes, kept aside until they are applied (MG/6): one JSON file per changed
 //! global entry or `Memory.md` section under `<data>/sessions/<id>.memory/`, each with the shared
-//! text it was based on. This module only stores and applies them; diverting a branch's writes
-//! here and the merge hooks are not wired yet.
+//! text it was based on. A branch works on a copy of memory with these on top; diverting its
+//! writes here is [`branch`]; the daemon applies them when the branch is merged.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::environment::EnvironmentMemory;
+use crate::change::{Change, ChangeSink};
+use crate::environment::{self, EnvironmentMemory};
 use crate::{MemoryError, Scope, Store, io};
 
 /// One change waiting over the shared memory.
@@ -140,10 +142,179 @@ impl Overlay {
     }
 }
 
+/// The memory a branch works on: the shared memory with its waiting changes on top, kept as files
+/// under its overlay folder. What it writes there is recorded as waiting and nothing shared
+/// changes. Its archive of old sections is its own too, and goes with the overlay.
+#[derive(Debug)]
+pub struct Branch {
+    overlay: Overlay,
+    shared: Store,
+    environment: Option<EnvironmentMemory>,
+    lock: Mutex<()>,
+}
+
+/// The stores of the branch `session`, over the shared `environment` memory.
+pub fn branch(
+    data_dir: &Path,
+    session: &str,
+    environment: Option<EnvironmentMemory>,
+) -> (Store, Option<EnvironmentMemory>) {
+    let branch = Arc::new(Branch {
+        overlay: Overlay::new(data_dir, session),
+        shared: Store::new(data_dir),
+        environment,
+        lock: Mutex::new(()),
+    });
+    let sink: Arc<dyn ChangeSink> = branch.clone();
+    let mut store = Store::new(&branch.view()).with_sink(sink.clone());
+    store.branch = Some(branch.clone());
+    let own = branch.environment.as_ref().map(|_| {
+        EnvironmentMemory::new(branch.view().join(environment::FILE_NAME))
+            .with_sink(String::new(), sink)
+    });
+    branch.refresh();
+    (store, own)
+}
+
+impl Branch {
+    fn view(&self) -> PathBuf {
+        self.overlay.dir.join("view")
+    }
+
+    /// Makes the branch's files the shared memory as it is now plus what waits.
+    pub(crate) fn refresh(&self) {
+        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = self.rebuild() {
+            tracing::warn!(%error, "could not keep a branch's memory");
+        }
+    }
+
+    fn rebuild(&self) -> Result<(), MemoryError> {
+        let view = Store::new(&self.view());
+        let (Some(from), Some(to)) = (self.shared.dir(Scope::Global), view.dir(Scope::Global))
+        else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(to).map_err(|error| io(to, error))?;
+        for file in std::fs::read_dir(to)
+            .map_err(|error| io(to, error))?
+            .flatten()
+        {
+            std::fs::remove_file(file.path()).map_err(|error| io(&file.path(), error))?;
+        }
+        for file in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            if file.path().extension().is_some_and(|ext| ext == "md") {
+                std::fs::copy(file.path(), to.join(file.file_name()))
+                    .map_err(|error| io(&file.path(), error))?;
+            }
+        }
+        let waiting = self.overlay.list();
+        for change in waiting.iter().filter(|change| !change.section) {
+            let path = to.join(format!("{}.md", change.name));
+            match &change.text {
+                Some(text) => std::fs::write(&path, text).map_err(|error| io(&path, error))?,
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        view.write_index(Scope::Global)?;
+        if let Some(shared) = &self.environment {
+            let file = self.view().join(environment::FILE_NAME);
+            environment::write_atomic(&file, &shared.read())?;
+            let own = EnvironmentMemory::new(file);
+            for change in waiting.iter().filter(|change| change.section) {
+                own.set_section(&change.name, change.text.as_deref())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ChangeSink for Branch {
+    fn record(&self, change: &Change) {
+        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = Vec::new();
+        if change.scope == Scope::Global {
+            waiting.push(Waiting {
+                section: false,
+                name: change.entry.clone(),
+                base: change.before.clone(),
+                text: change.after.clone(),
+            });
+        } else {
+            let before = change.before.as_deref().unwrap_or_default();
+            let after = change.after.as_deref().unwrap_or_default();
+            let mut names: Vec<String> = environment::sections(before)
+                .into_iter()
+                .chain(environment::sections(after))
+                .map(|section| section.name)
+                .collect();
+            names.sort();
+            names.dedup();
+            for name in names {
+                let base = environment::text_of(before, &name);
+                let text = environment::text_of(after, &name);
+                if base != text {
+                    waiting.push(Waiting {
+                        section: true,
+                        name,
+                        base,
+                        text,
+                    });
+                }
+            }
+        }
+        for change in waiting {
+            if let Err(error) = self.overlay.put(change) {
+                tracing::warn!(%error, "could not keep a branch's memory");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::NewEntry;
+
+    #[test]
+    fn a_branch_writes_over_shared_memory_without_changing_it() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = Store::new(data.path());
+        let file = data.path().join("Memory.md");
+        let (store, environment) = branch(
+            data.path(),
+            "branch",
+            Some(EnvironmentMemory::new(file.clone())),
+        );
+        store
+            .save(NewEntry {
+                name: "shell".into(),
+                description: "the shell".into(),
+                kind: "user".into(),
+                scope: Scope::Global,
+                source: "test".into(),
+                body: "bash".into(),
+            })
+            .unwrap();
+        environment
+            .unwrap()
+            .set_section("Build", Some("## Build\n\nmake\n"))
+            .unwrap();
+        store.refresh();
+        assert!(store.get("shell").is_some() && shared.get("shell").is_none());
+        assert!(!file.exists());
+
+        let overlay = Overlay::new(data.path(), "branch");
+        let done = overlay
+            .apply(&shared, Some(&EnvironmentMemory::new(file.clone())), |_| {
+                true
+            })
+            .unwrap();
+        assert_eq!(done.applied.len(), 2, "{done:?}");
+        assert!(shared.get("shell").is_some() && file.exists());
+    }
 
     fn change(base: Option<&str>, text: Option<&str>) -> Waiting {
         Waiting {

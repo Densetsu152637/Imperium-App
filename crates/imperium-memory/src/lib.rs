@@ -447,6 +447,8 @@ pub enum MemoryError {
 pub struct Store {
     global: PathBuf,
     recorder: change::Recorder,
+    /// Set for a branch's store (MG/6).
+    branch: Option<std::sync::Arc<overlay::Branch>>,
 }
 
 impl Store {
@@ -455,10 +457,18 @@ impl Store {
         Store {
             global: data_dir.join("memory").join("global"),
             recorder: change::Recorder::default(),
+            branch: None,
         }
     }
 
     /// The store with its writes told to `sink`.
+    /// Brings a branch's files up to the shared memory; nothing for any other store.
+    pub fn refresh(&self) {
+        if let Some(branch) = &self.branch {
+            branch.refresh();
+        }
+    }
+
     pub fn with_sink(mut self, sink: std::sync::Arc<dyn change::ChangeSink>) -> Self {
         self.recorder.sink = Some(sink);
         self

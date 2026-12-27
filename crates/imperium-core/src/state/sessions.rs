@@ -528,6 +528,12 @@ impl DaemonState {
         };
         // So do its checkpoints: their refs in each repository and their records.
         crate::checkpoints::forget(self.paths.data_dir(), id);
+        // A deleted branch's waiting memory changes go with it (MG/6).
+        if let Err(error) =
+            imperium_memory::overlay::Overlay::new(self.paths.data_dir(), id).discard()
+        {
+            tracing::warn!(session = %id, %error, "could not drop the waiting memory changes");
+        }
         // And the branch point it kept for merging back.
         self.forget_branch_base(id, &placement, &recorded_base);
         // So does its scratch folder.
