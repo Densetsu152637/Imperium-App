@@ -784,8 +784,22 @@ fn meta_line(line: &str) -> Option<(String, String)> {
 /// The sections of `text` best matching `query`, best first, as entries of the
 /// [`Scope::Environment`](crate::Scope::Environment) scope, for `memory_search`.
 pub fn search(text: &str, query: &str, limit: usize) -> Vec<crate::Entry> {
+    search_with(None, text, query, limit)
+}
+
+/// [`search`] ranking with `cache` ([`crate::cache::Cache::environment`]), or with the term
+/// scorer when there is none or it cannot be used.
+pub fn search_with(
+    cache: Option<&crate::cache::Cache>,
+    text: &str,
+    query: &str,
+    limit: usize,
+) -> Vec<crate::Entry> {
     let entries = crate::graph::current(entries(text), &crate::today());
-    let mut scored: Vec<(f64, crate::Entry)> = crate::score(&entries, query)
+    let scores = cache
+        .and_then(|cache| cache.score(&entries, query))
+        .unwrap_or_else(|| crate::score(&entries, query));
+    let mut scored: Vec<(f64, crate::Entry)> = scores
         .into_iter()
         .zip(entries.iter().cloned())
         .filter(|(score, _)| *score > 0.0)

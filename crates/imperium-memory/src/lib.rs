@@ -7,6 +7,7 @@
 
 #![warn(unreachable_pub)]
 
+pub mod cache;
 pub mod change;
 pub mod consolidate;
 pub mod environment;
@@ -450,6 +451,8 @@ pub struct Store {
     recorder: change::Recorder,
     /// Set for a branch's store (MG/6).
     branch: Option<std::sync::Arc<overlay::Branch>>,
+    /// The FTS5 cache [`search`](Self::search) ranks with, when turned on.
+    cache: Option<cache::Cache>,
 }
 
 impl Store {
@@ -459,7 +462,15 @@ impl Store {
             global: data_dir.join("memory").join("global"),
             recorder: change::Recorder::default(),
             branch: None,
+            cache: None,
         }
+    }
+
+    /// This store ranking [`search`](Self::search) with the cache under `data_dir`
+    /// (`memory.search_cache`).
+    pub fn with_search_cache(mut self, data_dir: &Path) -> Self {
+        self.cache = Some(cache::Cache::global(data_dir));
+        self
     }
 
     /// The store with its writes told to `sink`.
@@ -543,7 +554,12 @@ impl Store {
     /// Entries matching `query`, best first.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Entry> {
         let entries = self.current();
-        let mut scored: Vec<(f64, Entry)> = score(&entries, query)
+        let scores = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.score(&entries, query))
+            .unwrap_or_else(|| score(&entries, query));
+        let mut scored: Vec<(f64, Entry)> = scores
             .into_iter()
             .zip(entries.iter().cloned())
             .filter(|(score, _)| *score > 0.0)

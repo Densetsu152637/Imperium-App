@@ -78,6 +78,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "memory.max_index_tokens",
     "memory.max_recall_tokens",
     "memory.recall",
+    "memory.search_cache",
     "memory.session_search",
     "memory.session_search_scope",
     "memory.write.environment",

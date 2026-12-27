@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use imperium_memory::cache::Cache;
 use imperium_memory::fused::{self, Spread};
 use imperium_memory::policy::Cloud;
 use imperium_memory::sessions::{SearchQuery, SearchScope, SessionIndex, SessionSource};
@@ -71,6 +72,40 @@ impl Arm for Current {
     fn search(&self, query: &str) -> Vec<Found> {
         let chosen = by_score(&self.0, score(&self.0, query));
         graph::with_contradictions(chosen, &self.0)
+            .iter()
+            .map(found)
+            .collect()
+    }
+}
+
+/// What `Store::search` does with `memory.search_cache` on.
+pub struct Cached {
+    pool: Vec<Entry>,
+    cache: Cache,
+    _dir: tempfile::TempDir,
+}
+
+impl Cached {
+    /// The arm with its cache built, and the cache's size in bytes.
+    pub fn new(pool: &[Entry]) -> (Self, u64) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cache = Cache::global(dir.path());
+        let pool = Current::new(pool).0;
+        cache.score(&pool, "").expect("build the cache");
+        let bytes = fs::metadata(cache.path()).expect("cache file").len();
+        let arm = Cached {
+            pool,
+            cache,
+            _dir: dir,
+        };
+        (arm, bytes)
+    }
+}
+
+impl Arm for Cached {
+    fn search(&self, query: &str) -> Vec<Found> {
+        let scores = self.cache.score(&self.pool, query).expect("the cache");
+        graph::with_contradictions(by_score(&self.pool, scores), &self.pool)
             .iter()
             .map(found)
             .collect()

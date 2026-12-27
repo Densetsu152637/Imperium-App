@@ -19,9 +19,9 @@ use std::time::Instant;
 use imperium_memory::Entry;
 use imperium_memory::fused::Spread;
 
-use arms::{Arm, Current, Fused, NOT_BUILT, Sessions, Term};
+use arms::{Arm, Cached, Current, Fused, NOT_BUILT, Sessions, Term};
 use data::{Query, SPLITS};
-use metrics::{NAMES, NDCG, Quality};
+use metrics::{NAMES, NDCG, NULL, Quality, RECALL_5};
 
 const SIZES: [usize; 2] = [600, 3000];
 const BASELINE: &str = "term-only";
@@ -63,7 +63,16 @@ fn text_bytes(pool: &[Entry]) -> u64 {
 
 fn memory_arms(pool: &[Entry]) -> Vec<Built> {
     let bytes = text_bytes(pool);
+    let start = Instant::now();
+    let (cached, size) = Cached::new(pool);
+    let cached = Built {
+        name: "cache",
+        arm: Box::new(cached),
+        seconds: start.elapsed().as_secs_f64(),
+        bytes: size,
+    };
     vec![
+        cached,
         built(BASELINE, bytes, || Box::new(Term(pool.to_vec()))),
         built("store", bytes, || Box::new(Current::new(pool))),
         built("fused", bytes, || {
@@ -287,6 +296,30 @@ fn two_runs_give_the_same_quality() {
     let first = quality_report(&evaluate(&SIZES[..1]).0);
     let second = quality_report(&evaluate(&SIZES[..1]).0);
     assert_eq!(first, second);
+}
+
+/// The bar `memory.search_cache` has to clear before it may be on by default.
+#[test]
+#[ignore = "the evaluation: run with --ignored"]
+fn the_cache_is_no_worse_than_the_baseline() {
+    check_inputs();
+    let rows = evaluate(&SIZES).0;
+    let mut worse = Vec::new();
+    for row in rows
+        .iter()
+        .filter(|row| row.arm == "cache" && row.split == "dev")
+    {
+        let base = baseline_of(&rows, row).expect("the baseline");
+        for (measure, slack) in [(NDCG, 0.02), (RECALL_5, 0.02), (NULL, 0.0)] {
+            let mean = |row: &Row| metrics::mean(&row.quality, measure);
+            if let (Some(had), Some(has)) = (mean(base), mean(row))
+                && has < had - slack - 1e-9
+            {
+                worse.push((row.size, row.kind.clone(), NAMES[measure], had, has));
+            }
+        }
+    }
+    assert!(worse.is_empty(), "{worse:?}");
 }
 
 #[test]
