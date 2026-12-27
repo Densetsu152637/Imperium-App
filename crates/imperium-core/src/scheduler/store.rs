@@ -229,8 +229,6 @@ impl TaskStore {
 pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
     if task.workflow.is_some() {
         Some("scheduled workflows are not built")
-    } else if task.budget.tokens.is_some() || task.budget.cost_usd.is_some() {
-        Some("token and cost budgets are not enforced yet")
     } else {
         None
     }

@@ -101,6 +101,8 @@ pub(crate) fn run(command: ScheduleCommand) -> anyhow::Result<()> {
         ScheduleCommand::List { json: false } => schedule::list(),
         ScheduleCommand::Run { id } => schedule::run(id),
         ScheduleCommand::Approve { id } => schedule::approve(id),
+        ScheduleCommand::PauseAll => schedule::kill_switch(true),
+        ScheduleCommand::Resume => schedule::kill_switch(false),
         ScheduleCommand::Runs {
             id,
             json,

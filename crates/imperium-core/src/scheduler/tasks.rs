@@ -16,7 +16,8 @@ use imperium_protocol::methods::{
 use imperium_protocol::session::SessionEvent;
 
 use super::auto::{
-    AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, TOO_MANY_DENIALS, Waiting, watch_run,
+    AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, RunBudget, TOO_MANY_DENIALS, Waiting,
+    watch_run,
 };
 
 use super::{
@@ -162,6 +163,7 @@ impl Scheduler {
             return Ok(true);
         }
         let why = match gate::may_start(&task) {
+            _ if self.paused() => Some("paused".to_string()),
             Err(reason) => Some(reason.to_string()),
             Ok(()) => store::refusal(&task).map(str::to_string),
         };
@@ -230,6 +232,9 @@ impl Scheduler {
         let Some(task) = self.tasks.get(&launched.id) else {
             return refused("the schedule was deleted".into());
         };
+        if self.paused() {
+            return refused("paused".into());
+        }
         if let Err(reason) = gate::may_start(&task) {
             return refused(reason.to_string());
         }
@@ -310,6 +315,8 @@ impl Scheduler {
         *lock(slot) = Some(Arc::clone(&session));
         let session_id = session.id().to_string();
         lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
+        let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));
+        lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
         if let Err(stop) = crate::budgets::check(daemon, session.id(), false) {
             return Outcome::new("budget_exceeded", truncate(&stop.message));
         }
@@ -330,6 +337,12 @@ impl Scheduler {
                     | SessionEvent::QuestionsAsked { request_id, .. } => {
                         lock(&pending).insert(*request_id);
                     }
+                    SessionEvent::ModelCallCompleted {
+                        usage, cost_usd, ..
+                    } => budget.add(
+                        usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                        cost_usd.unwrap_or(0.0),
+                    ),
                     SessionEvent::TurnCompleted {
                         usage, cost_usd, ..
                     } if root => {
@@ -383,6 +396,9 @@ impl Scheduler {
             Err(Halt::TooManyDenials) => stopped(TOO_MANY_DENIALS),
             Err(Halt::AutoUnavailable) => unavailable(),
         };
+        if budget.spent() && matches!(outcome.status, "completed" | "failed") {
+            outcome = Outcome::new("budget_exceeded", outcome.summary);
+        }
         let off = lock(&self.streaks).ended(&task.id, outcome.reason.as_deref());
         if off && let Err(error) = self.tasks.enable(daemon.environments(), &task.id, false) {
             tracing::warn!(schedule = %task.id, %error, "could not switch off the schedule");

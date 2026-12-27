@@ -1035,6 +1035,12 @@ impl imperium_engine::BudgetGate for CallGate {
         let Some(state) = self.state.upgrade() else {
             return BudgetVerdict::Go;
         };
+        if state
+            .scheduler()
+            .is_some_and(|scheduler| scheduler.over_budget(&self.session_id))
+        {
+            return BudgetVerdict::Blocked("this scheduled run has spent its budget".into());
+        }
         let environment = state
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);

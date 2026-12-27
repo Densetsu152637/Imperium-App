@@ -126,6 +126,16 @@ impl Connection {
                 call::<ApprovalRespond>(c.params.take(), |params: ApprovalRespondParams| {
                     // Approving is the user's own call, or a paired phone's (its `approve`
                     // scope); declining narrows, so anyone may.
+                    let scheduled = self.state.approvals().list().iter().any(|card| {
+                        card.id == params.id
+                            && card
+                                .session_id
+                                .as_deref()
+                                .is_some_and(|id| self.state.is_scheduled_session(id))
+                    });
+                    if scheduled {
+                        self.user_only_widening(false, "answer a scheduled run's request")?;
+                    }
                     if params.approve {
                         self.user_only_widening(true, "approve a request")?;
                         // A schedule is approved by the user, never by a paired phone.

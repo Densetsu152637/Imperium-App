@@ -152,6 +152,10 @@ pub struct Scheduler {
     /// The classifier models an `auto` run may rely on.
     measured: Mutex<Vec<String>>,
     streaks: Mutex<auto::Streaks>,
+    /// Present while every schedule is paused, so that a restart keeps the pause.
+    pause_flag: std::path::PathBuf,
+    /// What each running task's session may still spend, by session id.
+    spending: Mutex<HashMap<String, std::sync::Arc<auto::RunBudget>>>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -233,6 +237,8 @@ impl Scheduler {
         let scheduler = Arc::new(Scheduler {
             approvals,
             cards: Mutex::default(),
+            pause_flag: folder.join("paused"),
+            spending: Mutex::default(),
             calls: std::sync::Arc::new(auto::CallFile::new(folder.join("auto-calls.jsonl"))),
             measured: Mutex::new(
                 imperium_engine::scheduled::MEASURED_CLASSIFIERS
@@ -465,6 +471,39 @@ impl Scheduler {
         lock(&self.measured).push(model.to_string());
     }
 
+    /// Whether every schedule is paused.
+    pub(crate) fn paused(&self) -> bool {
+        // A flag that cannot be looked at counts as set: nothing starts in doubt.
+        self.pause_flag.try_exists().unwrap_or(true)
+    }
+
+    /// Engages or lifts the kill switch. Engaging ends every run going or waiting; how many.
+    pub(crate) fn pause(&self, engaged: bool) -> std::io::Result<u32> {
+        if !engaged {
+            return match std::fs::remove_file(&self.pause_flag) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(0),
+            };
+        }
+        // The flag first: a run that starts from here on finds it.
+        if let Some(folder) = self.pause_flag.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let written = std::fs::write(&self.pause_flag, b"");
+        let active = lock(&self.active);
+        for run in active.values() {
+            run.stop.notify_one();
+        }
+        written.map(|()| active.len() as u32)
+    }
+
+    /// Whether the run whose session is `session_id` has spent its `budget`.
+    pub(crate) fn over_budget(&self, session_id: &str) -> bool {
+        lock(&self.spending)
+            .get(session_id)
+            .is_some_and(|budget| budget.spent())
+    }
+
     /// Past runs, newest first.
     pub(crate) fn history(&self, id: Option<&str>, limit: usize) -> Vec<ScheduleRunRecord> {
         lock(&self.log)
@@ -630,6 +669,13 @@ impl Scheduler {
     /// Starts the runs of `launch`, one after another. False when none is started, for the
     /// reasons [`Scheduler::spawn_run`] gives.
     fn launch(self: &Arc<Self>, daemon: &Arc<DaemonState>, launch: Launch) -> bool {
+        if self.paused() {
+            // Recorded, and not caught up after the resume.
+            for due in &launch.dues {
+                self.skip(daemon, &launch.id, launch.trigger, *due, "paused");
+            }
+            return false;
+        }
         let stop = Arc::new(Notify::new());
         let (run_id, wait) = {
             let mut active = lock(&self.active);

@@ -23,6 +23,37 @@ pub(super) const TOO_MANY_DENIALS: &str = "too many denials";
 pub(super) const NOBODY_ANSWERED: &str = "nobody answered";
 pub(super) const AUTO_UNAVAILABLE: &str = "auto unavailable";
 
+/// What one run may spend on model calls (`budget.tokens`, `budget.cost_usd`), its subagents'
+/// included. A model with no price costs nothing.
+pub(super) struct RunBudget {
+    tokens: Option<u64>,
+    cost_usd: Option<f64>,
+    used: Mutex<(u64, f64)>,
+}
+
+impl RunBudget {
+    pub(super) fn new(tokens: Option<u64>, cost_usd: Option<f64>) -> Self {
+        RunBudget {
+            tokens,
+            cost_usd,
+            used: Mutex::default(),
+        }
+    }
+
+    pub(super) fn add(&self, tokens: u64, cost_usd: f64) {
+        let mut used = lock(&self.used);
+        used.0 = used.0.saturating_add(tokens);
+        used.1 += cost_usd;
+    }
+
+    /// Whether a limit is reached: the call that reached it was the last.
+    pub(super) fn spent(&self) -> bool {
+        let used = *lock(&self.used);
+        self.tokens.is_some_and(|limit| used.0 >= limit)
+            || self.cost_usd.is_some_and(|limit| used.1 >= limit)
+    }
+}
+
 /// `<data>/schedules/auto-calls.jsonl`.
 pub(super) struct CallFile {
     path: PathBuf,
@@ -190,6 +221,21 @@ mod tests {
         let mut streaks = Streaks::load(path);
         assert!(streaks.ended("t", Some(TOO_MANY_DENIALS)));
         assert!(!streaks.ended("t", Some(TOO_MANY_DENIALS)));
+    }
+
+    #[test]
+    fn each_limit_of_a_run_is_reached_on_its_own() {
+        let tokens = RunBudget::new(Some(10), None);
+        tokens.add(9, 100.0);
+        assert!(!tokens.spent());
+        tokens.add(1, 0.0);
+        assert!(tokens.spent());
+        let cost = RunBudget::new(None, Some(0.5));
+        cost.add(1_000_000, 0.25);
+        assert!(!cost.spent());
+        cost.add(0, 0.25);
+        assert!(cost.spent());
+        assert!(!RunBudget::new(None, None).spent());
     }
 
     #[test]

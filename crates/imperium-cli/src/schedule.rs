@@ -2,7 +2,7 @@
 
 use imperium_protocol::methods::{
     ScheduleList, ScheduleListParams, ScheduleRun, ScheduleRunParams, SchedulesApprove,
-    SchedulesApproveParams,
+    SchedulesApproveParams, SchedulesKillSwitch, SchedulesKillSwitchParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -146,4 +146,22 @@ pub fn calls(id: &str, json: bool) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `schedule pause-all` and `schedule resume`.
+pub fn kill_switch(engaged: bool) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let answer = client
+            .call::<SchedulesKillSwitch>(SchedulesKillSwitchParams {
+                engaged: Some(engaged),
+            })
+            .await?;
+        if answer.engaged {
+            println!("Schedules paused; {} running stopped.", answer.stopped);
+        } else {
+            println!("Schedules resumed.");
+        }
+        Ok(())
+    })
 }
