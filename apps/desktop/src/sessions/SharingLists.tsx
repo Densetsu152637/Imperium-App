@@ -3,7 +3,7 @@
 
 import type { RedactionArtefact, RedactionSpan } from "@imperium/protocol";
 
-import { BINARY_WARNING, canKeep } from "./sharing";
+import { BINARY_WARNING, canKeep, checkpointNumber, isCheckpointLine } from "./sharing";
 
 export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]; keep: string[]; busy: boolean; onKeep: (id: string) => void }) {
   return (
@@ -27,7 +27,7 @@ export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]
 
 /** Files that are not text: each is left out until the user ticks it. */
 export function BinaryList({ artefacts, chosen, busy, onChoose }: { artefacts: RedactionArtefact[]; chosen: string[]; busy: boolean; onChoose: (name: string) => void }) {
-  const binary = artefacts.filter((artefact) => artefact.binary);
+  const binary = artefacts.filter((artefact) => artefact.binary && !isCheckpointLine(artefact));
   if (!binary.length) return null;
   return (
     <ul aria-label="Files that are not text">
@@ -40,6 +40,33 @@ export function BinaryList({ artefacts, chosen, busy, onChoose }: { artefacts: R
           {chosen.includes(artefact.name) && <p role="alert">{BINARY_WARNING}</p>}
         </li>
       ))}
+    </ul>
+  );
+}
+
+/** What the checkpoint pack would hold, what is left out and why, and the binary opt-ins. */
+export function CheckpointList({ artefacts, chosen, busy, onChoose }: { artefacts: RedactionArtefact[]; chosen: number[]; busy: boolean; onChoose: (number: number) => void }) {
+  const lines = artefacts.filter(isCheckpointLine);
+  if (!lines.length) return null;
+  return (
+    <ul aria-label="Checkpoints">
+      {lines.map((line) => {
+        const number = checkpointNumber(line.name);
+        const optIn = number !== null && (line.binary || chosen.includes(number));
+        return (
+          <li key={line.name}>
+            <code>{line.name}</code>
+            {line.reason && <>: {line.reason}</>}
+            {optIn && (
+              <label>
+                {" "}
+                <input type="checkbox" disabled={busy} checked={chosen.includes(number)} onChange={() => onChoose(number)} /> Include its binary files
+              </label>
+            )}
+            {optIn && chosen.includes(number) && <p role="alert">{BINARY_WARNING}</p>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

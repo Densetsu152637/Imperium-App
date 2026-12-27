@@ -148,42 +148,27 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             sign,
             include_checkpoints,
             checkpoints,
-        } if sign || include_checkpoints || !checkpoints.is_empty() => {
-            let _ = (
-                session_id,
+        } => {
+            if sign {
+                return super::not_available("session bundle --sign");
+            }
+            session::bundle::run(
+                SessionBundleParams {
+                    session_id,
+                    dry_run: false,
+                    include_memory,
+                    include_personal,
+                    include_binary,
+                    keep,
+                    sign: false,
+                    // Opting a checkpoint in means checkpoints are wanted.
+                    include_checkpoints: include_checkpoints || !checkpoints.is_empty(),
+                    checkpoints,
+                },
                 output,
                 yes,
-                include_binary,
-                include_memory,
-                include_personal,
-                keep,
-            );
-            super::not_available("session bundle --sign or --checkpoint")
+            )
         }
-        SessionCommand::Bundle {
-            session_id,
-            output,
-            yes,
-            include_binary,
-            include_memory,
-            include_personal,
-            keep,
-            ..
-        } => session::bundle::run(
-            SessionBundleParams {
-                session_id,
-                dry_run: false,
-                include_memory,
-                include_personal,
-                include_binary,
-                keep,
-                sign: false,
-                include_checkpoints: false,
-                checkpoints: Vec::new(),
-            },
-            output,
-            yes,
-        ),
         SessionCommand::Import { file, searchable } => session::import(&file, searchable),
         SessionCommand::Fork {
             session_id,

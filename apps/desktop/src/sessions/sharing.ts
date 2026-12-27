@@ -19,9 +19,26 @@ export const NO_GUARANTEE = "No finding does not mean there are no secrets. Read
 export const BINARY_WARNING = "It is not text, so nothing in it is replaced. Anything private in it goes to whoever gets the bundle.";
 
 /** What the user chose to put in: everything starts left out, and every secret replaced. */
-export type BundleChoices = { keep: string[]; binary: string[]; memory: boolean; personal: boolean };
+export type BundleChoices = {
+  keep: string[];
+  binary: string[];
+  memory: boolean;
+  personal: boolean;
+  checkpoints: boolean;
+  /** Numbers of checkpoints whose binary files are accepted unread. */
+  binaryCheckpoints: number[];
+};
 
-export const NO_CHOICES: BundleChoices = { keep: [], binary: [], memory: false, personal: false };
+export const NO_CHOICES: BundleChoices = { keep: [], binary: [], memory: false, personal: false, checkpoints: false, binaryCheckpoints: [] };
+
+/** The preview lists the checkpoints among the artefacts; no artefact's own name holds a `/`. */
+export const isCheckpointLine = ({ name }: { name: string }): boolean => name === "checkpoints" || name.startsWith("checkpoints/");
+
+/** The checkpoint a line `checkpoints/<number>-<repository>` is about; none for a file line. */
+export const checkpointNumber = (name: string): number | null => {
+  const found = /^checkpoints\/(\d+)-\d+$/.exec(name);
+  return found ? Number(found[1]) : null;
+};
 
 export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: boolean): SessionBundleParams => ({
   session_id: sessionId,
@@ -30,6 +47,8 @@ export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: 
   include_personal: choices.personal,
   include_binary: choices.binary,
   keep: choices.keep,
+  include_checkpoints: choices.checkpoints,
+  checkpoints: choices.checkpoints ? choices.binaryCheckpoints : [],
 });
 
 /** Only a finding that merely looks like a secret can be left in the bundle. */

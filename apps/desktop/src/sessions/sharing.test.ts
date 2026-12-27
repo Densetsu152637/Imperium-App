@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RedactionSpan } from "@imperium/protocol";
 
-import { BINARY_WARNING, bundleParams, canKeep, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle } from "./sharing";
+import { BINARY_WARNING, bundleParams, checkpointNumber, isCheckpointLine, canKeep, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle } from "./sharing";
 import { BinaryList, SpanList } from "./SharingLists";
 
 const span = (id: string, strength: RedactionSpan["strength"]): RedactionSpan => ({
@@ -67,5 +67,19 @@ describe("sharing a session", () => {
     expect(saved).toBe(true);
     expect(got).toEqual([97, 98, 99]);
     expect(calls).toEqual(["session.bundle_read", "session.bundle_read", "session.bundle_remove"]);
+  });
+});
+
+describe("checkpoints", () => {
+  it("are left out unless asked for, and opt-ins go only with them", () => {
+    expect(bundleParams("s", { ...NO_CHOICES, binaryCheckpoints: [2] }, true)).toMatchObject({ include_checkpoints: false, checkpoints: [] });
+    expect(bundleParams("s", { ...NO_CHOICES, checkpoints: true, binaryCheckpoints: [2] }, true)).toMatchObject({ include_checkpoints: true, checkpoints: [2] });
+  });
+
+  it("are told from artefacts, and only a checkpoint's own line has a number", () => {
+    expect(isCheckpointLine({ name: "checkpoints/3-0/a.txt" })).toBe(true);
+    expect(isCheckpointLine({ name: "checkpoints.png" })).toBe(false);
+    expect(checkpointNumber("checkpoints/3-0")).toBe(3);
+    expect(checkpointNumber("checkpoints/3-0/a.txt")).toBeNull();
   });
 });

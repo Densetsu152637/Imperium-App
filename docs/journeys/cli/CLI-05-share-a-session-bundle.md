@@ -10,6 +10,8 @@ The user starts in a terminal of their own with a local daemon running and a ses
 | 4 | Include the image | Run the command with `--include-binary <the name the preview shows> --yes -o with-image.imperium-session` | The preview says the image is included and is not redacted, and the archive has it, byte for byte. |
 | 5 | Bundle a session of a remote daemon | Run `imperium --remote <name> session bundle <id> --yes -o remote.imperium-session` for a daemon added with `imperium remote add` | The file is copied here over the connection, and the daemon's own copy is deleted. |
 | 6 | Leave it on the daemon's machine | Run `imperium session bundle <id> --yes` | The path under the daemon's data folder is printed, with a note that it is deleted in a day. `imperium session bundle-remove <file name>` deletes it now. |
+| 7 | Share the checkpoints | Run `imperium session bundle <id> --include-checkpoints` in a session that changed files of a git repository | Each checkpoint is listed under `checkpoints/`, with its files, or with the reason it is left out. With `--yes` the archive holds `checkpoints.pack` and `checkpoints.json`. |
+| 8 | Accept a checkpoint's binary files | Add `--checkpoint <number>` | The checkpoint is included; one whose binary file holds a stored secret stays left out. |
 
 ## Error cases
 
@@ -27,3 +29,4 @@ Every step is plain text and works from the keyboard. Control characters in the 
 ## What changed
 
 - 2026-12-27 Session bundles added the command. The journey is unwalked.
+- 2026-12-27 Checkpoints can be included (steps 7 and 8). Unwalked.
