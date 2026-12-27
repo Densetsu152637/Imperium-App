@@ -141,4 +141,15 @@ pub trait UnattendedTurns: Send + Sync {
         lane: imperium_api::Lane,
         slots: u32,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>>;
+
+    /// Waits for the place of one agent of a workflow run on the local model of `lane`: the
+    /// lane's permit, then the hardware lease. Dropping the future or the ticket gives both back.
+    fn admit_agent(
+        &self,
+        _agent_id: &str,
+        lane: imperium_api::Lane,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        self.admit(lane, slots)
+    }
 }

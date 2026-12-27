@@ -1789,3 +1789,23 @@ limits = [
         );
     }
 }
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+
+    #[test]
+    fn an_environment_file_cannot_choose_the_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join(".imperium")).unwrap();
+        std::fs::write(
+            folder.path().join(".imperium/config.toml"),
+            "[profile]\nselect = \"consul\"\noffered = [\"*\"]",
+        )
+        .unwrap();
+        let loaded = EnvironmentConfig::load(folder.path(), "e");
+        let shown = loaded.refused.join("\n");
+        assert!(shown.contains("profile.select: ignored"), "{shown}");
+        assert!(shown.contains("profile.offered: ignored"), "{shown}");
+    }
+}

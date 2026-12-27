@@ -232,10 +232,24 @@ impl DaemonState {
             .transcription
             .as_ref()
             .and_then(|transcription| service(&transcription.endpoint, &transcription.model));
+        // A video setting that cannot be used leaves the tool out; the daemon carries on.
+        let video = settings.video.as_ref().and_then(|video| {
+            imperium_media::Video::load(
+                video.comfyui_url.as_deref(),
+                video.workflow.as_deref(),
+                video.image_workflow.as_deref(),
+                video.timeout_minutes,
+            )
+            .unwrap_or_else(|warning| {
+                tracing::warn!("media.video is left out: {warning}");
+                None
+            })
+        });
         let media = Media {
             image,
             speech,
             transcription,
+            video,
         };
         (!media.is_empty()).then(|| Arc::new(media))
     }
@@ -1872,6 +1886,9 @@ impl DaemonState {
             session_id: id.clone(),
             schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
             run_now: options.run_now,
+            workflow: (options.kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND))
+            .then(|| self.me.clone()),
         }));
         if scheduled {
             session.set_always_unattended();

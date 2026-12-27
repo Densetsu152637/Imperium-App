@@ -100,7 +100,7 @@ fn invalid(message: impl Into<String>) -> HostError {
 }
 
 /// JSON as a value: an object is a record, a list a list.
-fn value_of(json: &Json) -> Result<Value, HostError> {
+pub(super) fn value_of(json: &Json) -> Result<Value, HostError> {
     let large = |fault| invalid(format!("the result is too large to return ({fault:?})"));
     Ok(match json {
         Json::Null => Value::none(),
@@ -192,6 +192,11 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
         "tools.preview_open" => &[("target", "target", true)],
         "tools.media_image" => &[
             ("prompt_", "prompt", true), ("width", "width", false), ("height", "height", false),
+            ("name", "name", false),
+        ],
+        "tools.media_video" => &[
+            ("prompt_", "prompt", true), ("image", "image", false), ("frames", "frames", false),
+            ("fps", "fps", false), ("width", "width", false), ("height", "height", false),
             ("name", "name", false),
         ],
         "tools.media_speak" => &[("text", "text", true), ("voice", "voice", false), ("name", "name", false)],
@@ -478,7 +483,7 @@ impl RatioHost {
         })
     }
 
-    fn enum_value(
+    pub(super) fn enum_value(
         &self,
         name: &str,
         variant: &str,
@@ -633,7 +638,7 @@ impl RatioHost {
                 let url = parse::between(text, "The preview shows ", " in the Preview panel");
                 value_of(&json!({ "url": url.unwrap_or_else(|| given("url")) }))
             }
-            "tools.media_image" | "tools.media_speak" => {
+            "tools.media_image" | "tools.media_video" | "tools.media_speak" => {
                 let path = text.strip_prefix("saved ").ok_or_else(unread)?;
                 value_of(&json!({ "path": path.trim_end() }))
             }

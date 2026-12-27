@@ -61,10 +61,10 @@ export function formatShare(share: number): string {
   return `${Math.floor(share * 100)}%`;
 }
 
-/** `$1.23`, or `<$0.01` for tiny amounts. */
+/** `US$1.23`, or `<US$0.01` for tiny amounts. */
 export function formatUsd(amount: number): string {
-  if (amount > 0 && amount < 0.01) return "<$0.01";
-  return `$${amount.toFixed(2)}`;
+  if (amount > 0 && amount < 0.01) return "<US$0.01";
+  return `US$${amount.toFixed(2)}`;
 }
 
 /** The notice an alert sends through `notify`. */

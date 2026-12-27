@@ -5,12 +5,18 @@
 //! with the turns that use it side by side while it has free slots.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
-use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TurnGate, TurnRequest};
+use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TicketState, TurnGate, TurnRequest};
 use imperium_engine::{TurnTicket, UnattendedTurns};
 
+use crate::DaemonState;
 use crate::admission::{Env, Gate, LaneSpec, Machine, Policy, SystemClock};
+use crate::scheduler::lease::Lease;
+
+/// How often an agent refused a lease, or a place, asks again.
+const RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 struct Figures {
@@ -21,6 +27,10 @@ struct Figures {
     loaded: Vec<(String, u32, Placement)>,
     /// Local model calls the user's sessions hold.
     interactive: u32,
+    /// The video memory local models may take together; `None` when unknown.
+    vram_budget: Option<u64>,
+    /// What loading each asked-for model would take, for those not loaded.
+    estimates: HashMap<String, Placement>,
 }
 
 /// The machine as the gate sees it, fed by the load view and the local runtime.
@@ -41,9 +51,11 @@ impl Machine for DaemonMachine {
             .view
             .as_ref()
             .map_or(Load::Quiet, |view| view.level());
+        env.vram_budget = figures.vram_budget;
         for (model, slots) in &figures.slots {
+            let placement = figures.estimates.get(model).copied();
             env.lanes
-                .insert(Lane::local(model), local_spec(*slots, None));
+                .insert(Lane::local(model), local_spec(*slots, placement));
         }
         for (model, slots, placement) in &figures.loaded {
             let lane = Lane::local(model);
@@ -73,6 +85,8 @@ fn local_spec(slots: u32, placement: Option<Placement>) -> LaneSpec {
 pub(crate) struct UnattendedGate {
     gate: Gate,
     machine: Arc<DaemonMachine>,
+    /// The one client of the machine-wide lease ledger, shared with the scheduler.
+    pub(crate) lease: Arc<Lease>,
 }
 
 impl Default for UnattendedGate {
@@ -85,6 +99,7 @@ impl Default for UnattendedGate {
                 Arc::new(SystemClock),
             ),
             machine,
+            lease: Arc::new(Lease::from_env()),
         }
     }
 }
@@ -105,6 +120,44 @@ impl UnattendedGate {
             figures.interactive = interactive;
         }
         self.gate.tick();
+    }
+
+    /// The local models turns have asked for.
+    pub(crate) fn asked(&self) -> Vec<String> {
+        self.machine.figures().slots.keys().cloned().collect()
+    }
+
+    /// Takes the memory budget of the local models and what the asked-for ones would take, so
+    /// that two models run together only when both fit.
+    pub(crate) fn room(&self, vram_budget: Option<u64>, estimates: HashMap<String, Placement>) {
+        let mut figures = self.machine.figures();
+        figures.vram_budget = vram_budget;
+        figures.estimates = estimates;
+    }
+
+    /// Why a turn of `origin` waits for its permit, and which origins hold the permits.
+    pub(crate) fn waiting(&self, origin: &str) -> Option<String> {
+        let snapshot = self.gate.snapshot();
+        let ticket = snapshot
+            .tickets
+            .iter()
+            .find(|t| t.origin == origin && t.state == TicketState::Queued)?;
+        let holders: Vec<&str> = snapshot
+            .tickets
+            .iter()
+            .filter(|t| t.state == TicketState::Admitted)
+            .map(|t| t.origin.as_str())
+            .collect();
+        let why = ticket.waiting_on.map_or("a place", |on| on.label());
+        let held = if holders.is_empty() {
+            "the user's sessions".to_string()
+        } else {
+            holders.join(", ")
+        };
+        Some(format!(
+            "waiting for {} ({why}; held by {held})",
+            ticket.lane
+        ))
     }
 
     /// Queues a turn and waits for its permit. `None`: the gate refused or cancelled it.
@@ -134,6 +187,8 @@ pub(crate) struct SessionTurns {
     pub(crate) schedule: Option<String>,
     /// A person said to run it now: the load does not hold it back.
     pub(crate) run_now: bool,
+    /// The daemon, when the session is a workflow run: its agents are admitted one by one.
+    pub(crate) workflow: Option<Weak<DaemonState>>,
 }
 
 impl SessionTurns {
@@ -160,6 +215,54 @@ impl UnattendedTurns for SessionTurns {
 
     fn deferrable(&self) -> bool {
         self.schedule.is_some()
+    }
+
+    fn admit_agent(
+        &self,
+        agent_id: &str,
+        lane: Lane,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        let Some(state) = self.workflow.clone() else {
+            return self.admit(lane, slots);
+        };
+        let gate = Arc::clone(&self.gate);
+        gate.machine
+            .figures()
+            .view
+            .get_or_insert_with(|| Arc::clone(&self.load));
+        let run = self.session_id.clone();
+        let agent = agent_id.to_string();
+        Box::pin(async move {
+            let mut waited: Option<String> = None;
+            loop {
+                let request =
+                    TurnRequest::new(format!("workflow:{run}"), run.clone(), lane.clone());
+                // Lane first, then the lease; a refused lease gives the lane back.
+                let Some(permit) = gate.admit(request, slots).await else {
+                    tokio::time::sleep(RETRY).await;
+                    continue;
+                };
+                let state = state.upgrade()?;
+                match gate.lease.agent(state.settings().scheduler.hardware_lock) {
+                    Ok(lease) => {
+                        if waited.is_some() {
+                            state.workflow_agent_waits(&run, &agent, None);
+                        }
+                        return Some(Box::new((permit, lease)) as TurnTicket);
+                    }
+                    Err(holder) => {
+                        drop(permit);
+                        if waited.as_ref() != Some(&holder) {
+                            state.workflow_agent_waits(&run, &agent, Some(&holder));
+                            waited = Some(holder);
+                        }
+                    }
+                }
+                drop(state);
+                tokio::time::sleep(RETRY).await;
+            }
+        })
     }
 
     fn admit(
@@ -189,8 +292,10 @@ mod tests {
             load: ManualLoad::new(Load::Quiet),
             gate: Arc::clone(gate),
             session_id: id.into(),
+            workflow: None,
             schedule: schedule.map(str::to_string),
             run_now: false,
+            workflow: None,
         }
     }
 
@@ -251,5 +356,29 @@ mod tests {
         let agent = turns(&gate, "agent", None);
         assert!(!agent.deferrable());
         assert_eq!(agent.request(Lane::local("a")).max_defer_ms, Some(0));
+    }
+
+    #[tokio::test]
+    async fn two_models_run_together_only_when_both_fit() {
+        let gate = Arc::new(UnattendedGate::default());
+        let size = |vram| Placement {
+            vram_bytes: vram,
+            ram_bytes: 0,
+        };
+        let sizes = HashMap::from([("b".to_string(), size(4)), ("c".to_string(), size(8))]);
+        gate.room(Some(10), sizes);
+        let view: Arc<dyn LoadView> = ManualLoad::new(Load::Quiet);
+        gate.observe(view, vec![("a".to_string(), 1, size(4))], 0);
+        let one = turns(&gate, "one", Some("first"));
+        let _held = one.admit(Lane::local("a"), 1).await;
+        let other = turns(&gate, "two", Some("second"));
+        let _fits = other.admit(Lane::local("b"), 1).await;
+        let third = turns(&gate, "three", Some("third"));
+        let admit = tokio::spawn(third.admit(Lane::local("c"), 1));
+        tokio::task::yield_now().await;
+        assert!(!admit.is_finished());
+        let why = gate.waiting("schedule:third").expect("queued");
+        assert!(why.contains("local:c") && why.contains("schedule:first"));
+        admit.abort();
     }
 }

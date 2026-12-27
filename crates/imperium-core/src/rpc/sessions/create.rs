@@ -276,7 +276,7 @@ impl Connection {
         Err(create_error(CreateError::Worktree(why)))
     }
 
-    fn launch_session(
+    pub(in crate::rpc) fn launch_session(
         &self,
         params: &SessionCreateParams,
         options: SessionOptions,

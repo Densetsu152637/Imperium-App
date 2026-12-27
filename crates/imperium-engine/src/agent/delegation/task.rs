@@ -119,6 +119,25 @@ pub(super) async fn run_subagent(
             )
         });
     agent.ratio_cancel = cancel;
+    // A workflow run's agent on a local model waits its turn for the model and the hardware.
+    // An agent's own subagent runs on its parent's place: waiting for one while holding one
+    // could never end.
+    let admit = shared.controls.workflow.get().is_some()
+        && shared
+            .agents
+            .summary(&id)
+            .is_some_and(|summary| summary.parent_id.as_deref() == Some(ROOT_AGENT));
+    let _seat = match (
+        admit,
+        agent.local_slots(),
+        shared.controls.unattended_turns(),
+    ) {
+        (true, Some((model, slots)), Some(host)) => {
+            host.admit_agent(&id, imperium_api::Lane::local(model), slots)
+                .await
+        }
+        _ => None,
+    };
     if let Some(payload) = spawned {
         shared
             .hook_in(

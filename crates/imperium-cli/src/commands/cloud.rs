@@ -38,9 +38,8 @@ pub(crate) fn run(command: CloudCommand) -> anyhow::Result<()> {
     match command {
         CloudCommand::Login {
             device,
-            accept_disclosure: false,
-        } => cloud::login(device),
-        CloudCommand::Login { .. } => super::not_available("cloud login --accept-disclosure"),
+            accept_disclosure,
+        } => cloud::login(device, accept_disclosure),
         CloudCommand::Logout => cloud::logout(),
         CloudCommand::Status => cloud::status(),
         CloudCommand::Usage { from, to, by } => cloud::usage(from, to, by),

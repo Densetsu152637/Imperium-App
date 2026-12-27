@@ -17,6 +17,7 @@ import { ReviewPanel } from "../../panels/ReviewPanel";
 import { TelemetryPanel } from "../../panels/TelemetryPanel";
 import { UsagePanel } from "../../panels/UsagePanel";
 import { WorktreesPanel } from "../../panels/WorktreesPanel";
+import { WorkflowTree } from "../../workflows/WorkflowTree";
 import { TerminalPanel } from "../../terminal/TerminalPanel";
 import type { PanelCtx } from "./context";
 
@@ -42,7 +43,16 @@ const agentsPanel = ({ state, actions }: PanelCtx): PanelSpec => {
   return {
     id: "agents",
     title: "Agents",
-    body: (
+    // A workflow run shows its tree; a daemon without workflows never marks a session as one.
+    body: session?.summary.workflow ? (
+      <WorkflowTree
+        key={session.summary.session_id}
+        client={client}
+        sessionId={session.summary.session_id}
+        openAgent={viewedTask ? openAgent : null}
+        onOpen={selected ? (agentId) => showAgent(agentId === openAgent ? null : agentId) : undefined}
+      />
+    ) : (
       <AgentsPanel
         session={session}
         openAgent={viewedTask ? openAgent : null}

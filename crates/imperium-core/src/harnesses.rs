@@ -1052,6 +1052,8 @@ pub struct Listed {
     pub hash: Option<String>,
     pub closure_hash: Option<String>,
     pub has_turn: bool,
+    /// Whether it has a `@task` entry, so it can run as a workflow.
+    pub has_task: bool,
     /// Why it does not compile.
     pub diagnostics: Option<String>,
     pub offered: bool,
@@ -1075,6 +1077,7 @@ fn listed(
             hash: Some(resolved.program.hash.clone()),
             closure_hash: Some(resolved.program.closure_hash.clone()),
             has_turn: resolved.program.turn_entry().is_some(),
+            has_task: resolved.program.has_task(),
             diagnostics: resolved.program.turn_problem.clone(),
             name,
             source: source.to_owned(),
@@ -1090,6 +1093,7 @@ fn listed(
             hash: None,
             closure_hash: None,
             has_turn: false,
+            has_task: false,
             diagnostics: Some(error),
             offered,
             active,

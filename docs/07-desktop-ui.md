@@ -528,11 +528,20 @@ Worktrees panel, local search installs, the llama.cpp runtime, tuning, a model's
 Imperium Cloud models, and the phone, API, terminal, trusted project and runtime program settings.
 Change those on the server.
 
-What needs this computer is left out on a server too, with the reason: the Terminal panel,
-*Reveal in folder*, and attaching files with the paperclip or by dropping them. The app hands those
-files over as paths of this computer, which mean nothing on the server. Uploading them is a separate
-feature that is not built. A pasted image is uploaded and works, and so does `@` with a file of the
-project on the server.
+What needs this computer is left out on a server too, with the reason: the Terminal panel and
+*Reveal in folder*.
+
+Attaching works on a server. A pasted image, the paperclip and dropped files are uploaded in
+chunks of 512 KiB over the window's connection (`session.upload_start`, `upload_chunk`,
+`upload_finish`, `upload_cancel`), with a percentage on the chip; removing the chip cancels. For
+the paperclip and drops the app itself opens the dialog and records the paths from its own window
+event, reads only those regular files and sends each file's name, never its path. The server checks
+`sessions.attachment_max_mib` (asked first by the app, then at the start and on every chunk), finds
+the type from the content and treats the file as untrusted input. It keeps the copy under
+`attachments/<session>` in its data folder, readable by that session's agents, until the session is
+deleted. A cancelled or interrupted upload leaves nothing: partial files go when the connection
+ends and at daemon start. A server older than chunked uploads keeps the earlier refusal. The CLI
+and the phone app do not upload this way.
 
 Each draft belongs to the daemon it was written for. Switching to another drops an unsaved
 environment, model form, setting or mod lookup. An unsent first message is kept per daemon, and an
@@ -2333,6 +2342,8 @@ ceiling, not near the current reservation. The Local models page shows the layer
 fit the GPU. A local model that cannot run here (a vLLM folder off Linux, or on Windows before `imperium runtime vllm setup --wsl`) is
 listed but cannot be chosen. The new-session composer's model list is the same.
 
+**Imperium Cloud account (implemented):** Settings, Imperium Cloud signs in (after the disclosure, and storing the key only once the account is confirmed) and out, and shows the balance, spend and caps. The session header marks a session on an `imperium:` model **Cloud**.
+
 **Imperium Cloud model picker (implemented):** the Models panel's cloud button opens a picker over the catalogue of Imperium Cloud models. The daemon fetches the catalogue only while signed in (signed out the picker says so and nothing is asked of the cloud), each time the picker opens and otherwise at most once an hour, and keeps it in `<data>/cloud/catalogue.json`; if a refresh fails the last catalogue is shown with the reason. Each model shows its context window, its prices per million tokens in the account's currency with `A$` or `US$` (never a bare `$`; the daemon formats them, the app formats no amount), its capabilities and the data policy of every provider route (whether the provider trains on API data, how long it keeps it, zero data retention, regions). **Add to model table** writes a `[[models.catalog]]` row with `location = "cloud"`, the tier chosen in the picker (suggested from the model's output price), the tags `vision`, `reasoning` and `no-tools` from its capabilities, and its `context_window`; the add is the user's own call (`cloud.add_model`, through the app's own connection). A catalogue model is never routable, offered to agents or used by `prefer = "cloud"` until it has been added; added rows show in the table as *billed by Imperium Cloud*.
 
 **Favourite and hidden models (implemented):** every row of the Models panel (the model table,
@@ -3161,3 +3172,17 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## The Agents panel (implemented)
+
+Top to bottom: totals (cost, tokens, elapsed, running, done, failed), the main agent (model, effort,
+context, cost, model time of the current or latest turn), a card per running or paused subagent
+(title, profile, plan steps or context fill, its three most used tools, and why it waits), and one
+line per finished or failed one. Opening a log, resuming, cancelling, keeping as knowledge and
+retiring stay on each row. Collapsed it is a strip of marks, and the choice is remembered. A dash
+stands for an unknown value. The marks are placeholders with the profile's name until the helmet-bot
+art is approved.
+
+Checked against [the design principles](22-ui-design-principles.md): the existing row, menu, tooltip
+and status patterns; every control is a button reachable by keyboard; nothing animates; lines wrap in
+a narrow column.

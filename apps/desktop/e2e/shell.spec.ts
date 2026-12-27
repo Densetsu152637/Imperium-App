@@ -228,6 +228,12 @@ test.describe("a session whose harness has tools of its own", () => {
     await expect(requests.filter({ hasText: "write plan.txt" })).toBeVisible();
     await expect(requests.filter({ hasText: "write plan.txt" }).getByText("is not known")).toHaveCount(0);
 
+    // The Agents panel collapses to a strip and back, by keyboard.
+    await panel(page, "Agents").getByRole("button", { name: "Collapse agents" }).press("Enter");
+    await expect(panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ })).toBeVisible();
+    await panel(page, "Agents").getByRole("button", { name: "Expand agents" }).press("Enter");
+    await expect(panel(page, "Agents").getByText("Main agent")).toBeVisible();
+
     // The subagent's own log says the same.
     await panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ }).first().click();
     await expect(session.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();

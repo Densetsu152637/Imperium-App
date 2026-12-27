@@ -75,7 +75,13 @@ pub fn set_user_settings(
     let keys: Vec<&str> = writes.iter().map(|(key, _)| *key).collect();
     let config = edit_written_keys(paths, env, &keys, |document| {
         for (def, new) in &edits {
-            edit(document, def.key, new.clone())?;
+            // Either name of a renamed key writes the new one and removes the old.
+            if let Some((old, renamed)) = renamed_profile_key(def.key) {
+                edit(document, old, None)?;
+                edit(document, renamed, new.clone())?;
+            } else {
+                edit(document, def.key, new.clone())?;
+            }
         }
         Ok(())
     })?;
@@ -84,6 +90,16 @@ pub fn set_user_settings(
         .iter()
         .map(|(def, _)| state(def, &config, &defaults))
         .collect())
+}
+
+/// The old and new name of a `harness` key that `profile` renamed, given either.
+fn renamed_profile_key(key: &str) -> Option<(&'static str, &'static str)> {
+    [
+        ("harness.select", "profile.select"),
+        ("harness.offered", "profile.offered"),
+    ]
+    .into_iter()
+    .find(|(old, new)| key == *old || key == *new)
 }
 
 /// The checks a setting gets when it is written, whichever method writes it (`config.set`,

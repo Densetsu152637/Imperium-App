@@ -197,7 +197,7 @@ impl DaemonState {
                     .and_then(|env| self.environments().get(env))
                     .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions)),
             kind: marks.kind,
-            workflow: marks.workflow,
+            workflow: self.workflow_runs.shown(id, marks.workflow),
             imported_from: marks.imported_from,
             away: marks.away,
         };
@@ -385,6 +385,11 @@ impl DaemonState {
         meta["pull_request_url"] = summary.pull_request_url.clone().into();
         write_meta(&path, &meta.to_string())?;
         drop(meta_guard);
+        // An archived workflow run is cancelled, not only stopped.
+        self.end_workflow(
+            &session,
+            imperium_protocol::methods::WorkflowStatus::Stopped,
+        );
         // Work that is still going on is stopped first: dropping the handle alone would let an
         // open turn, or a subagent that outlived its turn, make its next calls. A session the
         // user had already stopped stays recorded as stopped.

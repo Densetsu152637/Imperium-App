@@ -554,3 +554,46 @@ A workflow conforms to IWC 1.0 when `imperium workflow validate` passes: the man
 front matter match the schemas, every `ref` and `depends_on` resolves, triggers are
 well-formed, and required token totals fit the declared budgets. The validator also runs in
 the workflow's own CI through a published GitHub Action.
+
+## Ratio harness subagents (`agents.*`)
+
+A Ratio program's `agents.spawn`, `spawn_as`, `join`, `join_as` and `delegate` (and so
+`delegate_as` and `std:workflow`'s `workflow.agent`) run as engine subagents. Each one is a
+`spawn_agent`, `await_tasks` or `resume_agent` call that passes the frame's tool set, the
+permission rules, the mode and hooks, so a writer is refused in plan mode and in a read-only
+session.
+
+- Tiers map `basic` to `economy`, `standard` to `specialist`, `strong` and `frontier` to
+  `frontier`.
+- `join_as` returns the report the engine accepted against the type's schema, never its text.
+  A report that fails the schema goes back to the subagent at most `repairs` times (8 at most),
+  and the join then raises `SchemaMismatch`.
+- With `package:`, the subagent runs that harness; Ratio checks its report's text against the type.
+- A `budget` cap on `wall`, `steps` or `tool_calls`, a join `timeout`, and the other `agents.*`
+  operations (`merge`, `worktree`, `steer`, `map` and the rest) are refused as unsupported.
+
+## Workflow runs (`workflows.*`, protocol 0.131)
+
+`workflows.run` starts a session of kind `workflow` whose root runs the package's `@task` entry;
+`args` are the brief, as JSON. It needs `ratio.enabled` and an environment or a starting session.
+
+- **Authority.** A run started from a session takes its environment, permission mode and
+  read-only state. It is refused when it would reach other folders, when the starter has a
+  permission envelope, or when the starter is itself a run. Options only narrow.
+- **Caps**, enforced by the daemon for every agent of the run: 8 agents at once, 64 agent
+  starts, 2,000,000 tokens, 4 hours. A request may lower them. Reaching the token or time cap
+  ends the run as `budget_exceeded`.
+- **Hosted models.** Without the user's `hosted_strong` option a `strong` task, or one that
+  names its model, runs only on a local model and is refused when there is none.
+- **Events.** `workflow.event/1` is numbered by the daemon. A program reports only `phase` and
+  `log` (`session.emit("workflow", data)`), cut to 2,000 characters; the text is untrusted.
+- **Stop and restart.** `workflows.stop` cancels the root and its agents. Runs live in memory:
+  after a restart one that was running reads as `stopped` and nothing starts.
+- **Listing.** `workflows.list` shows the `std`, user and trusted project packages with a
+  `@task` entry, with `meta` and `args` from their `contract.json` (else null).
+- Not supported yet: `resume`, board runs inside a run.
+- **`run_workflow`.** A chat session's root has this tool only in the turn that answers a message
+  offered it by a user client; agents and workflow sessions never have it. It returns the run's
+  session id at once, and the run's end reaches the starting session as a background notice. The
+  run inherits the starter's mode, read-only state, schedule mark and unattended and capped
+  limits. The message flag that offers the tool is not in the protocol yet.

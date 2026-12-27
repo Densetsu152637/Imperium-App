@@ -1,6 +1,6 @@
 // The sections of the Settings window, their order and icons.
 
-import { Archive, Bell, BookOpen, Bot, Brain, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, BookOpen, Bot, Brain, Cloud, Download, Feather, Gauge, GitBranch, Globe, HardDrive, Image, Info, Keyboard, KeyRound, LayoutGrid, MessageSquare, Palette, PawPrint, Plug, Server, Shield, ShieldCheck, SlidersHorizontal, Smartphone, Boxes, GitPullRequest, History, Workflow, type LucideIcon } from "lucide-react";
 
 /**
  * The panes made of daemon settings (`config:<id>` in the sidebar), with their labels. Which
@@ -32,6 +32,7 @@ export const CONFIG_SECTIONS: Record<string, string> = {
 export const SECTION_PANES: Record<string, string> = {
   agents: "config:agents",
   harness: "config:agents",
+  profile: "config:agents",
   ratio: "config:agents",
   escalation: "config:agents",
   context: "config:agents",
@@ -116,7 +117,7 @@ export function searchEntries<E extends { key: string; section: string; label: s
 /** A pane's label, for search. */
 export function paneLabel(pane: string): string {
   const config = pane.startsWith("config:") ? CONFIG_SECTIONS[pane.slice("config:".length)] : undefined;
-  return config ?? [...APP_SECTIONS, SERVERS_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
+  return config ?? [...APP_SECTIONS, SERVERS_SECTION, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, CLOUD_SECTION, ...TAIL_SECTIONS].find((s) => s.id === pane)?.label ?? pane;
 }
 
 export type Section = { id: string; label: string; group: string };
@@ -141,6 +142,8 @@ export const PERMISSIONS_SECTION: Section = { id: "permissions", label: "Permiss
 export const BUDGETS_SECTION: Section = { id: "budgets", label: "Budgets", group: "Agent and daemon" };
 
 export const API_SECTION: Section = { id: "api", label: "API", group: "Agent and daemon" };
+
+export const CLOUD_SECTION: Section = { id: "cloud", label: "Imperium Cloud", group: "Agent and daemon" };
 
 export const AGENT_CHANGES_SECTION: Section = { id: "agent-changes", label: "Changes by agents", group: "Agent and daemon" };
 
@@ -167,6 +170,7 @@ export const SECTION_ICONS: Record<string, LucideIcon> = {
   permissions: ShieldCheck,
   budgets: Gauge,
   api: KeyRound,
+  cloud: Cloud,
   "agent-changes": History,
   about: Info,
   "config:agents": Bot,
@@ -193,6 +197,7 @@ export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
   PERMISSIONS_SECTION,
   BUDGETS_SECTION,
   API_SECTION,
+  CLOUD_SECTION,
   AGENT_CHANGES_SECTION,
   ...TAIL_SECTIONS,
 ];

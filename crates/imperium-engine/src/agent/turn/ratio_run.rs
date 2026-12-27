@@ -279,15 +279,32 @@ impl Agent {
                 capped => capped,
             },
         };
-        let task = sub
-            .filter(|_| harness.program.has_task())
-            .map(|sub| crate::ratio::TaskStart {
-                brief: text.to_owned(),
-                title: sub.title.clone(),
-                profile: sub.profile.clone(),
-                follow_up: index > 0,
-                labels: ::ratio::Labels::from_bits(self.labelled),
-            });
+        // A workflow run's root has no chat model to answer: it starts the package's `@task`
+        // entry with the message (the run's arguments) as its brief.
+        let workflow = self
+            .shared
+            .controls
+            .workflow
+            .get()
+            .filter(|_| sub.is_none());
+        let task = harness
+            .program
+            .has_task()
+            .then(|| {
+                let (title, profile) = match (sub, workflow) {
+                    (Some(sub), _) => (sub.title.clone(), sub.profile.clone()),
+                    (None, Some(run)) => (run.name.clone(), None),
+                    (None, None) => return None,
+                };
+                Some(crate::ratio::TaskStart {
+                    brief: text.to_owned(),
+                    title,
+                    profile,
+                    follow_up: index > 0,
+                    labels: ::ratio::Labels::from_bits(self.labelled),
+                })
+            })
+            .flatten();
         crate::ratio::AgentSide {
             early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),
             agent: if sub.is_some() {
@@ -355,6 +372,7 @@ impl Agent {
             queued: Some(Arc::clone(&self.inbox)),
             session: Arc::new(self.ratio_reads()),
             classes: self.ratio_classes(),
+            workflow: self.shared.controls.workflow.get().cloned(),
             throwaway_commands: matches!(
                 self.workspace.sandbox(),
                 imperium_tools::Sandbox::Throwaway(_)

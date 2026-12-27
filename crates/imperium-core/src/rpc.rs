@@ -185,6 +185,7 @@ mod schedules;
 mod sessions;
 mod system;
 mod terminal;
+mod workflows;
 mod worktrees;
 use errors::*;
 #[cfg(feature = "testing")]
@@ -309,6 +310,8 @@ pub struct Connection {
     /// The sessions this connection created with `session.create`: a caller that is not the
     /// user may archive these (ending work it started itself), and no other.
     created_sessions: std::collections::HashSet<String>,
+    /// The chunked uploads this connection has open; their part files go with it.
+    uploads: crate::attachments::uploads::Uploads,
 }
 
 impl Connection {
@@ -341,6 +344,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -430,6 +434,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -493,6 +498,8 @@ impl Connection {
             imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
             imperium_protocol::methods::CLOUD_NOTICE => self.allowed.is_none(),
+            // A run's labels and logs are the user's own work, not a phone's.
+            imperium_protocol::methods::WORKFLOW_EVENT => self.allowed.is_none(),
             // A cap's notice carries the command line that ran (cleaned, but the user's own
             // work), so it goes to the user's own clients, not a phone.
             imperium_protocol::limits::RESOURCE_LIMITED => self.allowed.is_none(),
@@ -639,6 +646,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_sessions(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_workflows(&mut c) {
             return outcome;
         }
         Err(ErrorObject::new(
