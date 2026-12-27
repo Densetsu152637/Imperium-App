@@ -218,10 +218,26 @@ impl DaemonState {
             ImageGenerators::default().build(&image.backend, &config)
         });
         let speech = settings.speech.as_ref().and_then(|speech| {
-            Some((
-                service(&speech.endpoint, &speech.model)?,
-                speech.voice.clone().unwrap_or_else(|| "alloy".into()),
-            ))
+            if speech.backend == "sidecar" {
+                // Off until [media.sidecar] enables it.
+                if !settings
+                    .sidecar
+                    .as_ref()
+                    .is_some_and(|sidecar| sidecar.enabled)
+                {
+                    tracing::warn!("media.speech is left out: media.sidecar.enabled is false");
+                    return None;
+                }
+                return Some(Arc::new(crate::media_sidecar::SidecarSpeech {
+                    sidecar: self.media_sidecar(),
+                    pipeline: speech.model.clone(),
+                    voice: speech.voice.clone().unwrap_or_default(),
+                }) as Arc<dyn SpeechGenerator>);
+            }
+            Some(Arc::new(OpenAiSpeech {
+                service: service(&speech.endpoint, &speech.model)?,
+                voice: speech.voice.clone().unwrap_or_else(|| "alloy".into()),
+            }) as Arc<dyn SpeechGenerator>)
         });
         let transcription = settings
             .transcription
@@ -1088,7 +1104,16 @@ impl DaemonState {
             tools.push(Arc::new(McpTools::new(mcp).with_auth(auths)));
         }
         if let Some(media) = self.media() {
-            tools.push(Arc::new(MediaTools::new(media)));
+            let mut media_tools = MediaTools::new(media);
+            let settings = self.settings();
+            if (settings.media.speech.as_ref()).is_some_and(|speech| speech.backend == "sidecar") {
+                media_tools =
+                    media_tools.with_setup(Arc::new(crate::media_sidecar::SetupConsent {
+                        state: self.me.clone(),
+                        session_id: id.clone(),
+                    }));
+            }
+            tools.push(Arc::new(media_tools));
         }
         // Files a page offers are saved in the session's scratch folder (which its agents may
         // read), or its working folder when it has none; never on a remote machine's behalf.

@@ -170,6 +170,7 @@ pub(crate) mod errors;
 mod files;
 mod harnesses;
 mod local_search;
+mod media;
 mod models;
 mod pets;
 mod policy;
@@ -619,6 +620,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_media(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_environments(&mut c) {

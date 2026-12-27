@@ -7,6 +7,7 @@
 
 pub mod attachments;
 pub mod image;
+mod speech;
 mod tools;
 mod video;
 
@@ -21,7 +22,8 @@ pub use image::{
     ComfyUi, ImageConfig, ImageFuture, ImageGenerator, ImageGeneratorBuilder, ImageGenerators,
     OpenAiImages,
 };
-pub use tools::MediaTools;
+pub use speech::{OpenAiSpeech, Speech, SpeechFuture, SpeechGenerator};
+pub use tools::{MediaTools, SetupFuture, SetupHook};
 pub use video::{Video, VideoRequest};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
@@ -49,7 +51,7 @@ impl std::fmt::Debug for Service {
 #[derive(Debug, Clone, Default)]
 pub struct Media {
     pub image: Option<Arc<dyn ImageGenerator>>,
-    pub speech: Option<(Service, String)>,
+    pub speech: Option<Arc<dyn SpeechGenerator>>,
     pub transcription: Option<Service>,
     pub video: Option<Video>,
 }
@@ -192,26 +194,19 @@ impl Media {
         voice: Option<&str>,
         name: Option<&str>,
     ) -> Result<String, MediaError> {
-        let (service, default_voice) = self
+        let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        let voice = voice.unwrap_or(default_voice);
-        let response = authorized(http.post(format!("{}/audio/speech", service.base_url)), service)
-            .json(&json!({"model": service.model, "input": text, "voice": voice, "response_format": "mp3"}))
-            .timeout(TIMEOUT)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(service_error)?;
-        let bytes = response.bytes().await.map_err(service_error)?;
+        let voice = voice.unwrap_or_else(|| generator.default_voice());
+        let spoken = generator.speak(http, text, voice).await?;
         save(
             root,
             name.unwrap_or(text),
-            "mp3",
-            &bytes,
+            spoken.extension,
+            &spoken.bytes,
             json!({
-                "kind": "speech", "text": text, "voice": voice, "model": service.model,
+                "kind": "speech", "text": text, "voice": voice, "model": generator.model(),
             }),
         )
     }
@@ -378,7 +373,10 @@ mod tests {
             image: Some(Arc::new(OpenAiImages {
                 service: service("sdxl"),
             })),
-            speech: Some((service("tts-1"), "alloy".into())),
+            speech: Some(Arc::new(OpenAiSpeech {
+                service: service("tts-1"),
+                voice: "alloy".into(),
+            })),
             transcription: Some(service("whisper-1")),
             ..Media::default()
         };
