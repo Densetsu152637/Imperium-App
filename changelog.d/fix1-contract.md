@@ -1,4 +1,6 @@
-### Fixed
+---
+section: Fixed
+---
 
 - The desktop and phone apps declare the current protocol version, so agent notices (waiting for
   you, blocked, over budget and others) reach them again.
