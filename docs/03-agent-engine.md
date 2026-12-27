@@ -1481,8 +1481,18 @@ The check needs a known window; an unknown one is not guarded. A task of a singl
 itself bounds it. When a model with a smaller window takes over a conversation and no summary
 can be written, the same steps fit it at the start of the next turn instead of failing that
 turn. Labels, pins and permission decisions are not part of the messages and are not changed
-by any of these steps. Ratio turns do not use the guarantee yet; the steps are plain functions
-over a message list (`compact/ladder.rs`) for them to share.
+by any of these steps.
+
+**Ratio turns** have the same guarantee, applied to the request alone: the program's stored
+conversation, its marks and rollbacks are not changed. The window is read from the runtime at
+every `model.chat`. Older messages are summarised first (at most 3 summary calls a turn, and no
+more once 2 failed or freed too little); when that does not get the request under the limit, tool
+results give way as stubs, then the oldest rounds are dropped, then the newest results are cut to
+their first lines (nothing is saved to a file for these). A request that still does not fit is
+not sent: `model.chat` fails, and a turn that fails after that ends with
+`turn_failed.reason = "context_blocked"`, whatever the program did with the error. When a local
+server refuses a prompt as too large before any of the reply was streamed, its reported window is
+learned and one smaller request is sent; the same request is never sent again.
 
 ## Sessions waiting for a model
 

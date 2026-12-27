@@ -126,6 +126,8 @@ pub(crate) struct HarnessRun {
     pub(crate) usage: Usage,
     /// Whether the entry appended the host-provided turn or task message.
     pub(crate) appended: bool,
+    /// Whether a model call was not sent because its conversation does not fit the window.
+    pub(crate) context_blocked: bool,
 }
 
 /// Told how each turn of a session's harness ended.

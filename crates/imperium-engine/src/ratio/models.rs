@@ -418,6 +418,19 @@ pub(super) struct Extras {
     pub(super) prompt: Option<u64>,
     /// The loop the call's watch reported.
     pub(super) loop_signal: Option<::ratio::host::LoopSignal>,
+    /// The server refused the prompt as larger than its context.
+    pub(super) overflow: Option<Overflow>,
+}
+
+/// What a context-overflow refusal said.
+#[derive(Debug)]
+pub(super) struct Overflow {
+    /// The window the server reported.
+    pub(super) limit: Option<u64>,
+    /// The prompt's size as it counted it.
+    pub(super) prompt: Option<u64>,
+    /// What the refused call was charged.
+    pub(super) usage: Usage,
 }
 
 /// The stream [`super::RatioHost`] gives Ratio: the chat client's stream, run on Imperium's

@@ -216,44 +216,77 @@ impl ChatCall {
     /// Sends the conversation, fitted to the model's window, and reads the reply to its end; the
     /// caller appends it once it is delivered.
     pub(super) async fn run(self) -> Result<Collected, HostError> {
-        let (messages, spans) = fit::fitted(&self).await?.into_request();
-        let estimated = fit::request_tokens(&messages, &self.tools);
-        let context = self
-            .host
-            .context_accounting
-            .as_ref()
-            .map(|accounting| accounting.request(&messages, &self.tools, spans));
-        let route = crate::runtime::Route {
-            main: self.main,
-            conv: (!self.main).then_some(self.conv),
-        };
+        let mut draft = fit::fitted(&self, None).await?;
+        let mut refused: Option<::ratio::host::Usage> = None;
         // Whether a call the model wrote as text is read depends on the tools it was offered.
         let offered: Vec<String> = self.tools.iter().map(|tool| tool.name.clone()).collect();
-        let request = StreamRequest {
-            max_tokens: self.max_tokens,
-            own_cap: self.own_cap,
-            thinking: self.thinking,
-            seam: self.seam.clone(),
-            route,
-            context,
-            ask_again: Some(AskAgain {
-                turn: Arc::clone(&self.host.requests),
-                max_steps: self.host.info.max_steps,
-                gate: self.host.gate.clone(),
-                ledgers: self.frame.ledgers.clone(),
-                node: self.frame.node,
-            }),
-            loop_watch: None,
-            ..self.request(messages, self.tools.clone())
+        let (mut got, estimated) = loop {
+            let (messages, spans) = draft.into_request();
+            let estimated = fit::request_tokens(&messages, &self.tools);
+            let context = self
+                .host
+                .context_accounting
+                .as_ref()
+                .map(|accounting| accounting.request(&messages, &self.tools, spans));
+            let route = crate::runtime::Route {
+                main: self.main,
+                conv: (!self.main).then_some(self.conv),
+            };
+            let request = StreamRequest {
+                max_tokens: self.max_tokens,
+                own_cap: self.own_cap,
+                thinking: self.thinking,
+                seam: self.seam.clone(),
+                route,
+                context,
+                ask_again: Some(AskAgain {
+                    turn: Arc::clone(&self.host.requests),
+                    max_steps: self.host.info.max_steps,
+                    gate: self.host.gate.clone(),
+                    ledgers: self.frame.ledgers.clone(),
+                    node: self.frame.node,
+                }),
+                ..self.request(messages, self.tools.clone())
+            };
+            // The turn may have ended while a summary was written (the user's plain No, a stop).
+            self.still_wanted()?;
+            self.host.requests.count();
+            let mut stream =
+                self.host
+                    .start_stream(&self.frame, self.cx.clone(), request, self.main);
+            let sink = self.main.then(|| self.host.text.clone()).flatten();
+            let error = match collect(&mut stream, sink.as_ref(), None).await {
+                Ok(got) => break (got, estimated),
+                Err(error) => error,
+            };
+            let overflow = stream
+                .extras
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .overflow
+                .take();
+            // One smaller resend for a refusal, never the same request again.
+            let Some(overflow) = overflow.filter(|_| refused.is_none()) else {
+                return Err(error);
+            };
+            self.learn(&overflow, estimated);
+            self.admit()?;
+            draft = fit::fitted(&self, Some(estimated)).await?;
+            if draft.tokens(&self.tools) >= estimated {
+                return Err(error);
+            }
+            refused = Some(overflow.usage);
+            self.notice(
+                "the server refused the request as larger than its context; it is sent again, \
+                 smaller"
+                    .to_owned(),
+            );
         };
-        // The turn may have ended while a summary was written (the user's plain No, a stop).
-        self.still_wanted()?;
-        self.host.requests.count();
-        let mut stream = self
-            .host
-            .start_stream(&self.frame, self.cx.clone(), request, self.main);
-        let sink = self.main.then(|| self.host.text.clone()).flatten();
-        let mut got = collect(&mut stream, sink.as_ref(), None).await?;
+        if let Some(refused) = refused {
+            got.end.usage.input_tokens += refused.input_tokens;
+            got.end.usage.output_tokens += refused.output_tokens;
+            got.end.usage.cost += refused.cost;
+        }
         if got.end.finish == ::ratio::host::Finish::Cancelled {
             // A cancelled call adds nothing to the conversation.
             return Err(self.cancelled());
@@ -270,6 +303,22 @@ impl ChatCall {
             self.host.answered.store(answer, Ordering::SeqCst);
         }
         Ok(got)
+    }
+
+    /// Takes in what a refusal said about the model's window and the request's size.
+    fn learn(&self, overflow: &models::Overflow, estimated: u64) {
+        let fits = &self.host.fits;
+        if let Some(limit) = overflow.limit {
+            fits.learn_limit(&self.entry.spec, limit);
+            // The runtime keeps it too, so the next agent on this model starts with it.
+            let model = &self.entry.model;
+            if let Some(local) = self.entry.calls.runtime.local_for(model) {
+                local.note_context_limit(&model.model, limit);
+            }
+        }
+        if let Some(prompt) = overflow.prompt {
+            fits.observe(&self.entry.spec, estimated, prompt);
+        }
     }
 
     /// A request of `messages` to the call's model with nothing set beyond what every one has.
