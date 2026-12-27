@@ -1579,10 +1579,7 @@ mod tests {
             table.class("mcp__s__huge").max_running,
             Some(::ratio::host::MAX_DRAIN)
         );
-        assert_eq!(
-            table.class("browser_navigate").max_running,
-            Some(BROWSER_BOUND)
-        );
+        assert_eq!(table.class("browser_navigate").max_running, Some(BROWSER_BOUND));
         for name in table.names() {
             assert!(table.class(&name).is_bounded(), "{name}");
         }
