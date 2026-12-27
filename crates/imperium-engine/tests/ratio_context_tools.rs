@@ -484,9 +484,15 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
             .1
     };
     assert_eq!(called("web_search"), &json!({"query": "q", "count": 10}));
-    assert_eq!(called("browser_navigate"), &json!({"url": "https://one.test"}));
+    assert_eq!(
+        called("browser_navigate"),
+        &json!({"url": "https://one.test"})
+    );
     assert_eq!(called("browser_get_text"), &json!({}));
-    assert_eq!(called("browser_tab_new"), &json!({"url": "https://two.test"}));
+    assert_eq!(
+        called("browser_tab_new"),
+        &json!({"url": "https://two.test"})
+    );
     assert_eq!(called("browser_click"), &json!({"ref": "ref_3"}));
     assert_eq!(called("mcp__srv__lookup"), &json!({"q": "x"}));
     assert_eq!(
