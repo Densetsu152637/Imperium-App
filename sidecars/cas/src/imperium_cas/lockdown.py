@@ -8,7 +8,9 @@ step that cannot be set up returns `False`; the front then calculates nothing.
   a seccomp filter that lets a computing worker's calls through, answers calls that name a path
   with `EPERM`, and ends the process (`SIGSYS`) for every other call. Both are needed: Landlock
   does not restrict `chmod`, `chown`, times or extended attributes.
-- macOS: `sandbox_init` with a profile that denies everything.
+- macOS: `sandbox_init` with a profile that denies by default. Seatbelt denies network use, the
+  descriptor limit (`zero_limits`) denies socket creation: macOS 26 lets a bare `socket()` through
+  the profile.
 - Windows: the process lowers its own token to low integrity, which blocks changes to normally
   labelled files and processes, but not reading or the network. Its job (the front's) allows no
   second process and no desktop access.
@@ -360,7 +362,8 @@ def seccomp() -> bool:
 
 
 def seatbelt() -> bool:
-    """macOS: enter a sandbox that denies everything (fails inside another sandbox)."""
+    """macOS: enter a sandbox that denies by default (fails inside another sandbox). It does not
+    by itself stop a bare socket from being made."""
     library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
     message = ctypes.c_char_p()
     sandbox_init = library.sandbox_init
@@ -464,7 +467,8 @@ def prove(path: str) -> bool:
 
 def zero_limits() -> bool:
     """Linux and macOS: no new descriptor, no new process, no file that grows. These do not
-    stop changes by path, so they never count as the lock itself."""
+    stop changes by path, so they never count as the lock itself. On macOS the descriptor limit
+    is what denies socket creation."""
     try:
         for kind in (resource.RLIMIT_NOFILE, resource.RLIMIT_NPROC, resource.RLIMIT_FSIZE):
             resource.setrlimit(kind, (0, 0))

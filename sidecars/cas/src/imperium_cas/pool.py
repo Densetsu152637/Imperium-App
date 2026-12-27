@@ -163,6 +163,19 @@ class Spawner(Protocol):
         `None`), or `None` when the workers' own limits are enough."""
 
 
+def own_interpreter(env: dict) -> tuple[str, dict]:
+    """This front's interpreter as one process, and the environment it needs. The `python.exe` of
+    a Windows venv only starts the base interpreter as a second process, which a worker's job
+    forbids (status 101 or similar, and no reply). The base interpreter is started instead, told
+    to take the venv's packages."""
+    if sys.platform != "win32":
+        return sys.executable, env
+    base = sys._base_executable
+    if os.path.normcase(base) == os.path.normcase(sys.executable):
+        return sys.executable, env
+    return base, {**env, "__PYVENV_LAUNCHER__": sys.executable}
+
+
 class PosixSpawner:
     """Start workers with `subprocess` (Linux and macOS).
 
@@ -178,8 +191,11 @@ class PosixSpawner:
     ):
         if sys.platform == "win32" and not unlimited_on_windows:
             raise RuntimeError("Windows workers need the broker for their limits")
-        self.command = list(command or [sys.executable, "-I", "-B", "-m", "imperium_cas.worker"])
         self.env = {} if env is None else dict(env)
+        if not command:
+            python, self.env = own_interpreter(self.env)
+            command = [python, "-I", "-B", "-m", "imperium_cas.worker"]
+        self.command = list(command)
         self.stderr = subprocess.DEVNULL if stderr is None else stderr
         self.required = required_of(self) if required is None else frozenset(required)
         self.lock = threading.Lock()
