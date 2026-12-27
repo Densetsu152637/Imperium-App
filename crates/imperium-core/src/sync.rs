@@ -154,8 +154,9 @@ fn effective_entry(config: &Config, unit: &str, id: &str) -> Option<Json> {
     entry_of(unit_value(config, unit).as_ref(), unit, id)
 }
 
-/// Whether `text` names an absolute path of a machine.
-fn holds_absolute_path(text: &str) -> bool {
+/// Whether `text` names an absolute path of a machine. In `prose` a single `/word` is a command's
+/// name, so a rooted token counts only with a second separator.
+fn holds_absolute_path(text: &str, prose: bool) -> bool {
     text.split(|c: char| c.is_whitespace() || "\"'`()[]{}<>=,;|".contains(c))
         .any(|token| {
             let token = token.trim_start_matches('@');
@@ -174,7 +175,8 @@ fn holds_absolute_path(text: &str) -> bool {
                 && token.trim_start_matches('/').len() > 1
                 && token
                     .trim_start_matches('/')
-                    .starts_with(|c: char| c.is_alphanumeric() || c == '.' || c == '_');
+                    .starts_with(|c: char| c.is_alphanumeric() || c == '.' || c == '_')
+                && (!prose || token.trim_matches('/').contains('/'));
             drive
                 || rooted
                 || token.starts_with("~/")
@@ -188,7 +190,7 @@ pub(crate) fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result
     let check = |text: &str| {
         if scan.text_holds_secret(text.as_bytes()) {
             Err(format!("export stopped: a secret is in {place}"))
-        } else if holds_absolute_path(text) {
+        } else if holds_absolute_path(text, false) {
             Err(format!("export stopped: an absolute path is in {place}"))
         } else {
             Ok(())
@@ -210,6 +212,17 @@ pub(crate) fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result
             check_leaks(scan, &place, item)
         }),
         _ => Ok(()),
+    }
+}
+
+/// Stops a push whose free-text message holds a secret or a path.
+pub(crate) fn check_message(scan: &FinalScan, message: &str) -> Result<(), String> {
+    if scan.text_holds_secret(message.as_bytes()) {
+        Err("push stopped: a secret is in the message".into())
+    } else if holds_absolute_path(message, true) {
+        Err("push stopped: an absolute path is in the message".into())
+    } else {
+        Ok(())
     }
 }
 
