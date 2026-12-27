@@ -155,8 +155,8 @@ test("a server's connectors and agent files are shown and not changed, with the 
     user_dir: "/config/agents", project_dir: null, project_trusted: false, problems: [],
   }));
   await openOnServer(page, daemon, native);
-  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connectors" });
+  await page.getByRole("banner").getByRole("button", { name: "Extensions" }).click();
+  const dialog = page.getByRole("dialog", { name: "Extensions" });
   const reason = dialog.getByText("Not available on a server");
   await expect(dialog.getByText("notes", { exact: true })).toBeVisible();
   await expect(reason).toBeVisible();

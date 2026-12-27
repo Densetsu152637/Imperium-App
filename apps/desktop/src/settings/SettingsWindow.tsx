@@ -67,10 +67,8 @@ type Props = {
   detached: string[];
   onTogglePanel: (id: string, open: boolean) => void;
   onDock: (id: string) => void;
-  /** Opens the Connectors window (MCP servers, plugins, skills). */
-  onOpenConnectors: () => void;
-  /** Opens the Plugins window (marketplaces, browse, project suggestions). */
-  onOpenPlugins: () => void;
+  /** Opens the Extensions window over this one. */
+  onOpenExtensions: () => void;
   /** Opens the model configuration dialog (local models and model-table rows). */
   onOpenModels: () => void;
   /** Closes Settings and starts the first-run tour again. */
@@ -339,7 +337,7 @@ export function SettingsWindow(props: Props) {
       case "connectors":
         return (
           <>
-            <ConnectorsHead onOpenConnectors={guard.closeThen(props.onOpenConnectors)} onOpenPlugins={guard.closeThen(props.onOpenPlugins)} />
+            <ConnectorsHead onOpenExtensions={props.onOpenExtensions} />
             {paneRows("connectors")}
           </>
         );

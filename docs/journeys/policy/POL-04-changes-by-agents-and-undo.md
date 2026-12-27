@@ -23,7 +23,7 @@ Edge and error branches
 | 3 | The target was modified after the agent's change | Undo refuses with a reason, or warns (record) |
 | 3 | Already undone | No Undo button |
 | 1 | Not connected | "Connect to imperium-core to see what agents changed." |
-| 3 | Undo of an installed plugin that is loaded in a session | New sessions only; notice about restart (Connectors window text "Restart imperium-core for plugin changes to apply to new sessions.") |
+| 3 | Undo of an installed plugin that is loaded in a session | New sessions only; notice about restart (Extensions window (Connectors tab) text "Restart imperium-core for plugin changes to apply to new sessions.") |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |

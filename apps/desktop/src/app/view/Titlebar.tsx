@@ -1,7 +1,7 @@
 // The title bar: the sidebar toggle of a narrow window, the brand and what layout applies, the
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
-import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
+import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
 
@@ -46,7 +46,7 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
   const { narrow } = state.fold;
   const { settings } = state.settingsModel;
   const { setSettingsRequest, setShowSettings, showSettings, showModelBrowser, setShowModelBrowser, localPageOpen, setModelDialog, openLocalModels } = state.overlays;
-  const { showConnectors, setShowConnectors, showPlugins, setShowPlugins, editingLayout, setEditingLayout } = state.overlays;
+  const { showExtensions, setShowExtensions, editingLayout, setEditingLayout } = state.overlays;
   const sayNarrow = () =>
     state.failures.setFailureToasts((all) => [
       ...all.filter((toast) => toast.id !== "layout:narrow").slice(-3),
@@ -72,18 +72,11 @@ function TitlebarTools({ state, startTour }: Pick<TitlebarProps, "state" | "star
         tooltip="Local models: folders, downloads, the runtime, and each model's settings"
       />
       <IconButton
-        icon={Plug}
-        onClick={() => setShowConnectors((open) => !open)}
-        aria-expanded={showConnectors}
-        label="Connectors"
-        tooltip="Connectors: MCP servers, plugins, and skills"
-      />
-      <IconButton
         icon={Puzzle}
-        onClick={() => setShowPlugins((open) => !open)}
-        aria-expanded={showPlugins}
-        label="Plugins"
-        tooltip="Plugins: marketplaces and what they list"
+        onClick={() => setShowExtensions((open) => !open)}
+        aria-expanded={showExtensions}
+        label="Extensions"
+        tooltip="Extensions: connectors, plugins, skills and marketplaces"
       />
       {/* Below 600 px the editor cannot open; the button stays focusable (aria-disabled) so its
           reason is reachable by keyboard, and pressing it says the reason in words (F-11). */}

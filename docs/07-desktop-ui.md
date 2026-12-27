@@ -542,7 +542,7 @@ settings**.
 In the server package, an agent command in the default isolation tier cannot read
 `/run/secrets`, the daemon's data folder, `/run/imperium/endpoint.json` or the credential files
 `~/.ssh/id_*`, `~/.config/gh/hosts.yml` and `~/.git-credentials`. The operator mounts secrets
-read-only on the server. The Plugins window lists the required Docker secret paths and their
+read-only on the server. The Extensions window (Plugins tab) lists the required Docker secret paths and their
 availability.
 
 ## Shell
@@ -567,7 +567,7 @@ the queue, waits, tool calls, attachments, the transcript's follow-scroll and vo
 model configuration dialog and its forms, telemetry and budgets), `environments/` (the
 environment window, icons, the environments hook and the lookup by id), `settings/` (the
 Settings window, one file per section, the app settings and the shortcuts), `connectors/` (the
-Connectors window and its views and forms), `agentFiles/` (the Agents tab of Connectors: the custom agent files and `model.ts` with its rules and daemon calls), `plugins/` (the Plugins window and its views, with `model.ts` holding its rules and daemon calls), `tour/` (the first-run tour and its hook), `review/`,
+Extensions window (Connectors tab) and its views and forms), `agentFiles/` (the Agents tab of Connectors: the custom agent files and `model.ts` with its rules and daemon calls), `plugins/` (the Extensions window (Plugins tab) and its views, with `model.ts` holding its rules and daemon calls), `tour/` (the first-run tour and its hook), `review/`,
 and `shared/` (the connection banner, the daemon cache, the windows hook, notifications, the
 store, panel windows and the icon registry), beside `panels/`, `components/`, `layout/`, `mods/`,
 `commands/` and `daemon/`. Pure rules live in `.ts` files, tested under `apps/desktop/test/` (for example
@@ -1478,7 +1478,7 @@ windows; pressing it again closes it. It is the shared `Dialog` (one column, no 
 top of the window) with one search box over:
 
 - **Actions:** new session, new session in each environment, new environment, Open Settings,
-  Open Connectors, Open Plugins, Configure models (the model table), Open Local models, Open model browser,
+  Open Extensions, Open Extensions, Configure models (the model table), Open Local models, Open model browser,
   switch to the light or dark theme, check for updates, and
   for the open session: compact the conversation, archive or unarchive, pin or unpin. Mods'
   own commands are listed here too, titled `Mod <mod name>: <title>` (the name cleaned to one line of at most
@@ -1640,6 +1640,8 @@ Esc in the composer or a menu keeps its own meaning. Tips are declarative (`FIRS
 
 ## Connectors (implemented)
 
+The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+
 **Connectors** (the plug icon in the title bar, the command palette, or Settings → Connectors) opens a window like Claude's and
 ChatGPT's connector directories. It is the shared `Dialog` (one column, a header, the scrolling body; below
 600 px wide it is the full-screen sheet, with no rule of its own for narrow windows), with `Tabs` (*Installed*
@@ -1686,11 +1688,11 @@ Adding or saving a connector tests it straight away. The window talks to the dae
 methods and the directory comes from the daemon; see
 [managing MCP servers from the app](05-tools-and-isolation.md#connectors-managing-mcp-servers-from-the-app-implemented).
 The Installed view's *Plugins* heading has a *Manage plugins* button that closes Connectors and opens the
-Plugins window.
+Extensions window (Plugins tab).
 
-## Plugins window (implemented)
+## Extensions window: plugins (implemented)
 
-**Plugins** (the puzzle icon in the title bar, *Open Plugins* in the command palette, Settings → Connectors →
+**Plugins** (the puzzle icon in the title bar, *Open Extensions* in the command palette, Settings → Connectors →
 Plugins, or *Manage plugins* in Connectors) is a separate window from Connectors, whose own Installed and Browse
 are for MCP servers. It is the same shared `Dialog` with `Tabs` and a search box, the Connectors cards
 (`.card.interactive`), `--row-h` rows, `Badge`, `Notice`, `EmptyState` and `LoadingState`; its few own rules are
@@ -1832,7 +1834,7 @@ A row at its default says "Default: <value>"; a changed row has a labelled **Res
   survives, and its sidebar entry shows an *Unsaved* badge. Every way of closing then asks
   **Save changes?** in the notice area, naming the panes: Esc, the ×, a click outside, the
   Settings shortcut and the title-bar gear (through `settings/closeGuard.ts`), and the panes'
-  buttons that open another window (Open connectors, Open plugins, Configure models, Take the
+  buttons that open another window (Open Extensions, Open Extensions, Configure models, Take the
   tour), which go on to that window once answered. Its buttons: *Keep editing* (focused; Esc does
   the same), *Discard* (closes), and *Save and close*, which saves each draft and closes, or, if a
   save fails, stays open on that pane with its error. A second click on × closes, as the
@@ -2446,7 +2448,7 @@ in a terminal, and `imperium pr automerge status|off SESSION` shows or turns off
   (`pull_requests.bind`); the daemon's refusal (another repository, no token) shows under the
   field. An archived session shows only *Pull request owner/repo#12*, with no polling.
 - **GitHub's text is data.** Titles, branch names, check names and the error are drawn as React
-  text only: no Markdown, no HTML, no `href`. They go through the Plugins window's `plain()` (control
+  text only: no Markdown, no HTML, no `href`. They go through the Extensions window (Plugins tab)'s `plain()` (control
   and direction characters removed) and onto one line. The one link, *Open*, is shown only when the
   daemon's address is exactly `https://github.com/<owner>/<repo>/pull/<n>` and opens in the user's
   own browser (`openExternal`).

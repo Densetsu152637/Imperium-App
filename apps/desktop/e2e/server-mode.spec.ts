@@ -393,8 +393,8 @@ const localServer: McpServerInfo = {
 };
 
 async function openConnectors(page: Page) {
-  await page.getByRole("banner").getByRole("button", { name: "Connectors" }).click();
-  return page.getByRole("dialog", { name: "Connectors" });
+  await page.getByRole("banner").getByRole("button", { name: "Extensions" }).click();
+  return page.getByRole("dialog", { name: "Extensions" });
 }
 
 test("a connector saved on this computer after a switch to a server is not tested there", async ({ page, daemon, native }) => {

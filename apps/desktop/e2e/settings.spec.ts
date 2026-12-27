@@ -270,15 +270,17 @@ test("the Settings shortcut asks before closing with a draft; dismissing puts fo
   expect(daemon.called("permissions.set")).toEqual([]);
 });
 
-test("Open connectors and Take the tour ask first with a draft, then go on", async ({ page, daemon }) => {
+test("Extensions opens over Settings and closing returns there; Take the tour asks first with a draft", async ({ page, daemon }) => {
   fakePermissions(daemon);
   const settings = await permissionsDraft(page);
   await pane(settings, "Connectors").click();
-  await settings.getByRole("button", { name: "Open connectors" }).click();
-  await expect(question(settings)).toBeVisible();
-  await question(settings).getByRole("button", { name: "Keep editing" }).click();
-  await expect(settings).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Connectors" })).toHaveCount(0);
+  const launcher = settings.getByRole("button", { name: "Open Extensions" });
+  await launcher.press("Enter");
+  const extensions = page.getByRole("dialog", { name: "Extensions" });
+  for (const tab of ["Connectors", "Plugins", "Skills", "Marketplaces", "Trust"]) await expect(extensions.getByRole("tab", { name: tab, exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(extensions).toHaveCount(0);
+  await expect(launcher).toBeFocused();
 
   await pane(settings, "Updates and about").click();
   await settings.getByRole("button", { name: "Take the tour" }).click();
