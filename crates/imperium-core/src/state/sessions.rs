@@ -575,6 +575,15 @@ impl DaemonState {
         }
         // And the branch point it kept for merging back.
         self.forget_branch_base(id, &placement, &recorded_base);
+        // So do a workflow run's journal and what a hand-over staged: both hold its text.
+        self.workflow_runs.forget(id);
+        for path in self.run_and_stage_dirs(id) {
+            if let Err(error) = std::fs::remove_dir_all(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %path.display(), %error, "could not delete the session's run files");
+            }
+        }
         // So does its scratch folder.
         if let Some(environment) = &placement.environment_id {
             self.remove_session_scratch(environment, id);
@@ -736,6 +745,18 @@ impl DaemonState {
         }
     }
 
+    /// The folders outside `sessions/` that hold session `id`'s text: its workflow run's
+    /// journal and its hand-over stage.
+    fn run_and_stage_dirs(&self, id: &str) -> impl Iterator<Item = PathBuf> {
+        let data = self.paths.data_dir();
+        let stage = data
+            .join(super::protect::HANDOVER_DIR)
+            .join(format!("{id}.stage"));
+        crate::workflow_runs::journal::dir(data, id)
+            .into_iter()
+            .chain([stage])
+    }
+
     /// Removes what is left of an erased session's own storage beside its journal; whether
     /// anything was there. A failure is named in `failed`.
     fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
@@ -761,7 +782,10 @@ impl DaemonState {
             imperium_engine::results_dir(&journal),
             imperium_engine::scopes_dir(&journal),
             imperium_engine::ratio::harnesses_dir(&journal),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.run_and_stage_dirs(id))
+        {
             note(&path, std::fs::remove_dir_all(&path));
         }
         found

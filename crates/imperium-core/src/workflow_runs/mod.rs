@@ -211,6 +211,14 @@ impl Runs {
         lock(&self.records).get(id).cloned()
     }
 
+    /// Lets go of the run of session `id`, so that nothing writes its journal again.
+    pub(crate) fn forget(&self, id: &str) {
+        let record = lock(&self.records).remove(id);
+        if let Some(record) = record {
+            lock(&record).journal = None;
+        }
+    }
+
     pub(crate) fn add(&self, record: Record) {
         let id = record.run.session_id.clone();
         lock(&self.records).insert(id, Arc::new(Mutex::new(record)));
