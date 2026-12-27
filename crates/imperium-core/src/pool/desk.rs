@@ -130,7 +130,12 @@ fn sessions_of(
             let attach = Attach { id, out, heard };
             let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
             let (peer, slots) = (peer.clone(), Arc::clone(&slots));
+            // Noted here, in the order the frames came, so a later cancel is not lost.
+            let preparing = pool
+                .sessions
+                .prepare(&peer, &start.task_id, start.epoch);
             tokio::spawn(async move {
+                let _preparing = preparing;
                 let out = attach.out.clone();
                 if let Err(error) = begin(daemon, pool, peer, slots, start, attach).await {
                     let _ = out.send(json!({REPLY: {"id": id, "error": error}}));

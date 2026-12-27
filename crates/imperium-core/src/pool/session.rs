@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -228,6 +228,35 @@ type Key = (String, String);
 #[derive(Default)]
 pub(super) struct Sessions {
     tasks: Mutex<HashMap<Key, Arc<Task>>>,
+    /// Tasks being prepared: a cancel that arrives before one is registered is kept here.
+    preparing: Mutex<HashMap<Key, Arc<Preparation>>>,
+}
+
+#[derive(Default)]
+struct Preparation {
+    epoch: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+/// Holds a task's place among those being prepared until it is dropped.
+pub(super) struct Preparing {
+    sessions: Arc<Sessions>,
+    key: Key,
+    state: Arc<Preparation>,
+}
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        let mut preparing = lock(&self.sessions.preparing);
+        // The map's own reference and this one: no other preparation shares it.
+        if preparing
+            .get(&self.key)
+            .is_some_and(|state| Arc::ptr_eq(state, &self.state))
+            && Arc::strong_count(&self.state) == 2
+        {
+            preparing.remove(&self.key);
+        }
+    }
 }
 
 /// What a start or re-attach brings from the channel.
@@ -327,6 +356,12 @@ impl Sessions {
         let key = (peer.to_string(), start.task_id.clone());
         {
             let mut tasks = lock(&self.tasks);
+            if lock(&self.preparing)
+                .get(&key)
+                .is_some_and(|state| state.cancelled.load(Ordering::SeqCst))
+            {
+                return Err("the task was cancelled while it was prepared".into());
+            }
             if tasks.contains_key(&key) || tasks.len() >= MAX_TASKS {
                 return Err("this computer cannot take the task now".into());
             }
@@ -379,7 +414,23 @@ impl Sessions {
             .is_some_and(|task| task.epoch == decision.epoch && task.pending.decide(decision))
     }
 
+    /// Notes, before the slow work, that `task_id` of `peer` is on its way.
+    pub(super) fn prepare(self: &Arc<Self>, peer: &str, task_id: &str, epoch: u64) -> Preparing {
+        let key = (peer.to_string(), task_id.to_string());
+        let state = Arc::clone(lock(&self.preparing).entry(key.clone()).or_default());
+        state.epoch.store(epoch, Ordering::SeqCst);
+        Preparing {
+            sessions: Arc::clone(self),
+            key,
+            state,
+        }
+    }
+
     pub(super) fn cancel(&self, peer: &str, task_id: &str) {
+        // Marked before the tasks are looked at, so `start` sees the mark or this finds it.
+        if let Some(state) = lock(&self.preparing).get(&(peer.to_string(), task_id.to_string())) {
+            state.cancelled.store(true, Ordering::SeqCst);
+        }
         if let Some(task) = lock(&self.tasks).get(&(peer.to_string(), task_id.to_string())) {
             task.cancel.send_replace(true);
         }
@@ -388,6 +439,13 @@ impl Sessions {
     /// Ends the named task of a paired computer, unless it is held under a later epoch; with no
     /// name, every task of that computer.
     pub(super) fn forget(&self, peer: &str, gone: &PoolTaskRef) {
+        for ((owner, id), state) in lock(&self.preparing).iter() {
+            let named = gone.task_id.is_empty()
+                || (*id == gone.task_id && state.epoch.load(Ordering::SeqCst) <= gone.epoch);
+            if owner == peer && named {
+                state.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
         for ((owner, id), task) in lock(&self.tasks).iter() {
             let named =
                 gone.task_id.is_empty() || (*id == gone.task_id && task.epoch <= gone.epoch);

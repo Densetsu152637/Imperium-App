@@ -163,6 +163,8 @@ impl RemoteOffer for Offer {
                 grants: Vec::new(),
                 transcript: None,
             });
+            // Dropped before the task is handed over (a stop, a lost reply), it is cancelled.
+            let mut unstarted = CancelUnstarted(Some((self.requester.clone(), task_id.clone())));
             let mut replies = self.requester.send(&start).await?;
             let first = replies
                 .next()
@@ -188,6 +190,7 @@ impl RemoteOffer for Offer {
                     Instant::now(),
                 );
             }
+            unstarted.0 = None;
             let task: Box<dyn RemoteTask> = Box::new(Running {
                 pool: self.pool.clone(),
                 peer: self.peer.clone(),
@@ -337,18 +340,29 @@ impl RemoteTask for Running {
 /// The worker ends the task and removes its folder; without this its lease does.
 impl Drop for Running {
     fn drop(&mut self) {
-        let requester = self.requester.clone();
-        let cancel = PoolRequest::SessionCancel(PoolTaskRef {
-            task_id: self.task_id.clone(),
-            epoch: 0,
-        });
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if let Ok(mut reply) = requester.send(&cancel).await {
-                    let _ = reply.next().await;
-                }
-            });
+        cancel_there(self.requester.clone(), self.task_id.clone());
+    }
+}
+
+/// A task sent to a worker and not yet handed to its caller.
+struct CancelUnstarted(Option<(Requester, String)>);
+
+impl Drop for CancelUnstarted {
+    fn drop(&mut self) {
+        if let Some((requester, task_id)) = self.0.take() {
+            cancel_there(requester, task_id);
         }
+    }
+}
+
+fn cancel_there(requester: Requester, task_id: String) {
+    let cancel = PoolRequest::SessionCancel(PoolTaskRef { task_id, epoch: 0 });
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            if let Ok(mut reply) = requester.send(&cancel).await {
+                let _ = reply.next().await;
+            }
+        });
     }
 }
 
