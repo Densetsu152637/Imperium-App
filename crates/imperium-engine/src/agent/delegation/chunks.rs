@@ -24,7 +24,7 @@ impl Agent {
             at_ms: Some(imperium_api::time::unix_ms()),
             profile: None,
             effort: None,
-            parent_id: None,
+            parent_id: Some(self.id.clone()),
         });
         let mut agent = Agent::new(
             task_id.clone(),

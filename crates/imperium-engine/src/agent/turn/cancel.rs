@@ -77,16 +77,30 @@ impl Agent {
     /// Who asked for this agent's running turn to be cancelled. Only the root's own turn is
     /// cancelled this way: a subagent, or a question's fork, never sees the request.
     pub(in crate::agent) fn cancel_asked(&self) -> Option<StopCause> {
-        (self.id == ROOT_AGENT && self.fork.is_none())
-            .then(|| self.shared.controls.cancel_asked())
-            .flatten()
+        if self.fork.is_some() {
+            return None;
+        }
+        if self.id == ROOT_AGENT {
+            return self.shared.controls.cancel_asked();
+        }
+        // A subagent is cancelled only where it was taken over (escalation).
+        self.shared
+            .escalation
+            .is_cancelled(&self.id)
+            .then(StopCause::default)
     }
 
     /// Resolves once this agent's running turn is asked to be cancelled; never for an agent
     /// whose turn is not cancelled this way.
     pub(in crate::agent) async fn cancelled(&self) {
-        if self.id != ROOT_AGENT || self.fork.is_some() {
+        if self.fork.is_some() {
             return std::future::pending().await;
+        }
+        if self.id != ROOT_AGENT {
+            if !self.shared.escalation.bound() {
+                return std::future::pending().await;
+            }
+            return self.shared.escalation.until_cancelled(&self.id).await;
         }
         let mut cancel = self.shared.controls.cancel_signal();
         if cancel.wait_for(|cause| cause.is_some()).await.is_err() {
