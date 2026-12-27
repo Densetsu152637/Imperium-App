@@ -1,0 +1,29 @@
+# Lictor spike: a standalone workspace (like harnesses/driver), not part of the product build and
+# not wired into live sessions.
+[package]
+name = "lictor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-AGPL-3.0-No-AI"
+description = "Spike: consented, stoppable UI Automation observe and act for one Windows window"
+
+[workspace]
+members = [".", "fixtures"]
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
