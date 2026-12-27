@@ -160,6 +160,9 @@ impl Loop<'_> {
 
     /// Takes the model waiting for the turn boundary, if one is.
     fn apply_next_model(&self, root: &mut Agent) {
+        if let Some((old, new)) = self.shared.controls.take_next_instructions() {
+            root.replace_instructions(&old, &new);
+        }
         let Some((target, applied)) = self.shared.controls.take_next_model() else {
             return;
         };

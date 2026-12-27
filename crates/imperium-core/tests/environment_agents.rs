@@ -1545,3 +1545,153 @@ async fn a_session_an_agent_starts_takes_its_model_not_the_default() {
     });
     assert_eq!(asked.expect("its request")["model"], "other");
 }
+
+/// A daemon with one agent in the middle of a turn that the model holds until the gate opens.
+struct Busy {
+    state: Arc<DaemonState>,
+    connection: Connection,
+    log: Log,
+    gate: Gate,
+    environment: String,
+    agent: String,
+    session: String,
+    journal: std::path::PathBuf,
+    _folders: (tempfile::TempDir, tempfile::TempDir),
+}
+
+async fn busy_agent() -> Busy {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log = Log::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon_with(home.path(), &url, "");
+    let mut connection = connect(&state);
+    let environment = new_environment(&mut connection, folder.path());
+    let made = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": environment, "name": "Planner", "role": "Old role."}),
+    );
+    let agent = made["id"].as_str().unwrap().to_string();
+    let session = made["session_id"].as_str().unwrap().to_string();
+    let journal = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("sessions")
+        .join(format!("{session}.jsonl"));
+    state
+        .session(&session)
+        .unwrap()
+        .send("slow job".into())
+        .unwrap();
+    until(|| !log.lock().unwrap().is_empty()).await;
+    Busy {
+        state,
+        connection,
+        log,
+        gate,
+        environment,
+        agent,
+        session,
+        journal,
+        _folders: (home, folder),
+    }
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it happens within 30 s");
+}
+
+fn change_runtime(busy: &mut Busy) {
+    call(
+        &mut busy.connection,
+        "environments.update",
+        json!({"id": busy.environment, "runtime": {"kind": "local"}}),
+    );
+}
+
+fn listed_start_error(busy: &mut Busy) -> Option<String> {
+    let listed = call(
+        &mut busy.connection,
+        "environments.agent_list",
+        json!({"environment_id": busy.environment}),
+    );
+    listed["agents"][0]["start_error"]
+        .as_str()
+        .map(str::to_string)
+}
+
+#[tokio::test]
+async fn a_role_edit_during_a_turn_keeps_the_session_and_reaches_the_next_turn() {
+    let mut busy = busy_agent().await;
+    let session = busy.state.session(&busy.session).unwrap();
+    let mut events = session.subscribe();
+    call(
+        &mut busy.connection,
+        "environments.agent_update",
+        json!({"environment_id": busy.environment, "agent_id": busy.agent, "role": "New role."}),
+    );
+    let running = busy.state.project_agents().agent(&busy.agent).unwrap();
+    assert!(Arc::ptr_eq(&running, &session));
+    assert!(session.turn_message().is_some(), "the turn goes on");
+    // A live session's journal is read while it holds its lock.
+    assert!(!imperium_engine::journal_events(&busy.journal).is_empty());
+    busy.gate.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !matches!(
+            events.recv().await.unwrap().event,
+            SessionEvent::TurnCompleted { .. }
+        ) {}
+    })
+    .await
+    .expect("the turn completes");
+    say(&busy.state, &busy.session, "after the edit").await;
+    let system = busy.log.lock().unwrap().last().unwrap()["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(system.contains("New role."), "{system}");
+    assert!(!system.contains("Old role."), "{system}");
+}
+
+#[tokio::test]
+async fn a_runtime_change_during_a_turn_leaves_one_session_and_one_writer() {
+    let mut busy = busy_agent().await;
+    let old = busy.state.session(&busy.session).unwrap();
+    change_runtime(&mut busy);
+    // The call returned with the old turn still ending, and the list still answers.
+    assert!(busy.state.project_agents().agent(&busy.agent).is_none());
+    assert_eq!(listed_start_error(&mut busy), None);
+    let (state, agent) = (Arc::clone(&busy.state), busy.agent.clone());
+    until(|| state.project_agents().agent(&agent).is_some()).await;
+    let new = state.project_agents().agent(&agent).unwrap();
+    assert!(!Arc::ptr_eq(&new, &old));
+    assert_eq!(new.id(), busy.session);
+    assert_eq!(state.project_agents().agents_of(&busy.environment).len(), 1);
+    assert!(old.turn_message().is_none());
+    // The replaced session writes nothing more, even while something still holds it.
+    let _ = old.send("ghost".into());
+    busy.gate.send(true).unwrap();
+    say(&busy.state, &busy.session, "after the change").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let journal = std::fs::read_to_string(&busy.journal).unwrap();
+    assert!(journal.contains("after the change"));
+    assert!(!journal.contains("ghost"));
+}
+
+#[tokio::test]
+async fn a_turn_that_outlasts_the_limit_leaves_the_agent_stopped_with_a_reason() {
+    let mut busy = busy_agent().await;
+    busy.state.project_agents().set_restart_wait(Duration::ZERO);
+    change_runtime(&mut busy);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(busy.state.project_agents().agent(&busy.agent).is_none());
+    let reason = listed_start_error(&mut busy).expect("a start error");
+    assert!(reason.contains("did not end within"), "{reason}");
+}

@@ -143,8 +143,13 @@ time, however long ago it was used: its session id is kept with the agent, outsi
 starts with the conversation over the model's context budget, older turns are summarised first (the
 same compaction as `/compact`), so it can run for days. Deleting an agent stops its session and
 archives it, so its history is listed with the other archived sessions. Changing an agent's name or
-role restarts it with the same conversation; changing the environment's runtime restarts all of
-them; saving an agent with the same name and role restarts nothing, and a restart keeps the
+role restarts it with the same conversation; while a turn runs, the turn goes on and the new name
+and role apply from the next one, without a restart. Changing the environment's runtime restarts all
+of them. A restart during a turn cancels the turn and answers at once: the new session starts when
+the old one has ended, so there are never two. A turn that has not ended after 30 seconds leaves the
+agent stopped with a `start_error` saying so; once it has ended, the next change to the environment's
+agents starts it. A running session holds a lock on `<session>.jsonl.lock`, so no other session
+can write the same journal; saving an agent with the same name and role restarts nothing, and a restart keeps the
 agent's limits and the reports of the sessions it already started. Deleting the environment stops
 them too. Agents have no pet in the nursery. The environment's `Memory.md` ([17](17-memory.md#environment-memory-implemented)), where project memory lives too, is
 shared by all its agents, so each agent is told to begin the names of the entries it saves with its own
@@ -299,13 +304,16 @@ What an agent with initiative does, and when:
   written its journal in the last `initiative.idle_min` (10) minutes, and they have not talked to
   *any* persistent agent of the environment in that time. Otherwise it waits for the next look. If
   the user becomes active while a review runs, the daemon stops waiting for it (the review is
-  read-only and finishes on its own; a message to the agent waits behind it). A review that takes
-  longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile, **stops the
-  agent**; the agent stays paused until you resume it, in plan mode with its restricted tools until
-  its turn ends, and `initiative.get` shows it as *paused: the review was stopped*, not as
-  reviewing. A review does not start while that turn is open. A review in flight is written to
-  `initiative.json` (the session it runs on), so a daemon restart while the agent is stopped
-  brings the agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
+  read-only and finishes on its own; a message to the agent waits behind it). A review that has
+  been at work longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile,
+  is **cancelled**: its turn ends, the subagents it started are cancelled, and only then are plan
+  mode and the restricted tools lifted. The agent stays usable without a resume. Time at work
+  leaves out sleep, approvals, questions, pauses and waits for a local model. A review still queued
+  at its deadline is taken out of the queue. A timeout sends one *review failed* notice for a run
+  of them; from the second in a row the interval doubles each time, up to 24 h, until a review
+  succeeds. A review you stop yourself stays restricted until its turn ends; a review in flight is
+  written to `initiative.json` (the session it runs on), so a daemon restart meanwhile brings the
+  agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
   interval. A budget that is used up (turn-start check, and the per-call gate while it works)
   stops it like any turn; one that asks first is not asked on the schedule, and a person's
   **Review now** (`initiative.review`) reports it to them. **Review now** skips the interval,
@@ -383,7 +391,7 @@ What an agent with initiative does, and when:
   that id, however long the agent is busy, stopped or paused first and whatever the user queued
   before it. It never reads the report's text, so a report cannot be used to start more or to get
   past the restriction. A session that runs past
-  the hour the agent waits for it is stopped, not left running unaccounted for. Every session
+  an hour of work (counted as for a review) has its turn cancelled and is stopped, not left running unaccounted for. Every session
   it starts is tagged (`started_by` in `session.list`: the agent, the environment, `kind`
   `initiative`, the reason and the source), shown in the desktop as a note on the session and in
   its tooltip, and announced to the user as an `initiative.notice` of kind `started` with an OS

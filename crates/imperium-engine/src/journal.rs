@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use imperium_protocol::session::AgentEvent;
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,34 @@ use serde::{Deserialize, Serialize};
 /// Append-only JSON Lines record of a session: one object per event, with a timestamp.
 #[derive(Debug)]
 pub(crate) struct Journal {
-    file: File,
+    /// `None` once [`Journal::close`] was called: a replaced session writes nothing more.
+    file: Option<File>,
+    /// The exclusive lock on the sibling file [`lock_path`], held while this journal is live.
+    lock: Option<File>,
+}
+
+/// The file locked in place of the journal: a lock on the journal itself is mandatory on
+/// Windows and would stop it being read and exported while its session runs.
+fn lock_path(journal: &Path) -> PathBuf {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn take_lock(journal: &Path) -> std::io::Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path(journal))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "another running session holds this journal",
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
 }
 
 #[derive(Serialize)]
@@ -23,20 +50,40 @@ impl Journal {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let lock = take_lock(path)?;
         let file = OpenOptions::new().create(true).append(true).open(path)?;
-        Ok(Journal { file })
+        Ok(Journal {
+            file: Some(file),
+            lock: Some(lock),
+        })
+    }
+
+    /// Lets another session open the journal. This one still writes: it is for a session
+    /// nothing holds any more, whose task has not ended yet.
+    pub(crate) fn release_lock(&mut self) {
+        self.lock = None;
+    }
+
+    /// Ends writing and releases the lock, for a session that another one replaces: nothing of
+    /// it is written after the new session's first line.
+    pub(crate) fn close(&mut self) {
+        self.file = None;
+        self.lock = None;
     }
 
     pub(crate) fn record(&mut self, event: &AgentEvent) -> std::io::Result<()> {
         let at_ms = imperium_api::time::unix_ms();
         let mut line = serde_json::to_vec(&Line { at_ms, event })?;
         line.push(b'\n');
-        self.file.write_all(&line)
+        match &mut self.file {
+            Some(file) => file.write_all(&line),
+            None => Ok(()),
+        }
     }
 
     /// Flushes every recorded line to the disk, so it is there after a power cut too.
     pub(crate) fn sync(&mut self) -> std::io::Result<()> {
-        self.file.sync_data()
+        self.file.as_ref().map_or(Ok(()), File::sync_data)
     }
 }
 
@@ -113,4 +160,26 @@ pub fn journalled_model(journal: &Path) -> Option<String> {
             SessionEvent::ModelChanged { to, .. } if event.agent_id == ROOT_AGENT => Some(to),
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_journal_cannot_be_opened_again_but_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("journal-lock-{}", std::process::id()));
+        let path = dir.join("s.jsonl");
+        let mut first = Journal::open(&path).unwrap();
+        let error = Journal::open(&path).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        // The journal itself is not locked: reading it works while it is held.
+        assert!(std::fs::read_to_string(&path).is_ok());
+        first.close();
+        first.sync().unwrap();
+        let mut second = Journal::open(&path).unwrap();
+        second.release_lock();
+        assert!(Journal::open(&path).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

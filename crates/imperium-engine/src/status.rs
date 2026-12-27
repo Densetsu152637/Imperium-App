@@ -113,6 +113,10 @@ pub(crate) struct Controls {
     /// The model the root agent takes at its next turn boundary, with who waits for it to be
     /// taken (see `Session::set_model_from_next_turn`). The latest choice replaces the others.
     next_model: Mutex<Option<NextModel>>,
+    /// Model calls of the session waiting for a slot or a load.
+    pub(crate) model_waits: std::sync::atomic::AtomicUsize,
+    /// The root's extra instructions waiting for the turn boundary, as (old, new).
+    next_instructions: Mutex<Option<(String, String)>>,
     /// Who asked for the root's running turn to be cancelled, from the request until that turn
     /// has ended (see `Session::cancel_turn`).
     cancel: watch::Sender<Option<StopCause>>,
@@ -148,6 +152,8 @@ impl Controls {
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
+            model_waits: Default::default(),
+            next_instructions: Mutex::new(None),
             cancel: watch::Sender::new(None),
             cancel_waiters: Mutex::new(Vec::new()),
             keeps_turns: std::sync::atomic::AtomicBool::new(true),
@@ -219,6 +225,17 @@ impl Controls {
 
     pub(crate) fn take_next_model(&self) -> Option<NextModel> {
         lock(&self.next_model).take()
+    }
+
+    pub(crate) fn set_next_instructions(&self, old: String, new: String) {
+        let mut next = lock(&self.next_instructions);
+        // The system message still holds what the first waiting change was replacing.
+        let old = next.take().map_or(old, |(first, _)| first);
+        *next = Some((old, new));
+    }
+
+    pub(crate) fn take_next_instructions(&self) -> Option<(String, String)> {
+        lock(&self.next_instructions).take()
     }
 
     pub(crate) fn push_report(&self, framed: String) {
