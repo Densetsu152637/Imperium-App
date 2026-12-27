@@ -2539,6 +2539,14 @@ The composer has a dictation language menu beside the mic button (`voice.languag
 
 With `voice.partials = "on"` and local transcription, the composer sends the last 20 s of audio every 1.5 s, one request at a time (`voice.transcribe` with `partial`). The text appears labelled "Provisional" outside the draft and outside any live region; release or cancel drops late replies, and the final text of the whole recording is announced once. A provisional pass never downloads a model, asks for consent or restarts the server. The voice spike measured too much lag for `auto` to turn it on.
 
+Accessibility of the voice surfaces (`e2e/voice-a11y.spec.ts`: axe, a spy on every live region, keys, reduced motion, forced colours):
+
+- A polite live region says "Reading aloud" once each time reading starts; the voice previews in Settings have their own inside the dialog. Esc and the stop-speaking key stop.
+- The recording status is read once: its ticking clock is hidden from screen readers, and a failure is an alert. The recording state is written out, not only coloured, and its dot is still with reduced motion.
+- The consent card takes focus on Cancel, which sends nothing, as does Esc; focus then returns to the message.
+- The dictation language is the app's own select, in the tab order between the message and the mic button.
+- Each "Remove" of a hosted-speech consent names its service.
+
 **Attaching files.** The session composer takes files three ways: the paperclip button (a native
 file picker in the app, the browser's in a browser), pasting (a screenshot or copied files), and
 dropping them on the composer, which shows a dashed ring while files are over it. In the app the

@@ -41,7 +41,11 @@ export function VoiceConsents({ client }: { client: DaemonClient | null }) {
         {consents.map((consent) => (
           <li key={`${consent.endpoint} ${consent.origin} ${consent.kind}`}>
             {consent.kind === "audio" ? "Recorded audio" : "Reply text"} to {consent.origin} ({consent.endpoint}){" "}
-            <button type="button" onClick={() => remove(consent)}>
+            <button
+              type="button"
+              aria-label={`Remove: ${consent.kind === "audio" ? "recorded audio" : "reply text"} to ${consent.origin} (${consent.endpoint})`}
+              onClick={() => remove(consent)}
+            >
               Remove
             </button>
           </li>

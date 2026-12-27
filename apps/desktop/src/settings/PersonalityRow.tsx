@@ -6,10 +6,10 @@ import { Select } from "../components/Select";
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient } from "@imperium/client";
 import { player } from "../sessions/player";
-import { PREVIEW_SENTENCE, voicePicker } from "../sessions/voiceOptions";
+import { SpeakingAnnouncer } from "../components/SpeakingAnnouncer";
+import { PERSONALITY_PREVIEW, PREVIEW_SENTENCE, voicePicker } from "../sessions/voiceOptions";
 
 /** The player's key for this row's preview. */
-const PERSONALITY_PREVIEW = "personality-preview";
 
 /** The value of `policy.personality` that turns personalities off. */
 const NO_PERSONALITY = "none";
@@ -152,7 +152,9 @@ function PersonalityVoiceRow({
       label={entry.label}
       description={
         <>
-          {shown} ({entry.key}) {failed && <span role="alert">{failed}</span>}
+          {shown} ({entry.key}) {!personality && <span>Choose a personality to preview its voice. </span>}
+          {failed && <span role="alert">{failed}</span>}
+          <SpeakingAnnouncer only={PERSONALITY_PREVIEW} />
         </>
       }
       sub

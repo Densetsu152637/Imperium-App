@@ -8,6 +8,7 @@ import { Row } from "../components/SettingsRow";
 import { player } from "../sessions/player";
 import { PREVIEW_KEY, PREVIEW_SENTENCE, voicePicker } from "../sessions/voiceOptions";
 import { ConfigRow } from "./ConfigRow";
+import { SpeakingAnnouncer } from "../components/SpeakingAnnouncer";
 
 const systemVoices = (): string[] => (typeof speechSynthesis === "undefined" ? [] : speechSynthesis.getVoices().map((voice) => voice.name));
 
@@ -70,6 +71,7 @@ export function VoiceRow({
     attribution && <span key="attribution">{attribution} </span>,
     error && <span key="error" role="alert">Could not list voices: {error} </span>,
     failed && <span key="failed" role="alert">{failed}</span>,
+    <SpeakingAnnouncer key="speaking" only={PREVIEW_KEY} />,
   ];
 
   // An engine that lists no voices keeps the plain text field, with Preview under it.

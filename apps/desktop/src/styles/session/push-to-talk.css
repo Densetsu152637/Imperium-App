@@ -30,7 +30,7 @@
 .recording-indicator {
   display: inline-flex;
   align-items: center;
-  gap: 0.35em;
-  font-weight: 600;
+  gap: var(--sp-1);
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
 }

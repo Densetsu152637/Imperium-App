@@ -91,10 +91,8 @@ impl SpeechGenerator for OpenAiSpeech {
             .await
             .and_then(reqwest::Response::error_for_status)
             .map_err(service_error)?;
-            let bytes = refuse_redirect(response)?
-                .bytes()
-                .await
-                .map_err(service_error)?;
+            let response = refuse_redirect(response)?;
+            let bytes = response.bytes().await.map_err(service_error)?;
             Ok(Speech {
                 bytes: bytes.to_vec(),
                 extension: format,

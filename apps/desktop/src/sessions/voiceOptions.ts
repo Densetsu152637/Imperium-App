@@ -8,6 +8,7 @@ export const PREVIEW_SENTENCE = "This is how your replies will sound when Imperi
 
 /** The key the preview plays under, apart from every message's. */
 export const PREVIEW_KEY = "voice-preview";
+export const PERSONALITY_PREVIEW = "personality-preview";
 
 export type VoiceOption = { value: string; label: string; description?: string };
 

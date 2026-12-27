@@ -4,6 +4,7 @@
 // docking are reported to the main window (panelWindows.ts), which does.
 
 import { RecordingIndicator } from "../components/RecordingIndicator";
+import { SpeakingAnnouncer } from "../components/SpeakingAnnouncer";
 import { PanelLeftClose, Pin } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -107,6 +108,7 @@ export function PanelWindow({ id, panel }: { id: string; panel: PanelSpec | null
       <header className="panel-header">
         <h2 id={`panel-${id}`}>{title}</h2>
         <RecordingIndicator />
+        <SpeakingAnnouncer />
         {panel?.actions}
         {panel?.menu && panel.menu.length > 0 && (
           <Menu label={`${title} options`} items={panel.menu} className="panel-menu-button" />

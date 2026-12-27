@@ -76,6 +76,7 @@ Variants
 
 What changed
 
+- 2026-12-27 VOICE/A11Y.s: a voice preview is announced as "Reading aloud"; each consent's Remove names its service; not yet walked.
 - 2026-12-27 VOICE/T-UI.s: the voice rows sit under "Voice" with a voice picker and Preview. Not walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
