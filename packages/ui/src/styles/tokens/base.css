@@ -249,6 +249,12 @@
   --panel: var(--surface);
   --fg: var(--text);
   --muted: var(--text-muted);
+  /* Syntax colours of the editor (D14): aliases of colours already held at 4.5:1 in every theme
+     and accent. An editor theme overrides them on the editor's own element. */
+  --syntax-keyword: var(--accent-text);
+  --syntax-string: var(--warn);
+  --syntax-comment: var(--text-muted);
+  --syntax-type: var(--text);
 
   color-scheme: dark;
 }

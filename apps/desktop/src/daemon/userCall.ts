@@ -49,6 +49,9 @@ export const isAttachedDaemon = (client: Caller): boolean => attachedClient.get(
 /** The live attached caller, updated synchronously before the connection status is rendered. */
 export const attachedCaller = (): Caller | null => attachedClient.get();
 
+/** The per-launch token of the attached daemon, which the save relay names. */
+export const attachedToken = (): string | null => attached.get()?.token ?? null;
+
 /** The URL of the daemon this window is attached to; empty when none. The terminal relay compares it with the local one. */
 export const attachedUrl = (): string => attached.get()?.url ?? "";
 
@@ -180,6 +183,7 @@ export const GATED_METHODS = [
   "files.list",
   "files.locate",
   "files.stat",
+  "files.baseline",
   "harnesses.check",
   "harnesses.source",
   "harnesses.replay",

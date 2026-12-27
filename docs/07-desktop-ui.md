@@ -406,6 +406,29 @@ is read again when the connection returns.
   collapses or moves to the parent, Home and End, Enter opens a file and moves the keyboard to the
   viewer, Space opens it and stays in the tree; Escape in the viewer's text returns to the tree. A relist that removes the row the keyboard is on moves it to the nearest row before it. The
   open file's row is drawn selected.
+- **Editing and saving.** A file Imperium Core marks `writable` is edited in place (undo, find
+  and replace, Tab indents; F6, or Esc then Tab, leaves the editor). *Save file* (Ctrl+S,
+  rebindable) saves through the app's save relay with the hash that was loaded, keeping LF or CRLF
+  endings (a mixed file takes its majority); text over 4 MiB is not sent. A file that holds secrets
+  asks once while it stays open; a file that configures the agent asks on every save and shows the
+  change since the earlier version (`files.baseline`). A conflict says *Changed on disk* with
+  *Reload*; a refused save keeps the text and says why. A server's files, a capped view and a file
+  Core refuses are read-only, with the reason. Unsaved text lives in memory only.
+- **Tabs and editor settings.** Up to 20 tabs per session; over that the oldest saved one closes.
+  Only their places are kept (app-store document `editor`), never text. Closing an unsaved tab,
+  switching session or restarting asks *Save*, *Don't save* or *Cancel*; a window reload asks the
+  browser's own question. *New file* creates an empty file and refuses an existing name. Settings ->
+  Editor has auto save (off by default; a file that asks for a confirmation waits), line wrap and
+  tab width.
+- **Editor themes.** *Follow app*, or a VS Code theme imported from a file (at most 20, 1 MiB
+  each). Only hex colours for the background, text, four syntax groups and two diagnostics are
+  taken, set on the viewer alone; *Adjust for contrast* lifts failing colours to 4.5:1. No theme
+  ships yet.
+- **Changes from outside.** Tool results, window focus and a 2 s `files.stat` of the file on
+  screen (only while the window has focus) find them. Saved text is replaced, keeping the cursor,
+  with *Restore my save* when it overwrote one. Unsaved text is never touched: *Merge* (three-way by
+  lines), *Compare*, *Use file* or *Keep mine*. A busy file is retried once; a deleted one is
+  created again by *Save*.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses
