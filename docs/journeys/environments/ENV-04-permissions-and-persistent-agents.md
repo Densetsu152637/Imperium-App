@@ -61,3 +61,7 @@ What changed
 ## Running unattended
 
 An agent's page has "Running unattended": the daemon must run (switch "Start the daemon at login") and the machine must be awake. Where the daemon cannot make a login entry (server, AppImage, no daemon binary) the switch is disabled and the page says why.
+
+An agent that cannot start shows "Not running" and the reason on its row, also when it has an
+earlier conversation; "Open chat" on the row opens that conversation and is disabled when there is
+none. A single notice announces the failed start; Imperium tries again by itself.

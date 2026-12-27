@@ -37,6 +37,8 @@ struct Tracker {
     plan: Option<(String, usize, usize)>,
     /// The status last announced.
     sent: Option<PersistentAgentStatus>,
+    /// The user was told that it could not start. A start that works forgets this.
+    told_not_started: bool,
 }
 
 /// An activity entry's kind, line and tokens.
@@ -288,19 +290,24 @@ pub(crate) fn start_failed(
     agent_id: &str,
     reason: &str,
 ) {
-    let note = (AgentActivityKind::Failure, reason.to_string(), None);
-    record(daemon, agent_id, note, None);
     let status = not_running(Some(reason.to_string()));
-    let changed = {
+    let (changed, tell_user) = {
         let mut trackers = daemon.project_agents().statuses().lock();
         let tracker = trackers.entry(agent_id.to_string()).or_default();
         tracker.environment_id = environment_id.to_string();
         let changed = tracker.sent.as_ref() != Some(&status);
         tracker.sent = Some(status.clone());
-        changed
+        let tell_user = !tracker.told_not_started;
+        tracker.told_not_started = true;
+        (changed, tell_user)
     };
+    // A retry that fails the same way is not news.
     if changed {
+        let note = (AgentActivityKind::Failure, reason.to_string(), None);
+        record(daemon, agent_id, note, None);
         announce(daemon, environment_id, agent_id, status);
+    }
+    if tell_user {
         let body = "The agent could not be started. Open it to see why.";
         tell(daemon, agent_id, NoticeKind::NotStarted, body);
     }

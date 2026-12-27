@@ -135,6 +135,12 @@ pub struct ProjectAgents {
     /// Why each environment agent that could not start did not, by agent id: its environment
     /// and the reason. Replaced by every sync of the environment.
     start_errors: Mutex<HashMap<String, (String, String)>>,
+    /// When each agent that could not start is tried again, by agent id.
+    retries: Mutex<HashMap<String, Retry>>,
+    /// Told when a retry was planned, so the timer looks again.
+    retry_wake: Arc<tokio::sync::Notify>,
+    /// The first and the longest wait between tries, where they are not the usual ones.
+    retry_intervals: Mutex<Option<(Duration, Duration)>>,
     /// Each environment agent's launcher, by agent id. It outlives the agent's restarts, so the
     /// limits on the sessions it starts and the reports of sessions already running carry over.
     launchers: Mutex<HashMap<String, Arc<Launcher>>>,
@@ -150,7 +156,80 @@ pub struct ProjectAgents {
     statuses: crate::agent_store::status::AgentStatuses,
 }
 
+/// The wait before the first new try of an agent that could not start.
+const RETRY_FIRST: Duration = Duration::from_secs(30);
+/// The longest wait between tries.
+const RETRY_MAX: Duration = Duration::from_secs(600);
+
+/// One agent's next try.
+#[derive(Debug)]
+struct Retry {
+    environment_id: String,
+    at: tokio::time::Instant,
+    delay: Duration,
+}
+
+/// The wait after one of `delay` failed too.
+fn next_delay(delay: Duration, longest: Duration) -> Duration {
+    delay.saturating_mul(2).min(longest)
+}
+
 impl ProjectAgents {
+    fn retries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Retry>> {
+        self.retries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn retry_intervals(&self) -> (Duration, Duration) {
+        self.retry_intervals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or((RETRY_FIRST, RETRY_MAX))
+    }
+
+    /// Changes the waits between tries of an agent that could not start, for tests.
+    pub fn set_start_retry(&self, first: Duration, longest: Duration) {
+        *self
+            .retry_intervals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((first, longest));
+    }
+
+    /// How many agents wait to be tried again.
+    pub fn start_retries(&self) -> usize {
+        self.retries().len()
+    }
+
+    /// Keeps one planned try for each agent of `environment_id` in `failed`, and none for its
+    /// others. A failure of a try that was due doubles the wait; one of an extra try (after a
+    /// change of settings) leaves the plan as it is.
+    fn plan_retries(&self, environment_id: &str, failed: &[(String, String)]) {
+        let (first, longest) = self.retry_intervals();
+        let now = tokio::time::Instant::now();
+        let mut retries = self.retries();
+        retries.retain(|agent_id, retry| {
+            retry.environment_id != environment_id || failed.iter().any(|(id, _)| id == agent_id)
+        });
+        for (agent_id, _) in failed {
+            match retries.get_mut(agent_id) {
+                Some(retry) if retry.at <= now => {
+                    retry.delay = next_delay(retry.delay, longest);
+                    retry.at = now + retry.delay;
+                }
+                Some(_) => {}
+                None => {
+                    let retry = Retry {
+                        environment_id: environment_id.to_string(),
+                        at: now + first,
+                        delay: first,
+                    };
+                    retries.insert(agent_id.clone(), retry);
+                }
+            }
+        }
+        drop(retries);
+        self.retry_wake.notify_one();
+    }
+
     fn lock_start_errors(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, String)>> {
         self.start_errors
             .lock()
@@ -177,6 +256,7 @@ impl ProjectAgents {
 
     fn record_start_errors(&self, environment_id: &str, failed: &[(String, String)]) {
         let mut errors = self.lock_start_errors();
+        self.plan_retries(environment_id, failed);
         errors.retain(|_, (env, _)| env != environment_id);
         for (agent_id, reason) in failed {
             errors.insert(
@@ -545,11 +625,54 @@ async fn answer_permissions(
 
 /// Starts the persistent agents of every environment.
 pub(crate) fn start_environment_agents(daemon: &Arc<DaemonState>) {
+    spawn_start_retries(daemon);
     for env in daemon.environments().list() {
         if !env.agents.is_empty() {
             sync_environment_agent(daemon, &env.id);
         }
     }
+}
+
+/// Tries again, when its time comes, to start each agent that could not.
+fn spawn_start_retries(daemon: &Arc<DaemonState>) {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let weak = Arc::downgrade(daemon);
+    let wake = Arc::clone(&daemon.project_agents().retry_wake);
+    tokio::spawn(async move {
+        loop {
+            let next = {
+                let Some(daemon) = weak.upgrade() else {
+                    return;
+                };
+                let agents = daemon.project_agents();
+                let planned = agents.retries().values().map(|retry| retry.at).min();
+                planned.unwrap_or_else(|| tokio::time::Instant::now() + agents.retry_intervals().1)
+            };
+            tokio::select! {
+                () = tokio::time::sleep_until(next) => {}
+                () = wake.notified() => continue,
+            }
+            let Some(daemon) = weak.upgrade() else {
+                return;
+            };
+            let now = tokio::time::Instant::now();
+            let due: BTreeSet<String> = daemon
+                .project_agents()
+                .retries()
+                .values()
+                .filter(|retry| retry.at <= now)
+                .map(|retry| retry.environment_id.clone())
+                .collect();
+            for environment_id in &due {
+                sync_environment_agent(&daemon, environment_id);
+            }
+            if !due.is_empty() {
+                daemon.announce_environments();
+            }
+        }
+    });
 }
 
 /// Starts an environment's persistent agents that are not running, and stops the running ones
@@ -1643,5 +1766,32 @@ struct Release {
 impl Drop for Release {
     fn drop(&mut self) {
         self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_starts_at_30_s_doubles_to_10_min_and_starts_over_after_a_success() {
+        let agents = ProjectAgents::default();
+        let failed = [("a".to_string(), "why".to_string())];
+        let delay = |agents: &ProjectAgents| agents.retries().get("a").map(|retry| retry.delay);
+        agents.record_start_errors("e", &failed);
+        let mut seen = vec![delay(&agents).unwrap().as_secs()];
+        // An extra try before the time comes changes nothing.
+        agents.record_start_errors("e", &failed);
+        assert_eq!(delay(&agents), Some(RETRY_FIRST));
+        for _ in 0..6 {
+            agents.retries().get_mut("a").unwrap().at = tokio::time::Instant::now();
+            agents.record_start_errors("e", &failed);
+            seen.push(delay(&agents).unwrap().as_secs());
+        }
+        assert_eq!(seen, [30, 60, 120, 240, 480, 600, 600]);
+        agents.record_start_errors("e", &[]);
+        assert_eq!(agents.start_retries(), 0);
+        agents.record_start_errors("e", &failed);
+        assert_eq!(delay(&agents), Some(RETRY_FIRST));
     }
 }

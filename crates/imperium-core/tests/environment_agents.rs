@@ -2059,3 +2059,91 @@ async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() 
     call(&mut connection, "environments.agent_resume", which);
     until("it runs after resume", || asked(&log, "by name again") > 0).await;
 }
+
+/// How many not-started notices about `agent_id` there are, counting each time one was sent.
+fn not_started_notices(connection: &mut Connection, agent_id: &str) -> u64 {
+    call(connection, "notices.list", json!({}))["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "not_started" && n["agent_id"] == agent_id)
+        .map(|n| n["count"].as_u64().unwrap_or(1).max(1))
+        .sum()
+}
+
+#[tokio::test]
+async fn a_failed_start_is_tried_again_and_the_user_is_told_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let url = fake_model(Arc::default()).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let agent = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Planner"}),
+    );
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+    drop((connection, state));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // A store from a newer version stands for any cause that passes without a change of settings.
+    let version = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("agents")
+        .join(&agent_id)
+        .join("version");
+    std::fs::write(&version, "99").unwrap();
+    let state = daemon(home.path(), &url);
+    let agents = state.project_agents();
+    agents.set_start_retry(Duration::from_millis(20), Duration::from_millis(40));
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(state.project_agents().agent(&agent_id).is_none());
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+
+    std::fs::write(&version, "1").unwrap();
+    until(|| state.project_agents().agent(&agent_id).is_some()).await;
+    assert_eq!(state.project_agents().start_retries(), 0);
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+}
+
+#[tokio::test]
+async fn deleting_an_agent_or_its_environment_ends_its_retries() {
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &fake_model(Arc::default()).await);
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    // Without folders no agent can start.
+    let empty = |connection: &mut Connection, name: &str| {
+        let env = call(
+            connection,
+            "environments.create",
+            json!({"name": name, "folders": []}),
+        );
+        let env = env["id"].as_str().unwrap().to_string();
+        let agent = call(
+            connection,
+            "environments.agent_create",
+            json!({"environment_id": env, "name": "Planner"}),
+        );
+        (env, agent["id"].as_str().unwrap().to_string())
+    };
+    let (first, agent_id) = empty(&mut connection, "First");
+    let (second, _) = empty(&mut connection, "Second");
+    assert_eq!(state.project_agents().start_retries(), 2);
+    call(
+        &mut connection,
+        "environments.agent_delete",
+        json!({"environment_id": first, "agent_id": agent_id}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 1);
+    call(
+        &mut connection,
+        "environments.delete",
+        json!({"environment_id": second}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 0);
+}

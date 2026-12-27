@@ -63,6 +63,29 @@ test("the name opens the agent's page and Open chat its session", () => {
   assert.deepEqual(opened, ["page a1", "chat s1"]);
 });
 
+test("a row whose agent did not start says so and why, also with a session", () => {
+  const row = (over: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      createElement(AgentRow, {
+        agent: { ...(agent as object), ...over },
+          models: { models: [], local: [], defaultModel: null, sessionModels: {} },
+        suggestions: 0,
+        deleting: false,
+        busy: false,
+        onDeleting: () => {},
+        onRemove: () => {},
+        onEdit: () => {},
+        status: { state: "idle" },
+        onShow: () => {},
+        onOpenSession: () => {},
+      } as never),
+    );
+  const failed = row({ start_error: "the model is unavailable" });
+  assert.match(failed, /Not running/);
+  assert.match(failed, /the model is unavailable/);
+  assert.match(row({ session_id: null }), /disabled=""[^>]*>Open chat/);
+});
+
 test("the buttons call their methods", async () => {
   const made: [string, unknown][] = [];
   const caller = {

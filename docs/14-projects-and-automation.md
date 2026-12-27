@@ -2195,3 +2195,11 @@ time to expire keeps a shared daemon up; so does an enabled schedule with a next
 (`daemon.autostart_get`/`_set`, only the user sets it; `imperium daemon autostart`) and the machine
 must stay awake. No login entry is made for a server daemon, one run from an AppImage mount, or one
 that is not an `imperium-core` binary.
+
+## An agent that cannot start (implemented)
+
+A persistent agent that could not start is tried again on a timer: after 30 s, then doubling up to
+10 minutes, until a start works or the agent or its environment is deleted. A change of model
+settings still tries at once. The user gets one `not_started` notice until the agent has started;
+its row shows "Not running" with the reason and `imperium env agent list` prints
+`not running: <reason>`.

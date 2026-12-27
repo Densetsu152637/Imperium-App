@@ -75,7 +75,8 @@ export function sessionNotice(sessionId: string, name: string, agentId: string, 
 }
 
 /** The notice a persistent agent's `initiative.notice` calls for: suggestions waiting, a work-left
- * reminder, or a session the agent started (opened when clicked). */
+ * reminder, a session the agent started (opened when clicked), or an agent that could not start
+ * (kind `not_started`, sent once until it starts). */
 export function initiativeNotice(notice: InitiativeNotice): Notice {
   const { title, body, environment_id: environmentId } = notice;
   return { kind: "initiative", title, body, sessionId: notice.session_id ?? null, environmentId };
