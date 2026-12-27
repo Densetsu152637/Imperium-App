@@ -159,3 +159,13 @@ What the engine still decides for a profile, and the plan node that hands the de
 | Which tools an agent is offered | `agent/tools.rs` `offered_tools`, `narrow_tools` | ENGINE-DELEGATE-5 | Aedile, Apparitor, Quaestor, Consul |
 
 Consul is also the `escalation.profile` choice and keeps its `@turn` entry for headless review. The `escalation.profile` key stays guarded by the safety floor in the engine.
+
+## Live run
+
+`scripts/eval/harness-live.mjs` runs one headless Code-mode task per harness against a model on this machine: `emperor` and `consul` as the root harness, and `aedile`, `apparitor` and `quaestor` as the harness of an Emperor root's subagents. It exits non-zero if a run fails, names another harness, or never spawned the subagent. It uses a throwaway `IMPERIUM_HOME` and workspace and only accepts a loopback endpoint.
+
+```sh
+node scripts/eval/harness-live.mjs --endpoint 'http://127.0.0.1:8080/v1#model-id' --report report.md
+```
+
+Hold the machine's GPU lease for the run. The report names the build commit, the model, each profile's outcome and prompt hash, and what was not verified: Aedile's `Check:` command runs only in the Linux sandbox. The build commit defaults to the checkout's; pass `--build-commit` if the binary was built from another. Its own tests need no model: `node --test scripts/eval/harness-live.test.mjs`.
