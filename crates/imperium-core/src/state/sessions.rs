@@ -538,6 +538,9 @@ impl DaemonState {
         // Its agents are stopped first: a subagent goes on without the handle.
         let handle = self.session(id);
         if let Some(session) = &handle {
+            // Ended here: the run's record goes below, maybe before its watch task sees the
+            // stop, and only the end tells the parent and starts the next queued run.
+            self.end_workflow(session, imperium_protocol::methods::WorkflowStatus::Stopped);
             session.stop();
             super::archive::run_blocking(|| session.stop_processes_now());
         }
@@ -795,10 +798,6 @@ impl DaemonState {
         .chain(self.run_and_stage_dirs(id))
         {
             note(&path, std::fs::remove_dir_all(&path));
-        }
-        // A workflow run's own journal, outside the sessions folder.
-        if let Some(run) = crate::workflow_runs::journal::dir(self.paths.data_dir(), id) {
-            note(&run, std::fs::remove_dir_all(&run));
         }
         found
     }
