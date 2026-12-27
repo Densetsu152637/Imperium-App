@@ -385,8 +385,25 @@ impl Connection {
                 c.params.take(),
                 c.later,
                 |params: SessionBranchParams| {
+                    let imported = self
+                        .state
+                        .session_marks(&params.session_id)
+                        .imported_from
+                        .is_some();
+                    let forked = imported.then(|| self.fork_imported(&params));
+                    let refused = (!imported && params.environment_id.is_some()).then(|| {
+                        invalid_params("only a fork of an imported session takes an environment")
+                    });
                     let state = Arc::clone(&self.state);
-                    async move { blocking(move || state.branch(&params)).await }
+                    async move {
+                        if let Some(forked) = forked {
+                            return forked;
+                        }
+                        if let Some(error) = refused {
+                            return Err(error);
+                        }
+                        blocking(move || state.branch(&params)).await
+                    }
                 },
             ),
             SessionCompare::NAME => call_later::<SessionCompare, _>(

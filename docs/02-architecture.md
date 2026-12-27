@@ -656,6 +656,13 @@ in the bundle sets a folder, environment, harness or permission mode. The sessio
 to, unarchived or branched, is not resumed, and is left out of search unless `--searchable` was
 given. Signatures are not checked yet: every import is labelled unsigned.
 
+An imported session is read-only, but `session.branch` with an `environment_id`
+(`imperium session fork <id> --environment <name>`) forks it. Only the user may. A new session is made as
+`session.create` makes one, then the imported conversation is seeded into it: the fork's folders,
+permission mode, model and harness come from the environment and the user's settings. Instructions,
+loaded skills, plugins and tools, permission requests, questions, subagent events, tool calls nothing
+answered and an unfinished last turn are left out. A point before the last compaction is refused.
+
 ### Session bundles
 
 `session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP

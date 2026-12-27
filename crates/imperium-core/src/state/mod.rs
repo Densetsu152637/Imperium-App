@@ -62,6 +62,7 @@ pub(crate) mod harness;
 mod isolation;
 pub(crate) use extensions::plugin_switch;
 mod config_access;
+mod fork_import;
 mod helpers;
 mod import;
 mod lifetime;
