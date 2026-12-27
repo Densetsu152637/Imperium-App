@@ -1,0 +1,389 @@
+{
+  "schema_version": 1,
+  "origin": "synthetic",
+  "task": {
+    "root_outcome_id": "root-1",
+    "task_id": "task-1",
+    "seed": 7,
+    "checkpoint": "fixture-checkpoint",
+    "workflow": "emperor",
+    "workflow_digest": "sha256:d70946b31d1452fcef9c207161ffa91df16f809cfe0894f692f76ccd311544fc",
+    "family": "held-out",
+    "images": 1,
+    "start_ms": 0,
+    "end_ms": 100
+  },
+  "binding": {
+    "workflow_revision": "sha256:c10098a2f3f44602d2fd410d79e3c30025b20359e2edb120f3261f2a64c69533",
+    "program": "sha256:1310ca2c8932dbd118668bd97442558a3e1f546b5e15c69699dfbd6024f548d8",
+    "prompt": "sha256:cf07194ee232eb531e15f690000d19846dea69cf05504782658afcfacb9228a2",
+    "tool_schemas": "sha256:ac65a009e6342ce0e64181bb5fd8cc8e2b26a9e838f96881306b107cef144427",
+    "permissions": "sha256:4fe3cdd404ea0290bad96d3e1ccd92979d33ac63c4c18ad80e94d0452ce43391",
+    "context": "sha256:ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4",
+    "compaction": "sha256:96847128a59a0bfa3bf9526873a325465149ff3e11f00a19d102643e6c37af47",
+    "thinking_limits": "sha256:967c8ef45a9f2f6199312a626be65b391b615fe536ca2534972336b777b50ff2",
+    "sampling": "sha256:52630e4131f9862ea34c8ded9741fae2176c56c55c74827b2bd30cd1ef9eb37b",
+    "runtime_settings": "sha256:84b4a18dce544e95b644f0c82f492f569e671b01c26bf82468328ca63b80ba62",
+    "model": "fixture-model"
+  },
+  "runtime": {
+    "profile": {
+      "name": "cpu-fixture"
+    },
+    "predicted_per_second": 12.5,
+    "measured": false,
+    "gpu": false,
+    "downloads": 0,
+    "live_model": false
+  },
+  "fingerprint": {
+    "runtime": "sha256:4710b81c2b4d364b8d0667c40431f16705e60eb2c700cf26c87c18abdba2c412",
+    "weights": "sha256:732992d64fc3b0eb16efb7d6b210b4872178597498b558a9fd5a734c162a0885",
+    "visual": {
+      "preprocessing": "pre-1",
+      "encoder": "enc-1",
+      "adapter": "ada-1",
+      "route": "route-1"
+    }
+  },
+  "reset": {
+    "task_id": "task-1",
+    "receipt": "reset-1",
+    "reference_index": "sha256:1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6",
+    "services": [
+      "search"
+    ]
+  },
+  "capabilities": {
+    "server": {
+      "vision": "verified"
+    },
+    "app": {
+      "vision": "unsupported"
+    }
+  },
+  "scores": {
+    "elapsed": {
+      "status": "reported",
+      "value": 0.1
+    },
+    "quality": {
+      "status": "unsupported"
+    }
+  },
+  "attempts": [
+    {
+      "id": "a1",
+      "parent": null,
+      "kind": "first",
+      "status": "error",
+      "revision": 1,
+      "start_ms": 0,
+      "end_ms": 20
+    },
+    {
+      "id": "a2",
+      "parent": null,
+      "kind": "repair",
+      "status": "completed",
+      "revision": 2,
+      "start_ms": 20,
+      "end_ms": 80
+    },
+    {
+      "id": "a3",
+      "parent": null,
+      "kind": "retry",
+      "status": "cancelled",
+      "revision": 2,
+      "start_ms": 80,
+      "end_ms": 90
+    },
+    {
+      "id": "c1",
+      "parent": "m2",
+      "kind": "child",
+      "status": "completed",
+      "revision": 2,
+      "start_ms": 45,
+      "end_ms": 55
+    }
+  ],
+  "activities": [
+    {
+      "id": "m1",
+      "attempt": "a1",
+      "kind": "model",
+      "actor": "fixture-model",
+      "state": "reset-1",
+      "start_ms": 0,
+      "end_ms": 20,
+      "tokens": {
+        "status": "reported",
+        "value": {
+          "input": 10,
+          "output": 2
+        }
+      },
+      "features": null,
+      "child_calls": 0,
+      "charges": [
+        "alloc"
+      ],
+      "evidence": "sha256:ca0df2c95aa144c1d0ff2ff3c8f967fdc1de9ef0c4120b3726416701b519d619"
+    },
+    {
+      "id": "f1",
+      "attempt": "a2",
+      "kind": "features",
+      "actor": "enc-1",
+      "state": "reset-1",
+      "start_ms": 20,
+      "end_ms": 30,
+      "tokens": {
+        "status": "unsupported"
+      },
+      "features": {
+        "image": "sha256:b29814cf5792e684cd75d6a7fce7a67a11887e312f87ca2ac2496d81f365ff72",
+        "cache_hit": false
+      },
+      "child_calls": 0,
+      "charges": [
+        "alloc"
+      ],
+      "evidence": "sha256:3f524cdc07a11d7c6220bdb049fe8dd41b27483c96cc59b581e022d547290d69"
+    },
+    {
+      "id": "f2",
+      "attempt": "a2",
+      "kind": "features",
+      "actor": "enc-1",
+      "state": "reset-1",
+      "start_ms": 30,
+      "end_ms": 31,
+      "tokens": {
+        "status": "unsupported"
+      },
+      "features": {
+        "image": "sha256:b29814cf5792e684cd75d6a7fce7a67a11887e312f87ca2ac2496d81f365ff72",
+        "cache_hit": true
+      },
+      "child_calls": 0,
+      "charges": [
+        "alloc"
+      ],
+      "evidence": "sha256:e4ab4e3b1493d5a997b4e51cdefbaa10570ef3ea9432bd72e7b6a89654ceb7f6"
+    },
+    {
+      "id": "m2",
+      "attempt": "a2",
+      "kind": "model",
+      "actor": "fixture-model",
+      "state": "reset-1",
+      "start_ms": 40,
+      "end_ms": 60,
+      "tokens": {
+        "status": "reported",
+        "value": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      "features": null,
+      "child_calls": 1,
+      "charges": [
+        "alloc",
+        "ram"
+      ],
+      "evidence": "sha256:29c1b289e7522195b362e44f54e05470b69ad20540ab60a18a05e5bf6951f13d"
+    },
+    {
+      "id": "t1",
+      "attempt": "a2",
+      "kind": "tool",
+      "actor": "search",
+      "state": "reset-1",
+      "start_ms": 60,
+      "end_ms": 70,
+      "tokens": {
+        "status": "unsupported"
+      },
+      "features": null,
+      "child_calls": 0,
+      "charges": [
+        "svc"
+      ],
+      "evidence": "sha256:628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02"
+    },
+    {
+      "id": "v1",
+      "attempt": "a2",
+      "kind": "verification",
+      "actor": "runtime",
+      "state": "reset-1",
+      "start_ms": 70,
+      "end_ms": 80,
+      "tokens": {
+        "status": "unsupported"
+      },
+      "features": null,
+      "child_calls": 0,
+      "charges": [
+        "alloc"
+      ],
+      "evidence": "sha256:3bfc269594ef649228e9a74bab00f042efc91d5acc6fbee31a382e80d42388fe"
+    },
+    {
+      "id": "m3",
+      "attempt": "c1",
+      "kind": "model",
+      "actor": "fixture-model",
+      "state": "reset-1",
+      "start_ms": 45,
+      "end_ms": 55,
+      "tokens": {
+        "status": "reported",
+        "value": {
+          "input": 5,
+          "output": 1
+        }
+      },
+      "features": null,
+      "child_calls": 0,
+      "charges": [
+        "call"
+      ],
+      "evidence": "sha256:153812ae5fea0b73a011bf28bd7cea93644437c3fe3260b7b2d7e1e2f9f46bde"
+    }
+  ],
+  "charges": [
+    {
+      "id": "alloc",
+      "transaction": "tx-alloc",
+      "resource": "compute",
+      "quantity": 80,
+      "reserve_micro_usd": 105,
+      "settled_micro_usd": 100,
+      "actual_micro_usd": 100,
+      "uncertainty_micro_usd": {
+        "status": "reported",
+        "value": 1
+      }
+    },
+    {
+      "id": "ram",
+      "transaction": "tx-ram",
+      "resource": "memory",
+      "quantity": 64,
+      "reserve_micro_usd": 15,
+      "settled_micro_usd": 10,
+      "actual_micro_usd": 10,
+      "uncertainty_micro_usd": {
+        "status": "reported",
+        "value": 1
+      }
+    },
+    {
+      "id": "svc",
+      "transaction": "tx-svc",
+      "resource": "service",
+      "quantity": 1,
+      "reserve_micro_usd": 12,
+      "settled_micro_usd": 7,
+      "actual_micro_usd": 7,
+      "uncertainty_micro_usd": {
+        "status": "reported",
+        "value": 1
+      }
+    },
+    {
+      "id": "call",
+      "transaction": "tx-call",
+      "resource": "call",
+      "quantity": 1,
+      "reserve_micro_usd": 8,
+      "settled_micro_usd": 3,
+      "actual_micro_usd": 3,
+      "uncertainty_micro_usd": {
+        "status": "reported",
+        "value": 1
+      }
+    }
+  ],
+  "deliveries": [
+    {
+      "task_id": "task-1",
+      "attempt": "a1",
+      "revision": 1,
+      "opportunity": true,
+      "offered": false,
+      "used": false,
+      "terminated": true,
+      "obligations_due": [],
+      "candidate": null,
+      "delivered": null,
+      "effects": [],
+      "checks": [],
+      "lineage": []
+    },
+    {
+      "task_id": "task-1",
+      "attempt": "a2",
+      "revision": 2,
+      "opportunity": true,
+      "offered": true,
+      "used": true,
+      "terminated": true,
+      "obligations_due": [],
+      "candidate": "sha256:0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9",
+      "delivered": {
+        "digest": "sha256:0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9",
+        "receipt": "got-1",
+        "revision": 2
+      },
+      "effects": [
+        {
+          "seq": 0,
+          "digest": "sha256:dcb576426a17b7df13907007cb02a1f1dfc12fc6c69f603717abca59d03b888e",
+          "receipt": "eff-1"
+        }
+      ],
+      "checks": [
+        "unit"
+      ],
+      "lineage": [
+        "sha256:41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+      ]
+    },
+    {
+      "task_id": "task-1",
+      "attempt": "a3",
+      "revision": 2,
+      "opportunity": true,
+      "offered": false,
+      "used": false,
+      "terminated": true,
+      "obligations_due": [],
+      "candidate": null,
+      "delivered": null,
+      "effects": [],
+      "checks": [],
+      "lineage": []
+    }
+  ],
+  "totals": {
+    "elapsed_ms": 100,
+    "input_tokens": 35,
+    "output_tokens": 7,
+    "uncounted_calls": 0,
+    "model_calls": 3,
+    "child_calls": 1,
+    "first_attempts": 1,
+    "repairs": 1,
+    "retries": 1,
+    "errors": 1,
+    "cancellations": 1,
+    "settled_micro_usd": 120,
+    "actual_micro_usd": 120
+  }
+}

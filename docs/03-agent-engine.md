@@ -3371,3 +3371,25 @@ package declares, reaches prompts only as untrusted data, and is approved as the
 version. Evidence records a digest of the proposal's base hashes and values: a candidate that
 differs from it, or a text change with older evidence that has no digest, must be evaluated again.
 `Revert` removes a promoted version.
+
+## Headless evaluation trace
+
+`imperium_core::eval_trace` is the shape of the record one headless task leaves for scoring, and
+the validator that refuses a record whose accounting does not add up. It is a schema only:
+`imperium run` does not write it yet, and no live trace exists. The producer waits for the tool
+and policy handoff and for the authorized evaluation.
+
+- The caller states what was frozen (`Frozen`): model, checkpoint, profile, approved services,
+  reference index, visual components, score and capability names and unseen families. The trace
+  cannot widen any of them.
+- `check` reads one trace; `check_set` also requires a trace of each of the five frozen workflows
+  (`eval/trace/freeze.json`, per-file digests with line endings read as LF) and an unseen family,
+  with no shared root outcome, reset receipt or billing transaction.
+- `Mode::Fixture` requires a synthetic, CPU-only record with no download, live model or measured
+  speed. `Mode::Evaluation` requires a live record with measured speed. Only the latter, with
+  every score reported, counts as a live result.
+- One charge is one allocation or service transaction. Activities that overlap or share it name
+  the same charge; a second charge for the same transaction is refused.
+- Every name is a short identifier without spaces and unknown fields are refused, so no prose,
+  private thought among it, can be stored. A parse refusal names only the line and column.
+- A value that is not there is `unsupported`, `missing` or `redacted`, never zero or success.
