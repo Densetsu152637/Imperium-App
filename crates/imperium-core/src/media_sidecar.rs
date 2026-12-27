@@ -101,6 +101,11 @@ impl Drop for Withdraw<'_> {
     }
 }
 
+/// What a call on a server daemon is told: neither a card nor `media.setup` is answered there.
+const SERVER_CANNOT_SET_UP: &str = "the local media sidecar is not set up, and it cannot be set \
+     up while this daemon runs as a server (daemon.server): run `imperium media setup` with \
+     server mode off, or use a hosted speech backend";
+
 /// The card that asks to set the sidecar up.
 pub(crate) const APPROVAL_KIND: &str = "media_setup";
 
@@ -117,6 +122,10 @@ impl SetupHook for SetupConsent {
             let state = self.state.upgrade().ok_or("the daemon is stopping")?;
             if is_ready(state.data_dir()) {
                 return Ok(());
+            }
+            // Nobody may approve a card on a server, so none is raised: it would wait forever.
+            if state.settings().daemon.server {
+                return Err(SERVER_CANNOT_SET_UP.to_string());
             }
             let extra = state.media_torch_extra();
             // A card of its own, so no permission rule or session mode answers it.
@@ -336,6 +345,29 @@ mod tests {
             assert!(error.to_string().contains("unknown voice"), "{error}");
         }
         assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_daemon_is_told_at_once_and_no_card_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let state = DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        );
+        let hook = SetupConsent {
+            state: Arc::downgrade(&state),
+            session_id: "s".into(),
+        };
+        let refused = tokio::time::timeout(Duration::from_secs(5), hook.ensure_speech())
+            .await
+            .expect("nobody can answer a card here")
+            .unwrap_err();
+        assert!(refused.contains("daemon.server"), "{refused}");
+        assert!(state.approvals().list().is_empty());
     }
 
     #[tokio::test]

@@ -204,5 +204,13 @@ mod tests {
         );
         assert_eq!(code, Some(codes::FORBIDDEN));
         assert!(state.approvals().list().iter().any(|card| card.id == id));
+        // Declining starts nothing, so the phone's Deny button works.
+        let (code, _) = call(
+            &mut phone,
+            "approvals.respond",
+            json!({"id": id, "approve": false}),
+        );
+        assert_eq!(code, None);
+        assert!(!state.approvals().list().iter().any(|card| card.id == id));
     }
 }
