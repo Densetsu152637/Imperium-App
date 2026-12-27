@@ -15,6 +15,9 @@ use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored,
 /// The calls another computer makes about a session it hands to this one.
 #[cfg(feature = "handover")]
 mod far;
+/// What this daemon does to hand one of its own sessions over and back.
+#[cfg(feature = "handover")]
+mod home;
 
 const MARKER: &str = "marker.json";
 /// The sessions frozen by a detected restore, until the user decided about each.
@@ -255,7 +258,6 @@ impl DaemonState {
     /// Starts handing session `id` to `peer`: it freezes. Refused for a scheduled or workflow
     /// run, and where the marker cannot be kept twice.
     #[cfg(any(test, feature = "handover"))]
-    #[cfg_attr(not(test), expect(dead_code, reason = "the transport calls it"))]
     pub(crate) fn begin_handover(&self, id: &str, peer: &str) -> Result<(), String> {
         use crate::handover::{Epoch, Home, VERSION};
 

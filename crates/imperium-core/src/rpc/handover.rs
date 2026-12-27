@@ -5,9 +5,9 @@
 use base64::Engine as _;
 #[cfg(feature = "handover")]
 use imperium_protocol::methods::{
-    Accepted, HandoverActivate, HandoverCancel, HandoverClose, HandoverFreeze, HandoverHello,
-    HandoverHelloResult, HandoverPut, HandoverRead, HandoverReadResult, HandoverRelease,
-    HandoverStateCall, HandoverUnreturned,
+    Accepted, HandoverActivate, HandoverBringBack, HandoverCancel, HandoverClose, HandoverFreeze,
+    HandoverHello, HandoverHelloResult, HandoverPreviewCall, HandoverPut, HandoverRead,
+    HandoverReadResult, HandoverRelease, HandoverStart, HandoverStateCall, HandoverUnreturned,
 };
 use imperium_protocol::methods::{
     HandoverBranchHere, HandoverDecide, HandoverDecideParams, HandoverPeerParams, HandoverState,
@@ -118,9 +118,92 @@ impl Connection {
                 Ok(self.handover_status(&session_id))
             }),
             #[cfg(feature = "handover")]
-            method => return self.dispatch_far(method, c),
+            method => {
+                return self
+                    .dispatch_home(method, c)
+                    .or_else(|| self.dispatch_far(method, c));
+            }
             #[cfg(not(feature = "handover"))]
             _ => return None,
+        })
+    }
+
+    /// The user's calls on the computer that owns a session. They answer later: each one talks
+    /// to the other computer.
+    #[cfg(feature = "handover")]
+    fn dispatch_home(
+        &mut self,
+        method: &str,
+        c: &mut Dispatch<'_>,
+    ) -> Option<Result<Value, ErrorObject>> {
+        // `handover.close` is also what home asks of the far side: home's own record tells.
+        let closing_home = method == HandoverClose::NAME
+            && c.params.as_ref().and_then(|params| {
+                match self
+                    .state
+                    .handover_record(params.get("session_id")?.as_str()?)
+                {
+                    Loaded::Record(record) => Some(matches!(record.state, State::Home(_))),
+                    _ => None,
+                }
+            }) == Some(true);
+        let ours = closing_home
+            || [
+                HandoverPreviewCall::NAME,
+                HandoverStart::NAME,
+                HandoverBringBack::NAME,
+            ]
+            .contains(&method);
+        if !ours {
+            return None;
+        }
+        // Only the user starts these: no agent, hook, server, phone or schedule.
+        let gate = self
+            .user_only("hand a session to another computer or back")
+            .and_then(|()| {
+                let agents = self
+                    .peer
+                    .is_some_and(|(pid, _)| crate::peer::is_agents(pid));
+                if self.allowed.is_some() || agents {
+                    return Err(refused("only you can hand a session over".into()));
+                }
+                Ok(())
+            });
+        if let Err(error) = gate {
+            return Some(Err(error));
+        }
+        let state = Arc::clone(&self.state);
+        Some(match method {
+            HandoverPreviewCall::NAME => call_later::<HandoverPreviewCall, _>(
+                c.params.take(),
+                c.later,
+                |params| async move { state.handover_preview(params).await.map_err(refused) },
+            ),
+            HandoverStart::NAME => {
+                call_later::<HandoverStart, _>(c.params.take(), c.later, |params| async move {
+                    state.handover_start(params).await.map_err(refused)
+                })
+            }
+            HandoverBringBack::NAME => call_later::<HandoverBringBack, _>(
+                c.params.take(),
+                c.later,
+                |params: HandoverPeerParams| async move {
+                    state
+                        .handover_bring_back(params.session_id)
+                        .await
+                        .map_err(refused)
+                },
+            ),
+            _ => call_later::<HandoverClose, _>(
+                c.params.take(),
+                c.later,
+                |params: HandoverPeerParams| async move {
+                    state
+                        .handover_close_far(params.session_id)
+                        .await
+                        .map_err(refused)
+                },
+            ),
         })
     }
 

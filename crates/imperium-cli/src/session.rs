@@ -1,6 +1,7 @@
 //! Daemon session commands.
 
 pub(crate) mod bundle;
+pub(crate) mod handover;
 pub(crate) mod prepare_envelope;
 
 use imperium_protocol::methods::{

@@ -46,7 +46,7 @@ fn wire(far: Far) -> HandoverState {
     }
 }
 
-fn say(error: impl std::fmt::Display) -> String {
+pub(super) fn say(error: impl std::fmt::Display) -> String {
     format!("the hand-over could not be stored: {error}")
 }
 
@@ -302,6 +302,37 @@ impl DaemonState {
             .map_err(|error| format!("the session could not be started here: {error}"))
     }
 
+    /// The redaction report of what a hand-over would send.
+    pub(super) fn handover_report(
+        &self,
+        id: &str,
+    ) -> Result<imperium_protocol::methods::RedactionReport, String> {
+        Ok(self.ask_bundle(id, true)?.report)
+    }
+
+    /// Writes the bundle of session `id`, redacted as any shared copy is, to `to`.
+    pub(super) fn handover_bundle(&self, id: &str, to: &Path) -> Result<(), String> {
+        self.ask_bundle(id, true)?;
+        let made = self
+            .ask_bundle(id, false)?
+            .file
+            .ok_or("no bundle was made")?;
+        let _ = std::fs::remove_file(to);
+        std::fs::rename(&made.path, to).map_err(say)
+    }
+
+    fn ask_bundle(
+        &self,
+        id: &str,
+        dry_run: bool,
+    ) -> Result<imperium_protocol::methods::SessionBundleResult, String> {
+        let params: imperium_protocol::methods::SessionBundleParams =
+            serde_json::from_value(serde_json::json!({"session_id": id, "dry_run": dry_run}))
+                .map_err(say)?;
+        self.bundle_session(&params)
+            .map_err(|error| error.to_string())
+    }
+
     /// A piece of what goes back, built once at the frozen epoch.
     pub(crate) fn far_read(
         &self,
@@ -317,20 +348,8 @@ impl DaemonState {
         let dir = self.stage_dir(id);
         let path = dir.join("return.zip");
         if !path.is_file() {
-            let ask = |dry_run: bool| {
-                serde_json::from_value::<imperium_protocol::methods::SessionBundleParams>(
-                    serde_json::json!({
-                        "session_id": id,
-                        "dry_run": dry_run,
-                    }),
-                )
-                .map_err(say)
-                .and_then(|params| self.bundle_session(&params).map_err(|e| e.to_string()))
-            };
-            ask(true)?;
-            let made = ask(false)?.file.ok_or("no bundle was made")?;
             std::fs::create_dir_all(&dir).map_err(say)?;
-            std::fs::rename(&made.path, &path).map_err(say)?;
+            self.handover_bundle(id, &path)?;
         }
         let mut file = std::fs::File::open(&path).map_err(say)?;
         let size = file.metadata().map_err(say)?.len();
