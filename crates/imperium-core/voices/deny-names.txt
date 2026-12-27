@@ -1,0 +1,25 @@
+# Names no shipped voice profile or table may carry: real people and voice actors.
+# A line starting with "!" is a sample the lint must reject.
+Morgan Freeman
+David Attenborough
+James Earl Jones
+Scarlett Johansson
+Stephen Fry
+Anthony Daniels
+Ellen McLain
+Ian McKellen
+Christopher Lee
+Frank Oz
+Benedict Cumberbatch
+Ryan Reynolds
+Johnny Depp
+Mark Hamill
+Tara Strong
+Nolan North
+Troy Baker
+Christopher Sabat
+Megumi Hayashibara
+Jun Fukuyama
+!archetype = "sage" # sounds like Morgan Freeman
+!A voice in the style of ian mckellen.
+!Cloned from ELLEN MCLAIN.

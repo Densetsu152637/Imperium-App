@@ -1,0 +1,19 @@
+archetype = "synthetic-ai"
+rate = 0.95
+pitch = 1.1
+timbre = "neutral"
+
+[base.kokoro]
+voice = "bf_isabella"
+
+[[fx]]
+stage = "vocoder_light"
+carrier_hz = 140.0
+wet = 0.25
+
+[[fx]]
+stage = "chorus"
+delay_ms = 10.0
+depth_ms = 1.5
+rate_hz = 0.4
+wet = 0.3

@@ -16,7 +16,7 @@ function fake() {
       getVoices: () => [{ name: "Ada" }],
     },
     utterance: (text) => Object.assign({ voice: null, rate: 1, onend: null, onerror: null }, { text }),
-    play: () => () => {},
+    audio: null,
   };
   return { env, spoken, cancelled: () => cancelled };
 }

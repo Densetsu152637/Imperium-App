@@ -26,13 +26,14 @@ pub trait SpeechGenerator: Send + Sync + fmt::Debug {
     fn base_url(&self) -> Option<&str> {
         None
     }
-    /// MP3 bytes at `speed`, for `voice.speak`'s hosted engine.
+    /// MP3 bytes (WAV with `wav`) at `speed`, for `voice.speak`'s hosted engine.
     fn mp3<'a>(
         &'a self,
         _http: &'a reqwest::Client,
         _text: &'a str,
         _voice: Option<&'a str>,
         _speed: f64,
+        _wav: bool,
     ) -> SpeechFuture<'a> {
         Box::pin(async { Err(MediaError::NotConfigured("speech")) })
     }
@@ -72,8 +73,10 @@ impl SpeechGenerator for OpenAiSpeech {
         text: &'a str,
         voice: Option<&'a str>,
         speed: f64,
+        wav: bool,
     ) -> SpeechFuture<'a> {
         Box::pin(async move {
+            let format = if wav { "wav" } else { "mp3" };
             let service = &self.service;
             let response = authorized(
                 http.post(format!("{}/audio/speech", service.base_url)),
@@ -81,7 +84,7 @@ impl SpeechGenerator for OpenAiSpeech {
             )
             .json(&json!({
                 "model": service.model, "input": text, "speed": speed,
-                "voice": voice.unwrap_or(&self.voice), "response_format": "mp3",
+                "voice": voice.unwrap_or(&self.voice), "response_format": format,
             }))
             .timeout(TIMEOUT)
             .send()
@@ -94,7 +97,7 @@ impl SpeechGenerator for OpenAiSpeech {
                 .map_err(service_error)?;
             Ok(Speech {
                 bytes: bytes.to_vec(),
-                extension: "mp3",
+                extension: format,
             })
         })
     }
@@ -106,6 +109,7 @@ impl SpeechGenerator for OpenAiSpeech {
         voice: &'a str,
     ) -> SpeechFuture<'a> {
         Box::pin(async move {
+            let format = if wav { "wav" } else { "mp3" };
             let service = &self.service;
             let response = authorized(
                 http.post(format!("{}/audio/speech", service.base_url)),

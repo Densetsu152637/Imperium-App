@@ -213,6 +213,42 @@ pub struct VoiceStopParams {
     pub speak_id: Option<String>,
 }
 
+/// `voice.voices`: the voices this computer's engines offer, with the licence each is used under.
+/// The operating system's voices are the client's own list. Read only.
+#[derive(Debug)]
+pub struct VoiceVoices;
+
+impl Method for VoiceVoices {
+    const NAME: &'static str = "voice.voices";
+    type Params = VoiceVoicesParams;
+    type Result = VoiceVoicesResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceVoicesParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceVoicesResult {
+    #[serde(default)]
+    pub voices: Vec<VoiceOffer>,
+    /// Whether the Kokoro engine is set up, so its voices can speak now.
+    #[serde(default)]
+    pub kokoro_ready: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceOffer {
+    /// The value `voice.speak.voice` takes.
+    pub id: String,
+    pub engine: String,
+    /// SPDX identifier.
+    pub license: String,
+    pub attribution: String,
+}
+
 /// The notification carrying [`VoiceAudio`].
 pub const VOICE_AUDIO: &str = "voice.audio";
 
@@ -220,6 +256,17 @@ pub const VOICE_AUDIO: &str = "voice.audio";
 #[ts(export)]
 pub struct VoiceAudio {
     pub speak_id: String,
+    /// With `text`: the voice, and rate and pitch in percent, a personality's profile asks of the
+    /// client's own voices. Absent keeps the client's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rate_percent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pitch_percent: Option<u32>,
     #[ts(type = "number")]
     #[serde(default)]
     pub seq: u64,

@@ -1,0 +1,7 @@
+archetype = "stoic"
+rate = 0.95
+pitch = 0.9
+timbre = "warm"
+
+[base.kokoro]
+voice = "bm_lewis"

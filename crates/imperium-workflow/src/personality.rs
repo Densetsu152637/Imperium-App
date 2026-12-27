@@ -18,6 +18,9 @@ const BUILT_IN_DEFAULT: &str =
 /// The folder, inside a pack and inside the config folder, that holds personalities.
 pub const FOLDER: &str = "personalities";
 
+/// The largest voice profile that is read.
+const VOICE_FILE_MAX: u64 = 16 * 1024;
+
 /// Where a personality was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
@@ -237,6 +240,27 @@ impl Sources {
                 let text = read_text(&folder.join("voice.md"), root.as_deref()).ok()?;
                 (!text.trim().is_empty()).then_some(text)
             })
+    }
+
+    /// The text of `<id>.voice.toml` from the first personality folder that has one, confined
+    /// as the personality files are; `Err` says why the file found is not used.
+    pub fn voice_file(&self, id: &str) -> Option<Result<String, String>> {
+        if !is_valid_id(id) {
+            return None;
+        }
+        for (folder, _, root) in self.folders() {
+            let path = folder.join(format!("{id}.voice.toml"));
+            let size = match std::fs::metadata(&path) {
+                Ok(found) => found.len(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Some(Err(error.to_string())),
+            };
+            if size > VOICE_FILE_MAX {
+                return Some(Err("the file is larger than 16 KiB".into()));
+            }
+            return Some(read_text(&path, root.as_deref()).map_err(|error| error.to_string()));
+        }
+        None
     }
 
     /// The personality with this id, from the first folder that has it.
@@ -748,6 +772,33 @@ Nothing yet.
         assert!(sources.find("leak").is_none());
         let ok = sources.find("ok").unwrap();
         assert_eq!(ok.info.origin, Origin::Pack("acw".into()));
+    }
+
+    #[test]
+    fn a_packs_voice_file_is_found_and_cannot_leave_the_pack() {
+        let pack = tempfile::tempdir().unwrap();
+        write(pack.path(), "a.voice", "x");
+        let folder = pack.path().join(FOLDER);
+        std::fs::write(folder.join("a.voice.toml"), "rate = 1.0").unwrap();
+        let sources = Sources {
+            confined: vec![("p".into(), pack.path().to_path_buf())],
+            ..Sources::default()
+        };
+        assert_eq!(sources.voice_file("a"), Some(Ok("rate = 1.0".into())));
+        assert_eq!(sources.voice_file("../a"), None);
+        assert_eq!(sources.voice_file("b"), None);
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret");
+        std::fs::write(&secret, "secret").unwrap();
+        let link = folder.join("b.voice.toml");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&secret, &link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&secret, &link);
+        // Windows needs a right the test account may not have.
+        if made.is_ok() {
+            assert!(matches!(sources.voice_file("b"), Some(Err(_))));
+        }
     }
 
     #[test]
