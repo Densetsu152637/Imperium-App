@@ -4,8 +4,8 @@
 use std::io::{IsTerminal as _, Write as _};
 
 use imperium_protocol::methods::{
-    HandoverBringBack, HandoverClose, HandoverParams, HandoverPeerParams, HandoverPreviewCall,
-    HandoverStart,
+    HandoverBringBack, HandoverClose, HandoverDecide, HandoverDecideParams, HandoverParams,
+    HandoverPeerParams, HandoverPreviewCall, HandoverStart,
 };
 
 use crate::rpc::{block_on, connect};
@@ -50,6 +50,9 @@ pub(crate) fn bring_back(session_id: String) -> anyhow::Result<()> {
         };
         let back = client.call::<HandoverBringBack>(params.clone()).await?;
         println!("the session is on this computer again");
+        if let Some(files) = &back.question {
+            println!("{files}");
+        }
         for line in &back.unreturned {
             println!("stays there: {line}");
         }
@@ -66,6 +69,35 @@ pub(crate) fn bring_back(session_id: String) -> anyhow::Result<()> {
             println!("erased");
         } else {
             println!("its copy there was kept");
+        }
+        Ok(())
+    })
+}
+
+/// Previews the returned files against the folder; writes only when asked to.
+pub(crate) fn returned_files(
+    session_id: String,
+    apply: bool,
+    accept_held: bool,
+) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let choice = match (apply, accept_held) {
+            (true, _) => "apply",
+            (_, true) => "apply_held",
+            _ => "files",
+        };
+        let answer = client
+            .call::<HandoverDecide>(HandoverDecideParams {
+                session_id,
+                choice: choice.into(),
+            })
+            .await?;
+        if let Some(summary) = &answer.question {
+            println!("{summary}");
+        }
+        for line in &answer.unreturned {
+            println!("{line}");
         }
         Ok(())
     })

@@ -101,7 +101,8 @@ pub struct HandoverStatusResult {
 #[ts(export)]
 pub struct HandoverDecideParams {
     pub session_id: String,
-    /// `keep` or `erase`; anything else is refused.
+    /// `keep` or `erase`; for files that came back, `files` (preview), `apply` or `apply_held`.
+    /// Anything else is refused.
     pub choice: String,
 }
 
@@ -142,6 +143,13 @@ pub struct HandoverPutParams {
     pub data: String,
     #[serde(default)]
     pub last: bool,
+    /// The piece is of the project files' bundle, not of the conversation. Sent only to a far
+    /// side whose `hello` said it takes files.
+    #[serde(default)]
+    pub files: bool,
+    /// With the files' last piece: the paths that were not sent.
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -153,6 +161,9 @@ pub struct HandoverReadParams {
     pub epoch: u64,
     #[ts(type = "number")]
     pub offset: u64,
+    /// Read the changed project files, not the conversation.
+    #[serde(default)]
+    pub files: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -47,6 +47,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "gpu.max_clock_mhz",
     "gpu.restore_profile",
     "handover.accept",
+    "handover.files",
     "initiative.keep_awake",
     "initiative.max_parallel_reviews",
     "initiative.notes_max_chars",

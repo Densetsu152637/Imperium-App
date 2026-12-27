@@ -13,6 +13,7 @@ import type { ReviewFile, SessionReviewResult } from "@imperium/protocol";
 
 import { EmptyState, Notice } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
+import { ReturnedFiles } from "./HandoverControls";
 import { LoadingState } from "../components/LoadingState";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Select } from "../components/Select";
@@ -212,8 +213,18 @@ function useDiffRequests({ review, since, setSince }: ReviewState, sessionId: st
   return absent;
 }
 
-/** The review pane of the open session. */
-export function ReviewPanel({
+/** The review pane of the open session, under any files another computer sent back. */
+export function ReviewPanel(props: Parameters<typeof ReviewPane>[0]) {
+  const sessionId = props.session?.summary.session_id;
+  return (
+    <>
+      {sessionId && <ReturnedFiles key={sessionId} sessionId={sessionId} />}
+      <ReviewPane {...props} />
+    </>
+  );
+}
+
+function ReviewPane({
   session,
   client,
   onOpenSession,

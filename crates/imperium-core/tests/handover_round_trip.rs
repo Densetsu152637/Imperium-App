@@ -314,6 +314,8 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
     }
     let bytes = std::fs::read(bundle["file"]["path"].as_str().unwrap()).unwrap();
     let put = HandoverPutParams {
+        files: false,
+        left_out: Vec::new(),
         session_id: id.clone(),
         epoch: 1,
         offset: 0,

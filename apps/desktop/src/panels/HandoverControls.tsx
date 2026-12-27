@@ -156,6 +156,7 @@ function HandoverDialog({
   const [preview, setPreview] = useState<HandoverPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [files, setFiles] = useState(false);
 
   useEffect(() => {
     serverProfiles({ action: "list" }).then(
@@ -168,7 +169,7 @@ function HandoverDialog({
     setBusy(true);
     setError(null);
     try {
-      const params = { session_id: sessionId, remote: remote.trim() };
+      const params = { session_id: sessionId, remote: remote.trim(), files };
       if (preview) onStarted(await caller.call<HandoverStatusResult>("handover.start", { ...params, token: preview.token }));
       else setPreview(await caller.call<HandoverPreview>("handover.preview", params));
     } catch (failure) {
@@ -215,6 +216,18 @@ function HandoverDialog({
           <option key={name} value={name} />
         ))}
       </datalist>
+      <label>
+        <input
+          type="checkbox"
+          checked={files}
+          disabled={busy}
+          onChange={(event) => {
+            setFiles(event.target.checked);
+            setPreview(null);
+          }}
+        />{" "}
+        Send the project&apos;s Git files too (needs the handover.files setting on both computers)
+      </label>
       {preview && (
         <ul aria-label="What would leave">
           {[...(preview.lines ?? []), ...(preview.left_out ?? [])].map((line, index) => (
@@ -226,5 +239,47 @@ function HandoverDialog({
         </ul>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * The files that came back from another computer, for the Review panel: what applying them would
+ * change, and the explicit apply. Draws nothing for a session without returned files.
+ */
+export function ReturnedFiles({ sessionId, caller = userCaller }: { sessionId: string; caller?: Caller }) {
+  const [shown, setShown] = useState<HandoverStatusResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const ask = useCallback(
+    async (choice: "files" | "apply" | "apply_held") => {
+      setBusy(true);
+      setError(null);
+      try {
+        setShown(await caller.call<HandoverStatusResult>("handover.decide", { session_id: sessionId, choice }));
+      } catch (failure) {
+        // The first look fails for every session nothing came back to.
+        if (choice !== "files") setError(message(failure));
+      }
+      setBusy(false);
+    },
+    [caller, sessionId],
+  );
+  useEffect(() => void ask("files"), [ask]);
+
+  if (!shown?.question) return null;
+  return (
+    <section className="handover" aria-label="Returned files">
+      <Notice title="Files from the other computer">{plain(shown.question)}</Notice>
+      <ul aria-label="Returned changes">
+        {(shown.unreturned ?? []).map((line, index) => (
+          <li key={index}>{plain(line)}</li>
+        ))}
+      </ul>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <button onClick={() => void ask("files")} disabled={busy}>Preview again</button>
+      <button onClick={() => void ask("apply_held")} disabled={busy}>Accept the Git settings files</button>
+      <button onClick={() => void ask("apply")} disabled={busy}>Apply to the folder</button>
+    </section>
   );
 }

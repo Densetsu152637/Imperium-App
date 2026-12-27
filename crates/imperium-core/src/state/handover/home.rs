@@ -6,7 +6,8 @@
 //! journal is only appended to, and only with events of the conversation.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -26,7 +27,8 @@ use sha2::{Digest, Sha256};
 use super::far::say;
 use super::*;
 use crate::bundle::{Since, import};
-use crate::handover::{Epoch, Far, Home, HomeSide, Status};
+use crate::handover::{Epoch, Far, Home, HomeSide, Status, VERSION};
+use crate::wire_snapshot::Snapshot;
 
 /// How long one call to the other computer may take.
 const CALL_LIMIT: Duration = Duration::from_secs(600);
@@ -114,6 +116,45 @@ fn far_status(answer: &HandoverStatusResult, epoch: Epoch) -> Option<Status> {
         _ => return None,
     };
     Some(Status { far, epoch })
+}
+
+/// What the far side gives back, whole: the conversation, or with `files` the changed files.
+async fn fetch(
+    client: &mut Client,
+    id: &str,
+    epoch: Epoch,
+    files: bool,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    loop {
+        let answer = ask::<HandoverRead>(
+            client,
+            HandoverReadParams {
+                session_id: id.to_string(),
+                epoch: epoch.0,
+                offset: bytes.len() as u64,
+                files,
+            },
+        )
+        .await?;
+        let piece = base64::engine::general_purpose::STANDARD
+            .decode(&answer.data)
+            .map_err(|_| "a piece is not base64".to_string())?;
+        let size = answer.size;
+        if size > MOST_BYTES || (piece.is_empty() && (bytes.len() as u64) < size) {
+            return Err("what came back is too large or cut off".into());
+        }
+        bytes.extend(piece);
+        if bytes.len() as u64 >= size {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
+struct FilesPlan {
+    line: String,
+    taken: Option<(Snapshot, PathBuf)>,
 }
 
 fn lines_of(bytes: Option<&Vec<u8>>) -> Vec<Value> {
@@ -382,8 +423,11 @@ impl DaemonState {
     ) -> Result<HandoverPreview, String> {
         let id = params.session_id.clone();
         let remote = params.remote.clone().ok_or("name the saved remote")?;
-        if params.model.is_some() || params.environment_id.is_some() || params.files {
-            return Err("choosing a model, a project or project files is not supported yet".into());
+        if params.model.is_some() || params.environment_id.is_some() {
+            return Err("choosing a model or a project is not supported yet".into());
+        }
+        if params.files && !self.handover_files_on() {
+            return Err("handover.files is off on this computer".into());
         }
         self.may_leave(&id)?;
         let token = self.handover_token(&id, &remote)?;
@@ -413,6 +457,8 @@ impl DaemonState {
             "other secrets may be in the text unnoticed".into(),
         ];
         lines.extend(work);
+        let files = self.plan_files(&id, params.files, hello.files).await?;
+        lines.push(files.line);
         lines.extend([
             "Tools, connectors and secrets: none go along, and what is there was not checked"
                 .into(),
@@ -423,10 +469,23 @@ impl DaemonState {
             ),
             "The operator of that computer can read all of it".into(),
         ]);
+        let (token, sent, left_out) = match files.taken {
+            Some((snapshot, _)) => (
+                format!("{token}:{}", snapshot.commit),
+                true,
+                snapshot
+                    .left_out
+                    .iter()
+                    .map(|left| format!("{}: {}", left.path, left.reason.words()))
+                    .collect(),
+            ),
+            None => (token, false, vec!["project files are not sent".into()]),
+        };
         Ok(HandoverPreview {
             token,
             lines,
-            left_out: vec!["project files are not sent".into()],
+            files: sent,
+            left_out,
             ..HandoverPreview::default()
         })
     }
@@ -461,22 +520,30 @@ impl DaemonState {
         }
         let remote = params.remote.clone().ok_or("name the saved remote")?;
         self.may_leave(&id)?;
-        if params.token.as_deref() != Some(self.handover_token(&id, &remote)?.as_str()) {
-            return Err("look at the preview again: the session or the remote changed".into());
+        if params.files && !self.handover_files_on() {
+            return Err("handover.files is off on this computer".into());
         }
         let (mut client, _) = self.connect_remote(&remote).await?;
-        if !ask::<HandoverHello>(&mut client, about(&id, Epoch::default()))
-            .await?
-            .accepts
-        {
+        let hello = ask::<HandoverHello>(&mut client, about(&id, Epoch::default())).await?;
+        if !hello.accepts {
             return Err("the other computer does not take hand-overs".into());
+        }
+        // The files are taken again: the token names their snapshot, so what was previewed is
+        // what goes.
+        let files = self.plan_files(&id, params.files, hello.files).await?;
+        let mut token = self.handover_token(&id, &remote)?;
+        if let Some((snapshot, _)) = &files.taken {
+            token = format!("{token}:{}", snapshot.commit);
+        }
+        if params.token.as_deref() != Some(token.as_str()) {
+            return Err("look at the preview again: the session or the remote changed".into());
         }
         self.begin_handover(&id, &remote)?;
         let (record, mut side) = self
             .home_record(&id)?
             .ok_or("the record of this hand-over is gone")?;
         match self
-            .send_bundle(&mut client, &id, &record, side.epoch)
+            .send_bundle(&mut client, &id, &record, side.epoch, files.taken)
             .await
         {
             Ok(sent) => {
@@ -507,6 +574,7 @@ impl DaemonState {
         id: &str,
         record: &Record,
         epoch: Epoch,
+        files: Option<(Snapshot, PathBuf)>,
     ) -> Result<Record, String> {
         let (state, session) = (Arc::clone(self), id.to_string());
         let (bytes, record) = {
@@ -548,11 +616,74 @@ impl DaemonState {
                     offset: (index * piece) as u64,
                     data: base64::engine::general_purpose::STANDARD.encode(data),
                     last: index + 1 == count,
+                    files: false,
+                    left_out: Vec::new(),
                 },
             )
             .await?;
         }
+        if let Some((snapshot, top)) = files {
+            let dir = self.files_dir(id);
+            super::files::remember(&dir, &top, id, epoch, &snapshot)?;
+            let bytes = std::fs::read(dir.join("outgoing.bundle")).map_err(say)?;
+            let left: Vec<String> = snapshot.left_out.iter().map(|l| l.path.clone()).collect();
+            let count = bytes.len().div_ceil(piece);
+            for (index, data) in bytes.chunks(piece).enumerate() {
+                let last = index + 1 == count;
+                ask::<HandoverPut>(
+                    client,
+                    HandoverPutParams {
+                        session_id: id.to_string(),
+                        epoch: epoch.0,
+                        offset: (index * piece) as u64,
+                        data: base64::engine::general_purpose::STANDARD.encode(data),
+                        last,
+                        files: true,
+                        left_out: if last { left.clone() } else { Vec::new() },
+                    },
+                )
+                .await?;
+            }
+        } else {
+            // Nothing went along: an earlier hand-over's files are not this one's.
+            let _ = std::fs::remove_file(self.files_dir(id).join("sent.json"));
+        }
         Ok(record)
+    }
+
+    /// Whether project files go along, with the line the preview says about it.
+    async fn plan_files(
+        self: &Arc<Self>,
+        id: &str,
+        asked: bool,
+        far_takes: bool,
+    ) -> Result<FilesPlan, String> {
+        let stays = |line: &str| FilesPlan {
+            line: line.to_string(),
+            taken: None,
+        };
+        if !asked {
+            return Ok(stays("Project files: they stay here"));
+        }
+        if !far_takes {
+            return Ok(stays(
+                "Project files: the other computer does not take files, so they stay here and \
+                 the conversation goes alone",
+            ));
+        }
+        let (state, session) = (Arc::clone(self), id.to_string());
+        let taken = off_thread(move || state.home_files(&session)).await?;
+        Ok(match taken {
+            None => stays("Project files: the folder is not a Git repository, so files stay here"),
+            Some((snapshot, top)) => FilesPlan {
+                line: format!(
+                    "Project files: {} go along without history, {} stay here",
+                    snapshot.sent.len(),
+                    snapshot.left_out.len()
+                ),
+                taken: Some((snapshot, top)),
+            },
+        })
     }
 
     /// Freezes the far side, fetches what it did and appends it here. A failure lets the far
@@ -579,10 +710,11 @@ impl DaemonState {
             }
             self.set_home(&id, &record, side, "returning")?;
         }
-        if let Err(why) = self
+        let fetched = self
             .fetch_and_merge(&mut client, &id, &record, side.epoch)
-            .await
-        {
+            .await;
+        if let Err(why) = &fetched {
+            let why = why.clone();
             if let Some(request) = side.release() {
                 self.set_home(&id, &record, side, "released")?;
                 let crate::handover::Request::Activate(epoch) = request else {
@@ -608,7 +740,13 @@ impl DaemonState {
             state: HandoverState::Returned,
             computer: Some(record.peer),
             unreturned,
-            question: None,
+            question: fetched.ok().flatten().map(|report| {
+                if report.lines.is_empty() {
+                    report.summary
+                } else {
+                    format!("{}: {}", report.summary, report.lines.join(", "))
+                }
+            }),
         })
     }
 
@@ -618,30 +756,16 @@ impl DaemonState {
         id: &str,
         record: &Record,
         epoch: Epoch,
-    ) -> Result<(), String> {
-        let mut bytes = Vec::new();
-        loop {
-            let answer = ask::<HandoverRead>(
-                client,
-                HandoverReadParams {
-                    session_id: id.to_string(),
-                    epoch: epoch.0,
-                    offset: bytes.len() as u64,
-                },
-            )
-            .await?;
-            let piece = base64::engine::general_purpose::STANDARD
-                .decode(&answer.data)
-                .map_err(|_| "a piece is not base64".to_string())?;
-            let size = answer.size;
-            if size > MOST_BYTES || (piece.is_empty() && (bytes.len() as u64) < size) {
-                return Err("what came back is too large or cut off".into());
-            }
-            bytes.extend(piece);
-            if bytes.len() as u64 >= size {
-                break;
-            }
-        }
+    ) -> Result<Option<super::files::Report>, String> {
+        let bytes = fetch(client, id, epoch, false).await?;
+        // The files are fetched before anything changes here: a lost link lets the far side
+        // run on instead of losing them.
+        let sent_files = self.files_dir(id).join("sent.json").is_file();
+        let changed = if sent_files {
+            Some(fetch(client, id, epoch, true).await?)
+        } else {
+            None
+        };
         let (state, session, computer) = (Arc::clone(self), id.to_string(), record.peer.clone());
         off_thread(move || {
             let path = state.stage_dir(&session).join("returned.zip");
@@ -650,7 +774,22 @@ impl DaemonState {
             if state.session(&session).is_some() {
                 state.archive(&session).map_err(say)?;
             }
-            state.merge_returned(&session, &path, &computer, epoch)
+            // Refused files never keep the conversation away: the far copy still has them.
+            let report = changed.map(|changed| {
+                let dir = state.files_dir(&session);
+                write_flushed(&dir.join("returned.bundle"), &changed)
+                    .map_err(say)
+                    .and_then(|()| super::files::make_branch(&dir, &session, false))
+                    .unwrap_or_else(|why| super::files::Report {
+                        summary: format!(
+                            "the returned files were not taken ({why}); they stay on {computer}"
+                        ),
+                        lines: Vec::new(),
+                    })
+            });
+            let told = report.as_ref().map(|report| report.summary.as_str());
+            state.merge_returned(&session, &path, &computer, epoch, told)?;
+            Ok(report)
         })
         .await
     }
@@ -661,6 +800,7 @@ impl DaemonState {
         returned: &Path,
         computer: &str,
         epoch: Epoch,
+        files: Option<&str>,
     ) -> Result<(), String> {
         let dir = self.stage_dir(id);
         let far = import::read_returned(returned)?;
@@ -739,7 +879,10 @@ impl DaemonState {
             let notice = AgentEvent {
                 agent_id: ROOT_AGENT.to_string(),
                 event: SessionEvent::Notice {
-                    message: returned_notice(computer, &specs),
+                    message: match files {
+                        Some(files) => format!("{}; {files}", returned_notice(computer, &specs)),
+                        None => returned_notice(computer, &specs),
+                    },
                 },
             };
             let mut notice = serde_json::to_value(&notice).map_err(say)?;
@@ -879,5 +1022,17 @@ mod tests {
         assert!(Busy::take("s-busy").is_err());
         drop(first);
         assert!(Busy::take("s-busy").is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_older_far_side_gets_the_conversation_alone_and_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let plan = state.plan_files("s1", true, false).await.unwrap();
+        assert!(plan.taken.is_none());
+        assert!(plan.line.contains("does not take files"), "{}", plan.line);
     }
 }
