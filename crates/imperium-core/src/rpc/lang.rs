@@ -30,6 +30,13 @@ impl Connection {
     ) -> Option<Result<Value, ErrorObject>> {
         use crate::DaemonState;
         Some(match c.method {
+            LangCheck::NAME => lang!(
+                self,
+                c,
+                LangCheck,
+                LangCheckParams,
+                |_: Arc<DaemonState>, p| async move { crate::lang::check(p).await }
+            ),
             LangOpen::NAME => lang!(
                 self,
                 c,

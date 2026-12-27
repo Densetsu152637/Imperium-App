@@ -29,3 +29,12 @@ apply. No shell and no `cmd.exe` is involved.
 It cannot change files: edits it asks for, formatting included, come back as texts to review. It
 can name only files inside the project. Messages over 16 MiB end it, and at most 1000 diagnostics
 per file are kept.
+
+## Built-in checks
+
+`lang.check` checks a text without starting anything, so it works in an untrusted project: JSON
+(comments and trailing commas only in `.jsonc`, `tsconfig*.json`, `jsconfig*.json` and `.vscode/`),
+TOML, and a bundled schema for `package.json`. The schema is chosen by the file's name; a `$schema`
+in the document and any outside `$ref` are never fetched. A text over 4 MiB is refused.
+The bundled `package.json` schema is Imperium's own.
+

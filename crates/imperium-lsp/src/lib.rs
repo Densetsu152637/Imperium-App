@@ -2,6 +2,7 @@
 //! gives it the server's stdout and stdin. Everything a server sends is untrusted: files outside
 //! the project are dropped, sizes are bounded, and no edit is ever applied.
 
+pub mod check;
 mod client;
 pub mod discover;
 mod frame;
