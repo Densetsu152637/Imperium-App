@@ -70,6 +70,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "media.speech.backend",
     "media.video.comfyui_url",
     "media.video.timeout_minutes",
+    "memory.branch_writes",
     "memory.cloud",
     "memory.consolidate",
     "memory.embedding_model",

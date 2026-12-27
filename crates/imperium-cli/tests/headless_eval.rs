@@ -974,6 +974,10 @@ fn eval_params(workspace: &std::path::Path) -> SessionEvalCreateParams {
             subagent_harness: None,
             force_subagent_harness: false,
         },
+        suite: None,
+        baseline: None,
+        keep_tapes: None,
+        no_wall: false,
     }
 }
 

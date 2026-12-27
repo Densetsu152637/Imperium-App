@@ -102,6 +102,7 @@ impl Connection {
                     let forbidden = self
                         .eval_forbidden()
                         .and_then(|()| self.eval_gate(&params))
+                        .and_then(|()| suite_refusal(&params))
                         .err();
                     let guarded = !self.is_the_user();
                     async move {
@@ -1101,6 +1102,7 @@ impl Connection {
     ) -> Result<(SessionCreateResult, broadcast::Receiver<AgentEvent>), ErrorObject> {
         self.eval_forbidden()?;
         self.eval_gate(&params)?;
+        suite_refusal(&params)?;
         // `--sandbox require` with no throwaway sandbox: refused before a session (and so a
         // model call) exists.
         if let Some(refusal) =
@@ -1690,5 +1692,52 @@ mod history_after_tests {
         assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
         assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
         assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
+    }
+}
+
+/// Refuses the suite fields of an evaluation request while no run carries them out, so that
+/// none is dropped unread.
+fn suite_refusal(params: &SessionEvalCreateParams) -> Result<(), ErrorObject> {
+    if params.suite.is_none()
+        && params.baseline.is_none()
+        && params.keep_tapes.is_none()
+        && !params.no_wall
+    {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::INVALID_PARAMS,
+        "suite, baseline, keep_tapes and no_wall are not available in this build",
+    ))
+}
+
+#[cfg(test)]
+mod suite_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn each_suite_field_is_refused_and_a_plain_request_is_not() {
+        let request = |field: Option<(&str, serde_json::Value)>| {
+            let mut value = json!({"options": {
+                "model": {"base_url": "http://127.0.0.1:1/v1", "model_id": "m"},
+            }});
+            if let Some((name, set)) = field {
+                value[name] = set;
+            }
+            serde_json::from_value::<SessionEvalCreateParams>(value).unwrap()
+        };
+        assert!(suite_refusal(&request(None)).is_ok());
+        for field in [
+            ("suite", json!("s.toml")),
+            ("baseline", json!("r.json")),
+            ("keep_tapes", json!("tapes")),
+            ("no_wall", json!(true)),
+        ] {
+            let name = field.0;
+            let refused = suite_refusal(&request(Some(field))).expect_err(name);
+            assert_eq!(refused.code, codes::INVALID_PARAMS, "{name}");
+        }
     }
 }
