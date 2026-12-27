@@ -588,6 +588,31 @@ impl Environments {
             .expect("checked above"))
     }
 
+    /// Sets the mode and effort an agent is fixed to; the outer `None` leaves one as it is, the
+    /// inner `None` makes it follow the global setting.
+    pub fn set_agent_run_settings(
+        &self,
+        id: &str,
+        agent_id: &str,
+        mode: Option<Option<String>>,
+        effort: Option<Option<String>>,
+    ) -> Result<EnvironmentAgent, EnvironmentError> {
+        let env = self.change_one(id, |env| {
+            let agent = find_agent(env, agent_id)?;
+            if let Some(mode) = mode {
+                agent.permission_mode = mode;
+            }
+            if let Some(effort) = effort {
+                agent.effort = effort;
+            }
+            Ok(())
+        })?;
+        env.agents
+            .into_iter()
+            .find(|agent| agent.id == agent_id)
+            .ok_or_else(|| EnvironmentError::NotFound(agent_id.to_string()))
+    }
+
     /// Sets the model an agent runs on; `None` is the default model. The name is stored as
     /// given (see [`checked_agent_model`]) and looked up when the agent starts.
     pub fn set_agent_model(

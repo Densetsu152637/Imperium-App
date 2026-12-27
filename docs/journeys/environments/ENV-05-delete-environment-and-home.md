@@ -9,8 +9,8 @@ Replaces: none.
 Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Start deletion from the list | Row menu "More for Scratch" -> "Delete..." | The environment window opens on "Danger zone" |
-| 2 | Read the warning | Read | "Removes the environment and its settings. Its folders on disk are untouched." |
-| 3 | Confirm | Button "Delete environment" (title "Delete environment (folders on disk are untouched)") then the confirm group "Confirm delete": "Delete" / "Keep" | After Delete the window closes and Scratch is gone from Environments; its sessions are archived or removed per the dialog text (record which) |
+| 2 | Read the warning | Read | "Removes the environment and its settings. Its folders on disk are untouched. Worktrees made for its sessions are removed unless they hold work." |
+| 3 | Confirm | Button "Delete environment" (title "Delete environment (your folders are untouched)") then the confirm group "Confirm delete": "Delete" / "Keep" | After Delete the window closes and Scratch is gone from Environments; its sessions are archived or removed per the dialog text (record which) |
 | 4 | Keep | Choose "Keep" instead | Nothing changes |
 | 5 | Open Home's editor | Edit Home | Sections General, Folders & runtime, Agents, Memory..., Permissions; no "Danger zone"; folders text "Home has no project folders: its sessions work in their own scratch folders. Add a folder only to open a project to them." |
 | 6 | New session in Home | New session with Home | Subfolder and Read-only controls absent; Environment select describes Home "Built in: web files and connectors" |
@@ -39,4 +39,5 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: the environment menu item is "Delete..." (it asks first, F-20).
+- 2026-12-27 ENV-OWN/A: the confirmation lists the worktrees and branches the environment owns, each removed or kept with a reason, with "Keep" or "Remove anyway" per folder; Delete waits for that list and focus starts on Keep. Steps 2 and 3 text changed; not walked.
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: step 1 names the menu item "Delete..." (was a note only).

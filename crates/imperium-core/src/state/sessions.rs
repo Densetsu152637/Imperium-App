@@ -596,6 +596,7 @@ impl DaemonState {
                 let (removed, failed) = crate::worktrees::remove(&own);
                 result.removed_worktrees.extend(removed);
                 result.failed.extend(failed);
+                self.prune_owned();
             }
         }
         self.announce(

@@ -115,6 +115,10 @@ impl Connection {
             self.state.claim_release(session.id(), self.release_id);
         }
         let summary = self.state.summary(&session);
+        if let Some(environment) = &summary.environment_id {
+            self.state
+                .record_session_worktrees(environment, &summary.worktrees);
+        }
         let (warnings, caller_key) = self.session_create_warnings_and_key(&params, session.id());
         Ok((
             SessionCreateResult {

@@ -331,6 +331,26 @@ impl DaemonState {
     /// tools) starts in with `settings` (an environment's narrowed ones): `default`, never the
     /// user's own `permissions.mode` (plan would stall it), but a stricter mode the
     /// environment's own file asked for.
+    /// The permission mode and effort a session's record holds.
+    pub(crate) fn recorded_run_settings(
+        &self,
+        session_id: &str,
+    ) -> (
+        Option<imperium_api::PermissionMode>,
+        Option<imperium_api::Effort>,
+    ) {
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(session_id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        (
+            meta["permission_mode"]
+                .as_str()
+                .and_then(|m| m.parse().ok()),
+            meta["effort"].as_str().and_then(|e| e.parse().ok()),
+        )
+    }
+
     pub(crate) fn unattended_mode(&self, settings: &Settings) -> imperium_api::PermissionMode {
         let strictness = |mode: imperium_api::PermissionMode| {
             imperium_api::PermissionMode::ALL
@@ -401,14 +421,17 @@ impl DaemonState {
         if let Err(stop) = crate::budgets::check(self, session.id(), false) {
             return (false, stop.message, session_id);
         }
-        if session.send(prompt).is_err() {
+        if session.send(prompt.clone()).is_err() {
             return (
                 false,
                 "the session closed before it started".into(),
                 session_id,
             );
         }
-        match self.wait_for_turn(&session, events, timeout).await {
+        match self
+            .wait_for_sent(&session, events, timeout, Some(&prompt), false)
+            .await
+        {
             Ok(reply) => (true, reply, session_id),
             Err(message) => (false, message, session_id),
         }
@@ -420,15 +443,52 @@ impl DaemonState {
     pub async fn wait_for_turn(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        mut events: broadcast::Receiver<AgentEvent>,
+        events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
     ) -> Result<String, String> {
+        self.wait_for_sent(session, events, timeout, None, false)
+            .await
+    }
+
+    /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
+    /// history when events were lost. With `last_only` the reply is only what was written after
+    /// the turn's last tool call.
+    pub(crate) async fn wait_for_sent(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        mut events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+    ) -> Result<String, String> {
         let mut reply = String::new();
+        let every = crate::turn_watch::RECONCILE_EVERY;
+        let mut look = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         let turn = async {
             loop {
-                let event = match events.recv().await {
+                let received = tokio::select! {
+                    received = events.recv() => received,
+                    _ = look.tick() => Err(broadcast::error::RecvError::Lagged(0)),
+                };
+                let event = match received {
                     Ok(event) => event,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let Some(sent) = sent else { continue };
+                        let (history, fresh) = session.subscribe_with_history();
+                        let Some(found) = crate::turn_watch::read_turn(&history, |t| t == sent)
+                        else {
+                            continue;
+                        };
+                        events = fresh;
+                        reply = if last_only { found.last } else { found.reply };
+                        if let Some(end) = found.end {
+                            return end;
+                        }
+                        for ask in found.asks {
+                            self.answer_missed(session, ask);
+                        }
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => {
                         return Err("the session ended".to_string());
                     }
@@ -448,6 +508,7 @@ impl DaemonState {
                         questions,
                     } => answer_with_recommendations(session, request_id, &questions),
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
+                    SessionEvent::ToolStarted { .. } if root && last_only => reply.clear(),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
                     SessionEvent::TurnFailed { message, .. } if root => return Err(message),
                     _ => {}
@@ -471,6 +532,26 @@ impl DaemonState {
                 "timed out after {} s (an approval may be waiting)",
                 timeout.as_secs()
             )),
+        }
+    }
+
+    /// Handles a permission request or question found in the history, when it still waits.
+    pub(crate) fn answer_missed(self: &Arc<Self>, session: &Arc<Session>, ask: AgentEvent) {
+        match ask.event {
+            SessionEvent::PermissionRequested {
+                request_id,
+                tool,
+                summary,
+                ..
+            } if session.request_pending(request_id) => {
+                self.bridge_permission(session, &ask.agent_id, request_id, &tool, summary)
+            }
+            // An answered question refuses a second answer by itself.
+            SessionEvent::QuestionsAsked {
+                request_id,
+                questions,
+            } => answer_with_recommendations(session, request_id, &questions),
+            _ => {}
         }
     }
 
@@ -516,6 +597,9 @@ impl DaemonState {
         tool: &str,
         summary: String,
     ) {
+        if !crate::turn_watch::first_bridge(session, request_id) {
+            return;
+        }
         // The approvals list can be answered from more places than a session can, and this yes is
         // the user's own, given in the session (`session.respond`).
         if tool == imperium_engine::FLAGGED_CLASSIFIER_REQUEST {

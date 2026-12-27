@@ -426,7 +426,16 @@ async fn destructive_environment_calls_are_the_users() {
     let remove_folder = json!({"id": id, "folder": two.path()});
     let agent_delete = json!({"environment_id": id, "agent_id": agent_id});
     let delete = json!({"id": id});
+    let loosen = |field: &str, value: &str| {
+        let mut params = json!({"environment_id": id, "agent_id": agent_id});
+        params[field] = value.into();
+        params
+    };
+    let mode = loosen("permission_mode", "auto");
+    let effort = loosen("effort", "low");
     for (method, params) in [
+        ("environments.agent_update", &mode),
+        ("environments.agent_update", &effort),
         ("environments.remove_folder", &remove_folder),
         ("environments.agent_delete", &agent_delete),
         ("environments.delete", &delete),
