@@ -83,7 +83,7 @@ impl DaemonState {
     }
 
     /// Where the pieces of a bundle wait, going either way.
-    fn stage_dir(&self, id: &str) -> PathBuf {
+    pub(super) fn stage_dir(&self, id: &str) -> PathBuf {
         self.handover_dir().join(format!("{id}.stage"))
     }
 
@@ -512,5 +512,21 @@ mod tests {
                 .is_err()
         );
         assert!(state.far_state("../s1").is_err());
+    }
+
+    #[test]
+    fn a_session_no_hand_over_made_is_never_erased() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        let meta = state.meta_path("mine");
+        std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+        std::fs::write(&meta, "{}").unwrap();
+        assert!(
+            state
+                .far_close("mine", Epoch(1), Some(&list_sha256(&[])))
+                .is_err()
+        );
+        assert!(state.far_erase("mine").is_err());
+        assert!(meta.exists());
     }
 }
