@@ -69,7 +69,11 @@ export function CloseGuard({ main, onClose }: { main: boolean; onClose?: () => v
       const question = closeQuestion(dirtyFiles().length, elsewhere);
       setProblem(null);
       if (question === null) then();
-      else setAsked({ ...question, then });
+      else {
+        setAsked({ ...question, then });
+        // Asked from another window (docking, quitting), the question must still be in sight.
+        void current.unminimize().then(() => current.setFocus()).catch(() => undefined);
+      }
     };
     const stopClose = current.onCloseRequested((event) => {
       event.preventDefault();

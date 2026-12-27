@@ -94,6 +94,8 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     return {
       update(update: ViewUpdate) {
         if (!update.docChanged) return;
+        // The offered actions were made for the text as it was.
+        closeMenu();
         since = since && since.compose(update.changes);
         list = list && list.map((one) => {
           const from = update.changes.mapPos(one.from, 1);
@@ -133,9 +135,12 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     if (change) view.dispatch({ changes: change, userEvent: "input.lang" });
   };
 
-  /** Asks for a whole-file or action edit; null when the text moved on while the server worked. */
-  const edits = async (view: EditorView, method: "lang.format" | "lang.run_action", params: unknown, late: () => boolean) => {
-    const doc = view.state.doc;
+  /**
+   * Asks for a whole-file or action edit; null when the text is no longer `doc`, the one the server
+   * was given: the answer is a whole file, so applying it would undo what was typed since.
+   */
+  const edits = async (view: EditorView, method: "lang.format" | "lang.run_action", params: unknown, late: () => boolean, doc: Text = view.state.doc) => {
+    if (view.state.doc !== doc) return null;
     const answer = (await call(method, params)) as LangResponse;
     return late() || view.state.doc !== doc ? null : planEdits(answer, file.path);
   };
@@ -158,10 +163,11 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     if (runsOnSave(modes.fix, explicit)) {
       await step(async (late) => {
         flush(view);
-        const answer = (await call("lang.actions", range(view, 0, view.state.doc.length))) as LangResponse;
+        const doc = view.state.doc;
+        const answer = (await call("lang.actions", range(view, 0, doc.length))) as LangResponse;
         const fix = offeredActions(answer.result).find((one) => one.preferred);
         if (!fix || late()) return;
-        const plan = await edits(view, "lang.run_action", { file: target, action: fix.id }, late);
+        const plan = await edits(view, "lang.run_action", { file: target, action: fix.id }, late, doc);
         if (!plan) return;
         if (plan.buffer !== undefined) apply(view, plan.buffer);
         // Another file is never written by a save: a save the user made offers them, an auto save drops them.
@@ -208,6 +214,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     const { from, to } = view.state.selection.main;
     try {
       flush(view);
+      const doc = view.state.doc;
       const answer = (await call("lang.actions", range(view, from, to))) as LangResponse;
       if (menu !== box) return;
       const offered = offeredActions(answer.result);
@@ -219,7 +226,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
         button.addEventListener("click", () => {
           closeMenu();
           view.focus();
-          void edits(view, "lang.run_action", { file: target, action: action.id }, () => false)
+          void edits(view, "lang.run_action", { file: target, action: action.id }, () => false, doc)
             .then((plan) => {
               if (!plan) return;
               if (plan.buffer !== undefined) apply(view, plan.buffer);

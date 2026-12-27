@@ -1,6 +1,8 @@
 // The environment window's sections: the open one is drawn, the Agents pane stays mounted (hidden)
 // so switching away keeps an open agent form.
 
+import { useConfirm } from "@imperium/ui";
+
 import { DraftContext } from "./drafts";
 import { EnvironmentAgents } from "../../panels/EnvironmentAgents";
 import { EnvironmentConfigSection } from "../../panels/EnvironmentConfigSection";
@@ -10,14 +12,17 @@ import { FoldersSection } from "./FoldersSection";
 import { GeneralSection } from "./GeneralSection";
 import { MemorySection } from "./MemorySection";
 import { PermissionsSection } from "./PermissionsSection";
-import type { WindowActions } from "./windowActions";
+import { openSession, type WindowActions } from "./windowActions";
 import type { WindowProps, WindowState } from "./windowState";
 
 /** The pane of the section that is open (`current`). */
 export function WindowSections({ w, a, props, current }: { w: WindowState; a: WindowActions; props: WindowProps; current: { id: EnvironmentSectionId } }) {
   const { environment, client, builtin, busy, agentsRef, setAgentForm } = w;
+  const [confirmDialog, confirm] = useConfirm();
   return (
     <>
+      {confirmDialog}
+
       {current.id === "general" && <GeneralSection w={w} a={a} />}
 
       {current.id === "folders" && <FoldersSection w={w} a={a} />}
@@ -33,10 +38,7 @@ export function WindowSections({ w, a, props, current }: { w: WindowState; a: Wi
           client={client}
           disabled={busy}
           onDraftChange={setAgentForm}
-          onOpenSession={(sessionId) => {
-            props.onOpenSession?.(sessionId);
-            props.onClose();
-          }}
+          onOpenSession={(sessionId) => openSession(w, props, confirm, sessionId)}
         />
         </DraftContext.Provider>
       </div>
