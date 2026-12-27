@@ -147,6 +147,11 @@ impl ModelRuntime {
         }
     }
 
+    /// The pool's placement, where this daemon has a pool.
+    pub(crate) fn placer(&self) -> Option<&Arc<dyn imperium_models::PoolPlacer>> {
+        self.clients.placer()
+    }
+
     /// Where to send one call and the slot to hold while it runs. For a local model it waits for
     /// a slot when every one is busy, and loads the model first if it is not loaded; `emit`
     /// hears why it waits. Dropping the future withdraws the request.
@@ -162,7 +167,17 @@ impl ModelRuntime {
                 &self.http,
                 &model.kind,
                 model.endpoint.clone(),
-            )?;
+            )
+            .map_err(|error| {
+                if model.kind.starts_with("pool") {
+                    CallError(format!("`{}`: not available in this build", model.spec))
+                } else {
+                    error
+                }
+            })?;
+            if let Some(message) = client.first_use_notice() {
+                emit(SessionEvent::Notice { message });
+            }
             // Every call of a session gets its client here, so none can skip the hold.
             let client = crate::capped::capped(client, self.gate.as_ref(), &model.spec);
             return Ok(CallTicket {

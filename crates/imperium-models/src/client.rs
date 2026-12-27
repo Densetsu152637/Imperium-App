@@ -54,6 +54,12 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
         })
     }
 
+    /// A notice to show the user before the first call through this client, such as where it
+    /// sends the conversation; `None` when there is nothing to say (any more).
+    fn first_use_notice(&self) -> Option<String> {
+        None
+    }
+
     /// The model's own tokenizer, when its server offers one; context breakdowns then count
     /// exactly instead of estimating.
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {
@@ -389,6 +395,136 @@ pub type ChatClientBuilder =
 ///   endpoint names it: `api.anthropic.com` under `openai` still gets [`OpenAiCompatible`].
 pub struct ChatClients {
     builders: Vec<(String, ChatClientBuilder)>,
+    placer: Option<Arc<dyn PoolPlacer>>,
+}
+
+/// A subagent's local model calls, asking the pool where they may run.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceAsk<'a> {
+    /// The local model's id.
+    pub model: &'a str,
+    /// The computer the call or the agent file named.
+    pub machine: Option<&'a str>,
+    /// The subagent writes files.
+    pub writes: bool,
+    /// The task may use only local models.
+    pub confined_local: bool,
+}
+
+/// The worker chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub id: String,
+    pub name: String,
+    /// Whether it counts as local (`pool.counts_as_local`).
+    pub counts_as_local: bool,
+}
+
+/// Chooses the pool worker for a subagent's model calls.
+pub trait PoolPlacer: Send + Sync {
+    /// `None`: no computer was named and nothing is placed automatically. `Err` says why the
+    /// calls stay here.
+    fn place(&self, ask: &PlaceAsk<'_>) -> Option<Result<Placed, String>>;
+
+    /// What a subagent that runs as a whole on a worker would take with it. Nothing is sent
+    /// before [`RemoteOffer::start`].
+    fn offer(&self, ask: RemoteAsk) -> RemoteFuture<'_, Result<Box<dyn RemoteOffer>, String>> {
+        let _ = ask;
+        Box::pin(async { Err("this pool runs no subagents on its workers".to_string()) })
+    }
+
+    /// How long until a lost worker has surely stopped `task`; zero when it has.
+    fn free_in(&self, task: &LostTask) -> std::time::Duration {
+        let _ = task;
+        std::time::Duration::ZERO
+    }
+
+    /// Takes a lost worker's task back to this computer. Refused while the worker may still be
+    /// running it; the worker is told to forget it when next connected.
+    fn take_back(&self, task: &LostTask) -> Result<(), String> {
+        let _ = task;
+        Ok(())
+    }
+
+    /// Ends a lost worker's task; the worker is told to stop when next connected.
+    fn drop_task(&self, task: &LostTask) {
+        let _ = task;
+    }
+
+    /// Whether `task` is to resume by itself once [`PoolPlacer::free_in`] has passed.
+    fn resumes_by_itself(&self, task: &LostTask) -> bool {
+        let _ = task;
+        false
+    }
+}
+
+/// A task on a worker that is gone, as it was saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostTask {
+    pub peer: String,
+    pub task_id: String,
+    pub epoch: u64,
+    /// The lease the worker reported for this task.
+    pub lease_s: u32,
+    pub writer: bool,
+}
+
+pub type RemoteFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// A read-only subagent to run on a worker.
+pub struct RemoteAsk {
+    /// The worker's id, as [`Placed::id`].
+    pub worker: String,
+    /// The worker's local model.
+    pub model: String,
+    pub project: std::path::PathBuf,
+    /// Whether the user's rules call a project path secret; such a file is not sent.
+    pub guarded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+/// A snapshot made and not yet sent.
+pub trait RemoteOffer: Send {
+    fn sent(&self) -> &[String];
+    /// Each path left out, and why.
+    fn left_out(&self) -> Vec<(String, String)>;
+    /// Whether the user already allowed this project to be sent to this worker.
+    fn approved(&self) -> bool;
+    /// Records the user's yes, sends the snapshot and starts the task.
+    fn start(
+        self: Box<Self>,
+        prompt: String,
+    ) -> RemoteFuture<'static, Result<Box<dyn RemoteTask>, String>>;
+}
+
+/// What a running task says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteEvent {
+    /// A call the worker made or asks to make, for the record.
+    Ran {
+        tool: String,
+        arguments: serde_json::Value,
+    },
+    /// A call that waits for [`RemoteTask::decide`]. With `refused` it may only be denied.
+    Permission {
+        call_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+        refused: Option<String>,
+    },
+    Done(String),
+    Failed(String),
+    /// The worker is gone: the task is interrupted and is not retried.
+    Lost,
+}
+
+/// A task running on a worker; dropping it cancels the task there.
+pub trait RemoteTask: Send {
+    /// The id the worker knows the task by and the lease it reported.
+    fn sent_as(&self) -> (String, u32) {
+        (String::new(), 0)
+    }
+    fn next(&mut self) -> RemoteFuture<'_, RemoteEvent>;
+    fn decide<'a>(&'a mut self, call_id: &'a str, allow: bool) -> RemoteFuture<'a, ()>;
 }
 
 /// The kind endpoints have unless configured otherwise.
@@ -398,6 +534,7 @@ impl Default for ChatClients {
     fn default() -> Self {
         let mut clients = ChatClients {
             builders: Vec::new(),
+            placer: None,
         };
         clients.register(DEFAULT_KIND, |http, endpoint| {
             // Anthropic's own host is called over its Messages API, where the effort takes
@@ -433,6 +570,15 @@ impl Default for ChatClients {
 
 impl ChatClients {
     /// Adds a client under `kind`, replacing any client already registered for it.
+    pub fn set_placer(&mut self, placer: Arc<dyn PoolPlacer>) {
+        self.placer = Some(placer);
+    }
+
+    /// Set where this build and daemon have a pool.
+    pub fn placer(&self) -> Option<&Arc<dyn PoolPlacer>> {
+        self.placer.as_ref()
+    }
+
     pub fn register(
         &mut self,
         kind: &str,

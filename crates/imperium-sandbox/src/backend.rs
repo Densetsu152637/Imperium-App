@@ -6,6 +6,18 @@ use serde::Serialize;
 
 use crate::{SandboxError, run::RunPaths};
 
+/// Secret variables. Its `Debug` form shows the names only.
+#[derive(Clone, Default)]
+pub struct SecretEnv(pub Vec<(OsString, OsString)>);
+
+impl std::fmt::Debug for SecretEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
 /// One command to run in a run's sandbox.
 #[derive(Clone, Debug)]
 pub struct SandboxSpec {
@@ -17,6 +29,10 @@ pub struct SandboxSpec {
     pub cwd: PathBuf,
     /// The whole environment ([`crate::build_environment`]); nothing else is inherited.
     pub env: Vec<(OsString, OsString)>,
+    /// Granted secrets: given to the launcher's environment, never to its arguments.
+    pub secret_env: SecretEnv,
+    /// Mount the workspace read-only.
+    pub read_only_workspace: bool,
     /// Share the host's network whole (off by default).
     pub network: bool,
     /// Read-only grants, already checked by [`crate::check_read_grant`].
@@ -35,6 +51,8 @@ impl SandboxSpec {
             program,
             args,
             env: Vec::new(),
+            secret_env: SecretEnv::default(),
+            read_only_workspace: false,
             network: false,
             read_grants: Vec::new(),
             disk_cap_bytes: 0,

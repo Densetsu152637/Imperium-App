@@ -774,6 +774,37 @@ impl WriterTrees for GitWriterTrees {
         }))
     }
 
+    fn adopt_pool(&self, task: &str, folders: &[PathBuf]) -> Result<Option<WriterStart>, String> {
+        let plain = !task.is_empty()
+            && task
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !plain {
+            return Err("not a task id".into());
+        }
+        let result = format!("refs/pool/{task}/result^{{commit}}");
+        let imported = |repo: &Path| git(repo, &["rev-parse", "--verify", "--quiet", &result]).ok();
+        if !folders.iter().any(|folder| imported(folder).is_some()) {
+            return Ok(None);
+        }
+        let Some(start) = self.start(task, folders)? else {
+            return Ok(None);
+        };
+        let trees = self
+            .entries()
+            .iter()
+            .find(|entry| entry.task == task)
+            .map(|entry| entry.trees.clone())
+            .unwrap_or_default();
+        // The base stays the delegator's commit, so the report shows the worker's changes.
+        for tree in trees {
+            if let Some(tip) = imported(Path::new(&tree.repo)) {
+                git(Path::new(&tree.root), &["reset", "--hard", &tip])?;
+            }
+        }
+        Ok(Some(start))
+    }
+
     fn is_writer(&self, task: &str) -> bool {
         self.entries().iter().any(|entry| entry.task == task)
     }
@@ -843,6 +874,34 @@ mod tests {
             "git {args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn a_pool_writer_gets_a_worktree_at_the_imported_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        set(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one").unwrap();
+        set(&repo, &["add", "a.txt"]);
+        set(&repo, &["commit", "-qm", "one"]);
+        std::fs::write(repo.join("a.txt"), "from the worker").unwrap();
+        set(&repo, &["commit", "-qam", "two"]);
+        set(&repo, &["update-ref", "refs/pool/task-1/result", "HEAD"]);
+        set(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+
+        let journal = dir.path().join("session.jsonl");
+        let made = |trees: &GitWriterTrees, task| {
+            trees.adopt_pool(task, std::slice::from_ref(&repo)).unwrap()
+        };
+        let trees = GitWriterTrees::new("session", &journal, Some(dir.path().join("trees")));
+        assert!(
+            made(&trees, "task-2").is_none(),
+            "nothing was imported for it"
+        );
+        let start = made(&trees, "task-1").unwrap();
+        let text = std::fs::read_to_string(start.folders[0].join("a.txt")).unwrap();
+        assert_eq!(text, "from the worker");
     }
 
     #[test]

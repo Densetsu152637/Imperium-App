@@ -62,6 +62,7 @@ pub(super) fn keep(pool: &Arc<Pool>, id: String) {
                     // First, since a channel that ends at once asks for a new attempt.
                     lock(&pool.reaching).remove(&id);
                     pool.open_channel(peer, PoolRight::Uses, link, None);
+                    pool.send_owed(&id).await;
                     return;
                 }
                 Err(why) => {
@@ -74,6 +75,20 @@ pub(super) fn keep(pool: &Arc<Pool>, id: String) {
 }
 
 impl Pool {
+    /// Tells the computer `id` what it is owed about tasks taken from it while it was gone.
+    async fn send_owed(&self, id: &str) {
+        let Some(requester) = self.requester(id, PoolRight::Uses) else {
+            return;
+        };
+        let owed = lock(&self.handoffs).connected(id);
+        for request in owed {
+            // A worker that is lost again ends the task with its lease.
+            if let Ok(mut reply) = requester.send(&request).await {
+                let _ = reply.next().await;
+            }
+        }
+    }
+
     /// The computer `id` while there is still a channel to open to it; otherwise its task is
     /// over. Looked at and crossed off under one lock, so a channel that ends at the same moment
     /// finds either this task or room for a new one.

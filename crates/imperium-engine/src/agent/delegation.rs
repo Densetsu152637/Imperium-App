@@ -4,6 +4,7 @@ mod chunks;
 mod controls;
 mod harness;
 mod hooked;
+mod remote;
 mod report;
 mod resume;
 mod retry;

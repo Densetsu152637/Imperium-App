@@ -264,6 +264,23 @@ impl Agent {
             {
                 properties.remove("critiques");
             }
+            // Offered only where there is a pool to name a computer of.
+            if self.shared.runtime.placer().is_some()
+                && let Some(properties) = spawn.parameters["properties"].as_object_mut()
+            {
+                properties.insert(
+                    "machine".into(),
+                    serde_json::json!({"type": "string", "description": "A paired computer's \
+                        name to run the subagent's local model calls on, or \"here\". Left out: \
+                        here, unless the user turned automatic pool placement on."}),
+                );
+                properties.insert(
+                    "run_there".into(),
+                    serde_json::json!({"type": "boolean", "description": "Run this whole \
+                        read-only subagent on the worker, on a copy of the project; the user is \
+                        asked before a project is first sent. Left out: false."}),
+                );
+            }
             tools.extend([
                 spawn,
                 await_tasks_spec(),

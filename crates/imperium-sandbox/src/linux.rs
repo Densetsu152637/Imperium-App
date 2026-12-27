@@ -302,7 +302,11 @@ impl Bubblewrap {
             // `--unshare-all` only tries a user namespace; `--disable-userns` needs one made.
             push(&["--unshare-user".as_ref(), "--disable-userns".as_ref()]);
         }
-        push(&["--clearenv".as_ref()]);
+        // The launcher's environment is already empty except for the secrets, which must not
+        // be written on a command line; `--clearenv` would drop them.
+        if spec.secret_env.0.is_empty() {
+            push(&["--clearenv".as_ref()]);
+        }
         for (name, value) in &spec.env {
             // The run's tmp/ is /tmp inside.
             let value: &OsStr = if ["TMPDIR", "TEMP", "TMP"]
@@ -328,8 +332,13 @@ impl Bubblewrap {
             "--proc".as_ref(),
             "/proc".as_ref(),
         ]);
+        let bind = if spec.read_only_workspace {
+            "--ro-bind"
+        } else {
+            "--bind"
+        };
         push(&[
-            "--bind".as_ref(),
+            bind.as_ref(),
             run.workspace.as_ref(),
             run.workspace.as_ref(),
         ]);
@@ -503,6 +512,7 @@ impl Backend for Bubblewrap {
         let mut command = Command::new("/bin/sh");
         command
             .env_clear()
+            .envs(spec.secret_env.0.iter().map(|(name, value)| (name, value)))
             .args(["-c", WRAPPER, "sh"])
             .arg(blocks(spec.disk_cap_bytes).to_string())
             .arg(filter)

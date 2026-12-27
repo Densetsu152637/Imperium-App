@@ -225,6 +225,9 @@ fn vectors() -> String {
         &push.encode(),
     );
 
+    let pool = sign::sign(&daemon, SignatureType::PoolDecision, b"pool-decision");
+    lines.push(("signature_pool-decision".into(), hex(&pool)));
+
     for ty in SignatureType::ALL {
         let name = format!("signature_{}", ty.label());
         assert!(

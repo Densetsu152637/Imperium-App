@@ -42,7 +42,10 @@ impl Computer {
         Computer::with_settings(common::config::default_settings())
     }
 
-    fn with_settings(settings: imperium_config::Settings) -> Self {
+    fn with_settings(mut settings: imperium_config::Settings) -> Self {
+        // Whoever is at the test machine's keyboard or GPU does not decide these tests.
+        settings.pool.worker.when = imperium_config::PoolAvailability::Always;
+        settings.pool.worker.gpu = imperium_config::PoolGpuUse::Share;
         let home = tempfile::tempdir().unwrap();
         let secrets = Arc::new(MemorySecrets::new());
         let daemon = start(home.path(), settings, &secrets);
@@ -187,7 +190,9 @@ impl Caller {
             let frame = frame(&mut self.socket).await?;
             if let Some(text) = self.noise.open(&frame).unwrap() {
                 let message: Value = serde_json::from_slice(&text).unwrap();
-                if !["beat", "ack", "addresses"].contains(&message["type"].as_str().unwrap()) {
+                if !["beat", "ack", "addresses", "report"]
+                    .contains(&message["type"].as_str().unwrap())
+                {
                     return Some(message);
                 }
             }

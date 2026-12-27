@@ -66,6 +66,34 @@ struct Record {
     /// The structured report the subagent owes, when it was started with a report schema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     report: Option<ReportTask>,
+    /// The pool worker this subagent was sent to; `None` for a local one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pool: Option<PoolTask>,
+}
+
+/// Where a subagent sent to a pool worker stands.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PoolTask {
+    /// The paired computer; empty once the task was taken back here.
+    pub peer: String,
+    pub task_id: String,
+    /// Raised at each move, so that frames of an earlier run are not taken.
+    pub epoch: u64,
+    /// The worker's own lease, which is what a resume elsewhere waits for.
+    pub lease_s: u32,
+    pub writer: bool,
+}
+
+impl PoolTask {
+    pub(crate) fn lost(&self) -> imperium_models::LostTask {
+        imperium_models::LostTask {
+            peer: self.peer.clone(),
+            task_id: self.task_id.clone(),
+            epoch: self.epoch,
+            lease_s: self.lease_s,
+            writer: self.writer,
+        }
+    }
 }
 
 /// Most calls of programs kept per agent; the oldest go first.
@@ -555,6 +583,43 @@ impl AgentStore {
             record.named = Some(named);
             self.write(record);
         }
+    }
+
+    /// The paired computer that runs `id`'s model calls.
+    pub(crate) fn set_machine(&self, id: &str, machine: &str) {
+        let mut state = lock(&self.state);
+        if let Some(record) = state.records.get_mut(id) {
+            record.summary.machine = Some(machine.to_string());
+            self.write(record);
+        }
+    }
+
+    /// Records where `id` was sent, or that it was taken back.
+    pub(crate) fn set_pool_task(&self, id: &str, task: PoolTask) {
+        let mut state = lock(&self.state);
+        if let Some(record) = state.records.get_mut(id) {
+            if task.peer.is_empty() {
+                record.summary.machine = None;
+            }
+            record.pool = Some(task);
+            self.write(record);
+        }
+    }
+
+    /// Notes that the worker's part of `id` is over; where it ran stays shown.
+    pub(crate) fn end_pool_task(&self, id: &str) {
+        let mut state = lock(&self.state);
+        if let Some(record) = state.records.get_mut(id)
+            && let Some(task) = &mut record.pool
+        {
+            task.peer.clear();
+            self.write(record);
+        }
+    }
+
+    /// Where `id` was sent, if it ever was.
+    pub(crate) fn pool_task(&self, id: &str) -> Option<PoolTask> {
+        lock(&self.state).records.get(id)?.pool.clone()
     }
 
     /// Records that the user chose the model `spec` for `id`'s task.
@@ -1110,6 +1175,27 @@ mod tests {
         let refused = store.claim("t1", false).unwrap_err();
         assert!(refused.contains("earlier version"), "{refused}");
         store.claim("t1", true).unwrap();
+    }
+
+    #[test]
+    fn a_record_with_no_pool_field_is_local_and_a_pool_task_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || AgentStore::open(Some(dir.path().to_path_buf()), &[], true);
+        let first = open();
+        first.register("t1", "leaf", &model(), false);
+        // What an older version wrote has neither a machine nor a pool task.
+        let old = open();
+        assert_eq!(old.pool_task("t1"), None);
+        assert_eq!(old.summary("t1").unwrap().machine, None);
+        let sent = PoolTask {
+            peer: "laptop".into(),
+            task_id: "t1".into(),
+            epoch: 1,
+            lease_s: 90,
+            writer: true,
+        };
+        old.set_pool_task("t1", sent.clone());
+        assert_eq!(open().pool_task("t1"), Some(sent));
     }
 
     #[test]

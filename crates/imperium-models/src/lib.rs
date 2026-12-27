@@ -20,8 +20,9 @@ pub use chat::{
     stream_chat_seam, stream_chat_with, stream_completion, stream_failure,
 };
 pub use client::{
-    ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
-    OpenAiCompatible, SeamFuture, TokenFuture, Tokenizer, uses_messages_api,
+    ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp, LostTask,
+    OpenAiCompatible, PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteEvent, RemoteFuture,
+    RemoteOffer, RemoteTask, SeamFuture, TokenFuture, Tokenizer, uses_messages_api,
 };
 pub use imperium::{ImperiumClient, ImperiumOptions, new_request_id};
 pub use seam::{
