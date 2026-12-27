@@ -130,6 +130,11 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // The signed-in browser profile (its cookies): no file tool reads or writes it, and a command
     // that names it asks every time.
     imperium_policy::permissions::refuse_access_under(&paths.browser_profile_dir());
+    // The history of memory (MG/5): it keeps what was forgotten, and a rewritten one could be
+    // restored as the user's own text.
+    imperium_policy::permissions::refuse_access_under(
+        &paths.data_dir().join("memory").join("history"),
+    );
     // The scope stores (tool results moved out of a conversation) and the key their files are
     // signed with: an agent that read one would pass by the labels recall checks, and one that
     // wrote one could make text of its own look trusted. A pattern, so the store of a session
@@ -209,6 +214,7 @@ pub(super) fn guard_plugin_dir(dir: &Path) {
 /// file.
 pub(super) fn daemon_private_paths(paths: &Paths) -> Vec<PathBuf> {
     let mut private = transcript_paths(paths);
+    private.push(paths.data_dir().join("memory").join("history"));
     private.extend(
         [KEYS_DIR, "tls", "phone-tls", "imperium-core.log"].map(|name| paths.data_dir().join(name)),
     );

@@ -21,6 +21,15 @@ impl Agent {
             .ok_or_else(|| "memory is disabled".to_string())
     }
 
+    /// Who the history of memory names for a write by this agent's `tool`.
+    fn memory_by(&self, tool: &str) -> imperium_memory::change::By {
+        imperium_memory::change::By {
+            tool: tool.to_string(),
+            session: Some(self.shared.session_id.clone()),
+            agent: Some(self.id.clone()),
+        }
+    }
+
     /// Whether this agent's memory tools keep private memories to themselves: the session has
     /// secrecy labels on and a Ratio harness runs, its root's or this subagent's own. A tool
     /// result carries no label, so only the harness's typed built-ins read a private memory
@@ -341,6 +350,7 @@ impl Agent {
         };
         let entry = memory
             .store
+            .by(self.memory_by("memory_remember"))
             .save_with(new, confidence, &meta)
             .map_err(|error| error.to_string())?;
         self.emit(SessionEvent::MemorySaved {
@@ -412,6 +422,7 @@ impl Agent {
             _ => {
                 memory
                     .store
+                    .by(self.memory_by("memory_edit"))
                     .edit_as(
                         &args.name,
                         &args.old_string,
@@ -452,6 +463,7 @@ impl Agent {
         let mut done = match (scope, &memory.environment) {
             (Scope::Environment, Some(environment)) => {
                 if !environment
+                    .by(self.memory_by("memory_forget"))
                     .forget(&args.name)
                     .map_err(|error| error.to_string())?
                 {
@@ -465,6 +477,7 @@ impl Agent {
             _ => {
                 let moved = memory
                     .store
+                    .by(self.memory_by("memory_forget"))
                     .trash(&args.name, scope)
                     .map_err(|error| error.to_string())?
                     .ok_or_else(|| format!("no memory named {:?}", args.name))?;
@@ -601,6 +614,7 @@ impl Agent {
             WritePolicy::Auto => Confidence::Inferred,
         };
         let replaced = environment
+            .by(self.memory_by("memory_remember"))
             .remember_with(
                 &args.name,
                 &args.description,

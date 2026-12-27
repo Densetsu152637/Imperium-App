@@ -6,6 +6,10 @@
 use anyhow::{Context, bail};
 use imperium_config::Paths;
 use imperium_memory::{Scope, Store};
+use imperium_protocol::methods::{
+    MemoryHistory, MemoryHistoryPurge, MemoryHistoryTarget, MemoryRestore, MemoryRestoreParams,
+    MemoryShow, MemoryShowParams,
+};
 
 fn store() -> anyhow::Result<Store> {
     let paths = Paths::from_env()?;
@@ -85,5 +89,58 @@ pub fn forget(name: &str, scope: Option<String>) -> anyhow::Result<()> {
     } else {
         println!("{name} is not saved in {}", scope.as_str());
     }
+    Ok(())
+}
+
+fn target(name: String, environment_id: Option<String>) -> MemoryHistoryTarget {
+    MemoryHistoryTarget {
+        environment_id,
+        name,
+    }
+}
+
+/// `memory history`, and with `--purge` the deletion of one entry's history. Needs the daemon.
+pub async fn history(name: String, env: Option<String>, purge: bool) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    if purge {
+        client.call::<MemoryHistoryPurge>(target(name, env)).await?;
+        println!("history purged");
+        return Ok(());
+    }
+    let result = client.call::<MemoryHistory>(target(name, env)).await?;
+    if let Some(warning) = result.warning {
+        println!("warning: {warning}");
+    }
+    for change in result.changes {
+        println!(
+            "{} {:<16} {:<18} {} {}",
+            change.rev,
+            change.at_ms / 1000,
+            change.tool,
+            change.session_id.unwrap_or_default(),
+            change.agent_id.unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+pub async fn show_at(name: String, rev: String) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    let params = MemoryShowParams {
+        target: target(name, None),
+        rev: Some(rev),
+    };
+    println!("{}", client.call::<MemoryShow>(params).await?.text);
+    Ok(())
+}
+
+pub async fn restore(name: String, rev: String, env: Option<String>) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    let params = MemoryRestoreParams {
+        target: target(name, env),
+        rev,
+    };
+    client.call::<MemoryRestore>(params).await?;
+    println!("restored");
     Ok(())
 }

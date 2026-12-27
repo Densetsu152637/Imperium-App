@@ -514,3 +514,23 @@ Session search also indexes the file names and `camelCase` parts of each chunk, 
 user's message with the replies to it. The index rebuilds itself from the journals once.
 
 `search_sessions` takes `since`, `until` and `as_of` too; a bad date is an error.
+
+## History (MG/5)
+
+Every write, edit, forget and restore that goes through Imperium's memory tools is committed to a
+bare git repository under `<data>/memory/history/`: `global`, and `env-<environment id>` for each
+environment's `Memory.md`. Commits carry the tool, time, session and agent. Text the history does
+not know yet (written by hand, by `imperium memory forget`, or before this existed) is committed as
+`external edit` the next time the daemon writes or reads that history. Nothing is added to the
+folder that holds a `Memory.md`, and line endings are not rewritten.
+
+- `imperium memory history <name> [--env <id>]`, `imperium memory show <name> --at <rev>`,
+  `imperium memory restore <name> <rev> [--env <id>]` need the daemon (`memory.history`,
+  `memory.show`, `memory.restore`). Phone and remote clients are refused.
+- With `--env`, `<name>` is `Memory.md` or a section name (history and show). Restore and purge
+  work on the whole `Memory.md`.
+- `imperium memory history <name> --purge` rewrites the history without that entry.
+- The history stays on this computer: it is not sent to a model, exported or synced, agent file
+  tools and sandboxed commands cannot reach it, and a command that names it asks.
+- Without git, or if a commit fails, the write still happens; the daemon logs one warning and
+  `memory.history` returns it.

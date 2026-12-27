@@ -170,6 +170,7 @@ pub(crate) mod errors;
 mod files;
 mod harnesses;
 mod local_search;
+mod memory;
 mod models;
 mod pets;
 mod policy;
@@ -587,6 +588,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_cloud(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_memory(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_config(&mut c) {
