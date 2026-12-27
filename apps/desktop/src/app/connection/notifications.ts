@@ -10,6 +10,7 @@ import type {
   DownloadJob,
   EnvironmentListResult,
   InitiativeNotice,
+  NoticesListResult,
   LocalModelListResult,
   ModelResidency,
   RuntimeInstallJob,
@@ -56,8 +57,25 @@ const approvalWithdrawn = (ctx: NotificationContext): NotificationHandler => (pa
   ctx.setApprovals((all) => withdrawApproval(all, params as ApprovalWithdrawnParams));
 };
 
+/** The stored notices already raised, by id, so a reconnect does not raise them again. */
+const raisedNotices = new Set<string>();
+
+function raiseInitiative(ctx: Pick<NotificationContext, "isDetached" | "settingsRef">, notice: InitiativeNotice): void {
+  if (ctx.isDetached || (notice.id && raisedNotices.has(notice.id))) return;
+  if (notice.id) raisedNotices.add(notice.id);
+  void notify(initiativeNotice(notice), ctx.settingsRef.current);
+}
+
+/** Raises the agent notices stored while no client was connected. */
+export async function deliverStoredNotices(client: Pick<DaemonClient, "call">, ctx: Pick<NotificationContext, "isDetached" | "settingsRef">): Promise<void> {
+  if (ctx.isDetached) return;
+  // A daemon from before stored notices refuses the call.
+  const result = await client.call<NoticesListResult>("notices.list", { unread_only: true }).catch(() => null);
+  for (const notice of result?.notices ?? []) raiseInitiative(ctx, notice);
+}
+
 const initiative = (ctx: NotificationContext): NotificationHandler => (params) => {
-  if (!ctx.isDetached) void notify(initiativeNotice(params as InitiativeNotice), ctx.settingsRef.current);
+  raiseInitiative(ctx, params as InitiativeNotice);
 };
 
 /** Only failures, once per repeat window: a toast, and a system notice when in the background. */

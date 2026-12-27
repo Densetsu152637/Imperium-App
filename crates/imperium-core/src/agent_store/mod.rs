@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod inbox;
 pub(crate) mod notes;
+pub(crate) mod notices;
 pub(crate) mod status;
 
 /// The format of the files here.

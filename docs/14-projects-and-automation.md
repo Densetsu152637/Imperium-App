@@ -429,6 +429,12 @@ What an agent with initiative does, and when:
   its tooltip, and announced to the user as an `initiative.notice` of kind `started` with an OS
   notification. Sessions the agent starts when the user asks it to are tagged `agent`; those
   started from a suggestion, `suggestion`.
+- **Stored notices.** Every agent notice (also: not started, blocked, waiting for you, request
+  expired, budget, cannot summarise) is kept in the agent's own store, the newest 200 per agent,
+  until the user reads it. An unread notice that says the same is counted again, not stored twice.
+  `notices.list` returns them to a client that connects later; `notices.mark_read` (the user's
+  own action) marks them read. Deleting the agent removes them. Clients older than protocol 0.131
+  get only the three original kinds. A paired phone gets none.
 - **Privacy.** `initiative.changed` and `initiative.notice` (reasons and sources) are not sent to
   a paired phone.
 

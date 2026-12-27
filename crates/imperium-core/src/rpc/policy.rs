@@ -55,14 +55,25 @@ impl Connection {
                 crate::initiative::review_now(&self.state, params).map(|()| Accepted {})
             }),
             // As `initiative.notice`: the user's own business, not a phone's.
-            NoticesList::NAME => call::<NoticesList>(c.params.take(), |_: NoticesListParams| {
-                Err(not_served_yet(NoticesList::NAME))
+            NoticesList::NAME => call::<NoticesList>(c.params.take(), |p: NoticesListParams| {
+                let agents: Vec<String> = (self.state.environments().list().into_iter())
+                    .flat_map(|env| env.agents.into_iter().map(|agent| agent.id))
+                    .collect();
+                Ok(NoticesListResult {
+                    notices: crate::agent_store::notices::list(
+                        self.state.data_dir(),
+                        &agents,
+                        p.unread_only,
+                    ),
+                })
             }),
             // Marking a notice read takes it out of the user's sight.
             NoticesMarkRead::NAME => {
-                call::<NoticesMarkRead>(c.params.take(), |_: NoticesMarkReadParams| {
+                call::<NoticesMarkRead>(c.params.take(), |p: NoticesMarkReadParams| {
                     self.user_only_widening(false, "mark notices read")?;
-                    Err(not_served_yet(NoticesMarkRead::NAME))
+                    crate::agent_store::notices::mark_read(self.state.data_dir(), &p.ids)
+                        .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                    Ok(Accepted {})
                 })
             }
             ProjectList::NAME => call::<ProjectList>(c.params.take(), |_: ProjectListParams| {

@@ -116,7 +116,7 @@ async function showSystem(notice: Notice, background: boolean): Promise<void> {
     if (background) unseen.set({ notice, at: Date.now() });
     return;
   }
-  const shown = new Notification(notice.title, { body: notice.body, tag: `imperium-${notice.kind}-${notice.sessionId ?? ""}` });
+  const shown = new Notification(notice.title, { body: notice.body, tag: `imperium-${notice.kind}-${notice.sessionId ?? notice.environmentId ?? ""}` });
   shown.onclick = () => {
     window.focus();
     shown.close();

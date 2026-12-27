@@ -19,8 +19,8 @@ use imperium_protocol::agents::{
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{
-    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticesList,
-    NoticesListParams, NoticesMarkRead, NoticesMarkReadParams,
+    InitiativeDismiss, InitiativeGet, InitiativeReview, InitiativeStart, NoticeKind, NoticesList,
+    NoticesListParams, NoticesListResult, NoticesMarkRead, NoticesMarkReadParams,
 };
 use imperium_protocol::jsonrpc::{ErrorObject, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
@@ -270,6 +270,8 @@ pub struct Connection {
     pub(crate) device: Option<String>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
+    /// The protocol minor the client named in the handshake.
+    client_minor: u32,
     /// The evaluation sessions this connection made (a prompt preview's too, while it runs):
     /// deleted when it ends.
     eval_sessions: Arc<EvalSessions>,
@@ -328,6 +330,7 @@ impl Connection {
             allowed: None,
             device: None,
             client_name: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -419,6 +422,7 @@ impl Connection {
             allowed: Some(allowed),
             device: None,
             client_name: None,
+            client_minor: 0,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -495,8 +499,13 @@ impl Connection {
             imperium_protocol::methods::MODEL_BENCH_PROGRESS => self.allowed.is_none(),
             imperium_protocol::methods::MODEL_TUNE_PROGRESS => self.allowed.is_none(),
             // Suggestions, reasons and sources are the user's own business, not a phone's.
-            imperium_protocol::initiative::INITIATIVE_CHANGED
-            | imperium_protocol::initiative::INITIATIVE_NOTICE => self.allowed.is_none(),
+            imperium_protocol::initiative::INITIATIVE_CHANGED => self.allowed.is_none(),
+            // An older client cannot parse the kinds added after it.
+            imperium_protocol::initiative::INITIATIVE_NOTICE => {
+                self.allowed.is_none()
+                    && serde_json::from_value::<NoticeKind>(notification.params["kind"].clone())
+                        .is_ok_and(|kind| kind.known_to(self.client_minor))
+            }
             // What a persistent agent is doing is the user's own business, not a phone's.
             imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
@@ -677,6 +686,7 @@ impl Connection {
         }
         self.handshake_done = true;
         self.client_name = Some(params.client.name.clone());
+        self.client_minor = params.protocol.minor;
         Ok(HandshakeResult {
             daemon: Peer {
                 name: "imperium-core".into(),
@@ -997,6 +1007,26 @@ mod tests {
         );
         assert!(full.receives(&notice));
         assert!(!phone.receives(&notice));
+    }
+
+    #[test]
+    fn an_older_client_hears_only_the_notice_kinds_it_knows() {
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let mut old = Connection::new(std::sync::Arc::clone(&state));
+        old.client_minor = 130;
+        let mut new = Connection::new(state);
+        new.client_minor = 131;
+        let notice = |kind| {
+            imperium_protocol::jsonrpc::Notification::new(
+                imperium_protocol::initiative::INITIATIVE_NOTICE,
+                json!({"kind": kind}),
+            )
+        };
+        assert!(old.receives(&notice("digest")));
+        assert!(!old.receives(&notice("blocked")));
+        assert!(new.receives(&notice("blocked")));
     }
 
     #[test]

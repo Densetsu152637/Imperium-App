@@ -169,8 +169,8 @@ pub(crate) fn notice(
     body: String,
     session_id: Option<String>,
 ) {
-    daemon.announce(
-        INITIATIVE_NOTICE,
+    let notice = crate::agent_store::notices::add(
+        daemon.data_dir(),
         InitiativeNotice {
             environment_id: env.id.clone(),
             environment_name: env.name.clone(),
@@ -186,7 +186,9 @@ pub(crate) fn notice(
             read: Default::default(),
             actions: Default::default(),
         },
+        unix_ms(),
     );
+    daemon.announce(INITIATIVE_NOTICE, notice);
 }
 
 /// Starts looking for due reviews: every `initiative.poll_s` the daemon checks each persistent
