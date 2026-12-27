@@ -50,6 +50,8 @@ pub(super) struct Collected {
     pub(super) tool_calls: Vec<imperium_api::ToolCall>,
     /// The size of the prompt as the provider reported it for the last attempt.
     pub(super) prompt: Option<u64>,
+    /// The loop a watched call's watch reported.
+    pub(super) loop_signal: Option<::ratio::host::LoopSignal>,
 }
 
 /// The checks Ratio makes of a reply's tool calls (`HOST_API_VERSION` 5), made before the reply
@@ -117,7 +119,7 @@ impl Collected {
                     .collect()
             }),
             finish: self.end.finish,
-            loop_signal: None,
+            loop_signal: self.loop_signal,
             // Each call is labelled as the reply is: the model wrote it.
             tool_calls: self
                 .tool_calls
@@ -168,6 +170,7 @@ pub(super) async fn collect(
                     tokens: extras.tokens.clone(),
                     enforced: extras.enforced,
                     prompt: extras.prompt,
+                    loop_signal: extras.loop_signal,
                     // Repaired as the native loop repairs them, before the conversation, the
                     // program or a dispatch reads them.
                     tool_calls: extras
@@ -240,6 +243,7 @@ impl ChatCall {
                 ledgers: self.frame.ledgers.clone(),
                 node: self.frame.node,
             }),
+            loop_watch: None,
             ..self.request(messages, self.tools.clone())
         };
         // The turn may have ended while a summary was written (the user's plain No, a stop).
@@ -294,6 +298,7 @@ impl ChatCall {
             route: crate::runtime::Route::default(),
             context: None,
             ask_again: None,
+            loop_watch: None,
             messages,
             tools,
         }

@@ -2248,6 +2248,13 @@ when that is more.
   suffer, choose a higher effort first, then raise the setting.
 - **A model that thinks on** although thinking is off (its template has no switch) fails the call
   with a message that names the settings. There is no third request.
+- **A program's own loop watch** (`model.generate_watched`, local models only). Ratio's detector
+  reads the reasoning in memory as it streams. A repeating block stops the request, or ends it and
+  sends it once more with thinking off and none of the reasoning, as the program's policy says; a
+  resample adds its seed offset and temperature delta. A watched call is not ended by the repeat
+  check above, though the token limit still holds, and `agents.loop_detection` does not turn the
+  watch off. No reasoning text reaches a notice, the tape or the journal. On a hosted model the
+  call is `Unsupported`.
 - **A program's own cap** (`thinking.budget_tokens`) counts too: the lower of the two applies.
 - Only reasoning the server reports as such (`reasoning_content`) is counted. Thinking that a
   server leaves in the reply text is bounded by the reply limit.

@@ -172,6 +172,8 @@ pub(crate) struct ThinkingWatch {
     /// The end of the reasoning so far, at most [`KEPT_BYTES`] after a trim.
     tail: String,
     unchecked: usize,
+    /// Another watch looks for the repeats: only the limit is kept here.
+    watched: bool,
     stopped: Option<ThinkingStop>,
 }
 
@@ -190,6 +192,17 @@ impl ThinkingWatch {
         }
     }
 
+    /// Leaves the repeats to a program's own loop watch; the limit still ends the thinking.
+    pub(crate) fn without_repeat_check(mut self) -> Self {
+        self.watched = true;
+        self
+    }
+
+    /// Ends the thinking as one that repeated itself, so that no notes are taken from it.
+    pub(crate) fn stop_repeating(&mut self) {
+        self.stopped = Some(ThinkingStop::Repeating);
+    }
+
     /// Counts one fragment; `false` once the thinking is to be ended.
     pub(crate) fn take(&mut self, fragment: &str) -> bool {
         if self.stopped.is_some() {
@@ -204,7 +217,7 @@ impl ThinkingWatch {
         self.unchecked += fragment.len();
         if self.unchecked >= CHECK_EVERY {
             self.unchecked = 0;
-            if repeats(&self.tail) {
+            if !self.watched && repeats(&self.tail) {
                 self.stopped = Some(ThinkingStop::Repeating);
             }
         }
