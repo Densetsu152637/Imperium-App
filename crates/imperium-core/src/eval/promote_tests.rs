@@ -68,6 +68,26 @@ fn missing_or_unsafe_evidence_is_refused() {
 }
 
 #[test]
+fn a_candidate_whose_base_or_text_changed_since_evaluation_is_refused() {
+    let mut text = proposal();
+    text.inputs = serde_json::json!({ "values": { "tone": "brief" } });
+    let mut seen = evidence();
+    assert!(
+        stale(&text, &seen).is_some(),
+        "text needs a bound evaluation"
+    );
+    assert_eq!(stale(&proposal(), &seen), None);
+    seen.change.proposal_sha256 = proposal_digest(&text);
+    assert_eq!(stale(&text, &seen), None);
+    let mut other = text.clone();
+    other.inputs = serde_json::json!({ "values": { "tone": "full" } });
+    assert!(stale(&other, &seen).is_some());
+    let mut moved = text;
+    moved.base_closure = Some("def".into());
+    assert!(stale(&moved, &seen).is_some());
+}
+
+#[test]
 fn a_promotion_keeps_the_previous_version_and_reverts() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::in_one_folder(home.path());

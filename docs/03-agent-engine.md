@@ -2999,3 +2999,15 @@ call. The sealed cases, the totals the proposer sees, the second run, the canary
 ceiling, cancellation and the suite's `hosted` setting (default `false`: held-out text goes
 only to a local model) apply as for every candidate, and no evaluation changes an active pin.
 Every other candidate is evaluated as above.
+
+### Promoting a thought
+
+A [model-only thought](#evaluating-a-thought) is promoted through the same native dialog as any
+other candidate, and by nothing else. Its kind is `thought`, and the dialog adds Ratio's
+behavioural diff of the overlay and the evidence record (cases passed, baseline, canary) as
+escaped plain text; a change too long to show whole is refused. Numeric and unit-enum knobs may
+use a standing range; stage lists and text knobs never do. A text value is one of the choices the
+package declares, reaches prompts only as untrusted data, and is approved as the exact text of one
+version. Evidence records a digest of the proposal's base hashes and values: a candidate that
+differs from it, or a text change with older evidence that has no digest, must be evaluated again.
+`Revert` removes a promoted version.

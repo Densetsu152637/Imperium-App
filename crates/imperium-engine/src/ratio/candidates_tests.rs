@@ -188,6 +188,9 @@ meta { canary: "suite" }
 tune(evolvable) STEPS: Int in 4..=60 = 12
 tune(evolvable) STYLE: Str in ["brief", "full"] = "brief"
 tune FIXED: Int in 1..=10 = 3
+enum Method { quick, thorough }
+tune(evolvable) METHOD: Method in [quick, thorough] = quick
+tune(evolvable) ORDER: [Method] in [[quick], [quick, thorough]] = [quick]
 "#;
     let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
     let entry = RelPath::parse("main.ratio").unwrap();
@@ -199,6 +202,9 @@ tune FIXED: Int in 1..=10 = 3
     let program = ::ratio::lower(&loaded, &::ratio::check(&loaded)).unwrap();
     let allows = |knob: &str, value: &str| knob_takes_range(&program, 0, knob, &[value.into()]);
     assert_eq!(allows("STEPS", "17"), Ok(()));
+    // A unit enum is like a number; a stage list is structural and takes no range.
+    assert_eq!(allows("METHOD", "thorough"), Ok(()));
+    assert!(allows("ORDER", "quick").is_err());
     for (knob, value) in [
         ("STEPS", "61"),
         ("STEPS", "many"),

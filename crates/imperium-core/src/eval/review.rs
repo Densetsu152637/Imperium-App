@@ -109,6 +109,9 @@ pub fn evidence(
         instructions_changed: super::promote::instructions_changed(&proposal),
         ..HarnessEvidenceResult::default()
     };
+    if super::promote::is_thought(paths, &proposal) {
+        result.candidate.kind = HarnessChangeKind::Thought;
+    }
     let Some(record) = record else {
         result.blocked = vec!["not evaluated".into()];
         return Ok(result);
@@ -116,6 +119,9 @@ pub fn evidence(
     let pinned = super::suite::load(paths, secrets, &proposal.package);
     let current = pinned.is_ok_and(|(_, view)| view.suite_sha256 == record.suite_sha256);
     result.blocked.clone_from(&record.blocked);
+    result
+        .blocked
+        .extend(super::promote::stale(&proposal, &record));
     if current {
         result.digest = Some(record.digest());
     } else {

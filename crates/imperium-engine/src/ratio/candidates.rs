@@ -644,12 +644,37 @@ pub fn trial(targets: &dyn CandidateTargets, record: &Record) -> Result<Trial, S
         let loaded = ::ratio::Loader::new(base.registry.as_ref(), &StdRegistry::embedded())
             .load(&QualifiedName::parse(&record.package).map_err(|e| e.to_string())?);
         trial.canary_passed = passes_canary(&loaded, &record.package, Some(&overlay));
-        trial.behavior_diff = values
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(name, value)| format!("tune {name} = {value}"))
-            .collect();
+        // What behaves differently, from Ratio's own review of the overlay. The names and values
+        // are the model's: every client shows them as plain text.
+        match ::ratio::behavioral_diff::overlay_diff(base.version(), &overlay) {
+            Some(diff) => {
+                trial.behavior_diff = diff
+                    .tuning
+                    .iter()
+                    .map(|change| {
+                        format!(
+                            "tune {}: {} -> {}",
+                            change.name.text, change.before.text, change.after.text
+                        )
+                    })
+                    .chain(
+                        diff.groups
+                            .iter()
+                            .filter(|group| !group.added.is_empty() || !group.removed.is_empty())
+                            .map(|group| format!("changes {:?}", group.kind)),
+                    )
+                    .collect();
+            }
+            None => {
+                trial.uncovered = vec!["the behavior of this change cannot be compared".into()];
+                trial.behavior_diff = values
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, value)| format!("tune {name} = {value}"))
+                    .collect();
+            }
+        }
         let pin = overlay.pin();
         // The user's request to evaluate approves the pin for the throwaway runs only.
         let approved = ApprovedOverlay::new(overlay, pin).map_err(|e| format!("{e:?}"))?;

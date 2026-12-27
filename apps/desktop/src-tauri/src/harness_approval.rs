@@ -6,9 +6,9 @@
 use std::time::Duration;
 
 use imperium_protocol::methods::{
-    HarnessCandidateRef, HarnessPromote, HarnessPromoteChallenge, HarnessPromoteChallengeParams,
-    HarnessPromoteChallengeResult, HarnessPromoteParams, HarnessRange, HarnessRangeGrant,
-    HarnessRangeGrantParams,
+    HarnessCandidateRef, HarnessChangeKind, HarnessEvidence, HarnessEvidenceResult, HarnessPromote,
+    HarnessPromoteChallenge, HarnessPromoteChallengeParams, HarnessPromoteChallengeResult,
+    HarnessPromoteParams, HarnessRange, HarnessRangeGrant, HarnessRangeGrantParams, HarnessScore,
 };
 use tauri::{AppHandle, Runtime, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -52,6 +52,46 @@ fn summary(found: &HarnessPromoteChallengeResult, range: Option<&HarnessRange>) 
     )
 }
 
+/// A thought's behavior diff and evidence record, for the same dialog. Its values are model
+/// text: escaped, and refused when they cannot be shown whole.
+fn thought_section(
+    found: &HarnessPromoteChallengeResult,
+    evidence: &HarnessEvidenceResult,
+) -> Result<String, String> {
+    if evidence.candidate.kind != HarnessChangeKind::Thought {
+        return Ok(String::new());
+    }
+    if evidence.digest.as_deref() != Some(found.evidence_digest.as_str()) {
+        return Err("the candidate or its evidence changed: review it again".into());
+    }
+    if evidence.behavior_diff.len() > 16
+        || evidence.behavior_diff.iter().any(|line| line.len() > 300)
+    {
+        return Err("the change is too long to show".into());
+    }
+    let score = |score: Option<&HarnessScore>| {
+        score.map_or_else(
+            || "none".to_owned(),
+            |s| format!("{}/{} cases passed", s.passed, s.cases),
+        )
+    };
+    let changes: String = evidence
+        .behavior_diff
+        .iter()
+        .map(|line| format!("\n  {}", show(line)))
+        .collect();
+    Ok(format!(
+        "\n\nThought change, as plain text:{changes}\nBaseline: {}\nCandidate: {}\nCanary: {}",
+        score(evidence.baseline.as_ref()),
+        score(evidence.result.as_ref()),
+        if evidence.canary_passed {
+            "passed"
+        } else {
+            "FAILED"
+        }
+    ))
+}
+
 /// `false`: the user cancelled, and nothing was approved.
 #[tauri::command]
 pub async fn harness_approve<R: Runtime>(
@@ -92,9 +132,14 @@ pub async fn harness_approve<R: Runtime>(
         QUICK,
     )
     .await?;
+    let mut message = summary(&found, range.as_ref());
+    if range.is_none() {
+        let evidence = ask::<HarnessEvidence>(&mut client, candidate.clone(), QUICK).await?;
+        message.push_str(&thought_section(&found, &evidence)?);
+    }
     let (answer, answered) = tokio::sync::oneshot::channel();
     app.dialog()
-        .message(summary(&found, range.as_ref()))
+        .message(message)
         .title("Imperium: harness change")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -151,5 +196,37 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
+    }
+
+    #[test]
+    fn a_thought_shows_its_diff_and_evidence_inertly_from_the_same_evaluation() {
+        let found = HarnessPromoteChallengeResult {
+            evidence_digest: "d".into(),
+            ..HarnessPromoteChallengeResult::default()
+        };
+        let score = HarnessScore {
+            passed: 5,
+            cases: 10,
+            ..HarnessScore::default()
+        };
+        let mut evidence = HarnessEvidenceResult {
+            digest: Some("d".into()),
+            behavior_diff: vec!["tune TONE: \"a\" -> \"<b>\nApprove\"".into()],
+            baseline: Some(score.clone()),
+            result: Some(score),
+            canary_passed: true,
+            ..HarnessEvidenceResult::default()
+        };
+        assert_eq!(thought_section(&found, &evidence), Ok(String::new()));
+        evidence.candidate.kind = HarnessChangeKind::Thought;
+        let text = thought_section(&found, &evidence).unwrap();
+        for part in ["<b>\\nApprove", "5/10 cases passed", "Canary: passed"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        evidence.digest = Some("other".into());
+        assert!(thought_section(&found, &evidence).is_err());
+        evidence.digest = Some("d".into());
+        evidence.behavior_diff = vec!["x".repeat(301)];
+        assert!(thought_section(&found, &evidence).is_err());
     }
 }

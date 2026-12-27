@@ -26,3 +26,22 @@ describe("HarnessReview", () => {
     expect(screen.getByRole("button", { name: "Promote" })).toHaveProperty("disabled", true);
   });
 });
+
+describe("HarnessReview of a thought", () => {
+  it("shows the diff and the evidence record with model text left inert", () => {
+    const thought = {
+      ...evidence,
+      candidate: { ...evidence.candidate, kind: "thought" },
+      behavior_diff: ['tune TONE: "brief" -> "[link](http://x) <img src=x>"'],
+      baseline: { passed: 5, cases: 10, low_permille: 200, high_permille: 800 },
+      result: { passed: 7, cases: 10, low_permille: 400, high_permille: 900 },
+      canary_passed: true,
+    } as HarnessEvidenceResult;
+    const { container } = render(<HarnessReview evidence={thought} onPromote={vi.fn()} />);
+    const text = container.textContent ?? "";
+    for (const part of ["(thought)", "[link](http://x) <img src=x>", "5/10 passed", "7/10 passed", "Canary: passed"]) {
+      expect(text).toContain(part);
+    }
+    expect(container.querySelector("a, img")).toBeNull();
+  });
+});

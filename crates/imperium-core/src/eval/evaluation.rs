@@ -42,6 +42,10 @@ pub struct Change {
     pub added_effects: Vec<String>,
     /// Changes the suite does not cover: shown for the user's decision.
     pub uncovered: Vec<String>,
+    /// The proposal that was evaluated: its base hashes and values, so that a candidate whose
+    /// text changed afterwards is refused. Older evidence has none.
+    #[serde(default)]
+    pub proposal_sha256: String,
 }
 
 /// Runs cases. Every call is a fresh session of the eval kind.

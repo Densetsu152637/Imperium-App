@@ -1,7 +1,8 @@
 // The review of one candidate before a promotion: what behaves differently (instruction changes
 // first, in red), the source diff as plain text, then the evidence. `Promote` asks the app's own
 // Rust command, which shows the native confirmation; the webview cannot promote by itself. The
-// kind (overlay, patch, thought) comes with the evidence, so a new kind needs no new view.
+// kind (overlay, patch, thought) comes with the evidence, so a new kind needs no new view; a
+// thought's text values are React text children, never Markdown, links or HTML.
 
 import type { HarnessEvidenceResult } from "@imperium/protocol";
 import { scoreText } from "./harnessCandidates";
@@ -25,6 +26,7 @@ export function HarnessReview({ evidence, onPromote }: { evidence: HarnessEviden
       <h4>Source</h4>
       <pre>{evidence.source_diff}</pre>
       <h4>Evidence</h4>
+      <p>Canary: {evidence.canary_passed ? "passed" : "failed or not run"}</p>
       <p>Predicted: {evidence.candidate.predicted_effect}</p>
       <p>Baseline: {scoreText(evidence.baseline)}</p>
       <p>Candidate: {scoreText(evidence.result)}</p>

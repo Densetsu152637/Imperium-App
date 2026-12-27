@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use imperium_config::{Paths, SecretStore};
-use imperium_engine::ratio::{Record as Proposal, trial};
+use imperium_engine::ratio::{Record as Proposal, thought_gate, trial};
 use imperium_protocol::methods::{
     HarnessCandidateRef, HarnessChangeKind, HarnessPromotion, HarnessPromotionsResult, HarnessRange,
 };
@@ -139,6 +139,39 @@ pub(crate) fn instructions_changed(proposal: &Proposal) -> bool {
             .is_none_or(|values| values.values().any(|v| !v.is_number() && !v.is_boolean()))
 }
 
+/// Whether this is a model-only thought (docs/03-agent-engine.md#evaluating-a-thought): the
+/// kind the dialog and the promotion list name.
+pub(crate) fn is_thought(paths: &Paths, proposal: &Proposal) -> bool {
+    proposal.tool == "propose_overlay"
+        && thought_gate(&UserCandidates(paths.config_dir().to_path_buf()), proposal).is_ok()
+}
+
+/// What binds evidence to what was evaluated: the package's base hashes and the exact values.
+pub(crate) fn proposal_digest(proposal: &Proposal) -> String {
+    let bound = serde_json::json!([
+        proposal.package,
+        proposal.tool,
+        proposal.base_closure,
+        proposal.source_hash,
+        proposal.inputs,
+    ]);
+    sha(bound.to_string().as_bytes())
+}
+
+/// Why `evidence` is not of this proposal. A text value is admitted only as the exact text that
+/// was evaluated, so older evidence without a digest does not carry one.
+pub(crate) fn stale(proposal: &Proposal, evidence: &Record) -> Option<String> {
+    let seen = &evidence.change.proposal_sha256;
+    let matches = if seen.is_empty() {
+        kind_of(proposal) != HarnessChangeKind::Overlay || !instructions_changed(proposal)
+    } else {
+        *seen == proposal_digest(proposal)
+    };
+    (!matches).then(|| {
+        "the candidate's base or text differs from the evaluated one: evaluate it again".to_owned()
+    })
+}
+
 /// Why this evidence cannot carry a promotion: nothing when it can.
 pub(crate) fn refusal(evidence: Option<&Record>, current_suite: Option<&str>) -> Option<String> {
     let Some(evidence) = evidence else {
@@ -182,6 +215,9 @@ pub(crate) fn check(
         .ok()
         .map(|(_, view)| view.suite_sha256);
     if let Some(why) = refusal(evidence.as_ref(), suite.as_deref()) {
+        return Err(why);
+    }
+    if let Some(why) = evidence.as_ref().and_then(|e| stale(&proposal, e)) {
         return Err(why);
     }
     let built = trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal)?;
@@ -283,7 +319,11 @@ pub(crate) fn persist(
     let promotion = HarnessPromotion {
         package: package.clone(),
         version: checked.version,
-        kind: kind_of(&checked.proposal),
+        kind: if is_thought(paths, &checked.proposal) {
+            HarnessChangeKind::Thought
+        } else {
+            kind_of(&checked.proposal)
+        },
         closure_hash: checked.closure_hash.clone(),
         author_model: author_model.to_owned(),
         previous_version: store.active.get(&package).copied(),

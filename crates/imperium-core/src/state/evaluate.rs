@@ -227,6 +227,7 @@ impl CaseRunner for Live {
             protected_touched: self.trial.protected_touched.clone(),
             added_effects: self.trial.added_effects.clone(),
             uncovered: self.trial.uncovered.clone(),
+            ..Change::default()
         }
     }
 
@@ -372,7 +373,9 @@ impl DaemonState {
                 cancel: &cancel,
             };
             match evaluate(state.paths(), &suite, &mut live, &options) {
-                Ok(record) => {
+                Ok(mut record) => {
+                    record.change.proposal_sha256 =
+                        crate::eval::promote::proposal_digest(&proposal);
                     if let Err(error) = record.store(state.paths(), environment.as_deref()) {
                         tracing::warn!(%error, "the evaluation's evidence was not stored");
                     }
