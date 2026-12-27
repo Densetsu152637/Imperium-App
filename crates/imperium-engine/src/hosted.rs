@@ -147,7 +147,7 @@ pub(crate) fn withhold_sections(shown: &str, original: &str) -> String {
 
 /// `text` without its wrapped parts; all of it goes when the markers do not pair up (a result
 /// cut short, say).
-fn strip(text: &str) -> String {
+pub(crate) fn strip(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find(OPEN) {

@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 struct Gated {
     ran: Mutex<Vec<String>>,
     answers: Mutex<Vec<(String, SiteAnswer)>>,
+    /// How often a call was judged for a question (`check_live`).
+    judged: AtomicUsize,
 }
 
 fn site_in(arguments: &str) -> String {
@@ -63,6 +65,7 @@ impl ToolProvider for Gated {
     }
 
     fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        self.judged.fetch_add(1, Ordering::SeqCst);
         let check = self.check(name, arguments);
         let site = site_in(arguments);
         let allowed_already = !self.answers.lock().unwrap().is_empty();
@@ -85,6 +88,19 @@ impl ToolProvider for Gated {
                 fresh: name == "web_act" && site_is_shop,
             })
         })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        _name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        let pattern = site_in(arguments);
+        let verdict = match pattern.as_str() {
+            "blocked.test" => SiteVerdict::Refused("blocked.test is blocked".into()),
+            _ => SiteVerdict::Granted,
+        };
+        Box::pin(async move { Ok((!pattern.is_empty()).then_some(SiteCheck { pattern, verdict })) })
     }
 
     fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
@@ -301,6 +317,22 @@ async fn a_batch_judges_each_action_and_stops_at_the_refused_one() {
         !ok && output.contains("blocked.test is blocked"),
         "{output}"
     );
+}
+
+/// What was approved is what the first judgement saw: looking at the site again after the
+/// question does not judge the element again.
+#[tokio::test]
+async fn an_approved_call_is_judged_once() {
+    let run = run(
+        "web_act",
+        "a.test",
+        PermissionMode::Default,
+        true,
+        allow(BrowserSiteChoice::AllowOnce),
+    )
+    .await;
+    assert_eq!(*run.tools.ran.lock().unwrap(), ["a.test"]);
+    assert_eq!(run.tools.judged.load(Ordering::SeqCst), 1);
 }
 
 /// A hook names the tool an action is, so putting the action in a batch does not pass it.
