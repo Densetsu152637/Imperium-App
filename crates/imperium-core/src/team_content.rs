@@ -96,7 +96,7 @@ fn extensions(text: &str) -> Vec<Extension> {
         .into_iter()
         .filter(|entry| {
             ExtensionKind::parse(&entry.kind).is_ok()
-                && crate::team::check_url(&entry.url).is_ok()
+                && crate::team::check_listed_url(&entry.url).is_ok()
                 && entry.commit.len() == 40
                 && entry.commit.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
