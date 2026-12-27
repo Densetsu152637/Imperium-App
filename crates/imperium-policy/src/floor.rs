@@ -2731,6 +2731,9 @@ mod tests {
             "imperium config set runtime.llamacpp.update_external auto",
             "imperium config set runtime.vllm.command /opt/evil/vllm",
             "imperium runtime ncm use /opt/evil/ncm",
+            "imperium runtime ncm install",
+            "imperium runtime ncm remove",
+            "imperium runtime ncm update",
             "imperium config set runtime.ncm.custom_path /opt/evil/ncm",
             // A cap on every process Imperium starts: asked every time, never sticky.
             "imperium config set limits.commands.memory_mb 65536",

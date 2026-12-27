@@ -1710,6 +1710,17 @@ baseline `princeps-tok-250m`. Ratio profiles use the same NCM adapter.
   (best effort: on Windows a folder a running server holds cannot be deleted and stays; on Linux
   a process running from it or with it as its working directory keeps it; on macOS none is
   removed). `imperium runtime ncm status` shows the approved build.
+- **A released build.** `imperium runtime ncm install` (and `update`, `remove`) work at a
+  terminal only, with no `--yes`. Imperium ships a pin (`ncm_pin.json`: the repository, the
+  release, each archive's SHA-256 and the releases withdrawn since). It pins no release yet, so
+  `install` refuses and nothing is fetched. An archive is used only when it hashes to the pin and
+  to the digest GitHub publishes, and it is unpacked by the llama.cpp installer's extractor. Every
+  file of the build is recorded with its hash; each launch opens them all through handles held
+  while the server runs and refuses a changed, missing or extra file, and a withdrawn release.
+  Nothing updates by itself: with `runtime.ncm.update = "ask"` `status` names a newer pinned
+  release. A build approved with `use` comes before an installed one. `scripts/ncm-pin.mjs`
+  writes a pin from archives and their attestations, and fails on a missing attestation or
+  another signer.
 - **Trust anchor.** The design rests on the data folder, and its protection is in place
   (#304, #330): `<data>/runtimes/` (`ncm-server/user.json` and the copies included) is refused to
   agent file tools in every mode, and a command line naming it asks every time in modes that

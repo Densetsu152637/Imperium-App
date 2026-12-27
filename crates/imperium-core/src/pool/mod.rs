@@ -37,13 +37,13 @@ mod pairing;
 mod peers;
 mod placement;
 mod presence;
+#[cfg(feature = "pool-relay")]
+pub(crate) mod relay;
 mod requests;
 mod result;
 mod session;
 mod snapshot;
 mod walk;
-#[cfg(feature = "pool-relay")]
-pub(crate) mod relay;
 mod worker;
 
 pub(crate) use infer::register as register_models;

@@ -54,3 +54,4 @@ pub use self::resolve::*;
 pub use self::roots::*;
 pub use self::tag::*;
 pub use self::verdict::*;
+pub(crate) use crate::archive::*;

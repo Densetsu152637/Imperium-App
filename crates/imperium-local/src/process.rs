@@ -480,7 +480,7 @@ impl ProcessLauncher {
                 wsl: wsl_guard,
                 watch: HealthWatch::start(&self.http, &base, ncm.is_some(), spec),
                 exit_log: Some(ExitLog::new(log_path, line)),
-                _held: ncm.map(|verified| verified.held),
+                _held: ncm.map(|verified| (verified.held, verified.others)),
                 pid: child.id(),
                 child: Mutex::new(Some(child)),
                 base_url: format!("{base}/v1"),
