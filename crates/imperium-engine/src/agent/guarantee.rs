@@ -76,6 +76,57 @@ impl Agent {
         }))
     }
 
+    /// Whether a new message `text` can be taken at all: the system prompt, the tools and the
+    /// message alone must fit a request, since nothing of them can give way. Asked before the
+    /// message is added, and changes nothing.
+    pub(crate) fn could_take(&self, text: &str) -> Result<(), ladder::Blocked> {
+        let Some(room) = self.context_room() else {
+            return Ok(());
+        };
+        let limit = if self.single_call {
+            room.window
+        } else {
+            room.limit
+        };
+        let (_, tools) = self.offered_tools();
+        let mut messages: Vec<imperium_api::ChatMessage> = self
+            .messages
+            .iter()
+            .filter(|message| matches!(message, imperium_api::ChatMessage::System { .. }))
+            .cloned()
+            .collect();
+        messages.push(imperium_api::ChatMessage::user(text));
+        let tokens = Request {
+            messages: &messages,
+            spans: &std::collections::HashMap::new(),
+            tools: &tools,
+        }
+        .estimate();
+        if tokens <= limit {
+            return Ok(());
+        }
+        Err(ladder::Blocked::Fixed {
+            tokens,
+            window: room.window,
+            limit,
+        })
+    }
+
+    /// What of this agent's conversation and model a blocked queue waits to see change: the
+    /// model, its window, and the messages other than the system's.
+    pub(crate) fn latch_basis(&self) -> (String, Option<u64>, usize) {
+        let messages = self
+            .messages
+            .iter()
+            .filter(|message| !matches!(message, imperium_api::ChatMessage::System { .. }))
+            .count();
+        (
+            self.model.spec.clone(),
+            self.known_window(&self.model),
+            messages,
+        )
+    }
+
     /// Ends the turn when the next request cannot be made to fit
     /// ([`Self::fit_without_model`]): the outcome to return, or None to go on. The failure
     /// carries the reason `context_blocked`, and no request was sent.
