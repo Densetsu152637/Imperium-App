@@ -143,7 +143,11 @@ impl Session {
         } else {
             Restart::default()
         };
-        let inboxes = Arc::new(Inboxes::new(Arc::clone(&emitter), &history.lock()));
+        let inboxes = Arc::new(Inboxes::new(
+            Arc::clone(&emitter),
+            &history.lock(),
+            options.queue_store,
+        ));
         let shared = SharedSlot::default();
         let bridge = Arc::new(BridgeResults::default());
         let task = tokio::spawn(run(

@@ -857,13 +857,16 @@ fn start_environment_agent(
         (None, None) => None,
     };
     // A store written by a newer version is neither run nor overwritten.
-    crate::agent_store::AgentStore::open(daemon.data_dir(), &agent.id)?;
+    let store = crate::agent_store::AgentStore::open(daemon.data_dir(), &agent.id)?;
+    // Nor is one with a damaged or newer inbox.
+    let inbox = crate::agent_store::inbox::AgentInbox::open(daemon, &store, &agent.id)?;
     let (session, events) = daemon
         .create_in_environment(
             &env.id,
             model.as_deref(),
             SessionOptions {
                 resume_id,
+                queue_store: Some(Arc::new(inbox)),
                 launcher: Some(Arc::clone(&launcher) as Arc<dyn SessionLauncher>),
                 instructions: Some(agent_instructions(agent)),
                 persistent: true,

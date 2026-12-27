@@ -120,6 +120,8 @@ pub struct SessionOptions {
     /// The frozen canonical workspace of a claimed approval, when using an approval reference.
     pub permission_envelope_root: Option<PathBuf>,
     pub launcher: Option<Arc<dyn imperium_engine::SessionLauncher>>,
+    /// A persistent agent's inbox, which its session's waiting messages are kept in.
+    pub queue_store: Option<Arc<dyn imperium_engine::QueueStore>>,
     pub instructions: Option<String>,
     /// Started by a schedule or a project agent: it gives way to the user's own sessions.
     pub background: bool,

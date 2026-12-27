@@ -159,6 +159,8 @@ pub struct SessionOptions {
     pub replay: Option<Arc<dyn crate::SubagentReplay>>,
     /// Optional host-owned storage for Doctrine result pointers.
     pub report_inbox: Option<Arc<dyn crate::ReportInbox>>,
+    /// Keeps the root agent's waiting messages outside the journal (a persistent agent's inbox).
+    pub queue_store: Option<Arc<dyn crate::QueueStore>>,
     /// A local creator's scoped approval, held in memory for this session.
     pub permission_envelope: Option<imperium_protocol::methods::PermissionEnvelope>,
     /// The canonical workspace root frozen when the host authorized the envelope.

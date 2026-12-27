@@ -6,7 +6,6 @@ use imperium_protocol::agents::AgentActivityEntry;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-#[allow(dead_code)]
 pub(crate) mod inbox;
 pub(crate) mod status;
 

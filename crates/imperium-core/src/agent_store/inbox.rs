@@ -1,12 +1,13 @@
 //! The durable inbox of a persistent agent: the work items waiting for it, in `inbox.json` with
-//! the previous copy beside it.
-//!
-//! An agent's session still delivers from the engine's queue: nothing calls this yet.
+//! the previous copy beside it. The session's queue delivers them; this is what a restart
+//! restores them from.
 
 use super::AgentStore;
+use crate::state::DaemonState;
 use imperium_protocol::session::QueuedMessage;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 const VERSION: u32 = 1;
 const INBOX: &str = "inbox.json";
@@ -18,6 +19,8 @@ const CAPPED: &str = "capped-";
 /// Where a work item came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+// `Review` and `Schedule` are read from files; nothing here tells them apart yet.
+#[allow(dead_code)]
 pub(crate) enum Origin {
     User,
     /// The report of a session the agent started on its own initiative.
@@ -33,6 +36,8 @@ pub(crate) enum Origin {
 /// The restriction an item's turn runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+// `Lost` is only ever read from a file.
+#[allow(dead_code)]
 pub(crate) enum Limit {
     Nothing,
     /// The review's tools and limits.
@@ -68,6 +73,21 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    fn new(
+        message: &QueuedMessage,
+        describe: impl Fn(&QueuedMessage) -> (Origin, Option<Limit>),
+    ) -> Self {
+        let (origin, limit) = describe(message);
+        Self {
+            message: message.clone(),
+            origin,
+            limit,
+            label_mask: 0,
+            attempts: 0,
+            merge_key: None,
+        }
+    }
+
     /// An unknown origin is held to the strictest limit; a lost limit holds the item.
     pub(crate) fn admission(&self) -> Admission {
         match self.limit {
@@ -157,33 +177,24 @@ impl Inbox {
         self.write(kept)
     }
 
-    pub(crate) fn items(&self) -> &[Item] {
+    #[cfg(test)]
+    fn items(&self) -> &[Item] {
         &self.kept.items
     }
 
-    /// Copies the session's waiting messages in, once each, and returns the ids to remove from
-    /// its queue, only after the copy is on disk. A capped message is only removed.
-    pub(crate) fn import(
+    /// The messages to restore the session's queue with: what the journal holds is taken in
+    /// first, once each, and a held item stays here.
+    pub(crate) fn restore(
         &mut self,
-        queued: &[QueuedMessage],
+        journalled: &[QueuedMessage],
         describe: impl Fn(&QueuedMessage) -> (Origin, Option<Limit>),
-    ) -> Result<Vec<String>, String> {
-        let fresh: Vec<Item> = queued
+    ) -> Result<Vec<Item>, String> {
+        let fresh: Vec<Item> = journalled
             .iter()
             .filter(|message| {
                 !message.id.starts_with(CAPPED) && !self.kept.imported.contains(&message.id)
             })
-            .map(|message| {
-                let (origin, limit) = describe(message);
-                Item {
-                    message: message.clone(),
-                    origin,
-                    limit,
-                    label_mask: 0,
-                    attempts: 0,
-                    merge_key: None,
-                }
-            })
+            .map(|message| Item::new(message, &describe))
             .collect();
         if !fresh.is_empty() {
             self.change(|kept| {
@@ -192,32 +203,115 @@ impl Inbox {
                 kept.items.extend(fresh);
             })?;
         }
-        Ok(queued.iter().map(|message| message.id.clone()).collect())
+        Ok(self
+            .kept
+            .items
+            .iter()
+            .filter(|item| item.admission() != Admission::Held)
+            .cloned()
+            .collect())
     }
 
-    pub(crate) fn push(&mut self, item: Item) -> Result<(), String> {
-        self.change(|kept| kept.items.push(item))
-    }
-
-    /// Replaces a waiting message's text; `false` when it does not wait.
-    pub(crate) fn edit(&mut self, id: &str, text: String) -> Result<bool, String> {
-        let found = self.items().iter().any(|item| item.message.id == id);
+    /// The session's queue as it now is. A held item is not in that queue, so it stays.
+    pub(crate) fn keep(
+        &mut self,
+        queued: &[QueuedMessage],
+        describe: impl Fn(&QueuedMessage) -> (Origin, Option<Limit>),
+    ) -> Result<(), String> {
+        let items: Vec<Item> = queued
+            .iter()
+            .filter(|message| !message.id.starts_with(CAPPED))
+            .map(|message| {
+                let known = self
+                    .kept
+                    .items
+                    .iter()
+                    .find(|item| item.message.id == message.id);
+                match known {
+                    Some(item) => Item {
+                        message: message.clone(),
+                        ..item.clone()
+                    },
+                    None => Item::new(message, &describe),
+                }
+            })
+            .collect();
         self.change(|kept| {
-            if let Some(item) = kept.items.iter_mut().find(|item| item.message.id == id) {
-                item.message.text = text;
-            }
-        })?;
-        Ok(found)
+            let held = std::mem::take(&mut kept.items).into_iter().filter(|item| {
+                item.admission() == Admission::Held
+                    && !items.iter().any(|new| new.message.id == item.message.id)
+            });
+            kept.items = held.collect();
+            kept.imported
+                .extend(items.iter().map(|item| item.message.id.clone()));
+            kept.items.extend(items);
+        })
+    }
+}
+
+/// A live agent's inbox, as its session's queue store.
+#[derive(Debug)]
+pub(crate) struct AgentInbox {
+    inbox: Mutex<Inbox>,
+    daemon: Weak<DaemonState>,
+    agent_id: String,
+}
+
+impl AgentInbox {
+    pub(crate) fn open(
+        daemon: &Arc<DaemonState>,
+        store: &AgentStore,
+        agent_id: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            inbox: Mutex::new(Inbox::open(store)?),
+            daemon: Arc::downgrade(daemon),
+            agent_id: agent_id.to_string(),
+        })
     }
 
-    /// Takes an item out: the user removed it, or it goes to the session (to run or to steer).
-    pub(crate) fn take(&mut self, id: &str) -> Result<Option<Item>, String> {
-        let item = self.items().iter().find(|item| item.message.id == id);
-        let item = item.cloned();
-        if item.is_some() {
-            self.change(|kept| kept.items.retain(|item| item.message.id != id))?;
+    fn describe(&self, message: &QueuedMessage) -> (Origin, Option<Limit>) {
+        let report = self
+            .daemon
+            .upgrade()
+            .is_some_and(|daemon| daemon.initiative().is_report(&self.agent_id, &message.id));
+        if report {
+            (Origin::Report, Some(Limit::Initiative))
+        } else {
+            (Origin::User, Some(Limit::Nothing))
         }
-        Ok(item)
+    }
+}
+
+impl imperium_engine::QueueStore for AgentInbox {
+    fn restore(&self, journalled: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        let items = match inbox.restore(&journalled, |message| self.describe(message)) {
+            Ok(items) => items,
+            Err(error) => {
+                tracing::warn!(agent = %self.agent_id, %error, "the inbox was not updated");
+                return journalled;
+            }
+        };
+        if let Some(daemon) = self.daemon.upgrade() {
+            let book = daemon.initiative();
+            for item in &items {
+                // The restriction is in force again before the message can run.
+                if item.admission() == Admission::Run(Limit::Initiative)
+                    && !book.is_report(&self.agent_id, &item.message.id)
+                {
+                    book.register_report(&self.agent_id, &item.message.id);
+                }
+            }
+        }
+        items.into_iter().map(|item| item.message).collect()
+    }
+
+    fn keep(&self, queued: &[QueuedMessage]) {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = inbox.keep(queued, |message| self.describe(message)) {
+            tracing::warn!(agent = %self.agent_id, %error, "the inbox was not updated");
+        }
     }
 }
 
@@ -239,15 +333,14 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let store = AgentStore::open(data.path(), "a1").unwrap();
         let queued = [message("q1"), message("capped-q2")];
-        let remove = Inbox::open(&store).unwrap().import(&queued, user).unwrap();
-        assert_eq!(remove, ["q1", "capped-q2"]);
+        let restored = Inbox::open(&store).unwrap().restore(&queued, user).unwrap();
+        assert_eq!(restored.len(), 1);
+        // The journal still holds it: it is restored once, not twice.
         let mut again = Inbox::open(&store).unwrap();
-        again.import(&queued, user).unwrap();
-        assert_eq!(again.items().len(), 1);
-        // Run and gone, it is still not taken again.
-        again.take("q1").unwrap();
-        again.import(&queued, user).unwrap();
-        assert!(again.items().is_empty());
+        assert_eq!(again.restore(&queued, user).unwrap().len(), 1);
+        // Run and gone, it is not taken again from an older journal.
+        again.keep(&[], user).unwrap();
+        assert!(again.restore(&queued, user).unwrap().is_empty());
     }
 
     #[test]
@@ -280,8 +373,11 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let store = AgentStore::open(data.path(), "a1").unwrap();
         let mut inbox = Inbox::open(&store).unwrap();
-        inbox.import(&[message("q1")], user).unwrap();
-        assert!(inbox.edit("q1", "changed".into()).unwrap());
+        inbox.restore(&[message("q1")], user).unwrap();
+        let mut changed = message("q1");
+        changed.text = "changed".into();
+        inbox.keep(&[changed], user).unwrap();
+        assert_eq!(inbox.items()[0].message.text, "changed");
         std::fs::write(store.dir.join(INBOX), "{\"vers").unwrap();
         let previous = Inbox::open(&store).unwrap();
         assert_eq!(previous.items()[0].message.text, "t");
