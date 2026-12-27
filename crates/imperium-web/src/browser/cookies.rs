@@ -99,6 +99,11 @@ impl BrowserSetup {
             return None;
         }
         let open = self.instance.lock().await.is_some();
+        // A sign-in made in this browser (the user took over, or imported cookies) is as much
+        // theirs as a saved profile, whatever the mode.
+        if open && self.cookies.signed_in.load(Ordering::SeqCst) {
+            return Some(SIGNED_IN_REFUSED);
+        }
         let mode = match self.cookies.opened() {
             Some(mode) if open => mode,
             _ => self.next_mode(),
