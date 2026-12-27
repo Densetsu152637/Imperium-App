@@ -1554,6 +1554,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_first_tab_is_judged_as_its_tab_although_attached_before_the_guard() {
+        let (mut browser, _dir, _) = mock_browser("", false, answering);
+        let only_first: crate::browser::fetch_guard::Judge =
+            Arc::new(|tab, _| (tab != Some(1)).then(|| "not this tab".to_string()));
+        browser.guard(only_first).await.unwrap();
+        assert!(!browser.guards().refuses("S0", "https://a.test/"));
+    }
+
+    /// A turn nobody typed, in a session whose browser keeps no profile.
+    #[derive(Debug)]
+    struct Unattended;
+
+    impl crate::browser::cookies::BrowserPolicy for Unattended {
+        fn mode(&self) -> ProfileMode {
+            ProfileMode::Off
+        }
+        fn unattended_turn(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_made_in_an_open_browser_is_refused_whatever_its_mode() {
+        let root = std::env::temp_dir().join("imperium-signed-in-test");
+        let service = BrowserService::new(BrowserConfig::new("no-browser".into(), root, true));
+        let setup = service
+            .session("s1", ProfileMode::Off)
+            .with_policy(Arc::new(Unattended));
+        setup.mark_signed_in();
+        // Nothing is open yet, so there is no sign-in to protect.
+        assert_eq!(setup.unattended_refusal().await, None);
+        let (browser, _dir, _) = mock_browser("", false, answering);
+        *setup.instance.lock().await = Some(browser);
+        assert_eq!(
+            setup.unattended_refusal().await,
+            Some(crate::browser::SIGNED_IN_REFUSED)
+        );
+    }
+
+    #[tokio::test]
     async fn a_call_the_browser_never_answers_times_out_with_its_output_but_not_its_endpoint() {
         let log = format!("{LISTENING}\nboom happened\n");
         let (mut browser, _dir, _) = mock_browser(&log, false, |_| Reply::Silent);

@@ -137,6 +137,18 @@ async fn run(
     attended: bool,
     answer: (PermissionDecision, BrowserSiteChoice),
 ) -> Run {
+    run_with_hooks(name, site, mode, attended, answer, Vec::new()).await
+}
+
+/// [`run`] with these `[[hooks]]` from the user's configuration.
+async fn run_with_hooks(
+    name: &str,
+    site: &str,
+    mode: PermissionMode,
+    attended: bool,
+    answer: (PermissionDecision, BrowserSiteChoice),
+    hooks: Vec<imperium_extensions::ConfiguredHook>,
+) -> Run {
     let bodies = [
         call_body(name, site),
         common::sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
@@ -168,7 +180,22 @@ async fn run(
         ));
     workspace.permissions().set_mode(mode);
     let tools = Arc::new(Gated::default());
+    let extensions = imperium_extensions::load(&imperium_extensions::Sources {
+        config_dir: dir.path().join("config"),
+        project_dir: dir.path().to_path_buf(),
+        plugin_dirs: Vec::new(),
+        user_plugin_dirs: Vec::new(),
+        disabled_plugins: Vec::new(),
+        hooks,
+        server_timeout: Duration::from_secs(5),
+        lazy: true,
+        eager: Vec::new(),
+        downloaded: Vec::new(),
+        allowed: None,
+        skill_gate: imperium_extensions::SkillGate::default(),
+    });
     let session = Session::spawn(SessionConfig {
+        extensions,
         model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::clone(&tools) as Arc<dyn ToolProvider>],
         max_steps: 5,
@@ -274,6 +301,30 @@ async fn a_batch_judges_each_action_and_stops_at_the_refused_one() {
         !ok && output.contains("blocked.test is blocked"),
         "{output}"
     );
+}
+
+/// A hook names the tool an action is, so putting the action in a batch does not pass it.
+#[tokio::test]
+async fn a_hook_on_the_action_judges_it_inside_a_batch() {
+    let hook = imperium_extensions::ConfiguredHook {
+        event: "tool.before".into(),
+        matcher: "web_act".into(),
+        command: "exit 2".into(),
+        url: None,
+        headers: Default::default(),
+        timeout_s: Some(30),
+    };
+    let run = run_with_hooks(
+        "web_batch",
+        "",
+        PermissionMode::Default,
+        true,
+        allow(BrowserSiteChoice::AllowOnce),
+        vec![hook],
+    )
+    .await;
+    assert!(run.tools.ran.lock().unwrap().is_empty());
+    assert!(!run.finished[0].0, "{}", run.finished[0].1);
 }
 
 /// A scripted model following a page's "buy now" instruction stops at the question, in full
