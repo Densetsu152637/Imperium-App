@@ -1,3 +1,6 @@
+use crate::attachments::uploads::{
+    UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
+};
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
@@ -296,6 +299,40 @@ impl Connection {
                     }
                 })
             }
+            UploadLimit::NAME => call::<UploadLimit>(c.params.take(), |_| {
+                Ok(crate::attachments::uploads::limit(&self.state))
+            }),
+            UploadStart::NAME => call::<UploadStart>(c.params.take(), |params| {
+                let session = self.session(&params.session_id)?;
+                self.uploads.start(&self.state, session.id(), &params)
+            }),
+            UploadChunk::NAME => call::<UploadChunk>(c.params.take(), |params| {
+                // A session deleted meanwhile takes no more bytes.
+                let id = self.uploads.session_of(&params.upload_id)?;
+                if let Err(error) = self.session(&id) {
+                    self.uploads.cancel(&params.upload_id);
+                    return Err(error);
+                }
+                let limit = crate::attachments::uploads::limit(&self.state).max_bytes;
+                self.uploads.chunk(&params, limit)
+            }),
+            UploadFinish::NAME => {
+                call_later::<UploadFinish, _>(c.params.take(), c.later, |params| {
+                    let state = Arc::clone(&self.state);
+                    let taken = self.uploads.take(&params.upload_id).and_then(|upload| {
+                        let session = self.session(&upload.session_id)?;
+                        Ok((session, upload))
+                    });
+                    async move {
+                        let (session, upload) = taken?;
+                        crate::attachments::uploads::finish(&state, &session, upload)
+                    }
+                })
+            }
+            UploadCancel::NAME => call::<UploadCancel>(c.params.take(), |params| {
+                self.uploads.cancel(&params.upload_id);
+                Ok(crate::attachments::uploads::Empty {})
+            }),
             SessionFiles::NAME => {
                 call_later::<SessionFiles, _>(c.params.take(), c.later, |params| {
                     let session = self.session(&params.session_id);
@@ -392,8 +429,25 @@ impl Connection {
                 c.params.take(),
                 c.later,
                 |params: SessionBranchParams| {
+                    let imported = self
+                        .state
+                        .session_marks(&params.session_id)
+                        .imported_from
+                        .is_some();
+                    let forked = imported.then(|| self.fork_imported(&params));
+                    let refused = (!imported && params.environment_id.is_some()).then(|| {
+                        invalid_params("only a fork of an imported session takes an environment")
+                    });
                     let state = Arc::clone(&self.state);
-                    async move { blocking(move || state.branch(&params)).await }
+                    async move {
+                        if let Some(forked) = forked {
+                            return forked;
+                        }
+                        if let Some(error) = refused {
+                            return Err(error);
+                        }
+                        blocking(move || state.branch(&params)).await
+                    }
                 },
             ),
             SessionCompare::NAME => call_later::<SessionCompare, _>(
@@ -654,7 +708,13 @@ impl Connection {
                     // An agent's questions are answered by the user: a token holder answering
                     // them (an agent's own command polling for them) could tell an agent "yes" to
                     // anything it asked, a floor question included.
-                    self.user_only_widening(false, "answer an agent's questions")?;
+                    // A phone with `interact` (the method list admits no other) answers in
+                    // a plain session only.
+                    let phone = self.allowed.is_some();
+                    if phone {
+                        self.steering_gate(&params.session_id, "answer in this session")?;
+                    }
+                    self.user_only_widening(phone, "answer an agent's questions")?;
                     let session = self.session(&params.session_id)?;
                     refuse_earlier_run(&session, params.request_id)?;
                     session
@@ -1322,7 +1382,12 @@ impl Connection {
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
                     let spec = model.spec.clone();
-                    let switched = session.set_model(model).await.map_err(switch_error)?;
+                    let switched = if params.summarize_with_previous {
+                        session.set_model_summarizing(model).await
+                    } else {
+                        session.set_model(model).await
+                    }
+                    .map_err(switch_error)?;
                     if is_user {
                         state.note_agent_choice(session.id(), Some(spec), None, None);
                     }

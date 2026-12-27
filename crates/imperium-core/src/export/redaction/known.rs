@@ -31,10 +31,13 @@ const SHORTEST: usize = 8;
 const POOL_KEY_SECRET: &str = "imperium.remote.noise";
 /// The secret the `pool` module keeps the digest of its worker mode file under.
 const POOL_WORKER_SECRET: &str = "imperium.pool.worker";
+/// The secrets the `remote` module signs its state and speaks to the relay with.
+const REMOTE_STATE_SECRET: &str = "imperium.remote.state";
+const REMOTE_RELAY_SECRET: &str = "imperium.remote.relay";
 
 /// Every secret with a fixed name that the daemon itself uses. A test collects the workspace's
 /// `*_SECRET` constants and fails when one is missing here.
-pub(super) const FIXED_NAMES: [&str; 7] = [
+pub(super) const FIXED_NAMES: [&str; 9] = [
     CLOUD_KEY_SECRET,
     GITHUB_TOKEN_SECRET,
     REMOTE_TOKEN_SECRET,
@@ -43,6 +46,8 @@ pub(super) const FIXED_NAMES: [&str; 7] = [
     // The machine pool's Noise key and worker mode digest: made only by a build with the `pool`
     // feature, searched for in every build.
     POOL_KEY_SECRET,
+    REMOTE_STATE_SECRET,
+    REMOTE_RELAY_SECRET,
     POOL_WORKER_SECRET,
 ];
 

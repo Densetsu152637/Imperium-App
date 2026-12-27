@@ -125,8 +125,23 @@ impl Loop<'_> {
             }
             Command::SetModel {
                 model: target,
+                summarize_with_previous,
                 reply,
             } => {
+                if let Some(running) = self.shared.hosted_subagent_in_the_way(&target) {
+                    let _ = reply.send(Err(SwitchError::HostedSubagent(running)));
+                    return Next::Again;
+                }
+                // The one request to the model switched from, before the switch is journalled.
+                // A failure leaves the conversation and the model as they were.
+                if summarize_with_previous
+                    && !root.model().local
+                    && target.local
+                    && let Err(error) = root.fit_with(&target, true, None).await
+                {
+                    let _ = reply.send(Err(error));
+                    return Next::Again;
+                }
                 let _ = reply.send(Ok(self.select_model(root, *target)));
             }
             Command::ApplyNextModel => self.apply_next_model(root),

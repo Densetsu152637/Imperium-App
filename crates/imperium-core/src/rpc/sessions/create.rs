@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use imperium_protocol::methods::{SessionBranchParams, SessionBranchResult};
+
 use imperium_protocol::methods::{EnvironmentInfo, SessionPrepareEnvelopeResult};
 
 use super::*;
@@ -391,4 +393,38 @@ fn create_error(error: CreateError) -> ErrorObject {
         CreateError::Start(_) => codes::INTERNAL_ERROR,
     };
     ErrorObject::new(code, error.to_string())
+}
+
+impl Connection {
+    /// `session.branch` of an imported session: the user's own call. The new session takes its
+    /// folders, permission mode, model and harness from the named environment and the user's
+    /// settings, as any new session there does; only the conversation comes from the bundle.
+    pub(super) fn fork_imported(
+        &self,
+        params: &SessionBranchParams,
+    ) -> Result<SessionBranchResult, ErrorObject> {
+        self.user_only("fork an imported session")?;
+        let environment_id = params.environment_id.clone().ok_or_else(|| {
+            invalid_params("name the environment to fork the imported session into")
+        })?;
+        let fork = self
+            .state
+            .plan_import_fork(&params.session_id, params.at, params.title.as_deref())
+            .map_err(invalid_params)?;
+        let (created, events) = self.create_session(SessionCreateParams {
+            environment_id: Some(environment_id),
+            worktree: params.worktree.then_some(true),
+            ..SessionCreateParams::default()
+        })?;
+        drop(events);
+        if let Err(error) = self.state.seed_import_fork(&created.session_id, &fork) {
+            let _ = self.state.delete_session(&created.session_id, true);
+            return Err(invalid_params(error));
+        }
+        Ok(SessionBranchResult {
+            session_id: created.session_id,
+            prompt: fork.prompt,
+            worktree: !created.worktrees.is_empty(),
+        })
+    }
 }

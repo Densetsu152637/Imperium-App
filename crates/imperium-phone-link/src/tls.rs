@@ -1,8 +1,8 @@
 //! The two TLS transports. Both speak TLS 1.3 only, over `wss://`, and write the device token
 //! (as the upgrade request's `Authorization` header) only after the TLS handshake has completed,
 //! which is after the server's certificate has been accepted and its handshake signature
-//! checked. [`PinnedTls::pair`] exchanges a pairing code for that token over the same pinned
-//! connection, with the same rule for the code.
+//! checked. These reach devices that were paired for a token; [`crate::NoiseTransport`], which
+//! pairs new ones, runs inside the same pinned TLS.
 
 use std::fmt;
 use std::sync::Arc;
@@ -18,9 +18,8 @@ use rustls::{
     SignatureScheme,
 };
 use rustls_platform_verifier::BuilderVerifierExt;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -35,13 +34,8 @@ use crate::error::LinkError;
 use crate::spki::spki_of_certificate;
 use crate::transport::{Duplex, Transport};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
-/// The most of a `/pair` response that is read; the computer's answer is a few hundred bytes.
-const MAX_PAIR_RESPONSE_BYTES: usize = 64 * 1024;
-/// The most of a refusal's text kept in [`LinkError::PairingRefused`].
-const MAX_REFUSAL_CHARS: usize = 200;
-
 /// The SHA-256 of a server's `SubjectPublicKeyInfo`: what a pairing pins. Renewing the
 /// certificate (new validity, new names) keeps the pin as long as the key is kept.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -214,7 +208,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn pinned_config(pin: SpkiPin) -> Result<ClientConfig, LinkError> {
+pub(crate) fn pinned_config(pin: SpkiPin) -> Result<ClientConfig, LinkError> {
     let provider = provider();
     let verifier = Arc::new(PinVerifier {
         pin,
@@ -239,14 +233,14 @@ fn system_config() -> Result<ClientConfig, LinkError> {
 
 /// Where to connect: a `wss://` address, split once.
 #[derive(Debug, Clone)]
-struct Endpoint {
-    url: String,
+pub(crate) struct Endpoint {
+    pub(crate) url: String,
     host: String,
     port: u16,
 }
 
 impl Endpoint {
-    fn parse(url: &str) -> Result<Self, LinkError> {
+    pub(crate) fn parse(url: &str) -> Result<Self, LinkError> {
         let request = url
             .into_client_request()
             .map_err(|error| LinkError::InvalidUrl(error.to_string()))?;
@@ -267,15 +261,6 @@ impl Endpoint {
             host,
             port: uri.port_u16().unwrap_or(443),
         })
-    }
-
-    /// `host:port` as an HTTP `Host` header names it, with an IPv6 address in brackets.
-    fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
     }
 }
 
@@ -303,7 +288,7 @@ fn tls_error(error: &std::io::Error) -> LinkError {
     }
 }
 
-fn ws_error(error: tungstenite::Error) -> LinkError {
+pub(crate) fn ws_error(error: tungstenite::Error) -> LinkError {
     match error {
         tungstenite::Error::Http(response) => match response.status().as_u16() {
             401 | 403 => LinkError::Unauthorized,
@@ -321,7 +306,7 @@ fn ws_error(error: tungstenite::Error) -> LinkError {
 
 /// A TCP connection to `endpoint` with a completed TLS handshake under `config`. Nothing but
 /// the TLS ClientHello has been written when this returns an error.
-async fn tls_connect(
+pub(crate) async fn tls_connect(
     config: &Arc<ClientConfig>,
     endpoint: &Endpoint,
 ) -> Result<TlsStream<TcpStream>, LinkError> {
@@ -413,190 +398,6 @@ pub struct Paired {
     pub token: Token,
 }
 
-/// `POST /pair` with `code` and `name` over a verified TLS connection, and the answer.
-async fn post_pair(
-    config: &Arc<ClientConfig>,
-    endpoint: &Endpoint,
-    code: &str,
-    name: &str,
-) -> Result<Paired, LinkError> {
-    let mut tls = tls_connect(config, endpoint).await?;
-    let body = serde_json::json!({"code": code, "name": name}).to_string();
-    let request = format!(
-        "POST /pair HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        endpoint.authority(),
-        body.len()
-    );
-    tls.write_all(request.as_bytes())
-        .await
-        .map_err(|error| LinkError::Io(error.to_string()))?;
-    tls.flush()
-        .await
-        .map_err(|error| LinkError::Io(error.to_string()))?;
-    let (status, body) = read_response(&mut tls).await?;
-    pair_outcome(status, &body)
-}
-
-/// What a `/pair` answer means: the token on 200, [`LinkError::PairingRefused`] on 403 (the
-/// code), [`LinkError::Refused`] on another 4xx that asking again will not change, a retryable
-/// [`LinkError::Io`] on 408 or 429, and a protocol error otherwise.
-fn pair_outcome(status: u16, body: &[u8]) -> Result<Paired, LinkError> {
-    match status {
-        200 => {
-            let value: Value = serde_json::from_slice(body)
-                .map_err(|_| LinkError::Protocol("the pairing answer is not JSON".into()))?;
-            let field = |name: &str| {
-                value
-                    .get(name)
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_string)
-                    .ok_or_else(|| LinkError::Protocol(format!("the pairing answer has no {name}")))
-            };
-            Ok(Paired {
-                device_id: field("device_id")?,
-                token: Token::new(field("token")?),
-            })
-        }
-        403 => Err(LinkError::PairingRefused(
-            String::from_utf8_lossy(body)
-                .trim()
-                .chars()
-                .take(MAX_REFUSAL_CHARS)
-                .collect(),
-        )),
-        // Worth another try: the server timed out waiting, or asked to slow down.
-        408 | 429 => Err(LinkError::Io(format!(
-            "the computer answered the pairing with HTTP {status}; try again"
-        ))),
-        // 421 misdirected, 404, 400 ...: repeating the request cannot change the answer.
-        400..=499 => Err(LinkError::Refused(status)),
-        other => Err(LinkError::Protocol(format!(
-            "the computer answered the pairing with HTTP {other}"
-        ))),
-    }
-}
-
-/// The status and body of one HTTP/1.1 response: a `Content-Length` body, a chunked one, or one
-/// that ends when the server closes the connection. At most [`MAX_PAIR_RESPONSE_BYTES`].
-async fn read_response<S>(stream: &mut S) -> Result<(u16, Vec<u8>), LinkError>
-where
-    S: AsyncRead + Unpin,
-{
-    let too_large = || LinkError::Protocol("the pairing answer is too large".into());
-    let malformed = || LinkError::Protocol("the pairing answer is not HTTP/1.1".into());
-    let mut buffer = Vec::new();
-    let mut closed = false;
-    let header_end = loop {
-        if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-            break at + 4;
-        }
-        if closed {
-            return Err(LinkError::Closed);
-        }
-        if buffer.len() > MAX_PAIR_RESPONSE_BYTES {
-            return Err(too_large());
-        }
-        closed = read_more(stream, &mut buffer).await?;
-    };
-    let head = std::str::from_utf8(&buffer[..header_end]).map_err(|_| malformed())?;
-    let mut lines = head.split("\r\n");
-    let status_line = lines.next().unwrap_or_default();
-    if !status_line.starts_with("HTTP/1.") {
-        return Err(malformed());
-    }
-    let status: u16 = status_line
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .ok_or_else(malformed)?;
-    let mut length = None;
-    let mut chunked = false;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        if name.eq_ignore_ascii_case("content-length") {
-            length = Some(value.trim().parse::<usize>().map_err(|_| malformed())?);
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            chunked = value.to_ascii_lowercase().contains("chunked");
-        }
-    }
-    let mut body = buffer.split_off(header_end);
-    if let Some(length) = length.filter(|_| !chunked) {
-        if length > MAX_PAIR_RESPONSE_BYTES {
-            return Err(too_large());
-        }
-        while body.len() < length {
-            if closed {
-                return Err(LinkError::Closed);
-            }
-            closed = read_more(stream, &mut body).await?;
-        }
-        body.truncate(length);
-        return Ok((status, body));
-    }
-    while !closed && !(chunked && chunked_complete(&body)) {
-        if body.len() > MAX_PAIR_RESPONSE_BYTES {
-            return Err(too_large());
-        }
-        closed = read_more(stream, &mut body).await?;
-    }
-    if chunked {
-        body = decode_chunked(&body).ok_or_else(malformed)?;
-    }
-    Ok((status, body))
-}
-
-/// Reads what is available onto `buffer`; `true` once the server has closed the connection. A
-/// TLS connection closed without `close_notify` counts as closed: the length checks above, not
-/// the close, decide whether the answer is whole.
-async fn read_more<S>(stream: &mut S, buffer: &mut Vec<u8>) -> Result<bool, LinkError>
-where
-    S: AsyncRead + Unpin,
-{
-    let mut chunk = [0u8; 4096];
-    match stream.read(&mut chunk).await {
-        Ok(0) => Ok(true),
-        Ok(read) => {
-            buffer.extend_from_slice(&chunk[..read]);
-            Ok(false)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(true),
-        Err(error) => Err(LinkError::Io(error.to_string())),
-    }
-}
-
-/// Whether a chunked body has reached its last (empty) chunk. A complete body ends in CRLF, so
-/// the body is decoded only then, not after every read.
-fn chunked_complete(body: &[u8]) -> bool {
-    body.ends_with(b"\r\n") && decode_chunked(body).is_some()
-}
-
-/// A chunked body's content, or `None` while it is incomplete or malformed. Chunk extensions
-/// and trailers are skipped.
-fn decode_chunked(mut body: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let line_end = body.windows(2).position(|window| window == b"\r\n")?;
-        let size_text = std::str::from_utf8(&body[..line_end]).ok()?;
-        let size_text = size_text.split(';').next()?.trim();
-        let size = usize::from_str_radix(size_text, 16).ok()?;
-        body = &body[line_end + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        let end = size.checked_add(2)?;
-        if body.get(size..end)? != b"\r\n" {
-            return None;
-        }
-        out.extend_from_slice(&body[..size]);
-        body = &body[end..];
-    }
-}
-
 /// TLS 1.3 to a computer whose key was pinned when the device paired.
 pub struct PinnedTls {
     endpoint: Endpoint,
@@ -610,23 +411,6 @@ impl PinnedTls {
             endpoint: Endpoint::parse(url)?,
             config: Arc::new(pinned_config(pin)?),
         })
-    }
-
-    /// Pairs with the computer: `POST /pair` to `https://<host>:<port>/pair` (the host and port
-    /// of the `wss://` address) with the one-time `code` and this device's `name`, and returns
-    /// the device token the computer issued. The code is written only after the TLS handshake
-    /// has verified the pinned key, the same rule as the token on [`Transport::connect`].
-    ///
-    /// A refused code is [`LinkError::PairingRefused`]; another 4xx that asking again will not
-    /// change is [`LinkError::Refused`]; a server without the pinned key is
-    /// [`LinkError::PinMismatch`].
-    pub async fn pair(&self, code: &str, name: &str) -> Result<Paired, LinkError> {
-        tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            post_pair(&self.config, &self.endpoint, code, name),
-        )
-        .await
-        .map_err(|_| LinkError::Timeout)?
     }
 }
 
@@ -716,103 +500,6 @@ mod tests {
                 "{url}"
             );
         }
-    }
-
-    async fn response(bytes: &[u8]) -> Result<(u16, Vec<u8>), LinkError> {
-        let mut reader = bytes;
-        read_response(&mut reader).await
-    }
-
-    #[tokio::test]
-    async fn pairing_answers_are_read_by_length_chunks_or_close() {
-        let (status, body) =
-            response(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello and more")
-                .await
-                .unwrap();
-        assert_eq!((status, body.as_slice()), (200, b"hello".as_slice()));
-        let (status, body) = response(
-            b"HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n2\r\nde\r\n0\r\n\r\n",
-        )
-        .await
-        .unwrap();
-        assert_eq!((status, body.as_slice()), (403, b"abcde".as_slice()));
-        let (status, body) = response(b"HTTP/1.0 403 Forbidden\r\n\r\nno length")
-            .await
-            .unwrap();
-        assert_eq!((status, body.as_slice()), (403, b"no length".as_slice()));
-    }
-
-    #[tokio::test]
-    async fn short_or_strange_pairing_answers_are_refused() {
-        assert!(matches!(
-            response(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nshort").await,
-            Err(LinkError::Closed)
-        ));
-        assert!(matches!(
-            response(b"HTTP/1.1 200 OK\r\n").await,
-            Err(LinkError::Closed)
-        ));
-        assert!(matches!(
-            response(b"SSH-2.0-OpenSSH\r\n\r\n").await,
-            Err(LinkError::Protocol(_))
-        ));
-        assert!(matches!(
-            response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n").await,
-            Err(LinkError::Protocol(_))
-        ));
-        let huge = format!(
-            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n",
-            MAX_PAIR_RESPONSE_BYTES + 1
-        );
-        assert!(matches!(
-            response(huge.as_bytes()).await,
-            Err(LinkError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn pairing_statuses_map_to_their_reasons() {
-        let paired = pair_outcome(200, br#"{"device_id": "d1", "token": "t1"}"#).unwrap();
-        assert_eq!(paired.device_id, "d1");
-        assert_eq!(paired.token.expose(), "t1");
-        assert!(matches!(
-            pair_outcome(200, br#"{"device_id": "d1"}"#),
-            Err(LinkError::Protocol(_))
-        ));
-        assert!(matches!(
-            pair_outcome(403, b"the code is wrong or has expired"),
-            Err(LinkError::PairingRefused(reason)) if reason == "the code is wrong or has expired"
-        ));
-        for status in [400, 404, 421] {
-            let refused = pair_outcome(status, b"");
-            assert!(
-                matches!(refused, Err(LinkError::Refused(code)) if code == status),
-                "{status}"
-            );
-        }
-        for status in [408, 429] {
-            let error = pair_outcome(status, b"").unwrap_err();
-            assert!(error.is_retryable(), "{status}: {error:?}");
-        }
-        assert!(matches!(
-            pair_outcome(500, b""),
-            Err(LinkError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn a_chunked_body_is_complete_only_at_its_final_crlf() {
-        assert!(!chunked_complete(b"3\r\nabc\r\n"));
-        assert!(!chunked_complete(b"3\r\nabc\r\n0"));
-        assert!(chunked_complete(b"3\r\nabc\r\n0\r\n\r\n"));
-    }
-
-    #[test]
-    fn authorities_bracket_ipv6_hosts() {
-        let v4 = Endpoint::parse("wss://192.168.1.5:9443/rpc").unwrap();
-        assert_eq!(v4.authority(), "192.168.1.5:9443");
-        let v6 = Endpoint::parse("wss://[::1]:9443/rpc").unwrap();
-        assert_eq!(v6.authority(), "[::1]:9443");
     }
 
     #[test]

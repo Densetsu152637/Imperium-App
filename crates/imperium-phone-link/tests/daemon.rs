@@ -1,12 +1,14 @@
-//! The pairing client against a real daemon's phone listener (`phone.allow_lan`, so HTTPS and
-//! WSS only) in this process: the pairing URI, `POST /pair` over the pinned connection, the WSS
-//! link with the device token, and an approval answered from it. Also the refusals: a wrong or
-//! used code, and a listener whose key is not the pinned one.
+//! The phone's link against a real daemon's phone listener (`phone.allow_lan`, so HTTPS and WSS
+//! only) in this process: pairing by Noise keys over pinned TLS, the link, and an approval
+//! answered from it; a device that was paired for a token keeps connecting until revoked. Also
+//! the refusals: a wrong secret, and a listener whose key is not the pinned one.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_phone_link::{Connection, LinkError, PairingUri, SpkiPin};
+use imperium_phone_link::{
+    Connection, LinkError, NoiseTransport, PinnedTls, SpkiPin, Token, hex_key,
+};
 use imperium_protocol::methods::{APPROVAL_REQUESTED, Peer};
 use serde_json::{Value, json};
 
@@ -54,13 +56,24 @@ async fn tls_daemon(
     (daemon, address, SpkiPin::parse(&spki).unwrap())
 }
 
-fn uri(address: std::net::SocketAddr, code: String, spki: SpkiPin) -> PairingUri {
-    PairingUri {
-        host: address.ip().to_string(),
-        port: address.port(),
-        code,
+/// What a version 2 link gives the phone: its Noise transport and the one-time secret.
+fn link_offer(
+    daemon: &imperium_core::DaemonState,
+    address: std::net::SocketAddr,
+    spki: SpkiPin,
+) -> (NoiseTransport, [u8; 32]) {
+    daemon.devices().new_code();
+    let (key, secret) = daemon
+        .devices()
+        .noise_link(daemon.secrets().as_ref())
+        .unwrap();
+    let transport = NoiseTransport::new(
+        &format!("wss://{address}/noise"),
         spki,
-    }
+        hex_key(&key).unwrap(),
+    )
+    .unwrap();
+    (transport, hex_key(&secret).unwrap())
 }
 
 /// The next notification named `method`, skipping others.
@@ -81,15 +94,8 @@ async fn a_phone_pairs_over_pinned_tls_and_approves_a_queued_action() {
     let home = tempfile::tempdir().unwrap();
     let (daemon, address, spki) = tls_daemon(home.path()).await;
 
-    // The URI a computer shows, read back the way a phone reads it.
-    let shown = uri(address, daemon.devices().new_code().code, spki).to_uri();
-    let scanned = PairingUri::parse(&shown).unwrap();
-    let transport = scanned.transport().unwrap();
-
-    let paired = transport
-        .pair(&scanned.code, "Harness phone")
-        .await
-        .unwrap();
+    let (transport, secret) = link_offer(&daemon, address, spki);
+    let paired = transport.pair(&secret, "Harness phone").await.unwrap();
     let devices = daemon.devices().list();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].name, "Harness phone");
@@ -99,14 +105,14 @@ async fn a_phone_pairs_over_pinned_tls_and_approves_a_queued_action() {
         "the token is redacted"
     );
 
-    // The code worked once.
-    let again = transport.pair(&scanned.code, "Second").await;
+    // The secret worked once.
+    let again = transport.pair(&secret, "Second").await;
     assert!(
         matches!(again, Err(LinkError::PairingRefused(_))),
         "{again:?}"
     );
 
-    // The WSS link with the device token, then an approval queued by unattended work.
+    // The link with the device key, then an approval queued by unattended work.
     let mut connection = Connection::open(&transport, &paired.token, client())
         .await
         .unwrap();
@@ -164,55 +170,49 @@ async fn a_phone_pairs_over_pinned_tls_and_approves_a_queued_action() {
     assert!(matches!(again, Err(LinkError::Unauthorized)));
 }
 
+/// A device paired for a token, as apps paired before this version were.
 #[tokio::test]
-async fn a_wrong_code_is_refused_and_pairs_nothing() {
+async fn a_token_device_keeps_working_until_revoked() {
     let home = tempfile::tempdir().unwrap();
     let (daemon, address, spki) = tls_daemon(home.path()).await;
     let code = daemon.devices().new_code().code;
-    let wrong = if code == "00000000" {
-        "00000001"
-    } else {
-        "00000000"
-    };
-    let refused = uri(address, wrong.into(), spki)
-        .transport()
-        .unwrap()
-        .pair(wrong, "Guesser")
-        .await;
-    match refused {
-        Err(LinkError::PairingRefused(reason)) => {
-            assert!(reason.contains("wrong"), "{reason}");
-        }
-        other => panic!("expected a refused code, got {other:?}"),
-    }
+    let (id, token) = daemon.devices().pair(&code, "Old phone").unwrap();
+    let token = Token::new(token);
+    let transport = PinnedTls::new(&format!("wss://{address}/rpc"), spki).unwrap();
+    Connection::open(&transport, &token, client())
+        .await
+        .unwrap();
+    assert!(daemon.devices().revoke(&id).unwrap());
+    let again = Connection::open(&transport, &token, client()).await;
+    assert!(matches!(again, Err(LinkError::Unauthorized)));
+}
+
+#[tokio::test]
+async fn a_wrong_secret_is_refused_and_pairs_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (daemon, address, spki) = tls_daemon(home.path()).await;
+    let (transport, mut secret) = link_offer(&daemon, address, spki);
+    secret[0] ^= 1;
+    let refused = transport.pair(&secret, "Guesser").await;
+    assert!(
+        matches!(refused, Err(LinkError::PairingRefused(_))),
+        "{refused:?}"
+    );
     assert!(daemon.devices().list().is_empty());
 }
 
 #[tokio::test]
-async fn a_listener_without_the_pinned_key_never_sees_the_code() {
+async fn a_listener_without_the_pinned_key_never_sees_the_secret() {
     let home = tempfile::tempdir().unwrap();
     let (daemon, address, spki) = tls_daemon(home.path()).await;
-    let code = daemon.devices().new_code().code;
     let mut other = spki.to_hex().into_bytes();
     other[0] = if other[0] == b'0' { b'1' } else { b'0' };
     let other = SpkiPin::parse(std::str::from_utf8(&other).unwrap()).unwrap();
-    let refused = uri(address, code.clone(), other)
-        .transport()
-        .unwrap()
-        .pair(&code, "Phone")
-        .await;
+    let (wrong_pin, secret) = link_offer(&daemon, address, other);
+    let refused = wrong_pin.pair(&secret, "Phone").await;
     assert!(
         matches!(refused, Err(LinkError::PinMismatch)),
         "{refused:?}"
     );
     assert!(daemon.devices().list().is_empty());
-
-    // The code was not spent: the right pin still pairs with it.
-    uri(address, code.clone(), spki)
-        .transport()
-        .unwrap()
-        .pair(&code, "Phone")
-        .await
-        .unwrap();
-    assert_eq!(daemon.devices().list().len(), 1);
 }

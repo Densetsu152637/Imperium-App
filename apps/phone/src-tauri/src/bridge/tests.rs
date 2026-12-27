@@ -2,6 +2,7 @@
 //! notifications, losing a computer, revocation and a changed key.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,17 +12,49 @@ use imperium_phone_link::{Credential, LinkError, MemoryCredential, Paired, Token
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, Request, Response};
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use super::*;
+use crate::lock::{AuthError, Authenticator};
+
+/// Answers each authentication with the value it holds; waits while it holds none.
+pub(super) struct FakeAuth {
+    pub(super) answer: watch::Sender<Option<Result<(), AuthError>>>,
+    pub(super) asked: AtomicUsize,
+}
+
+impl Default for FakeAuth {
+    fn default() -> Self {
+        FakeAuth {
+            answer: watch::Sender::new(Some(Ok(()))),
+            asked: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Authenticator for FakeAuth {
+    fn authenticate(&self) -> BoxFuture<'_, Result<(), AuthError>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let mut answer = self.answer.subscribe();
+        Box::pin(async move {
+            let answer = answer.wait_for(Option::is_some).await.unwrap();
+            answer.unwrap()
+        })
+    }
+}
 
 pub(super) const NOW: u64 = 1_800_000_000;
 pub(super) const HOST: &str = "10.0.0.5";
 
 pub(super) fn entry(host: &str, pin_byte: &str) -> PairingEntry {
-    PairingEntry::Manual {
-        address: format!("{host}:7681"),
-        key: pin_byte.repeat(32),
-        code: "12345678".into(),
+    PairingEntry::Link {
+        uri: format!(
+            "imperium-pair:2?u=wss://{host}:7681/noise&k={}&n={}&s={}&e={}",
+            pin_byte.repeat(32),
+            "cd".repeat(32),
+            "02".repeat(32),
+            NOW + 60
+        ),
     }
 }
 
@@ -81,6 +114,7 @@ pub(super) struct Fixture {
     pub(super) dialer: Arc<FakeDialer>,
     pub(super) credentials: Arc<MemoryCredential>,
     pub(super) events: Arc<Mutex<Vec<BridgeEvent>>>,
+    pub(super) auth: Arc<FakeAuth>,
     _dir: tempfile::TempDir,
 }
 
@@ -88,10 +122,12 @@ pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let dialer = Arc::new(FakeDialer::default());
     let credentials = Arc::new(MemoryCredential::new());
+    let auth = Arc::new(FakeAuth::default());
     let bridge = Bridge::new(
         Arc::clone(&dialer) as Arc<dyn Dialer>,
         Arc::clone(&credentials) as Arc<dyn Credential>,
         ComputerStore::open(dir.path()).unwrap(),
+        Arc::new(AppLock::open(dir.path(), auth.clone())),
     );
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&events);
@@ -101,6 +137,7 @@ pub(super) fn fixture() -> Fixture {
         dialer,
         credentials,
         events,
+        auth,
         _dir: dir,
     }
 }
@@ -378,4 +415,60 @@ async fn a_failed_pairing_leaves_nothing_behind() {
     assert_eq!(refused.unwrap_err().kind, ErrorKind::PairingRefused);
     assert!(f.bridge.computers().is_empty());
     assert!(f.credentials.load("computer-0").unwrap().is_none());
+}
+
+/// The methods the computer at `HOST` received, the handshake apart.
+fn received(f: &Fixture) -> Arc<Mutex<Vec<String>>> {
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&methods);
+    let (_transport, listener) = f.dialer.computer(HOST);
+    fake::serve_daemon(listener, PROTOCOL_VERSION, move |method, _| {
+        log.lock().unwrap().push(method.to_string());
+        Ok(json!({}))
+    });
+    methods
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_the_lock_on_an_approval_is_not_sent_before_the_user_authenticates() {
+    let f = fixture();
+    let sent = received(&f);
+    let id = f.pair(HOST, "aa", "token").await;
+    f.auth.answer.send_replace(None);
+    let call = f.call(&id, "approvals.respond");
+    tokio::pin!(call);
+    // Longer than a call may take: the prompt does not count against it.
+    let early = tokio::time::timeout(Duration::from_secs(600), &mut call).await;
+    assert!(early.is_err());
+    assert!(sent.lock().unwrap().is_empty());
+    f.auth.answer.send_replace(Some(Ok(())));
+    call.await.unwrap();
+    assert_eq!(*sent.lock().unwrap(), ["approvals.respond"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lock_that_cannot_be_opened_sends_nothing() {
+    let f = fixture();
+    let sent = received(&f);
+    let id = f.pair(HOST, "aa", "token").await;
+    for error in [AuthError::NotSetUp, AuthError::Refused] {
+        f.auth.answer.send_replace(Some(Err(error)));
+        let refused = f.call(&id, "approvals.respond").await.unwrap_err();
+        assert_eq!(refused, BridgeError::from(error));
+        assert_eq!(refused.kind, ErrorKind::Locked);
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_the_lock_off_an_approval_is_sent_at_once() {
+    let f = fixture();
+    let sent = received(&f);
+    let id = f.pair(HOST, "aa", "token").await;
+    f.bridge.lock().set(false).await.unwrap();
+    f.auth.answer.send_replace(None);
+    let asked = f.auth.asked.load(Ordering::SeqCst);
+    f.call(&id, "approvals.respond").await.unwrap();
+    assert_eq!(f.auth.asked.load(Ordering::SeqCst), asked);
+    assert_eq!(*sent.lock().unwrap(), ["approvals.respond"]);
 }

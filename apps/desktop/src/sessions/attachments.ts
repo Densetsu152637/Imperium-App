@@ -11,6 +11,10 @@ export type Chip = {
   key: string;
   name: string;
   state: "uploading" | "ready" | "failed";
+  /** How much of a chunked upload has been sent, in percent. */
+  progress?: number;
+  /** Stops a chunked upload; called when the chip is removed. */
+  cancel?: () => void;
   /** The staged file, once the daemon accepted it. */
   attachment?: Attachment;
   /** Whether the session's model sees images (from `session.attach`). */

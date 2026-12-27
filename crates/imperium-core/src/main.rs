@@ -317,6 +317,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.migrate_plugins();
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
+    // Before any session runs: a restored data folder freezes the sessions it had handed over.
+    daemon.check_handover_restore();
     let resumed = daemon.resume_sessions();
     // Temporary environments (made for an MCP agent's task) whose sessions ended while the
     // daemon was down.
@@ -375,6 +377,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.start_initiative();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
+    daemon.sweep_partial_uploads();
     daemon.start_scheduler();
     daemon.start_cloud();
     // Pull-request data over the API with `gh`'s token; failed-check logs still through `gh`.
