@@ -671,7 +671,7 @@ async fn a_conflicting_blocked_or_uncommitted_merge_leaves_memory_waiting() {
         wait(&world, &world.branch);
 
         let result = world.merge_branch(json!({})).await;
-        assert!(result.map_or(true, |result| !result.merged), "{name}");
+        assert!(!result.is_ok_and(|result| result.merged), "{name}");
         assert_eq!(shared(&world, "shell"), None, "{name}");
         assert_eq!(overlay(&world, &world.branch).list().len(), 1, "{name}");
     }
