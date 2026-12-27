@@ -130,6 +130,14 @@ fn main() -> anyhow::Result<()> {
             std::env::args_os().skip(2),
         ));
     }
+    // The built-in reference server (`imperium-core lookup-serve --pack ...`): an MCP server on
+    // stdin and stdout over the named packs. Like the launcher it starts nothing of the daemon.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "lookup-serve")
+    {
+        std::process::exit(imperium_lookup::run_serve(std::env::args_os().skip(2)));
+    }
     imperium_core::run_pty_supervisor_if_asked();
     imperium_core::run_limit_if_asked();
     imperium_core::run_runtime_promote_if_asked();
