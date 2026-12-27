@@ -5,7 +5,7 @@ import { draw, frameForState, StripCache, type Strip } from "@imperium/pet-view"
 import type { PetListResult, PetStateInfo } from "@imperium/protocol";
 import { LoadingState, Notice } from "@imperium/ui";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 
 import { describe } from "../bridge/errors.ts";
 import type { Native } from "../bridge/native.ts";
@@ -55,7 +55,7 @@ export function PetView({
   connected: boolean;
   refused: boolean;
   onPat: () => void;
-  canvas?: React.Ref<HTMLCanvasElement>;
+  canvas?: Ref<HTMLCanvasElement>;
 }) {
   return (
     <section className="card pet-card" aria-label={`Pet ${state.pet_id}`}>
