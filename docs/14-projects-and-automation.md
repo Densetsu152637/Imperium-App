@@ -2053,3 +2053,23 @@ The priority never changes a turn's permission mode.
 On local models unattended turns run one model at a time, oldest first; turns on the loaded
 model run side by side while it has free slots. A turn keeps its place until it ends. Turns on
 hosted models do not wait.
+#### Requests of agent turns (implemented)
+
+What a persistent or project agent asks (a permission, or a question) is also listed in
+`approvals.list`, naming the agent. A turn that answers a message the daemon sent (a review, a
+started session's report, a schedule's message) is unattended: its requests expire after
+`initiative.request_expiry_min` minutes (30; 0 never). An expired permission request is denied with
+"not answered" and an expired question is answered "no answer; take no irreversible step"; the turn
+goes on. A turn the user started or steers never expires. A question card can only be declined in
+the list; answers are given in the session. A request with a time to expire keeps a shared daemon
+up. A bare No to an agent's session is a denial with the comment "declined", so the turn goes on.
+Waiting cards do not survive a restart.
+
+#### Messages to a stopped or busy agent (implemented)
+
+A schedule's run that reaches a stopped or paused agent is recorded as `held`, and one that reaches
+no running agent as `not_delivered` with the reason (`schedules.list` `last_outcome`; `imperium
+schedules` shows it). Waiting messages of one schedule are merged into one with the newest text and
+"(fired N times)". A persistent or project agent's root queue takes 50 waiting messages; further
+sends from `session.send`, `project.tell` and schedules are refused. Reports, reviews and steering
+are never refused, and ordinary sessions have no limit.

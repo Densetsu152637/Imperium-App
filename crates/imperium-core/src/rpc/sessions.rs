@@ -967,6 +967,13 @@ impl Connection {
             {
                 PermissionDecision::deny_with(DECLINED_BY_CREATOR)
             }
+            // A persistent or project agent goes on after a No instead of stopping its turn:
+            // nobody may be there to say what to do next.
+            PermissionDecision::Deny
+                if self.state.project_agents().identity(&session_id).is_some() =>
+            {
+                PermissionDecision::deny_with("declined")
+            }
             decision => decision,
         };
         let answered = if caller_key.is_some() {
@@ -1642,10 +1649,31 @@ impl Connection {
                 params.confirm_budget == Some(true),
             )?;
         }
+        // A turn the user steers is one the user is waiting for.
+        if steering {
+            self.state
+                .approvals()
+                .user_steered(session.id(), session.turn_message());
+        }
         // A person writing to background work wants an answer now: it stops giving
         // way to the load.
         if session.is_background() {
             self.state.release_run_now(&session);
+        }
+        // A persistent or project agent takes only so many waiting messages.
+        if !steering
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|agent| agent == imperium_protocol::session::ROOT_AGENT)
+            && self
+                .state
+                .project_agents()
+                .identity(&params.session_id)
+                .is_some()
+            && crate::state::queue_full(&session, None)
+        {
+            return Err(queue_full_error());
         }
         let attachments = crate::attachments::verify(&self.state, &session, &params.attachments)?;
         if !steering
@@ -1697,6 +1725,18 @@ impl Connection {
             .session(id)
             .ok_or_else(|| ErrorObject::new(codes::SESSION_NOT_FOUND, format!("no session {id:?}")))
     }
+}
+
+/// The refusal of a message to an agent whose queue is full.
+pub(super) fn queue_full_error() -> ErrorObject {
+    ErrorObject::new(
+        codes::SESSION_BUSY,
+        format!(
+            "not sent: {} messages already wait for this agent; let it work through them or \
+             remove some",
+            crate::state::AGENT_QUEUE_LIMIT
+        ),
+    )
 }
 
 /// The built-in prompt a command sends as the user's message.

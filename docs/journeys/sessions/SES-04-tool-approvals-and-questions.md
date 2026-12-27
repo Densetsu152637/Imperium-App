@@ -78,3 +78,4 @@ After a turn read secret data the session shows a warning banner above the trans
 ## Harness source and tape replay
 
 A session that runs a Ratio harness has a "Harness source and replay" button. Its dialog lists the package's files as plain text; "Recorded turn" plus "Replay" shows whether the turn went as recorded, where it diverged, the redacted count, and the events one at a time with Previous and Next. An older daemon or a turn with no tape shows a line of text in the dialog, never an error dialog. There is no live position in the source.
+- 2026-12-27 INBOX/WAITING: the Approvals panel is now "Waiting on you" and holds every session's open permission requests, questions and plan reviews, besides unattended approvals. Each card can be answered there, names its session and opens it; the title counts what is answerable. A question queued for an agent can only be declined there. Not walked.

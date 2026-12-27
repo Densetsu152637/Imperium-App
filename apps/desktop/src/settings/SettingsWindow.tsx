@@ -32,6 +32,7 @@ import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, AP
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { EscalationCard } from "./EscalationCard";
+import { CasCard } from "./CasCard";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
@@ -283,6 +284,15 @@ export function SettingsWindow(props: Props) {
       if (!client) return <EmptyState title="Connect to imperium-core to change these settings." />;
       if (!config) return <LoadingState />;
       const rows = groupedRows(section);
+      if (id === "agents") {
+        const cas = config.entries.find((entry) => entry.key === "tools.cas.enabled");
+        return (
+          <>
+            {rows}
+            <CasCard client={client} setting={JSON.stringify(cas?.value)} />
+          </>
+        );
+      }
       if (id === "worktrees")
         return (
           <>

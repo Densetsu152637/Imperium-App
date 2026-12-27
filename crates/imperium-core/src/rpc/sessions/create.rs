@@ -47,6 +47,11 @@ impl Connection {
         })?;
         let (result, events) = self.create_session(params)?;
         self.created_sessions.insert(result.session_id.clone());
+        // Only the user's own connection may lead to the question: never a phone, a token
+        // holder, an agent's command or a server's client.
+        if self.user_only("set up the maths tool").is_ok() {
+            self.state.offer_cas_setup(&result.session_id);
+        }
         *c.subscription = Some(Subscription {
             session_id: result.session_id.clone(),
             events,

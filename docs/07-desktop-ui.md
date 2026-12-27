@@ -3206,3 +3206,12 @@ unchanged. A notice already shown keeps the name it was written with.
 Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
 user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
 plain-text notices (the takeover and a skip have the daemon's own notices).
+### Waiting on you (implemented)
+
+The panel once called Approvals lists what every session of the connected daemon waits on:
+permission requests and questions, subagents included, pending plan reviews, and the approvals
+queue, each once. A card is answered in place (the transcript's own cards) and names its session,
+which its title opens. Plan reviews are read there and answered in the session. An answered,
+expired or withdrawn request leaves every client (`permission_resolved`, `permission_withdrawn`,
+`questions_answered`), and what was asked before a daemon restart is closed on restore. The phone
+keeps its approvals list.

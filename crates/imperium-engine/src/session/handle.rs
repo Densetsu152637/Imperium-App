@@ -758,6 +758,26 @@ impl Session {
             .map_err(|_| SessionClosed)
     }
 
+    /// Like [`send_as`](Self::send_as), from a named sender: while it waits, a later message of
+    /// the same sender replaces its text and counts, so one sender never fills the queue.
+    pub fn send_from(&self, id: String, text: String, sender: String) -> Result<(), QueueError> {
+        if text.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        self.commands
+            .send(Command::Message(QueuedMessage {
+                id,
+                text,
+                steer: false,
+                attachments: Vec::new(),
+                user_typed: false,
+                priority: Default::default(),
+                sender: Some(sender),
+                count: Default::default(),
+            }))
+            .map_err(|_| QueueError::Closed)
+    }
+
     /// The skills the user may invoke here as `/<skill>` (or `/<plugin>:<skill>`), for
     /// completion; empty until the session's task has started.
     pub fn slash_skills(&self) -> Vec<imperium_extensions::Skill> {

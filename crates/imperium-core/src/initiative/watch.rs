@@ -188,13 +188,14 @@ fn handle_event(daemon: &Arc<DaemonState>, agent_id: &str, event: AgentEvent) {
     let book = daemon.initiative();
     let root = event.agent_id == ROOT_AGENT;
     match event.event {
-        // Nobody watches a review: what its agents ask goes to the approval queue.
+        // Whoever started the turn, what its agents ask also goes to the approval queue: nobody
+        // may be watching the session.
         SessionEvent::PermissionRequested {
             request_id,
             tool,
             summary,
             ..
-        } if initiative_turn(daemon, agent_id) => {
+        } => {
             if let Some(session) = daemon.project_agents().agent(agent_id) {
                 daemon.bridge_permission(&session, &event.agent_id, request_id, &tool, summary);
             }
@@ -202,9 +203,9 @@ fn handle_event(daemon: &Arc<DaemonState>, agent_id: &str, event: AgentEvent) {
         SessionEvent::QuestionsAsked {
             request_id,
             questions,
-        } if initiative_turn(daemon, agent_id) => {
+        } => {
             if let Some(session) = daemon.project_agents().agent(agent_id) {
-                crate::state::answer_with_recommendations(&session, request_id, &questions);
+                daemon.bridge_questions(&session, &event.agent_id, request_id, questions);
             }
         }
         SessionEvent::TurnStarted { text, .. } if root => {
