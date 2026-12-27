@@ -1449,9 +1449,11 @@ impl Agent {
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
+        let mut hook_asked = false;
         match self.before_tool(name, arguments).await {
             Hooked::Run => {}
             Hooked::Ask => {
+                hook_asked = true;
                 if self.fork.is_some() {
                     return finish(false, fork::ask_refusal(&summary));
                 }
@@ -1481,17 +1483,44 @@ impl Agent {
         {
             return finish(false, missing);
         }
+        // A browser write is the classifier's to judge, unless the user is asked about this
+        // very call anyway.
+        let asked_anyway = ask_site.is_some()
+            || (matches!(decision, Decision::Ask { .. })
+                && (floored || hook_asked || rule == Some(RuleAction::Ask)));
+        let mut judged_write = None;
+        if gated && !asked_anyway {
+            match self.judge_write(provider, name, arguments, floored).await {
+                Some(AutoGate::Stopped) => return finish(false, STOPPED_BEFORE_RUNNING.into()),
+                Some(gate) => {
+                    if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                        return finish(false, refusal);
+                    }
+                    decision = if gate == AutoGate::Allowed {
+                        Decision::Run
+                    } else {
+                        Decision::Ask { sticky: false }
+                    };
+                    judged_write = Some(gate);
+                }
+                None => {}
+            }
+        }
         if let Decision::Ask { sticky } = decision {
             // A call run ahead while the judge let it run is not used once it asks (a rule or
             // the mode changed): it runs again after the approval.
             self.forget_prefetched(&call.id);
             // In auto mode a classifier may settle a call that would ask; what it leaves
             // open (or a floored call) is asked as before, with its reason.
-            let gate = self
-                .auto_gate(decision, floored, rule_tool, &target, name, false, &|| {
-                    provider_input(check.command.as_deref(), arguments)
-                })
-                .await;
+            let gate = match judged_write {
+                Some(gate) => gate,
+                None => {
+                    self.auto_gate(decision, floored, rule_tool, &target, name, false, &|| {
+                        provider_input(check.command.as_deref(), arguments)
+                    })
+                    .await
+                }
+            };
             if gate == AutoGate::Stopped {
                 return finish(false, STOPPED_BEFORE_RUNNING.into());
             }
@@ -1594,6 +1623,26 @@ impl Agent {
         self.tool_finished_as(call, name, ok, false, output, Some(started))
     }
 
+    /// The classifier's say on a browser write; `None` for any other call, one approved afresh
+    /// every time, one on the safety floor, and a call of an outside caller, which is the
+    /// user's to answer.
+    async fn judge_write(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+        floored: bool,
+    ) -> Option<AutoGate> {
+        if floored || provider.always_asks(name) || self.bridged.load(Ordering::SeqCst) {
+            return None;
+        }
+        let input = match provider.write_input(name, arguments).await {
+            Ok(input) => Ok(input?),
+            Err(reason) => Err(reason),
+        };
+        Some(self.gate_write(name, input).await)
+    }
+
     /// After a wait for approval: the call must still act on the site it was judged on.
     async fn same_site(
         &self,
@@ -1676,6 +1725,7 @@ impl Agent {
             Some(provider.always_asks(name)),
         );
         let (mut decision, mut floored) = (judged.decision, judged.floored);
+        let rule = judged.rule;
         if let Decision::Refuse(why) = decision {
             return Err(self.refusal(why, refused(why, &summary)));
         }
@@ -1702,23 +1752,49 @@ impl Agent {
         if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
             decision = Decision::Ask { sticky: false };
         }
+        let asked_anyway = ask_site.is_some()
+            || (matches!(decision, Decision::Ask { .. })
+                && (floored || rule == Some(RuleAction::Ask)));
+        let mut judged_write = None;
+        if !asked_anyway
+            && let Some(gate) = self.judge_write(provider, name, arguments, floored).await
+        {
+            if gate == AutoGate::Stopped {
+                return Err(STOPPED_BEFORE_RUNNING.into());
+            }
+            if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+                return Err(refusal);
+            }
+            if gate == AutoGate::Allowed {
+                // Judging took time: the page must still be the one the site was judged on.
+                return self
+                    .same_site(provider, name, arguments, site.as_ref())
+                    .await;
+            }
+            decision = Decision::Ask { sticky: false };
+            judged_write = Some(gate);
+        }
         if !matches!(decision, Decision::Ask { .. }) {
             return Ok(());
         }
         if self.fork.is_some() {
             return Err(fork::ask_refusal(&summary));
         }
-        let gate = self
-            .auto_gate(
-                decision,
-                floored,
-                name,
-                &Target::Other,
-                name,
-                false,
-                &|| provider_input(None, arguments),
-            )
-            .await;
+        let gate = match judged_write {
+            Some(gate) => gate,
+            None => {
+                self.auto_gate(
+                    decision,
+                    floored,
+                    name,
+                    &Target::Other,
+                    name,
+                    false,
+                    &|| provider_input(None, arguments),
+                )
+                .await
+            }
+        };
         if gate == AutoGate::Stopped {
             return Err(STOPPED_BEFORE_RUNNING.into());
         }

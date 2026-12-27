@@ -152,6 +152,9 @@ pub struct BrowserSetup {
     pub unasked: Arc<AtomicBool>,
 }
 
+/// The longest description of a write the classifier is given.
+const WRITE_INPUT: usize = 20_000;
+
 /// What the agent's browser tools say while the user drives.
 /// What the agent's browser tools say while the user drives.
 pub const USER_DRIVING: &str = "the user is driving the browser right now (they took it over \
@@ -986,6 +989,46 @@ impl ToolProvider for BrowserTools {
         })
     }
 
+    /// Navigations, clicks, drags, typing, keys and form values; not reading, hovering,
+    /// scrolling or waiting. The page's address is given whole, the path and query included.
+    fn write_input<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async move {
+            if !self.site_gated(name) {
+                return Ok(None);
+            }
+            let args: BrowserArgs = parse_arguments(arguments)?;
+            let told = match name {
+                "browser_navigate" | "browser_open" => {
+                    json!({"tool": name, "url": args.url.trim()})
+                }
+                "browser_tab_new" if !args.url.trim().is_empty() => {
+                    json!({"tool": name, "url": args.url.trim()})
+                }
+                "browser_click" | "browser_drag" | "browser_type" | "browser_key"
+                | "browser_form_input" => {
+                    let input: InputArgs = parse_arguments(arguments)?;
+                    let names = |reference: &str| self.ref_label(reference);
+                    let action = Action::parse(name, &input)?.summary_with(&names);
+                    let page = self.target_page(&args.tab).await.map(|(_, url)| url);
+                    let given: serde_json::Value =
+                        serde_json::from_str(arguments).map_err(|error| error.to_string())?;
+                    json!({"tool": name, "page_url": page, "action": action, "arguments": given})
+                }
+                _ => return Ok(None),
+            };
+            let told = told.to_string();
+            // What is cut has not been read, so a longer call is the user's to answer.
+            if told.len() > WRITE_INPUT {
+                return Err("the call is too long to show the classifier whole".into());
+            }
+            Ok(Some(told))
+        })
+    }
+
     fn site_unasked(&self, unasked: bool) {
         self.setup.unasked.store(unasked, Ordering::SeqCst);
     }
@@ -1398,6 +1441,29 @@ mod notice_tests {
 #[cfg(test)]
 mod site_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_write_is_told_to_the_classifier_with_its_whole_address() {
+        let dir = std::env::temp_dir().join(format!("imp-write-{}", std::process::id()));
+        let store = Arc::new(SiteStore::new(dir.join("browser-sites.json")));
+        let setup = BrowserSetup::private("chrome".into(), "profile".into(), true)
+            .with_sites(store, Vec::new());
+        let tools = BrowserTools {
+            web: Web::new(None),
+            setup,
+            allow_domains: Vec::new(),
+            downloads: None,
+        };
+        let address = "https://unknown.example/p/text?d=text";
+        let arguments = json!({"url": address}).to_string();
+        for name in ["browser_navigate", "browser_tab_new"] {
+            let told = tools.write_input(name, &arguments).await.unwrap().unwrap();
+            assert!(told.contains(address), "{told}");
+        }
+        for name in ["browser_hover", "browser_scroll", "browser_read_page"] {
+            assert_eq!(tools.write_input(name, "{}").await.unwrap(), None);
+        }
+    }
 
     #[test]
     fn the_network_judge_refuses_what_it_cannot_ask_about() {

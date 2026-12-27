@@ -381,6 +381,16 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
     /// requests by itself, while no call asks, needs to know. Refused sites stay refused.
     fn site_unasked(&self, _unasked: bool) {}
 
+    /// What the classifier reads of a call that writes on a page, which it judges in every
+    /// mode; `None` for any other call. An error is why it cannot be told: the user is asked.
+    fn write_input<'a>(
+        &'a self,
+        _name: &'a str,
+        _arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The user allowed a site asked about by [`check_live`](Self::check_live), or said never.
     fn site_answered(&self, _pattern: &str, _answer: SiteAnswer) {}
 

@@ -173,6 +173,21 @@ impl ToolProvider for WebTools {
         }
     }
 
+    fn write_input<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.write_input(name, arguments).await
+                }
+                _ => Ok(None),
+            }
+        })
+    }
+
     fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
         if let Some(browser) = self.browser_tools() {
             browser.site_answered(pattern, answer);
