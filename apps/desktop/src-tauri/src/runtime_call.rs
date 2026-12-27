@@ -66,13 +66,14 @@
 
 use std::time::Duration;
 
+use imperium_client::Client;
 use serde_json::Value;
 use tauri::{AppHandle, Runtime, WebviewWindow};
 
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 103] = [
+const METHODS: [&str; 108] = [
     "voice.consent_grant",
     "voice.consent_revoke",
     "runtime.install",
@@ -131,6 +132,11 @@ const METHODS: [&str; 103] = [
     "schedules.run",
     "projects.message",
     "cloud.add_model",
+    "cloud.sign_in_start",
+    "cloud.sign_in_poll",
+    "cloud.sign_out",
+    "cloud.set_limits",
+    "cloud.open_top_up",
     "files.roots",
     "files.read",
     "files.list",
@@ -304,11 +310,58 @@ pub async fn runtime_user_call<R: Runtime>(
     // token typed in). A call meant for another daemon is refused, never made here: an approval
     // by number would answer an unrelated request.
     attached_daemon_is_local(&window, &daemon)?;
+    if matches!(
+        method.as_str(),
+        "cloud.sign_in_start" | "cloud.sign_in_poll"
+    ) {
+        return sign_in_call(app.package_info().version.to_string(), &method, params).await;
+    }
     let mut client = connect(app.package_info().version.to_string()).await?;
     match tokio::time::timeout(limit(&method, &params), client.call_value(&method, params)).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(error.to_string()),
         Err(_) => Err(format!("{method} did not answer in time")),
+    }
+}
+
+/// The daemon answers a sign-in only on the connection that started it, and declines it when
+/// that connection closes, so this one is kept from `cloud.sign_in_start` until the sign-in ends.
+static SIGN_IN: tokio::sync::Mutex<Option<Client>> = tokio::sync::Mutex::const_new(None);
+
+/// Makes `cloud.sign_in_start` or `cloud.sign_in_poll` on the sign-in's own connection. Starting
+/// drops an earlier one, which the daemon declines.
+async fn sign_in_call(version: String, method: &str, params: Value) -> Result<Value, String> {
+    let mut held = SIGN_IN.lock().await;
+    let starting = method == "cloud.sign_in_start";
+    if starting {
+        *held = None;
+        *held = Some(connect(version).await?);
+    }
+    let Some(client) = held.as_mut() else {
+        return Err("no sign-in is in progress: start again".into());
+    };
+    let result = match tokio::time::timeout(LIMIT, client.call_value(method, params)).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err(format!("{method} did not answer in time")),
+    };
+    if sign_in_over(starting, &result) {
+        *held = None;
+    }
+    result
+}
+
+/// Whether the sign-in's connection has nothing left to do: a call failed, or a poll says it ended.
+fn sign_in_over(starting: bool, result: &Result<Value, String>) -> bool {
+    match result {
+        Err(_) => true,
+        Ok(value) => {
+            !starting
+                && matches!(
+                    value.get("state").and_then(Value::as_str),
+                    Some("signed_in" | "declined" | "failed")
+                )
+        }
     }
 }
 
@@ -361,6 +414,20 @@ mod tests {
 
     /// The settings an agent may set are the same list in the daemon (imperium-policy), here and
     /// in the webview, so all three send the same keys through the app's own connection.
+    #[test]
+    fn the_sign_in_connection_is_kept_until_the_sign_in_ends() {
+        let poll = |state: &str| Ok(serde_json::json!({ "state": state }));
+        assert!(!sign_in_over(
+            true,
+            &Ok(serde_json::json!({ "sign_in_id": "s" }))
+        ));
+        assert!(!sign_in_over(false, &poll("pending")));
+        assert!(!sign_in_over(false, &poll("awaiting_confirmation")));
+        assert!(sign_in_over(false, &poll("signed_in")));
+        assert!(sign_in_over(false, &poll("declined")));
+        assert!(sign_in_over(true, &Err("refused".into())));
+    }
+
     #[test]
     fn the_agents_settings_are_listed_the_same_in_all_three_places() {
         let policy = listed(

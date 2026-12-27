@@ -264,7 +264,7 @@ struct Placement {
 #[derive(Debug)]
 pub struct DaemonState {
     /// This state itself, for tasks and tools started where only `&self` is at hand.
-    me: Weak<DaemonState>,
+    pub(crate) me: Weak<DaemonState>,
     started: Instant,
     paths: Paths,
     settings: RwLock<Arc<Settings>>,

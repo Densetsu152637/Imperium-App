@@ -143,6 +143,16 @@ impl Agent {
     /// the rest of the session's window; agents running in parallel raise one prompt, not one
     /// each (the check is repeated once the prompt lock is held).
     pub(in crate::agent) async fn budget_stop_for(&self, spec: &str) -> Option<String> {
+        // A stopped workflow run makes no further call, on any budget.
+        if self
+            .shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            return Some("the workflow run was stopped".into());
+        }
         let gate = self.shared.budget_gate.as_ref()?;
         let mut turn = None;
         loop {

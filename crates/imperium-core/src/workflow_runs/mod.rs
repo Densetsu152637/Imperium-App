@@ -2,10 +2,10 @@
 //! `workflow.event` notifications. A run lives in memory only: after a restart a run that was
 //! running reads as stopped and nothing starts again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use imperium_engine::{Session, WorkflowNote};
+use imperium_engine::{Session, WorkflowGuard, WorkflowNote};
 use imperium_protocol::methods::{
     WORKFLOW_EVENT, WORKFLOW_EVENT_VERSION, WorkflowAgent, WorkflowEvent, WorkflowEventParams,
     WorkflowLimits, WorkflowPhase, WorkflowRun, WorkflowStatus, WorkflowSummary,
@@ -32,6 +32,8 @@ pub(crate) struct Record {
     /// The session that started the run, told when it ends.
     pub(crate) parent: Option<String>,
     notes: usize,
+    /// The agents waiting for a hardware lease, and who holds it (another program's text).
+    waiting: HashMap<String, String>,
 }
 
 impl Record {
@@ -53,6 +55,7 @@ impl Record {
             },
             parent: None,
             notes: 0,
+            waiting: HashMap::new(),
         }
     }
 
@@ -76,7 +79,7 @@ impl Record {
     /// Takes `event` into the tree and numbers it; `None` when it is not reported (the run is
     /// over, or it is full).
     pub(crate) fn apply(&mut self, event: WorkflowEvent) -> Option<WorkflowEventParams> {
-        if self.run.status != WorkflowStatus::Running {
+        if !live(self.run.status) {
             return None;
         }
         match &event {
@@ -97,12 +100,25 @@ impl Record {
                 label,
                 profile,
             } => {
+                let label = match self.waiting.get(agent_id) {
+                    Some(holder) if !label.contains(WAITING) => {
+                        format!("{label} ({WAITING}{holder})")
+                    }
+                    _ => label.clone(),
+                };
+                // An agent already in the tree is queued again where it is.
+                if let Some(agent) = self.agent(agent_id) {
+                    agent.status = WorkflowStatus::Queued;
+                    agent.label = label;
+                    self.run.last_seq += 1;
+                    return Some(self.params(event.clone()));
+                }
                 if self.run.phases.is_empty() {
                     self.phase(UNPHASED);
                 }
                 let agent = WorkflowAgent {
                     agent_id: agent_id.clone(),
-                    label: label.clone(),
+                    label,
                     profile: profile.clone(),
                     model: None,
                     status: WorkflowStatus::Queued,
@@ -116,6 +132,10 @@ impl Record {
                 }
             }
             WorkflowEvent::AgentStarted { agent_id, model } => {
+                // Not running while it waits for a lease.
+                if self.waiting.contains_key(agent_id) {
+                    return None;
+                }
                 if let Some(agent) = self.agent(agent_id) {
                     agent.status = WorkflowStatus::Running;
                     agent.model.clone_from(model);
@@ -137,27 +157,59 @@ impl Record {
             WorkflowEvent::RunStarted { .. } | WorkflowEvent::Unknown => {}
         }
         self.run.last_seq += 1;
-        Some(WorkflowEventParams {
+        Some(self.params(event))
+    }
+
+    fn params(&self, event: WorkflowEvent) -> WorkflowEventParams {
+        WorkflowEventParams {
             session_id: self.run.session_id.clone(),
             seq: self.run.last_seq,
             version: WORKFLOW_EVENT_VERSION,
             event,
-        })
+        }
     }
+}
+
+const WAITING: &str = "waiting for lease: ";
+
+/// Whether a run with this status is not over yet.
+fn live(status: WorkflowStatus) -> bool {
+    matches!(status, WorkflowStatus::Queued | WorkflowStatus::Running)
+}
+
+/// A run waiting for its turn under `workflow.max_concurrent_runs`: all it takes to start it.
+pub(crate) struct Pending {
+    pub(crate) session: Arc<Session>,
+    pub(crate) guard: Arc<WorkflowGuard>,
+    pub(crate) events: broadcast::Receiver<AgentEvent>,
+    pub(crate) args: String,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 /// The daemon's runs.
 #[derive(Default)]
-pub(crate) struct Runs(Mutex<HashMap<String, Arc<Mutex<Record>>>>);
+pub(crate) struct Runs {
+    records: Mutex<HashMap<String, Arc<Mutex<Record>>>>,
+    queue: Mutex<VecDeque<Pending>>,
+}
 
 impl Runs {
     fn get(&self, id: &str) -> Option<Arc<Mutex<Record>>> {
-        lock(&self.0).get(id).cloned()
+        lock(&self.records).get(id).cloned()
     }
 
     pub(crate) fn add(&self, record: Record) {
         let id = record.run.session_id.clone();
-        lock(&self.0).insert(id, Arc::new(Mutex::new(record)));
+        lock(&self.records).insert(id, Arc::new(Mutex::new(record)));
+    }
+
+    /// The runs executing now.
+    fn running(&self) -> Vec<String> {
+        lock(&self.records)
+            .iter()
+            .filter(|(_, record)| lock(record).run.status == WorkflowStatus::Running)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// What a session list shows: a run the daemon does not hold is not running.
@@ -211,6 +263,114 @@ impl DaemonState {
         self.workflow_report(id, event);
     }
 
+    /// Queues `pending`, whose record is added already, and starts what the limit allows.
+    pub(crate) fn queue_workflow(&self, pending: Pending) {
+        let id = pending.session.id().to_string();
+        if let Some(record) = self.workflow_runs.get(&id) {
+            lock(&record).run.status = WorkflowStatus::Queued;
+        }
+        lock(&self.workflow_runs.queue).push_back(pending);
+        self.start_queued_workflows();
+        let waits = self
+            .workflow_runs
+            .get(&id)
+            .is_some_and(|record| lock(&record).run.status == WorkflowStatus::Queued);
+        if waits {
+            let active = self.workflow_runs.running().join(", ");
+            self.workflow_report(
+                &id,
+                WorkflowEvent::Log {
+                    text: format!("queued behind the active run {active}"),
+                },
+            );
+            self.mark_workflow(&id, WorkflowStatus::Queued);
+        }
+    }
+
+    fn mark_workflow(&self, id: &str, status: WorkflowStatus) {
+        let Some(record) = self.workflow_runs.get(id) else {
+            return;
+        };
+        let workflow = lock(&record).run.workflow.clone();
+        self.update_session_marks(id, |marks| {
+            marks.workflow = Some(WorkflowSummary { workflow, status });
+        });
+    }
+
+    fn start_queued_workflows(&self) {
+        let Some(state) = self.me.upgrade() else {
+            return;
+        };
+        let max = self.settings().workflow.max_concurrent_runs.max(1) as usize;
+        loop {
+            // Chosen and marked running under the queue's lock, so two ends start one each.
+            let next = {
+                let mut queue = lock(&self.workflow_runs.queue);
+                if self.workflow_runs.running().len() >= max {
+                    return;
+                }
+                let Some(next) = queue.pop_front() else {
+                    return;
+                };
+                if let Some(record) = self.workflow_runs.get(next.session.id()) {
+                    lock(&record).run.status = WorkflowStatus::Running;
+                }
+                next
+            };
+            let id = next.session.id().to_string();
+            self.mark_workflow(&id, WorkflowStatus::Running);
+            // Its wall time starts now, not when it was asked for.
+            next.guard.start();
+            next.runtime.spawn(watch(
+                Arc::clone(&state),
+                Arc::clone(&next.session),
+                next.events,
+                next.guard,
+            ));
+            if next.session.send(next.args).is_err() {
+                self.end_workflow(&next.session, WorkflowStatus::Failed);
+            }
+        }
+    }
+
+    /// An agent of run `id` waits for the lease `holder` has, or (`None`) got it.
+    pub(crate) fn workflow_agent_waits(&self, id: &str, agent: &str, holder: Option<&str>) {
+        let Some(record) = self.workflow_runs.get(id) else {
+            return;
+        };
+        let event = {
+            let mut record = lock(&record);
+            let shown = record.agent(agent).map(|a| {
+                let base = a.label.split(" (waiting for lease: ").next();
+                (base.unwrap_or_default().to_string(), a.model.clone())
+            });
+            let (label, model) = shown.unwrap_or_default();
+            match holder {
+                Some(holder) => {
+                    record.waiting.insert(agent.to_string(), holder.to_string());
+                    let waits = format!("{WAITING}{holder}");
+                    WorkflowEvent::AgentQueued {
+                        agent_id: agent.to_string(),
+                        label: if label.is_empty() || label.starts_with(WAITING) {
+                            waits
+                        } else {
+                            format!("{label} ({waits})")
+                        },
+                        profile: None,
+                    }
+                }
+                None => {
+                    record.waiting.remove(agent);
+                    WorkflowEvent::AgentStarted {
+                        agent_id: agent.to_string(),
+                        model,
+                    }
+                }
+            }
+        };
+        self.workflow_report(id, event);
+    }
+
     /// Ends the run with `status` and cancels its root and agents. False when it was over.
     pub(crate) fn end_workflow(&self, session: &Session, status: WorkflowStatus) -> bool {
         let id = session.id().to_string();
@@ -219,7 +379,7 @@ impl DaemonState {
         };
         let (agents, workflow, parent) = {
             let record = lock(&record);
-            if record.run.status != WorkflowStatus::Running {
+            if !live(record.run.status) {
                 return false;
             }
             let agents: Vec<String> = record
@@ -232,15 +392,24 @@ impl DaemonState {
                 .collect();
             (agents, record.run.workflow.clone(), record.parent.clone())
         };
-        self.workflow_report(&id, WorkflowEvent::RunFinished { status });
-        // A completed run's agents are done with; any other end cancels what still works.
+        // Nothing starts and no call is made from here on, then the agents are reported and
+        // cancelled. A completed run's agents are done with.
         if status != WorkflowStatus::Completed {
-            session.stop();
+            lock(&self.workflow_runs.queue).retain(|pending| pending.session.id() != id);
+            session.cancel_workflow();
             for agent in agents {
-                // An agent that ended meanwhile refuses, which is as good.
-                let _ = session.cancel_agent(&agent);
+                self.workflow_report(
+                    &id,
+                    WorkflowEvent::AgentFinished {
+                        agent_id: agent,
+                        status,
+                        tokens: 0,
+                        cost_usd: None,
+                    },
+                );
             }
         }
+        self.workflow_report(&id, WorkflowEvent::RunFinished { status });
         if let Some(parent) = parent.and_then(|parent| self.session(&parent)) {
             // The name is a listed package's and the rest is the daemon's: nothing the run wrote.
             parent.report_workflow_end(&format!(
@@ -250,6 +419,7 @@ impl DaemonState {
         self.update_session_marks(&id, |marks| {
             marks.workflow = Some(WorkflowSummary { workflow, status });
         });
+        self.start_queued_workflows();
         true
     }
 }
@@ -262,7 +432,7 @@ pub(crate) async fn watch(
     guard: Arc<imperium_engine::WorkflowGuard>,
 ) {
     let id = session.id().to_string();
-    let wall = tokio::time::sleep_until(guard.deadline.into());
+    let wall = tokio::time::sleep_until(guard.start().into());
     tokio::pin!(wall);
     loop {
         let event = tokio::select! {

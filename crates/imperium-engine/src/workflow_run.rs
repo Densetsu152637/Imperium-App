@@ -4,9 +4,9 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The most characters of a phase or log line a program reports.
 pub const WORKFLOW_TEXT_CHARS: usize = 2000;
@@ -29,7 +29,10 @@ pub struct WorkflowGuard {
     pub limit: u32,
     pub max_agents: u32,
     pub budget_tokens: u64,
-    pub deadline: Instant,
+    wall: Duration,
+    /// Set when the run starts: a queued run's wall time does not run.
+    deadline: OnceLock<Instant>,
+    halted: AtomicBool,
     started: AtomicU32,
     running: AtomicU32,
     tokens: AtomicU64,
@@ -65,7 +68,7 @@ impl WorkflowGuard {
         limit: u32,
         max_agents: u32,
         budget_tokens: u64,
-        deadline: Instant,
+        wall: Duration,
         sink: WorkflowSink,
     ) -> Self {
         Self {
@@ -74,7 +77,9 @@ impl WorkflowGuard {
             limit,
             max_agents,
             budget_tokens,
-            deadline,
+            wall,
+            deadline: OnceLock::new(),
+            halted: AtomicBool::new(false),
             started: AtomicU32::new(0),
             running: AtomicU32::new(0),
             tokens: AtomicU64::new(0),
@@ -82,9 +87,30 @@ impl WorkflowGuard {
         }
     }
 
+    /// Starts the run's wall time, once, and says when it ends.
+    pub fn start(&self) -> Instant {
+        *self.deadline.get_or_init(|| Instant::now() + self.wall)
+    }
+
+    /// Stops the run for good: no agent starts and no model call is made after this.
+    pub fn halt(&self) {
+        self.halted.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn halted(&self) -> bool {
+        self.halted.load(Ordering::SeqCst)
+    }
+
     /// Why no further agent may start now, `None` when one may.
     fn refusal(&self) -> Option<String> {
-        if Instant::now() >= self.deadline {
+        if self.halted() {
+            return Some("the workflow run was stopped".into());
+        }
+        let Some(deadline) = self.deadline.get() else {
+            return Some("the workflow run is still queued".into());
+        };
+        if Instant::now() >= *deadline {
             return Some("the workflow run's wall time is used up".into());
         }
         if self.tokens.load(Ordering::SeqCst) >= self.budget_tokens {
@@ -150,18 +176,33 @@ fn parse_note(data: &str) -> Option<WorkflowNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn guard(limit: u32, max: u32, tokens: u64, wall: u64) -> Arc<WorkflowGuard> {
+        let guard = queued(limit, max, tokens, wall);
+        guard.start();
+        guard
+    }
+
+    fn queued(limit: u32, max: u32, tokens: u64, wall: u64) -> Arc<WorkflowGuard> {
         Arc::new(WorkflowGuard::new(
             "std:x".into(),
             false,
             limit,
             max,
             tokens,
-            Instant::now() + Duration::from_secs(wall),
+            Duration::from_secs(wall),
             Box::new(|_| {}),
         ))
+    }
+
+    #[test]
+    fn a_queued_or_stopped_run_starts_no_agent() {
+        let g = queued(8, 64, 100, 60);
+        assert!(g.admit().unwrap_err().contains("queued"));
+        g.start();
+        let _a = g.admit().unwrap();
+        g.halt();
+        assert!(g.admit().unwrap_err().contains("stopped"));
     }
 
     #[test]

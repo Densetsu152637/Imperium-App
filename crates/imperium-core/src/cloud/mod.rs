@@ -45,7 +45,8 @@ use tokio::task::JoinHandle;
 
 use crate::DaemonState;
 
-pub(crate) mod caps;
+pub(crate) mod account;
+mod caps;
 mod catalogue;
 mod log;
 mod money;
@@ -506,6 +507,8 @@ pub(crate) fn set_limits(state: &DaemonState, next: &CloudLimits) -> Result<(), 
             return Err(invalid("a cap is an amount of zero or more"));
         }
     }
+    // The account view shows the caps.
+    *lock(&state.cloud().usage) = None;
     caps::write(state, next).map_err(internal)
 }
 
@@ -533,6 +536,9 @@ pub(crate) async fn usage(
     state: Arc<DaemonState>,
     params: CloudUsageParams,
 ) -> Result<CloudUsageResult, ErrorObject> {
+    if params.group_by.as_deref() == Some(account::ACCOUNT_VIEW) {
+        return account::view(state, params).await;
+    }
     let key = stored_key(&state).ok_or_else(|| invalid(NOT_SIGNED_IN))?;
     if let Some((at, asked, answer)) = &*lock(&state.cloud().usage)
         && *asked == params
@@ -620,6 +626,11 @@ pub(crate) async fn sign_in_start(
     state: Arc<DaemonState>,
     params: CloudSignInStartParams,
 ) -> Result<CloudSignInStarted, ErrorObject> {
+    if !params.accepted_disclosure {
+        return Err(invalid(
+            "read and accept the Imperium Cloud disclosure before signing in",
+        ));
+    }
     if stored_key(&state).is_some() {
         return Err(invalid(
             "this computer is already signed in to Imperium Cloud: sign out first (`imperium \

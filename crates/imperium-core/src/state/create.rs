@@ -495,8 +495,30 @@ impl DaemonState {
         events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
     ) -> Result<String, String> {
-        self.wait_for_sent(session, events, timeout, None, false)
+        self.wait_for_turn_watched(session, events, timeout, true, |_, _| {})
             .await
+    }
+
+    /// [`DaemonState::wait_for_turn`], showing every event to `watch` (with whether it is the
+    /// root agent's). Unless `answer_questions`, a question is left for the user to answer.
+    pub(crate) async fn wait_for_turn_watched(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        answer_questions: bool,
+        watch: impl FnMut(bool, &SessionEvent) + Send,
+    ) -> Result<String, String> {
+        self.wait_turn(
+            session,
+            events,
+            timeout,
+            None,
+            false,
+            answer_questions,
+            watch,
+        )
+        .await
     }
 
     /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
@@ -505,10 +527,25 @@ impl DaemonState {
     pub(crate) async fn wait_for_sent(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+    ) -> Result<String, String> {
+        self.wait_turn(session, events, timeout, sent, last_only, true, |_, _| {})
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn wait_turn(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
         mut events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
         sent: Option<&str>,
         last_only: bool,
+        answer_questions: bool,
+        mut watch: impl FnMut(bool, &SessionEvent) + Send,
     ) -> Result<String, String> {
         let mut reply = String::new();
         let every = crate::turn_watch::RECONCILE_EVERY;
@@ -543,6 +580,7 @@ impl DaemonState {
                     }
                 };
                 let root = event.agent_id == ROOT_AGENT;
+                watch(root, &event.event);
                 match event.event {
                     SessionEvent::PermissionRequested {
                         request_id,
@@ -555,7 +593,9 @@ impl DaemonState {
                     SessionEvent::QuestionsAsked {
                         request_id,
                         questions,
-                    } => answer_with_recommendations(session, request_id, &questions),
+                    } if answer_questions => {
+                        answer_with_recommendations(session, request_id, &questions)
+                    }
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
                     SessionEvent::ToolStarted { .. } if root && last_only => reply.clear(),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
@@ -2184,6 +2224,9 @@ impl DaemonState {
             session_id: id.clone(),
             schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
             run_now: options.run_now,
+            workflow: (options.kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND))
+            .then(|| self.me.clone()),
         }));
         if scheduled {
             session.set_always_unattended();

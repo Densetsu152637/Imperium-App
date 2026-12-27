@@ -276,6 +276,16 @@ impl Loop<'_> {
             // Only a message still marked as typed takes its offer.
             .filter(|_| user_typed);
         root.set_workflow_offer(None);
+        // A stopped or cancelled workflow run takes no further message.
+        if shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            self.cancel_unstarted(&text, &attachments);
+            return Ok(());
+        }
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;

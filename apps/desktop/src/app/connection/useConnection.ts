@@ -1,6 +1,7 @@
 // The window's connection to the daemon: `connect` finds the daemon, wires its notifications to
 // the window's state and restores what was running; `useAutoConnect` connects when the window mounts.
 
+import { watchCloudBalance } from "./cloudBalance";
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import type { EnvironmentInfo, SessionEventParams } from "@imperium/protocol";
@@ -42,6 +43,7 @@ function listen(client: DaemonClient, sinks: ConnectionSinks, memory: Connection
   const handlers = notificationHandlers({ ...sinks, ...memory, client, live, onSessionEvent: events.push });
   client.onNotification((notification) => handlers.get(notification.method)?.(notification.params));
   client.onClose(lost);
+  if (!sinks.isDetached) watchCloudBalance(client, sinks.settingsRef, live);
   return events;
 }
 

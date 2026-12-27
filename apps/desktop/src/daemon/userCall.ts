@@ -152,6 +152,11 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "cloud.sign_in_start",
+  "cloud.sign_in_poll",
+  "cloud.sign_out",
+  "cloud.set_limits",
+  "cloud.open_top_up",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",
