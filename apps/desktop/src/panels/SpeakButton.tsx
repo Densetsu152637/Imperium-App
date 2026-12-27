@@ -4,6 +4,7 @@ import { Square, Volume2 } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { IconButton } from "../components/IconButton";
 import { isReading, messageKey, player } from "../sessions/player";
+import { SpeechConsentCard } from "./SpeechConsentCard";
 
 export function SpeakButton({ event, text }: { event: number | undefined; text: string }) {
   const state = useSyncExternalStore(player.subscribe, player.state);
@@ -19,6 +20,7 @@ export function SpeakButton({ event, text }: { event: number | undefined; text: 
         className={playing ? "message-action speak playing" : "message-action speak"}
         onClick={() => (playing ? player.stop() : void player.play({ key, texts: [text] }))}
       />
+      <SpeechConsentCard readingKey={key} />
       {state.failed?.key === key && (
         <span className="speak-failed muted" role="alert">
           {state.failed.message}

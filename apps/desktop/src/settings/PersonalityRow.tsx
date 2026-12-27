@@ -8,6 +8,7 @@ import type { DaemonClient } from "@imperium/client";
 import { player } from "../sessions/player";
 import { SpeakingAnnouncer } from "../components/SpeakingAnnouncer";
 import { PERSONALITY_PREVIEW, PREVIEW_SENTENCE, voicePicker } from "../sessions/voiceOptions";
+import { SpeechConsentCard } from "../panels/SpeechConsentCard";
 
 /** The player's key for this row's preview. */
 
@@ -155,6 +156,7 @@ function PersonalityVoiceRow({
           {shown} ({entry.key}) {!personality && <span>Choose a personality to preview its voice. </span>}
           {failed && <span role="alert">{failed}</span>}
           <SpeakingAnnouncer only={PERSONALITY_PREVIEW} />
+          <SpeechConsentCard readingKey={PERSONALITY_PREVIEW} />
         </>
       }
       sub
