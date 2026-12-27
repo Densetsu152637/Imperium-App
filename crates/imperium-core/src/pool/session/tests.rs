@@ -286,3 +286,28 @@ fn a_cancel_that_comes_while_a_task_is_prepared_is_kept() {
     drop(preparing);
     assert!(lock(&sessions.preparing).is_empty());
 }
+
+#[test]
+fn tasks_being_prepared_count_towards_the_most_it_takes() {
+    let sessions = Arc::new(Sessions::default());
+    let (out, _replies) = mpsc::unbounded_channel();
+    let attach = Attach {
+        id: 1,
+        out,
+        heard: Arc::new(Mutex::new(Instant::now())),
+    };
+    // All noted first, as their frames arrive before any of them is looked at.
+    let preparing: Vec<_> = (0..MAX_TASKS + 5)
+        .map(|n| sessions.prepare("peer", &n.to_string(), 1))
+        .collect();
+    let taken = (0..preparing.len())
+        .filter(|n| {
+            let start = PoolSessionStart {
+                task_id: n.to_string(),
+                ..PoolSessionStart::default()
+            };
+            sessions.reattach("peer", &start, &attach) == Ok(false)
+        })
+        .count();
+    assert_eq!(taken, MAX_TASKS);
+}

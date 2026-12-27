@@ -238,6 +238,8 @@ pub(super) struct Sessions {
 struct Preparation {
     epoch: AtomicU64,
     cancelled: AtomicBool,
+    /// It holds one of the [`MAX_TASKS`] places; set and read under the `tasks` lock.
+    admitted: AtomicBool,
 }
 
 /// Holds a task's place among those being prepared until it is dropped.
@@ -316,10 +318,9 @@ impl Sessions {
         attach: &Attach,
     ) -> Result<bool, String> {
         let tasks = lock(&self.tasks);
-        let Some(task) = tasks.get(&(peer.to_string(), start.task_id.clone())) else {
-            if tasks.len() >= MAX_TASKS {
-                return Err("this computer holds as many tasks as it takes".into());
-            }
+        let key = (peer.to_string(), start.task_id.clone());
+        let Some(task) = tasks.get(&key) else {
+            self.admit(&tasks, &key)?;
             return Ok(false);
         };
         if task.epoch != start.epoch {
@@ -331,6 +332,29 @@ impl Sessions {
         }
         task.attach(attach.id, attach.out.clone(), Arc::clone(&attach.heard));
         Ok(true)
+    }
+
+    /// Gives a task to be prepared one of the places, or refuses it before any work is done
+    /// for it: those being prepared count like those held.
+    fn admit(&self, tasks: &HashMap<Key, Arc<Task>>, key: &Key) -> Result<(), String> {
+        let preparing = lock(&self.preparing);
+        let coming = preparing
+            .iter()
+            .filter(|(key, state)| {
+                state.admitted.load(Ordering::SeqCst) && !tasks.contains_key(*key)
+            })
+            .count();
+        let own = preparing.get(key);
+        if own.is_some_and(|state| state.admitted.load(Ordering::SeqCst)) {
+            return Err("the task is already being prepared".into());
+        }
+        if tasks.len() + coming >= MAX_TASKS {
+            return Err("this computer holds as many tasks as it takes".into());
+        }
+        if let Some(state) = own {
+            state.admitted.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     /// Starts the task in `place`. It and its folders last until it is cancelled or orphaned.
