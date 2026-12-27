@@ -109,6 +109,12 @@ impl Connection {
                             self.user_only_widening(false, "approve a schedule")?;
                         }
                     }
+                    // A download the user consents to is answered by the user, not a phone.
+                    if self.state.approvals().list().iter().any(|approval| {
+                        approval.id == params.id && approval.kind == crate::cas_setup::APPROVAL_KIND
+                    }) {
+                        self.user_only("answer the maths tool's setup")?;
+                    }
                     // A paired phone may approve or decline a reply, not write its text.
                     if params.text.is_some() && self.allowed.is_some() {
                         return Err(ErrorObject::new(
