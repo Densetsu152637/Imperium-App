@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use imperium_tools::runtime::{RunFuture, sh_quote};
 use imperium_tools::{
-    Invocation, ProcessSpec, Remote, RunOutput, Runner, ToolError, Workspace, file_digest, move_text,
+    Invocation, ProcessSpec, Remote, RunOutput, Runner, ToolError, Workspace, file_digest,
+    move_text,
 };
 
 /// Records every process it is asked to run and answers with `stdout`.

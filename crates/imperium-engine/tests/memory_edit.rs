@@ -383,7 +383,10 @@ async fn write(
 ) -> Vec<SessionEvent> {
     let calls = steps.len();
     // Every edit made here is of an entry the user confirmed.
-    let edits = steps.iter().filter(|(tool, _)| *tool == "memory_edit").count();
+    let edits = steps
+        .iter()
+        .filter(|(tool, _)| *tool == "memory_edit")
+        .count();
     let url = model(steps, Default::default()).await;
     let policy = if allowed == Allowed::Auto {
         WritePolicy::Auto

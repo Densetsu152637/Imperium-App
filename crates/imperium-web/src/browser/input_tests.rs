@@ -326,7 +326,11 @@ async fn typing_and_key_chords_go_into_the_focused_input() {
 }
 
 /// The call as the engine makes it after the user approved it: judged live, then run.
-async fn approved_call(tools: &BrowserTools, name: &str, arguments: Value) -> Result<String, String> {
+async fn approved_call(
+    tools: &BrowserTools,
+    name: &str,
+    arguments: Value,
+) -> Result<String, String> {
     let live = tools.check_live(name, &arguments.to_string()).await?;
     assert!(live.fresh && live.check.ask, "{name} is asked about");
     call(tools, name, arguments).await
