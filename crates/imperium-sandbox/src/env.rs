@@ -85,6 +85,7 @@ const LAUNCHER: &[&str] = &[
     "DOCKER_",
     "PODMAN_",
     "CONTAINER_",
+    "CONTAINERS_",
     "XDG_",
     "SSL_",
 ];
@@ -183,6 +184,8 @@ mod granted_tests {
             "PATH",
             "LD_PRELOAD",
             "DOCKER_HOST",
+            "CONTAINERS_CONF",
+            "CONTAINERS_CONF_OVERRIDE",
             "https_proxy",
             "A=B",
             "",

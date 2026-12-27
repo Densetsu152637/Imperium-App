@@ -4,4 +4,9 @@ export type BlockedCall = { id: string, tool: string,
 /**
  * With secrets redacted.
  */
-arguments: string, reason: string, at_ms: number, };
+arguments: string, reason: string, at_ms: number, 
+/**
+ * Whether `arguments` is the whole call, neither cut nor redacted. Only such a call can be
+ * approved: the yes covers every byte of it.
+ */
+complete: boolean, };

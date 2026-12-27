@@ -96,7 +96,12 @@ impl Blocks {
 
     /// The user's yes to one listed call: it runs once. Whether the list held it.
     pub(super) fn approve_once(&mut self, id: &str) -> bool {
-        let Some(at) = self.recent.iter().position(|known| known.id == id) else {
+        // A call the user could not read whole is not approved.
+        let Some(at) = self
+            .recent
+            .iter()
+            .position(|known| known.id == id && known.complete)
+        else {
             return false;
         };
         self.recent.remove(at);
@@ -354,10 +359,12 @@ impl Agent {
             let mut guard = lock(&self.shared.auto_guard);
             // A block is an answer: it ends a run of errors.
             guard.allowed();
+            let redacted = imperium_api::secrets::redact(input);
             guard.blocks.record(BlockedCall {
+                complete: redacted == input && input.chars().count() <= MAX_LISTED_ARGUMENTS,
                 id: block_id(tool, input),
                 tool: tool.to_string(),
-                arguments: truncate(&imperium_api::secrets::redact(input), MAX_LISTED_ARGUMENTS),
+                arguments: truncate(&redacted, MAX_LISTED_ARGUMENTS),
                 reason: imperium_api::secrets::redact(&reason).into_owned(),
                 at_ms: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -471,7 +478,19 @@ mod tests {
             arguments: String::new(),
             reason: String::new(),
             at_ms: 0,
+            complete: true,
         }
+    }
+
+    #[test]
+    fn a_call_not_listed_whole_cannot_be_approved() {
+        let mut blocks = Blocks::default();
+        blocks.record(BlockedCall {
+            complete: false,
+            ..blocked_call("cut".into())
+        });
+        assert!(!blocks.approve_once("cut"));
+        assert!(!blocks.take_once("cut"));
     }
 
     #[test]
