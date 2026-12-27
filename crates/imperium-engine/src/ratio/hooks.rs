@@ -227,6 +227,18 @@ impl CompactChoice {
 pub struct ReviewChoice {
     pub require: bool,
     pub instructions: Option<String>,
+    /// What to do with a subagent's report; `None` leaves it to the engine.
+    pub decision: Option<ReviewDecision>,
+}
+
+/// What the review hook says to do with a subagent's report. Retries stay within the engine's
+/// own limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewDecision {
+    Accept,
+    Retry,
+    Stop,
 }
 
 /// What a spawn is about to be started with.
@@ -297,6 +309,7 @@ pub trait ProfileHook {
             value: ReviewChoice {
                 require: required,
                 instructions: None,
+                decision: None,
             },
             notice: None,
         }

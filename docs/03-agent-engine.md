@@ -2883,7 +2883,7 @@ calls each hook from its own call site as that site is wired, and until then beh
 |---|---|---|---|
 | `hook_compact` | `tokens: Int, window: Int` | `{ at_tokens? }` | engine default |
 | `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int` | `{ model?, location?, tokens? }` | engine default |
-| `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions? }` | engine default |
+| `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions?, decision? }` | engine default |
 | `hook_tool` | `tool, arguments: Untrusted<Str>` | `"keep"`, `"hide"` or `"deny"` | the call is denied |
 
 - Hooks are pure. A package whose hook can make any effect or use package state does not load, and
@@ -2905,3 +2905,12 @@ it, and the hook can only move compaction earlier in effect. An early compaction
 leaves the request as it is, and is not tried again before two more messages. A hook that fails, times
 out or answers out of range leaves the default, with one notice a turn. Native sessions and packages
 without the hook compact as before.
+
+### Review and retry of a subagent's report
+
+When a subagent of a session with a pinned profile reports, `hook_review(summary, required)` may answer
+`decision`: `accept` (no retry), `retry` or `stop` (not accepted, not retried). `required` says whether the
+engine itself would retry. A retry goes through the same route checks and budgets as escalation, and
+never more than `routing.escalation_attempts` or 3 times, whichever is lower. `require: true` on a report
+the engine would not retry adds a request for a critic pass, with `instructions`, to the report. A hook
+that fails leaves `routing.escalation_attempts` as it works without one, with a notice.

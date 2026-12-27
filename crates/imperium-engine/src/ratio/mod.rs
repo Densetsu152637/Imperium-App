@@ -131,7 +131,7 @@ pub use harness::{
 };
 pub use hooks::{
     CompactChoice, EngineDefaults, HOOKS_VERSION, HookKind, HookLimits, Hooked, Hooks, PinnedHooks,
-    ProfileHook, ReviewChoice, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
+    ProfileHook, ReviewChoice, ReviewDecision, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
