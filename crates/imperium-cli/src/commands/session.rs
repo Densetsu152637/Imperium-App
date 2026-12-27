@@ -107,6 +107,9 @@ pub(crate) enum SessionCommand {
         env: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        /// Send the Git project's files too (needs the `handover.files` setting on both sides).
+        #[arg(long, conflicts_with = "no_files")]
+        files: bool,
         /// Leave the files behind.
         #[arg(long)]
         no_files: bool,
@@ -116,6 +119,16 @@ pub(crate) enum SessionCommand {
     },
     /// Bring a handed-over session back to this computer.
     BringBack { session_id: String },
+    /// Show what the files that came back would change in your folder, and apply them.
+    ReturnedFiles {
+        session_id: String,
+        /// Write the merged changes into the folder.
+        #[arg(long, conflicts_with = "accept_held")]
+        apply: bool,
+        /// Also take changes to files that alter how Git behaves (`.gitattributes` and such).
+        #[arg(long)]
+        accept_held: bool,
+    },
     /// Delete a bundle that is still on the daemon's machine, by its file name.
     BundleRemove { name: String },
     /// Stop and forget a session so it does not continue after a restart.
@@ -180,24 +193,26 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             session_id,
             env,
             model,
+            files,
             no_files,
             yes,
-        } => {
-            // Project files are not sent yet, with or without the flag.
-            let _ = no_files;
-            session::handover::continue_on(
-                HandoverParams {
-                    session_id,
-                    remote: Some(target),
-                    environment_id: env,
-                    model,
-                    token: None,
-                    files: false,
-                },
-                yes,
-            )
-        }
+        } => session::handover::continue_on(
+            HandoverParams {
+                session_id,
+                remote: Some(target),
+                environment_id: env,
+                model,
+                token: None,
+                files: files && !no_files,
+            },
+            yes,
+        ),
         SessionCommand::BringBack { session_id } => session::handover::bring_back(session_id),
+        SessionCommand::ReturnedFiles {
+            session_id,
+            apply,
+            accept_held,
+        } => session::handover::returned_files(session_id, apply, accept_held),
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

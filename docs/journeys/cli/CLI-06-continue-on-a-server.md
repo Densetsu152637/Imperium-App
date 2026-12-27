@@ -10,6 +10,11 @@ server takes hand-overs, and an idle session `<id>`.
 | 3 | Bring it back | Run `imperium session bring-back <id>` | The session is here again with the messages from there and a notice naming the computer and any hosted provider used there, the files that stay there are listed, and a question asks whether to erase the other copy. |
 | 4 | Keep or erase | Answer `n`, or `y` | `its copy there was kept`, or `erased`. |
 
+With `handover.files` on both sides, add `--files` to steps 1 and 2: the preview counts the files
+that go and lists those that stay. After step 3, `imperium session returned-files <id>` lists what
+applying would change in the folder, and `--apply` writes it. `--accept-held` first takes changes to
+`.gitattributes`, `.gitmodules` or `.lfsconfig`.
+
 ## Error cases
 
 - A running turn, an open question, queued messages, a terminal, a background command or a watched
@@ -27,3 +32,4 @@ copy.
 ## What changed
 
 - 2026-12-27 Hand-over to a server added the commands. The journey is unwalked.
+- 2026-12-27 Added the project files and `returned-files`. Unwalked.
