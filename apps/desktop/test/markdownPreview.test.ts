@@ -357,3 +357,26 @@ test("each top-level block carries its source line", () => {
   const safe = sanitizeTree(tree("# One\n\nTwo\n\n- three\n\n```\nfour\n```\n"), PREFIX);
   assert.deepEqual(blockLines(safe), [1, 3, 5, 7]);
 });
+
+test("the time bound starts when the worker is running, not while it loads", async () => {
+  let started = (): void => {};
+  let sent = { id: 0 };
+  const worker: WorkerLike = {
+    ready: new Promise((resolve) => (started = resolve)),
+    postMessage: (message) => (sent = message as { id: number }),
+    terminate: () => {},
+    onmessage: null,
+  };
+  const host = createParseHost(() => worker, 20);
+  const answer = host.parse("# a", "p-");
+  // Longer than the bound: nothing is refused while the worker's code loads.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const result: ParseResult = { kind: "tree", tree: { type: "root", children: [] } };
+  worker.onmessage!({ data: { id: sent.id, result } });
+  assert.deepEqual(await answer, result);
+  // Once it runs, a parse that does not answer is ended.
+  const stuck = host.parse("# b", "p-");
+  started();
+  assert.equal((await stuck)?.kind, "too-complex");
+  host.dispose();
+});

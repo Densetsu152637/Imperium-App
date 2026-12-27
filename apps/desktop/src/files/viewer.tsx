@@ -10,7 +10,7 @@ import { Compartment, EditorState, StateEffect, StateField, type Extension } fro
 import { Decoration, EditorView, highlightSpecialChars, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { gotoLine, openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import { closeSearchPanel, gotoLine, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { classHighlighter } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 
@@ -58,6 +58,16 @@ const mode = new Compartment();
 const layout = new Compartment();
 const layoutExtensions = (wrap: boolean, tabSize: number): Extension[] => [EditorState.tabSize.of(tabSize), wrap ? EditorView.lineWrapping : []];
 
+/**
+ * Escape in the text with Find open closes it. CodeMirror's Esc-then-Tab rule only sees an Escape
+ * no key binding took, so arm it here too (for its own two seconds); false with no Find open.
+ */
+function closeSearchThenTabLeaves(view: EditorView): boolean {
+  if (!closeSearchPanel(view)) return false;
+  view.setTabFocusMode(2000);
+  return true;
+}
+
 /** What depends on whether the file may be edited. */
 function modeExtensions(editable: boolean, label: string, leave: () => boolean): Extension[] {
   const attributes = EditorView.contentAttributes.of({ tabindex: "0", "aria-readonly": String(!editable), "aria-label": label });
@@ -66,7 +76,7 @@ function modeExtensions(editable: boolean, label: string, leave: () => boolean):
     return [EditorState.readOnly.of(true), EditorView.editable.of(false), attributes, keymap.of(searchKeymap), keymap.of([{ key: "Escape", run: leave }])];
   }
   // Tab indents; Esc then Tab leaves the editor (CodeMirror's own rule), and F6 leaves it at once.
-  return [attributes, keymap.of([{ key: "F6", run: leave }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
+  return [attributes, keymap.of([{ key: "F6", run: leave }, { key: "Escape", run: closeSearchThenTabLeaves }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
 }
 
 const lint = new Compartment();
