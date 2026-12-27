@@ -1233,3 +1233,53 @@ async fn a_task_that_has_run_cannot_be_deleted_by_a_proposal() {
     assert_eq!(code, codes::FORBIDDEN);
     assert!(message.contains("has run"), "{message}");
 }
+
+#[tokio::test]
+async fn a_task_for_an_agent_is_the_users_alone_and_says_when_it_is_not_delivered() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "");
+    let env = environment(&daemon, &home, "Work", false);
+    // Added but never started.
+    let agent = daemon
+        .environments()
+        .add_agent(&env.id, "Planner", None)
+        .unwrap();
+    let mut connection = user(&daemon);
+    let task = with(task_in(&env.id), &json!({"to_agent": agent.id}));
+
+    let by_agent = json!({"task": task, "as_agent": true});
+    assert!(call(&mut connection, "schedules.create", by_agent).is_err());
+    for changes in [
+        json!({"to_agent": "Planner"}),
+        json!({"model": "fake:other"}),
+    ] {
+        let task = with(task.clone(), &changes);
+        assert!(call(&mut connection, "schedules.create", json!({"task": task})).is_err());
+    }
+    let made = call(&mut connection, "schedules.create", json!({"task": task})).unwrap();
+    let id = made["task"]["id"].clone();
+    assert_eq!(made["task"]["to_agent"], agent.id.as_str());
+
+    let row = |connection: &mut Connection| {
+        let found = rows(connection).into_iter().find(|row| row["id"] == id);
+        found.unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while row(&mut connection)["last_outcome"] != "not_delivered" {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the run is recorded");
+    assert!(daemon.sessions().is_empty());
+
+    call(
+        &mut connection,
+        "environments.agent_update",
+        json!({"environment_id": env.id, "agent_id": agent.id, "permission_mode": "full"}),
+    )
+    .unwrap();
+    assert!(row(&mut connection)["task"]["approved_hash"].is_null());
+    call(&mut connection, "schedules.delete", json!({"id": id})).unwrap();
+    assert!(rows(&mut connection).iter().all(|row| row["id"] != id));
+}
