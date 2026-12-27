@@ -1,6 +1,7 @@
 //! The project files that decide what code a language server runs: build scripts, manifests and
 //! tool configuration. A change to one, not made by the user's own save, pauses the servers.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 /// A walk stops here; a larger project is compared over the files found first.
@@ -120,7 +121,15 @@ fn loaded(root: &Path, modules: &[PathBuf], plugins: &[String], found: &mut Vec<
         std::iter::once(modules.join("typescript").join("lib"))
             .chain(plugins.iter().map(|name| modules.join(name)))
     });
-    let mut folders: Vec<PathBuf> = packages.collect();
+    let mut packages: Vec<PathBuf> = packages.collect();
+    // Sorted, so that the same link stands for a folder at every walk.
+    packages.sort();
+    // Many links may lead to one folder (pnpm): its files are listed, and read, once.
+    let mut listed = HashSet::new();
+    let mut folders: Vec<PathBuf> = packages
+        .into_iter()
+        .filter(|folder| std::fs::canonicalize(folder).is_ok_and(|real| listed.insert(real)))
+        .collect();
     while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;
@@ -167,6 +176,27 @@ mod tests {
         ] {
             assert!(found.iter().any(|file| file == Path::new(path)), "{path}");
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_compiler_linked_by_many_packages_is_listed_once() {
+        let root = std::env::temp_dir().join(format!("lsp-linked-{}", std::process::id()));
+        let store = root.join(".store/typescript/lib");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("tsserver.js"), "a").unwrap();
+        for package in ["a", "b", "c"] {
+            let modules = root.join(package).join("node_modules");
+            std::fs::create_dir_all(&modules).unwrap();
+            std::os::unix::fs::symlink(root.join(".store/typescript"), modules.join("typescript"))
+                .unwrap();
+        }
+        let found = scan(&root);
+        let compiler = found
+            .iter()
+            .filter(|file| file.ends_with("node_modules/typescript/lib/tsserver.js"));
+        assert_eq!(compiler.count(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

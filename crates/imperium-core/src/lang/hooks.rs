@@ -90,14 +90,17 @@ fn thaw(state: &DaemonState) {
     }
 }
 
-/// Starts the parked servers of projects that overlap `root`; the gate still decides.
-fn unpark(state: &Arc<DaemonState>, root: &Path) {
+/// Starts the parked servers of projects that overlap `root`; the gate still decides. `rested`
+/// includes those the idle rule or the server limit stopped, which otherwise wait for their files.
+fn unpark(state: &Arc<DaemonState>, root: &Path, rested: bool) {
     let parked: Vec<_> = {
         let mut inner = state.lang.lock();
         let keys: Vec<Key> = inner
             .parked
             .keys()
             .filter(|key| overlaps(&key.0, root))
+            .filter(|key| rested || !inner.resting.contains(*key))
+            .filter(|key| inner.parked.get(*key).is_some_and(|docs| !docs.is_empty()))
             .cloned()
             .collect();
         keys.into_iter()
@@ -157,7 +160,11 @@ pub(super) fn paused(state: &DaemonState, root: &Path) -> Option<LangPaused> {
 /// Pauses `root` when a build file differs from what was accepted. Run before anything is
 /// forwarded to a server, before a start and after a command.
 pub(super) fn sweep(state: &DaemonState, root: &Path) {
-    match guard::changed(&data(state), root) {
+    swept(state, root, guard::Read::All);
+}
+
+fn swept(state: &DaemonState, root: &Path, read: guard::Read) {
+    match guard::changed(&data(state), root, read) {
         Ok(files) if files.is_empty() => {}
         Ok(files) => pause(state, root, "the project's build files changed", files),
         Err(_) => halt(state, |key| key.0 == root),
@@ -187,9 +194,9 @@ pub(super) fn sweep_for_request(state: &DaemonState, root: &Path) {
         runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
     });
     if threaded {
-        tokio::task::block_in_place(|| sweep(state, root));
+        tokio::task::block_in_place(|| swept(state, root, guard::Read::Touched));
     } else {
-        sweep(state, root);
+        swept(state, root, guard::Read::Touched);
     }
 }
 
@@ -223,12 +230,12 @@ async fn poll(state: Weak<DaemonState>, cwd: PathBuf) {
             }
             projects_under(&inner, &cwd)
         };
-        let swept = tokio::task::spawn_blocking(move || {
+        let sweeping = tokio::task::spawn_blocking(move || {
             for project in &projects {
-                sweep(&state, project);
+                swept(&state, project, guard::Read::Touched);
             }
         });
-        if swept.await.is_err() {
+        if sweeping.await.is_err() {
             return;
         }
     }
@@ -238,6 +245,18 @@ struct Hook(Weak<DaemonState>);
 
 impl ProjectHook for Hook {
     fn before_write(&self, path: &Path) {
+        self.before_writes(&[path.to_path_buf()]);
+    }
+
+    fn before_writes(&self, paths: &[PathBuf]) {
+        // Before anything is read: most writes are of files no server runs.
+        let paths: Vec<&PathBuf> = paths
+            .iter()
+            .filter(|path| exec_files::affects_build(path))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
         let Some(state) = self.0.upgrade() else {
             return;
         };
@@ -248,16 +267,14 @@ impl ProjectHook for Hook {
         roots.sort();
         roots.dedup();
         for root in roots {
-            if let Ok(relative) = path.strip_prefix(&root)
-                && exec_files::affects_build(relative)
-            {
-                let file = relative.to_string_lossy().replace('\\', "/");
-                pause(
-                    &state,
-                    &root,
-                    "an agent is changing a build file",
-                    vec![file],
-                );
+            let files: Vec<String> = paths
+                .iter()
+                .filter_map(|path| path.strip_prefix(&root).ok())
+                .filter(|relative| exec_files::affects_build(relative))
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                .collect();
+            if !files.is_empty() {
+                pause(&state, &root, "an agent is changing a build file", files);
             }
         }
     }
@@ -332,7 +349,7 @@ impl ProjectHook for Hook {
         thaw(&state);
         // A test or a shutdown may end a command with no runtime left to start anything.
         if tokio::runtime::Handle::try_current().is_ok() {
-            unpark(&state, root);
+            unpark(&state, root, false);
         }
     }
 }
@@ -363,7 +380,7 @@ pub(crate) fn resume(state: &Arc<DaemonState>, params: &LangProjectParams) -> Re
     let root = Path::new(&params.path);
     state.lang_runtime(root)?;
     guard::resume(&data(state), root)?;
-    unpark(state, root);
+    unpark(state, root, true);
     Ok(())
 }
 
@@ -384,7 +401,7 @@ pub(crate) fn set_build_code(
     guard::set_build_code(&data(state), root, &params.server, params.enabled)?;
     // The choice is read at start, so the running server is started again.
     halt(state, |key| key.0 == root && key.1 == params.server);
-    unpark(state, root);
+    unpark(state, root, true);
     Ok(())
 }
 
@@ -484,5 +501,41 @@ mod tests {
             }
             assert!(guard::paused(&data(&state), &root).unwrap().is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn a_command_starts_what_it_stopped_and_leaves_what_rests() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let root = home.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let rested = (root.clone(), "typescript".to_owned());
+        let halted = (root.clone(), "rust".to_owned());
+        let file = root.join("a.ts");
+        {
+            let mut inner = state.lang.lock();
+            for key in [&rested, &halted] {
+                inner.parked.entry(key.clone()).or_default().insert(
+                    file.clone(),
+                    super::super::Doc {
+                        language: "typescript".to_owned(),
+                        text: String::new(),
+                        version: 1,
+                        tabs: 1,
+                    },
+                );
+            }
+            inner.resting.insert(rested.clone());
+        }
+        let hook = Hook(Arc::downgrade(&state));
+        hook.command_started(&root);
+        hook.command_ended(&root);
+        // Nothing has run since: the restart takes its buffers out of `parked` at once.
+        let inner = state.lang.lock();
+        assert!(inner.parked.contains_key(&rested));
+        assert!(!inner.parked.contains_key(&halted));
     }
 }

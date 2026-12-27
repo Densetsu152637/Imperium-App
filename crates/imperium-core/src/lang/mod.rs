@@ -82,6 +82,9 @@ struct Inner {
     hooked: bool,
     /// When a request last swept each project.
     swept: HashMap<PathBuf, Instant>,
+    /// The parked servers that the idle rule or the server limit stopped. A command does not
+    /// start these again; using one of their files does.
+    resting: std::collections::HashSet<Key>,
     /// The parked servers that are being started again.
     waking: std::collections::HashSet<Key>,
     /// The diagnostics tool can read this daemon's servers.
@@ -242,6 +245,9 @@ fn reap(state: &Arc<DaemonState>) {
                 .entry(key.clone())
                 .or_default()
                 .extend(docs.clone());
+            if idle && allowed.is_ok() && !stricter && ended.is_none() {
+                inner.resting.insert(key.clone());
+            }
         }
         drop(inner);
         stop(running);
@@ -370,6 +376,7 @@ async fn start(
             if let Some(mut running) = inner.running.remove(&key) {
                 let docs = std::mem::take(&mut running.docs);
                 if !docs.is_empty() {
+                    inner.resting.insert(key.clone());
                     inner.parked.entry(key).or_default().extend(docs);
                 }
                 evicted.push(running);
@@ -397,6 +404,7 @@ async fn start(
     {
         let mut inner = state.lang.lock();
         inner.failures.remove(&key);
+        inner.resting.remove(&key);
         inner.running.insert(
             key.clone(),
             Running {

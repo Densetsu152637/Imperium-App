@@ -463,4 +463,46 @@ mod tests {
             "one\ntwo\nz\n"
         );
     }
+
+    /// The writes under `.0`: other tests share the hook list.
+    struct Told(String, std::sync::Mutex<Vec<std::path::PathBuf>>);
+
+    impl crate::ProjectHook for Told {
+        fn before_write(&self, path: &std::path::Path) {
+            if path.to_string_lossy().contains(&self.0) {
+                self.1.lock().unwrap().push(path.to_path_buf());
+            }
+        }
+        fn command_started(&self, _: &std::path::Path) {}
+        fn command_ended(&self, _: &std::path::Path) {}
+    }
+
+    #[tokio::test]
+    async fn the_hooks_hear_of_both_files_of_a_move() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.path().join("b"), "z\n").unwrap();
+        let workspace = Workspace::new(dir.path()).unwrap();
+        let name = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let told = std::sync::Arc::new(Told(name, std::sync::Mutex::default()));
+        crate::add_project_hook(told.clone());
+        let call = Invocation::parse(
+            "move_text",
+            r#"{"source":"a","first_line":"two","last_line":"two","target":"b","anchor_line":"z","position":"after"}"#,
+        )
+        .unwrap();
+        let (source, target) = (text_digest(b"one\ntwo\n"), text_digest(b"z\n"));
+        move_text(&workspace, &call, Some(source), Some(target))
+            .await
+            .unwrap();
+        let told = told.1.lock().unwrap();
+        for file in ["a", "b"] {
+            assert!(told.iter().any(|path| path.ends_with(file)), "{file}");
+        }
+    }
 }
