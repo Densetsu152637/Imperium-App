@@ -7,7 +7,7 @@ import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentAgent, ScheduleListResult, ScheduleRow, ScheduleTaskFields } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
-import { wideningCaller } from "../../daemon/userCall";
+import { callGated, wideningCaller } from "../../daemon/userCall";
 
 /** The stored tasks for the agent's id, and the `[[schedules]]` entries that name its id or name. */
 export function schedulesFor(rows: ScheduleRow[], agent: Pick<EnvironmentAgent, "id" | "name">): ScheduleRow[] {
@@ -131,7 +131,7 @@ export function AgentSchedules({
   const report = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
   const load = useCallback(async () => {
     if (!client) return;
-    const listed = await client.call<ScheduleListResult>("schedules.list", {});
+    const listed = await callGated<ScheduleListResult>(client, "schedules.list", {});
     setRows(listed.schedules);
   }, [client]);
   useEffect(() => {

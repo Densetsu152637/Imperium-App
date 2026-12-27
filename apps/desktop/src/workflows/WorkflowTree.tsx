@@ -5,9 +5,10 @@
 import { useEffect, useState } from "react";
 
 import type { DaemonClient } from "@imperium/client";
-import type { WorkflowEventParams, WorkflowRun } from "@imperium/protocol";
+import type { SessionSummary, WorkflowEventParams, WorkflowRun } from "@imperium/protocol";
 import { EmptyState } from "@imperium/ui";
 
+import { turnCallerFor, wideningCaller } from "../daemon/userCall";
 import { modelName, useModelNames } from "../models/modelNames";
 import { AgentPlaceholder, AgentStatus } from "../panels/AgentRows";
 import { agentState, applyWorkflowEvent, applyWorkflowEvents, budgetUsed, cut, dotStatus, isLiveRun, missedEvents, type WorkflowView } from "./workflowRun";
@@ -68,11 +69,14 @@ function useWorkflowRun(client: DaemonClient | null, sessionId: string, round: n
 export function WorkflowTree({
   client,
   sessionId,
+  summary = null,
   openAgent = null,
   onOpen,
 }: {
   client: DaemonClient | null;
   sessionId: string;
+  /** The run's session, which says whether only the user may steer it. */
+  summary?: Pick<SessionSummary, "reaches_further"> | null;
   /** The agent whose log the main panel shows, if any. */
   openAgent?: string | null;
   onOpen?: (agentId: string) => void;
@@ -89,13 +93,17 @@ export function WorkflowTree({
   const { run, logs } = view;
   const stop = () => {
     setStopError(null);
-    client?.call("workflows.stop", { session_id: sessionId }).catch(() => setStopError("Could not stop the run."));
+    if (!client) return;
+    turnCallerFor(summary, wideningCaller(client), client)
+      .call("workflows.stop", { session_id: sessionId })
+      .catch(() => setStopError("Could not stop the run."));
   };
   // The daemon decides whether the run can resume, and asks the user where it must.
   const resume = () => {
     setResumeError(null);
-    client
-      ?.call("workflows.run", { workflow: run.workflow, resume: sessionId })
+    if (!client) return;
+    turnCallerFor(summary, wideningCaller(client), client)
+      .call("workflows.run", { workflow: run.workflow, resume: sessionId })
       .then(() => setRound((value) => value + 1))
       .catch((reason: unknown) => setResumeError(`Could not resume the run: ${reason instanceof Error ? reason.message : String(reason)}`));
   };

@@ -345,11 +345,10 @@ pub(crate) fn reload(state: &DaemonState) -> Result<(), String> {
     next.permissions = fresh.permissions;
     next.pets = fresh.pets;
     next.policy.personality = fresh.policy.personality;
-    // Running sessions judge rules and budgets from their own live copies.
-    state.budgets().set_settings(next.budgets.clone());
-    state.permissions().set_global(&next.permissions);
+    // `replace_settings` adds the team layer, so the live copies below are taken from its result:
+    // the files alone would forget the team's budgets and the alerts already sent for them.
     state.replace_settings(next);
-    // The budget book and the older rules and grants keep their own copies.
+    // Running sessions judge rules and budgets from the book's and the permissions' own copies.
     let settings = state.settings();
     state.budgets().set_settings(settings.budgets.clone());
     state.permissions().set_global(&settings.permissions);

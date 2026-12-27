@@ -164,7 +164,7 @@ export function AgentPage({ client, environmentId, session, ...rest }: Props) {
     if (!client) return;
     let live = true;
     const load = () =>
-      void agentActivity(client, { environment_id: environmentId, agent_id: agentId }).then(
+      void agentActivity(wideningCaller(client), { environment_id: environmentId, agent_id: agentId }).then(
         (entries) => live && setActivity(entries),
         (failure) => live && setError(`Could not load the activity: ${message(failure)}`),
       );

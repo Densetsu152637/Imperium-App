@@ -81,7 +81,9 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 180] = [
+const METHODS: [&str; 182] = [
+    "workflows.stop",
+    "environments.agent_activity",
     "notices.mark_read",
     "phone.devices",
     "remote.enable",
@@ -372,7 +374,19 @@ fn allowed(method: &str, params: &Value) -> bool {
             .is_some_and(user_only_setting)
             && params.is_object();
     }
+    if method == "workflows.run" {
+        return resumes_a_run(params);
+    }
     METHODS.contains(&method)
+}
+
+/// Whether `params` only resume a stopped workflow run. Starting a run (with a permission
+/// envelope, hosted models or a caller key) is not this command's.
+fn resumes_a_run(params: &Value) -> bool {
+    params.as_object().is_some_and(|fields| {
+        fields.get("resume").is_some_and(Value::is_string)
+            && fields.keys().all(|key| key == "workflow" || key == "resume")
+    })
 }
 
 #[tauri::command]
@@ -485,6 +499,27 @@ pub(crate) fn attached_to_local(attached: &str, local: &str) -> Result<(), Strin
     } else {
         Err("this window is attached to another imperium-core than the one on this computer's              local socket, and the app makes these calls only to its own: nothing was sent.              Make the change on the computer that daemon runs on"
             .into())
+    }
+}
+
+#[cfg(test)]
+mod workflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_is_stopped_and_resumed_but_not_started() {
+        assert!(allowed("workflows.stop", &serde_json::json!({"session_id": "s"})));
+        assert!(allowed("environments.agent_activity", &serde_json::json!({})));
+        let resume = serde_json::json!({"workflow": "w", "resume": "s"});
+        assert!(allowed("workflows.run", &resume));
+        for params in [
+            serde_json::json!({"workflow": "w"}),
+            serde_json::json!({"workflow": "w", "resume": null}),
+            serde_json::json!({"workflow": "w", "resume": "s", "permission_envelope_ref": "e"}),
+            serde_json::json!({"workflow": "w", "resume": "s", "hosted_strong": true}),
+        ] {
+            assert!(!allowed("workflows.run", &params), "{params}");
+        }
     }
 }
 

@@ -35,3 +35,29 @@ test("every call made as the user is one the native command makes", () => {
   assert.ok(seen > 30, `found only ${seen} calls`);
   assert.deepEqual(missing, []);
 });
+
+/** Methods the daemon answers only to the user: the window's own connection is refused them. */
+const USER_ONLY = [
+  "browser.sites_revoke",
+  "environments.agent_activity",
+  "notices.mark_read",
+  "remote.status",
+  "schedules.list",
+  "signing.pin",
+  "signing.pins",
+  "workflows.stop",
+];
+
+/** A call on a window connection that names its method as a literal. */
+const PLAIN = /\b(?:client|c)\??\s*\.call(?:<[^()]*>)?\(\s*"([a-z_.]+)"/g;
+
+test("no user-only method is called on the window's own connection", () => {
+  const found: string[] = [];
+  for (const file of readdirSync(SRC, { recursive: true, encoding: "utf8" })) {
+    if (!/\.tsx?$/.test(file)) continue;
+    for (const [, method] of readFileSync(`${SRC}${file}`, "utf8").matchAll(PLAIN)) {
+      if (USER_ONLY.includes(method!)) found.push(`${method} (${file})`);
+    }
+  }
+  assert.deepEqual(found, []);
+});
