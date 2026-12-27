@@ -5,6 +5,8 @@ use imperium_cloud_client::oauth::percent_encode;
 use imperium_config::{Config, Layer, MemorySecrets, Paths, SecretStore};
 use serde_json::json;
 
+use super::known::FIXED_NAMES;
+use imperium_config::CLOUD_KEY_SECRET;
 use super::*;
 
 /// What the passes of these tests look for: a folder and names that are nobody's, and `secret`
@@ -647,4 +649,42 @@ fn a_digest_that_starts_another_is_not_replaced_inside_it() {
     digests::stand_ins(&events).unwrap().apply(&mut text);
     assert_eq!(text.len(), "task ".len() + long.len(), "{text}");
     assert!(!text.contains(&long[16..]), "{text}");
+}
+
+/// A name that neither parses nor is reserved would be dropped without a word, its value never
+/// searched for.
+#[test]
+fn every_fixed_secret_name_is_one_that_is_loaded() {
+    for name in known::FIXED_NAMES {
+        assert!(
+            name.parse::<imperium_config::SecretName>().is_ok()
+                || imperium_config::reserved_secret(name),
+            "{name}"
+        );
+    }
+}
+
+/// The keychain cannot list what it holds, so every name of Imperium's own must be asked for.
+#[test]
+fn every_reserved_secret_is_loaded_from_a_store_that_cannot_list() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let device = state.devices().pair_for_tests(&"ab".repeat(32));
+    let reserved: Vec<String> = FIXED_NAMES
+        .iter()
+        .filter(|name| imperium_config::reserved_secret(name))
+        // The cloud's are loaded by their own reader.
+        .filter(|name| **name != CLOUD_KEY_SECRET)
+        .map(|name| name.to_string())
+        .chain([format!("imperium.remote.push.{device}")])
+        .collect();
+    let value = |index: usize| format!("reserved-value-number-{index}");
+    for (index, name) in reserved.iter().enumerate() {
+        let name = imperium_config::SecretName::internal_owned(name.clone()).unwrap();
+        state.secrets().store(&name, &value(index)).unwrap();
+    }
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    for (index, name) in reserved.iter().enumerate() {
+        assert!(known.is_in(&value(index)), "{name} is not searched for");
+    }
 }

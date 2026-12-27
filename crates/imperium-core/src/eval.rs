@@ -18,6 +18,8 @@ pub(crate) mod scored_suite;
 pub mod suite;
 mod task_scope;
 mod throwaway;
+pub mod trace;
+pub use throwaway::{run_sandbox_launcher_if_asked, set_sandbox_launcher};
 pub(crate) mod variant;
 mod workflow;
 

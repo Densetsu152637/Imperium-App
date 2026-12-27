@@ -136,9 +136,9 @@ async fn session<S: Frames>(
         first: Some(first),
         phone: (Arc::clone(&daemon), admission.device.clone()),
     };
-    // A bound ticket near its end is replaced, over the channel only this phone can read.
+    // A new bound ticket, over the channel only this phone can read.
     if let Some(ticket) = crate::remote::link::ticket_key(&daemon)
-        .and_then(|key| daemon.devices().ticket_for(&admission.device, &key, false))
+        .and_then(|key| daemon.devices().ticket_for(&admission.device, &key))
     {
         let notice = serde_json::json!({
             "jsonrpc": "2.0",
@@ -228,7 +228,7 @@ async fn handshake<S: Frames>(
     };
     let mut answer = serde_json::json!({ "device_id": id });
     if let Some(ticket) = crate::remote::link::ticket_key(daemon)
-        .and_then(|signing| devices.ticket_for(&id, &signing, true))
+        .and_then(|signing| devices.ticket_for(&id, &signing))
     {
         answer["ticket"] = serde_json::Value::String(ticket);
     }

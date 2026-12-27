@@ -1598,11 +1598,8 @@ impl Chat {
             SessionEvent::ModelChanged { .. }
             | SessionEvent::ContextCompacted { .. }
             | SessionEvent::QueueChanged { .. }
-            // Nothing sends these yet; a client that shows plan reviews or resolved requests
-            // handles them.
-            | SessionEvent::PermissionResolved { .. }
-            | SessionEvent::PlanReviewRequested { .. }
-            | SessionEvent::PlanReviewResolved { .. } => {}
+            // Nothing sends this yet; a client that shows resolved requests handles it.
+            | SessionEvent::PermissionResolved { .. } => {}
             // A model's words: printed as plain text, control characters dropped.
             SessionEvent::EscalationQuestion(asked) => {
                 println!("\n{tag}Consul asks: {}", plain(&asked.question));

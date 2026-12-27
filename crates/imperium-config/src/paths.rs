@@ -142,6 +142,8 @@ impl Paths {
             // Forwarded remote daemons: their tokens and loopback ports (`imperium remote`).
             self.data_dir.join("remotes"),
             self.data_dir.join("secrets.key"),
+            // The key a rekey is moving to, the live one after a crash in the middle of it.
+            self.data_dir.join("secrets.key.new"),
             self.data_dir.join("secrets.enc"),
             self.data_dir.join("secrets.lock"),
             // The sites the user granted the browser tools.

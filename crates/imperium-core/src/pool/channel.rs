@@ -34,6 +34,9 @@ pub(super) type Client = WebSocketStream<TlsStream<TcpStream>>;
 
 /// One WebSocket's binary messages, on either side of it.
 pub(super) trait Frames: Send + 'static {
+    /// Whether the frames travel through the internet relay and not the local network.
+    #[cfg(feature = "pool-relay")]
+    const OVER_RELAY: bool = false;
     /// Whether the frame was sent.
     fn send_frame(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send;
     /// The next frame, `None` when the connection ended or sent anything else.

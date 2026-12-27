@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::caps::Setup;
+use crate::planner::Budget;
 use crate::searxng_env::{Runner, SystemRunner, install_env};
 use crate::supervisor::{SideLoad, Supervisor};
 use crate::vllm_env::RunResult;
@@ -611,7 +612,7 @@ impl MediaSidecar {
                 .ok_or_else(|| SidecarError::Refused(format!("it has no pipeline {pipeline:?}")))?;
             // Never a language model's memory: without room the job is refused.
             if let Some(supervisor) = lock(&self.supervisor).upgrade() {
-                fits_ram(size.1, crate::speech::Room::room(&*supervisor).ram_bytes)?;
+                fits_room(size, crate::speech::Room::room(&*supervisor))?;
             }
             self.reserve(size.0, size.1);
             call(running, "pipeline.load", json!({"pipeline": pipeline})).await?;
@@ -636,32 +637,26 @@ impl MediaSidecar {
     }
 }
 
-/// Refuses a pipeline needing `need` bytes of RAM when `free` is all there is.
-fn fits_ram(need: u64, free: u64) -> Result<(), SidecarError> {
+/// Refuses a pipeline needing `vram` and `ram` bytes when `room` is all there is. Unified memory
+/// has no video memory of its own to run out of.
+fn fits_room((vram, ram): (u64, u64), room: Budget) -> Result<(), SidecarError> {
+    fits("memory", ram, room.ram_bytes)?;
+    if room.unified {
+        return Ok(());
+    }
+    fits("video memory", vram, room.vram_bytes)
+}
+
+fn fits(what: &str, need: u64, free: u64) -> Result<(), SidecarError> {
     if need <= free {
         return Ok(());
     }
     Err(SidecarError::Refused(format!(
-        "not enough memory for local speech: it needs about {} MiB and {} MiB is free beside \
+        "not enough {what} for local speech: it needs about {} MiB and {} MiB is free beside \
          the loaded models",
         need >> 20,
         free >> 20
     )))
-}
-
-#[cfg(test)]
-mod room_tests {
-    use super::*;
-
-    #[test]
-    fn a_pipeline_without_room_is_refused_with_the_missing_amount() {
-        fits_ram(2 << 30, 2 << 30).unwrap();
-        let why = fits_ram(2 << 30, 1 << 30).unwrap_err().to_string();
-        assert!(
-            why.contains("2048 MiB") && why.contains("1024 MiB"),
-            "{why}"
-        );
-    }
 }
 
 impl SideLoad for MediaSidecar {
@@ -693,4 +688,29 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn a_pipeline_without_room_is_refused_with_the_missing_amount() {
+        let room = |vram_bytes, ram_bytes| Budget {
+            vram_bytes,
+            ram_bytes,
+            unified: false,
+        };
+        fits_room((1 << 30, 2 << 30), room(1 << 30, 2 << 30)).unwrap();
+        // A GPU the models have filled, with RAM to spare.
+        let full = fits_room((1 << 30, 0), room(0, 64 << 30)).unwrap_err();
+        assert!(full.to_string().contains("video memory"), "{full}");
+        let why = fits_room((0, 2 << 30), room(0, 1 << 30))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            why.contains("2048 MiB") && why.contains("1024 MiB"),
+            "{why}"
+        );
+    }
 }

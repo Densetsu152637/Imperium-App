@@ -144,6 +144,9 @@ pub struct ProjectAgents {
     /// Each environment agent's launcher, by agent id. It outlives the agent's restarts, so the
     /// limits on the sessions it starts and the reports of sessions already running carry over.
     launchers: Mutex<HashMap<String, Arc<Launcher>>>,
+    /// The `[[projects]]` agents' launchers by the folder or key a waiting brief names, once
+    /// [`start`] ran: a session resumed after that gets its brief at once.
+    project_launchers: Mutex<Option<HashMap<PathBuf, Arc<Launcher>>>>,
     /// Agents whose chosen model was cleared and whose session has not been put back on the
     /// default yet: their next start takes the default, not the model their journal recorded.
     cleared_models: Mutex<HashSet<String>>,
@@ -308,6 +311,14 @@ impl ProjectAgents {
         )
     }
 
+    fn lock_project_launchers(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<HashMap<PathBuf, Arc<Launcher>>>> {
+        self.project_launchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn launchers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Launcher>>> {
         self.launchers
             .lock()
@@ -362,6 +373,14 @@ impl ProjectAgents {
         self.lock_environments()
             .get(agent_id)
             .map(|run| Arc::clone(&run.session))
+    }
+
+    /// The sessions of every running environment agent.
+    pub(crate) fn environment_agent_sessions(&self) -> Vec<Arc<Session>> {
+        self.lock_environments()
+            .values()
+            .map(|run| Arc::clone(&run.session))
+            .collect()
     }
 
     /// The running agents of one environment: agent id and session, by agent id.
@@ -461,6 +480,9 @@ pub(crate) struct Owed {
     /// Started on the agent's own initiative: the turn on the report is restricted.
     #[serde(default)]
     pub initiative: bool,
+    /// Nobody was waiting for the work: it stays under the daily limits after a restart.
+    #[serde(default)]
+    pub unattended: bool,
     pub brief: String,
 }
 
@@ -507,54 +529,89 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
             }
         }
     }
-    for pending in daemon.take_pending_briefs() {
-        let owed = pending.owed;
-        let launcher = owed
-            .as_ref()
-            .and_then(|owed| match (&owed.agent, &owed.project) {
-                (Some((environment, agent)), _) => {
-                    let env = daemon.environments().find(environment).ok()?;
-                    if !env.agents.iter().any(|known| &known.id == agent) {
-                        return None;
-                    }
-                    Some(Arc::clone(
-                        daemon
-                            .project_agents()
-                            .launchers()
-                            .entry(agent.clone())
-                            .or_insert_with(|| new_environment_launcher(daemon, &env.id, agent)),
-                    ))
-                }
-                (None, Some(project)) => launchers.get(Path::new(project)).cloned(),
-                (None, None) => None,
-            });
-        if owed.is_some() && launcher.is_none() {
-            tracing::warn!(
-                session = %pending.session.id(),
-                "the agent owed this session's report is gone"
-            );
+    // Held while the queued briefs are taken, so that none is queued after that and left.
+    let queued = {
+        let mut known = daemon.project_agents().lock_project_launchers();
+        *known = Some(launchers.clone());
+        daemon.take_pending_briefs()
+    };
+    for pending in queued {
+        send_pending(daemon, pending, &launchers);
+    }
+}
+
+/// Keeps a brief until [`start`], which sends it, and sends it at once when that already ran:
+/// a queued one holds its session, and so its journal, until it is sent.
+pub(crate) fn queue_pending(daemon: &DaemonState, pending: PendingBrief) {
+    let known = daemon.project_agents().lock_project_launchers();
+    match (known.clone(), daemon.me.upgrade()) {
+        (Some(launchers), Some(daemon)) => {
+            drop(known);
+            send_pending(&daemon, pending, &launchers);
         }
-        let wait = pending
-            .until_unix_ms
-            .map(|until| Duration::from_millis(until.saturating_sub(unix_ms())));
-        dispatch(
-            Arc::clone(daemon),
-            pending.session,
-            pending.events,
-            pending.brief,
-            wait.is_some()
-                && launcher
-                    .as_ref()
-                    .is_none_or(|launcher| launcher.prefer_quiet),
-            wait.unwrap_or_default(),
-            launcher
-                .as_ref()
-                .map(|launcher| Arc::clone(&launcher.agent)),
-            launcher.as_ref().map(|launcher| launcher.claim()),
-            owed.filter(|_| launcher.is_some()),
-            wait.is_none(),
+        _ => daemon.push_pending_brief(pending),
+    }
+}
+
+/// Sends one waiting brief, or waits for the report of one sent before.
+fn send_pending(
+    daemon: &Arc<DaemonState>,
+    pending: PendingBrief,
+    launchers: &HashMap<PathBuf, Arc<Launcher>>,
+) {
+    let owed = pending.owed;
+    // The mark is kept in memory only: without it the session would go on as attended.
+    if owed
+        .as_ref()
+        .is_some_and(|owed| owed.unattended || owed.initiative)
+    {
+        daemon.budgets().mark_self_started(pending.session.id());
+    }
+    let launcher = owed
+        .as_ref()
+        .and_then(|owed| match (&owed.agent, &owed.project) {
+            (Some((environment, agent)), _) => {
+                let env = daemon.environments().find(environment).ok()?;
+                if !env.agents.iter().any(|known| &known.id == agent) {
+                    return None;
+                }
+                Some(Arc::clone(
+                    daemon
+                        .project_agents()
+                        .launchers()
+                        .entry(agent.clone())
+                        .or_insert_with(|| new_environment_launcher(daemon, &env.id, agent)),
+                ))
+            }
+            (None, Some(project)) => launchers.get(Path::new(project)).cloned(),
+            (None, None) => None,
+        });
+    if owed.is_some() && launcher.is_none() {
+        tracing::warn!(
+            session = %pending.session.id(),
+            "the agent owed this session's report is gone"
         );
     }
+    let wait = pending
+        .until_unix_ms
+        .map(|until| Duration::from_millis(until.saturating_sub(unix_ms())));
+    dispatch(
+        Arc::clone(daemon),
+        pending.session,
+        pending.events,
+        pending.brief,
+        wait.is_some()
+            && launcher
+                .as_ref()
+                .is_none_or(|launcher| launcher.prefer_quiet),
+        wait.unwrap_or_default(),
+        launcher
+            .as_ref()
+            .map(|launcher| Arc::clone(&launcher.agent)),
+        launcher.as_ref().map(|launcher| launcher.claim()),
+        owed.filter(|_| launcher.is_some()),
+        wait.is_none(),
+    );
 }
 
 /// Starts the agent of one `[[projects]]` entry: for its folder, or for the environment
@@ -1031,12 +1088,12 @@ fn start_environment_agent(
     // ordinary session (unarchived by hand); archived when the agent was stopped, it comes
     // back out of the archive.
     let resume_id = agent.session_id.clone().filter(|id| {
-        daemon
-            .data_dir()
-            .join("sessions")
-            .join(format!("{id}.jsonl"))
-            .is_file()
-            && daemon.session(id).is_none()
+        imperium_engine::journal_exists(
+            &daemon
+                .data_dir()
+                .join("sessions")
+                .join(format!("{id}.jsonl")),
+        ) && daemon.session(id).is_none()
     });
     let resumed = resume_id.is_some();
     let recorded = resume_id.as_ref().and_then(|id| {
@@ -1542,12 +1599,21 @@ impl Launcher {
             };
             let options = SessionOptions {
                 background: true,
-                permission_mode: Some(match environment_id {
-                    Some(id) => {
-                        daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings)
-                    }
-                    None => imperium_api::PermissionMode::Default,
-                }),
+                // An agent fixed to a stricter mode keeps it in what it starts.
+                permission_mode: Some(launch_mode(
+                    match environment_id {
+                        Some(id) => {
+                            daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings)
+                        }
+                        None => imperium_api::PermissionMode::Default,
+                    },
+                    self.agent_id
+                        .as_deref()
+                        .and_then(|id| daemon.environments().find_agent_anywhere(id))
+                        .map(|(_, agent)| fixed_settings(&agent))
+                        .transpose()?
+                        .and_then(|(mode, _)| mode),
+                )),
                 started_by,
                 agent_id: self.agent_id.clone(),
                 ..SessionOptions::default()
@@ -1564,8 +1630,14 @@ impl Launcher {
             let (session, events) = created.map_err(|error| error.to_string())?;
             pending.started();
             let id = session.id().to_string();
-            // Before the brief is sent: what the agent starts on its own is unattended work.
-            if initiative {
+            // Before the brief is sent: what the agent starts on its own, or in a turn nobody
+            // typed, is unattended work.
+            let unattended = initiative
+                || self
+                    .agent
+                    .get()
+                    .is_some_and(|starter| !starter.turn_priority().is_user());
+            if unattended {
                 daemon.budgets().mark_self_started(&id);
             }
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
@@ -1599,6 +1671,7 @@ impl Launcher {
                     Target::Environment { .. } => None,
                 },
                 initiative: daemon.initiative().is_initiative_session(&id),
+                unattended,
                 brief: brief.clone(),
             };
             dispatch(
@@ -1835,6 +1908,31 @@ mod report_tests {
 
 /// The mode and effort the agent is fixed to; `None` follows the global setting. A saved value
 /// this daemon does not know keeps the agent from starting rather than loosening it.
+/// The mode of a session an agent starts: the unattended one, or the agent's fixed mode where
+/// that is stricter.
+fn launch_mode(
+    unattended: imperium_api::PermissionMode,
+    fixed: Option<imperium_api::PermissionMode>,
+) -> imperium_api::PermissionMode {
+    fixed.map_or(unattended, |fixed| {
+        crate::state::stricter(unattended, fixed)
+    })
+}
+
+#[cfg(test)]
+mod launch_mode_tests {
+    use imperium_api::PermissionMode::{AcceptEdits, Ask, Default, Full, Plan};
+
+    #[test]
+    fn an_agents_stricter_mode_reaches_what_it_starts() {
+        assert_eq!(super::launch_mode(Default, Some(Ask)), Ask);
+        assert_eq!(super::launch_mode(Default, Some(Plan)), Plan);
+        assert_eq!(super::launch_mode(Default, Some(Full)), Default);
+        assert_eq!(super::launch_mode(Default, Some(AcceptEdits)), Default);
+        assert_eq!(super::launch_mode(Default, None), Default);
+    }
+}
+
 fn fixed_settings(
     agent: &EnvironmentAgent,
 ) -> Result<

@@ -1619,14 +1619,20 @@ pub struct SubagentRegistry {
     pub offered: Vec<String>,
     /// `[harness.settings]` of the user's own configuration.
     pub settings: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user's approved versions are recorded.
+    pub paths: imperium_config::Paths,
     pub base: HarnessBase,
     /// What an evaluation run chose for its subagents (`--subagent-harness`).
     pub(crate) run: Option<crate::eval::RunSubagents>,
     /// In an evaluation run: `ratio.trust`, which nobody is there to be asked about.
     pub(crate) trust: Option<crate::eval::RunTrust>,
-    /// The daemon and the session's environment, for `meta.evaluate`. An evaluation's own
+    /// The daemon, the session's environment and the session, for `meta.evaluate`. An evaluation's own
     /// sessions have none, so a candidate never evaluates another.
-    pub(crate) evaluator: Option<(std::sync::Weak<crate::state::DaemonState>, Option<String>)>,
+    pub(crate) evaluator: Option<(
+        std::sync::Weak<crate::state::DaemonState>,
+        Option<String>,
+        String,
+    )>,
 }
 
 /// Stops an evaluation whose caller went away.
@@ -1676,9 +1682,11 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         let evaluator = self.evaluator.clone();
         let id = id.to_owned();
         Box::pin(async move {
-            let (daemon, environment) = evaluator.ok_or("this session evaluates no candidate")?;
+            let (daemon, environment, caller) =
+                evaluator.ok_or("this session evaluates no candidate")?;
             let state = daemon.upgrade().ok_or("the daemon is stopping")?;
-            let (running, cancel) = state.spawn_evaluation(environment.as_deref(), &id)?;
+            let (running, cancel) =
+                state.spawn_evaluation(environment.as_deref(), &id, Some(&caller))?;
             // A cancelled turn drops this future, which stops the evaluation.
             let _stop = StopOnDrop(cancel);
             let record = running.await.map_err(|e| e.to_string())??;
@@ -1766,7 +1774,9 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         if let Some(trust) = &self.trust {
             trust.check(&resolved, &self.config_dir, &Sources::none())?;
         }
-        self.started(resolved.program, resolved.source, settings, notices)
+        let mut program = resolved.program;
+        crate::eval::promote::apply_program(&self.paths, &mut program, &mut notices);
+        self.started(program, resolved.source, settings, notices)
     }
 
     fn candidate_registry(
@@ -2316,6 +2326,7 @@ Take care.
         SubagentRegistry {
             evaluator: None,
             config_dir: home.to_path_buf(),
+            paths: imperium_config::Paths::in_one_folder(home),
             enabled,
             offered: offered.iter().map(|p| (*p).to_owned()).collect(),
             settings: BTreeMap::new(),

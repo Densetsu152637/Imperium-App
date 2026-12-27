@@ -156,9 +156,12 @@ fn revocation_after_an_authorized_start_stops_the_commit() {
     }
 }
 
+/// A change to the receiver and the refusal it causes.
+type Change = (fn(&mut Receiver), Refused);
+
 #[test]
 fn policy_revision_and_a_missing_receiver_proof_refuse() {
-    let changes: [(fn(&mut Receiver), Refused); 3] = [
+    let changes: [Change; 3] = [
         (|r| r.policy = false, Refused::Policy),
         (|r| r.latest = 2, Refused::Revision),
         (|r| r.proves = false, Refused::NoReceiverProof),

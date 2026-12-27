@@ -216,7 +216,6 @@ pub(crate) fn session_started(daemon: &DaemonState, agent_id: &str, session_id: 
 }
 
 /// A request of the agent expired unanswered; what expires requests calls this.
-#[allow(dead_code)]
 pub(crate) fn request_expired(daemon: &DaemonState, agent_id: &str, summary: &str) {
     let note = (AgentActivityKind::RequestExpired, summary.to_string(), None);
     record(daemon, agent_id, note, None);

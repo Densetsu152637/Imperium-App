@@ -10,6 +10,7 @@ mod launch;
 pub(crate) mod query;
 pub(crate) mod semantic;
 
+pub(crate) use guard::FILE as APPROVALS_FILE;
 pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code, user_saved};
 
 use std::collections::{HashMap, VecDeque};
@@ -79,6 +80,10 @@ struct Inner {
     /// The folders of background commands that are running, one entry a command.
     background: Vec<PathBuf>,
     hooked: bool,
+    /// When a request last swept each project.
+    swept: HashMap<PathBuf, Instant>,
+    /// The parked servers that are being started again.
+    waking: std::collections::HashSet<Key>,
     /// The diagnostics tool can read this daemon's servers.
     diagnosable: bool,
 }
@@ -200,7 +205,9 @@ fn reap(state: &Arc<DaemonState>) {
         let allowed = gate(state, &key.0, &key.1);
         let stricter = matches!(&allowed, Ok((wanted, _)) if *wanted > tier);
         let idle = used.elapsed() > IDLE;
-        if ended.is_none() && allowed.is_ok() && !stricter && !idle {
+        // Refused only because a command runs: the server is frozen until it ends, not stopped.
+        let held = matches!(&allowed, Err((LangServerState::Stopped, _)));
+        if ended.is_none() && (held || (allowed.is_ok() && !stricter && !idle)) {
             continue;
         }
         let mut inner = state.lang.lock();
@@ -227,8 +234,16 @@ fn reap(state: &Arc<DaemonState>) {
         } else {
             stricter.then_some(Duration::ZERO)
         };
-        drop(inner);
         let docs = running.docs.clone();
+        // What is not started again keeps its buffers for a later start.
+        if delay.is_none() && !docs.is_empty() {
+            inner
+                .parked
+                .entry(key.clone())
+                .or_default()
+                .extend(docs.clone());
+        }
+        drop(inner);
         stop(running);
         if let Some(delay) = delay
             && !docs.is_empty()
@@ -350,10 +365,17 @@ async fn start(
             .iter()
             .map(|(key, running)| (key.clone(), running.used))
             .collect();
-        over_limit(used, max)
-            .iter()
-            .filter_map(|key| inner.running.remove(key))
-            .collect()
+        let mut evicted = Vec::new();
+        for key in over_limit(used, max) {
+            if let Some(mut running) = inner.running.remove(&key) {
+                let docs = std::mem::take(&mut running.docs);
+                if !docs.is_empty() {
+                    inner.parked.entry(key).or_default().extend(docs);
+                }
+                evicted.push(running);
+            }
+        }
+        evicted
     };
     evicted.into_iter().for_each(stop);
 
@@ -497,7 +519,7 @@ fn target(
         return Err("the file is outside the project folder".into());
     }
     let server = discover::server_for(&path);
-    hooks::sweep(state, &root);
+    hooks::sweep_for_request(state, &root);
     Ok((root, path, server))
 }
 
@@ -512,11 +534,53 @@ fn with_running<T>(
     let Some(server) = server else {
         return Ok(None);
     };
+    wake(state, &(root.clone(), server.id.clone()), &path);
     let mut inner = state.lang.lock();
     Ok(inner.running.get_mut(&(root, server.id)).map(|running| {
         running.used = Instant::now();
         work(running, &path)
     }))
+}
+
+/// Starts a parked server again when one of its open files is used.
+fn wake(state: &Arc<DaemonState>, key: &Key, path: &Path) {
+    let parked = |inner: &Inner| {
+        !inner.running.contains_key(key)
+            && !inner.waking.contains(key)
+            && inner
+                .parked
+                .get(key)
+                .is_some_and(|docs| docs.contains_key(path))
+    };
+    if !parked(&state.lang.lock())
+        || gate(state, &key.0, &key.1).is_err()
+        || tokio::runtime::Handle::try_current().is_err()
+    {
+        return;
+    }
+    let Some(server) = discover::catalog().into_iter().find(|s| s.id == key.1) else {
+        return;
+    };
+    state.lang.lock().waking.insert(key.clone());
+    let (state, key) = (Arc::clone(state), key.clone());
+    tokio::spawn(async move {
+        if start(&state, &key.0, &server).await.is_ok() {
+            let mut inner = state.lang.lock();
+            let inner = &mut *inner;
+            if let Some(running) = inner.running.get_mut(&key) {
+                for (path, doc) in inner.parked.remove(&key).unwrap_or_default() {
+                    for _ in 0..doc.tabs {
+                        running.client.open(&path, &doc.language, &doc.text);
+                    }
+                    running.docs.insert(path, doc);
+                }
+            }
+        } else {
+            // Not at every keystroke.
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        state.lang.lock().waking.remove(&key);
+    });
 }
 
 fn server_status(state: &DaemonState, root: &Path, server: &Server) -> LangServerStatus {
@@ -614,6 +678,12 @@ pub(crate) async fn open(
 
 /// The buffer's text; the same text again means the tab got the focus.
 pub(crate) fn change(state: &Arc<DaemonState>, params: LangOpenParams) -> Result<(), String> {
+    on_parked(state, &params.file, |docs, path| {
+        if let Some(doc) = docs.get_mut(path) {
+            doc.version = params.version;
+            doc.text.clone_from(&params.text);
+        }
+    })?;
     with_running(state, &params.file, |running, path| {
         let Some(doc) = running.docs.get_mut(path) else {
             return;
@@ -630,15 +700,7 @@ pub(crate) fn change(state: &Arc<DaemonState>, params: LangOpenParams) -> Result
 }
 
 pub(crate) fn did_save(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(), String> {
-    let root = state.lang_root(
-        file.session_id.as_deref(),
-        file.environment_id.as_deref(),
-        Path::new(&file.path),
-    )?;
-    let path = root.join(&file.path);
-    if imperium_lsp::inside(&root, &path) {
-        guard::accept(state.paths().data_dir(), &root, &path)?;
-    }
+    // Accepting a saved build file is left to `files.write`, which knows the text the user saved.
     with_running(state, file, |running, path| {
         tracing::debug!(
             watchers = running.client.watching(),
@@ -650,7 +712,30 @@ pub(crate) fn did_save(state: &Arc<DaemonState>, file: &LangFileParams) -> Resul
     .map(|_| ())
 }
 
+/// The same file's kept buffers, where its server is stopped.
+fn on_parked(
+    state: &DaemonState,
+    file: &LangFileParams,
+    work: impl FnOnce(&mut HashMap<PathBuf, Doc>, &Path),
+) -> Result<(), String> {
+    let (root, path, server) = target(state, file)?;
+    if let Some(server) = server
+        && let Some(docs) = state.lang.lock().parked.get_mut(&(root, server.id))
+    {
+        work(docs, &path);
+    }
+    Ok(())
+}
+
 pub(crate) fn close(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(), String> {
+    on_parked(state, file, |docs, path| {
+        if let Some(doc) = docs.get_mut(path) {
+            doc.tabs = doc.tabs.saturating_sub(1);
+            if doc.tabs == 0 {
+                docs.remove(path);
+            }
+        }
+    })?;
     with_running(state, file, |running, path| {
         running.client.close(path);
         if let Some(doc) = running.docs.get_mut(path) {

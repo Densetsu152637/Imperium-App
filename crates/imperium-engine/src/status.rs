@@ -3,7 +3,7 @@
 //! way to resume early.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
@@ -83,6 +83,8 @@ impl Tracker {
 /// Shared between a session's handle and its agents.
 #[derive(Debug)]
 pub(crate) struct Controls {
+    /// The places `agents.max_concurrent` gives the session's subagents.
+    pub(crate) slots: crate::agent_slots::AgentSlots,
     /// What requests to hosted models are filtered with and recorded in.
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
     /// Set while the running turn answers a scheduled task's message.
@@ -115,6 +117,8 @@ pub(crate) struct Controls {
     default_auto: Mutex<Option<crate::DefaultAuto>>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
+    /// Messages sent but not yet in the root's queue, each with whether it was withdrawn.
+    in_transit: Mutex<HashMap<String, bool>>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
     /// framed, in the order they came.
     reports: Mutex<Vec<String>>,
@@ -152,6 +156,7 @@ pub(crate) type NextModel = (ResolvedModel, oneshot::Sender<()>);
 impl Controls {
     pub(crate) fn new(default_policy: ResumePolicy) -> Self {
         Controls {
+            slots: Default::default(),
             hosted: Default::default(),
             agent_schedule: Default::default(),
             tracker: Mutex::new(Tracker::default()),
@@ -169,6 +174,7 @@ impl Controls {
             unattended_turns: Default::default(),
             default_auto: Mutex::new(None),
             turn_message: Mutex::new(None),
+            in_transit: Mutex::default(),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
             model_waits: Default::default(),
@@ -275,6 +281,10 @@ impl Controls {
         lock(&self.turn_message).clone()
     }
 
+    pub(crate) fn in_transit(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
+        lock(&self.in_transit)
+    }
+
     pub(crate) fn set_turn_message(&self, id: Option<String>) {
         *lock(&self.turn_message) = id;
     }
@@ -282,6 +292,13 @@ impl Controls {
     /// Whether the user stopped the session.
     pub(crate) fn is_stopped(&self) -> bool {
         *self.stop.borrow()
+    }
+
+    /// The agent is claimed for a resume: it no longer counts as left behind.
+    pub(crate) fn reclaim(&self, agent: &str) {
+        self.abandoned.send_modify(|set| {
+            set.remove(agent);
+        });
     }
 
     /// Records who makes a stop, before it is set.

@@ -190,6 +190,7 @@ pub(crate) fn next_cut(messages: &[ChatMessage], cut: usize) -> Option<usize> {
 }
 
 /// The request asking a model to summarise `older` in about `words` words.
+#[cfg(test)]
 pub(crate) fn summary_request(older: &[ChatMessage], words: u64) -> Vec<ChatMessage> {
     summary_request_part(&transcript(older, parts::Caps::FULL), words, None)
 }
@@ -218,7 +219,7 @@ pub(crate) fn summary_request_part(
          - open tasks, unanswered questions, and the next steps.\n\
          Leave out pleasantries and anything later superseded. If the conversation starts with \
          an earlier summary, fold it in, but do not repeat its <current-task> and \
-         <working-files> blocks: they are kept word for word.\n\n<conversation>\n{}</conversation>",
+         <working-files> blocks: they are kept word for word.\n\n{so_far}<conversation>\n{}</conversation>",
         part
     );
     vec![

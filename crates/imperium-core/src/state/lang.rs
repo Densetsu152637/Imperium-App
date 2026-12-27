@@ -56,13 +56,14 @@ impl DaemonState {
     /// How a server for `root` would run, or why none may. Only a folder of an open session or
     /// of an environment is a project.
     pub(crate) fn lang_runtime(&self, root: &Path) -> Result<LangRuntime, String> {
-        let same = |folder: &Path| {
-            imperium_lsp::inside(folder, root) && imperium_lsp::inside(root, folder)
+        // A folder that holds the project, or lies in it: what may write there counts.
+        let overlaps = |folder: &Path| {
+            imperium_lsp::inside(folder, root) || imperium_lsp::inside(root, folder)
         };
         let mut strictest: Option<Sandbox> = None;
         for session in self.sessions() {
             let workspace = session.workspace();
-            if !same(workspace.root()) {
+            if !workspace.roots().into_iter().any(overlaps) {
                 continue;
             }
             if workspace.runtime().is_some() {
@@ -80,16 +81,17 @@ impl DaemonState {
             Some(sandbox) => sandbox,
             None => {
                 let environment = self.environments().list().into_iter().find(|environment| {
-                    environment
-                        .folders
-                        .iter()
-                        .any(|folder| same(Path::new(folder)))
+                    environment.folders.iter().any(|folder| {
+                        let folder = Path::new(folder);
+                        imperium_lsp::inside(folder, root) && imperium_lsp::inside(root, folder)
+                    })
                 });
                 let environment = environment.ok_or("this folder is not an open project")?;
                 if !matches!(environment.runtime, EnvironmentRuntime::Local) {
                     return Err("a remote or container environment".into());
                 }
-                sandbox_for(&self.settings().isolation)
+                let own = self.environment_settings(Some(&environment.id));
+                sandbox_for(&own.settings.isolation)
             }
         };
         let tier = tier_of(&sandbox);

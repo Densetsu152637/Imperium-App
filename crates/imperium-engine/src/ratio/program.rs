@@ -120,7 +120,7 @@ fn error(name: &str, problems: impl IntoIterator<Item = String>) -> ProgramError
 }
 
 /// The names of the built-ins with effects in a lowered program: every effect node's built-in.
-fn effects_of(program: &::ratio::ir::Program) -> BTreeSet<String> {
+pub(super) fn effects_of(program: &::ratio::ir::Program) -> BTreeSet<String> {
     // The IR's debug form names every effect node as `Effect { builtin: "<name>", .. }`; reading
     // it keeps this independent of the IR's expression forms, which change between releases.
     quoted_after(&format!("{program:?}"), EFFECT_NODE).collect()

@@ -4,7 +4,7 @@
 //! models is reported to the gate instead, so they go first. One local model runs at a time,
 //! with the turns that use it side by side while it has free slots.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 

@@ -23,7 +23,7 @@ struct State {
 
 /// The daemon's one keep-awake request.
 #[derive(Clone)]
-pub struct KeepAwake(Arc<Mutex<State>>);
+pub(crate) struct KeepAwake(Arc<Mutex<State>>);
 
 impl std::fmt::Debug for KeepAwake {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -48,7 +48,7 @@ impl KeepAwake {
     }
 
     /// Puts another way of asking in place, for tests.
-    pub fn set_holder(&self, holder: Arc<dyn Awake>) {
+    pub(crate) fn set_holder(&self, holder: Arc<dyn Awake>) {
         self.state().holder = holder;
     }
 

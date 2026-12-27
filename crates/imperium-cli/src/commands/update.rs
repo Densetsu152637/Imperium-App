@@ -206,6 +206,7 @@ pub(crate) fn run(args: UpdateArgs) -> anyhow::Result<()> {
         stage.path(),
         &installed,
         &mut daemon::Local::new(paths),
+        false,
     )?;
     println!("Imperium {} is installed", release.version);
     Ok(())

@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+use imperium_api::secrets::mask_hosted;
 use imperium_config::SecretName;
 use imperium_models::{RemoteAsk, RemoteEvent, RemoteFuture, RemoteOffer, RemoteTask};
 use imperium_protocol::methods::{PoolRequest, PoolRight, PoolSessionStart, PoolTaskRef};
@@ -21,6 +22,7 @@ use super::infer::{APPROVAL_KEY, DECIDE};
 use super::requests::{Pending, Requester};
 use super::{Pool, cache, snapshot};
 use crate::DaemonState;
+use crate::export::redaction::{FinalScan, hosted_spans};
 
 /// The secret that holds the key this computer signs its answers to a worker with.
 const SIGN_SECRET: &str = "imperium.pool.sign";
@@ -51,6 +53,8 @@ struct Offer {
     daemon: Arc<DaemonState>,
     requester: Requester,
     peer: String,
+    /// The asking session: its secrets are looked for in what is sent.
+    session: String,
     worker_key: [u8; KEY_LEN],
     project: PathBuf,
     model: String,
@@ -83,8 +87,11 @@ pub(super) async fn offer(
         None => None,
     };
     let (id, project, guarded) = (peer.id.clone(), ask.project.clone(), ask.guarded);
+    let (asking, session) = (Arc::clone(&daemon), ask.session.clone());
     let prepared = tokio::task::spawn_blocking(move || {
         let keep = BTreeSet::new();
+        // Nothing is offered when the stored secrets cannot be read.
+        let scan = FinalScan::of_session(&asking, &session).map_err(|error| error.to_string())?;
         snapshot::prepare(&snapshot::Options {
             data: &data,
             peer: &id,
@@ -92,8 +99,10 @@ pub(super) async fn offer(
             writer: false,
             keep: &keep,
             guarded: &|path| guarded(path),
-            // Certain credential shapes are searched for without a list of known values.
-            known: &|_| false,
+            known: &|bytes| {
+                scan.bytes_hold_secret(bytes)
+                    || (std::str::from_utf8(bytes).is_ok() && scan.text_holds_secret(bytes))
+            },
             held: held.as_deref(),
             cap: None,
             #[cfg(test)]
@@ -107,6 +116,7 @@ pub(super) async fn offer(
         daemon,
         requester,
         peer: peer.id,
+        session: ask.session,
         worker_key,
         project: ask.project,
         model: ask.model,
@@ -137,6 +147,13 @@ impl RemoteOffer for Offer {
         prompt: String,
     ) -> RemoteFuture<'static, Result<Box<dyn RemoteTask>, String>> {
         Box::pin(async move {
+            // The brief leaves this computer, so it is masked as a hosted model's request is.
+            let (daemon, session) = (Arc::clone(&self.daemon), self.session.clone());
+            let spans = tokio::task::spawn_blocking(move || hosted_spans(&daemon, &session))
+                .await
+                .map_err(|_| "the stored secrets could not be read".to_string())?
+                .map_err(|error| error.to_string())?;
+            let prompt = mask_hosted(&prompt, &*spans).0.into_owned();
             let data = self.daemon.data_dir().to_path_buf();
             snapshot::record_approved(&data, &self.peer, &self.project)?;
             let daemon = Arc::clone(&self.daemon);
@@ -163,6 +180,8 @@ impl RemoteOffer for Offer {
                 grants: Vec::new(),
                 transcript: None,
             });
+            // Dropped before the task is handed over (a stop, a lost reply), it is cancelled.
+            let mut unstarted = CancelUnstarted(Some((self.requester.clone(), task_id.clone())));
             let mut replies = self.requester.send(&start).await?;
             let first = replies
                 .next()
@@ -188,6 +207,7 @@ impl RemoteOffer for Offer {
                     Instant::now(),
                 );
             }
+            unstarted.0 = None;
             let task: Box<dyn RemoteTask> = Box::new(Running {
                 pool: self.pool.clone(),
                 peer: self.peer.clone(),
@@ -337,18 +357,29 @@ impl RemoteTask for Running {
 /// The worker ends the task and removes its folder; without this its lease does.
 impl Drop for Running {
     fn drop(&mut self) {
-        let requester = self.requester.clone();
-        let cancel = PoolRequest::SessionCancel(PoolTaskRef {
-            task_id: self.task_id.clone(),
-            epoch: 0,
-        });
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if let Ok(mut reply) = requester.send(&cancel).await {
-                    let _ = reply.next().await;
-                }
-            });
+        cancel_there(self.requester.clone(), self.task_id.clone());
+    }
+}
+
+/// A task sent to a worker and not yet handed to its caller.
+struct CancelUnstarted(Option<(Requester, String)>);
+
+impl Drop for CancelUnstarted {
+    fn drop(&mut self) {
+        if let Some((requester, task_id)) = self.0.take() {
+            cancel_there(requester, task_id);
         }
+    }
+}
+
+fn cancel_there(requester: Requester, task_id: String) {
+    let cancel = PoolRequest::SessionCancel(PoolTaskRef { task_id, epoch: 0 });
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            if let Ok(mut reply) = requester.send(&cancel).await {
+                let _ = reply.next().await;
+            }
+        });
     }
 }
 

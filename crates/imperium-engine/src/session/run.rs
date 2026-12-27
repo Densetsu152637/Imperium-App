@@ -96,6 +96,7 @@ pub(super) async fn run(
         return session_ended(&shared, &settings.id, "closed");
     };
     let messages_path = crate::journal::messages_path(&settings.journal_path);
+    let end_cut_off = restart.end_cut_off;
     // A turn a stop halted before the restart goes on once the session is resumed, and one the
     // restart cut off as it ran goes on at once, from the last round it kept.
     let mut held = settings.resume
@@ -122,6 +123,7 @@ pub(super) async fn run(
     held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     if settings.resume
         && !held
+        && !end_cut_off
         && let Err(reason) = idle.resume_ratio_turn(&mut root).await
     {
         return session_ended(&shared, &settings.id, reason);
@@ -130,7 +132,6 @@ pub(super) async fn run(
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
             Next::Message(message) => message,
             Next::Held => {
-                held = false;
                 if let Err(reason) = idle.finish_held_turn(&mut root).await {
                     return session_ended(&shared, &settings.id, reason);
                 }
@@ -150,9 +151,12 @@ pub(super) async fn run(
             Next::Again => continue,
             Next::End(reason) => return session_ended(&shared, &settings.id, reason),
         };
+        // A turn that ended the session before it began leaves its message queued.
         if let Err(reason) = idle.take_turn(&mut root, message).await {
             return session_ended(&shared, &settings.id, reason);
         }
+        // Dropped without a turn (a hook refused it): it does not wait any more.
+        queue.taken();
         held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
@@ -293,6 +297,7 @@ fn build_shared(
         enforce: config.enforce,
         launcher: config.launcher,
         budget_gate: config.budget_gate,
+        continued: Default::default(),
         budget_ask: tokio::sync::Mutex::new(()),
         instructions: config.instructions,
         personality: config.personality,
@@ -381,7 +386,7 @@ async fn open_root(
 /// so nothing can answer them any more. A request an agent moved on from counts as answered
 /// (records from before `permission_resolved`).
 fn close_unanswered(shared: &Shared) {
-    let (permissions, questions) = shared.emitter.with_history(|history| unanswered(history));
+    let (permissions, questions) = shared.emitter.with_history(unanswered);
     for (agent, request_id) in permissions {
         shared.emitter.emit(
             &agent,
@@ -431,33 +436,6 @@ fn unanswered(history: &[AgentEvent]) -> (Vec<Ask>, Vec<Ask>) {
     (permissions, questions)
 }
 
-#[cfg(test)]
-mod unanswered_tests {
-    use super::*;
-
-    #[test]
-    fn only_what_nothing_closed_is_left_after_a_restart() {
-        let event = |event| AgentEvent {
-            agent_id: ROOT_AGENT.into(),
-            event,
-        };
-        let asked = |request_id| {
-            event(SessionEvent::QuestionsAsked {
-                request_id,
-                questions: Vec::new(),
-            })
-        };
-        let history = vec![
-            asked(1),
-            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
-            asked(2),
-        ];
-        let (permissions, questions) = unanswered(&history);
-        assert!(permissions.is_empty());
-        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
-    }
-}
-
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
 /// a turn goes on: one the user had stopped, once the session is resumed, or one the restart cut
 /// off as it ran, at once. `paths` are the journal and the saved conversation.
@@ -473,6 +451,7 @@ fn restore_root(
         running,
         conversation,
         fallback,
+        end_cut_off,
     } = restart;
     if let Some(message) = fallback {
         shared
@@ -517,6 +496,7 @@ fn restore_root(
             .with_history(super::recover::continued_so_far);
         program = shared.emitter.with_history(super::recover::ran_program);
         if cut_off == CutOff::Running
+            && !end_cut_off
             && !answered
             && !program
             && before < super::recover::MAX_CONTINUES
@@ -543,7 +523,7 @@ fn restore_root(
             }
         } else {
             // The turn ended (or is not taken up again): its rounds are the conversation now.
-            again = cut_off == CutOff::Running && !answered;
+            again = cut_off == CutOff::Running && !answered && !end_cut_off;
             unsaved = true;
             shared.controls.set_turn_message(None);
         }
@@ -591,7 +571,7 @@ fn restore_root(
     // After the turn's end is told, as a turn that ends by itself is saved.
     if unsaved {
         let (journal, messages_path) = paths;
-        save_messages(
+        let saved = save_messages(
             shared,
             journal,
             messages_path,
@@ -599,7 +579,9 @@ fn restore_root(
             root.spans(),
             false,
         );
-        shared.drop_running_turn();
+        if saved {
+            shared.drop_running_turn();
+        }
     }
     // A resume that no turn followed leaves no status behind.
     if cut_off == CutOff::No
@@ -953,5 +935,32 @@ pub(super) async fn wait_for_model(
                 let _ = reply.send(false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod unanswered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_nothing_closed_is_left_after_a_restart() {
+        let event = |event| AgentEvent {
+            agent_id: ROOT_AGENT.into(),
+            event,
+        };
+        let asked = |request_id| {
+            event(SessionEvent::QuestionsAsked {
+                request_id,
+                questions: Vec::new(),
+            })
+        };
+        let history = vec![
+            asked(1),
+            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
+            asked(2),
+        ];
+        let (permissions, questions) = unanswered(&history);
+        assert!(permissions.is_empty());
+        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
     }
 }

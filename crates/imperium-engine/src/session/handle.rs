@@ -142,6 +142,10 @@ impl Session {
         } else {
             Restart::default()
         };
+        let restart = Restart {
+            end_cut_off: options.end_cut_off,
+            ..restart
+        };
         let inboxes = Arc::new(Inboxes::new(
             Arc::clone(&emitter),
             &history.lock(),
@@ -326,6 +330,22 @@ impl Session {
             .map_err(|_| SessionClosed)
     }
 
+    /// Releases the journal's lock ahead of a replacement that is about to start, while this
+    /// session is idle. [`Session::close_journal`] follows when it started, and
+    /// [`Session::retake_journal`] when it did not.
+    pub fn release_journal(&self) {
+        lock(&self.emitter.journal).release_lock();
+    }
+
+    /// Takes the journal back after a replacement did not start.
+    ///
+    /// # Errors
+    ///
+    /// When another session holds the journal, or its lock file cannot be opened.
+    pub fn retake_journal(&self) -> std::io::Result<()> {
+        lock(&self.emitter.journal).retake_lock()
+    }
+
     /// Stops this session writing its journal and releases it, so that another session can
     /// continue from it while this one may still be held. Call it once the turn has ended.
     pub fn close_journal(&self) {
@@ -484,6 +504,12 @@ impl Session {
         self.controls.set_unattended_turns(host);
     }
 
+    /// How many of the session's subagents run at once (`agents.max_concurrent`; 0 is no cap).
+    /// Set when the session is made, before its first turn.
+    pub fn set_agent_cap(&self, cap: u32) {
+        self.controls.slots.set_cap(cap);
+    }
+
     /// Makes every turn of this session unattended (a session a schedule started).
     pub fn set_always_unattended(&self) {
         self.controls.set_always_unattended();
@@ -511,6 +537,14 @@ impl Session {
         self.controls.workflow.set(guard);
     }
 
+    /// Closes a finished workflow run to further messages: its guard is halted and nothing is
+    /// cancelled.
+    pub fn close_workflow(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+    }
+
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
     /// session is cancelled, whatever it does or waits for. Unlike [`Self::stop`], nothing of
     /// them goes on later.
@@ -519,11 +553,26 @@ impl Session {
             run.halt();
         }
         self.stop_for(StopCause::User);
+        self.abandon_subagents("Cancelled: the workflow run was stopped.");
+    }
+
+    /// Ends what a completed workflow run left running: no agent starts after this and every
+    /// subagent still working is cancelled. The root's finished turn is left as it is.
+    pub fn end_workflow_agents(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+        self.abandon_subagents("Cancelled: the workflow run ended.");
+    }
+
+    fn abandon_subagents(&self, report: &str) {
         let Some(shared) = self.shared.0.get() else {
             return;
         };
         for agent in self.agents.list() {
-            if agent.agent_id == imperium_protocol::session::ROOT_AGENT || agent.status != AgentStatus::Running {
+            if agent.agent_id == imperium_protocol::session::ROOT_AGENT
+                || agent.status != AgentStatus::Running
+            {
                 continue;
             }
             self.emitter.emit(
@@ -531,7 +580,7 @@ impl Session {
                 SessionEvent::TaskFinished {
                     task_id: agent.agent_id.clone(),
                     ok: false,
-                    report: "Cancelled: the workflow run was stopped.".into(),
+                    report: report.into(),
                     usage: TokenUsage::default(),
                     cost_usd: None,
                     result: None,
@@ -575,6 +624,11 @@ impl Session {
         if !self.controls.is_stopped() {
             self.controls.note_stop(cause);
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkStopped {});
+        }
+        // Before the runs are cancelled: what a stop cancels must not be taped as the run's
+        // outcome, or a resume replays it.
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
         }
         self.stop_processes();
         // After the stop is set: a harness turn that registers from here on sees it and cancels
@@ -907,11 +961,14 @@ impl Session {
     }
 
     /// Like [`send_as`](Self::send_as), from a named sender: while it waits, a later message of
-    /// the same sender replaces its text and counts, so one sender never fills the queue.
+    /// the same sender replaces its text and counts, so one sender never fills the queue. Such a
+    /// sender is never a user who waits: the turn is unattended, which is what holds it to the
+    /// daily limits.
     pub fn send_from(&self, id: String, text: String, sender: String) -> Result<(), QueueError> {
         if text.trim().is_empty() {
             return Err(QueueError::Empty);
         }
+        self.controls.in_transit().insert(id.clone(), false);
         self.commands
             .send(Command::Message(QueuedMessage {
                 id,
@@ -919,11 +976,30 @@ impl Session {
                 steer: false,
                 attachments: Vec::new(),
                 user_typed: false,
-                priority: Default::default(),
+                priority: TurnPriority::Unattended,
                 sender: Some(sender),
                 count: Default::default(),
             }))
             .map_err(|_| QueueError::Closed)
+    }
+
+    /// Whether the message `id`, sent with [`send_from`](Self::send_from), is still on its way
+    /// to the queue, waits in it, or is the turn being run. A message folded into a waiting one
+    /// of the same sender is no longer pending under its own id.
+    pub fn message_pending(&self, id: &str) -> bool {
+        (self.controls.in_transit().contains_key(id) && !self.commands.is_closed())
+            || self
+                .queue(None)
+                .is_ok_and(|queued| queued.iter().any(|message| message.id == id))
+            || self.turn_message().as_deref() == Some(id)
+    }
+
+    /// Takes back a message that has not started a turn, wherever it is on its way.
+    pub fn withdraw_message(&self, id: &str) {
+        if let Some(withdrawn) = self.controls.in_transit().get_mut(id) {
+            *withdrawn = true;
+        }
+        let _ = self.remove_queued(None, id);
     }
 
     /// The skills the user may invoke here as `/<skill>` (or `/<plugin>:<skill>`), for
@@ -1104,6 +1180,24 @@ impl Session {
         // The user's follow-up is charged to no harness frame (only to the subagent's budget).
         let (_handle, model) = crate::agent::resume_subagent(shared, agent_id, text, None, None)?;
         Ok(model)
+    }
+
+    /// Takes up a child the daemon stopped under, for a resumed workflow run: it counts
+    /// against the run's `limit`, and its report is the root's to collect.
+    pub fn continue_agent(&self, agent_id: &str, text: String) -> Result<(), String> {
+        let shared = self
+            .shared
+            .0
+            .get()
+            .ok_or("the session is still starting; try again in a moment")?;
+        let slot = match shared.controls.workflow.get() {
+            Some(run) => Some(run.admit()?),
+            None => None,
+        };
+        let (handle, _) =
+            crate::agent::resume_subagent_held(shared, agent_id, text, None, None, slot)?;
+        lock(&shared.continued).insert(agent_id.to_owned(), handle);
+        Ok(())
     }
 
     /// Keeps a finished, read-only subagent as a knowledge agent under `topic`, or (`retire`)

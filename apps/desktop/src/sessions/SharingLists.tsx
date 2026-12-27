@@ -8,8 +8,8 @@ import { BINARY_WARNING, canKeep, checkpointNumber, isCheckpointLine } from "./s
 export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]; keep: string[]; busy: boolean; onKeep: (id: string) => void }) {
   return (
     <ul>
-      {spans.map((span) => (
-        <li key={span.id}>
+      {spans.map((span, index) => (
+        <li key={span.id || index}>
           {span.what} in {span.place}: <code>{span.before}</code>
           <mark>{keep.includes(span.id) ? "kept" : "replaced"}</mark>
           <code>{span.after}</code>
@@ -21,6 +21,21 @@ export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]
         </li>
       ))}
       {spans.length === 0 && <li>Nothing was found to replace.</li>}
+    </ul>
+  );
+}
+
+/** Text files that go in, redacted, and whatever else is left out: the user sees each by name. */
+export function TextList({ artefacts }: { artefacts: RedactionArtefact[] }) {
+  const text = artefacts.filter((artefact) => !artefact.binary && !isCheckpointLine(artefact));
+  if (!text.length) return null;
+  return (
+    <ul aria-label="Text files">
+      {text.map((artefact) => (
+        <li key={artefact.name}>
+          <code>{artefact.name}</code>: {artefact.included ? "included, redacted" : `left out: ${artefact.reason ?? ""}`}
+        </li>
+      ))}
     </ul>
   );
 }

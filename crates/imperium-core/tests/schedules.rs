@@ -1290,3 +1290,206 @@ async fn a_task_for_an_agent_is_the_users_alone_and_says_when_it_is_not_delivere
     call(&mut connection, "schedules.delete", json!({"id": id})).unwrap();
     assert!(rows(&mut connection).iter().all(|row| row["id"] != id));
 }
+
+// The end-to-end checks of docs/journeys/schedules/. They never read or write the machine's own
+// hardware-lock ledger.
+const NO_LEDGER: &str = "[scheduler]\nhardware_lock = \"off\"";
+
+/// Moves what the scheduler remembers of `id` back by `days`: the clock the daemon woke up to is
+/// that much later than the one it went to sleep with.
+fn slept(home: &tempfile::TempDir, id: &str, days: i64) {
+    let path = home.path().join("data/schedules/state.json");
+    let mut marks: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let then = chrono::Local::now() - chrono::Duration::days(days);
+    marks[id]["handled"] = json!(then.to_rfc3339());
+    std::fs::write(&path, marks.to_string()).unwrap();
+}
+
+/// Stores a nightly task with `changes`, without running it. Its id.
+fn nightly_task(
+    daemon: &Arc<DaemonState>,
+    app: &mut Connection,
+    home: &tempfile::TempDir,
+    changes: &Value,
+) -> String {
+    let env = environment(daemon, home, "app", false);
+    let task = with(
+        task_in(&env.id),
+        &json!({"triggers": [{"kind": "cron", "expression": "0 2 * * *"}],
+            "permission": "dont_ask"}),
+    );
+    let created = call(
+        app,
+        "schedules.create",
+        json!({"task": with(task, changes)}),
+    )
+    .unwrap();
+    created["task"]["id"].as_str().unwrap().to_string()
+}
+
+fn runs_of(app: &mut Connection, id: &str) -> Vec<Value> {
+    let answer = call(app, "schedules.history", json!({"id": id})).unwrap();
+    answer["runs"].as_array().unwrap().clone()
+}
+
+/// The `request_id` of the permission request the session of `run` waits on.
+fn waiting_request(daemon: &DaemonState, run: &Value) -> u64 {
+    let session = daemon.session(run["session_id"].as_str().unwrap()).unwrap();
+    session
+        .subscribe_with_history()
+        .0
+        .iter()
+        .find_map(|event| match event.event {
+            imperium_protocol::session::SessionEvent::PermissionRequested {
+                request_id, ..
+            } => Some(request_id),
+            _ => None,
+        })
+        .expect("a permission request")
+}
+
+#[tokio::test]
+async fn a_nightly_task_runs_after_a_restart_and_a_missed_night_follows_its_setting() {
+    for (missed, ran) in [("run_once_on_wake", true), ("skip", false)] {
+        let home = tempfile::tempdir().unwrap();
+        let (model, asked) = watched_model(Vec::new(), None).await;
+        let daemon = watched_daemon(&home, &model, NO_LEDGER);
+        let mut app = user(&daemon);
+        let id = nightly_task(&daemon, &mut app, &home, &json!({"missed": missed}));
+        assert!(runs_of(&mut app, &id).is_empty());
+        drop(app);
+        drop(daemon);
+        slept(&home, &id, 3);
+
+        let daemon = watched_daemon(&home, &model, NO_LEDGER);
+        let mut app = user(&daemon);
+        if ran {
+            let run = run_as(&mut app, &id, ENDED, 30).await;
+            assert_eq!(run["status"], "completed", "{run}");
+            assert!(
+                daemon
+                    .session(run["session_id"].as_str().unwrap())
+                    .is_some()
+            );
+            assert_eq!(
+                runs_of(&mut app, &id).len(),
+                1,
+                "one run, not one per night"
+            );
+        } else {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let runs = runs_of(&mut app, &id);
+            assert!(
+                runs.iter().all(|run| run["status"] == "skipped"),
+                "{runs:?}"
+            );
+            assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_user_approves_or_denies_the_call_a_run_waits_on() {
+    for decision in ["allow", "deny"] {
+        let home = tempfile::tempdir().unwrap();
+        let (model, _) = watched_model(writes_a_file(), Some(ASK)).await;
+        let daemon = watched_daemon(&home, &model, NO_LEDGER);
+        daemon
+            .scheduler()
+            .unwrap()
+            .measure_classifier_for_test("fake:model");
+        let mut app = user(&daemon);
+        let id = start_task(&daemon, &mut app, &home, &json!({"permission": "auto"}));
+        let run = run_as(&mut app, &id, &["needs_you"], 20).await;
+        let made = home.path().join("app/one/made.txt");
+        assert!(!made.exists());
+        let answer = json!({"session_id": run["session_id"],
+            "request_id": waiting_request(&daemon, &run), "decision": decision});
+        call(&mut app, "session.respond", answer).unwrap();
+        let run = run_as(&mut app, &id, ENDED, 30).await;
+        assert_eq!(run["status"], "completed", "{decision}: {run}");
+        assert_eq!(made.exists(), decision == "allow", "{decision}");
+    }
+}
+
+#[tokio::test]
+async fn a_restart_during_a_run_records_it_failed_and_does_not_start_it_again() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(writes_a_file(), Some(ASK)).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    daemon
+        .scheduler()
+        .unwrap()
+        .measure_classifier_for_test("fake:model");
+    let mut app = user(&daemon);
+    let id = start_task(&daemon, &mut app, &home, &json!({"permission": "auto"}));
+    let before = run_as(&mut app, &id, &["needs_you"], 20).await;
+    let calls = asked.agent.load(Ordering::SeqCst);
+    drop(app);
+    drop(daemon);
+
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let runs = runs_of(&mut app, &id);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "failed");
+    assert_eq!(runs[0]["reason"], "daemon stopped");
+    assert_eq!(runs[0]["session_id"], before["session_id"]);
+    assert_eq!(asked.agent.load(Ordering::SeqCst), calls);
+    assert!(!home.path().join("app/one/made.txt").exists());
+}
+
+#[tokio::test]
+async fn an_agents_proposal_runs_only_after_the_user_approves_it() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(Vec::new(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let env = environment(&daemon, &home, "app", false);
+    let task = with(
+        task_in(&env.id),
+        &json!({"permission": "dont_ask",
+            "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let given = json!({"task": task, "as_agent": true});
+    let created = call(&mut app, "schedules.create", given).unwrap();
+    let id = created["task"]["id"].as_str().unwrap().to_string();
+    assert!(call(&mut app, "schedules.run", json!({"id": id})).is_err());
+    assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == id.as_str())
+        .unwrap();
+    let approval = json!({"id": id, "hash": row["hash"]});
+    call(&mut app, "schedules.approve", approval).unwrap();
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    let run = run_as(&mut app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "completed", "{run}");
+}
+
+#[tokio::test]
+async fn do_not_disturb_holds_a_due_run_until_the_user_runs_it_now() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(Vec::new(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let id = nightly_task(&daemon, &mut app, &home, &json!({}));
+    drop(app);
+    drop(daemon);
+    slept(&home, &id, 1);
+
+    let quiet = format!("{NO_LEDGER}\ndnd = true");
+    let daemon = watched_daemon(&home, &model, &quiet);
+    let mut app = user(&daemon);
+    let run = run_as(&mut app, &id, &["deferred"], 20).await;
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(row["deferred"], "do not disturb", "{run}");
+    assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    let run = run_as(&mut app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "completed", "{run}");
+}

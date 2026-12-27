@@ -214,3 +214,50 @@ async fn a_second_run_queues_and_can_be_stopped_while_queued() {
         assert_eq!(two["run"]["status"], "stopped");
     }
 }
+
+#[tokio::test]
+async fn a_run_started_from_an_agents_session_stays_that_agents() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), true);
+    let mut connection = connect(&state);
+    let environment = rpc(
+        &mut connection,
+        "environments.create",
+        json!({"name": "Work", "folders": [project.path()]}),
+    )
+    .await
+    .unwrap()["id"]
+        .clone();
+    let agent = rpc(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": environment, "name": "Planner", "role": "Plans."}),
+    )
+    .await
+    .unwrap();
+    let listed = rpc(&mut connection, "workflows.list", json!({}))
+        .await
+        .unwrap();
+    let start = json!({"workflow": listed["workflows"][0]["name"],
+        "session_id": agent["session_id"]});
+    let run = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let file = format!("{run}.meta.json");
+    let mut folders = vec![home.path().to_path_buf()];
+    let mut meta = None;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            if entry.path().is_dir() {
+                folders.push(entry.path());
+            } else if entry.file_name() == file.as_str() {
+                meta = std::fs::read_to_string(entry.path()).ok();
+            }
+        }
+    }
+    let meta: Value = serde_json::from_str(&meta.expect("the run is recorded")).unwrap();
+    assert_eq!(meta["agent_id"], agent["id"]);
+}

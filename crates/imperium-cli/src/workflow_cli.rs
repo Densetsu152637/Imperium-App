@@ -167,13 +167,14 @@ async fn get(client: &mut Client, id: &str) -> anyhow::Result<WorkflowRun> {
     Ok(got.run)
 }
 
-async fn stop_run(client: &mut Client, id: &str) -> anyhow::Result<()> {
-    client
+/// Whether a run was stopped.
+async fn stop_run(client: &mut Client, id: &str) -> anyhow::Result<bool> {
+    let answer = client
         .call::<WorkflowsStop>(WorkflowRunRef {
             session_id: id.to_owned(),
         })
         .await?;
-    Ok(())
+    Ok(answer.stopped)
 }
 
 enum Asking {
@@ -485,9 +486,12 @@ pub(crate) fn resume(id: String) -> anyhow::Result<()> {
 pub(crate) fn stop(id: String) -> anyhow::Result<()> {
     block_on(async {
         let (mut client, _) = connect().await?;
-        stop_run(&mut client, &id).await?;
+        let stopped = stop_run(&mut client, &id).await?;
         let run = get(&mut client, &id).await?;
         print!("{}", tree(&run));
+        if stopped {
+            return Ok(());
+        }
         outcome(run.status)
     })
 }

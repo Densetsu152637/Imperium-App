@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "purpose": "evaluation-only",
+  "workflows": [
+    {
+      "name": "emperor",
+      "digest": "sha256:d70946b31d1452fcef9c207161ffa91df16f809cfe0894f692f76ccd311544fc",
+      "files": {
+        "harnesses/emperor/changes.ratio": "sha256:db5ee07c96f6906898c4e1b2797c3b16c0b7fa4c1a9535d1bcd25c9e6a497a5a",
+        "harnesses/emperor/checks.ratio": "sha256:808225fe304e557ca155ff29fed17e12225855019fcba7faad4485cbb362c95b",
+        "harnesses/emperor/gate.ratio": "sha256:fb6de2965191fe975e25a7ded805403512963ca01a9af16ee4d0553701a59192",
+        "harnesses/emperor/guard.ratio": "sha256:f9eacb78fbbfa7b9d9bd81f9b28e6d44dc0fe7533fbdb6f3489b0192b868e71c",
+        "harnesses/emperor/main.ratio": "sha256:e85c5781a30f4a1f1c66ae8a219a4886cfa771f3420ace3b47086ceb91840ab2",
+        "harnesses/emperor/plan.ratio": "sha256:8f1ffdf71d6ac1672de8d1e7d611d9427c734d99c06a23fb35c4ce569ea25e20",
+        "harnesses/emperor/reviews.ratio": "sha256:3072703e9e82db86dc8e93d84e92e493cf9bf219557ce25ca02cff7ee2ca23b1",
+        "harnesses/emperor/risks.ratio": "sha256:54c3b254b73d81073ce5f1604cb27eecb2230aecd30572c7f5f22b5c59cbd7c7"
+      }
+    },
+    {
+      "name": "consul",
+      "digest": "sha256:b1c8cbe705247cf828782458183e0afe7de3b88ebd2e0a9ac3cfe87b3cd9c6e4",
+      "files": {
+        "harnesses/consul/main.ratio": "sha256:c06e2e16952e549e91c668dfff8c8a2a9298496498a2d9ed33bfbfa7ffe9a575",
+        "harnesses/consul/methods.ratio": "sha256:2874632d7fa8345a41866bf9b99c38f0a832f5d5f7970987f72b0c865075f6b1",
+        "harnesses/consul/review.ratio": "sha256:0ea40a7d201b0e1b2609a297d83ae9b3188a3652bfc54ac3e9ec4bb877ff9d72",
+        "harnesses/consul/shots.ratio": "sha256:adcfe8437353cdcff82d8db487678fcb42045efecb88c37d478d03e86f3387a9"
+      }
+    },
+    {
+      "name": "aedile",
+      "digest": "sha256:9335f0f69989653126985a5d637d0350c0458ee18ecdacc30f63c4da0d1935d1",
+      "files": {
+        "harnesses/aedile/main.ratio": "sha256:f3900d6d6ec7d88d9e133ab631468ecc93bfc46bb8c72bdd38bc2829640a355e"
+      }
+    },
+    {
+      "name": "apparitor",
+      "digest": "sha256:26c7a8aaa31d9ef9e666a7d8c73964a6f259579689ed3130f7521a9d3f863b8c",
+      "files": {
+        "harnesses/apparitor/main.ratio": "sha256:07286122df5eab1063ff1cd5fefc4db9a202febdfcbe9104101a7653612fcf52"
+      }
+    },
+    {
+      "name": "quaestor",
+      "digest": "sha256:b6376f5329b0232c42218bffd665d10e70607c8d9c786d1601f1320153b9d6f0",
+      "files": {
+        "harnesses/quaestor/main.ratio": "sha256:93609fead25512863b9808c20643c54bd359af1d3bf414f7fa35c4171b4d3c54"
+      }
+    }
+  ]
+}

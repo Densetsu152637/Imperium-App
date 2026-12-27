@@ -143,6 +143,10 @@ impl Connection {
                     if p.worktree_dir.is_some() {
                         self.user_only_widening(false, "change an environment's worktree folder")?;
                     }
+                    // The runtime of a container environment is its sandbox.
+                    if p.runtime.is_some() {
+                        self.user_only_widening(false, "change an environment's runtime")?;
+                    }
                     if p.persistent_agent == Some(true) {
                         self.user_only_widening(false, "add a persistent agent")?;
                     }
@@ -231,12 +235,12 @@ impl Connection {
                     let agent = envs
                         .add_agent(&p.environment_id, &p.name, p.role.as_deref())
                         .map_err(failed)?;
-                    if let Some(task) = &first_task {
-                        if let Err(message) = keep_first_task(&self.state, &agent.id, task) {
-                            // A task that cannot be kept adds no agent, so the form can retry.
-                            let _ = envs.remove_agent(&p.environment_id, &agent.id);
-                            return Err(failed(EnvironmentError::Invalid(message)));
-                        }
+                    if let Some(task) = &first_task
+                        && let Err(message) = keep_first_task(&self.state, &agent.id, task)
+                    {
+                        // A task that cannot be kept adds no agent, so the form can retry.
+                        let _ = envs.remove_agent(&p.environment_id, &agent.id);
+                        return Err(failed(EnvironmentError::Invalid(message)));
                     }
                     if let Some(initiative) = p.initiative {
                         envs.set_agent_initiative(&p.environment_id, &agent.id, initiative)
@@ -297,7 +301,10 @@ impl Connection {
                 call::<EnvironmentAgentUpdate>(params, |p: EnvironmentAgentUpdateParams| {
                     // Its permission profile and its initiative say what it may do on its own,
                     // and its model where its conversation is sent and what it costs.
-                    if p.permissions.is_some()
+                    // Its name and role are its standing instructions.
+                    if p.name.is_some()
+                        || p.role.is_some()
+                        || p.permissions.is_some()
                         || p.initiative.is_some()
                         || p.model.is_some()
                         || p.permission_mode.is_some()
@@ -306,7 +313,7 @@ impl Connection {
                     {
                         self.user_only_widening(
                             false,
-                            "change a persistent agent's permissions, initiative or model",
+                            "change a persistent agent's name, role, permissions, initiative or model",
                         )?;
                     }
                     // Raising a session limit widens what the agent does alone; lowering it
@@ -384,6 +391,9 @@ impl Connection {
                         && let Some(scheduler) = self.state.scheduler()
                     {
                         scheduler.unapprove_agent_tasks(&p.agent_id);
+                        scheduler.withdraw_messages(&self.state, |task| {
+                            scheduler.task_agent(task).as_deref() == Some(p.agent_id.as_str())
+                        });
                     }
                     // A changed profile applies at once to the agent's running sessions and
                     // to the ones it started, without a restart.

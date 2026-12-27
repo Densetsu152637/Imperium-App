@@ -121,6 +121,28 @@ and the presence headless probes. The Linux-only presence end-to-end test (`pres
 minutes) is not a leg of that family but a required job that must succeed. `scripts/ci/test-gate-any-os.sh`
 (no network, no `jq`) and the `OS_FAMILIES` cases of `test-gate.sh` check both halves.
 
+### Kani proofs and protected paths
+
+`kani.yml` proves the command screen's form readers (`scripts/ci/kani-mutants.sh`); it informs and
+does not gate. A proof says little if the bounds or assumptions under it can be narrowed unseen, so
+two guards protect them.
+
+- **CI gate.** The `source branch` job fails a pull request whose `kani::unwind`, `kani::assume`,
+  `kani::stub` or `kani::stub_verified` constructs, or `use` lines naming kani, differ from the
+  base, in any Rust file, unless it has the label `kani-review`. `scripts/ci/kani-guard.sh` compares
+  each construct whole (all its lines, without comments and layout) with the name of its function,
+  so moving a harness to another file is no change. The base branch's copy of the script runs;
+  `scripts/ci/test-kani-guard.sh` tests it. Pushes, the merge queue and scheduled runs have no pull
+  request and skip it. The workflow file itself comes from the pull request, so a change to this
+  step in `ci.yml` needs a reviewer's eye. Bounds set outside Rust source (Kani options in the
+  script or a manifest) and the bodies of stub functions are not compared.
+- **Path guard.** `.doctrine/protected-paths` lists the proofs, the screen's property, oracle and
+  corpus tests, the fuzz targets, both Kani scripts and itself, one glob per line. It is read by
+  Imperium Doctrine's `PreToolUse` hook, which is to refuse `Edit`, `Write`, `NotebookEdit` and
+  `apply_patch` on a matching path by implementer subagents; the root agent and other roles are not
+  affected. The hook does not see writes made by shell commands, so it prevents accidents only: CI
+  and review are the real gate. A repository without the file has no guard.
+
 ### Temporary merge-train pushes
 
 Doctrine pushes the combined commit to a temporary `train/**` branch. Every push runs
@@ -139,6 +161,17 @@ with the workspace lock and harness pin. Build, test, bundle and optional live s
 train's own pull request. Manual bundle runs remain available.
 
 This repository's release trains hold up to 64 pull requests.
+
+**What merges an ordinary node pull request.** Either of two kinds of evidence, on the exact head
+being merged: green fast checks (`CI gate (release train)`), or, under `merge_evidence:
+local-proof`, a verified local-proof receipt plus a converged critic. The maintainer merging checks
+the receipt; no workflow does. The setting and its full conditions are in Doctrine's merge evidence
+rule (`policy/imperium-doctrine/skills/git-publication/SKILL.md`), and `hosted-ci` requires the
+hosted gate. A check that has already failed on that head blocks the merge under either. A failure
+reported after the merge is fixed forward or reverted on the train.
+
+Security pull requests and a train's own pull request are not covered: they wait for their hosted
+gates on the exact head.
 
 One test run is the exception: **the protocol check**. A node pull request that changes Rust code
 (`.rs` files, Cargo manifests and lockfile, the toolchain file, `.cargo/`), the generated protocol
@@ -825,6 +858,16 @@ Losing the key means installed apps can no longer update, so keep a copy outside
   new tool set.
   `scripts/ci/check-nsis-hooks.sh` (tested by `test-check-nsis-hooks.sh` in CI) fails when a
   sidecar in `build-desktop.sh` is missing from the hooks.
+  Both Windows installers install for the whole computer, under `Program Files`, so an ordinary user
+  cannot change the app or `imperium-core`; installing and each update ask for elevation, and
+  declining leaves the installed version working. Settings, sessions, keys and models stay in the
+  user's own folders. An earlier per-user `-setup.exe` install is moved by the next `-setup.exe`
+  install (`src-tauri/windows/migrate.nsh`): once the new files are in place, the old copy's own
+  uninstaller removes its programs, shortcuts, PATH and uninstall entry, without elevated rights
+  (unless UAC is off), and login entries are pointed at the new folder. The old folder keeps `data`.
+  Only the account the installer runs as is moved: other users' per-user copies, and yours if another
+  account's administrator password is used, stay until removed in Settings. The `.msi` installs under
+  `Program Files` over such a copy too, but does not remove it.
   The Windows `-setup.exe` installer adds its install folder to your user PATH, so a terminal opened
   after the install finds `imperium`. The `.msi` installer does not. Uninstalling removes that entry.
   A PATH entry you added yourself is left alone. The `.deb` and `.rpm` packages install `imperium` in

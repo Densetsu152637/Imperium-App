@@ -4,17 +4,19 @@
 import { useEffect, useRef } from "react";
 import { ROOT, type DaemonClient } from "@imperium/client";
 import type { SessionEventParams } from "@imperium/protocol";
+import { callGated } from "../daemon/userCall";
 import { isCapturing, triggers, type ShortcutOverrides } from "../settings/shortcuts";
 import { AutoRead, player } from "./player";
 
 export function useSpeech(client: DaemonClient | null, focused: string | null, isDetached: boolean, shortcuts: ShortcutOverrides | undefined): void {
   const latest = useRef({ focused, shortcuts });
   latest.current = { focused, shortcuts };
+  player.session = focused;
 
   useEffect(() => {
     if (!client) return;
     const tracker = new AutoRead();
-    const detach = player.attach(client);
+    const detach = player.attach(client, (params) => callGated(client, "voice.consent_grant", params));
     const off = client.onNotification((notification) => {
       if (notification.method !== "session.event") return;
       const { session_id, agent_id, event } = notification.params as SessionEventParams;

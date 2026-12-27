@@ -14,7 +14,9 @@ mod turns;
 pub use effort::EffortSent;
 pub(crate) use effort::SessionEffort;
 use emitter::*;
-pub use emitter::{ConversationFault, Recovery, conversation_fault, recover_conversation};
+pub use emitter::{
+    ConversationFault, Recovery, conversation_fault, forget_running_turn_of, recover_conversation,
+};
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
 use history::*;
 use latch::Latch;
@@ -160,6 +162,8 @@ pub struct SessionConfig {
 /// Hooks beyond [`SessionConfig`] that only an evaluation harness uses.
 #[derive(Debug, Clone, Default)]
 pub struct SessionOptions {
+    /// A turn a restart cut off is not continued: whatever held it to its limits is gone.
+    pub end_cut_off: bool,
     /// Answers every subagent from recordings instead of running it (no model calls for
     /// subagents).
     pub replay: Option<Arc<dyn crate::SubagentReplay>>,

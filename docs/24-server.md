@@ -186,3 +186,19 @@ session goes on there.
 
 A hand-over is refused when the server would read the conversation with a hosted model that has
 not read it yet. Set `models.default` there to a local model, or to the model the session uses.
+
+## Project files with a hand-over
+
+Off by default. `handover.files = true` in your own config file, on both computers, lets a Git
+project's files travel with a hand-over (`--files`, or the box in the desktop dialog). Do not switch
+it on before this feature has had its own security review.
+
+- Out: HEAD and the uncommitted and untracked files as a snapshot without history. Files that usually
+  hold secrets, hold one, look as if they do, are binary, too large or lead out of the project stay
+  behind, and the preview lists them. A folder without Git, or an older server, keeps the files here.
+- There: they are unpacked into the session's own new workspace.
+- Back: the commits made there, plus one for uncommitted work, become the branch
+  `imperium/returned/<session>-<n>` on what was sent. Your folder, index and HEAD are not touched.
+  What did not return is listed before the far copy is erased.
+- Apply: `imperium session returned-files <id> --apply`, or the Review panel. It is a three-way
+  merge; a conflict writes nothing, and a file that changed meanwhile is never overwritten.

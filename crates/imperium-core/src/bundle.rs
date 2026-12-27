@@ -18,9 +18,10 @@ use std::time::{Duration, SystemTime};
 
 use imperium_protocol::methods::{
     BUNDLE_CHUNK_BYTES, BUNDLE_FORMAT, BUNDLE_FORMAT_SIGNED, BundleEntry, BundleFile,
-    BundleManifest, RedactionOptions, SessionBundleParams, SessionBundleReadParams,
-    SessionBundleReadResult, SessionBundleResult,
+    BundleManifest, RedactionArtefact, RedactionOptions, SessionBundleParams,
+    SessionBundleReadParams, SessionBundleReadResult, SessionBundleResult,
 };
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -56,6 +57,7 @@ const MANIFEST: &str = "manifest.json";
 /// `events` of the bundle whose hash is `base_sha256`.
 pub(crate) const SINCE: &str = "since.json";
 
+#[cfg(feature = "handover")]
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Since {
     pub(crate) events: u64,
@@ -65,9 +67,10 @@ pub(crate) struct Since {
 /// What a bundle and the folder of bundles may hold.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
-    /// All entries of one bundle together, before compression.
+    /// All entries of one bundle together, before compression, checkpoint packs included: the
+    /// importer holds a bundle to it.
     bundle_bytes: u64,
-    /// The same, for a bundle that holds a checkpoint pack.
+    /// The most a reader takes from a bundle that holds a pack; what the writer keeps to.
     pack_bundle_bytes: u64,
     bundle_entries: usize,
     /// An entry's size over its compressed size. A reader refuses more, as a ZIP bomb.
@@ -81,7 +84,7 @@ pub(crate) struct Limits {
 
 const LIMITS: Limits = Limits {
     bundle_bytes: 256 * 1024 * 1024,
-    pack_bundle_bytes: 2 * 1024 * 1024 * 1024,
+    pack_bundle_bytes: 256 * 1024 * 1024,
     bundle_entries: 10_000,
     ratio: 100,
     folder_bytes: 4 * 1024 * 1024 * 1024,
@@ -217,9 +220,20 @@ impl DaemonState {
         &self,
         params: &SessionBundleParams,
     ) -> Result<SessionBundleResult, BundleError> {
-        bundle(self, params, LIMITS)
+        bundle(self, params, LIMITS, true)
     }
 
+    /// [`Self::bundle_session`] with the text of a labelled conversation kept, for the hand-over
+    /// of a session to the user's own other computer. No protocol method reaches it.
+    #[cfg(feature = "handover")]
+    pub(crate) fn bundle_whole(
+        &self,
+        params: &SessionBundleParams,
+    ) -> Result<SessionBundleResult, BundleError> {
+        bundle(self, params, LIMITS, false)
+    }
+
+    #[cfg(feature = "handover")]
     /// The `since` form of a bundle: what came after `base`. No preview is needed: the caller
     /// sends it back to the computer the base came from.
     pub(crate) fn bundle_since(&self, id: &str, base: &Since) -> Result<BundleFile, BundleError> {
@@ -270,6 +284,10 @@ impl DaemonState {
                 if let Ok(Err(error)) = swept.await {
                     tracing::warn!(%error, "could not delete old session bundles");
                 }
+                #[cfg(feature = "handover")]
+                if let Some(state) = daemon.upgrade() {
+                    let _ = tokio::task::spawn_blocking(move || state.sweep_handovers()).await;
+                }
                 tokio::time::sleep(SWEEP_EVERY).await;
             }
         });
@@ -280,6 +298,7 @@ fn bundle(
     state: &DaemonState,
     params: &SessionBundleParams,
     limits: Limits,
+    withhold_labelled: bool,
 ) -> Result<SessionBundleResult, BundleError> {
     let options = RedactionOptions {
         keep_personal: params.include_personal,
@@ -297,6 +316,9 @@ fn bundle(
     };
     let previewed = (session.revision, pack::digest(params, &checkpoints));
     let mut session = session;
+    if withhold_labelled {
+        withhold(&mut session);
+    }
     if !params.dry_run {
         if !state.bundles.previews().contains(&previewed) {
             return Err(BundleError::NotPreviewed);
@@ -349,6 +371,50 @@ fn bundle(
         file: Some(file),
         manifest: Some(manifest),
     })
+}
+
+/// Why a labelled conversation is not in a bundle.
+const LABELLED: &str = "the conversation holds labelled (secret) text; declassify it to include it";
+
+/// Leaves out the conversation and the subagents' state of a session whose journal holds labels
+/// that were not lifted: both keep the labelled text the journal only has a digest of, which the
+/// redaction pass does not recognise. The report says what is missing.
+fn withhold(session: &mut RedactedSession) {
+    let mut held = BTreeSet::new();
+    for event in &session.events {
+        match &event.event {
+            SessionEvent::ConversationLabelled { labels, .. } if *labels != 0 => {
+                held.insert(event.agent_id.as_str());
+            }
+            // Only the root's labels can be lifted; a subagent keeps what it inherited.
+            SessionEvent::ConversationDeclassified {} => {
+                held.remove(ROOT_AGENT);
+            }
+            _ => {}
+        }
+    }
+    let root = held.contains(ROOT_AGENT);
+    if held.is_empty() {
+        return;
+    }
+    let mut left_out = Vec::new();
+    // What the root read of a subagent is labelled in its own right.
+    if root && session.conversation.take().is_some() {
+        left_out.push("conversation.json".to_string());
+    }
+    if !session.agents.is_empty() {
+        session.agents.clear();
+        left_out.push("agents".to_string());
+    }
+    session
+        .report
+        .artefacts
+        .extend(left_out.into_iter().map(|name| RedactionArtefact {
+            name,
+            binary: false,
+            included: false,
+            reason: Some(LABELLED.into()),
+        }));
 }
 
 /// The files of the bundle, the manifest first.
@@ -466,11 +532,14 @@ fn publish(
     exports.sweep(SystemTime::now())?;
     let size = entries.iter().map(Entry::size).sum();
     let limits = exports.limits();
-    let most = match entries.iter().any(|entry| entry.pack.is_some()) {
-        true => limits.pack_bundle_bytes,
-        false => limits.bundle_bytes,
-    };
-    exports.admit(entries.len(), size, most)?;
+    // Nothing is written that could not be read back ([`import`]).
+    if size > limits.bundle_bytes && entries.iter().any(|entry| entry.pack.is_some()) {
+        return Err(BundleError::TooLarge(
+            "the session with these checkpoints (choose fewer of them)".into(),
+            limits.bundle_bytes,
+        ));
+    }
+    exports.admit(entries.len(), size, limits.bundle_bytes)?;
     let (temporary, name) = exports.start(stem)?;
     write_zip(temporary.path(), entries, &BTreeSet::new())?;
     let dense = over_ratio(temporary.path(), exports.limits().ratio)?;

@@ -115,6 +115,7 @@ pub(super) async fn watch_run(
     gate: Option<&ScheduledRun>,
     limit: Duration,
     pause_limit: Duration,
+    queued: impl Fn() -> bool,
     mut changed: impl FnMut(Waiting),
 ) -> Halt {
     let (mut used, mut paused) = (Duration::ZERO, Duration::ZERO);
@@ -152,7 +153,8 @@ pub(super) async fn watch_run(
             if paused >= pause_limit {
                 return Halt::NobodyAnswered;
             }
-        } else {
+        } else if !queued() {
+            // Waiting behind another workflow run is not the run's time.
             used += passed;
             if used >= limit {
                 return Halt::OutOfTime;

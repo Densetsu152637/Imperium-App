@@ -48,6 +48,7 @@ export function handoverView(away: SessionAway | null | undefined, status: Hando
     if (away.state === "receiving") return view(`Not confirmed by ${computer}`, ["finish", ...offers]);
     return view(away.state === "frozen" ? `Stopped on ${computer}, waiting to come back` : `Runs on ${computer}`, offers);
   }
-  if (status?.state === "returned") return view(`Copy still on ${computer}`, ["erase_copy", "start"]);
-  return view(null, ["start"]);
+  const start: HandoverOffer[] = status?.start_unavailable ? [] : ["start"];
+  if (status?.state === "returned") return view(`Copy still on ${computer}`, ["erase_copy", ...start]);
+  return view(null, start);
 }

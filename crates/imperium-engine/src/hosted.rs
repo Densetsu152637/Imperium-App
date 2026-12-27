@@ -164,6 +164,42 @@ fn strip(text: &str) -> String {
     out.replace(&format!("\n{MARKED}"), "").replace(MARKED, "")
 }
 
+/// A recalled block stored before its parts were marked: which of them are kept here is no
+/// longer known, so all of it is left out.
+fn drop_unmarked_recall(text: &str) -> String {
+    const START: &str = "<relevant-memories>\nSaved memories that may bear on this message.";
+    const END: &str = "</relevant-memories>";
+    let mut text = text.to_owned();
+    if let Some(start) = text.find(START) {
+        let end = text[start..]
+            .find(END)
+            .map_or(text.len(), |at| start + at + END.len());
+        text.replace_range(start..end, LEFT_OUT);
+    }
+    text
+}
+
+#[cfg(test)]
+mod recall_tests {
+    use super::*;
+
+    #[test]
+    fn an_unmarked_recall_block_is_left_out() {
+        let old = "<relevant-memories>\nSaved memories that may bear on this message. x\n\n\
+                   zebra-secret\n</relevant-memories>\n\nhello";
+        let out = drop_unmarked_recall(old);
+        assert!(!out.contains("zebra-secret"));
+        assert!(out.ends_with("hello"));
+    }
+
+    #[test]
+    fn a_withheld_recall_item_is_stripped() {
+        let item = withhold(&protect("zebra-secret"));
+        let block = mark(format!("<relevant-memories>\n{item}</relevant-memories>"));
+        assert!(!strip(&block).contains("zebra-secret"));
+    }
+}
+
 /// A system prompt stored before parts were marked, without its memory blocks.
 fn drop_unmarked(text: &str) -> String {
     let mut text = text.to_owned();
@@ -204,7 +240,12 @@ pub(crate) fn hosted_messages(
                 }
                 *content = mask(&strip(content));
             }
-            ChatMessage::User { content, .. } => *content = mask(&strip(content)),
+            ChatMessage::User { content, .. } => {
+                if !content.contains(MARKED) {
+                    *content = drop_unmarked_recall(content);
+                }
+                *content = mask(&strip(content));
+            }
             ChatMessage::Assistant {
                 content,
                 tool_calls,

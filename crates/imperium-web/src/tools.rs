@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use imperium_api::{
-    ContainedCall, LiveCheck, SiteAnswer, ToolCheck, ToolContext, ToolFuture, ToolProvider,
-    ToolSpec, parse_arguments,
+    ContainedCall, LiveCheck, SiteAnswer, SiteCheck, ToolCheck, ToolContext, ToolFuture,
+    ToolProvider, ToolSpec, parse_arguments,
 };
 use imperium_tools::Workspace;
 use serde::Deserialize;
@@ -167,6 +167,21 @@ impl ToolProvider for WebTools {
                     site: None,
                     fresh: false,
                 }),
+            }
+        })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move {
+            match self.browser_tools() {
+                Some(browser) if name.starts_with("browser_") => {
+                    browser.check_site(name, arguments).await
+                }
+                _ => Ok(None),
             }
         })
     }

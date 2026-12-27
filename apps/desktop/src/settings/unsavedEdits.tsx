@@ -9,7 +9,7 @@ import { Notice } from "@imperium/ui";
 
 import { closeAction } from "../environments/environmentSections";
 import { registerSettingsCloser } from "./closeGuard";
-import { saveAll, withEdit, pendingNames, type PendingEdit, type PendingEdits } from "./pendingEdits";
+import { saveAll, sectionOf, withEdit, pendingNames, type PendingEdit, type PendingEdits } from "./pendingEdits";
 
 export type { PendingEdit, PendingEdits };
 
@@ -94,7 +94,7 @@ export function useSettingsGuard(
     setSaving(false);
     if (failed.length === 0) return discard();
     setAsking(false);
-    onShow(failed[0]);
+    onShow(sectionOf(failed[0]));
   };
   // The shortcut and the gear close through here (closeGuard.ts).
   const latest = useRef(requestClose);

@@ -25,6 +25,10 @@ environment?: string,
  */
 folders?: Array<string>, profile?: string, model?: string, mode?: SessionMode, 
 /**
+ * Takes the stored mode away: an absent `mode` leaves it as it is.
+ */
+clear_mode?: boolean, 
+/**
  * `auto` for a new task that names none.
  */
 permission?: SchedulePermission, allow?: Array<string>, worktree?: ScheduleWorktree, 

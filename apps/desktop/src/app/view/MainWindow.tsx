@@ -9,6 +9,7 @@ import { ChangeSettingsContext, SettingsContext } from "../../settings/settings"
 import { ConnectionBanner } from "../../shared/ConnectionBanner";
 import { FailureToasts } from "../../shared/FailureToasts";
 import type { WorkspaceView } from "../layout/workspaceView";
+import { CloseGuard } from "../../editor/CloseGuard";
 import type { AppModel } from "../useAppModel";
 import { EnvironmentDialog, ModelDialogs, SessionDialogs } from "./Dialogs";
 import { OverlayWindows } from "./OverlayWindows";
@@ -32,6 +33,7 @@ export function MainWindow({ app, view }: { app: AppModel; view: WorkspaceView }
           <Titlebar state={state} view={view} approvalsWaiting={approvalsWaiting} environmentName={environmentName} startTour={app.tour.startTour} />
           <OverlayWindows app={app} environmentName={environmentName} installedMods={installedMods} />
           <CommandPalette detached={false} />
+          <CloseGuard main />
           <SessionDialogs app={app} />
           <ModelDialogs app={app} />
           <EnvironmentDialog app={app} />

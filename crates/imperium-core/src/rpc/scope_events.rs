@@ -1,9 +1,15 @@
-//! Which task-scope events a client is sent: none of them when its protocol is older than the
-//! one that declares them. They carry no ejected text.
+//! Which session events a client is sent: none newer than its protocol. A typed client cannot
+//! parse a history holding an event it does not know. Task-scope events carry no ejected text.
 
 use imperium_protocol::ProtocolVersion;
 use imperium_protocol::session::{
     AgentEvent, SCOPE_EJECTED_PROTOCOL, SCOPE_RECORD_PROTOCOL, SessionEvent,
+};
+
+/// The protocol that declares the events added after 0.129, other than the task-scope ones.
+const LATER_EVENTS_PROTOCOL: ProtocolVersion = ProtocolVersion {
+    major: 0,
+    minor: 131,
 };
 
 /// Whether a client speaking `protocol` knows the event of type `kind`.
@@ -15,6 +21,19 @@ pub(super) fn known(protocol: Option<ProtocolVersion>, kind: &str) -> bool {
         | "scope_recalled"
         | "items_culled"
         | "compaction_fallback" => SCOPE_RECORD_PROTOCOL,
+        "plan_review_requested"
+        | "plan_review_resolved"
+        | "critic_started"
+        | "critic_verdict"
+        | "escalation_takeover"
+        | "escalation_handback"
+        | "escalation_question"
+        | "escalation_skipped"
+        | "harness_authored"
+        | "harness_approved"
+        | "browser_handoff"
+        | "conversation_declassified"
+        | "permission_resolved" => LATER_EVENTS_PROTOCOL,
         _ => return true,
     };
     protocol.is_some_and(|spoken| (spoken.major, spoken.minor) >= (since.major, since.minor))
@@ -28,6 +47,19 @@ fn kind(event: &SessionEvent) -> Option<&'static str> {
         SessionEvent::ScopeRecalled { .. } => "scope_recalled",
         SessionEvent::ItemsCulled { .. } => "items_culled",
         SessionEvent::CompactionFallback { .. } => "compaction_fallback",
+        SessionEvent::PlanReviewRequested { .. } => "plan_review_requested",
+        SessionEvent::PlanReviewResolved { .. } => "plan_review_resolved",
+        SessionEvent::CriticStarted { .. } => "critic_started",
+        SessionEvent::CriticVerdict { .. } => "critic_verdict",
+        SessionEvent::EscalationTakeover { .. } => "escalation_takeover",
+        SessionEvent::EscalationHandback { .. } => "escalation_handback",
+        SessionEvent::EscalationQuestion { .. } => "escalation_question",
+        SessionEvent::EscalationSkipped { .. } => "escalation_skipped",
+        SessionEvent::HarnessAuthored { .. } => "harness_authored",
+        SessionEvent::HarnessApproved { .. } => "harness_approved",
+        SessionEvent::BrowserHandoff { .. } => "browser_handoff",
+        SessionEvent::ConversationDeclassified { .. } => "conversation_declassified",
+        SessionEvent::PermissionResolved { .. } => "permission_resolved",
         _ => return None,
     })
 }
@@ -75,6 +107,37 @@ mod tests {
             assert!(!known(old, event));
             assert!(!known(None, event));
         }
+    }
+
+    #[test]
+    fn a_0_129_client_is_sent_no_event_added_after_it() {
+        let old = Some(ProtocolVersion {
+            major: 0,
+            minor: 129,
+        });
+        for event in [
+            "plan_review_requested",
+            "plan_review_resolved",
+            "critic_started",
+            "critic_verdict",
+            "escalation_takeover",
+            "escalation_handback",
+            "escalation_question",
+            "escalation_skipped",
+            "harness_authored",
+            "harness_approved",
+            "browser_handoff",
+            "conversation_declassified",
+            "permission_resolved",
+        ] {
+            assert!(!known(old, event), "{event}");
+            assert!(known(Some(LATER_EVENTS_PROTOCOL), event), "{event}");
+        }
+        let history = vec![AgentEvent {
+            agent_id: "root".into(),
+            event: SessionEvent::ConversationDeclassified {},
+        }];
+        assert!(for_client(history, old).is_empty());
     }
 
     #[test]

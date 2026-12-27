@@ -1,5 +1,7 @@
 use crate::agent::*;
 
+use crate::agent_slots::{Seat, WAITING};
+
 use super::retry::transcript_digest;
 use super::{LOW_CONFIDENCE, report};
 
@@ -119,6 +121,32 @@ pub(super) async fn run_subagent(
             )
         });
     agent.ratio_cancel = cancel;
+    // `agents.max_concurrent`: a subagent over the cap waits here, before its hooks and its
+    // first model call. Time waiting is not its own: its budgets start with its turn.
+    let seat = match agent.kind {
+        AgentKind::Chunk => Seat::Run(None),
+        _ => {
+            let lineage = lineage(&shared, &id);
+            let steered = steered(agent.pause.clone());
+            let notice = || {
+                shared.emitter.emit(
+                    &id,
+                    SessionEvent::Notice {
+                        message: WAITING.into(),
+                    },
+                );
+            };
+            shared
+                .controls
+                .slots
+                .acquire(&lineage, notice, steered)
+                .await
+        }
+    };
+    let _place = match seat {
+        Seat::Run(place) => place,
+        Seat::Cancelled => return cancelled_while_queued(&shared, id, spec),
+    };
     // A workflow run's agent on a local model waits its turn for the model and the hardware.
     // An agent's own subagent runs on its parent's place: waiting for one while holding one
     // could never end.
@@ -149,7 +177,10 @@ pub(super) async fn run_subagent(
             .await;
     }
     // Fit the conversation only on a model allowed to read it. The turn reports the refusal.
-    if resumed && (agent.model.local || (agent.labelled | shared.labels_of(&id)) == 0) {
+    if resumed
+        && !agent.pause_requested()
+        && (agent.model.local || (agent.labelled | shared.labels_of(&id)) == 0)
+    {
         match agent.fit_current().await {
             Ok(fit) if fit.compaction.is_some() => agent.checkpoint(),
             Ok(_) => {}
@@ -175,6 +206,58 @@ pub(super) async fn run_subagent(
     let outcome = agent.run_turn(text, None).await;
     let outcome = run_followups(&mut agent, outcome).await;
     finish_subagent(agent, outcome, wants_result, noted, spec).await
+}
+
+/// `id` and the agents above it, nearest first, without the root.
+pub(super) fn lineage(shared: &Shared, id: &str) -> Vec<String> {
+    let mut lineage = Vec::new();
+    let mut next = Some(id.to_string());
+    while let Some(id) = next.filter(|id| id != ROOT_AGENT && !lineage.contains(id)) {
+        next = shared
+            .agents
+            .summary(&id)
+            .and_then(|summary| summary.parent);
+        lineage.push(id);
+    }
+    lineage
+}
+
+/// Resolves when the user steers the root agent, for a subagent that pauses on it.
+async fn steered<T>(pause: Option<tokio::sync::watch::Receiver<T>>) {
+    if let Some(mut pause) = pause
+        && pause.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
+}
+
+/// The end of a subagent cancelled before it got a place: no model was called.
+fn cancelled_while_queued(shared: &Arc<Shared>, id: String, spec: String) -> TaskReport {
+    let report = "Cancelled while it waited for an agent slot; it did not run.";
+    shared.inboxes.close(&id);
+    shared.emitter.emit(
+        &id,
+        SessionEvent::TaskFinished {
+            task_id: id.clone(),
+            ok: false,
+            report: report.into(),
+            usage: TokenUsage::default(),
+            cost_usd: None,
+            result: None,
+            at_ms: Some(imperium_api::time::unix_ms()),
+        },
+    );
+    TaskReport {
+        task_id: id,
+        model: spec,
+        ok: false,
+        paused: false,
+        report: report.into(),
+        unfinished: false,
+        transcript: String::new(),
+        budget_stopped: false,
+    }
 }
 
 /// Runs work queued for the subagent before it reports.

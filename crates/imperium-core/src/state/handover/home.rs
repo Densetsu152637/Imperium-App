@@ -7,13 +7,13 @@
 
 use std::collections::HashSet;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
 use imperium_client::{Client, SpkiPin};
-use imperium_config::{SecretName, SecretStore as _};
+use imperium_config::SecretName;
 use imperium_protocol::methods::{
     HANDOVER_PIECE_BYTES, HandoverActivate, HandoverCancel, HandoverFreeze, HandoverHello,
     HandoverParams, HandoverPeerParams, HandoverPreview, HandoverPut, HandoverPutParams,
@@ -27,7 +27,8 @@ use sha2::{Digest, Sha256};
 use super::far::say;
 use super::*;
 use crate::bundle::{Since, import};
-use crate::handover::{Epoch, Far, Home, HomeSide, Status, VERSION};
+use crate::handover::{Ended, Epoch, Far, Home, HomeSide, Status, VERSION};
+use crate::wire_snapshot::Snapshot;
 
 /// How long one call to the other computer may take.
 const CALL_LIMIT: Duration = Duration::from_secs(600);
@@ -117,6 +118,45 @@ fn far_status(answer: &HandoverStatusResult, epoch: Epoch) -> Option<Status> {
     Some(Status { far, epoch })
 }
 
+/// What the far side gives back, whole: the conversation, or with `files` the changed files.
+async fn fetch(
+    client: &mut Client,
+    id: &str,
+    epoch: Epoch,
+    files: bool,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    loop {
+        let answer = ask::<HandoverRead>(
+            client,
+            HandoverReadParams {
+                session_id: id.to_string(),
+                epoch: epoch.0,
+                offset: bytes.len() as u64,
+                files,
+            },
+        )
+        .await?;
+        let piece = base64::engine::general_purpose::STANDARD
+            .decode(&answer.data)
+            .map_err(|_| "a piece is not base64".to_string())?;
+        let size = answer.size;
+        if size > MOST_BYTES || (piece.is_empty() && (bytes.len() as u64) < size) {
+            return Err("what came back is too large or cut off".into());
+        }
+        bytes.extend(piece);
+        if bytes.len() as u64 >= size {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
+struct FilesPlan {
+    line: String,
+    taken: Option<(Snapshot, PathBuf)>,
+}
+
 fn lines_of(bytes: Option<&Vec<u8>>) -> Vec<Value> {
     bytes.map_or_else(Vec::new, |bytes| {
         String::from_utf8_lossy(bytes)
@@ -131,11 +171,21 @@ fn array_of(bytes: Option<&Vec<u8>>) -> Option<Vec<Value>> {
 }
 
 /// The fetched events to append: allowed kinds only, each marked with where it came from, and
-/// none that an earlier, interrupted merge already appended.
+/// none that an earlier, interrupted merge already appended, under this epoch or, from the
+/// same sent history (`base`), under an earlier one.
 fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Value> {
+    let base = crate::eval::suite::sha256(
+        far.iter()
+            .take(sent)
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+            .as_bytes(),
+    );
     let done: HashSet<u64> = have
         .iter()
-        .filter(|line| line["handover"]["epoch"] == epoch.0)
+        .filter(|line| {
+            line["handover"]["epoch"] == epoch.0 || line["handover"]["base"] == base.as_str()
+        })
         .filter_map(|line| line["handover"]["index"].as_u64())
         .collect();
     far.iter()
@@ -149,7 +199,8 @@ fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Va
         })
         .map(|(index, line)| {
             let mut line = line.clone();
-            line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index});
+            crate::state::fork_import::unlink_attachments(&mut line);
+            line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index, "base": base});
             line
         })
         .collect()
@@ -383,8 +434,11 @@ impl DaemonState {
     ) -> Result<HandoverPreview, String> {
         let id = params.session_id.clone();
         let remote = params.remote.clone().ok_or("name the saved remote")?;
-        if params.model.is_some() || params.environment_id.is_some() || params.files {
-            return Err("choosing a model, a project or project files is not supported yet".into());
+        if params.model.is_some() || params.environment_id.is_some() {
+            return Err("choosing a model or a project is not supported yet".into());
+        }
+        if params.files && !self.handover_files_on() {
+            return Err("handover.files is off on this computer".into());
         }
         self.may_leave(&id)?;
         let token = self.handover_token(&id, &remote)?;
@@ -414,6 +468,8 @@ impl DaemonState {
             "other secrets may be in the text unnoticed".into(),
         ];
         lines.extend(work);
+        let files = self.plan_files(&id, params.files, hello.files).await?;
+        lines.push(files.line);
         lines.extend([
             "Tools, connectors and secrets: none go along, and what is there was not checked"
                 .into(),
@@ -424,10 +480,23 @@ impl DaemonState {
             ),
             "The operator of that computer can read all of it".into(),
         ]);
+        let (token, sent, left_out) = match files.taken {
+            Some((snapshot, _)) => (
+                format!("{token}:{}", snapshot.commit),
+                true,
+                snapshot
+                    .left_out
+                    .iter()
+                    .map(|left| format!("{}: {}", left.path, left.reason.words()))
+                    .collect(),
+            ),
+            None => (token, false, vec!["project files are not sent".into()]),
+        };
         Ok(HandoverPreview {
             token,
             lines,
-            left_out: vec!["project files are not sent".into()],
+            files: sent,
+            left_out,
             ..HandoverPreview::default()
         })
     }
@@ -442,7 +511,8 @@ impl DaemonState {
         let _busy = Busy::take(&id)?;
         if let Some((record, mut side)) = self.home_record(&id)? {
             match side.state {
-                Home::Here => {}
+                // A copy that was brought back and not closed yet would be orphaned.
+                Home::Here => self.copy_is_closed(&id, &record.peer).await?,
                 // Nothing was told to run it: give up that attempt and start anew.
                 Home::Preparing => {
                     side.cancel();
@@ -452,32 +522,67 @@ impl DaemonState {
                     let (mut client, _) = self.connect_remote(&record.peer).await?;
                     let answer =
                         ask::<HandoverStateCall>(&mut client, about(&id, side.epoch)).await?;
-                    if answer.state == HandoverState::Receiving {
-                        ask::<HandoverActivate>(&mut client, about(&id, side.epoch)).await?;
-                    }
-                    return Ok(away(&record.peer, HandoverState::Active));
+                    let answer = match answer.state {
+                        // Staged, or frozen because a release was lost: tell it to run.
+                        HandoverState::Receiving | HandoverState::Frozen => {
+                            ask::<HandoverActivate>(&mut client, about(&id, side.epoch)).await?
+                        }
+                        _ => answer,
+                    };
+                    return match answer.state {
+                        HandoverState::Active => Ok(away(&record.peer, HandoverState::Active)),
+                        HandoverState::Cancelled => self.never_ran(&id, &record, side),
+                        HandoverState::Frozen => {
+                            Err("it is frozen on the other computer: bring it back".into())
+                        }
+                        _ => Err("the other computer does not run it: continue it here as a \
+                                  branch"
+                            .into()),
+                    };
                 }
                 Home::Returning => return Err("it is on its way back: bring it back".into()),
             }
         }
         let remote = params.remote.clone().ok_or("name the saved remote")?;
         self.may_leave(&id)?;
-        if params.token.as_deref() != Some(self.handover_token(&id, &remote)?.as_str()) {
-            return Err("look at the preview again: the session or the remote changed".into());
+        if params.files && !self.handover_files_on() {
+            return Err("handover.files is off on this computer".into());
         }
         let (mut client, _) = self.connect_remote(&remote).await?;
-        if !ask::<HandoverHello>(&mut client, about(&id, Epoch::default()))
-            .await?
-            .accepts
-        {
+        let hello = ask::<HandoverHello>(&mut client, about(&id, Epoch::default())).await?;
+        if !hello.accepts {
             return Err("the other computer does not take hand-overs".into());
+        }
+        // The files are taken again: the token names their snapshot, so what was previewed is
+        // what goes.
+        let files = self.plan_files(&id, params.files, hello.files).await?;
+        let mut token = self.handover_token(&id, &remote)?;
+        if let Some((snapshot, _)) = &files.taken {
+            token = format!("{token}:{}", snapshot.commit);
+        }
+        if params.token.as_deref() != Some(token.as_str()) {
+            return Err("look at the preview again: the session or the remote changed".into());
         }
         self.begin_handover(&id, &remote)?;
         let (record, mut side) = self
             .home_record(&id)?
             .ok_or("the record of this hand-over is gone")?;
+        // The calls above take time, and a turn or a message may have come meanwhile. The
+        // freeze is in place now, so what this look finds is final.
+        let still = self.may_leave(&id).and_then(|()| {
+            if params.token.as_deref() == Some(self.handover_token(&id, &remote)?.as_str()) {
+                Ok(())
+            } else {
+                Err("look at the preview again: the session or the remote changed".into())
+            }
+        });
+        if let Err(why) = still {
+            side.cancel();
+            self.set_home(&id, &record, side, "cancelled")?;
+            return Err(why);
+        }
         match self
-            .send_bundle(&mut client, &id, &record, side.epoch)
+            .send_bundle(&mut client, &id, &record, side.epoch, files.taken)
             .await
         {
             Ok(sent) => {
@@ -501,6 +606,40 @@ impl DaemonState {
         }
     }
 
+    /// Refuses a new hand-over while the copy of the last one is still on `peer`: its record
+    /// is what `close` needs.
+    async fn copy_is_closed(self: &Arc<Self>, id: &str, peer: &str) -> Result<(), String> {
+        let list = self.stage_dir(id).join("unreturned.json");
+        if !list.is_file() {
+            return Ok(());
+        }
+        let refused = || format!("close the copy on {peer} first");
+        let (mut client, _) = self.connect_remote(peer).await.map_err(|_| refused())?;
+        let answer = ask::<HandoverStateCall>(&mut client, about(id, Epoch::default()))
+            .await
+            .map_err(|_| refused())?;
+        if !no_copy(answer.state) {
+            return Err(refused());
+        }
+        std::fs::remove_file(list).map_err(say)
+    }
+
+    /// The other computer dropped the copy before it ever ran: the session is here again.
+    fn never_ran(
+        &self,
+        id: &str,
+        record: &Record,
+        mut side: HomeSide,
+    ) -> Result<HandoverStatusResult, String> {
+        side.answered(Status {
+            far: Far::Tombstone(Ended::NeverActivated),
+            epoch: side.epoch,
+        });
+        self.set_home(id, record, side, "cancelled")?;
+        self.load_returned(id);
+        Ok(away(&record.peer, HandoverState::Cancelled))
+    }
+
     /// Builds the bundle of the frozen session, keeps a copy to compare with, and uploads it.
     async fn send_bundle(
         self: &Arc<Self>,
@@ -508,6 +647,7 @@ impl DaemonState {
         id: &str,
         record: &Record,
         epoch: Epoch,
+        files: Option<(Snapshot, PathBuf)>,
     ) -> Result<Record, String> {
         let (state, session) = (Arc::clone(self), id.to_string());
         let (bytes, record) = {
@@ -549,11 +689,74 @@ impl DaemonState {
                     offset: (index * piece) as u64,
                     data: base64::engine::general_purpose::STANDARD.encode(data),
                     last: index + 1 == count,
+                    files: false,
+                    left_out: Vec::new(),
                 },
             )
             .await?;
         }
+        if let Some((snapshot, top)) = files {
+            let dir = self.files_dir(id);
+            super::files::remember(&dir, &top, id, epoch, &snapshot)?;
+            let bytes = std::fs::read(dir.join("outgoing.bundle")).map_err(say)?;
+            let left: Vec<String> = snapshot.left_out.iter().map(|l| l.path.clone()).collect();
+            let count = bytes.len().div_ceil(piece);
+            for (index, data) in bytes.chunks(piece).enumerate() {
+                let last = index + 1 == count;
+                ask::<HandoverPut>(
+                    client,
+                    HandoverPutParams {
+                        session_id: id.to_string(),
+                        epoch: epoch.0,
+                        offset: (index * piece) as u64,
+                        data: base64::engine::general_purpose::STANDARD.encode(data),
+                        last,
+                        files: true,
+                        left_out: if last { left.clone() } else { Vec::new() },
+                    },
+                )
+                .await?;
+            }
+        } else {
+            // Nothing went along: an earlier hand-over's files are not this one's.
+            let _ = std::fs::remove_file(self.files_dir(id).join("sent.json"));
+        }
         Ok(record)
+    }
+
+    /// Whether project files go along, with the line the preview says about it.
+    async fn plan_files(
+        self: &Arc<Self>,
+        id: &str,
+        asked: bool,
+        far_takes: bool,
+    ) -> Result<FilesPlan, String> {
+        let stays = |line: &str| FilesPlan {
+            line: line.to_string(),
+            taken: None,
+        };
+        if !asked {
+            return Ok(stays("Project files: they stay here"));
+        }
+        if !far_takes {
+            return Ok(stays(
+                "Project files: the other computer does not take files, so they stay here and \
+                 the conversation goes alone",
+            ));
+        }
+        let (state, session) = (Arc::clone(self), id.to_string());
+        let taken = off_thread(move || state.home_files(&session)).await?;
+        Ok(match taken {
+            None => stays("Project files: the folder is not a Git repository, so files stay here"),
+            Some((snapshot, top)) => FilesPlan {
+                line: format!(
+                    "Project files: {} go along without history, {} stay here",
+                    snapshot.sent.len(),
+                    snapshot.left_out.len()
+                ),
+                taken: Some((snapshot, top)),
+            },
+        })
     }
 
     /// Freezes the far side, fetches what it did and appends it here. A failure lets the far
@@ -571,6 +774,9 @@ impl DaemonState {
         }
         let (mut client, _) = self.connect_remote(&record.peer).await?;
         let answer = ask::<HandoverFreeze>(&mut client, about(&id, side.epoch)).await?;
+        if side.state == Home::Away && answer.state == HandoverState::Cancelled {
+            return self.never_ran(&id, &record, side);
+        }
         if answer.state != HandoverState::Frozen {
             return Err("the other computer could not freeze it: wait for its turn to end".into());
         }
@@ -580,10 +786,11 @@ impl DaemonState {
             }
             self.set_home(&id, &record, side, "returning")?;
         }
-        if let Err(why) = self
+        let fetched = self
             .fetch_and_merge(&mut client, &id, &record, side.epoch)
-            .await
-        {
+            .await;
+        if let Err(why) = &fetched {
+            let why = why.clone();
             if let Some(request) = side.release() {
                 self.set_home(&id, &record, side, "released")?;
                 let crate::handover::Request::Activate(epoch) = request else {
@@ -602,14 +809,19 @@ impl DaemonState {
         side.finish_return();
         self.set_home(&id, &record, side, "returned")?;
         // The work is home either way: after a restart the session may not be loaded yet.
-        if let Err(error) = self.unarchive(&id) {
-            tracing::info!(%error, "the returned session stays closed until it is resumed");
-        }
+        self.load_returned(&id);
         Ok(HandoverStatusResult {
             state: HandoverState::Returned,
             computer: Some(record.peer),
             unreturned,
-            question: None,
+            question: fetched.ok().flatten().map(|report| {
+                if report.lines.is_empty() {
+                    report.summary
+                } else {
+                    format!("{}: {}", report.summary, report.lines.join(", "))
+                }
+            }),
+            start_unavailable: false,
         })
     }
 
@@ -619,39 +831,43 @@ impl DaemonState {
         id: &str,
         record: &Record,
         epoch: Epoch,
-    ) -> Result<(), String> {
-        let mut bytes = Vec::new();
-        loop {
-            let answer = ask::<HandoverRead>(
-                client,
-                HandoverReadParams {
-                    session_id: id.to_string(),
-                    epoch: epoch.0,
-                    offset: bytes.len() as u64,
-                },
-            )
-            .await?;
-            let piece = base64::engine::general_purpose::STANDARD
-                .decode(&answer.data)
-                .map_err(|_| "a piece is not base64".to_string())?;
-            let size = answer.size;
-            if size > MOST_BYTES || (piece.is_empty() && (bytes.len() as u64) < size) {
-                return Err("what came back is too large or cut off".into());
-            }
-            bytes.extend(piece);
-            if bytes.len() as u64 >= size {
-                break;
-            }
-        }
+    ) -> Result<Option<super::files::Report>, String> {
+        let bytes = fetch(client, id, epoch, false).await?;
+        // The files are fetched before anything changes here: a lost link lets the far side
+        // run on instead of losing them.
+        let sent_files = self.files_dir(id).join("sent.json").is_file();
+        let changed = if sent_files {
+            Some(fetch(client, id, epoch, true).await?)
+        } else {
+            None
+        };
         let (state, session, computer) = (Arc::clone(self), id.to_string(), record.peer.clone());
         off_thread(move || {
             let path = state.stage_dir(&session).join("returned.zip");
             write_flushed(&path, &bytes).map_err(say)?;
-            // Stops it here before its files change.
-            if state.session(&session).is_some() {
-                state.archive(&session).map_err(say)?;
+            // Stops it here before its files change. Not the archive: the session is frozen,
+            // and archiving would also remove its worktrees.
+            let unloaded = state.unload_for_return(&session)?;
+            // Refused files never keep the conversation away: the far copy still has them.
+            let report = changed.map(|changed| {
+                let dir = state.files_dir(&session);
+                write_flushed(&dir.join("returned.bundle"), &changed)
+                    .map_err(say)
+                    .and_then(|()| super::files::make_branch(&dir, &session, false))
+                    .unwrap_or_else(|why| super::files::Report {
+                        summary: format!(
+                            "the returned files were not taken ({why}); they stay on {computer}"
+                        ),
+                        lines: Vec::new(),
+                    })
+            });
+            let told = report.as_ref().map(|report| report.summary.as_str());
+            let merged = state.merge_returned(&session, &path, &computer, epoch, told);
+            if unloaded {
+                state.load_returned(&session);
             }
-            state.merge_returned(&session, &path, &computer, epoch)
+            merged?;
+            Ok(report)
         })
         .await
     }
@@ -662,6 +878,7 @@ impl DaemonState {
         returned: &Path,
         computer: &str,
         epoch: Epoch,
+        files: Option<&str>,
     ) -> Result<(), String> {
         let dir = self.stage_dir(id);
         let far = import::read_returned(returned)?;
@@ -683,7 +900,13 @@ impl DaemonState {
         far_events.extend(lines_of(far.files.get("journal.jsonl")));
         let journal = self.journal_path(id);
         drop_torn_line(&journal).map_err(say)?;
-        let have = lines_of(std::fs::read(&journal).ok().as_ref());
+        // Every segment: what an earlier merge appended may have been rotated out.
+        let have = lines_of(
+            imperium_engine::journal_bytes(&journal)
+                .ok()
+                .map(|(bytes, _)| bytes)
+                .as_ref(),
+        );
         let added = to_append(&have, &far_events, sent_events.len(), epoch);
         let compacted = added
             .iter()
@@ -718,8 +941,10 @@ impl DaemonState {
         for (name, content) in &far.files {
             if let Some(("agents", file)) = name.split_once('/')
                 && sent.files.get(name) != Some(content)
+                && let Some(record) =
+                    returned_agent(file, std::fs::read(agents.join(file)).ok(), content)
             {
-                write_flushed(&agents.join(file), content).map_err(say)?;
+                write_flushed(&agents.join(file), &record).map_err(say)?;
             }
         }
 
@@ -740,7 +965,10 @@ impl DaemonState {
             let notice = AgentEvent {
                 agent_id: ROOT_AGENT.to_string(),
                 event: SessionEvent::Notice {
-                    message: returned_notice(computer, &specs),
+                    message: match files {
+                        Some(files) => format!("{}; {files}", returned_notice(computer, &specs)),
+                        None => returned_notice(computer, &specs),
+                    },
                 },
             };
             let mut notice = serde_json::to_value(&notice).map_err(say)?;
@@ -784,18 +1012,36 @@ impl DaemonState {
             "epoch": side.epoch.0 - 1,
             "list_sha256": far::list_sha256(&list),
         });
-        tokio::time::timeout(CALL_LIMIT, client.call_value("handover.close", params))
+        let closed = tokio::time::timeout(CALL_LIMIT, client.call_value("handover.close", params))
             .await
-            .map_err(|_| "the other computer did not answer in time".to_string())?
-            .map_err(|error| format!("the other computer: {error}"))?;
+            .map_err(|_| "the other computer did not answer in time".to_string())?;
+        if let Err(error) = closed {
+            // Its operator may have erased the copy already.
+            let answer = ask::<HandoverStateCall>(&mut client, about(&id, side.epoch)).await?;
+            if !no_copy(answer.state) {
+                return Err(format!("the other computer: {error}"));
+            }
+        }
         let _ = std::fs::remove_dir_all(self.stage_dir(&id));
         Ok(HandoverStatusResult {
             state: HandoverState::Closed,
             computer: Some(record.peer),
             unreturned: list,
             question: None,
+            start_unavailable: false,
         })
     }
+}
+
+/// Whether an answer says that the other computer holds no copy of the session.
+fn no_copy(state: HandoverState) -> bool {
+    matches!(
+        state,
+        HandoverState::None
+            | HandoverState::Cancelled
+            | HandoverState::Returned
+            | HandoverState::Closed
+    )
 }
 
 fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
@@ -804,7 +1050,81 @@ fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
         computer: Some(computer.to_string()),
         unreturned: Vec::new(),
         question: None,
+        start_unavailable: false,
     }
+}
+
+/// The parts of an agent's record that are its conversation and results. Everything else says
+/// what it may do and which model it uses, and is home's to say.
+const RETURNED_FIELDS: [&str; 12] = [
+    "conversation",
+    "program_calls",
+    "turn_started_ms",
+    "status",
+    "resumable",
+    "turns",
+    "messages",
+    "usage",
+    "cost_usd",
+    "plan",
+    "last_report",
+    "updated_at_ms",
+];
+
+/// What to keep of the agent record `file` that came back: home's record with the far
+/// conversation and results, or for an agent home does not know, one with no instructions,
+/// tool list or model choice of its own, under the limit of a turn. `None` for a file that is
+/// not an agent's record, or when home's own cannot be read.
+fn returned_agent(file: &str, home: Option<Vec<u8>>, far: &[u8]) -> Option<Vec<u8>> {
+    let Ok(Value::Object(mut far)) = serde_json::from_slice::<Value>(far) else {
+        return None;
+    };
+    let id = far.get("agent_id")?.as_str()?;
+    if file.strip_suffix(".json") != Some(id) {
+        return None;
+    }
+    let record = match home {
+        Some(home) => {
+            let Ok(Value::Object(mut home)) = serde_json::from_slice::<Value>(&home) else {
+                return None;
+            };
+            for field in RETURNED_FIELDS {
+                if let Some(value) = far.remove(field) {
+                    home.insert(field.into(), value);
+                }
+            }
+            // A report's schema is home's; what was submitted against it comes back.
+            if let (Some(Value::Object(report)), Some(Value::Object(sent))) =
+                (home.get_mut("report"), far.remove("report"))
+            {
+                for (key, value) in sent {
+                    if key != "schema" && key != "repairs" {
+                        report.insert(key, value);
+                    }
+                }
+            }
+            if far.get("turn_capped") == Some(&Value::Bool(true)) {
+                home.insert("turn_capped".into(), true.into());
+            }
+            home
+        }
+        None => {
+            for field in [
+                "named",
+                "chosen",
+                "frozen",
+                "pool",
+                "kind",
+                "harness",
+                "knowledge",
+            ] {
+                far.remove(field);
+            }
+            far.insert("turn_capped".into(), true.into());
+            far
+        }
+    };
+    serde_json::to_vec(&record).ok()
 }
 
 #[cfg(test)]
@@ -819,8 +1139,11 @@ mod tests {
         let far = [sent[0].clone(), line("model_changed"), line("text_delta")];
         let added = to_append(&sent, &far, 1, Epoch(3));
         assert_eq!(added.len(), 1);
-        assert_eq!(added[0]["handover"], json!({"epoch": 3, "index": 2}));
+        assert_eq!(added[0]["handover"]["epoch"], json!(3));
+        assert_eq!(added[0]["handover"]["index"], json!(2));
         assert!(to_append(&added, &far, 1, Epoch(3)).is_empty());
+        // A later try under a new epoch adds nothing that is there already.
+        assert!(to_append(&added, &far, 1, Epoch(4)).is_empty());
     }
 
     #[test]
@@ -880,5 +1203,36 @@ mod tests {
         assert!(Busy::take("s-busy").is_err());
         drop(first);
         assert!(Busy::take("s-busy").is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_older_far_side_gets_the_conversation_alone_and_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let plan = state.plan_files("s1", true, false).await.unwrap();
+        assert!(plan.taken.is_none());
+        assert!(plan.line.contains("does not take files"), "{}", plan.line);
+    }
+
+    #[test]
+    fn a_returned_agent_record_changes_no_rights() {
+        let home = br#"{"agent_id":"t1","model":"local","turn_capped":true,"named":{"name":"r","prompt":"p","tools":["read_file"]},"conversation":[]}"#;
+        let far = br#"{"agent_id":"t1","model":"hosted","turn_capped":false,"chosen":"hosted","named":{"name":"r","prompt":"other","tools":null},"conversation":[1]}"#;
+        let kept = returned_agent("t1.json", Some(home.to_vec()), far).unwrap();
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        let home: Value = serde_json::from_slice(home).unwrap();
+        for field in ["model", "turn_capped", "named"] {
+            assert_eq!(kept[field], home[field], "{field}");
+        }
+        assert_eq!(kept.get("chosen"), None);
+        assert_eq!(kept["conversation"], serde_json::json!([1]));
+        let new = returned_agent("t1.json", None, far).unwrap();
+        let new: Value = serde_json::from_slice(&new).unwrap();
+        assert_eq!((new.get("chosen"), new.get("named")), (None, None));
+        assert_eq!(new["turn_capped"], Value::Bool(true));
+        assert_eq!(returned_agent("ratio-key.sealed", None, far), None);
     }
 }

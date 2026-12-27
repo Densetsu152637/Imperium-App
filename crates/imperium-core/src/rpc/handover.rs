@@ -2,8 +2,6 @@
 //! session runs on another computer. Who may call them is the protocol's gate (`access.rs`).
 
 #[cfg(feature = "handover")]
-use base64::Engine as _;
-#[cfg(feature = "handover")]
 use imperium_protocol::methods::{
     Accepted, HandoverActivate, HandoverBringBack, HandoverCancel, HandoverClose, HandoverFreeze,
     HandoverHello, HandoverHelloResult, HandoverPreviewCall, HandoverPut, HandoverRead,
@@ -31,6 +29,7 @@ const FROZEN: &[&str] = &[
     "session.builtin",
     "session.checkpoint",
     "session.control",
+    "session.declassify",
     "session.delete",
     "session.erase",
     "session.init",
@@ -41,6 +40,7 @@ const FROZEN: &[&str] = &[
     "session.respond",
     "session.review_commit",
     "session.review_hunk",
+    "session.review_pull_request",
     "session.rewind",
     "session.run_tool",
     "session.send",
@@ -50,6 +50,7 @@ const FROZEN: &[&str] = &[
     "pull_requests.bind",
     "pull_requests.set_auto_merge",
     "pull_requests.set_monitor",
+    "workflows.run",
 ];
 
 impl Connection {
@@ -98,6 +99,24 @@ impl Connection {
                     "erase" => {
                         self.state.far_erase(&session_id).map_err(refused)?;
                         return Ok(self.handover_status(&session_id));
+                    }
+                    "files" | "apply" | "apply_held" => {
+                        // Only the user's own computer: never a process an agent ran or a
+                        // narrowed caller.
+                        let agents = self
+                            .peer
+                            .is_some_and(|(pid, _)| crate::peer::is_agents(pid));
+                        if self.allowed.is_some() || agents {
+                            return Err(refused("only the user applies returned files".into()));
+                        }
+                        let report = self
+                            .state
+                            .returned_files(&session_id, &choice)
+                            .map_err(refused)?;
+                        let mut status = self.handover_status(&session_id);
+                        status.question = Some(report.summary);
+                        status.unreturned = report.lines;
+                        return Ok(status);
                     }
                     _ => {}
                 }
@@ -245,7 +264,7 @@ impl Connection {
                         .or_else(|_| std::env::var("HOSTNAME"))
                         .unwrap_or_else(|_| "server".into()),
                     accepts: true,
-                    files: false,
+                    files: state.handover_files_on(),
                     environments: Vec::new(),
                     models: Vec::new(),
                 })
@@ -256,6 +275,19 @@ impl Connection {
                     let piece = base64::engine::general_purpose::STANDARD
                         .decode(&params.data)
                         .map_err(|_| refused("a piece is not base64".into()))?;
+                    if params.files {
+                        state
+                            .far_put_files(
+                                &params.session_id,
+                                Epoch(params.epoch),
+                                params.offset,
+                                &piece,
+                                params.last,
+                                &params.left_out,
+                            )
+                            .map_err(refused)?;
+                        return Ok(Accepted {});
+                    }
                     state
                         .far_put(
                             &params.session_id,
@@ -289,7 +321,12 @@ impl Connection {
             }),
             HandoverRead::NAME => call::<HandoverRead>(c.params.take(), |params| {
                 let (piece, size) = state
-                    .far_read(&params.session_id, Epoch(params.epoch), params.offset)
+                    .far_read(
+                        &params.session_id,
+                        Epoch(params.epoch),
+                        params.offset,
+                        params.files,
+                    )
                     .map_err(refused)?;
                 Ok(HandoverReadResult {
                     data: base64::engine::general_purpose::STANDARD.encode(piece),
@@ -359,6 +396,7 @@ impl Connection {
             computer,
             unreturned: Vec::new(),
             question,
+            start_unavailable: !cfg!(feature = "handover"),
         }
     }
 }

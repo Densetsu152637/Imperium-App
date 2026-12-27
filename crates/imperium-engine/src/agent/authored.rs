@@ -173,7 +173,7 @@ impl Agent {
             priority: self.call_priority(),
             emit: {
                 let (shared, agent) = (Arc::clone(&self.shared), self.id.clone());
-                Arc::new(move |event| shared.emitter.emit(&agent, event))
+                Arc::new(move |event| shared.emit_counted(&agent, event))
             },
             effort: {
                 let (own, shared) = (self.effort, Arc::clone(&self.shared));
@@ -305,10 +305,12 @@ impl Agent {
         let workspace = &self.workspace;
         let grants = workspace.grants().iter().map(|grant| grant.describe());
         let worktrees = workspace.project_worktrees();
+        let added = workspace.added_folders();
         workspace
             .roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))
+            .chain(added.iter().map(PathBuf::as_path))
             .map(imperium_tools::plain_path)
             .chain(grants)
             .collect()

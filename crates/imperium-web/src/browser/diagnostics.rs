@@ -268,7 +268,9 @@ pub(super) fn has_credential_field(ax: &[Value], snapshot: &Value) -> bool {
                     let attrs: Vec<(String, String)> = nodes["attributes"][node]
                         .as_array()
                         .map(|flat| {
-                            flat.chunks_exact(2)
+                            flat.as_chunks::<2>()
+                                .0
+                                .iter()
                                 .map(|pair| (text(&pair[0]), text(&pair[1])))
                                 .collect()
                         })

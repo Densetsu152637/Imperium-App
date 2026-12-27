@@ -20,6 +20,7 @@ use imperium_protocol::methods::{EnvironmentUpdateParams, UNSORTED_ENVIRONMENT};
 use imperium_protocol::permissions as wire;
 
 use crate::state::DaemonState;
+use imperium_api::PermissionMode;
 
 /// The rules sessions hold, kept current as the user changes them.
 #[derive(Debug, Default)]
@@ -230,6 +231,22 @@ pub(crate) fn profile_rules(permissions: &AgentPermissions) -> ProfileRules {
         plugins: list(permissions.plugins, &permissions.plugin_names),
         local_files_only: permissions.local_files_only,
     }
+}
+
+/// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
+pub(crate) fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
+    // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
+    if matches!(
+        (a, b),
+        (PermissionMode::Ask, PermissionMode::DontAsk)
+            | (PermissionMode::DontAsk, PermissionMode::Ask)
+    ) {
+        return PermissionMode::Plan;
+    }
+    PermissionMode::ALL
+        .into_iter()
+        .find(|mode| *mode == a || *mode == b)
+        .unwrap_or(PermissionMode::Plan)
 }
 
 /// The strictest profile there is: local files only, no servers, no plugins.
@@ -510,7 +527,11 @@ pub(crate) fn scoped_set(
             let saved =
                 imperium_config::save_permission_lists(state.paths(), &settings, std::env::vars())
                     .map_err(|error| invalid(error.to_string()))?;
-            state.permissions().set_lists(&saved);
+            // The running lists are the file's with the team's laid over them, as `set` applies.
+            let mut live = (*state.settings()).clone();
+            live.permissions = saved;
+            imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+            state.permissions().set_lists(&live.permissions);
         }
         wire::RuleScope::Environment => {
             let id = params
@@ -552,24 +573,7 @@ pub(crate) fn add_rule(
     params: wire::PermissionAddRuleParams,
 ) -> Result<wire::PermissionAddRuleResult, ErrorObject> {
     validate_rule(&rule_from_wire(&params.rule)).map_err(invalid)?;
-    let environment_id = match (&params.environment_id, &params.session_id) {
-        (Some(id), _) => Some(id.clone()),
-        (None, Some(session_id)) => {
-            let session = state
-                .session(session_id)
-                .ok_or_else(|| invalid(format!("no session {session_id:?}")))?;
-            let environment = state.summary(&session).environment_id;
-            if environment.as_deref() == Some(UNSORTED_ENVIRONMENT) {
-                return Err(invalid(
-                    "this session is in no project, so there is nowhere to keep a rule for it \
-                     alone: allow this call only, or add a global rule in Settings",
-                ));
-            }
-            environment
-        }
-        (None, None) => None,
-    };
-    match environment_id {
+    match rule_environment(state, &params)? {
         Some(id) => {
             let env = state
                 .environments()
@@ -591,6 +595,61 @@ pub(crate) fn add_rule(
             })
         }
     }
+}
+
+/// The environment `add_rule` keeps the rule in: the one named or the session's, `None` for the
+/// global rules.
+fn rule_environment(
+    state: &DaemonState,
+    params: &wire::PermissionAddRuleParams,
+) -> Result<Option<String>, ErrorObject> {
+    Ok(match (&params.environment_id, &params.session_id) {
+        (Some(id), _) => Some(id.clone()),
+        (None, Some(session_id)) => {
+            let session = state
+                .session(session_id)
+                .ok_or_else(|| invalid(format!("no session {session_id:?}")))?;
+            let environment = state.summary(&session).environment_id;
+            if environment.as_deref() == Some(UNSORTED_ENVIRONMENT) {
+                return Err(invalid(
+                    "this session is in no project, so there is nowhere to keep a rule for it \
+                     alone: allow this call only, or add a global rule in Settings",
+                ));
+            }
+            environment
+        }
+        (None, None) => None,
+    })
+}
+
+/// Whether adding this rule would take away a saved deny rule for the same tool and pattern.
+pub(crate) fn replaces_a_deny(
+    state: &DaemonState,
+    params: &wire::PermissionAddRuleParams,
+) -> Result<bool, ErrorObject> {
+    let rule = rule_to_wire(&rule_from_wire(&params.rule));
+    if rule.action == wire::RuleAction::Deny {
+        return Ok(false);
+    }
+    let kept: Vec<wire::PermissionRule> = match rule_environment(state, params)? {
+        Some(id) => {
+            state
+                .environments()
+                .find(&id)
+                .map_err(|error| invalid(error.to_string()))?
+                .permissions
+                .rules
+        }
+        None => saved(state)?.rules.iter().map(rule_to_wire).collect(),
+    };
+    Ok(kept
+        .iter()
+        .map(|saved| rule_to_wire(&rule_from_wire(saved)))
+        .any(|saved| {
+            saved.action == wire::RuleAction::Deny
+                && saved.tool == rule.tool
+                && saved.pattern == rule.pattern
+        }))
 }
 
 /// Saves an environment's grants and rules, applies the rules to its running sessions, and
@@ -908,6 +967,35 @@ pub(crate) fn precedence_notice(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_the_users_lists_keeps_the_teams_deny_lines_in_force() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.config_dir().join("team.toml"),
+            "name = \"crew\"\ncommit = \"abc\"\nsettings = \"[permissions]\\ndeny = [\\\"Bash(curl *)\\\"]\\n\"\n",
+        )
+        .unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = crate::DaemonState::new(paths, settings, None);
+        super::scoped_set(
+            &state,
+            super::wire::PermissionsScopedSetParams {
+                scope: super::wire::RuleScope::User,
+                environment_id: None,
+                allow: vec!["Bash(ls *)".into()],
+                ask: Vec::new(),
+                deny: Vec::new(),
+            },
+        )
+        .unwrap();
+        let lists = format!("{:?}", state.permissions().global_lists.get());
+        assert!(lists.contains("curl"), "{lists}");
+    }
+
     use imperium_api::PermissionMode;
     use imperium_policy::permissions::{CallKind, Decision, Refusal, decide_call};
 

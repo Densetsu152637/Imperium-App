@@ -73,8 +73,10 @@ impl ChatClient for Thinker {
     }
 
     fn seam_support(&self) -> SeamSupport {
-        let mut support = SeamSupport::default();
-        support.temperature = true;
+        let mut support = SeamSupport {
+            temperature: true,
+            ..SeamSupport::default()
+        };
         support.sampling.seed = true;
         support
     }

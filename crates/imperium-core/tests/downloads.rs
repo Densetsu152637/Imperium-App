@@ -763,3 +763,24 @@ async fn files_and_recommendations_agree_on_fit_and_report_the_trained_context()
     // hf_files said.
     assert_eq!(variant["fit"], EXPECTED_SMALL_FIT);
 }
+
+#[tokio::test]
+async fn with_no_approved_package_nothing_is_offered_or_installed() {
+    let home = tempfile::tempdir().unwrap();
+    let mut socket = start_daemon(home.path(), fake_hub().await).await;
+    let mut seen = Vec::new();
+    let status = call(&mut socket, 2, "models.house", json!({}), &mut seen)
+        .await
+        .unwrap();
+    assert_eq!(status["name"], serde_json::Value::Null);
+    let error = call(&mut socket, 3, "models.install_house", json!({}), &mut seen)
+        .await
+        .unwrap_err();
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("no approved model"),
+        "{error}"
+    );
+}

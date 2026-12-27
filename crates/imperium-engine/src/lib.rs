@@ -8,6 +8,7 @@
 #![warn(unreachable_pub)]
 
 mod agent;
+mod agent_slots;
 mod agents;
 mod artefacts;
 mod board;
@@ -26,6 +27,7 @@ mod cull;
 mod durable;
 pub mod escalation;
 mod harness;
+mod hosted;
 mod instructions;
 mod journal;
 mod knowledge;
@@ -42,7 +44,6 @@ mod read_gate;
 mod replay;
 mod report_inbox;
 mod review;
-mod hosted;
 mod runtime;
 mod sampling_summary;
 #[allow(
@@ -88,22 +89,24 @@ pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
 pub use hosted::{
-    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, record_sent,
-    sent_file, sent_records, switch_preview,
+    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, record_sent, sent_file,
+    sent_records, switch_preview,
 };
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
 pub use journal::{
     SEGMENT_BYTES, conversation_files, journal_bytes, journal_exists, journal_len,
-    journalled_model, messages_path, missing_part_line, read_events as journal_events,
-    segments_dir,
+    journalled_model, key_and_lock_files, messages_path, missing_part_line,
+    read_events as journal_events, segments_dir,
 };
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
 pub use loop_guard::LoopGuardConfig;
+#[cfg(feature = "pool")]
+pub use model::pool_counts_as_local;
 pub use model::{
-    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, pool_counts_as_local,
-    resolve_model, route, route_noted,
+    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, resolve_model, route,
+    route_noted,
 };
 pub use permission_envelope::validate_permission_envelope;
 pub use queue::{QueueError, QueueStore, daemon_turn_id, is_daemon_turn, turn_capped_id};
@@ -119,7 +122,7 @@ pub use scope_store::{inherit_scopes, scopes_dir};
 pub use session::{
     BridgeError, CANCEL_GRACE, ConversationFault, EffortSent, Recovery, Session, SessionClosed,
     SessionConfig, SessionMemory, SessionOptions, conversation_fault, cut_off_by_restart,
-    new_session_id, recover_conversation,
+    forget_running_turn_of, new_session_id, recover_conversation,
 };
 pub use skill_invocation::BUILTIN_SLASH_COMMANDS;
 pub use spill::{RESULT_LIKE_DIRS, SAVED_TO, SPILL_MARKER, is_result_like, results_dir};

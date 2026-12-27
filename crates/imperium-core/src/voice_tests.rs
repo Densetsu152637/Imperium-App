@@ -398,6 +398,18 @@ fn status_never_calls_a_hosted_model_english_only() {
     );
 }
 
+#[test]
+fn status_of_auto_without_a_hosted_service_is_the_local_models() {
+    let home = tempfile::tempdir().unwrap();
+    let mut auto =
+        settings("language = \"de\"\n[voice.local]\nmodel_file = \"ggml-base.en.bin\"\n");
+    auto.voice.transcription = imperium_config::VoiceTranscription::Auto;
+    let state = DaemonState::new(Paths::under(home.path()), auto, None);
+    let status = crate::voice::status(&state);
+    assert!(status.english_only);
+    assert!(status.model.contains("base.en"), "{}", status.model);
+}
+
 fn provisional(bytes: &[u8], sequence: u32) -> VoiceTranscribeParams {
     VoiceTranscribeParams {
         partial: Some(sequence),

@@ -10,7 +10,7 @@ use crate::{Sandbox, Workspace};
 pub enum CommandShell {
     /// `cmd.exe /C`, the host shell on Windows.
     Cmd,
-    /// `sh -c`: the host shell elsewhere, and the shell of every sandbox, container and remote
+    /// `sh -c`: the host shell elsewhere, and the shell of every OS sandbox, container and remote
     /// runtime.
     Sh,
 }
@@ -25,7 +25,9 @@ impl CommandShell {
 
     /// The shell that runs `workspace`'s commands.
     pub fn of(workspace: &Workspace) -> Self {
-        if workspace.runtime().is_some() || !matches!(workspace.sandbox(), Sandbox::Policy) {
+        // A throwaway sandbox runs the host's shell inside its confinement.
+        let host_shell = matches!(workspace.sandbox(), Sandbox::Policy | Sandbox::Throwaway(_));
+        if workspace.runtime().is_some() || !host_shell {
             CommandShell::Sh
         } else {
             CommandShell::HOST

@@ -750,7 +750,7 @@ repository without commits ships the whole tree.
   says why there is no pack. The choice and the recorded checkpoints are part of what was
   previewed.
 - The final scan reads each pack as written (`pack` in its table) with the wire snapshot's scan.
-- A bundle with a pack holds at most 2 GiB; without one, 256 MiB. Importing a pack is not built
+- A bundle holds at most 256 MiB, with a pack or without one. Importing a pack is not built
   yet, and the importer's size limit is still 256 MiB.
 
 ## Who may run a handed-over session

@@ -1,10 +1,11 @@
-//! Drawing PDF pages that have no text layer and no JPEG image, so a vision model can see them.
+//! Reading PDFs: their text, their JPEG images, and drawing the pages that have neither so a
+//! vision model can see them.
 //!
-//! The file is untrusted and the renderer can be neither interrupted nor given a memory budget:
-//! it decodes streams whole, and nested forms can make a small file take for ever. So pages are
-//! drawn in a child process, this program started again, held to [`MEMORY_BYTES`] by a cap unit
-//! and stopped after [`TIME_LIMIT`]. Pages finished by then are kept. A crash, a stack overflow
-//! or an abort on a huge allocation ends the child only.
+//! The file is untrusted and the parser and renderer can be neither interrupted nor given a
+//! memory budget: they decode streams whole, and nested forms can make a small file take for
+//! ever. So all of it happens in a child process, this program started again, held to
+//! [`MEMORY_BYTES`] by a cap unit and stopped after [`TIME_LIMIT`]. What was finished by then is
+//! kept. A crash, a stack overflow or an abort on a huge allocation ends the child only.
 
 use std::io::{Read, Write};
 use std::panic::AssertUnwindSafe;
@@ -16,9 +17,19 @@ use std::time::Duration;
 use imperium_limits::{Caps, Class, Config, Launcher, Limits, UnitSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::attachments::PDF_TEXT_CHARS;
+
 /// The hidden first argument that makes a program draw pages instead of running.
 pub const DRAW_ARGUMENT: &str = "__draw-pdf-pages";
-/// Wall time for all the pages of one file.
+/// The hidden first argument that makes a program extract a PDF's text.
+const TEXT_ARGUMENT: &str = "__read-pdf-text";
+/// The hidden first argument that makes a program list a PDF's page images.
+const SCAN_ARGUMENT: &str = "__scan-pdf-pages";
+/// Extracted text kept: more than [`PDF_TEXT_CHARS`] characters, whatever their width.
+const TEXT_BYTES: usize = PDF_TEXT_CHARS * 4 + 4096;
+/// The most a scan sends back.
+const SCAN_BYTES: usize = 256 * 1024 * 1024;
+/// Wall time for one step on one file.
 pub const TIME_LIMIT: Duration = Duration::from_secs(10);
 /// Memory the drawing process may use.
 pub const MEMORY_BYTES: u64 = 768 * 1024 * 1024;
@@ -51,11 +62,22 @@ pub enum DrawError {
 /// again for drawing and returns `None`.
 pub fn serve_page_drawing() -> Option<i32> {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|first| first == DRAW_ARGUMENT) {
-        let pages: Vec<usize> = arguments
-            .filter_map(|page| page.to_str()?.parse().ok())
-            .collect();
-        return Some(draw_from_stdin(&pages));
+    if let Some(first) = arguments.next() {
+        let numbers = || -> Vec<usize> {
+            arguments
+                .filter_map(|number| number.to_str()?.parse().ok())
+                .collect()
+        };
+        if first == DRAW_ARGUMENT {
+            return Some(draw_from_stdin(&numbers()));
+        }
+        if first == TEXT_ARGUMENT {
+            return Some(from_stdin(write_text));
+        }
+        if first == SCAN_ARGUMENT {
+            let limit = numbers().first().copied().unwrap_or(0);
+            return Some(from_stdin(|bytes, out| write_scan(bytes, limit, out)));
+        }
     }
     if let Ok(program) = std::env::current_exe() {
         set_draw_program(&program);
@@ -101,6 +123,153 @@ fn draw_from_stdin(pages: &[usize]) -> i32 {
     0
 }
 
+/// A reading child: the PDF on stdin, what `write` makes of it on stdout.
+fn from_stdin(write: impl FnOnce(&[u8], &mut dyn Write) -> std::io::Result<()>) -> i32 {
+    let mut bytes = Vec::new();
+    if std::io::stdin().lock().read_to_end(&mut bytes).is_err() {
+        return 1;
+    }
+    i32::from(write(&bytes, &mut std::io::stdout().lock()).is_err())
+}
+
+/// The page count (`u32::MAX` when unknown), then 1 and the text, or 0 when extraction failed.
+/// The count is sent first, so it survives an extraction that never ends.
+fn write_text(bytes: &[u8], out: &mut dyn Write) -> std::io::Result<()> {
+    let pages = std::panic::catch_unwind(|| {
+        pdf_extract::Document::load_mem(bytes)
+            .ok()
+            .map(|document| document.get_pages().len())
+    })
+    .ok()
+    .flatten()
+    .and_then(|pages| u32::try_from(pages).ok());
+    out.write_all(&pages.unwrap_or(u32::MAX).to_le_bytes())?;
+    out.flush()?;
+    let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
+        .ok()
+        .and_then(Result::ok);
+    match text {
+        Some(text) => {
+            out.write_all(&[1])?;
+            out.write_all(&text.as_bytes()[..text.floor_char_boundary(TEXT_BYTES)])?;
+        }
+        None => out.write_all(&[0])?,
+    }
+    out.flush()
+}
+
+/// Up to `limit` frames in page order, each a page number, a length and a JPEG embedded in the
+/// page, or length 0 for a page to draw. A frame for page 0 ends a complete list.
+fn write_scan(bytes: &[u8], limit: usize, out: &mut dyn Write) -> std::io::Result<()> {
+    let mut frame = |number: u32, body: &[u8]| {
+        let length = u32::try_from(body.len()).map_err(std::io::Error::other)?;
+        out.write_all(&number.to_le_bytes())?;
+        out.write_all(&length.to_le_bytes())?;
+        out.write_all(body)?;
+        out.flush()
+    };
+    if let Ok(document) = pdf_extract::Document::load_mem(bytes) {
+        let mut found = 0;
+        for (number, page) in document.get_pages() {
+            if found >= limit {
+                break;
+            }
+            let jpegs = jpeg_images(&document, page, limit - found);
+            for jpeg in &jpegs {
+                frame(number, jpeg)?;
+            }
+            found += jpegs.len();
+            if jpegs.is_empty() && !has_text(&document, number) {
+                frame(number, &[])?;
+                found += 1;
+            }
+        }
+    }
+    frame(0, &[])
+}
+
+/// Whether text can be extracted from a page (numbered from 1). The extractor panics on some
+/// malformed pages; those count as having none.
+fn has_text(document: &pdf_extract::Document, number: u32) -> bool {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut text = String::new();
+        let mut output = pdf_extract::PlainTextOutput::new(&mut text);
+        pdf_extract::output_doc_page(document, &mut output, number).is_ok()
+            && !text.trim().is_empty()
+    }))
+    .unwrap_or(false)
+}
+
+/// Up to `limit` JPEG images of one page. Images in other encodings are left to the drawing.
+fn jpeg_images<'a>(
+    document: &'a pdf_extract::Document,
+    page: pdf_extract::ObjectId,
+    limit: usize,
+) -> Vec<&'a [u8]> {
+    let Ok(found) = document.get_page_images(page) else {
+        return Vec::new();
+    };
+    found
+        .into_iter()
+        .filter(|image| {
+            image
+                .filters
+                .as_ref()
+                .is_some_and(|filters| filters.len() == 1 && filters[0] == "DCTDecode")
+        })
+        .map(|image| image.content)
+        .take(limit)
+        .collect()
+}
+
+/// The text and page count of a PDF, as `write_text` sends them.
+pub(crate) fn read_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
+    let arguments = [TEXT_ARGUMENT.to_string()];
+    let Ok((output, _)) = exchange(&arguments, bytes, TEXT_BYTES + 5, write_text) else {
+        return (None, None);
+    };
+    let Some((pages, rest)) = output.split_first_chunk::<4>() else {
+        return (None, None);
+    };
+    let pages = u32::from_le_bytes(*pages);
+    let text = match rest.split_first() {
+        Some((1, text)) => Some(String::from_utf8_lossy(text).into_owned()),
+        _ => None,
+    };
+    (text, (pages != u32::MAX).then_some(pages as usize))
+}
+
+/// The page images of a PDF in order: a page number with its JPEG, or with nothing for a page
+/// to draw. A list cut short is returned as far as it got; with nothing in it, that is an error.
+pub(crate) fn scan_pages(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<Vec<(usize, Option<Vec<u8>>)>, DrawError> {
+    let arguments = [SCAN_ARGUMENT.to_string(), limit.to_string()];
+    let most = bytes
+        .len()
+        .saturating_add(8)
+        .saturating_mul(limit.saturating_add(1))
+        .min(SCAN_BYTES);
+    let (output, in_time) = exchange(&arguments, bytes, most, |bytes, out| {
+        write_scan(bytes, limit, out)
+    })?;
+    let mut slots = Vec::new();
+    for (number, body) in frames(&output) {
+        if number == 0 {
+            return Ok(slots);
+        }
+        if slots.len() < limit {
+            slots.push((number, (!body.is_empty()).then(|| body.to_vec())));
+        }
+    }
+    match (slots.is_empty(), in_time) {
+        (false, _) => Ok(slots),
+        (true, false) => Err(DrawError::TooSlow),
+        (true, true) => Err(DrawError::Failed),
+    }
+}
+
 /// The scale a page of this size is drawn at to fit `long_side`; `None` for a size no real
 /// page has, checked before anything is allocated for it.
 fn scale_for(width: f32, height: f32, long_side: u16) -> Option<f32> {
@@ -140,10 +309,24 @@ fn draw_page(page: &hayro::hayro_syntax::page::Page<'_>) -> Option<Vec<u8>> {
     None
 }
 
-/// Draws the numbered pages (from 1) of a PDF, at most `count` of them given as `pages`, and
-/// returns each drawn one with its number. Blocking: run it off the async runtime.
-pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>, DrawError> {
-    let program = PROGRAM.get().ok_or(DrawError::Unavailable)?;
+/// Runs a child of this program with `arguments` on `bytes` and returns at most `most` bytes
+/// of its output, and whether it ended within [`TIME_LIMIT`]. Blocking: run it off the async
+/// runtime. `in_process` stands in for the child in this crate's own unit tests, which have no
+/// program to start.
+fn exchange(
+    arguments: &[String],
+    bytes: &[u8],
+    most: usize,
+    in_process: impl FnOnce(&[u8], &mut dyn Write) -> std::io::Result<()>,
+) -> Result<(Vec<u8>, bool), DrawError> {
+    let Some(program) = PROGRAM.get() else {
+        if cfg!(test) {
+            let mut output = Vec::new();
+            in_process(bytes, &mut output).map_err(|_| DrawError::Failed)?;
+            return Ok((output, true));
+        }
+        return Err(DrawError::Unavailable);
+    };
     // A thread of its own: the caller may or may not be inside a runtime.
     std::thread::scope(|scope| {
         scope
@@ -152,18 +335,41 @@ pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>
                     .enable_all()
                     .build()
                     .map_err(|error| DrawError::Process(error.to_string()))?
-                    .block_on(run_child(program, bytes, pages))
+                    .block_on(run_child(program, arguments, bytes, most))
             })
             .join()
             .unwrap_or(Err(DrawError::Failed))
     })
 }
 
+/// Draws the numbered pages (from 1) of a PDF, at most `count` of them given as `pages`, and
+/// returns each drawn one with its number. Blocking: run it off the async runtime.
+pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>, DrawError> {
+    let mut arguments = vec![DRAW_ARGUMENT.to_string()];
+    arguments.extend(pages.iter().map(ToString::to_string));
+    let most = pages.len() * (IMAGE_BYTES + 8);
+    // No unit test draws without a program.
+    let (output, in_time) = exchange(&arguments, bytes, most, |_, _| {
+        Err(std::io::ErrorKind::Unsupported.into())
+    })?;
+    let drawn: Vec<(usize, Vec<u8>)> = frames(&output)
+        .into_iter()
+        .filter(|(number, png)| png.len() <= IMAGE_BYTES && pages.contains(number))
+        .map(|(number, png)| (number, png.to_vec()))
+        .collect();
+    match (drawn.is_empty(), in_time) {
+        (false, _) => Ok(drawn),
+        (true, false) => Err(DrawError::TooSlow),
+        (true, true) => Err(DrawError::Failed),
+    }
+}
+
 async fn run_child(
     program: &Path,
+    arguments: &[String],
     bytes: &[u8],
-    pages: &[usize],
-) -> Result<Vec<(usize, Vec<u8>)>, DrawError> {
+    most: usize,
+) -> Result<(Vec<u8>, bool), DrawError> {
     let process = |error: &dyn std::fmt::Display| DrawError::Process(error.to_string());
     let limits = Limits::new(Config {
         launcher: Some(Launcher {
@@ -181,14 +387,13 @@ async fn run_child(
             ..Caps::default()
         },
         session: None,
-        label: "PDF page drawing".into(),
+        label: "PDF reading".into(),
     };
     let mut command = limits
         .command(spec, program)
         .map_err(|error| process(&error))?;
     command
-        .arg(DRAW_ARGUMENT)
-        .args(pages.iter().map(ToString::to_string))
+        .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -197,46 +402,37 @@ async fn run_child(
         return Err(DrawError::Failed);
     };
     let mut output = Vec::new();
-    let most = (pages.len() * (IMAGE_BYTES + 8)) as u64;
     let exchange = async {
         // A child that dies early closes the pipe; what it wrote is still read.
         let send = async move {
             let _ = stdin.write_all(bytes).await;
             drop(stdin);
         };
-        let mut limited = stdout.take(most);
+        let mut limited = stdout.take(most as u64);
         let receive = limited.read_to_end(&mut output);
         let _ = tokio::join!(send, receive);
     };
     let in_time = tokio::time::timeout(TIME_LIMIT, exchange).await.is_ok();
     unit.stop();
     let _ = tokio::time::timeout(Duration::from_secs(2), unit.finished()).await;
-    let drawn = frames(&output, pages);
-    match (drawn.is_empty(), in_time) {
-        (false, _) => Ok(drawn),
-        (true, false) => Err(DrawError::TooSlow),
-        (true, true) => Err(DrawError::Failed),
-    }
+    Ok((output, in_time))
 }
 
-/// The whole frames of the child's output that name a page it was asked for.
-fn frames(mut output: &[u8], pages: &[usize]) -> Vec<(usize, Vec<u8>)> {
-    let mut drawn = Vec::new();
+/// The whole frames of a child's output: a page number and its bytes.
+fn frames(mut output: &[u8]) -> Vec<(usize, &[u8])> {
+    let mut whole = Vec::new();
     while let Some((number, rest)) = output.split_first_chunk::<4>() {
         let Some((length, rest)) = rest.split_first_chunk::<4>() else {
             break;
         };
-        let number = u32::from_le_bytes(*number) as usize;
         let length = u32::from_le_bytes(*length) as usize;
-        let Some((png, rest)) = rest.split_at_checked(length) else {
+        let Some((body, rest)) = rest.split_at_checked(length) else {
             break;
         };
-        if length <= IMAGE_BYTES && pages.contains(&number) {
-            drawn.push((number, png.to_vec()));
-        }
+        whole.push((u32::from_le_bytes(*number) as usize, body));
         output = rest;
     }
-    drawn
+    whole
 }
 
 #[cfg(test)]
@@ -257,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_or_unasked_frame_is_dropped() {
+    fn a_cut_frame_is_dropped() {
         let frame = |page: u32, body: &[u8]| {
             let mut out = page.to_le_bytes().to_vec();
             out.extend((body.len() as u32).to_le_bytes());
@@ -267,6 +463,9 @@ mod tests {
         let mut output = frame(2, b"two");
         output.extend(frame(9, b"nine"));
         output.extend(&frame(3, b"three")[..10]);
-        assert_eq!(frames(&output, &[2, 3]), vec![(2, b"two".to_vec())]);
+        assert_eq!(
+            frames(&output),
+            vec![(2, b"two".as_slice()), (9, b"nine".as_slice())]
+        );
     }
 }

@@ -2,6 +2,7 @@
 
 use imperium_lsp::{read_message, write_message};
 use imperium_tools::codeq::Lang;
+use std::path::Path;
 use tokio::io::{BufReader, DuplexStream, ReadHalf, WriteHalf};
 
 use super::*;

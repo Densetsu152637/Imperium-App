@@ -792,6 +792,7 @@ impl DaemonState {
         };
         drop(live);
         let (card, expires_in, of_agent) = card;
+        let expired_note = format!("permission to use {tool} was not answered and was denied");
         // Subscribed before the task starts, so a withdrawal from here on is not missed; the task
         // looks for an earlier one itself.
         let (history, mut events) = session.subscribe_with_history();
@@ -843,6 +844,13 @@ impl DaemonState {
                         // The user steered the turn meanwhile: it waits as an attended one.
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                &expired_note,
+                            );
                         }
                         let _ = session
                             .respond(request_id, PermissionDecision::deny_with("not answered"));
@@ -991,6 +999,13 @@ impl DaemonState {
                         may_expire = false;
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                "a question was not answered in time",
+                            );
                         }
                         no_answer();
                     }
@@ -1750,6 +1765,11 @@ impl DaemonState {
             .data_dir()
             .join("sessions")
             .join(format!("{id}.jsonl"));
+        // A scheduled run's turn that the daemon stopped under does not go on: the budget and
+        // the stop that held it were in that daemon.
+        if resume && options.schedule.is_none() && placement.marks.schedule.is_some() {
+            imperium_engine::forget_running_turn_of(&journal_path);
+        }
         // Recorded with the session, so a later change of the default does not reach it.
         // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
         let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
@@ -2123,7 +2143,12 @@ impl DaemonState {
                             }),
                     };
                     // A branch's writes wait in its overlay until it is merged (MG/6).
-                    if placement.branched_from.is_some()
+                    // Not without a source that can take a merge: an imported session never
+                    // runs, and one with no record is gone.
+                    if placement
+                        .branched_from
+                        .as_ref()
+                        .is_some_and(|origin| !self.never_mergeable(&origin.session_id))
                         && self.settings().memory.branch_writes
                             == imperium_config::MemoryBranchWrites::Overlay
                     {
@@ -2210,6 +2235,8 @@ impl DaemonState {
                 },
             },
             imperium_engine::SessionOptions {
+                // A scheduled run's session opened again: its run, budget and time limit are over.
+                end_cut_off: !scheduled && placement.marks.schedule.is_some(),
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
                 queue_store: options.queue_store,
@@ -2229,6 +2256,7 @@ impl DaemonState {
                 // `harness.offered` as the session has them, the user's own harness settings.
                 subagent_harnesses: Some(Arc::new(crate::harnesses::SubagentRegistry {
                     config_dir: self.paths.config_dir().to_path_buf(),
+                    paths: self.paths.clone(),
                     enabled: settings.ratio.enabled,
                     offered: settings.harness.offered.clone(),
                     settings: self.settings().harness.settings.clone(),
@@ -2237,7 +2265,7 @@ impl DaemonState {
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
                     evaluator: eval
                         .is_none()
-                        .then(|| (self.me.clone(), options.environment_id.clone())),
+                        .then(|| (self.me.clone(), options.environment_id.clone(), id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
                 // Harnesses the model writes (`ratio.authored`, off by default): the user's own
@@ -2358,6 +2386,7 @@ impl DaemonState {
             state: self.me.clone(),
             session_id: id.clone(),
         }));
+        session.set_agent_cap(settings.agents.max_concurrent);
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),
@@ -2541,9 +2570,7 @@ impl DaemonState {
         if !options.worktrees.is_empty() {
             // A resumed session goes back to its worktrees.
             folders = crate::worktrees::apply(&folders, &options.worktrees);
-        } else if options.worktree
-            && self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
-        {
+        } else if options.worktree && self.worktrees_off() {
             // `worktrees.mode = "off"`: the session shares the environment's folders, as it
             // does outside git.
             tracing::info!(

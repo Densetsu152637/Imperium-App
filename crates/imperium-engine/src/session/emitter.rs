@@ -519,6 +519,7 @@ impl Emitter {
             running,
             conversation: saved.conversation,
             fallback: saved.notice,
+            end_cut_off: false,
         }
     }
 }
@@ -572,6 +573,8 @@ pub(super) struct Restart {
     pub(super) conversation: Option<Vec<crate::stored::StoredMessage>>,
     /// Why the saved conversation was read from another copy than the file itself, to tell.
     pub(super) fallback: Option<String>,
+    /// A turn the restart cut off ends there instead of going on.
+    pub(super) end_cut_off: bool,
 }
 
 /// Which copy of the root's running turn a file keeps.
@@ -887,6 +890,11 @@ impl Shared {
         self.remove_kept_turn(Kept::Running);
     }
 
+    /// The root's turn has ended but its conversation was not saved: the kept copy stays.
+    pub(crate) fn leave_running_turn(&self) {
+        *lock(&self.turn_keeping) = Keeping::default();
+    }
+
     /// The root's turn has ended and its conversation is saved: nothing is kept of it.
     pub(crate) fn end_running_turn(&self) {
         *lock(&self.turn_keeping) = Keeping::default();
@@ -931,6 +939,13 @@ impl Shared {
     fn remove_kept_turn(&self, kept: Kept) {
         remove_kept_turn_in(&self.scopes_dir, kept);
     }
+}
+
+/// Drops the copy kept of the turn that was running for the session journalled at `journal`,
+/// before it is opened: that turn is then reported as cut off and does not go on by itself. A
+/// turn held by a stop, which only the user resumes, stays.
+pub fn forget_running_turn_of(journal: &Path) {
+    remove_kept_turn_in(&crate::scope_store::scopes_dir(journal), Kept::Running);
 }
 
 /// Removes a kept turn of the session whose scopes are stored at `scopes_dir`.

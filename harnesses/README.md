@@ -8,7 +8,7 @@ Emperor (the root agent) and Consul (the critic) are two Ratio harnesses over on
 |---|---|---|
 | `consul` | `main.ratio`, `methods.ratio`, `review.ratio`, `shots.ratio` | The critic. A deterministic triage picks a method set for each artifact kind. The methods run in parallel, each in its own frame. Each plain model-pass method is first shown two clean-artifact shots of its artifact's kind, so it has seen what "nothing wrong" looks like (`shots.ratio`, below). The findings go into one critique, where only word-for-word copies that rest on the same words of the artifact are merged (item 19), in the format of Imperium-Models' `models/consul/src/consul/schema.py`. An improvement pass (`improve`) proposes at most three ranked improvements to an artifact whose review converged. A `@turn` entry runs one review per headless turn, for eval H2 |
 | `emperor` | `main.ratio` (role text, turn loop), `gate.ratio`, `plan.ratio`, `changes.ratio`, `risks.ratio`, `reviews.ratio`, `guard.ratio` | The root loop: `std:default` plus the design's seven steps. Consul gates every plan change until its reviews converge, stop making progress or reach the round budget, then runs one improvement round after convergence. Before the final reply Consul reviews the turn's changes (the final-diff gate): the diffs of the root's `edit_file` and `write_file` calls, and the files that commands, subagents and MCP tools changed, listed by the host's `turn.changes` tool. Findings left open become open risks in the final reply. A pure closed-book answer (no plan, no tool call) is probed first and becomes "unknown" when no tier can stand behind it (the closed-book guard, item 18). Long briefs are refused, subagent reports go to Consul, and an impasse rule fires after repeated failures |
-| `aedile` | `main.ratio` | A subagent implementer (the user's Aedile and Faber roles merged). It states its checks, plans, builds and verifies, then reports in three parts: done, verified and not done. Its `code` craft runs the brief's `Check:` command, as untrusted text under the subagent's own permissions, until it passes: one fix round, then at most 3 candidates, one after another, each on a fresh fork of the conversation (they share the workspace and build on each other's files). A pass after a failure proposes one lesson, shown as a notice. The report is `ok` only when that check last passed, so it never takes the model's word. A question for the dispatcher is raised the moment the model asks it. The craft is chosen from the brief, or by an `aedile-code` agent file |
+| `aedile` | `main.ratio` | A subagent implementer (the user's Aedile and Faber roles merged). It states its checks, plans, builds and verifies, then reports in three parts: done, verified and not done. Its `code` craft runs the brief's `Check:` command, as untrusted text under the subagent's own permissions, until it passes: one fix round, then at most 3 candidates, one after another, each on a fresh fork of the conversation (they share the workspace and build on each other's files). A pass after a failure proposes one lesson, shown as a notice. The report is `ok` only when that check last passed, so it never takes the model's word. A question for the dispatcher is raised the moment the model asks it. The craft is chosen from the brief, or by an `aedile-code` agent file. Its round counts (fix rounds, candidates, report rounds) and context caps (check output, lesson) are `tune(evolvable)` knobs with ranges; none can stop the check from running or make a failed one pass. `aedile/suite.toml` is its pinned evaluation suite (24 cases, 16 visible and 8 held out, deterministic graders), imported by the user. An evaluation cannot run it until the engine starts a `@task` entry as a session root, so no gain is measured yet |
 | `apparitor` | `main.ratio` | A subagent strict executor (the user's Apparitor and Lictor roles merged). It runs only the tools on its brief's `Tools:` line and refuses any other call. Its reply must meet the brief's `Output:` format (json, lines or text), with one retry |
 | `quaestor` | `main.ratio` | A subagent for data, arithmetic and audit. The model copies out the arithmetic behind its answer, and Ratio recomputes it to the precision each result is written with. The report is `ok` only when the final answer is the last step's computed result. Wrong steps go back to the model, at most twice. Every report ends with the frame's tokens, model calls and tool calls |
 
@@ -48,6 +48,24 @@ CI runs the same steps in the `harnesses` job of `.github/workflows/ci.yml`, whi
 - the review passes only when it is complete, accepts, and has nothing above `minor`.
 
 Consul's own alias for its critique type is now `Review`, so it no longer shadows Ratio's `Critique`.
+
+**A different model for Consul (setting `consul_model`).** Emperor and Consul both name the model `princeps`, and `--model-alias` maps a name, so an alias of `princeps` moves both. To give Emperor's Consul calls (the plan and diff gates, the improvement pass, report reviews and grounding) a model of their own, name it in your own configuration:
+
+```toml
+[harness.settings."user:emperor"]
+consul_model = "critic"
+```
+
+Unset, they ask for `princeps`. In a headless run `--model-alias critic=<run base URL>#<model id>` resolves the name. A name the session does not know fails the review, which Emperor reports as not done. What sharing one model costs (eval H3) is not measured here.
+
+**Leaving one method out (setting `skip_method`).** To measure what a method adds, name it in your own configuration:
+
+```toml
+[harness.settings."user:consul"]
+skip_method = "rivals"
+```
+
+A headless Consul review (the `@turn` entry) then runs every triaged method but that one, and the critique's `methods` shows what ran. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `reproduce`, `grounding`, `rivals`, `coherence`, `granularity` and `precedent`; delta review cannot be skipped, and any other name fails the run. Reviews that gate work, such as Emperor's, never read it.
 
 **Arithmetic through an MCP tool (setting `calculator`).** Consul's reproduce method and Quaestor both recompute arithmetic. To use an MCP calculator instead, name the tool in the user or environment configuration:
 

@@ -24,7 +24,7 @@ pub(crate) struct PlanAnswer {
 
 impl PlanAnswer {
     /// What the model is told: the user's own words, or that nothing was approved.
-    pub fn reply(&self) -> String {
+    pub(crate) fn reply(&self) -> String {
         let edited = self.plan.as_deref().filter(|plan| !plan.trim().is_empty());
         let comment = self
             .comment
@@ -57,20 +57,20 @@ pub(crate) struct PlanBroker {
 }
 
 impl PlanBroker {
-    pub fn register(&self, id: u64) -> oneshot::Receiver<PlanAnswer> {
+    pub(crate) fn register(&self, id: u64) -> oneshot::Receiver<PlanAnswer> {
         let (answer, receiver) = oneshot::channel();
         self.lock().insert(id, answer);
         receiver
     }
 
     /// False when no review with the id waits (answered, withdrawn or never made).
-    pub fn resolve(&self, id: u64, answer: PlanAnswer) -> bool {
+    pub(crate) fn resolve(&self, id: u64, answer: PlanAnswer) -> bool {
         self.lock()
             .remove(&id)
             .is_some_and(|sender| sender.send(answer).is_ok())
     }
 
-    pub fn cancel(&self, id: u64) {
+    pub(crate) fn cancel(&self, id: u64) {
         self.lock().remove(&id);
     }
 
@@ -83,7 +83,7 @@ impl PlanBroker {
 pub(crate) struct PlanHold(SharedMode);
 
 impl PlanHold {
-    pub fn new(gate: SharedMode) -> Self {
+    pub(crate) fn new(gate: SharedMode) -> Self {
         gate.hold_plan();
         Self(gate)
     }

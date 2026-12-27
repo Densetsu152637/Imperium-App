@@ -175,7 +175,7 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   /** Saves the environment, when it can be saved now. */
   const saveEnvironment = (stay?: boolean) => {
     // The footer's button passes its click event, which is not `true`.
-    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty)) void save(stay === true);
+    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty || Object.values(w.drafts).some(Boolean))) void save(stay === true);
   };
 
   /** Ctrl+S: the agent form while it holds changes, else the environment. */
@@ -189,7 +189,7 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
 
 /** Whether anything is unsaved, and what Esc, the backdrop, the X and Cancel do about it. */
 function closeActions(w: WindowState, props: WindowProps) {
-  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, discarding, setDiscarding } = w;
+  const { environment, creating, name, choice, initialChoice, pet, projectWorktrees, worktreeDir, runtime, runtimeChanged, newFolders, permissionsChanged, agentForm, drafts, discarding, setDiscarding } = w;
   const unsaved = environmentDirty({
     name: name !== (environment?.name ?? ""),
     icon: choice.icon !== initialChoice.icon || choice.color !== initialChoice.color,
@@ -201,6 +201,7 @@ function closeActions(w: WindowState, props: WindowProps) {
     folders: creating && newFolders.length > 0,
     permissions: permissionsChanged,
     agent: agentForm.dirty,
+    drafts: Object.values(drafts).some(Boolean),
   });
   return (fromKey = false) => {
     const action = closeAction(unsaved, discarding, fromKey);

@@ -74,6 +74,21 @@ impl DaemonState {
             .ok_or(
                 "this session was not branched from another, so there is nothing to merge into",
             )?;
+        // What the branch saved to memory meanwhile is not lost with a source that cannot
+        // come back: it merges by itself.
+        if self.never_mergeable(&source) {
+            let waiting =
+                imperium_memory::overlay::Overlay::new(self.paths.data_dir(), branch).list();
+            if !waiting.is_empty() {
+                let mut result = nothing("");
+                result.nothing_to_merge = None;
+                result.merged = self.merge_memory(branch, branch, &branch_session, params.dry_run);
+                if result.merged && params.archive_branch {
+                    result.archived = self.archive(branch).is_ok();
+                }
+                return Ok(result);
+            }
+        }
         if self.is_archived(&source) {
             return Err("the session it was branched from is archived; unarchive it first".into());
         }
@@ -270,6 +285,13 @@ impl DaemonState {
     /// they do not conflict, and says so in the source. A dry run only names them. Whether
     /// anything was applied. Asking to merge is the user's approval; a change that looks like a
     /// secret is refused by the store.
+    /// Whether nothing can ever be merged into session `id`: it was imported, so it never
+    /// runs, or it has no record any more.
+    pub(super) fn never_mergeable(&self, id: &str) -> bool {
+        self.session_record(id)
+            .is_none_or(|record| !record["imported_from"].is_null())
+    }
+
     fn merge_memory(
         &self,
         branch: &str,

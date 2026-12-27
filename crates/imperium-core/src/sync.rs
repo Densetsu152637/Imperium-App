@@ -345,7 +345,14 @@ pub(crate) fn reload(state: &DaemonState) -> Result<(), String> {
     next.permissions = fresh.permissions;
     next.pets = fresh.pets;
     next.policy.personality = fresh.policy.personality;
+    // Running sessions judge rules and budgets from their own live copies.
+    state.budgets().set_settings(next.budgets.clone());
+    state.permissions().set_global(&next.permissions);
     state.replace_settings(next);
+    // The budget book and the older rules and grants keep their own copies.
+    let settings = state.settings();
+    state.budgets().set_settings(settings.budgets.clone());
+    state.permissions().set_global(&settings.permissions);
     Ok(())
 }
 
@@ -850,6 +857,29 @@ api_key = { secret = "openrouter-api-key" }
     }
 
     #[test]
+    fn an_imported_rule_reaches_a_running_session_and_undo_takes_it_back() {
+        use imperium_api::RuleAction;
+        use imperium_policy::permissions::Target;
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path(), "");
+        let session = state.permissions().for_session(None);
+        let target = Target::Command("ls all".into());
+        let file = "format = 1\n[permissions]\nallow = [\"Bash(ls *)\"]\n";
+        let (result, _) = import(&state, file, false).unwrap();
+        accept(&state, &result.proposals[0].id).unwrap();
+        assert_eq!(
+            session.evaluate("run_command", &target),
+            Some(RuleAction::Allow)
+        );
+        let change = crate::config_changes::list(&state)[0].id;
+        crate::config_changes::undo(&state, change).unwrap();
+        assert_ne!(
+            session.evaluate("run_command", &target),
+            Some(RuleAction::Allow)
+        );
+    }
+
+    #[test]
     fn accept_and_decline_can_be_undone_and_a_changed_value_refuses_accept() {
         let home = tempfile::tempdir().unwrap();
         let state = daemon(home.path(), "");
@@ -882,5 +912,21 @@ api_key = { secret = "openrouter-api-key" }
         .unwrap();
         assert!(accept(&state, &id).unwrap_err().contains("changed since"));
         assert_eq!(proposals(&state).unwrap()[0].state, ProposalState::Pending);
+    }
+
+    #[test]
+    fn a_reload_enforces_budgets_and_older_rules_without_a_restart() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path(), "");
+        let session = state.permissions().for_session(None);
+        std::fs::write(
+            state.paths().user_config_file(),
+            "[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = 10\n\
+             [[permissions.rules]]\ntool = \"write_file\"\naction = \"deny\"\n",
+        )
+        .unwrap();
+        reload(&state).unwrap();
+        assert_eq!(state.budgets().settings().limits[0].id, "day");
+        assert!(session.removes_tool("write_file"));
     }
 }

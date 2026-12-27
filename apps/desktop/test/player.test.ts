@@ -136,3 +136,32 @@ test("the rate is clamped and the stop key matches with Shift held", () => {
   const event = { key: ">", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false };
   assert.equal(triggers(event, {}, "voice.stopSpeaking"), true);
 });
+
+test("a hosted reading the user started asks for consent, records it and speaks", async () => {
+  const window = fake();
+  const calls: [string, unknown][] = [];
+  let allowed = false;
+  const client = {
+    ...window.client,
+    call: async (method: string, params: unknown) => {
+      calls.push([method, params]);
+      if (method === "config.describe") return { entries: [] };
+      if (method === "voice.target") return { target: "hosted", endpoint: "https://speech.example/v1", host: "speech.example" };
+      if (method === "voice.consent_grant") allowed = true;
+      if (method === "voice.speak" && !allowed) throw Object.assign(new Error("consent"), { code: -32015 });
+      return { speak_id: "s1", engine: "hosted" };
+    },
+  } as unknown as SpeechClient;
+  const player = new Player(window.env);
+  player.attach(client);
+  const reading = player.play({ key: "a", texts: ["One."] });
+  await settled();
+  assert.equal(player.state().consent?.ask.kind, "text");
+  player.state().consent!.answer("once");
+  await reading;
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    ["config.describe", "voice.speak", "voice.target", "voice.consent_grant", "voice.speak"],
+  );
+  assert.equal(player.state().consent, undefined);
+});

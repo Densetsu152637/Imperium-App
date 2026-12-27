@@ -130,7 +130,10 @@ fn sessions_of(
             let attach = Attach { id, out, heard };
             let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
             let (peer, slots) = (peer.clone(), Arc::clone(&slots));
+            // Noted here, in the order the frames came, so a later cancel is not lost.
+            let preparing = pool.sessions.prepare(&peer, &start.task_id, start.epoch);
             tokio::spawn(async move {
+                let _preparing = preparing;
                 let out = attach.out.clone();
                 if let Err(error) = begin(daemon, pool, peer, slots, start, attach).await {
                     let _ = out.send(json!({REPLY: {"id": id, "error": error}}));
@@ -234,6 +237,7 @@ async fn begin(
     .map_err(|_| "the task could not be prepared".to_string())??;
     let runner = Arc::new(DaemonRunner {
         daemon: weak,
+        pool: Arc::downgrade(&pool),
         slots,
     });
     let names = place.grants.names();
@@ -276,6 +280,7 @@ impl Desk {
         let lease = worker.map_or(30, |worker| worker.lease_s).max(1);
         let runner = DaemonRunner {
             daemon: Weak::clone(&daemon),
+            pool: Arc::downgrade(&pool),
             slots: Arc::clone(slots),
         };
         let sessions = sessions_of(

@@ -22,9 +22,10 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::Pool;
 use super::availability;
 use super::requests::{CANCEL, PART, REPLY, Requester};
-use super::{Pool, lock};
+use super::lock;
 use crate::DaemonState;
 
 /// Starts the reply of a worker whose user is using it; the sender then runs the call itself.
@@ -40,6 +41,8 @@ pub(super) const APPROVAL_KEY: &str = "pool_key";
 
 /// Most requests one channel may have arriving or running at once.
 const MAX_HELD: usize = 32;
+/// Most bytes of request bodies one channel may have arriving or running at once.
+const MAX_HELD_BYTES: u64 = 4 * POOL_BODY_BYTES;
 
 /// The body of a `pool.infer`.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -143,6 +146,8 @@ pub(super) struct Calls {
     heard: Arc<Mutex<Instant>>,
     arriving: HashMap<u64, String>,
     running: HashMap<u64, AbortHandle>,
+    /// The size of each running call's request body.
+    sizes: HashMap<u64, usize>,
     out: mpsc::UnboundedSender<Value>,
     replies: mpsc::UnboundedReceiver<Value>,
 }
@@ -158,6 +163,7 @@ impl Calls {
             heard: Arc::new(Mutex::new(Instant::now())),
             arriving: HashMap::new(),
             running: HashMap::new(),
+            sizes: HashMap::new(),
             out,
             replies,
         }
@@ -194,6 +200,8 @@ impl Calls {
     /// Takes `message` if it is about a call; `false` when it is something else.
     pub(super) fn take(&mut self, message: &Value) -> bool {
         self.running.retain(|_, task| !task.is_finished());
+        let running = &self.running;
+        self.sizes.retain(|id, _| running.contains_key(id));
         if let Some(id) = message.get(CANCEL).and_then(Value::as_u64) {
             self.arriving.remove(&id);
             if let Some(task) = self.running.remove(&id) {
@@ -226,7 +234,14 @@ impl Calls {
         let held: usize = self.arriving.values().map(String::len).sum();
         let too_many = !self.arriving.contains_key(&id)
             && self.arriving.len() + self.running.len() >= MAX_HELD;
-        if too_many || (held + data.len()) as u64 > POOL_BODY_BYTES {
+        // An id in use would replace the call's handle, and the call could not be stopped.
+        let taken = self.running.contains_key(&id);
+        let all = held + data.len() + self.sizes.values().sum::<usize>();
+        if too_many
+            || taken
+            || (held + data.len()) as u64 > POOL_BODY_BYTES
+            || all as u64 > MAX_HELD_BYTES
+        {
             self.arriving.remove(&id);
             let why = "the request is over what this computer takes at once";
             let _ = self.out.send(json!({REPLY: {"id": id, "error": why}}));
@@ -236,6 +251,9 @@ impl Calls {
         body.push_str(data);
         if last && let Some(body) = self.arriving.remove(&id) {
             self.start(id, &body);
+            if self.running.contains_key(&id) {
+                self.sizes.insert(id, body.len());
+            }
         }
         true
     }
@@ -364,6 +382,8 @@ pub(super) fn offered(daemon: &DaemonState) -> Vec<String> {
 /// Runs calls on this daemon's local models, `pool.worker.max_concurrent` at once.
 pub(super) struct DaemonRunner {
     pub(super) daemon: Weak<DaemonState>,
+    /// Weak: the pool holds the sessions that hold a runner.
+    pub(super) pool: Weak<Pool>,
     pub(super) slots: Arc<Semaphore>,
 }
 
@@ -371,6 +391,7 @@ impl Runner for DaemonRunner {
     fn run(&self, infer: PoolInfer, deltas: Deltas) -> Running {
         Box::pin(run_offered(
             self.daemon.clone(),
+            self.pool.clone(),
             Arc::clone(&self.slots),
             infer,
             deltas,
@@ -381,6 +402,7 @@ impl Runner for DaemonRunner {
 /// Runs `infer` if this computer offers its model, once a pool slot is free.
 async fn run_offered(
     daemon: Weak<DaemonState>,
+    pool: Weak<Pool>,
     slots: Arc<Semaphore>,
     infer: PoolInfer,
     deltas: Deltas,
@@ -389,7 +411,7 @@ async fn run_offered(
         .acquire_owned()
         .await
         .map_err(|_| "this computer is stopping".to_string())?;
-    let Some(daemon) = daemon.upgrade() else {
+    let (Some(daemon), Some(pool)) = (daemon.upgrade(), pool.upgrade()) else {
         return Err("this computer is stopping".into());
     };
     if !offered(&daemon).contains(&infer.model) {
@@ -398,7 +420,7 @@ async fn run_offered(
     let call: Call = serde_json::from_value(infer.request)
         .map_err(|_| "the request cannot be read".to_string())?;
     // Each model call is a step: none starts while the user wants the computer.
-    if let Some(why) = availability::yields(&daemon) {
+    if let Some(why) = availability::yields(&daemon, &pool.worker) {
         return Err(format!("{IN_USE}{why}"));
     }
     let running = run_local(&daemon, &infer.model, &call, "pool", move |delta| {
@@ -410,7 +432,7 @@ async fn run_offered(
     let wanted = async {
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
-            if let Some(why) = availability::yields(&daemon) {
+            if let Some(why) = availability::yields(&daemon, &pool.worker) {
                 break why;
             }
         }
@@ -478,6 +500,8 @@ async fn run_local(
 pub(super) struct PoolClient {
     pool: Weak<Pool>,
     worker: String,
+    /// The model was resolved as local (`pool-local`): it must not go over the relay.
+    local_only: bool,
 }
 
 impl PoolClient {
@@ -587,7 +611,15 @@ impl ChatClient for PoolClient {
                 model: request.model.to_string(),
                 request: serde_json::to_value(&call).map_err(|error| failed(error.to_string()))?,
             });
-            let answered = match pool.requester(&peer.id, PoolRight::Uses) {
+            // The channel may have fallen back to the relay since the model was resolved.
+            #[cfg(feature = "pool-relay")]
+            let relayed = self.local_only && pool.over_relay(&peer.id, PoolRight::Uses);
+            #[cfg(not(feature = "pool-relay"))]
+            let relayed = false;
+            let requester = pool
+                .requester(&peer.id, PoolRight::Uses)
+                .filter(|_| !relayed);
+            let answered = match requester {
                 Some(requester) => ask(requester, &infer, on_delta).await,
                 None => Err(Failed::Lost),
             };
@@ -646,6 +678,7 @@ pub(crate) fn register(clients: &mut ChatClients, daemon: &Arc<DaemonState>) {
             Arc::new(PoolClient {
                 pool: pool.clone(),
                 worker: endpoint.base_url,
+                local_only: kind == "pool-local",
             })
         });
     }
@@ -758,5 +791,19 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(running.load(Ordering::SeqCst), 0);
         assert!(!calls.take(&json!({"id": 1, "method": "pool.hello"})));
+    }
+
+    #[tokio::test]
+    async fn a_call_id_in_use_is_refused() {
+        let (mut calls, running) = calls(false);
+        let part = json!({PART: {"id": 1, "data": body(), "last": true}});
+        for _ in 0..100 {
+            assert!(calls.take(&part));
+        }
+        tokio::task::yield_now().await;
+        assert!(running.load(Ordering::SeqCst) <= 1);
+        drop(calls);
+        tokio::task::yield_now().await;
+        assert_eq!(running.load(Ordering::SeqCst), 0);
     }
 }

@@ -37,6 +37,7 @@ pub(crate) fn read(path: &Path) -> Result<Checked, String> {
     Ok(checked)
 }
 
+#[cfg(feature = "handover")]
 /// [`read`], also taking the `since` form, for the computer that holds its base.
 pub(crate) fn read_returned(path: &Path) -> Result<Checked, String> {
     read_within(path, LIMITS)
@@ -49,13 +50,24 @@ fn read_within(path: &Path, limits: Limits) -> Result<Checked, String> {
         return Err("the bundle is not a file".into());
     }
     // Stored entries and headers make a file a little larger than what it holds.
-    let most = limits.bundle_bytes + limits.bundle_bytes / 8;
+    let room = |holds: u64| holds + holds / 8;
+    let largest = room(limits.pack_bundle_bytes.max(limits.bundle_bytes));
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .map_err(unreadable)?
-        .take(most + 1)
+        .take(largest + 1)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
+    // Only one with a checkpoint pack may be larger, as it may only be written so.
+    let packed = bytes.len() as u64 > room(limits.bundle_bytes)
+        && records(&bytes, limits.bundle_entries)?
+            .iter()
+            .any(|record| is_pack(&record.name));
+    let most = if packed {
+        largest
+    } else {
+        room(limits.bundle_bytes)
+    };
     if bytes.len() as u64 > most {
         return Err("the bundle is larger than a bundle may be".into());
     }
@@ -224,6 +236,15 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// Whether `name` is one a checkpoint pack is written under.
+fn is_pack(name: &str) -> bool {
+    name == "checkpoints.pack"
+        || name
+            .strip_prefix("checkpoints-")
+            .and_then(|rest| rest.strip_suffix(".pack"))
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn inflate(
     bytes: &[u8],
     records: &[Record],
@@ -233,7 +254,11 @@ fn inflate(
     if archive.len() != records.len() {
         return Err(DAMAGED.into());
     }
-    let mut left = limits.bundle_bytes;
+    // As the writer counts it: a bundle with a pack may hold more, all entries together.
+    let mut left = match records.iter().any(|record| is_pack(&record.name)) {
+        true => limits.pack_bundle_bytes,
+        false => limits.bundle_bytes,
+    };
     let mut files = BTreeMap::new();
     for (index, record) in records.iter().enumerate() {
         let name = &record.name;
@@ -494,5 +519,37 @@ pub(crate) mod tests {
         let mut entries = base();
         entries.push(("artefacts/zeros", &zeros));
         assert!(refusal(&bundle("1.0", &entries)).contains("times its size"));
+    }
+}
+
+#[cfg(test)]
+mod pack_limit_tests {
+    use std::io::Write as _;
+
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    use super::*;
+
+    fn unpacked(name: &str) -> Result<usize, String> {
+        let limits = Limits {
+            bundle_bytes: 10,
+            pack_bundle_bytes: 1000,
+            ..LIMITS
+        };
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&[7; 100]).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let records = records(&bytes, limits.bundle_entries)?;
+        inflate(&bytes, &records, limits).map(|files| files.len())
+    }
+
+    #[test]
+    fn a_pack_may_be_as_large_as_it_may_be_written() {
+        assert_eq!(unpacked("checkpoints.pack"), Ok(1));
+        assert_eq!(unpacked("checkpoints-1.pack"), Ok(1));
+        assert!(unpacked("journal.jsonl").is_err());
     }
 }

@@ -260,6 +260,10 @@ pub struct BlockedCall {
     #[serde(default)]
     #[ts(type = "number")]
     pub at_ms: u64,
+    /// Whether `arguments` is the whole call, neither cut nor redacted. Only such a call can be
+    /// approved: the yes covers every byte of it.
+    #[serde(default)]
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

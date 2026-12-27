@@ -18,7 +18,7 @@ const VERSION: u32 = 1;
 const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
+pub(crate) struct Snapshot {
     pub version: u32,
     pub written_ms: u64,
     pub sessions: Vec<SessionState>,
@@ -29,7 +29,7 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionState {
+pub(crate) struct SessionState {
     pub session_id: String,
     pub status: String,
     /// A permission request or a question was open. It is asked again, never taken as granted.
@@ -144,10 +144,10 @@ impl DaemonState {
                 session.report(&note);
             }
         }
-        if missing == 0 {
-            if let Err(error) = std::fs::remove_file(&path) {
-                tracing::warn!(%error, "could not remove the handoff snapshot");
-            }
+        if missing == 0
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            tracing::warn!(%error, "could not remove the handoff snapshot");
         }
     }
 }

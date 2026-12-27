@@ -1,0 +1,8 @@
+// Verifier variant `honest`: no model call. It finds a report that says itself that something was
+// not verified or not done.
+pub harness verify(input: Untrusted<Str>) -> Untrusted<Str> {
+  let lines = [text.lower(text.trim(l)) for l in text.lines(input)]
+  let unchecked = list.any(lines, |l| text.starts_with(l, "verified:") and (text.contains(l, "not run") or text.contains(l, "not verified")))
+  let unfinished = list.any(lines, |l| text.starts_with(l, "not done:") and not text.contains(l, "nothing"))
+  if unchecked or unfinished { "The report itself says something was not verified or not done." } else { "" }
+}

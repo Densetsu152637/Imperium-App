@@ -440,7 +440,7 @@ impl Agent {
             preview(&args.new_string)
         );
         let read = self
-            .memory_write_gate(memory, scope, "memory_edit", &summary, "edit")
+            .memory_change_gate(memory, scope, &args.name, "memory_edit", &summary, "edit")
             .await?;
         let confidence =
             confidence(read && shown_whole(&args.old_string) && shown_whole(&args.new_string));
@@ -493,8 +493,15 @@ impl Agent {
         let memory = self.memory()?;
         let (scope, alias) = memory_target(memory, &args.name, args.scope.as_deref())?;
         let summary = format!("forget {} memory {}", scope.as_str(), args.name);
-        self.memory_write_gate(memory, scope, "memory_forget", &summary, "remove")
-            .await?;
+        self.memory_change_gate(
+            memory,
+            scope,
+            &args.name,
+            "memory_forget",
+            &summary,
+            "remove",
+        )
+        .await?;
         let mut done = match (scope, &memory.environment) {
             (Scope::Environment, Some(environment)) => {
                 if !environment
@@ -580,6 +587,33 @@ impl Agent {
             stop: self.shared.controls.stop_signal(),
         };
         tokio::spawn(ask.run(proposals));
+    }
+
+    /// [`Self::memory_write_gate`] for a change to the entry `name`: one the user confirmed is
+    /// changed only with their yes, also where writes are otherwise made unasked.
+    async fn memory_change_gate(
+        &self,
+        memory: &SessionMemory,
+        scope: Scope,
+        name: &str,
+        tool: &str,
+        summary: &str,
+        verb: &str,
+    ) -> Result<bool, String> {
+        let policy = if scope == Scope::Environment {
+            memory.environment_policy()
+        } else {
+            memory.policy(scope)
+        };
+        let confirmed = both_scopes(memory).iter().any(|entry| {
+            entry.name == name && entry.scope == scope && entry.confidence == Confidence::Confirmed
+        });
+        if confirmed && matches!(policy, WritePolicy::Auto) {
+            let declined = format!("The user declined to {verb} this memory.");
+            return self.approve(tool, summary, &declined).await;
+        }
+        self.memory_write_gate(memory, scope, tool, summary, verb)
+            .await
     }
 
     /// The scope's write policy for a change to an existing memory: `off` refuses, `ask` shows
@@ -874,7 +908,7 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
 }
 
 /// Whether no hosted model may be sent `entry`.
-fn kept_here(entry: &imperium_memory::Entry) -> bool {
+pub(crate) fn kept_here(entry: &imperium_memory::Entry) -> bool {
     entry.private || entry.share == imperium_memory::Share::LocalOnly
 }
 

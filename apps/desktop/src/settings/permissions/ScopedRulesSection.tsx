@@ -91,7 +91,7 @@ export function UserRulesSection({ client, saveOn }: { client: DaemonClient; sav
     }
   };
 
-  useUnsavedEdit("permission-rules", "Permission rules", changed, save);
+  useUnsavedEdit("permissions:rules", "Permission rules", changed, save);
   if (!saved) return error ? <Notice tone="danger">{error}</Notice> : <LoadingState />;
 
   const review = saved.needs_review.filter((rule) => !draft.allow.includes(rule));

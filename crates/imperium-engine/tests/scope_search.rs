@@ -110,8 +110,7 @@ async fn requests(mode: HarnessMode) -> Vec<Value> {
     })
     .unwrap();
     turn(&session, "read the file").await;
-    let requests = seen.lock().unwrap().clone();
-    requests
+    seen.lock().unwrap().clone()
 }
 
 #[tokio::test]

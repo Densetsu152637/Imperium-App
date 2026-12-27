@@ -61,8 +61,11 @@ impl Connection {
             }),
             PermissionsAddRule::NAME => call::<PermissionsAddRule>(c.params.take(), |params| {
                 // Deny wins over ask and ask over allow, so a deny or ask rule only narrows and
-                // anyone may add one; an allow rule is the user's own.
-                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow {
+                // anyone may add one. An allow rule is the user's own, and so is an ask rule that
+                // would replace a saved deny for the same tool and pattern.
+                if params.rule.action == imperium_protocol::permissions::RuleAction::Allow
+                    || crate::permissions::replaces_a_deny(&self.state, &params)?
+                {
                     self.user_only_widening(false, "add a permission rule")?;
                 }
                 crate::permissions::add_rule(&self.state, params)
@@ -144,9 +147,16 @@ impl Connection {
                 })
             }
             ApprovalList::NAME => call::<ApprovalList>(c.params.take(), |_: ApprovalListParams| {
-                Ok(ApprovalListResult {
-                    approvals: self.state.approvals().list(),
-                })
+                let mut approvals = self.state.approvals().list();
+                for card in &mut approvals {
+                    // What `approvals.respond` below refuses a phone whatever it answers.
+                    card.computer_only = card.kind == crate::cas_setup::APPROVAL_KIND
+                        || card
+                            .session_id
+                            .as_deref()
+                            .is_some_and(|id| self.state.is_scheduled_session(id));
+                }
+                Ok(ApprovalListResult { approvals })
             }),
             ApprovalRespond::NAME => {
                 call::<ApprovalRespond>(c.params.take(), |params: ApprovalRespondParams| {
@@ -177,6 +187,12 @@ impl Connection {
                         approval.id == params.id && approval.kind == crate::cas_setup::APPROVAL_KIND
                     }) {
                         self.user_only("answer the maths tool's setup")?;
+                    }
+                    if self.state.approvals().list().iter().any(|approval| {
+                        approval.id == params.id
+                            && approval.kind == crate::media_sidecar::APPROVAL_KIND
+                    }) {
+                        self.user_only("answer the media sidecar's setup")?;
                     }
                     if params.approve
                         && self

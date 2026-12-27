@@ -502,6 +502,10 @@ async fn finish<S: Frames>(
     #[cfg(not(feature = "pool-relay"))]
     let _ = relay_ticket;
     pool.open_channel(peer.clone(), right, link, None);
+    #[cfg(feature = "pool-relay")]
+    if S::OVER_RELAY {
+        super::relay::watch_for_lan(pool, peer.id.clone());
+    }
     Ok(pool.describe(&peer))
 }
 

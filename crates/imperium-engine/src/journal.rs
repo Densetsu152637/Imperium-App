@@ -52,6 +52,12 @@ fn lock_path(journal: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The files beside a journal that only an erased session is rid of: the candidate tools'
+/// signing key and the journal's lock file.
+pub fn key_and_lock_files(journal: &Path) -> [PathBuf; 2] {
+    [journal.with_extension("candidates.key"), lock_path(journal)]
+}
+
 fn take_lock(journal: &Path) -> std::io::Result<File> {
     let lock = OpenOptions::new()
         .create(true)
@@ -94,6 +100,14 @@ impl Journal {
     /// nothing holds any more, whose task has not ended yet.
     pub(crate) fn release_lock(&mut self) {
         self.lock = None;
+    }
+
+    /// Takes the lock again after [`Journal::release_lock`], when no replacement started.
+    pub(crate) fn retake_lock(&mut self) -> std::io::Result<()> {
+        if self.lock.is_none() && self.file.is_some() {
+            self.lock = Some(take_lock(&self.path)?);
+        }
+        Ok(())
     }
 
     /// Ends writing and releases the lock, for a session that another one replaces: nothing of

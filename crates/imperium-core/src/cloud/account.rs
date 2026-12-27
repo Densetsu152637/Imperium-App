@@ -151,7 +151,7 @@ pub(super) async fn view(
                 caps.into_iter()
                     .filter_map(|(name, micro)| Some(amount(name, micro?))),
             );
-            let policy = serde_json::to_value(&remote.limits.data_policy)
+            let policy = serde_json::to_value(remote.limits.data_policy)
                 .ok()
                 .and_then(|value| value.as_str().map(str::to_string));
             if let Some(policy) = policy {

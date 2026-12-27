@@ -130,6 +130,13 @@ const KEEP_PROPOSALS: usize = 8;
 struct AgentBook {
     #[serde(default)]
     suggestions: Vec<WorkSuggestion>,
+    /// Ids of the suggestions recorded with no forge text in front of the agent. Any other,
+    /// one kept from before this list included, counts as written from it.
+    #[serde(default)]
+    own_suggestions: std::collections::BTreeSet<String>,
+    /// Ids of the suggestions recorded by a review that was shown issues or pull requests.
+    #[serde(default)]
+    from_forge: Vec<String>,
     /// Notes the agent proposed; none reaches a prompt until the user accepts it.
     #[serde(default)]
     note_proposals: Vec<PendingNote>,
@@ -230,6 +237,9 @@ struct Live {
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
     /// only ones it may cite as a source.
     forge: HashMap<String, HashSet<String>>,
+    /// Agents that read back a suggestion written from forge text, until their next review
+    /// begins or ends.
+    read_forge: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -264,6 +274,9 @@ fn normal(title: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect()
 }
+
+/// Keeps an accepted note proposal.
+pub(crate) type Keep<'a> = dyn Fn(&NoteProposal, u32) -> Result<(), String> + 'a;
 
 impl InitiativeBook {
     /// Reads `path`; a missing file starts empty, and an unreadable one is set aside (not
@@ -433,7 +446,7 @@ impl InitiativeBook {
         &self,
         agent_id: &str,
         proposal_id: &str,
-        keep: Option<&dyn Fn(&NoteProposal, u32) -> Result<(), String>>,
+        keep: Option<&Keep<'_>>,
     ) -> Result<(), String> {
         let pending = self
             .read(agent_id, |agent| {

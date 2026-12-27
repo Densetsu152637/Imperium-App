@@ -15,7 +15,9 @@ mod task;
 
 pub(super) use hooked::TurnSpawns;
 
-pub(crate) use resume::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use resume::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
 pub(super) use retry::named_agent;
 
 use retry::{Retry, run_escalating};
@@ -233,6 +235,8 @@ impl Shared {
     }
 }
 
+pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};
+
 #[cfg(test)]
 mod label_tests {
     use super::retry::transcript_digest;
@@ -340,5 +344,3 @@ mod label_tests {
         assert_eq!(local_first_window(None, None), None);
     }
 }
-
-pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};

@@ -110,7 +110,7 @@ impl Agent {
         let workflow = self.shared.controls.workflow.get();
         let slot = workflow.as_ref().map(|run| run.admit()).transpose()?;
         let local_strong = workflow.as_ref().is_some_and(|run| !run.hosted_strong);
-        if local_strong && args.tier.as_deref() == Some("frontier") {
+        if local_strong && matches!(args.tier.as_deref(), Some("strong" | "frontier")) {
             args.location = Some("local".into());
         }
         // The structured report the task must end with, checked before anything starts.
@@ -453,7 +453,9 @@ impl Agent {
                 if fits {
                     routed.model = self.model.clone();
                     deadline_note(&routed.model.spec, &def.name, &mut file_notes);
-                } else if self.model.local && !routed.model.local {
+                } else if (self.model.local || self.model.kind.starts_with("pool"))
+                    && !routed.model.local
+                {
                     return Err(from_file(named_rule.refusal(
                         &self.model.spec,
                         "it is the session's local model, which the file inherits and which does \
@@ -576,7 +578,10 @@ impl Agent {
         self.refuse_hosted_if_labelled(&model)?;
         if local_strong
             && !model.local
-            && (args.model.is_some() || args.tier.as_deref() == Some("frontier"))
+            && (args.model.is_some()
+                || file_model.is_some()
+                || tier >= Tier::Strong
+                || alias_tier.is_some_and(|alias| alias >= Tier::Strong))
         {
             return Err(format!(
                 "this workflow run has no option for hosted models, so it does not start {}",
@@ -623,7 +628,9 @@ impl Agent {
         route_notes.extend(note);
         // The whole task on the worker: only one that reads, and only where its model would run.
         let remote = if args.run_there {
+            // The wire carries neither an agent file's instructions nor its tool list.
             if writes
+                || named.is_some()
                 || args.single_call
                 || sub_harness.is_some()
                 || report.is_some()

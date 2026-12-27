@@ -6,6 +6,7 @@ import type { DaemonClient } from "@imperium/client";
 import type { AgentNote, InitiativeState, NoteProposal } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
+import { useReportDraft } from "../../environments/window/drafts";
 import { wideningCaller } from "../../daemon/userCall";
 import { clearNotes, decideProposal, noteChange, readNotes, readProposals, writeNote } from "../../sessions/agentNotes";
 import type { AgentRef } from "../../sessions/agentPage";
@@ -50,7 +51,18 @@ export function AgentNotesView(props: AgentNotesViewProps) {
         </ul>
         {draft ? (
           <div>
-            <textarea aria-label="Note" value={draft.text} onChange={(event) => props.onDraft({ ...draft, text: event.currentTarget.value })} />
+            <textarea
+              aria-label="Note"
+              value={draft.text}
+              onChange={(event) => props.onDraft({ ...draft, text: event.currentTarget.value })}
+              onKeyDown={(event) => {
+                // Ctrl+S here saves the note, not the environment around it.
+                if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (!busy && draft.text.trim()) props.onSave(draft);
+              }}
+            />
             <button type="button" disabled={busy || !draft.text.trim()} onClick={() => props.onSave(draft)}>
               Save note
             </button>
@@ -116,6 +128,7 @@ export function AgentNotesSection({ client, environmentId, agentId }: { client: 
   /** Read again after a change. */
   const [version, setVersion] = useState(0);
   const agent: AgentRef = { environment_id: environmentId, agent_id: agentId };
+  useReportDraft("note", draft !== null && draft.text !== (notes.find((note) => note.id === draft.id)?.text ?? ""));
 
   useEffect(() => {
     if (!client) return;

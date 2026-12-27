@@ -190,6 +190,7 @@ impl DaemonState {
                 Some(name) if name != "native" => imperium_protocol::methods::SessionMode::Code,
                 _ => imperium_protocol::methods::SessionMode::Chat,
             }),
+            further_by_mode_only: self.further_by_mode_only(id).then_some(true),
             reaches_further: self.session_reaches_further(id)
                 || meta["started_by"].is_object()
                 || meta["environment_id"]
@@ -258,6 +259,64 @@ impl DaemonState {
     /// Whether the session is archived.
     pub(crate) fn is_archived(&self, id: &str) -> bool {
         self.archived_map().contains_key(id)
+    }
+
+    /// Takes a frozen session out of memory before a hand-over writes its files. Unlike
+    /// [`Self::archive`] it keeps the worktrees, the environment and the record. True when it
+    /// was loaded.
+    #[cfg(feature = "handover")]
+    pub(super) fn unload_for_return(&self, id: &str) -> Result<bool, String> {
+        let _workspaces = self
+            .workspaces_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_moving(id) {
+            return Err(format!(
+                "session {id} is being moved to another project; try again in a moment"
+            ));
+        }
+        let Some(session) = self.session(id) else {
+            return Ok(false);
+        };
+        let working = session
+            .agents()
+            .iter()
+            .any(|agent| agent.status == AgentStatus::Running);
+        if working && !session.is_stopped() {
+            session.stop();
+            session.abandon_kept_turn();
+            record_stop_over(id, &self.journal_path(id));
+        }
+        run_blocking(|| session.stop_processes_now());
+        self.forget_session(id);
+        Ok(true)
+    }
+
+    /// Loads a session that is this computer's again. A failure leaves it for the next resume.
+    #[cfg(feature = "handover")]
+    pub(super) fn load_returned(&self, id: &str) {
+        if self.session(id).is_some() {
+            return;
+        }
+        let loaded = if self.is_archived(id) {
+            self.unarchive(id)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        } else {
+            match read_meta(&self.meta_path(id)) {
+                Some(meta) => self
+                    .resume_from_meta(id, &meta, &self.journal_path(id), false)
+                    .map(|(session, _)| {
+                        let summary = self.summary(&session);
+                        self.announce(SESSION_UPDATED, &summary);
+                    })
+                    .map_err(|error| error.to_string()),
+                None => Err("it has no record here".into()),
+            }
+        };
+        if let Err(error) = loaded {
+            tracing::info!(%error, "the returned session stays closed until it is resumed");
+        }
     }
 
     /// Archives a running session: records it, stops it, and tells every client. A turn that is
@@ -776,9 +835,26 @@ impl DaemonState {
     /// Whether a turn in session `id` runs with more than a plain session's rights: a
     /// persistent agent's or a project agent's session (it runs on its own, under the agent's
     /// profile), one bound to an agent, or one in an environment whose own permissions allow
-    /// more (a path grant or an allow rule). Starting or steering a turn in it is the user's own
+    /// more (a path grant or an allow rule), or one in a mode that runs calls without asking the
+    /// person (`accept_edits`, `auto`, `full`). Starting or steering a turn in it is the user's own
     /// call ([`crate::rpc`]'s widening gate).
     pub(crate) fn session_reaches_further(&self, id: &str) -> bool {
+        self.runs_without_asking(id) || self.reaches_further_beyond_mode(id)
+    }
+
+    /// Whether the session reaches further than a plain one by its permission mode alone, which
+    /// a paired phone that may send is still let into: the phone is the user.
+    pub(crate) fn further_by_mode_only(&self, id: &str) -> bool {
+        self.runs_without_asking(id) && !self.reaches_further_beyond_mode(id)
+    }
+
+    fn runs_without_asking(&self, id: &str) -> bool {
+        use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
+        self.session(id)
+            .is_some_and(|session| matches!(session.permission_mode(), AcceptEdits | Auto | Full))
+    }
+
+    fn reaches_further_beyond_mode(&self, id: &str) -> bool {
         let placement = self.placement(id);
         self.session(id)
             .is_some_and(|session| session.has_permission_envelope())

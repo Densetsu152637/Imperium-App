@@ -3,7 +3,6 @@ use super::*;
 use crate::app_identity::Identify;
 use crate::eval::promote::{self, Asked, Checked};
 use crate::eval::review;
-use crate::plugin_records::ApprovalVerifier;
 use imperium_protocol::methods::{
     Accepted, HarnessCandidates, HarnessCandidatesParams, HarnessCandidatesResult, HarnessEvaluate,
     HarnessEvaluateCancel, HarnessEvidence, HarnessSuiteImport, HarnessSuiteImportParams,
@@ -105,6 +104,7 @@ impl Connection {
                 call::<HarnessCandidates>(c.params.take(), |p: HarnessCandidatesParams| {
                     // What a model wrote about its own change is for the user to read.
                     self.user_only("see the harness candidates")?;
+                    review::offer_verifiers(self.state.paths(), p.environment_id.as_deref());
                     Ok(HarnessCandidatesResult {
                         candidates: review::candidates(
                             self.state.paths(),

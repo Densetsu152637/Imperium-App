@@ -102,6 +102,9 @@ struct InboxState {
     messages: VecDeque<QueuedMessage>,
     /// The agent finished for good (a subagent that reported); nothing more is accepted.
     closed: bool,
+    /// The root's message a turn is being made for, until that turn is journalled, and whether
+    /// it came off the queue. It stays in what a restart restores the queue from.
+    taking: Option<(QueuedMessage, bool)>,
 }
 
 impl Inbox {
@@ -133,8 +136,39 @@ impl Inbox {
     /// Puts a popped message back before the others: it could not be taken yet.
     pub(crate) fn push_front(&self, message: QueuedMessage) {
         let mut state = lock(&self.state);
+        state.taking = None;
         state.messages.push_front(message);
         self.changed(&state);
+    }
+
+    /// [`pop`](Self::pop) for the root's next turn. Until [`taken`](Self::taken) the message is
+    /// still announced and stored as queued, so a restart before its turn does not lose it.
+    pub(crate) fn pop_for_turn(&self) -> Option<QueuedMessage> {
+        let mut state = lock(&self.state);
+        let message = take_next(&mut state.messages)?;
+        state.taking = Some((message.clone(), true));
+        Some(message)
+    }
+
+    /// Stores a message that goes to its turn without having been queued, until
+    /// [`taken`](Self::taken). Only a durable store needs it: the queue announced is as it was.
+    pub(crate) fn hold(&self, message: &QueuedMessage) {
+        if self.store.is_none() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        state.taking = Some((message.clone(), false));
+        self.keep(&state);
+    }
+
+    /// The held message's turn starts, or it is given up: it leaves the queue for good.
+    pub(crate) fn taken(&self) {
+        let mut state = lock(&self.state);
+        match state.taking.take() {
+            Some((_, true)) => self.changed(&state),
+            Some((_, false)) => self.keep(&state),
+            None => {}
+        }
     }
 
     /// Takes the next message to run as a turn: a steering message that missed the turn it
@@ -261,11 +295,22 @@ impl Inbox {
     }
 
     fn changed(&self, state: &InboxState) {
-        let messages: Vec<QueuedMessage> = state.messages.iter().cloned().collect();
+        self.keep(state);
+        let popped = state.taking.iter().filter(|(_, queued)| *queued);
+        let messages = popped
+            .map(|(message, _)| message)
+            .chain(&state.messages)
+            .cloned()
+            .collect();
+        self.emit(SessionEvent::QueueChanged { messages });
+    }
+
+    fn keep(&self, state: &InboxState) {
         if let Some(store) = &self.store {
+            let held = state.taking.iter().map(|(message, _)| message);
+            let messages: Vec<QueuedMessage> = held.chain(&state.messages).cloned().collect();
             store.keep(&messages);
         }
-        self.emit(SessionEvent::QueueChanged { messages });
     }
 }
 
@@ -419,6 +464,11 @@ impl Inboxes {
         // A user waiting behind an unattended turn makes that turn the user's.
         if message.priority.is_user() {
             self.emitter.controls.set_turn_priority(TurnPriority::User);
+        }
+        // Held across the push, so a sender never sees the message in neither place.
+        let mut in_transit = self.emitter.controls.in_transit();
+        if in_transit.remove(&message.id) == Some(true) {
+            return;
         }
         // The root's inbox never closes.
         let _ = self.open(ROOT_AGENT).push(message);

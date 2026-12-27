@@ -69,6 +69,7 @@ jobs:
           bash scripts/ci/test-failed-jobs.sh
           bash scripts/ci/test-build-matrix.sh
           bash scripts/ci/test-check-protocol.sh
+          bash scripts/ci/test-kani-guard.sh
           bash scripts/ci/test-check-cloud-hosts.sh
           python3 scripts/ci/check-cloud-hosts.py
       - id: detect
@@ -121,7 +122,7 @@ jobs:
       - name: No default relay host outside its one definition
         run: bash scripts/ci/test-check-relay-host.sh && bash scripts/ci/check-relay-host.sh .
       - name: Lines-of-code report tests
-        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs
+        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs scripts/ncm-pin.test.mjs
       - name: Lookup evaluation runner tests
         run: node --test tools/lookup-eval/lookup-eval.test.mjs
       - name: Lines of code by crate and kind
@@ -273,14 +274,17 @@ jobs:
           else
             IMPERIUM_REQUIRE_CAS=1 cargo test --locked -p imperium-core --test cas_tool -- --nocapture
           fi
-      # The headless tests read the same flag, and a headless run has no backend on Windows yet, so
-      # there the suite is required on its own. It opens the runner's Python to the AppContainer.
+      # The workspace's tests do not require the sandbox on Windows, so the escape suite (which
+      # opens the runner's Python to the AppContainer) and the headless tests are required here.
       - name: Throwaway sandbox escape suite (AppContainer)
         if: runner.os == 'Windows'
         shell: bash
         env:
           IMPERIUM_REQUIRE_THROWAWAY: '1'
-        run: cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+        run: |
+          cargo test --locked -p imperium-sandbox --test escape -- --nocapture --test-threads=1
+          cargo test --locked -p imperium-cli --test headless_eval -- --test-threads=1
+          cargo test --locked -p imperium-cli --test sandbox_exec_windows
 
   # A pull request into a release train runs lint and typechecking only.
   web:
@@ -790,8 +794,27 @@ jobs:
   source:
     name: source branch
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
+      # The pull request's merge commit and its first parent, the base branch as merged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # The base branch's copy of the guard runs, so a pull request cannot edit its own check.
+      - name: Kani bounds, assumptions and stubs
+        if: github.event_name == 'pull_request'
+        env:
+          KANI_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'kani-review') }}
+        run: |
+          if ! git cat-file -e HEAD^1:scripts/ci/kani-guard.sh 2>/dev/null; then
+            git rev-parse --verify --quiet HEAD^1 >/dev/null
+            echo "::notice::The base branch has no Kani guard yet."
+            exit 0
+          fi
+          git show HEAD^1:scripts/ci/kani-guard.sh > "$RUNNER_TEMP/kani-guard.sh"
+          bash "$RUNNER_TEMP/kani-guard.sh" HEAD^1 HEAD
       - name: Only experimental merges into main
         env:
           BASE: ${{ github.base_ref }}

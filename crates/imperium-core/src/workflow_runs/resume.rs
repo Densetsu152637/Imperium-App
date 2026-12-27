@@ -23,12 +23,33 @@ const CONTINUE: &str =
 /// reaches the joins that wait for them.
 pub(super) fn continue_children(session: &Session) {
     for agent in session.agents() {
-        if agent.agent_id != "root" && agent.status == AgentStatus::Interrupted {
-            if let Err(error) = session.resume_agent(&agent.agent_id, CONTINUE.to_owned()) {
-                tracing::warn!(agent = %agent.agent_id, %error, "a workflow child was not resumed");
-            }
+        if agent.agent_id != "root"
+            && matches!(agent.status, AgentStatus::Interrupted | AgentStatus::Paused)
+            && let Err(error) = session.continue_agent(&agent.agent_id, CONTINUE.to_owned())
+        {
+            tracing::warn!(agent = %agent.agent_id, %error, "a workflow child was not resumed");
         }
     }
+}
+
+/// Cuts a tape after its last whole line: a write the power or a full disk cut short would
+/// make the whole tape unreadable, and the next line would be appended to it.
+fn cut_torn_line(tape: &std::path::Path) -> std::io::Result<()> {
+    let bytes = match std::fs::read(tape) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let whole = bytes
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |end| end + 1);
+    if whole < bytes.len() {
+        let file = std::fs::OpenOptions::new().write(true).open(tape)?;
+        file.set_len(whole as u64)?;
+        file.sync_all()?;
+    }
+    Ok(())
 }
 
 impl DaemonState {
@@ -53,11 +74,20 @@ impl DaemonState {
             return Err("only a stopped run can be resumed".into());
         }
         let session = self.session(id).ok_or("the run's session is not open")?;
+        // The old turn's end would otherwise be read as the resumed run's.
+        if session.turn_message().is_some() {
+            return Err("the run is still stopping; try again in a moment".into());
+        }
         let hash = self.workflow_package_hash(
             &header.workflow,
             self.summary(&session).environment_id.as_deref(),
         )?;
         let now = imperium_api::time::unix_ms();
+        // A run that was still waiting for its turn starts afresh, its clock included.
+        let never_began = header.never_began(&dir);
+        if never_began {
+            header.started_ms = now;
+        }
         if let Some(why) = header.refusal(&dir, &hash, now) {
             return Err(why);
         }
@@ -91,9 +121,11 @@ impl DaemonState {
             }),
         ));
         guard.restore(header.tokens, header.agents);
+        cut_torn_line(&journal::tape(&dir)).map_err(|_| "the run journal cannot be repaired")?;
         guard.set_journal(RunJournal {
             tape: journal::tape(&dir),
-            resume_after: Some(Duration::from_millis(now.saturating_sub(header.started_ms))),
+            resume_after: (!never_began)
+                .then(|| Duration::from_millis(now.saturating_sub(header.started_ms))),
         });
         session.set_workflow_guard(Arc::clone(&guard));
         session.keep_turns(false);
@@ -107,6 +139,10 @@ impl DaemonState {
         let mut record = Record::new(id, &header.workflow, limits, header.hosted_strong);
         record.parent = header.parent.clone();
         record.journal = Some(dir);
+        // A client that shows the earlier attempt reads only higher event numbers.
+        if let Some(earlier) = self.workflow_runs.get(id) {
+            record.run.last_seq = lock(&earlier).run.last_seq;
+        }
         self.workflow_runs.add(record);
         self.workflow_report(
             id,
@@ -120,7 +156,7 @@ impl DaemonState {
             events,
             args: header.args.to_string(),
             runtime,
-            resume: true,
+            resume: !never_began,
         });
         Ok(())
     }
@@ -168,6 +204,22 @@ impl DaemonState {
                 };
                 let _ = journal::save(&dir, &header);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_torn_line;
+
+    #[test]
+    fn a_torn_last_line_is_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let tape = dir.path().join("tape.jsonl");
+        for torn in [&b"{\"half\":"[..], &[0xe2u8, 0x82][..]] {
+            std::fs::write(&tape, [&b"{}\n"[..], torn].concat()).unwrap();
+            cut_torn_line(&tape).unwrap();
+            assert_eq!(std::fs::read(&tape).unwrap(), b"{}\n");
         }
     }
 }

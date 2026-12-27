@@ -5,16 +5,19 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
-use imperium_config::{SecretName, SecretStore as _};
+use imperium_config::SecretName;
 
 use super::DaemonState;
 use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
-use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored, save};
+use crate::handover::{Ended, Far, Home, Loaded, Marker, Record, State, load, restored, save};
 
 /// The calls another computer makes about a session it hands to this one.
 #[cfg(feature = "handover")]
 mod far;
+/// The project files that travel with a hand-over.
+#[cfg(feature = "handover")]
+mod files;
 /// What this daemon does to hand one of its own sessions over and back.
 #[cfg(feature = "handover")]
 mod home;
@@ -282,7 +285,7 @@ impl DaemonState {
 
     /// Starts handing session `id` to `peer`: it freezes. Refused for a scheduled or workflow
     /// run, and where the marker cannot be kept twice.
-    #[cfg(any(test, feature = "handover"))]
+    #[cfg(feature = "handover")]
     pub(crate) fn begin_handover(&self, id: &str, peer: &str) -> Result<(), String> {
         use crate::handover::{Epoch, Home, VERSION};
 
@@ -314,6 +317,17 @@ impl DaemonState {
         };
         self.put_handover(id, &record, "preparing")
     }
+}
+
+/// Whether a hand-over still holds the session: it runs elsewhere, or was handed here.
+pub(super) fn held(record: &Loaded) -> bool {
+    let Loaded::Record(record) = record else {
+        return false;
+    };
+    !matches!(
+        record.state,
+        State::Home(Home::Here) | State::Far(Far::Nothing | Far::Staged | Far::Tombstone(_))
+    )
 }
 
 /// A run that a schedule or a workflow owns stays where that owner is.

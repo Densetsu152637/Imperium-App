@@ -11,6 +11,10 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+#[allow(
+    deprecated,
+    reason = "ring's provider has no post-quantum key exchange; changing it needs another crypto backend"
+)]
 pub(crate) async fn connect(host: &str, port: u16) -> Result<TlsStream<TcpStream>, LinkError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let failed = |error: rustls::Error| LinkError::Tls(error.to_string());

@@ -58,15 +58,15 @@ impl Tally {
                 self.context.push(prompt_tokens.unwrap_or_else(counted));
             }
             SessionEvent::ToolStarted {
-                tool, arguments, ..
+                tool,
+                arguments: Some(arguments),
+                ..
             } if root && READS.contains(&tool.as_str()) => {
-                if let Some(arguments) = arguments {
-                    let key = (tool.clone(), arguments.clone());
-                    if self.removed.remove(&key) {
-                        self.refetches += 1;
-                    }
-                    self.reads.insert(key);
+                let key = (tool.clone(), arguments.clone());
+                if self.removed.remove(&key) {
+                    self.refetches += 1;
                 }
+                self.reads.insert(key);
             }
             SessionEvent::ContextCompacted { .. } => {
                 self.compactions += 1;

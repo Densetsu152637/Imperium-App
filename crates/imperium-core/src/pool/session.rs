@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -138,6 +138,8 @@ struct Task {
     events: Mutex<(Vec<Value>, Option<Sink>)>,
     cancel: watch::Sender<bool>,
     grants: Arc<Grants>,
+    /// Held to renew the lease with its secrets, and to drop them: never between the two.
+    renewing: Mutex<()>,
     done: AtomicBool,
 }
 
@@ -228,6 +230,35 @@ type Key = (String, String);
 #[derive(Default)]
 pub(super) struct Sessions {
     tasks: Mutex<HashMap<Key, Arc<Task>>>,
+    /// Tasks being prepared: a cancel that arrives before one is registered is kept here.
+    preparing: Mutex<HashMap<Key, Arc<Preparation>>>,
+}
+
+#[derive(Default)]
+struct Preparation {
+    epoch: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+/// Holds a task's place among those being prepared until it is dropped.
+pub(super) struct Preparing {
+    sessions: Arc<Sessions>,
+    key: Key,
+    state: Arc<Preparation>,
+}
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        let mut preparing = lock(&self.sessions.preparing);
+        // The map's own reference and this one: no other preparation shares it.
+        if preparing
+            .get(&self.key)
+            .is_some_and(|state| Arc::ptr_eq(state, &self.state))
+            && Arc::strong_count(&self.state) == 2
+        {
+            preparing.remove(&self.key);
+        }
+    }
 }
 
 /// What a start or re-attach brings from the channel.
@@ -294,6 +325,7 @@ impl Sessions {
         if task.epoch != start.epoch {
             return Err("the task is held under another epoch".into());
         }
+        let _renewing = lock(&task.renewing);
         if !task.done.load(Ordering::Acquire) {
             task.grants.set(&start.grants)?;
         }
@@ -322,11 +354,18 @@ impl Sessions {
             events: Mutex::new((Vec::new(), None)),
             cancel: watch::channel(false).0,
             grants: Arc::clone(&place.grants),
+            renewing: Mutex::new(()),
             done: AtomicBool::new(false),
         });
         let key = (peer.to_string(), start.task_id.clone());
         {
             let mut tasks = lock(&self.tasks);
+            if lock(&self.preparing)
+                .get(&key)
+                .is_some_and(|state| state.cancelled.load(Ordering::SeqCst))
+            {
+                return Err("the task was cancelled while it was prepared".into());
+            }
             if tasks.contains_key(&key) || tasks.len() >= MAX_TASKS {
                 return Err("this computer cannot take the task now".into());
             }
@@ -343,7 +382,12 @@ impl Sessions {
                         while task.leased() == Standing::Live {
                             tokio::time::sleep(LOOK).await;
                         }
-                        task.grants.clear();
+                        {
+                            let _renewing = lock(&task.renewing);
+                            if task.leased() != Standing::Live {
+                                task.grants.clear();
+                            }
+                        }
                         tokio::time::sleep(LOOK).await;
                     }
                 } => {}
@@ -354,11 +398,18 @@ impl Sessions {
                         Err(error) => Err(error),
                     };
                     task.done.store(true, Ordering::Release);
-                    task.grants.clear();
+                    // Sent while the values are still held, so the last text is redacted too.
                     match done {
-                        Ok(text) => task.emit(json!({"kind": "done", "text": text})),
-                        Err(error) => task.emit(json!({"kind": "failed", "error": error})),
+                        Ok(text) => {
+                            let text = task.grants.redact(&text);
+                            task.emit(json!({"kind": "done", "text": text}));
+                        }
+                        Err(error) => {
+                            let error = task.grants.redact(&error);
+                            task.emit(json!({"kind": "failed", "error": error}));
+                        }
                     }
+                    task.grants.clear();
                     // Kept for a re-attach to read the result.
                     std::future::pending::<()>().await;
                 } => {}
@@ -379,7 +430,23 @@ impl Sessions {
             .is_some_and(|task| task.epoch == decision.epoch && task.pending.decide(decision))
     }
 
+    /// Notes, before the slow work, that `task_id` of `peer` is on its way.
+    pub(super) fn prepare(self: &Arc<Self>, peer: &str, task_id: &str, epoch: u64) -> Preparing {
+        let key = (peer.to_string(), task_id.to_string());
+        let state = Arc::clone(lock(&self.preparing).entry(key.clone()).or_default());
+        state.epoch.store(epoch, Ordering::SeqCst);
+        Preparing {
+            sessions: Arc::clone(self),
+            key,
+            state,
+        }
+    }
+
     pub(super) fn cancel(&self, peer: &str, task_id: &str) {
+        // Marked before the tasks are looked at, so `start` sees the mark or this finds it.
+        if let Some(state) = lock(&self.preparing).get(&(peer.to_string(), task_id.to_string())) {
+            state.cancelled.store(true, Ordering::SeqCst);
+        }
         if let Some(task) = lock(&self.tasks).get(&(peer.to_string(), task_id.to_string())) {
             task.cancel.send_replace(true);
         }
@@ -388,6 +455,13 @@ impl Sessions {
     /// Ends the named task of a paired computer, unless it is held under a later epoch; with no
     /// name, every task of that computer.
     pub(super) fn forget(&self, peer: &str, gone: &PoolTaskRef) {
+        for ((owner, id), state) in lock(&self.preparing).iter() {
+            let named = gone.task_id.is_empty()
+                || (*id == gone.task_id && state.epoch.load(Ordering::SeqCst) <= gone.epoch);
+            if owner == peer && named {
+                state.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
         for ((owner, id), task) in lock(&self.tasks).iter() {
             let named =
                 gone.task_id.is_empty() || (*id == gone.task_id && task.epoch <= gone.epoch);
@@ -416,7 +490,11 @@ async fn capture(task: &Task, place: &Place) -> Result<(), String> {
             () = task.until_paused() => continue,
             done = walk => done,
         };
-        let commit = done.map_err(|_| "the walk of the folder timed out".to_string())??;
+        let commit = match done.map_err(|_| "the walk of the folder timed out".to_string())? {
+            // The lease lapsed as the walk ended: nothing was committed, so walk again.
+            Err(error) if error == super::result::LAPSED => continue,
+            done => done?,
+        };
         if let Some(commit) = commit {
             task.emit(json!({
                 "kind": "commit", "commit": commit, "background_processes": false,

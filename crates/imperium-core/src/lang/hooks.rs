@@ -164,6 +164,35 @@ pub(super) fn sweep(state: &DaemonState, root: &Path) {
     }
 }
 
+/// How often a request looks again; a start and the end of a command always look.
+const SWEEP_EVERY: Duration = Duration::from_secs(1);
+
+/// [`sweep`] ahead of a request: not again within a second, and not holding up the other tasks
+/// of the worker it walks the project on.
+pub(super) fn sweep_for_request(state: &DaemonState, root: &Path) {
+    {
+        let mut inner = state.lang.lock();
+        if inner
+            .swept
+            .get(root)
+            .is_some_and(|at| at.elapsed() < SWEEP_EVERY)
+        {
+            return;
+        }
+        inner
+            .swept
+            .insert(root.to_path_buf(), std::time::Instant::now());
+    }
+    let threaded = tokio::runtime::Handle::try_current().is_ok_and(|runtime| {
+        runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+    });
+    if threaded {
+        tokio::task::block_in_place(|| sweep(state, root));
+    } else {
+        sweep(state, root);
+    }
+}
+
 const POLL: Duration = Duration::from_secs(1);
 
 /// The projects with a server, running or parked, that `cwd` overlaps.
@@ -212,10 +241,12 @@ impl ProjectHook for Hook {
         let Some(state) = self.0.upgrade() else {
             return;
         };
-        let roots: Vec<PathBuf> = {
-            let inner = state.lang.lock();
-            inner.running.keys().map(|key| key.0.clone()).collect()
-        };
+        // Every project on record, not only the ones with a server up: a stopped server comes
+        // back and loads what was written meanwhile.
+        let mut roots = guard::watched(&data(&state));
+        roots.extend(state.lang.lock().running.keys().map(|key| key.0.clone()));
+        roots.sort();
+        roots.dedup();
         for root in roots {
             if let Ok(relative) = path.strip_prefix(&root)
                 && exec_files::affects_build(relative)
@@ -379,6 +410,20 @@ pub(crate) fn approve_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_pauses_a_project_with_no_server_running() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let root = home.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        guard::start_baseline(&data(&state), &root).unwrap();
+        Hook(Arc::downgrade(&state)).before_write(&root.join("node_modules/typescript/lib/a.js"));
+        assert!(guard::paused(&data(&state), &root).unwrap().is_some());
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_background_commands_change_to_a_build_file_is_found_by_the_poll() {

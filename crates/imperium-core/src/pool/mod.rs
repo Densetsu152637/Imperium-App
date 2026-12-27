@@ -37,13 +37,13 @@ mod pairing;
 mod peers;
 mod placement;
 mod presence;
+#[cfg(feature = "pool-relay")]
+pub(crate) mod relay;
 mod requests;
 mod result;
 mod session;
 mod snapshot;
 mod walk;
-#[cfg(feature = "pool-relay")]
-pub(crate) mod relay;
 mod worker;
 
 pub(crate) use infer::register as register_models;
@@ -56,9 +56,9 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use imperium_config::{SecretError, SecretName, SecretStore};
+use imperium_config::{PoolCountsAsLocal, SecretError, SecretName, SecretStore};
 use imperium_protocol::methods::{PoolPeer, PoolRight};
-use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair};
+use imperium_remote_proto::keys::NoiseKeypair;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -73,9 +73,6 @@ use peers::{Peer, Peers};
 use presence::{AddressSaves, Live, Seen};
 use tokio::sync::Semaphore;
 pub use worker::{enable, pause, resume, status};
-
-/// The secret that holds this computer's Noise private key.
-const KEY_SECRET: &str = "imperium.remote.noise";
 
 /// How long one message to a paired computer may take. Closing a channel takes at most two.
 const TELL: Duration = Duration::from_millis(400);
@@ -337,7 +334,10 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
-        self.sessions.forget(id, &every_task());
+        // Only the right to have work run here ends the work that is running here.
+        if lost.contains(&PoolRight::Serves) {
+            self.sessions.forget(id, &every_task());
+        }
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -353,7 +353,9 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
-            self.sessions.forget(&peer.id, &every_task());
+            if right == PoolRight::Serves {
+                self.sessions.forget(&peer.id, &every_task());
+            }
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }
@@ -370,24 +372,7 @@ impl Pool {
         if let Some(key) = &*held {
             return Ok(Arc::clone(key));
         }
-        let failed = |error: SecretError| PoolError::Key(error.to_string());
-        let name = SecretName::internal(KEY_SECRET);
-        let key = match secrets.load(&name).map_err(failed)? {
-            Some(stored) => {
-                let private: [u8; KEY_LEN] = URL_SAFE_NO_PAD
-                    .decode(stored)
-                    .ok()
-                    .and_then(|bytes| bytes.try_into().ok())
-                    .ok_or_else(|| PoolError::Key("it does not hold a key".into()))?;
-                NoiseKeypair::from_private(&private)
-            }
-            None => {
-                let key = NoiseKeypair::generate();
-                let private = URL_SAFE_NO_PAD.encode(key.private_bytes().as_slice());
-                secrets.store(&name, &private).map_err(failed)?;
-                key
-            }
-        };
+        let key = crate::noise_key::load_or_create(secrets).map_err(PoolError::Key)?;
         let key = Arc::new(key);
         *held = Some(Arc::clone(&key));
         Ok(key)
@@ -414,6 +399,22 @@ impl Pool {
         lock(&self.channels).retain(|channel| !channel.through_listener);
     }
 
+    /// Whether what goes to the worker `peer` stays local under `pool.counts_as_local`.
+    pub(super) fn is_local_path(&self, peer: &str, setting: PoolCountsAsLocal) -> bool {
+        #[cfg(feature = "pool-relay")]
+        {
+            self.counts_as_local(peer, setting)
+        }
+        #[cfg(not(feature = "pool-relay"))]
+        {
+            let _ = peer;
+            imperium_engine::pool_counts_as_local(
+                setting,
+                imperium_protocol::methods::PoolPath::Lan,
+            )
+        }
+    }
+
     /// Keeps `link` open as the channel of `peer` for `right`, in place of an earlier one. One
     /// from the pool listener has a `desk`, which answers its requests. When it is lost and this
     /// computer sends work to that one, it is opened again.
@@ -428,7 +429,25 @@ impl Pool {
         link: channel::Link<S>,
         desk: Option<Desk>,
     ) {
+        self.open_channel_on(peer, right, link, desk, false);
+    }
+
+    fn open_channel_on<S: channel::Frames>(
+        self: &Arc<Self>,
+        peer: Peer,
+        right: PoolRight,
+        link: channel::Link<S>,
+        desk: Option<Desk>,
+        relayed: bool,
+    ) {
         let number = self.next_number();
+        // Marked before it is listed: it never counts as local, not even for a moment.
+        #[cfg(feature = "pool-relay")]
+        if relayed {
+            self.mark_relayed(number);
+        }
+        #[cfg(not(feature = "pool-relay"))]
+        let _ = relayed;
         let (close, closing) = oneshot::channel();
         // Dropping the earlier one's `close` ends it without a word to the peer.
         drop(self.take_channel(&peer.id, right));
@@ -436,6 +455,11 @@ impl Pool {
             PoolRight::Uses => Some(requests::pair()).unzip(),
             PoolRight::Serves => (None, None),
         };
+        // Before the channel is listed, so that it is never taken for one on the local network.
+        #[cfg(feature = "pool-relay")]
+        if S::OVER_RELAY {
+            self.mark_relayed(number);
+        }
         lock(&self.channels).push(OpenChannel {
             number,
             peer: peer.id.clone(),
@@ -487,10 +511,18 @@ fn about(peer: &Peer, right: PoolRight) -> About<'_> {
     }
 }
 
+/// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
+fn every_task() -> imperium_protocol::methods::PoolTaskRef {
+    imperium_protocol::methods::PoolTaskRef {
+        task_id: String::new(),
+        epoch: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use imperium_config::MemorySecrets;
+    use imperium_config::{MemorySecrets, SecretName};
     use imperium_protocol::methods::{
         PoolWorker, PoolWorkerLoad, PoolWorkerReport, PoolWorkerState,
     };
@@ -536,13 +568,28 @@ mod tests {
         let made = pool(dir.path()).key(&secrets).unwrap().public();
         assert_eq!(pool(dir.path()).key(&secrets).unwrap().public(), made);
 
-        let name = SecretName::internal(KEY_SECRET);
+        let name = SecretName::internal(crate::noise_key::NOISE_KEY_SECRET);
         secrets.store(&name, "not a key").unwrap();
         assert!(matches!(
             pool(dir.path()).key(&secrets),
             Err(PoolError::Key(_))
         ));
         assert_eq!(secrets.load(&name).unwrap().as_deref(), Some("not a key"));
+    }
+
+    #[test]
+    fn the_phone_listener_and_the_pool_share_one_key() {
+        let dir = tempfile::tempdir().unwrap();
+        for pool_first in [true, false] {
+            let secrets = MemorySecrets::new();
+            let phone = || crate::noise_key::load_or_create(&secrets).unwrap().public();
+            let pooled = || pool(dir.path()).key(&secrets).unwrap().public();
+            let (first, second) = match pool_first {
+                true => (pooled(), phone()),
+                false => (phone(), pooled()),
+            };
+            assert_eq!(first, second);
+        }
     }
 
     /// One end of a connection in memory.
@@ -738,13 +785,5 @@ mod tests {
         assert!(!pool.heard(0, &peer.id, PoolRight::Serves, news));
         let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
         assert!(peer.addresses.is_empty());
-    }
-}
-
-/// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
-fn every_task() -> imperium_protocol::methods::PoolTaskRef {
-    imperium_protocol::methods::PoolTaskRef {
-        task_id: String::new(),
-        epoch: 0,
     }
 }

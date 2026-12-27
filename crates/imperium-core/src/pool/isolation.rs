@@ -338,7 +338,8 @@ impl Commands for Contained {
             let grants = self.grants.env();
             // The values travel in the client's environment; the command line has the names.
             let names: Vec<&str> = grants.iter().map(|(name, _)| name.as_str()).collect();
-            let output = tokio::process::Command::new(&self.runtime)
+            let mut client = tokio::process::Command::new(&self.runtime);
+            let output = client
                 .args(container_args(
                     &self.image,
                     &self.name,
@@ -349,18 +350,41 @@ impl Commands for Contained {
                 ))
                 .envs(grants.iter().map(|(name, value)| (name, value)))
                 .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
                 .kill_on_drop(true)
-                .output();
+                .spawn();
+            let output = async {
+                let mut child = output?;
+                let (out, err) = (child.stdout.take(), child.stderr.take());
+                let (out, err) = tokio::join!(bounded(out), bounded(err));
+                let status = child.wait().await?;
+                Ok::<_, std::io::Error>((status, out?, err?))
+            };
             match tokio::time::timeout(COMMAND_TIME, output).await {
-                Ok(Ok(done)) => {
-                    let code = format!("exit {}", done.status.code().unwrap_or(-1));
-                    said(&code, &done.stdout, &done.stderr)
+                Ok(Ok((status, stdout, stderr))) => {
+                    let code = format!("exit {}", status.code().unwrap_or(-1));
+                    said(&code, &stdout, &stderr)
                 }
                 Ok(Err(error)) => format!("the command was not run: {error}"),
                 Err(_) => "timed out".to_string(),
             }
         })
     }
+}
+
+/// What one stream of a command may leave in this process's memory.
+const RUN_OUTPUT: u64 = 4 * 1024 * 1024;
+
+/// The first [`RUN_OUTPUT`] bytes of `pipe`; the rest is read and dropped, so the command ends.
+async fn bounded(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut kept = Vec::new();
+    if let Some(mut pipe) = pipe {
+        (&mut pipe).take(RUN_OUTPUT).read_to_end(&mut kept).await?;
+        tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
+    }
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -393,5 +417,29 @@ mod tests {
             args.iter()
                 .any(|arg| arg.ends_with("target=/work,readonly"))
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_start_of_a_long_output_is_kept() {
+        let program = if cfg!(windows) { "cmd" } else { "sh" };
+        let flag = if cfg!(windows) { "/c" } else { "-c" };
+        let script = if cfg!(windows) {
+            "for /l %i in (1,1,20000) do @echo 0123456789abcdef"
+        } else {
+            "head -c 5000000 /dev/zero; head -c 5000000 /dev/zero >&2"
+        };
+        let mut command = tokio::process::Command::new(program);
+        command
+            .args([flag, script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let (out, err) = tokio::join!(bounded(out), bounded(err));
+        let (out, err) = (out.unwrap(), err.unwrap());
+        let status = child.wait().await.unwrap();
+        assert!(status.success());
+        assert!(out.len() as u64 <= RUN_OUTPUT && err.len() as u64 <= RUN_OUTPUT);
+        assert!(!out.is_empty());
     }
 }

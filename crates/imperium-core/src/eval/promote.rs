@@ -40,6 +40,9 @@ struct Approved {
     promotion: HarnessPromotion,
     file_sha256: String,
     result_closure: String,
+    /// It selects a `Verifier` variant (HL-PILOT/2).
+    #[serde(default)]
+    slot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,6 +223,7 @@ pub(crate) fn check(
     if let Some(why) = evidence.as_ref().and_then(|e| stale(&proposal, e)) {
         return Err(why);
     }
+    keeps_active(paths, &read(paths)?, &proposal)?;
     let built = trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal)?;
     let version = read(paths)?
         .records
@@ -293,6 +297,42 @@ pub(crate) fn redeem(token: &str, asked: &Asked, now_ms: u64) -> Result<(), Stri
     Ok(())
 }
 
+/// Candidates are built on the package on disk, so one that takes the place of a promoted
+/// version must tune every value that version tunes, or an approved change would vanish unsaid.
+fn keeps_active(paths: &Paths, store: &Store, proposal: &Proposal) -> Result<(), String> {
+    let Some(version) = store.active.get(&proposal.package) else {
+        return Ok(());
+    };
+    let knobs = |of: &Proposal| {
+        of.inputs
+            .get("values")
+            .and_then(|values| values.as_object())
+            .filter(|_| of.tool == "propose_overlay")
+            .cloned()
+    };
+    let active = std::fs::read(version_file(
+        paths.config_dir(),
+        &proposal.package,
+        *version,
+    ))
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Proposal>(&bytes).ok());
+    let kept = active
+        .as_ref()
+        .and_then(knobs)
+        .zip(knobs(proposal))
+        .is_some_and(|(active, new)| active.keys().all(|knob| new.contains_key(knob)));
+    if kept {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} runs promoted version {version}, which this candidate was not built on and would \
+             undo: revert that version first, or propose a change that includes its values",
+            proposal.package
+        ))
+    }
+}
+
 /// Writes the version file and the approval record. Only `harnesses.promote` calls this, after
 /// the challenge and the presence check.
 pub(crate) fn persist(
@@ -316,6 +356,7 @@ pub(crate) fn persist(
         &version_file(paths.config_dir(), &package, checked.version),
         &bytes,
     )?;
+    let slot = checked.proposal.tool == imperium_engine::ratio::VERIFIER_TOOL;
     let promotion = HarnessPromotion {
         package: package.clone(),
         version: checked.version,
@@ -326,17 +367,37 @@ pub(crate) fn persist(
         },
         closure_hash: checked.closure_hash.clone(),
         author_model: author_model.to_owned(),
-        previous_version: store.active.get(&package).copied(),
+        previous_version: previous_of(&store, &package, slot),
         at_ms: now_ms,
     };
     store.records.push(Approved {
         promotion: promotion.clone(),
         file_sha256: sha(&bytes),
         result_closure: checked.closure_hash.clone(),
+        slot,
     });
     store.active.insert(package, checked.version);
     write(paths, &store)?;
     Ok(promotion)
+}
+
+/// The version a revert of a new record goes back to. One variant choice replaces another, so a
+/// single revert of any of them returns the slot to `std_verify`.
+fn previous_of(store: &Store, package: &str, slot: bool) -> Option<u64> {
+    let mut previous = store.active.get(package).copied();
+    while slot {
+        let Some(record) = store.records.iter().find(|r| {
+            r.slot && r.promotion.package == package && Some(r.promotion.version) == previous
+        }) else {
+            break;
+        };
+        // `previous_version` is always lower, so this ends.
+        previous = record
+            .promotion
+            .previous_version
+            .filter(|v| *v < record.promotion.version);
+    }
+    previous
 }
 
 /// Goes back to the previous version. Always allowed.
@@ -386,10 +447,23 @@ fn build(paths: &Paths, record: &Approved) -> Result<imperium_engine::ratio::Pro
 /// Puts the promoted version of the selected package in place of the one on disk, falling back
 /// to earlier versions with a notice.
 pub(crate) fn apply(paths: &Paths, selection: &mut Selection) {
-    let name = selection.resolved.program.name.clone();
+    apply_program(
+        paths,
+        &mut selection.resolved.program,
+        &mut selection.notices,
+    );
+}
+
+/// [`apply`] on a program, which is how a subagent's harness gets it too.
+pub(crate) fn apply_program(
+    paths: &Paths,
+    current: &mut imperium_engine::ratio::Program,
+    notices: &mut Vec<String>,
+) {
+    let name = current.name.clone();
     let store = match read(paths) {
         Ok(store) => store,
-        Err(why) => return selection.notices.push(why),
+        Err(why) => return notices.push(why),
     };
     let mut next = store.active.get(&name).copied();
     // `previous_version` is always lower, so this ends.
@@ -409,11 +483,11 @@ pub(crate) fn apply(paths: &Paths, selection: &mut Selection) {
                     program.version.as_deref(),
                     &format!("promoted {version}"),
                 ));
-                selection.resolved.program = program;
+                *current = program;
                 return;
             }
             Err(why) => {
-                selection.notices.push(format!(
+                notices.push(format!(
                     "the promoted version {version} of {name} was not applied: {why}"
                 ));
                 next = record.promotion.previous_version;
@@ -509,6 +583,7 @@ pub(crate) fn on_evaluated(
         return Ok(false);
     }
     let mut changed = false;
+    // A standing range applies only what passed: the same bar as a promotion's block list.
     if regressed(evidence) {
         for canaried in &mut store.canaried {
             let entry = &mut canaried.entry;
@@ -521,10 +596,12 @@ pub(crate) fn on_evaluated(
                 changed = true;
             }
         }
-    } else if values.iter().all(|(knob, value)| {
-        live(&store.ranges, &proposal.package, knob, now_ms)
-            .is_some_and(|r| r.values.contains(&text(value)))
-    }) {
+    } else if evidence.blocked.is_empty()
+        && values.iter().all(|(knob, value)| {
+            live(&store.ranges, &proposal.package, knob, now_ms)
+                .is_some_and(|r| r.values.contains(&text(value)))
+        })
+    {
         for (knob, value) in values {
             store.canaried.push(Canaried {
                 entry: imperium_protocol::methods::HarnessCanaried {
@@ -554,11 +631,20 @@ fn standing<'a>(
     package: &str,
     now_ms: u64,
 ) -> Option<&'a Canaried> {
+    let stands = |c: &Canaried| {
+        !c.entry.reverted
+            && live(&store.ranges, package, &c.entry.knob, now_ms)
+                .is_some_and(|range| range.values.contains(&c.entry.value))
+    };
+    let own = |c: &Canaried| c.entry.session_id == session && c.entry.package == package;
+    // The overlay is applied whole, so every one of its knobs must still stand.
     store.canaried.iter().rev().find(|c| {
-        c.entry.session_id == session
-            && c.entry.package == package
-            && !c.entry.reverted
-            && live(&store.ranges, package, &c.entry.knob, now_ms).is_some()
+        own(c)
+            && store
+                .canaried
+                .iter()
+                .filter(|other| own(other) && other.candidate == c.candidate)
+                .all(stands)
     })
 }
 
@@ -574,7 +660,10 @@ pub(crate) fn apply_canaried(paths: &Paths, session: &str, selection: &mut Selec
         canaried.environment_id.as_deref(),
         &canaried.candidate,
     )
-    .and_then(|(proposal, _)| trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal));
+    .and_then(|(proposal, _)| {
+        keeps_active(paths, &store, &proposal)?;
+        trial(&UserCandidates(paths.config_dir().to_path_buf()), &proposal)
+    });
     match built {
         Ok(built) => {
             let mut program = built.candidate;

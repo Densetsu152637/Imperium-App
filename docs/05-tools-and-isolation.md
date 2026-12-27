@@ -5,7 +5,7 @@
 | Tool group  | Tools                                                     | Notes                                            |
 | ----------- | --------------------------------------------------------- | ------------------------------------------------ |
 | Files       | `read_file`, `write_file`, `edit_file`, `move_file`, `move_text`, `list_dir`, `glob`, `grep` (implemented) | `move_text` moves or copies lines ([rules](#move_text)); `move_file` moves or renames a file or folder ([rules](#move_file)); Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
-| Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in a sandbox, container or remote runtime) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
+| Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in an OS sandbox, container or remote runtime; the host's own in a throwaway sandbox) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
 | Web         | `web.search`, `web.fetch`                                 | Search providers: [local search](#local-search-implemented) (the default), SearXNG (self-hosted), Brave, Tavily, Kagi, Exa; pluggable. Pages are [cached](#fetch-cache-and-robotstxt-implemented) and `robots.txt` is honoured |
 | Browser     | `browser.open`, `browser.read`, `browser.act`, `browser.screenshot` | Chromium over CDP; visible or headless |
 | Agents      | `spawn_agent`, `await_tasks`, `send_to_task`, `cancel_task` | See [agent engine](03-agent-engine.md)        |
@@ -3400,7 +3400,7 @@ sandbox replaces with the run's own `tmp/`; it defaults to `$XDG_CACHE_HOME/impe
 (else `~/.cache/imperium-sandbox`). Without a delegated
 cgroup the fallback poll watches the unit's process group, which bubblewrap's new session leaves,
 so the process and task caps are enforced only with a delegated cgroup (the memory cap's
-`RLIMIT_DATA` holds either way). Windows and macOS backends are not written yet.
+`RLIMIT_DATA` holds either way). macOS and Windows have their own backends (below).
 
 ```text
 imperium sandbox exec [--workspace <dir>] [--network off|on] [--read <path>]... [--env <NAME>]...
@@ -3419,15 +3419,20 @@ delegated cgroup, are said on stderr. `--network on` shares the host's network n
 so the host's abstract Unix sockets (an X11 display's, a D-Bus bus's) become reachable too. `--apply` writes the copy's changes back, never under `.git/`, never
 a link, never a path the safety floor guards, and a file the host changed meanwhile is left alone
 and listed. The escape suite is `crates/imperium-sandbox/tests/escape.rs`; CI sets
-`IMPERIUM_REQUIRE_THROWAWAY=1` on Linux so a missing backend fails rather than skips. Ubuntu 24.04
+`IMPERIUM_REQUIRE_THROWAWAY=1` on Linux, macOS and (for the escape suite and the headless tests)
+Windows so a missing backend fails rather than skips. Ubuntu 24.04
 and later restrict unprivileged user namespaces through AppArmor
 (`kernel.apparmor_restrict_unprivileged_userns=1`), so bubblewrap cannot set up its namespaces
 there: `status` reports the backend unavailable with "user namespaces refused", and `exec` exits
 125. Setting that sysctl to 0 (or an AppArmor profile that allows `userns` for `bwrap`) makes it
 available; CI's `sandbox-noble` job runs the suite both ways. Headless runs (`imperium run
---headless`) use it on Linux: the daemon makes one run folder per evaluation session and runs
-every command of the session under `Sandbox::Throwaway`, which builds the bubblewrap command for
-the copy and never falls back to an unconfined one; see docs/03-agent-engine.md, "Headless runs
+--headless`) use this machine's backend (bubblewrap, Seatbelt or the AppContainer), the same one
+`sandbox exec` and `status` take: the daemon makes one run folder per evaluation session and runs
+every command of the session under `Sandbox::Throwaway`, which builds the backend's command for
+the copy and never falls back to an unconfined one. The command runs in the shell an unsandboxed
+`run_command` uses (`sh -c`; `cmd /C` on Windows). On Windows each command starts through the
+daemon's own program, so a program that embeds the daemon without being a launcher has no backend
+and refuses every command; see docs/03-agent-engine.md, "Headless runs
 start no process on the host". Every evaluation session works in the copy unless it asked for
 `--sandbox none`; an ordinary session never does, whatever its harness reads from
 `eval.is_headless`.
@@ -3450,9 +3455,10 @@ unreachable. The tests are `crates/imperium-sandbox/tests/container.rs` and
 `crates/imperium-cli/tests/sandbox_container.rs`; CI's Linux job sets
 `IMPERIUM_REQUIRE_CONTAINER=1`.
 
-The crate also has a macOS backend (Seatbelt) and a Windows one (AppContainer). **Neither is
-switched on**: `imperium sandbox exec`, `status` and headless runs use neither until its tests
-have passed on that system.
+`--backend auto`, `status` and headless runs choose by operating system: bubblewrap on Linux,
+Seatbelt on macOS, the AppContainer on Windows. Where its probe fails, `--sandbox require` refuses
+the run before any model call, `auto` refuses every command with the reason, and no command runs
+unconfined.
 
 **macOS.** Seatbelt (`sandbox-exec`) with a profile that denies by default. A command reads the
 system's program folders (`/usr`, `/bin`, `/sbin`, `/System`, `/Library` without its keychains,
@@ -3472,7 +3478,10 @@ network on, also `com.apple.SystemConfiguration.DNSConfiguration` and
 capabilities. Only the run's own capability opens its folder and its processes. Where Windows
 refuses that, each run gets an AppContainer profile of its own, deleted with the run. A tool chain
 installed for one user, such as Python under `%LOCALAPPDATA%`, is closed to the sandbox: its folder
-is opened once with the `icacls` command the refusal prints, then named as a read grant. The disk
+is opened once with the `icacls` command the refusal prints, then named as a read grant
+(`--sandbox-read` on a headless run, `--read` on `sandbox exec`). Without one, only the system's
+own programs (`cmd`, `curl` and the rest of `System32`) and those under Program Files are
+there. The disk
 cap is only the two-second poll, with no per-file limit. The process cap counts the launcher. With
 the network on, the host's own loopback stays closed. The job has no UI restrictions, so the
 clipboard relies on the AppContainer alone. Runs share the container's registry keys and named
@@ -4027,7 +4036,8 @@ It is read only from your own `config.toml`: a project file or environment varia
 it, and agents cannot set it. A change applies from a session's next browser start.
 
 Background and pre-approved sessions always run `off`. In a turn nobody typed (a review, a
-report, a capped turn) every browser tool on a `shared` or `per_session` context is refused,
+report, a capped turn) every browser tool on a `shared` or `per_session` context, or on one you
+signed in to, is refused,
 for the session's subagents too; your next typed turn has it back.
 
 You can take one session off the saved cookies (`browser.cookies_opt_out`). The opt-out closes

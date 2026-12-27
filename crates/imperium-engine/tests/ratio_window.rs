@@ -882,18 +882,6 @@ fn a_budget_the_summary_used_up_stops_the_call_after_it() {
     assert_eq!(fixture.client.requests(false).len(), steps);
 }
 
-/// The endpoint's refusal of a prompt that is too long.
-fn assert_refused(result: Result<ModelResponse, HostError>) {
-    match result {
-        Err(HostError::ModelFailed { message }) => {
-            assert!(message.value.contains("HTTP 400"), "{}", message.value);
-            assert!(message.value.contains("is too long"), "{}", message.value);
-        }
-        Err(other) => panic!("another error: {other:?}"),
-        Ok(_) => panic!("a prompt over the window was answered"),
-    }
-}
-
 /// The call was not sent because the conversation does not fit.
 fn assert_blocked(result: Result<ModelResponse, HostError>) {
     match result {

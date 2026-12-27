@@ -164,23 +164,9 @@ impl Pool {
         setting == PoolCountsAsLocal::Lan && !self.over_relay(peer, PoolRight::Uses)
     }
 
-    /// Opens a relayed channel and remembers that it is one.
-    fn open_relayed<S: Frames>(
-        self: &Arc<Self>,
-        peer: Peer,
-        right: PoolRight,
-        link: Link<S>,
-        desk: Option<Desk>,
-    ) {
-        let id = peer.id.clone();
-        self.open_channel(peer, right, link, desk);
-        let number = lock(&self.channels)
-            .iter()
-            .find(|channel| channel.peer == id && channel.right == right)
-            .map(|channel| channel.number);
-        if let Some(number) = number {
-            lock(&self.relay.channels).insert(number);
-        }
+    /// Remembers that the channel `number` runs over the relay.
+    pub(super) fn mark_relayed(&self, number: u64) {
+        lock(&self.relay.channels).insert(number);
     }
 }
 
@@ -247,7 +233,7 @@ pub(super) fn keep_ticket(pool: &Pool, peer: &str, addr: Addr, ticket: &str) {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() || text.len() % 2 != 0 || text.len() > 1024 {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() > 1024 {
         return None;
     }
     (0..text.len())
@@ -263,6 +249,7 @@ pub(super) struct Socket {
 }
 
 impl Frames for Socket {
+    const OVER_RELAY: bool = true;
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
         let data = RelayMessage::Data {
             peer_id: 0,
@@ -423,9 +410,13 @@ pub(super) async fn reach(pool: &Arc<Pool>, peer: &Peer) -> Result<Link<Socket>,
 /// Opens the relayed channel to `peer` and looks for the direct way while it lasts.
 pub(super) fn keep_relayed(pool: &Arc<Pool>, peer: Peer, link: Link<Socket>) {
     let id = peer.id.clone();
-    pool.open_relayed(peer, PoolRight::Uses, link, None);
-    let weak = Arc::downgrade(pool);
-    tokio::spawn(upgrade(weak, id));
+    pool.open_channel(peer, PoolRight::Uses, link, None);
+    watch_for_lan(pool, id);
+}
+
+/// Looks for the direct way to `id` while its channel is relayed.
+pub(super) fn watch_for_lan(pool: &Arc<Pool>, id: String) {
+    tokio::spawn(upgrade(Arc::downgrade(pool), id));
 }
 
 /// Moves the channel to the local network once the two computers see each other there; the relayed
@@ -457,6 +448,7 @@ pub(crate) struct Relayed {
 }
 
 impl Frames for Relayed {
+    const OVER_RELAY: bool = true;
     async fn send_frame(&mut self, frame: Vec<u8>) -> bool {
         let data = RelayMessage::Data {
             peer_id: self.id,
@@ -540,7 +532,7 @@ pub(crate) async fn accept(daemon: &Arc<DaemonState>, addr: Addr, mut socket: Re
                 None,
                 peer.id.clone(),
             );
-            pool.open_relayed(peer, PoolRight::Serves, link, Some(desk));
+            pool.open_channel(peer, PoolRight::Serves, link, Some(desk));
         }
         // The code is used up here, once, whichever way the other computer came.
         Some(Arrived::New(number, name, relay_key, link)) if pool.claim(number) => {

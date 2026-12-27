@@ -94,7 +94,7 @@ fn update_store(path: &Path, key: &str, change: impl FnOnce(&mut Record)) -> Rec
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            imperium_api::fs::replace_file(path, &path.with_extension("json.tmp"), bytes)
+            imperium_api::fs::replace_file(path, path.with_extension("json.tmp"), bytes)
         });
     if let Err(error) = written {
         tracing::warn!(%error, "a model check result could not be saved");
@@ -223,7 +223,7 @@ fn scripted_call(reply: &Value) -> Option<&Value> {
     let call = &reply["choices"][0]["message"]["tool_calls"][0];
     let arguments: Value = serde_json::from_str(call["function"]["arguments"].as_str()?).ok()?;
     let code = &arguments["code"];
-    let code_matches = code.as_str() == Some(CODE) || code.to_string() == CODE;
+    let code_matches = code.as_str() == Some(CODE) || code == CODE;
     (call["function"]["name"] == TOOL && code_matches).then_some(call)
 }
 

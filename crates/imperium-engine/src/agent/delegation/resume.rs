@@ -17,6 +17,8 @@ use crate::agent::rejections;
 pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<(), String> {
     // A takeover is cancelled whether it runs or waits: it is handed back `cancelled`, and
     // neither it nor the task goes on by itself.
+    // One still waiting for a place ends without running.
+    let queued = shared.controls.slots.cancel(agent_id);
     if shared.escalation.cancel(agent_id) {
         if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
             running.token.cancel();
@@ -33,6 +35,10 @@ pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<()
     }
     if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
         running.token.cancel();
+        shared.controls.slots.cancel_below(agent_id);
+        return Ok(());
+    }
+    if queued {
         return Ok(());
     }
     shared.agents.cancel(agent_id)?;
@@ -79,6 +85,31 @@ pub(crate) fn resume_subagent(
     resume_subagent_as(shared, agent_id, text, frame, caller, None)
 }
 
+/// [`resume_subagent`] for a workflow run's agent, which keeps `slot` of the run's `limit`
+/// while it works.
+pub(crate) fn resume_subagent_held(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    slot: Option<crate::workflow_run::WorkflowSlot>,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, None, slot)
+}
+
+/// [`resume_subagent`], with `held` kept until the resumed run ends.
+pub(super) fn resume_subagent_holding(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    held: impl Send + 'static,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, None, held)
+}
+
 /// [`resume_subagent`], as an escalation takeover when `takeover` names the profile that takes
 /// the task over: its tools are narrowed to the profile's list (never widened) first.
 pub(crate) fn resume_subagent_as(
@@ -89,12 +120,26 @@ pub(crate) fn resume_subagent_as(
     caller: Option<&::ratio::frame::Scope>,
     takeover: Option<&imperium_extensions::AgentDef>,
 ) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, takeover, ())
+}
+
+fn resume_held(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    takeover: Option<&imperium_extensions::AgentDef>,
+    held: impl Send + 'static,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
     if text.trim().is_empty() {
         return Err("the follow-up must not be empty".into());
     }
     // One that worked under a review wake's permission limit is not continued without it.
     let capped = shared.workspace.permissions().is_capped();
     let before = shared.agents.claim(agent_id, capped)?;
+    // A stop that left it behind no longer holds for the work it takes up now.
+    shared.controls.reclaim(agent_id);
     // A writer goes back to its worktrees (kept for the session, and recorded for a restart);
     // one whose worktrees are gone is not resumed in the delegator's folders instead.
     let mut tree = None;
@@ -198,7 +243,6 @@ pub(crate) fn resume_subagent_as(
     } else {
         model
     };
-    let spec = model.spec.clone();
     // Only now that nothing else can refuse: the old worker's frames count no more.
     if let Some(mut task) = lost.clone() {
         task.peer.clear();
@@ -291,7 +335,11 @@ pub(crate) fn resume_subagent_as(
         _ => text,
     };
     let end = Abandonment::of(&agent);
-    let work = end.or(run_subagent(agent, text, None, true));
+    let run = end.or(run_subagent(agent, text, None, true));
+    let work = async move {
+        let _held = held;
+        run.await
+    };
     Ok((tokio::spawn(work), spec))
 }
 

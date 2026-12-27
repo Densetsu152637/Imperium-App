@@ -26,8 +26,8 @@ use serde::Deserialize;
 use serde_json::json;
 use url::Url;
 
-use super::fetch_guard::Judge;
 use super::diagnostics::CODE_CHARS;
+use super::fetch_guard::Judge;
 use super::find::{FIND_TIMEOUT, FindModel};
 use super::guards;
 use super::input::{Action, InputArgs};
@@ -696,7 +696,13 @@ impl BrowserTools {
                     Some((None, url.to_string()))
                 }
             }
-            "browser_tabs" | "browser_close" | "browser_batch" | "browser_download" => None,
+            "browser_tabs" | "browser_close" | "browser_batch" => None,
+            // The file is fetched from its own address (a blob from its page's origin), so
+            // that is the site the grants are asked about.
+            "browser_download" => {
+                let url = download_url(&args.url).ok()?;
+                Some((None, blob_origin(&url).unwrap_or(url)))
+            }
             _ => {
                 let (tab, url) = self.target_page(&args.tab).await?;
                 Some((Some(tab), url))
@@ -1040,6 +1046,12 @@ impl BrowserTools {
         }
     }
 
+    /// The site the call would act on now, and what the grants say of it.
+    async fn live_site(&self, name: &str, arguments: &str, write: bool) -> Option<SiteCheck> {
+        let (tab, url) = self.call_target(name, arguments).await?;
+        self.judge_site(tab.as_deref(), &url, write)
+    }
+
     /// Judges an input on the live page before the user is asked: a refusal, or true when the
     /// call must be asked about afresh.
     async fn judge_input(
@@ -1151,7 +1163,16 @@ impl BrowserTools {
             .filter(|name| !name.is_empty())
             .or(hint.filter(|hint| !hint.trim().is_empty()));
         let origin = Url::parse(&url).ok().map(|url| url.origin());
-        let follow = |target: &Url| self.may_follow(origin.as_ref(), target);
+        let follow = |target: &Url| {
+            // A redirect to a site the user blocked or said Never to is not followed.
+            let refused = self.setup.sites.as_ref().is_some_and(|sites| {
+                matches!(
+                    sites.judge(target.as_str(), false, &self.setup.blocked_sites),
+                    Verdict::Refuse(_)
+                )
+            });
+            !refused && self.may_follow(origin.as_ref(), target)
+        };
         let floor = |path: &std::path::Path| {
             let shown = plain_path(path);
             if let Some(workspace) = &downloads.workspace
@@ -1317,10 +1338,7 @@ impl ToolProvider for BrowserTools {
             }
             let input: InputArgs = parse_arguments(arguments)?;
             let write = is_input(name) && Action::parse(name, &input)?.asks();
-            let site = match self.call_target(name, arguments).await {
-                Some((tab, url)) => self.judge_site(tab.as_deref(), &url, write),
-                None => None,
-            };
+            let site = self.live_site(name, arguments, write).await;
             // The grants replace the allowed domains: what is left to ask is a write (as
             // before), a download, and a navigation whose destination is unknown.
             let args: BrowserArgs = parse_arguments(arguments)?;
@@ -1331,6 +1349,23 @@ impl ToolProvider for BrowserTools {
                 );
             check.ask = fresh || write || unknown || name == "browser_download";
             Ok(LiveCheck { check, site, fresh })
+        })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move {
+            // Only the judgement that leads to the question may record what was approved, so
+            // the element is not judged here.
+            if !self.site_gated(name) || name == "browser_batch" {
+                return Ok(None);
+            }
+            let input: InputArgs = parse_arguments(arguments)?;
+            let write = is_input(name) && Action::parse(name, &input)?.asks();
+            Ok(self.live_site(name, arguments, write).await)
         })
     }
 

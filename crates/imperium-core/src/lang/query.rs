@@ -3,7 +3,7 @@
 //! complete answer is reported as unavailable, so the syntax backend answers instead.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Weak;
 use std::time::Instant;
 

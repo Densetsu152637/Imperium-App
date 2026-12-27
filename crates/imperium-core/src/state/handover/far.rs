@@ -47,31 +47,60 @@ fn wire(far: Far) -> HandoverState {
     }
 }
 
+/// Whether nothing in the folder `dir`, the folder included, changed within `age`.
+fn older_than(dir: &Path, age: Duration) -> bool {
+    let changed = |path: &Path| std::fs::metadata(path).and_then(|found| found.modified());
+    let newest = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| changed(&entry.path()).ok())
+        .chain(changed(dir).ok())
+        .max();
+    newest
+        .and_then(|at| SystemTime::now().duration_since(at).ok())
+        .is_some_and(|quiet| quiet > age)
+}
+
 pub(super) fn say(error: impl std::fmt::Display) -> String {
     format!("the hand-over could not be stored: {error}")
 }
 
-fn list_folder(root: &Path, folder: &Path, lines: &mut Vec<String>) {
+/// Appends the files below `folder`. False when some could not be listed.
+fn list_folder(root: &Path, folder: &Path, skip_git: bool, lines: &mut Vec<String>) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
+        return false;
     };
-    for entry in entries.flatten() {
+    let mut whole = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            whole = false;
+            continue;
+        };
         if lines.len() >= MOST_LISTED {
-            return;
+            return false;
+        }
+        // A workspace with project files is a repository: its own folder is not work.
+        if skip_git && entry.file_name() == ".git" {
+            continue;
         }
         let path = entry.path();
         // Links are listed, never followed.
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => list_folder(root, &path, lines),
+            Ok(kind) if kind.is_dir() => whole &= list_folder(root, &path, skip_git, lines),
             Ok(_) => {
                 let size = entry.metadata().map_or(0, |found| found.len());
                 let name = path.strip_prefix(root).unwrap_or(&path).display();
                 lines.push(format!("{name} ({size} bytes)"));
             }
-            Err(_) => {}
+            Err(_) => whole = false,
         }
     }
+    whole
 }
+
+/// The line that says the list is not all of it, so that an agreement covers that too.
+const NOT_ALL: &str = "and more files that are not listed";
 
 impl DaemonState {
     /// Whether this daemon takes hand-overs: a server whose operator turned it on in the file and
@@ -138,6 +167,7 @@ impl DaemonState {
             computer,
             unreturned: Vec::new(),
             question: None,
+            start_unavailable: false,
         }
     }
 
@@ -179,6 +209,9 @@ impl DaemonState {
         }
         if piece.len() as u64 > HANDOVER_PIECE_BYTES || offset + piece.len() as u64 > MOST_BYTES {
             return Err("the bundle or one of its pieces is too large".into());
+        }
+        if offset == 0 {
+            let _ = std::fs::remove_dir_all(self.files_dir(id));
         }
         let dir = self.stage_dir(id);
         std::fs::create_dir_all(&dir).map_err(say)?;
@@ -223,6 +256,54 @@ impl DaemonState {
         self.put_handover(id, &staged, "staged")
     }
 
+    /// One piece of the project files' bundle, only for a copy already staged and only with
+    /// `handover.files` on here. The last piece carries the paths that were not sent.
+    pub(crate) fn far_put_files(
+        &self,
+        id: &str,
+        epoch: Epoch,
+        offset: u64,
+        piece: &[u8],
+        last: bool,
+        left_out: &[String],
+    ) -> Result<(), String> {
+        let _lock = self.handover_lock();
+        if !self.handover_files_on() {
+            return Err("this computer does not take project files".into());
+        }
+        let staged = self
+            .far_record(id)?
+            .is_some_and(|record| record.state == State::Far(Far::Staged) && record.epoch == epoch);
+        if !staged || self.meta_path(id).exists() {
+            return Err("files come only with a conversation that is being handed over".into());
+        }
+        if piece.len() as u64 > HANDOVER_PIECE_BYTES || offset + piece.len() as u64 > MOST_BYTES {
+            return Err("the bundle or one of its pieces is too large".into());
+        }
+        let dir = self.files_dir(id);
+        std::fs::create_dir_all(&dir).map_err(say)?;
+        let partial = dir.join("incoming.part");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&partial)
+            .map_err(say)?;
+        if offset > file.metadata().map_err(say)?.len() {
+            return Err("a piece of the bundle is missing: send it again from the start".into());
+        }
+        file.set_len(offset).map_err(say)?;
+        file.seek(SeekFrom::Start(offset)).map_err(say)?;
+        std::io::Write::write_all(&mut file, piece).map_err(say)?;
+        file.sync_all().map_err(say)?;
+        drop(file);
+        if !last {
+            return Ok(());
+        }
+        self.far_keep_left_out(id, left_out)?;
+        std::fs::rename(&partial, dir.join("incoming.bundle")).map_err(say)
+    }
+
     /// The model that will read a handed-over conversation here is the one its journal switched
     /// to, else this computer's default. A hosted one that was not already reading it is
     /// refused: nothing here may send the conversation somewhere new without the user.
@@ -260,6 +341,8 @@ impl DaemonState {
         let _lock = self.handover_lock();
         let Some(mut record) = self.far_record(id)? else {
             if matches!(request, Request::Cancel(_)) {
+                // An upload that stopped half way left its pieces and no record.
+                let _ = std::fs::remove_dir_all(self.stage_dir(id));
                 return Ok(self.status_of(None));
             }
             return Err("nothing was handed over under this id".into());
@@ -308,7 +391,7 @@ impl DaemonState {
             return Err("the staged bundle changed".into());
         }
         if self.session(id).is_some() {
-            return Ok(());
+            return self.far_unpack(id);
         }
         std::fs::create_dir_all(self.data_dir().join("sessions")).map_err(say)?;
         self.write_bundle_files(id, &bundle).map_err(say)?;
@@ -327,7 +410,8 @@ impl DaemonState {
         super::super::meta::write_meta(&self.meta_path(id), &meta.to_string()).map_err(say)?;
         self.resume_from_meta(id, &meta, &self.journal_path(id), false)
             .map(drop)
-            .map_err(|error| format!("the session could not be started here: {error}"))
+            .map_err(|error| format!("the session could not be started here: {error}"))?;
+        self.far_unpack(id)
     }
 
     /// The redaction report of what a hand-over would send.
@@ -366,7 +450,7 @@ impl DaemonState {
         let params: imperium_protocol::methods::SessionBundleParams =
             serde_json::from_value(serde_json::json!({"session_id": id, "dry_run": dry_run}))
                 .map_err(say)?;
-        self.bundle_session(&params)
+        self.bundle_whole(&params)
             .map_err(|error| error.to_string())
     }
 
@@ -376,6 +460,7 @@ impl DaemonState {
         id: &str,
         epoch: Epoch,
         offset: u64,
+        files: bool,
     ) -> Result<(Vec<u8>, u64), String> {
         let _lock = self.handover_lock();
         let base = match self.far_record(id)? {
@@ -388,10 +473,18 @@ impl DaemonState {
             _ => return Err("only a frozen session of this epoch is read back".into()),
         };
         let dir = self.stage_dir(id);
-        let path = dir.join("return.zip");
+        let path = dir.join(if files {
+            "return-files.bundle"
+        } else {
+            "return.zip"
+        });
         if !path.is_file() {
             std::fs::create_dir_all(&dir).map_err(say)?;
-            self.handover_bundle_since(id, &base, &path)?;
+            if files {
+                self.far_pack_back(id, &path)?;
+            } else {
+                self.handover_bundle_since(id, &base, &path)?;
+            }
         }
         let mut file = std::fs::File::open(&path).map_err(say)?;
         let size = file.metadata().map_err(say)?.len();
@@ -410,12 +503,23 @@ impl DaemonState {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         let mut lines = Vec::new();
-        if meta["own_folder"] == true
+        let mut whole = true;
+        let got = self.far_files(id);
+        if let Some(got) = &got {
+            whole = list_folder(&got.root, &got.root, true, &mut lines);
+        } else if meta["own_folder"] == true
             && let Some(folder) = meta["project_dir"].as_str().filter(|dir| !dir.is_empty())
+            && Path::new(folder).exists()
         {
-            list_folder(Path::new(folder), Path::new(folder), &mut lines);
+            whole = list_folder(Path::new(folder), Path::new(folder), false, &mut lines);
         }
         lines.sort();
+        if let Some(got) = &got {
+            lines = super::files::not_returned(got, lines);
+        }
+        if !whole {
+            lines.push(NOT_ALL.to_string());
+        }
         lines
     }
 
@@ -453,10 +557,9 @@ impl DaemonState {
             self.put_handover(id, &record, "closed")?;
         }
         // Also the retry after a crash between the tombstone and the erasing.
-        if self.meta_path(id).exists() {
-            self.delete_session_frozen(id, false)?;
-        }
+        self.erase_handed_over(id)?;
         let _ = std::fs::remove_dir_all(self.stage_dir(id));
+        let _ = std::fs::remove_dir_all(self.files_dir(id));
         Ok(self.status_of(Some(&record)))
     }
 
@@ -469,15 +572,56 @@ impl DaemonState {
         let ended = match record.state {
             State::Far(Far::Staged) => Ended::NeverActivated,
             State::Far(Far::Active | Far::Frozen) => Ended::Kept,
+            // An erasing that failed or was cut off half way is finished.
+            State::Far(Far::Tombstone(ended)) if self.meta_path(id).exists() => ended,
             _ => return Err("there is nothing left to erase".into()),
         };
         record.state = State::Far(Far::Tombstone(ended));
         self.put_handover(id, &record, "erased")?;
-        if self.meta_path(id).exists() {
-            self.delete_session_frozen(id, false)?;
-        }
+        self.erase_handed_over(id)?;
         let _ = std::fs::remove_dir_all(self.stage_dir(id));
         Ok(())
+    }
+
+    /// Deletes a handed-over session, loaded or only on disk.
+    fn erase_handed_over(&self, id: &str) -> Result<(), String> {
+        let path = self.meta_path(id);
+        if !path.exists() {
+            return Ok(());
+        }
+        if self.session(id).is_none() && !self.is_archived(id) {
+            let meta = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .ok_or("the record of the session cannot be read")?;
+            self.remember_archived(id, &meta, &self.journal_path(id));
+        }
+        self.delete_session_frozen(id, false).map(drop)
+    }
+
+    /// Drops what no call will come for: a staged copy that is too old, and the pieces of an
+    /// upload that stopped before it left a record.
+    pub(crate) fn sweep_handovers(&self) {
+        let _lock = self.handover_lock();
+        for (id, record) in self.handover_records() {
+            if record.state == State::Far(Far::Staged)
+                && let Err(error) = self.far_record(&id)
+            {
+                tracing::warn!(%error, "could not expire a staged hand-over");
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(self.handover_dir()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".stage")) else {
+                continue;
+            };
+            if !self.record_path(id).exists() && older_than(&entry.path(), STAGED_FOR) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 
     /// The operator's `list`: one line for each hand-over record.
@@ -570,5 +714,49 @@ mod tests {
         );
         assert!(state.far_erase("mine").is_err());
         assert!(meta.exists());
+    }
+
+    #[test]
+    fn a_cancelled_upload_leaves_no_pieces() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .far_put("s1", "home", Epoch(1), 0, b"piece", false)
+            .unwrap();
+        assert!(state.stage_dir("s1").exists());
+        state.far_request("s1", Request::Cancel(Epoch(1))).unwrap();
+        assert!(!state.stage_dir("s1").exists());
+    }
+
+    #[test]
+    fn a_cut_list_says_so() {
+        let folder = tempfile::tempdir().unwrap();
+        for index in 0..=MOST_LISTED {
+            std::fs::write(folder.path().join(index.to_string()), b"").unwrap();
+        }
+        let mut lines = Vec::new();
+        assert!(!list_folder(folder.path(), folder.path(), &mut lines));
+        assert_eq!(lines.len(), MOST_LISTED);
+    }
+
+    #[test]
+    fn a_session_that_is_not_loaded_can_be_erased() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        let record = Record {
+            version: VERSION,
+            lineage: "s2".into(),
+            epoch: Epoch(1),
+            peer: "home".into(),
+            state: State::Far(Far::Active),
+            bundle_sha256: String::new(),
+            events: 0,
+        };
+        state.put_handover("s2", &record, "activated").unwrap();
+        std::fs::create_dir_all(state.data_dir().join("sessions")).unwrap();
+        std::fs::write(state.meta_path("s2"), r#"{"title":"t"}"#).unwrap();
+        std::fs::write(state.journal_path("s2"), "").unwrap();
+        state.far_erase("s2").unwrap();
+        assert!(!state.meta_path("s2").exists());
     }
 }

@@ -2,7 +2,7 @@
 
 Written 2026-12-20 (UX-JOURNEYS/map-1) from the code on `origin/experimental` at `89f6d003e`, under the Imperium Doctrine user-journeys skill rules: one journey per file, `docs/journeys/<area>/<id>-<slug>.md`, ids stable. These journeys describe the UI as it is now, so a navigator agent can walk the running app, judge each step against the expected result, and say whether the UI needs rework. None has been walked yet: every status below is "written, not walked".
 
-Counts: **75 journeys** (69 desktop-app journeys, 6 CLI journeys), **243 daemon settings** (every row of the registry table `crates/imperium-config/src/registry/table.rs`), **40 app settings** (`apps/desktop/src/settings/settings.ts`), and every other configuration group mapped (CLI-03). Settings unmapped: **0**.
+Counts: **84 journeys** (77 desktop-app journeys, 7 CLI journeys), **257 daemon settings** (every row of the registry table `crates/imperium-config/src/registry/table.rs`), **40 app settings** (`apps/desktop/src/settings/settings.ts`), and every other configuration group mapped (CLI-03). Settings unmapped: **0**.
 
 ## How to walk
 
@@ -138,14 +138,23 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [WT-01](worktrees/WT-01-worktree-settings-and-location.md) | Worktree settings: when sessions use worktrees, where they go, and cleanup | developer running parallel sessions on one repository | set the default worktree mode, location, branch naming, base, cleanup and limits, and migrate the older folder setting | Worktrees | written, not walked | - |
 | [WT-02](worktrees/WT-02-worktrees-panel-sync-merge-remove.md) | The Worktrees panel: see, open, sync, merge and remove worktrees | developer cleaning up after parallel sessions | see every worktree of the repositories the environments use, who made them, how far they are from their base, and safely sync, merge or remove them | Worktrees | partly walked | b0ff5314 (changed steps only: method C fake daemon, plain-browser mode for WT-02, Chromium 1440x900 and 560x800, light and dark; UX-REWORK/shell-1) |
 | [AUT-01](automation/AUT-01-schedules-panel.md) | The Schedules panel: create, approve, watch and stop scheduled tasks | someone running work unattended | make a task, see its grant, approve it, answer and stop its runs | Schedules | written, not walked | - |
+| [SCHD-01](schedules/SCHD-01-nightly-task.md) | Create a nightly task and see it run | someone running work unattended | create a nightly task and see it run | Schedules | written, not walked | - |
+| [SCHD-02](schedules/SCHD-02-run-now.md) | Run a task now and inspect the session | someone running work unattended | run a task now and inspect the session | Schedules | written, not walked | - |
+| [SCHD-03](schedules/SCHD-03-permission.md) | A run needs permission: approve or deny | someone running work unattended | a run needs permission: approve or deny | Schedules | written, not walked | - |
+| [SCHD-04](schedules/SCHD-04-missed-run.md) | A run missed while the computer was off | someone running work unattended | a run missed while the computer was off | Schedules | written, not walked | - |
+| [SCHD-05](schedules/SCHD-05-pause-all.md) | Pause every schedule | someone running work unattended | pause every schedule | Schedules | written, not walked | - |
+| [SCHD-06](schedules/SCHD-06-budget-stop.md) | A run stops at its budget | someone running work unattended | a run stops at its budget | Schedules | written, not walked | - |
+| [SCHD-07](schedules/SCHD-07-agent-proposal.md) | An agent proposes a task and the user approves it | someone running work unattended | an agent proposes a task and the user approves it | Schedules | written, not walked | - |
+| [SCHD-08](schedules/SCHD-08-cli-parity.md) | The same with `imperium schedule` | someone running work unattended | the same with `imperium schedule` | Schedules | written, not walked | - |
+| [SCHD-09](schedules/SCHD-09-deferral.md) | A due run waits: do not disturb or a hardware lease | someone running work unattended | a due run waits: do not disturb or a hardware lease | Schedules | written, not walked | - |
 
 Journeys already covered by coded end-to-end checks in `apps/desktop/e2e/journeys/` (they run the same flows against the fake daemon at 1440x900 dark and check axe, transparency and a screenshot matrix): J1 first run -> ONB-01..03; J2 create environment -> ENV-01; J3 send -> ONB-02, SES-01; J4 read while streaming -> SES-02, SES-11; J5 permissions and approval -> SES-04, POL-01; J6 queue and steer -> SES-02; J7 model, effort, mode, context -> SES-05, SES-10; J8 attach, paste, mention, slash, voice -> SES-02, SES-03; J9 review -> SES-09; J10 settings search, theme, accent, density -> SHL-06, SHL-01; J11 local models -> MOD-02, MOD-03, MOD-01; J12 connector and plugin -> EXT-01, EXT-02; J13 layout -> SHL-04; J14 keyboard only -> SHL-03, SHL-05; J15 daemon away -> ONB-01, SHL-07; J16 subagent -> SES-10; J19 search, export, archive, delete -> SES-07; J20 Ratio profile -> PRF-01; J22 personality voice -> SET-04; J23 dictation, consent and refused microphone and J24 read aloud and auto-read -> SES-03; the `files.spec.ts`, `comments.spec.ts`, `markdown.spec.ts` and `slides.spec.ts` specs -> FIL-01. Those checks do not read these files; a changed step here should be mirrored there.
 
 ## Coverage
 
-### Daemon settings (registry): 252 keys, each mapped to one journey
+### Daemon settings (registry): 257 keys, each mapped to one journey
 
-Per journey: EXT-01: 5, POL-02: 10, REM-02: 3, REM-03: 6, SET-01: 9, SET-02: 25, SET-03: 27, SET-04: 2, SET-05: 17, SET-06: 25, SET-07: 8, SET-08: 9, SET-09: 9, SET-10: 4, SET-11: 18, SET-12: 5, SET-13: 12, SET-14: 5, SET-15: 18, SHL-06: 1, SHL-07: 3, WEB-01: 24, WT-01: 10. The Settings pane is the one that shows the row (`SECTION_PANES` in `settings/sections.ts`); `sessions.worktree_dir` is hidden (deprecated; migrated through the Worktrees pane notice, WT-01). The per-key controls, value choices, and who may set each key are in the "Settings in this journey" table of the owning journey.
+Per journey: SCHD-03: 1, SCHD-07: 1, SCHD-09: 3, EXT-01: 5, POL-02: 10, REM-02: 3, REM-03: 6, SET-01: 9, SET-02: 25, SET-03: 27, SET-04: 2, SET-05: 17, SET-06: 25, SET-07: 8, SET-08: 9, SET-09: 9, SET-10: 4, SET-11: 18, SET-12: 5, SET-13: 12, SET-14: 5, SET-15: 18, SHL-06: 1, SHL-07: 3, WEB-01: 24, WT-01: 10. The Settings pane is the one that shows the row (`SECTION_PANES` in `settings/sections.ts`); `sessions.worktree_dir` is hidden (deprecated; migrated through the Worktrees pane notice, WT-01). The per-key controls, value choices, and who may set each key are in the "Settings in this journey" table of the owning journey.
 
 | Daemon setting key | Settings pane | Journey |
 | --- | --- | --- |
@@ -409,6 +418,11 @@ Per journey: EXT-01: 5, POL-02: 10, REM-02: 3, REM-03: 6, SET-01: 9, SET-02: 25,
 | `terminal.shell` | Sessions | SET-15 |
 | `files.write_enabled` | Sessions | SET-15 |
 | `sessions.attachment_max_mib` | Sessions | SET-15 |
+| `scheduler.hardware_lock` | Agents and workflow | SCHD-09 |
+| `scheduler.max_running` | Agents and workflow | SCHD-09 |
+| `scheduler.dnd` | Agents and workflow | SCHD-09 |
+| `scheduler.pause_limit` | Agents and workflow | SCHD-03 |
+| `scheduler.agent_max_budget_usd` | Agents and workflow | SCHD-07 |
 
 ### App settings: 40 keys
 

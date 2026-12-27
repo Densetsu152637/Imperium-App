@@ -151,7 +151,7 @@ impl Browser {
         if let Some(reference) = into {
             self.focus(reference).await?;
         }
-        self.type_text(text).await?;
+        self.type_strokes(text, true).await?;
         if submit {
             self.press(&plain("enter")).await?;
         }
@@ -164,9 +164,15 @@ impl Browser {
     }
 
     async fn press_chords(&mut self, chords: &[Chord], repeat: u32) -> Result<String, String> {
+        let mut moved = false;
         for _ in 0..repeat {
             for chord in chords {
+                if moved && chord.writes() {
+                    self.check_moved_focus().await?;
+                    moved = false;
+                }
                 self.press(chord).await?;
+                moved |= matches!(chord.name(), "Tab" | "Enter");
             }
         }
         self.settle().await;
@@ -469,10 +475,27 @@ impl Browser {
     /// Tab, and a character the keyboard has no key for (anything outside US ASCII) is inserted
     /// as text (see [`strokes`], which the approval reads too).
     pub(crate) async fn type_text(&mut self, text: &str) -> Result<(), String> {
+        self.type_strokes(text, false).await
+    }
+
+    /// [`Self::type_text`]; with `agent`, each field a Tab or Enter moves on to is judged before
+    /// it is written into. The user's own typing is not judged.
+    async fn type_strokes(&mut self, text: &str, agent: bool) -> Result<(), String> {
         if text.chars().count() > MAX_TYPED {
             return Err(format!("type at most {MAX_TYPED} characters in one call"));
         }
+        let mut moved = false;
         for stroke in strokes(text) {
+            let writes = match &stroke {
+                Stroke::Key(chord) => chord.writes(),
+                Stroke::Insert(_) => true,
+                Stroke::Enter | Stroke::Tab => false,
+            };
+            if agent && moved && writes {
+                self.check_moved_focus().await?;
+                moved = false;
+            }
+            moved |= matches!(stroke, Stroke::Enter | Stroke::Tab);
             match stroke {
                 Stroke::Key(chord) => self.press(&chord).await?,
                 Stroke::Enter => self.press(&plain("enter")).await?,

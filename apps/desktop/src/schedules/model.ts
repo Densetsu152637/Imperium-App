@@ -63,10 +63,13 @@ export const PERMISSIONS = Object.keys(PERMISSION_WORDS) as SchedulePermission[]
 export const permissionWords = (permission: SchedulePermission): string => PERMISSION_WORDS[permission];
 
 /** A task, or the fields a form holds, as far as they say what a run may do. */
-export type Grant = Pick<ScheduleTaskFields, "permission" | "allow" | "folders" | "budget" | "environment" | "worktree">;
+export type Grant = Pick<ScheduleTaskFields, "permission" | "allow" | "folders" | "budget" | "environment" | "worktree" | "workflow" | "to_agent">;
 
 /** The effective grant in plain words, one sentence a line. */
 export function grantLines(grant: Grant, environmentName?: string): string[] {
+  if (grant.to_agent) {
+    return [`No new session: agent ${grant.to_agent} receives the prompt and works in its own mode and permissions.`];
+  }
   const permission = grant.permission ?? "auto";
   const allow = grant.allow ?? [];
   const folders = grant.folders ?? [];
@@ -83,6 +86,7 @@ export function grantLines(grant: Grant, environmentName?: string): string[] {
       environmentName || grant.environment ? ` in ${environmentName ?? grant.environment}` : ""
     }${grant.worktree?.enabled ? ", in a git worktree for each run" : ""}.`,
     `Each run stops at ${limits.join(" or ")}.`,
+    ...(grant.workflow?.hosted_strong ? ["Its workflow may call a hosted model: data leaves this computer, and calls may cost money."] : []),
   ];
 }
 
@@ -121,6 +125,15 @@ export function taskFields(task: ScheduleTask): [string, string][] {
     ["Notify", task.notify.join(", ") || "none"],
     ["Quiet machine", task.prefer_quiet ? `preferred, at most ${task.max_defer || "the default"}` : "not waited for"],
     ["Workflow", task.workflow?.name ?? "none"],
+    ...(task.workflow
+      ? ([
+          ["Workflow arguments", task.workflow.args === undefined ? "none" : JSON.stringify(task.workflow.args, null, 2)],
+          ["Most agents", `${task.workflow.max_agents ?? "default"}`],
+          ["Hosted strong model", task.workflow.hosted_strong ? "yes" : "no"],
+          ["Package hash", task.workflow.package_hash ?? "none"],
+        ] as [string, string][])
+      : []),
+    ["Delivered to agent", task.to_agent || "none"],
   ];
 }
 
@@ -218,10 +231,11 @@ export function fieldsOf(draft: Draft): ScheduleTaskFields {
     ),
     jitter: draft.jitter.trim(),
     environment: draft.environment,
-    ...(folders.length ? { folders } : {}),
+    // Sent even when empty: an omitted field would keep the folders already stored.
+    folders,
     profile: draft.profile.trim(),
     model: draft.model.trim(),
-    ...(draft.mode ? { mode: draft.mode } : {}),
+    ...(draft.mode ? { mode: draft.mode } : { clear_mode: true }),
     permission: draft.permission,
     allow: lines(draft.allow),
     worktree: { enabled: draft.worktree, ...(draft.worktreeName.trim() ? { name: draft.worktreeName.trim() } : {}) },

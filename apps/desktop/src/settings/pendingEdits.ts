@@ -36,3 +36,6 @@ export async function saveAll(edits: PendingEdits): Promise<string[]> {
   }
   return failed;
 }
+
+/** The settings section of an edit's key: a pane with two drafts reports them as `section:name`. */
+export const sectionOf = (key: string): string => key.split(":")[0];

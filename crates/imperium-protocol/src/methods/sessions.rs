@@ -486,6 +486,11 @@ pub struct SessionSummary {
     /// client makes it on the user's own connection. Absent from daemons that predate it.
     #[serde(default)]
     pub reaches_further: bool,
+    /// Set when `reaches_further` holds for the permission mode alone. A paired phone that may
+    /// send still steers such a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub further_by_mode_only: Option<bool>,
     /// What the root agent runs: `{ name: "native" }` or the pinned package. Absent from
     /// daemons before 0.103.
     #[serde(default, skip_serializing_if = "Option::is_none")]

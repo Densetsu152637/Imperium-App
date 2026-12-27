@@ -25,6 +25,7 @@ use serde_json::Value;
 use super::helpers::{recorded_unattended, same_path};
 use super::move_reach::{Reach, widened};
 use super::{DaemonState, Placement, write_meta};
+use crate::permissions::stricter;
 use crate::workspaces;
 
 /// A session that is being moved; dropping it ends the claim.
@@ -124,22 +125,6 @@ impl MovedScratch {
 
 fn project_name(env: Option<&EnvironmentInfo>) -> &str {
     env.map_or("Unsorted", |env| env.name.as_str())
-}
-
-/// The stricter of two modes ([`PermissionMode::ALL`] goes from the strictest to the loosest).
-fn stricter(a: PermissionMode, b: PermissionMode) -> PermissionMode {
-    // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
-    if matches!(
-        (a, b),
-        (PermissionMode::Ask, PermissionMode::DontAsk)
-            | (PermissionMode::DontAsk, PermissionMode::Ask)
-    ) {
-        return PermissionMode::Plan;
-    }
-    PermissionMode::ALL
-        .into_iter()
-        .find(|mode| *mode == a || *mode == b)
-        .unwrap_or(PermissionMode::Plan)
 }
 
 /// The records of the session's own worktrees in `env`: each worktree stands in for the folders of
@@ -534,11 +519,16 @@ impl DaemonState {
         session.notify(SessionEvent::Notice {
             message: moved_notice(from, plan.name(), widens),
         });
+        // The new session takes the journal, which one session at a time may hold.
+        session.release_journal();
         let resumed = self.resume_from_meta(&id, &after, &self.journal_path(&id), false);
         let moved = match resumed {
             Ok((moved, _)) => moved,
             Err(error) => {
                 undo();
+                if let Err(error) = session.retake_journal() {
+                    tracing::warn!(session = %id, %error, "could not take the journal back");
+                }
                 session.notify(SessionEvent::Notice {
                     message: format!("The move failed, and this session is still in {from}."),
                 });
@@ -549,6 +539,7 @@ impl DaemonState {
             }
         };
         // The old session ends here; its clients follow the new one.
+        session.close_journal();
         drop(session);
         self.forget_caller_key(&id);
         self.forget_release(&id);

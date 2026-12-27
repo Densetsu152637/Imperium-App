@@ -437,11 +437,21 @@ impl Connection {
     /// [`Self::user_only_widening`] for a call that starts or steers a turn in session `id`, when
     /// that session reaches further than a plain one
     /// ([`crate::DaemonState::session_reaches_further`]): a persistent or project agent's session,
-    /// one bound to an agent, or one in an environment whose own permissions allow more. A plain
-    /// session stays open, since every answer in it is the user's own.
+    /// one bound to an agent, one in an environment whose own permissions allow more, or one in
+    /// `accept_edits`, `auto` or `full`. A plain session stays open, since every answer in it is
+    /// the user's own. A paired phone that may send keeps sending where only the mode reaches
+    /// further.
     pub(super) fn steering_gate(&self, id: &str, what: &str) -> Result<(), ErrorObject> {
         if self.state.session_reaches_further(id) {
-            self.user_only_widening(false, what)?;
+            // A phone the user paired and allowed to send is the user: a permission mode does
+            // not take that away. Agents, bridged callers, mod pages and plain token holders
+            // are not paired devices.
+            let phone_may = self
+                .allowed
+                .as_ref()
+                .is_some_and(|methods| methods.contains(&SessionSend::NAME))
+                && self.state.further_by_mode_only(id);
+            self.user_only_widening(phone_may, what)?;
         }
         Ok(())
     }
@@ -836,7 +846,8 @@ mod profile_name_tests {
     #[test]
     fn only_the_user_sets_the_profile_keys() {
         for key in ["profile.select", "profile.offered"] {
-            assert!(user_only_setting(key), "{key}");
+            assert!(imperium_policy::settings::user_only_class(key), "{key}");
+            assert!(widening_setting(key), "{key}");
         }
     }
 }

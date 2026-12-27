@@ -155,6 +155,12 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "remote.status",
+  "browser.sites_revoke",
+  "notices.mark_read",
+  "signing.pins",
+  "signing.pin",
+  "phone.devices",
   "schedules.run",
   "schedules.list",
   "schedules.history",
@@ -167,6 +173,10 @@ export const GATED_METHODS = [
   "schedules.kill_switch",
   "remote.enable",
   "remote.disable",
+  "remote.status",
+  "browser.sites_revoke",
+  "signing.pins",
+  "signing.pin",
   "phone.revoke",
   "cloud.sign_in_start",
   "cloud.sign_in_poll",

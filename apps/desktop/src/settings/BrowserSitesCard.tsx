@@ -20,7 +20,7 @@ export function BrowserSitesCard({ client }: { client: DaemonClient }) {
 
   const load = useCallback(
     () =>
-      wideningCaller(client)
+      client
         .call<BrowserSitesListResult>("browser.sites_list", {})
         .then((result) => setGrants(result.grants)),
     [client],

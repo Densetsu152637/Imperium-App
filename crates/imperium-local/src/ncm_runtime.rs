@@ -453,10 +453,14 @@ pub fn approved(data_dir: &Path) -> Result<Option<Approval>, String> {
 
 /// Whether the approved build has CUDA; false with no (readable) approval.
 pub fn approved_cuda(data_dir: &Path) -> bool {
-    approved(data_dir)
-        .ok()
-        .flatten()
-        .is_some_and(|approval| approval.cuda)
+    match approved(data_dir) {
+        Ok(Some(approval)) => approval.cuda,
+        Ok(None) => matches!(
+            crate::ncm_release::installed(data_dir),
+            Ok(Some(release)) if release.cuda
+        ),
+        Err(_) => false,
+    }
 }
 
 /// The approved copy, checked for this launch. `held` stays open for the server's life.
@@ -470,6 +474,8 @@ pub struct Verified {
     /// The handle the copy was hashed through; on Windows it denies writes and deletes while it
     /// is open.
     pub held: File,
+    /// The other files of an installed release, held open with it.
+    pub others: Vec<File>,
 }
 
 impl Verified {
@@ -499,7 +505,10 @@ impl Verified {
 /// executable and nothing else (a DLL dropped there would be loaded before any other), and the
 /// copy hashes to the approval through a handle that is kept ([`Verified::held`]).
 pub fn verify(data_dir: &Path) -> Result<Verified, String> {
-    let approval = approved(data_dir)?.ok_or_else(|| HOW_TO_INSTALL.to_string())?;
+    // A build the user approved comes before an installed release.
+    let Some(approval) = approved(data_dir)? else {
+        return crate::ncm_release::verify(data_dir)?.ok_or_else(|| HOW_TO_INSTALL.to_string());
+    };
     let dir = copy_dir(data_dir, &approval.sha256);
     let program = dir.join(exe_name());
     let again = || {
@@ -554,12 +563,13 @@ pub fn verify(data_dir: &Path) -> Result<Verified, String> {
         dir,
         approval,
         held,
+        others: Vec::new(),
     })
 }
 
 /// Opens `path` for reading; on Windows other handles may read it (and execute it) but neither
 /// write nor delete it while this one is open.
-fn open_held(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_held(path: &Path) -> std::io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -572,7 +582,7 @@ fn open_held(path: &Path) -> std::io::Result<File> {
 }
 
 /// Bytes and lower-case hexadecimal SHA-256 of everything `reader` yields.
-fn hash(reader: &mut impl Read) -> std::io::Result<(u64, String)> {
+pub(crate) fn hash(reader: &mut impl Read) -> std::io::Result<(u64, String)> {
     let mut digest = Sha256::new();
     let mut buffer = vec![0; 1 << 16];
     let mut size = 0_u64;

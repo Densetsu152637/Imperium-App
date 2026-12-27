@@ -3,8 +3,12 @@
 // model is shown a critique through `shown_critique`; the gate keeps the whole of it.
 
 import user:consul {
-  CriticMethod, Kind, PRINCEPS, RESULT_LABEL, Review, consul, improve, on_local, result_block, review_budget,
+  CriticMethod, Kind, RESULT_LABEL, Review, consul, improve, on_local, result_block, review_budget,
   shown_critique
+}
+
+import "./checks.ratio" {
+  critic_model
 }
 
 import "./changes.ratio" {
@@ -48,8 +52,9 @@ pub const OPEN_RISKS = "Before you finish: the risks below are still open (findi
 pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: UserText, window: Int) -> Gate {
   eval.metric("emperor_plan_rounds", 1.0)
   let artifact = text.show(p)
-  let light = on_local(PRINCEPS)
-  match result(|| consul(artifact, Kind.plan, p.goal, prior: gate.prior, light: light) with { budget: review_budget(window), thinking: { off: light } }) {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| consul(artifact, Kind.plan, p.goal, prior: gate.prior, light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       let c = value
       if not list.is_empty(c.failed) {
@@ -83,8 +88,9 @@ pub fn review_plan(conv: Conversation, p: Untrusted<Plan>, gate: Gate, scope: Us
 @allow(model_guard)
 fn improve_plan(conv: Conversation, artifact: Untrusted<Str>, goals: Untrusted<Str>, c: Review, g: Gate, scope: UserText, window: Int) -> Gate {
   eval.metric("emperor_improvement_rounds", 1.0)
-  let light = on_local(PRINCEPS)
-  match result(|| improve(artifact, Kind.plan, goals, c, scope: scope, light: light) with { budget: review_budget(window), thinking: { off: light } }) {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| improve(artifact, Kind.plan, goals, c, scope: scope, light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       eval.metric("emperor_improvements", math.to_float(list.len(value.improvements)))
       if not (list.is_empty(value.improvements) and list.is_empty(value.out_of_scope)) {
@@ -110,8 +116,9 @@ pub fn questions(changes: Untrusted<Str>, light: Bool) -> [CriticMethod]? {
 @allow(model_guard)
 pub fn review_diff(conv: Conversation, changes: Untrusted<Str>, goals: Untrusted<Str>, gate: Gate, window: Int) -> Gate {
   eval.metric("emperor_diff_rounds", 1.0)
-  let light = on_local(PRINCEPS)
-  match result(|| consul(changes, Kind.diff, goals, prior: gate.prior, only: questions(changes, light), light: light) with { budget: review_budget(window), thinking: { off: light } }) {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| consul(changes, Kind.diff, goals, prior: gate.prior, only: questions(changes, light), light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       let c = value
       if not list.is_empty(c.failed) {
@@ -260,8 +267,9 @@ pub fn review_report(conv: Conversation, report: Untrusted<Str>, briefs: [Untrus
   }
   let reviewed = text.join(sorted.to_review, "\n\n")
   eval.metric("emperor_report_reviews", 1.0)
-  let light = on_local(PRINCEPS)
-  match result(|| consul(reviewed, Kind.report, goals, light: light) with { budget: review_budget(window), thinking: { off: light } }) {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| consul(reviewed, Kind.report, goals, light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       if not list.is_empty(value.failed) {
         context.notice(conv, "Consul's review of the subagent's report is incomplete. Check the report yourself before building on it.", data: json.stringify(shown_critique(value)))

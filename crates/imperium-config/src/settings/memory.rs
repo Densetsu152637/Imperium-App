@@ -48,6 +48,9 @@ pub struct MemorySettings {
     pub embedding_model: String,
     /// Which memories may be sent to a hosted service.
     pub cloud: MemoryCloud,
+    /// Rank `imperium memory search` with a SQLite cache under `<data>/memory/index`. Off until
+    /// the retrieval evaluation shows it is no worse than the term scorer.
+    pub search_cache: bool,
 }
 
 impl Default for MemorySettings {
@@ -64,6 +67,7 @@ impl Default for MemorySettings {
             session_search_scope: SessionSearchScope::Environment,
             embedding_model: String::new(),
             cloud: MemoryCloud::Allow,
+            search_cache: false,
         }
     }
 }

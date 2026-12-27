@@ -32,7 +32,7 @@ const KEEP_DAYS: u64 = 400;
 const DATE: &str = "%Y-%m-%d";
 
 /// The id of the built-in limit on unattended agent work.
-pub const UNATTENDED_DEFAULT: &str = "unattended-default";
+pub(crate) const UNATTENDED_DEFAULT: &str = "unattended-default";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -879,11 +879,54 @@ pub(crate) fn watch_session(
                 tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                 cost_usd,
                 currency: cost_currency,
-                ..Default::default()
             };
             record(&state, &call, Some(&session_id));
         }
     });
+}
+
+/// Refuses work done in other sessions on behalf of `session_id` when a budget of that session
+/// (its agent's, the day's, its scheduled run's) would stop its own call to `spec`, or would
+/// still have to ask.
+pub(crate) fn may_spend(
+    state: &Arc<DaemonState>,
+    session_id: &str,
+    spec: &str,
+) -> Result<(), String> {
+    let gate = CallGate::new(Arc::downgrade(state), session_id.to_string());
+    match imperium_engine::BudgetGate::check(&gate, spec) {
+        imperium_engine::BudgetVerdict::Go => Ok(()),
+        imperium_engine::BudgetVerdict::Blocked(message)
+        | imperium_engine::BudgetVerdict::Ask { message, .. } => Err(message),
+    }
+}
+
+/// Books what such work used as `session_id`'s own.
+pub(crate) fn record_for(
+    state: &DaemonState,
+    session_id: &str,
+    spec: &str,
+    tokens: u64,
+    cost_usd: f64,
+) {
+    if let Some(scheduler) = state.scheduler() {
+        scheduler.spend(session_id, tokens, cost_usd);
+    }
+    let (agent_id, unattended) = bound(state, session_id);
+    let environment_id = state
+        .session(session_id)
+        .and_then(|session| state.summary(&session).environment_id);
+    let call = CallUsage {
+        agent_id,
+        unattended,
+        environment_id,
+        source: state.budgets().source_of(session_id),
+        spec: spec.to_string(),
+        tokens,
+        cost_usd: Some(cost_usd),
+        currency: None,
+    };
+    record(state, &call, Some(session_id));
 }
 
 /// Records a call today, sends its alerts, and tells clients the new standings.
@@ -1006,6 +1049,29 @@ pub(crate) fn set(
             settings.limits[index].id = new_id(&settings.limits);
         }
     }
+    // The draft a client sends back holds the team's limits too; those are not the user's.
+    let own = imperium_config::load(state.paths(), None, std::env::vars())
+        .and_then(|config| config.settings())
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut under_team = own.clone();
+    let team: Vec<Budget> =
+        imperium_config::apply_team_file(state.paths().config_dir(), &mut under_team)
+            .map(|(_, outcome)| {
+                under_team
+                    .budgets
+                    .limits
+                    .iter()
+                    .filter(|limit| {
+                        outcome
+                            .applied
+                            .iter()
+                            .any(|(unit, id)| *unit == "budgets.limits" && *id == limit.id)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+    drop_team_limits(&mut settings.limits, &own.budgets.limits, &team);
     let saved = imperium_config::save_budgets(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
     // What the files now hold, under the team layer.
@@ -1017,6 +1083,21 @@ pub(crate) fn set(
     let result = result(state);
     state.announce(wire::BUDGETS_CHANGED, result.clone());
     Ok(result)
+}
+
+/// Takes each limit that is the team's out of `limits`: the user's own limit of that id takes
+/// its place, if there is one. A limit the user changed is theirs.
+fn drop_team_limits(limits: &mut Vec<Budget>, own: &[Budget], team: &[Budget]) {
+    *limits = std::mem::take(limits)
+        .into_iter()
+        .filter_map(|limit| {
+            if team.contains(&limit) {
+                own.iter().find(|mine| mine.id == limit.id).cloned()
+            } else {
+                Some(limit)
+            }
+        })
+        .collect();
 }
 
 fn new_id(limits: &[Budget]) -> String {
@@ -1310,7 +1391,6 @@ impl imperium_engine::BudgetGate for CallGate {
             tokens: 0,
             cost_usd: cost,
             currency: currency.map(str::to_string),
-            ..Default::default()
         };
         record(&state, &call, Some(&self.session_id));
         true
@@ -1322,13 +1402,15 @@ impl imperium_engine::BudgetGate for CallGate {
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);
         let spec = (!spec.is_empty()).then(|| resolve_spec(&state, spec));
+        let (agent, unattended) = bound(&state, &self.session_id);
         state.budgets().remaining_cost_usd(
             state.budget_today(),
             Origin {
                 environment: environment.as_deref(),
                 spec: spec.as_deref(),
                 source: None,
-                ..Default::default()
+                agent: agent.as_deref(),
+                unattended,
             },
         )
     }
@@ -2103,5 +2185,18 @@ mod tests {
         .unwrap();
         assert!(row.origin().agent.is_none() && !row.origin().unattended);
         assert_eq!(row.origin().environment, Some("env"));
+    }
+
+    #[test]
+    fn saving_the_draft_back_does_not_make_the_teams_limits_the_users() {
+        let limit = |id: &str, tokens: u64| Budget {
+            id: id.into(),
+            tokens: Some(tokens),
+            ..Budget::default()
+        };
+        let mut draft = vec![limit("day", 10), limit("team", 5), limit("new", 7)];
+        let team = [limit("day", 10), limit("team", 5)];
+        drop_team_limits(&mut draft, &[limit("day", 1000)], &team);
+        assert_eq!(draft, [limit("day", 1000), limit("new", 7)]);
     }
 }

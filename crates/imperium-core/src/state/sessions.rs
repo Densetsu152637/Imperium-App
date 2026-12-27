@@ -81,7 +81,9 @@ impl DaemonState {
             if meta.as_ref().is_some_and(|meta| meta["persistent"] == true) {
                 continue;
             }
-            let (Some(meta), true) = (meta, recent) else {
+            // One that a hand-over holds is loaded however old: nothing else can end it.
+            let handed = super::handover::held(&self.handover_record(&id));
+            let (Some(meta), true) = (meta, recent || handed) else {
                 continue;
             };
             match self.resume_from_meta(&id, &meta, &journal, false) {
@@ -302,13 +304,13 @@ impl DaemonState {
                 self.pr_monitor.restore(self, &session, record);
             }
             // A brief still waiting for a quiet machine is sent once the project agents start
-            // ([`crate::project_agent::start`]).
+            // ([`crate::project_agent::start`]), or at once when they have.
             // Its report, too, when the session was started by an agent and has not given it.
             let owed: Option<crate::project_agent::Owed> =
                 serde_json::from_value(meta["report_owed"].clone()).ok();
             let deferred = meta["deferred_brief"]["text"].as_str();
             if let Some(brief) = deferred.or(owed.as_ref().map(|owed| owed.brief.as_str())) {
-                lock_pending(&self.pending_briefs).push(PendingBrief {
+                let pending = PendingBrief {
                     session: Arc::clone(&session),
                     events: session.subscribe(),
                     brief: brief.to_string(),
@@ -318,7 +320,8 @@ impl DaemonState {
                             .unwrap_or(0)
                     }),
                     owed,
-                });
+                };
+                crate::project_agent::queue_pending(self, pending);
             }
             Ok((session, events))
         }
@@ -332,6 +335,10 @@ impl DaemonState {
             .map_err(|error| {
                 CreateError::Start(format!("could not make the session's folder: {error}"))
             })
+    }
+
+    pub(crate) fn push_pending_brief(&self, pending: PendingBrief) {
+        lock_pending(&self.pending_briefs).push(pending);
     }
 
     /// Briefs restored by [`DaemonState::resume_sessions`] that have not been sent yet.
@@ -575,6 +582,15 @@ impl DaemonState {
         }
         // And the branch point it kept for merging back.
         self.forget_branch_base(id, &placement, &recorded_base);
+        // So do a workflow run's journal and what a hand-over staged: both hold its text.
+        self.workflow_runs.forget(id);
+        for path in self.run_and_stage_dirs(id) {
+            if let Err(error) = std::fs::remove_dir_all(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %path.display(), %error, "could not delete the session's run files");
+            }
+        }
         // So does its scratch folder.
         if let Some(environment) = &placement.environment_id {
             self.remove_session_scratch(environment, id);
@@ -736,6 +752,18 @@ impl DaemonState {
         }
     }
 
+    /// The folders outside `sessions/` that hold session `id`'s text: its workflow run's
+    /// journal and its hand-over stage.
+    fn run_and_stage_dirs(&self, id: &str) -> impl Iterator<Item = PathBuf> {
+        let data = self.paths.data_dir();
+        let stage = data
+            .join(super::protect::HANDOVER_DIR)
+            .join(format!("{id}.stage"));
+        crate::workflow_runs::journal::dir(data, id)
+            .into_iter()
+            .chain([stage])
+    }
+
     /// Removes what is left of an erased session's own storage beside its journal; whether
     /// anything was there. A failure is named in `failed`.
     fn sweep_erased(&self, id: &str, failed: &mut Vec<String>) -> bool {
@@ -752,6 +780,7 @@ impl DaemonState {
         let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
         files.extend(imperium_engine::conversation_files(&journal));
         files.push(imperium_engine::sent_file(&journal));
+        files.extend(imperium_engine::key_and_lock_files(&journal));
         for path in files {
             note(&path, std::fs::remove_file(&path));
         }
@@ -761,8 +790,15 @@ impl DaemonState {
             imperium_engine::results_dir(&journal),
             imperium_engine::scopes_dir(&journal),
             imperium_engine::ratio::harnesses_dir(&journal),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.run_and_stage_dirs(id))
+        {
             note(&path, std::fs::remove_dir_all(&path));
+        }
+        // A workflow run's own journal, outside the sessions folder.
+        if let Some(run) = crate::workflow_runs::journal::dir(self.paths.data_dir(), id) {
+            note(&run, std::fs::remove_dir_all(&run));
         }
         found
     }
@@ -1016,6 +1052,7 @@ impl DaemonState {
                 .is_capped()
                 .then_some(true),
             created_at: created_at(&self.journal_path(session.id())),
+            further_by_mode_only: self.further_by_mode_only(session.id()).then_some(true),
             reaches_further: self.session_reaches_further(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),
@@ -1290,6 +1327,8 @@ impl DaemonState {
                 fields.insert("pinned".into(), false.into());
                 fields.insert("forked_from".into(), id.into());
                 fields.remove("deferred_brief");
+                // The report is owed by the session it was forked from alone.
+                fields.remove("report_owed");
                 // The pull request belongs to the session it was bound to.
                 fields.remove("pull_request");
                 // So does the right to answer its requests: the creator's caller key.

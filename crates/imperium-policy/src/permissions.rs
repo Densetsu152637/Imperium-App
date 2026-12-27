@@ -290,13 +290,12 @@ impl SharedMode {
     }
 
     /// The mode calls are judged by: the session's own, except that an unapproved plan review
-    /// holds it at `plan` (`dont_ask`, as strict, stays).
+    /// holds it at `plan`, `dont_ask` included: that mode runs whatever an allow rule covers.
     pub fn get(&self) -> PermissionMode {
-        let stored = self.stored();
-        if self.plan_held() && stored != PermissionMode::DontAsk {
+        if self.plan_held() {
             return PermissionMode::Plan;
         }
-        stored
+        self.stored()
     }
 
     /// The session's own mode, whatever the plan review gate holds it at.
@@ -2097,6 +2096,7 @@ pub(crate) const FLOOR_PATHS: &[&str] = &[
     // The encrypted secret file used where there is no OS keychain, and its scratch files
     // (`secrets.key` is already covered by `*.key`).
     "secrets.enc",
+    "secrets.key.new",
     "secrets.*.tmp",
     "secrets.lock",
     // Which secret store the daemon uses; the CLI follows it.
@@ -3148,6 +3148,14 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_review_holds_a_dont_ask_session_at_plan() {
+        let mode = SharedMode::default();
+        mode.set(PermissionMode::DontAsk);
+        mode.require_plan_review();
+        assert_eq!(mode.get(), PermissionMode::Plan);
+    }
+
+    #[test]
     fn deny_rules_and_the_safety_floor_win_in_every_mode() {
         for mode in PermissionMode::ALL {
             for kind in [
@@ -3205,6 +3213,7 @@ mod tests {
         for file in [
             "secrets.enc",
             "secrets.key",
+            "secrets.key.new",
             "secrets.lock",
             "secrets.backend",
             "secrets.0a1b2c3d4e5f6071.tmp",

@@ -11,10 +11,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use imperium_config::HardwareLockMode;
 use imperium_engine::RunNow;
 use tokio::time::Instant;
 
-use super::lease::Held;
+use super::lease::{Held, Lease};
 use super::{Deferred, Scheduler, announce, lock};
 use crate::DaemonState;
 
@@ -37,6 +38,8 @@ struct Block {
 pub(super) struct Admitted<'a> {
     slots: &'a Slots,
     run_id: String,
+    /// A person released it while it was held back.
+    pub(super) released: bool,
     /// The GPU lease of a run on a local model.
     lease: Option<Held<'a>>,
 }
@@ -76,6 +79,15 @@ impl Slots {
     }
 }
 
+/// The block of another program's hardware lease, if one holds this run back.
+fn leased(lease: &Lease, mode: HardwareLockMode, local: bool) -> Option<Block> {
+    let shown = format!("hardware busy: {}", lease.busy(mode, local)?);
+    Some(Block {
+        skipped: shown.clone(),
+        shown,
+    })
+}
+
 impl Scheduler {
     fn block(&self, daemon: &DaemonState, ask: &Ask<'_>) -> Option<Block> {
         let settings = daemon.settings();
@@ -86,12 +98,8 @@ impl Scheduler {
             });
         }
         let mode = settings.scheduler.hardware_lock;
-        if let Some(holder) = self.lease.busy(mode, ask.local) {
-            let shown = format!("hardware busy: {holder}");
-            return Some(Block {
-                skipped: shown.clone(),
-                shown,
-            });
+        if let Some(block) = leased(&self.lease, mode, ask.local) {
+            return Some(block);
         }
         let max = settings.scheduler.max_running as usize;
         match self.slots.claim(ask.run_id, ask.id, max) {
@@ -112,6 +120,7 @@ impl Scheduler {
         let mut admitted = Admitted {
             slots: &self.slots,
             run_id: ask.run_id.to_string(),
+            released: false,
             lease: None,
         };
         let release = Arc::new(RunNow::default());
@@ -122,13 +131,14 @@ impl Scheduler {
                 break;
             };
             if since.elapsed() >= ask.limit {
-                lock(&self.deferred).remove(ask.id);
+                lock(&self.deferred).remove(ask.run_id);
                 return Err(block.skipped);
             }
             if shown.as_ref() != Some(&block.shown) {
                 lock(&self.deferred).insert(
-                    ask.id.to_string(),
+                    ask.run_id.to_string(),
                     Deferred {
+                        id: ask.id.to_string(),
                         reason: block.shown.clone(),
                         run_now: Arc::clone(&release),
                     },
@@ -143,8 +153,9 @@ impl Scheduler {
             tokio::time::sleep(POLL.min(ask.limit.saturating_sub(since.elapsed()))).await;
         }
         if shown.is_some() {
-            lock(&self.deferred).remove(ask.id);
+            lock(&self.deferred).remove(ask.run_id);
         }
+        admitted.released = release.released();
         let mode = daemon.settings().scheduler.hardware_lock;
         admitted.lease = self.lease.hold(mode, ask.local);
         Ok(admitted)
@@ -165,8 +176,28 @@ mod tests {
         drop(Admitted {
             slots: &slots,
             run_id: "a-1".into(),
+            released: false,
             lease: None,
         });
         assert!(slots.claim("c-1", "c", 2).is_ok());
+    }
+
+    #[test]
+    fn another_programs_lease_defers_a_run_and_says_whose() {
+        let root = tempfile::tempdir().unwrap();
+        let record = root.path().join("v2/leases/0");
+        std::fs::create_dir_all(&record).unwrap();
+        let fixture = include_str!("../../tests/fixtures/lease-v2/exclusive.json");
+        std::fs::write(record.join("lease.json"), fixture).unwrap();
+        // The fixture's reference clock, and a holder process that is there.
+        let lease = Lease::new(
+            Some(root.path().into()),
+            |_| Some(("tool.exe".into(), 1_000)),
+            || 1_700_000_100_000,
+        );
+        let block = leased(&lease, HardwareLockMode::Read, false).expect("held back");
+        assert_eq!(block.shown, "hardware busy: gpu profiling");
+        assert_eq!(block.skipped, block.shown);
+        assert!(leased(&lease, HardwareLockMode::Off, false).is_none());
     }
 }

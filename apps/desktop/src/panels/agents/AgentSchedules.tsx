@@ -1,9 +1,10 @@
 // The recurring work of one persistent agent, on its page: the scheduled tasks that send it a
 // prompt, with the last run's outcome, and a form to add one.
 
+import { useReportDraft } from "../../environments/window/drafts";
 import { useCallback, useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
-import type { EnvironmentAgent, ScheduleListResult, ScheduleRow } from "@imperium/protocol";
+import type { EnvironmentAgent, ScheduleListResult, ScheduleRow, ScheduleTaskFields } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
 import { wideningCaller } from "../../daemon/userCall";
@@ -30,14 +31,14 @@ export function lastRunText(row: ScheduleRow): string {
 }
 
 /** The task a new row of the form stores: it says nothing the agent's own settings decide. */
-export function newAgentTask(agent: Pick<EnvironmentAgent, "id">, environmentId: string, name: string, prompt: string, every: string) {
+export function newAgentTask(agent: Pick<EnvironmentAgent, "id">, environmentId: string, name: string, prompt: string, every: string): { task: ScheduleTaskFields } {
   return {
     task: {
       name: name.trim(),
       prompt: prompt.trim(),
       environment: environmentId,
       to_agent: agent.id,
-      triggers: [{ type: "every" as const, interval: every.trim() }],
+      triggers: [{ kind: "every", interval: every.trim() }],
     },
   };
 }
@@ -52,12 +53,14 @@ export function AgentSchedulesView({
   rows: ScheduleRow[];
   disabled?: boolean;
   error: string | null;
-  onAdd: (name: string, prompt: string, every: string) => void;
+  /** Resolves to whether it was added: the fields are then emptied. */
+  onAdd: (name: string, prompt: string, every: string) => void | Promise<boolean>;
   onRemove: (id: string) => void;
 }) {
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [every, setEvery] = useState("1d");
+  useReportDraft("schedule", name.trim() !== "" || prompt.trim() !== "");
   return (
     <section aria-label="Scheduled work">
       <h4>Scheduled work</h4>
@@ -84,7 +87,11 @@ export function AgentSchedulesView({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          onAdd(name, prompt, every);
+          void Promise.resolve(onAdd(name, prompt, every)).then((added) => {
+            if (added !== true) return;
+            setName("");
+            setPrompt("");
+          });
         }}
       >
         <label>
@@ -130,14 +137,21 @@ export function AgentSchedules({
   useEffect(() => {
     void load().catch(report);
   }, [load]);
-  const change = (method: string, params: unknown) => {
-    if (!client) return;
+  const change = (method: string, params: unknown): Promise<boolean> => {
+    if (!client) return Promise.resolve(false);
     setBusy(true);
     setError(null);
-    void wideningCaller(client)
+    return wideningCaller(client)
       .call(method, params)
-      .then(load)
-      .catch(report)
+      .then(async () => {
+        // Made: a listing that then fails must not keep the form filled for a second try.
+        await load().catch(report);
+        return true;
+      })
+      .catch((failure: unknown) => {
+        report(failure);
+        return false;
+      })
       .finally(() => setBusy(false));
   };
   return (
@@ -146,7 +160,7 @@ export function AgentSchedules({
       disabled={disabled || busy}
       error={error}
       onAdd={(name, prompt, every) => change("schedules.create", newAgentTask(agent, environmentId, name, prompt, every))}
-      onRemove={(id) => change("schedules.delete", { id })}
+      onRemove={(id) => void change("schedules.delete", { id })}
     />
   );
 }

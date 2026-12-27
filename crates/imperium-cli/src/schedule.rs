@@ -193,43 +193,17 @@ fn task_fields(given: ScheduleFields) -> anyhow::Result<ScheduleTaskFields> {
 
 /// The task `schedule add --to-agent` stores: the prompt, delivered to the agent with `id` in
 /// `environment`. Flags the agent's own settings decide are sent on, and the daemon refuses them.
-fn agent_task(fields: ScheduleFields, environment: String, id: String) -> ScheduleTaskFields {
-    let tz = fields.tz;
-    let mut triggers: Vec<ScheduleTrigger> = fields
-        .cron
-        .into_iter()
-        .map(|expression| ScheduleTrigger::Cron {
-            expression,
-            tz: tz.clone(),
-        })
-        .collect();
-    triggers.extend((fields.every.into_iter()).map(|interval| ScheduleTrigger::Every { interval }));
-    triggers.extend(
-        fields
-            .at
-            .into_iter()
-            .map(|time| ScheduleTrigger::At { time }),
-    );
-    if fields.on_daemon_start {
-        triggers.push(ScheduleTrigger::OnDaemonStart);
-    }
-    let folders: Vec<String> = fields
-        .folders
-        .iter()
-        .map(|folder| folder.display().to_string())
-        .collect();
-    ScheduleTaskFields {
-        name: fields.name,
-        prompt: fields.prompt,
-        environment: Some(environment),
-        triggers: Some(triggers),
-        folders: (!folders.is_empty()).then_some(folders),
-        profile: fields.profile,
-        model: fields.model,
-        mode: fields.mode,
-        to_agent: Some(id),
-        ..ScheduleTaskFields::default()
-    }
+fn agent_task(
+    mut fields: ScheduleFields,
+    environment: String,
+    id: String,
+) -> anyhow::Result<ScheduleTaskFields> {
+    // The agent is set on what the file and the flags say, as for any other task.
+    fields.agent = None;
+    let mut task = task_fields(fields)?;
+    task.environment = Some(environment);
+    task.to_agent = Some(id);
+    Ok(task)
 }
 
 /// `schedule add --to-agent`: stores recurring work for a persistent agent.
@@ -244,7 +218,7 @@ pub fn add_for_agent(fields: ScheduleFields) -> anyhow::Result<()> {
         let (mut client, _) = connect().await?;
         let environment_id = crate::env::resolve(&mut client, &env).await?.id;
         let agent = crate::env::resolve_agent(&mut client, &environment_id, &agent).await?;
-        let task = agent_task(fields, environment_id, agent.id);
+        let task = agent_task(fields, environment_id, agent.id)?;
         let made = client
             .call::<ScheduleCreate>(ScheduleCreateParams { task })
             .await?;
@@ -476,7 +450,7 @@ mod tests {
             every: vec!["6h".into()],
             ..Default::default()
         };
-        let task = super::agent_task(fields, "e1".into(), "a1".into());
+        let task = super::agent_task(fields, "e1".into(), "a1".into()).expect("a task");
         assert_eq!(task.to_agent.as_deref(), Some("a1"));
         assert!(task.folders.is_none() && task.profile.is_none() && task.permission.is_none());
         assert_eq!(task.triggers.map(|triggers| triggers.len()), Some(1));

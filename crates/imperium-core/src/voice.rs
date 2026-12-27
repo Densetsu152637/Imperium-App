@@ -135,7 +135,7 @@ pub(crate) fn check_language(
 pub(crate) fn status(state: &DaemonState) -> VoiceStatusResult {
     let settings = state.settings();
     let voice = &settings.voice;
-    let local = voice.transcription == VoiceTranscription::Local;
+    let local = runs_locally(&settings);
     let model = if local {
         model_name(&voice.local)
     } else {

@@ -435,7 +435,7 @@ async fn generate(
                         source: state.budgets().source_of(session_id),
                         spec: model.spec.clone(),
                         tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                        cost_usd: usage.cost(None),
+                        cost_usd: usage.cost(model.pricing.as_ref()),
                         currency: usage.charged.map(|c| c.currency.code().to_string()),
                         ..Default::default()
                     },

@@ -1,0 +1,13 @@
+.doctrine/protected-paths
+crates/imperium-policy/src/auto_scope/forms/proofs.rs
+crates/imperium-policy/tests/screen_properties.rs
+crates/imperium-policy/tests/screen_windows_oracle.rs
+crates/imperium-policy/tests/auto_corpus.rs
+crates/imperium-policy/tests/auto_corpus/**
+crates/imperium-policy/tests/auto_corpus_v2.rs
+crates/imperium-policy/tests/auto_corpus_v2/**
+crates/imperium-policy/fuzz/**
+crates/imperium-remote-proto/fuzz/**
+scripts/ci/kani-mutants.sh
+scripts/ci/kani-guard.sh
+scripts/ci/test-kani-guard.sh

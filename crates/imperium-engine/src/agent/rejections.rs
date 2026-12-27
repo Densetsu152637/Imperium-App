@@ -157,7 +157,7 @@ impl Agent {
             .find(|entry| entry.model.spec == spec)
             .map(|entry| entry.model.clone())?;
         let stays = found.local
-            || (!self.model.local
+            || (!self.model.on_own_computers()
                 && (self.labelled | self.shared.labels_of(&self.id)) == 0
                 && !self.shared.keeps_agent_off(&self.id, &found.spec));
         let affordable = self.shared.budget_gate.as_ref().is_none_or(|gate| {
@@ -237,12 +237,12 @@ impl Agent {
             tools: if own { self.tool_names() } else { Vec::new() },
             mode: self.workspace.permissions().mode(),
             local: if own {
-                self.model.local
+                self.model.on_own_computers()
             } else {
                 self.shared
                     .agents
                     .model(task)
-                    .is_some_and(|model| model.local)
+                    .is_some_and(|model| model.on_own_computers())
             },
         };
         match self.shared.escalation.offer(&state) {

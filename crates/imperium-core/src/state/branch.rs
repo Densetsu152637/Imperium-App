@@ -100,7 +100,17 @@ impl DaemonState {
             Some(at) => imperium_engine::plan_branch(&journal, at as usize)?,
             None => imperium_engine::plan_branch_at_end(&journal)?,
         };
-        let raw = std::fs::read_to_string(&journal)
+        // Every segment, with the label [`imperium_engine::journal_events`] counts first when
+        // a part is missing, so that the events count alike.
+        let (bytes, complete) = imperium_engine::journal_bytes(&journal)
+            .map_err(|error| format!("could not read the session's journal: {error}"))?;
+        let mut whole = if complete {
+            Vec::new()
+        } else {
+            imperium_engine::missing_part_line()
+        };
+        whole.extend(bytes);
+        let raw = String::from_utf8(whole)
             .map_err(|error| format!("could not read the session's journal: {error}"))?;
         let (prefix, ends) = journal_prefix(&raw, plan.events);
         if ends.len() != plan.events {
@@ -204,6 +214,8 @@ impl DaemonState {
             };
             for key in [
                 "deferred_brief",
+                // The report is owed by the session branched from alone.
+                "report_owed",
                 "forked_from",
                 "archived",
                 "archived_at",
@@ -526,6 +538,14 @@ impl DaemonState {
                 "session {} is not part of comparison {}",
                 params.session_id, params.comparison_id
             ));
+        }
+        // All or nothing: one that runs on another computer cannot be archived.
+        if let Some(why) = members
+            .iter()
+            .filter(|id| **id != params.session_id && self.session(id).is_some())
+            .find_map(|id| self.handover_refusal(id))
+        {
+            return Err(why);
         }
         // The winner may have been archived by an earlier pick; keeping it runs it again.
         if self.session(&params.session_id).is_none() {

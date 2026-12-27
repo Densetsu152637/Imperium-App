@@ -261,7 +261,9 @@ impl DaemonState {
             return None;
         }
         let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
-        let message_id = session.reserve_message_id();
+        // The id says the daemon wrote it. It is journalled, so it stays so after a restart,
+        // and a turn on it may not use the user's signed-in browser.
+        let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
         self.approvals().mark_unattended(session.id(), &message_id);
         session
             .send_from(message_id, text, sender.to_string())

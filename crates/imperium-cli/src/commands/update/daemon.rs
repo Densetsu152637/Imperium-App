@@ -1,10 +1,11 @@
 //! The local daemon around a swap: snapshot, stop, start and health check.
 
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use imperium_cli::client::launch::Launch;
 use imperium_config::Paths;
 use imperium_protocol::methods::{Shutdown, ShutdownParams, SystemHandoff, SystemHandoffParams};
 
@@ -111,11 +112,12 @@ impl Daemon for Local {
     fn start(&mut self, dir: &Path) -> anyhow::Result<()> {
         // By path, not from `current_exe`: the running program has been renamed aside.
         let program = dir.join(format!("imperium-core{}", std::env::consts::EXE_SUFFIX));
-        let mut child = Command::new(&program)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        // Started as every client starts it, but kept running without one.
+        let mut launch = Launch::shared(program.clone(), None);
+        launch.args.clear();
+        launch.log = Some(self.paths.data_dir().join("imperium-core.log"));
+        let mut child = launch
+            .spawn_child()
             .with_context(|| format!("could not start {}", program.display()))?;
         let result = wait_healthy(&self.paths, &mut child);
         if result.is_err() {

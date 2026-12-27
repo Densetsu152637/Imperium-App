@@ -96,25 +96,34 @@ impl Grants {
             .collect()
     }
 
-    /// `bytes` without any held value, plain, base64 or URL-encoded.
-    pub(super) fn redact_bytes(&self, mut bytes: Vec<u8>) -> Vec<u8> {
+    /// `bytes` without any held value, plain, base64 or URL-encoded. `None` while a granted
+    /// value is not held: what cannot be redacted must not be stored or sent.
+    pub(super) fn redact_bytes(&self, bytes: Vec<u8>) -> Option<Vec<u8>> {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for (_, value) in &held.values {
-            for form in forms(&value.0) {
-                bytes = replaced(bytes, &form);
-            }
+        if held.values.is_empty() && !held.names.is_empty() {
+            return None;
         }
-        bytes
+        Some(without(&held, bytes))
     }
 
+    /// [`Self::redact_bytes`] for text, which is withheld whole when it cannot be redacted.
     pub(super) fn redact(&self, text: &str) -> String {
-        String::from_utf8_lossy(&self.redact_bytes(text.as_bytes().to_vec())).into_owned()
+        match self.redact_bytes(text.as_bytes().to_vec()) {
+            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            None => "[withheld: the lease ran out]".to_string(),
+        }
     }
 
     /// Redacts every string of an event.
     pub(super) fn redact_json(&self, value: &mut serde_json::Value) {
         match value {
-            serde_json::Value::String(text) => *text = self.redact(text),
+            // The held values only: an event's own words must survive a lapsed lease, and what a
+            // command or the model wrote went through `redact` before it got here.
+            serde_json::Value::String(text) => {
+                let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let bytes = without(&held, text.as_bytes().to_vec());
+                *text = String::from_utf8_lossy(&bytes).into_owned();
+            }
             serde_json::Value::Array(items) => items.iter_mut().for_each(|v| self.redact_json(v)),
             serde_json::Value::Object(map) => map.values_mut().for_each(|v| self.redact_json(v)),
             _ => {}
@@ -179,6 +188,16 @@ fn replaced(bytes: Vec<u8>, needle: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `bytes` without any value `held` holds.
+fn without(held: &Held, mut bytes: Vec<u8>) -> Vec<u8> {
+    for (_, value) in &held.values {
+        for form in forms(&value.0) {
+            bytes = replaced(bytes, &form);
+        }
+    }
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +231,8 @@ mod tests {
         assert!(grants.holds("sentinel-123"));
         grants.clear();
         assert!(!grants.holds("sentinel-123"));
+        assert_eq!(grants.redact_bytes(b"sentinel-123".to_vec()), None);
+        assert!(!grants.redact("sentinel-123").contains("sentinel"));
         assert!(grants.set(&[]).is_err());
         grants.set(&[grant("A_KEY", "sentinel-123")]).unwrap();
         assert!(grants.holds("sentinel-123"));

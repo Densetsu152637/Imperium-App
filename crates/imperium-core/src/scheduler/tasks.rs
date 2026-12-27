@@ -1,5 +1,6 @@
 //! Starting stored tasks: their triggers, what was missed, and the session a run is.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
     ScheduleTrigger, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
-use imperium_protocol::session::{SessionEvent, SessionStatus};
+use imperium_protocol::session::{SessionEvent, SessionStatus, StopCause};
 
 use super::auto::{
     AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, RunBudget, TOO_MANY_DENIALS, Waiting,
@@ -141,16 +142,34 @@ impl Scheduler {
             for due in dues.iter().take(skipped) {
                 self.skip(daemon, &task.id, "schedule", *due, "missed");
             }
-            if spent(&task, now)
-                && let Err(error) = self.tasks.enable(daemon.environments(), &task.id, false)
-            {
-                tracing::warn!(schedule = %task.id, %error, "could not switch off the schedule");
-            }
-            if !run.is_empty() {
-                self.start_task(daemon, task, "schedule", run, false);
+            // A spent task is switched off once its run begins (`switch_off_spent`), so that
+            // a restart while it waits still makes it up; at once when none waits.
+            let id = task.id.clone();
+            let done = spent(&task, now);
+            let started = !run.is_empty() && self.start_task(daemon, task, "schedule", run, false);
+            if done && !started {
+                self.switch_off(daemon, &id);
             }
         }
         soonest
+    }
+
+    fn switch_off(&self, daemon: &DaemonState, id: &str) {
+        if let Err(error) = self.tasks.enable(daemon.environments(), id, false) {
+            tracing::warn!(schedule = %id, %error, "could not switch off the schedule");
+        }
+    }
+
+    /// Switches off the stored task of a scheduled launch once it has no time left.
+    pub(super) fn switch_off_spent(&self, daemon: &DaemonState, launch: &super::Launch) {
+        if launch.trigger == "schedule"
+            && matches!(launch.job, super::Job::Task(_))
+            && let Some(task) = self.tasks.get(&launch.id)
+            && task.enabled
+            && spent(&task, Local::now())
+        {
+            self.switch_off(daemon, &launch.id);
+        }
     }
 
     pub(super) fn run_task_now(
@@ -243,7 +262,7 @@ impl Scheduler {
     /// The session of one run. The task is read again and asked for again: it may have been
     /// changed while the run waited.
     pub(super) async fn run_task(
-        &self,
+        self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
         launched: &ScheduleTask,
         run_id: &str,
@@ -270,11 +289,12 @@ impl Scheduler {
             return deliver_to_agent(daemon, &task, agent_id).await;
         }
         // It may have changed while the run waited.
-        if let Some(workflow) = &task.workflow {
-            let current = super::package_hash(daemon, &workflow.name, &task.environment);
-            if current.is_none() || current != workflow.package_hash {
-                return Outcome::new("failed", PACKAGE_CHANGED.into());
-            }
+        if let Some(why) = self.stale_package(daemon, &task) {
+            return refused(why);
+        }
+        // The approval says worktree; without one the run would edit the user's checkout.
+        if task.worktree.enabled && daemon.worktrees_off() {
+            return refused(super::WORKTREES_OFF.into());
         }
         let permission = match task.permission {
             SchedulePermission::Default => PermissionMode::Default,
@@ -343,6 +363,10 @@ impl Scheduler {
             ..SessionOptions::default()
         };
         let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));
+        let spent_by = SpendingEntry {
+            spending: &self.spending,
+            session: std::sync::Mutex::new(None),
+        };
         // An `auto` run's gate, which every call of every agent of the session passes.
         let gate = auto.then(|| {
             Arc::new(ScheduledRun::new(
@@ -353,15 +377,22 @@ impl Scheduler {
             ))
         });
         // What holds every run's session before its first turn.
-        let mut hold = |session: &Arc<Session>| -> Result<(), Outcome> {
+        #[allow(
+            clippy::result_large_err,
+            reason = "the run's outcome is returned once, not propagated in a hot path"
+        )]
+        let hold = |session: &Arc<Session>| -> Result<(), Outcome> {
             *lock(slot) = Some(Arc::clone(session));
+            // Its budget and its stop live in this daemon: a restart cuts the turn off.
+            session.keep_turns(false);
             session.restrict_allows(&task.allow);
             if let Some(gate) = &gate {
                 session.set_scheduled(Arc::clone(gate));
             }
             let session_id = session.id().to_string();
             lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
-            lock(&self.spending).insert(session_id, Arc::clone(&budget));
+            lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
+            *lock(&spent_by.session) = Some(session_id);
             crate::budgets::check(daemon, session.id(), false)
                 .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
         };
@@ -442,12 +473,20 @@ impl Scheduler {
                     _ => {}
                 }
             });
+        let queued = || {
+            task.workflow.is_some()
+                && daemon
+                    .workflow_runs
+                    .run(&session_id, None)
+                    .is_some_and(|run| run.status == WorkflowStatus::Queued)
+        };
         let halt = watch_run(
             &session,
             &pending,
             gate.as_deref(),
             limit,
             pause_limit,
+            queued,
             |waiting| {
                 let status = match waiting {
                     Waiting::NeedsYou => "needs_you",
@@ -511,6 +550,21 @@ impl Scheduler {
     }
 }
 
+/// Takes a run's budget off its session when the run is over, also when its future is dropped:
+/// what the user does in the session afterwards is not the run's.
+struct SpendingEntry<'a> {
+    spending: &'a std::sync::Mutex<HashMap<String, Arc<RunBudget>>>,
+    session: std::sync::Mutex<Option<String>>,
+}
+
+impl Drop for SpendingEntry<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = lock(&self.session).take() {
+            lock(self.spending).remove(&session);
+        }
+    }
+}
+
 /// Cancels, when dropped before the turn ended, the turn a task's message started and takes the
 /// message out of the queue.
 struct AgentTurn {
@@ -519,25 +573,36 @@ struct AgentTurn {
 }
 
 impl AgentTurn {
-    fn waiting(&self) -> bool {
-        let queued = self.session.queue(None).unwrap_or_default();
-        queued.iter().any(|message| message.id == self.message_id)
-    }
-
     fn running(&self) -> bool {
         self.session.turn_message().as_deref() == Some(self.message_id.as_str())
+    }
+
+    /// Returns once the message is neither waiting nor running. It must look so twice: between
+    /// leaving the queue and being named as the turn's message it is in neither.
+    async fn ended(&self) {
+        let mut absent = 0;
+        while absent < 2 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            absent = if self.session.message_pending(&self.message_id) {
+                0
+            } else {
+                absent + 1
+            };
+        }
     }
 }
 
 impl Drop for AgentTurn {
     fn drop(&mut self) {
-        if self.waiting() {
-            let _ = self.session.remove_queued(None, &self.message_id);
-        }
-        if self.running() {
-            let _ = self
-                .session
-                .cancel_agent(imperium_protocol::session::ROOT_AGENT);
+        self.session.withdraw_message(&self.message_id);
+        if self.running()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            // `cancel_agent` cannot reach the root: its turn is cancelled as a turn.
+            let session = Arc::clone(&self.session);
+            runtime.spawn(async move {
+                let _ = session.cancel_turn(StopCause::Other).await;
+            });
         }
     }
 }
@@ -570,7 +635,7 @@ async fn deliver_to_agent(
         "Schedule {} of {} fired: {}",
         task.name, env.name, task.prompt
     );
-    let message_id = session.reserve_message_id();
+    let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
     let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
     let turn = AgentTurn {
         session: Arc::clone(&session),
@@ -584,15 +649,12 @@ async fn deliver_to_agent(
     }
     if held {
         // It runs when the agent is resumed, under the same hold.
-        std::mem::forget(turn);
         return Outcome {
             delivery: Some(RunOutcome::Held),
             ..Outcome::new("completed", "held for the stopped agent".into())
         };
     }
-    while turn.waiting() || turn.running() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    turn.ended().await;
     Outcome {
         delivery: Some(RunOutcome::Delivered),
         session_id: Some(session.id().to_string()),

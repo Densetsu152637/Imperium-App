@@ -58,7 +58,7 @@ mod lean;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
-mod memory;
+pub(crate) mod memory;
 mod move_check;
 mod notes;
 mod parallel;
@@ -93,7 +93,9 @@ pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence}
 pub(crate) use catalog::{test_call, test_proxied};
 pub(crate) use compaction::MAX_LOCAL_SUMMARY_REPLY;
 use delegation::*;
-pub(crate) use delegation::{cancel_subagent, resume_subagent, resume_subagent_as};
+pub(crate) use delegation::{
+    cancel_subagent, resume_subagent, resume_subagent_as, resume_subagent_held,
+};
 pub(crate) use delegation::{report_schema_supported, unmatched_report};
 pub(crate) use fork::run_fork;
 use memory::*;
@@ -1115,17 +1117,7 @@ impl Agent {
     }
 
     fn emit(&self, event: SessionEvent) {
-        // Counted here rather than by a listener, which may lag the next call.
-        if let SessionEvent::ModelCallCompleted {
-            usage, cost_usd, ..
-        } = &event
-            && let Some(gate) = &self.shared.budget_gate
-        {
-            gate.used(
-                usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                cost_usd.unwrap_or(0.0),
-            );
-        }
+        self.shared.count_call(&event);
         // A question's fork shows its tool calls and nothing else of its turn.
         if self.fork.is_some() && !fork::forwarded(&event) {
             return;

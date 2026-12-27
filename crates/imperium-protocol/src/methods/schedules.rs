@@ -356,6 +356,10 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<SessionMode>,
+    /// Takes the stored mode away: an absent `mode` leaves it as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub clear_mode: bool,
     /// `auto` for a new task that names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -559,6 +563,11 @@ pub struct ApprovalInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::session::Question>>", optional)]
     pub questions: Vec<crate::session::Question>,
+    /// Only the computer may answer this request: a paired phone is refused either way. Set by
+    /// `approvals.list`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub computer_only: bool,
 }
 
 /// `approvals.list`: pending approval requests.

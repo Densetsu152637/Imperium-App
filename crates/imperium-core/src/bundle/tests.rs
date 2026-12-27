@@ -664,7 +664,7 @@ fn a_bundle_over_its_limits_is_refused_before_anything_is_written() {
             ..LIMITS
         },
     ] {
-        let refused = bundle(&world.state, &params(), limits).unwrap_err();
+        let refused = bundle(&world.state, &params(), limits, true).unwrap_err();
         assert!(
             matches!(
                 refused,
@@ -687,7 +687,7 @@ fn a_bundle_over_its_limits_is_refused_before_anything_is_written() {
         bundle_bytes: 499,
         ..LIMITS
     };
-    let refused = bundle(&world.state, &params(), limits).unwrap_err();
+    let refused = bundle(&world.state, &params(), limits, true).unwrap_err();
     assert!(matches!(refused, BundleError::TooLarge(..)), "{refused}");
 }
 
@@ -705,7 +705,7 @@ fn a_full_folder_refuses_a_new_bundle_and_says_how_to_make_room() {
             ..LIMITS
         },
     ] {
-        let refused = bundle(&world.state, &params(), limits).unwrap_err();
+        let refused = bundle(&world.state, &params(), limits, true).unwrap_err();
         assert!(
             matches!(refused, BundleError::FolderFull { .. }),
             "{refused}"
@@ -721,7 +721,7 @@ fn a_full_folder_refuses_a_new_bundle_and_says_how_to_make_room() {
         folder_files: 1,
         ..LIMITS
     };
-    assert!(bundle(&world.state, &params(), limits).is_ok());
+    assert!(bundle(&world.state, &params(), limits, true).is_ok());
 }
 
 #[test]
@@ -1343,4 +1343,26 @@ fn signing_on_a_read_only_store_writes_nothing() {
     );
     world.assert_no_file();
     assert_eq!(std::fs::read_dir(secrets.path()).unwrap().count(), 0);
+}
+
+/// The journal holds a digest for a labelled reply; the conversation and agent files hold its text.
+#[test]
+fn a_labelled_conversation_is_left_out_of_the_bundle() {
+    let world = World::new(Session {
+        events: vec![event(json!({"type": "conversation_labelled",
+                                  "conversation": 0, "message": 1, "labels": 1}))],
+        conversation: json!([{"role": "assistant", "content": "the private phrase"}]),
+        agent: json!({"messages": [{"role": "assistant", "content": "the private phrase"}]}),
+        ..Session::default()
+    });
+    let made = world.bundle(&params()).unwrap();
+    for (name, bytes) in unzip(&made) {
+        assert_absent(&bytes, "the private phrase", &name);
+    }
+    assert!(
+        made.report
+            .artefacts
+            .iter()
+            .any(|artefact| artefact.name == "conversation.json" && !artefact.included)
+    );
 }

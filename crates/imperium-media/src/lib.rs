@@ -266,8 +266,7 @@ impl Media {
         {
             return Err(MediaError::Outside(path.into()));
         }
-        let file = root.join(relative);
-        let bytes = std::fs::read(&file).map_err(|error| MediaError::Io(path.into(), error))?;
+        let bytes = project_audio(root, path)?;
         let name = relative
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -382,6 +381,78 @@ fn save(
     Ok(format!("media/{file_name}"))
 }
 
+/// The most of an audio file that is read to be transcribed.
+const MAX_AUDIO_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The bytes of an audio file inside `root`: a link that leads outside it, anything but a
+/// regular file and anything that does not start like audio are not sent.
+fn project_audio(root: &Path, path: &str) -> Result<Vec<u8>, MediaError> {
+    use std::io::Read;
+    let io = |error| MediaError::Io(path.into(), error);
+    let root = root.canonicalize().map_err(io)?;
+    let file = root.join(path).canonicalize().map_err(io)?;
+    if !file.starts_with(&root) {
+        return Err(MediaError::Outside(path.into()));
+    }
+    let refused = |why: &str| MediaError::Service(format!("{path}: {why}"));
+    if !std::fs::metadata(&file).map_err(io)?.is_file() {
+        return Err(refused("not a file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&file)
+        .map_err(io)?
+        .take(MAX_AUDIO_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() as u64 > MAX_AUDIO_BYTES {
+        return Err(refused("the file is larger than 100 MiB"));
+    }
+    if !looks_like_audio(&bytes) {
+        return Err(refused("not an audio file"));
+    }
+    Ok(bytes)
+}
+
+/// Whether `bytes` start like a known audio container (WAV, MP3, AAC, Ogg, FLAC, MP4, WebM,
+/// AIFF, AMR).
+fn looks_like_audio(bytes: &[u8]) -> bool {
+    let at = |from: usize, mark: &[u8]| bytes.get(from..from + mark.len()) == Some(mark);
+    at(0, b"RIFF") && at(8, b"WAVE")
+        || at(0, b"ID3")
+        || matches!(bytes, [0xff, second, ..] if second & 0xe0 == 0xe0)
+        || at(0, b"OggS")
+        || at(0, b"fLaC")
+        || at(4, b"ftyp")
+        || at(0, b"\x1a\x45\xdf\xa3")
+        || at(0, b"FORM")
+        || at(0, b"#!AMR")
+}
+
+#[cfg(test)]
+mod transcribe_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_audio_file_inside_the_project_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("ok.mp3"), b"ID3\x04rest").unwrap();
+        std::fs::write(root.join("text.mp3"), b"-----BEGIN KEY-----").unwrap();
+        assert!(project_audio(&root, "ok.mp3").is_ok());
+        assert!(project_audio(&root, "text.mp3").is_err());
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.path().join("out.mp3"), b"ID3\x04").unwrap();
+            std::os::unix::fs::symlink(dir.path().join("out.mp3"), root.join("link.mp3")).unwrap();
+            assert!(matches!(
+                project_audio(&root, "link.mp3"),
+                Err(MediaError::Outside(_))
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,7 +476,7 @@ mod tests {
                 assert_eq!(body["size"], "512x256");
                 axum::Json(json!({"data": [{"b64_json": base64::engine::general_purpose::STANDARD.encode(PNG)}]}))
             }))
-            .route("/v1/audio/speech", post(|| async { vec![1u8, 2, 3] }))
+            .route("/v1/audio/speech", post(|| async { b"ID3\x01\x02\x03".to_vec() }))
             .route("/v1/audio/transcriptions", post(|| async { axum::Json(json!({"text": "hello world"})) })))
         .await;
         let service = |model: &str| Service {
@@ -446,7 +517,10 @@ mod tests {
             .speak(&http, root.path(), "Hello", None, Some("greeting"))
             .await
             .unwrap();
-        assert_eq!(std::fs::read(root.path().join(&audio)).unwrap(), [1, 2, 3]);
+        assert_eq!(
+            std::fs::read(root.path().join(&audio)).unwrap(),
+            b"ID3\x01\x02\x03"
+        );
         assert_eq!(
             media.transcribe(&http, root.path(), &audio).await.unwrap(),
             "hello world"

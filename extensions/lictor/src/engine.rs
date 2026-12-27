@@ -157,7 +157,8 @@ pub trait Surface {
 /// The user. Only Lictor's own window implements this outside tests; model output never does.
 pub trait Ask {
     fn consent(&mut self) -> bool;
-    fn confirm(&mut self, action_class: &str, role: &str, name: &str) -> bool;
+    /// `text` is what would be written, made ready to show.
+    fn confirm(&mut self, action_class: &str, role: &str, name: &str, text: Option<&str>) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,6 +306,34 @@ impl Observation {
 
 fn clip(s: &str) -> String {
     s.chars().take(MAX_TEXT).collect()
+}
+
+/// A value as the user is asked about it: what cannot be seen is written out, and a long one
+/// keeps its length, its start and its end.
+fn shown(text: &str) -> String {
+    const WHOLE: usize = 2_000;
+    const END: usize = 500;
+    let visible = |c: char| {
+        let hidden = c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        if hidden {
+            c.escape_default().to_string()
+        } else {
+            c.to_string()
+        }
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let part = |part: &[char]| part.iter().copied().map(visible).collect::<String>();
+    if chars.len() <= WHOLE {
+        return part(&chars);
+    }
+    format!(
+        "{}\n[... {} characters in all ...]\n{}",
+        part(&chars[..WHOLE - END]),
+        chars.len(),
+        part(&chars[chars.len() - END..])
+    )
 }
 
 pub struct Engine<S: Surface> {
@@ -477,12 +506,34 @@ impl<S: Surface> Engine<S> {
         }
         self.world(true)?;
         if p.action.consequential(seen) {
-            let yes = ask.confirm(p.action.class(), seen.role.name(), &clip(&seen.name));
+            let text = match &p.action {
+                Action::SetValue(text) => Some(shown(text)),
+                _ => None,
+            };
+            let yes = ask.confirm(
+                p.action.class(),
+                seen.role.name(),
+                &clip(&seen.name),
+                text.as_deref(),
+            );
             if !yes {
                 return Err(Refusal::Denied);
             }
             self.surface.refocus();
         }
         Ok((node.clone(), seen.clone()))
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::shown;
+
+    #[test]
+    fn a_value_is_shown_with_its_hidden_characters_written_out() {
+        assert_eq!(shown("a\nb\u{202e}c"), "a\\nb\\u{202e}c");
+        let long = format!("{}END", "x".repeat(3_000));
+        let seen = shown(&long);
+        assert!(seen.contains("3003 characters in all") && seen.ends_with("END"));
     }
 }

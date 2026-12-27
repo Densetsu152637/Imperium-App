@@ -139,6 +139,48 @@ pub struct HfFile {
     pub sha256: Option<String>,
 }
 
+/// `models.house`: the Princeps deployment model Imperium offers, if it offers one.
+#[derive(Debug)]
+pub struct ModelHouse;
+
+impl Method for ModelHouse {
+    const NAME: &'static str = "models.house";
+    type Params = ModelHouseParams;
+    type Result = ModelHouseStatus;
+}
+
+/// `models.install_house`: downloads that model into the download folder, hash-checked. The
+/// user's own call, as `models.download` is: never an agent, a mod or a paired phone.
+#[derive(Debug)]
+pub struct ModelInstallHouse;
+
+impl Method for ModelInstallHouse {
+    const NAME: &'static str = "models.install_house";
+    type Params = ModelHouseParams;
+    type Result = ModelHouseStatus;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelHouseParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelHouseStatus {
+    /// The approved package's name; `null` when none with a source exists, and then nothing
+    /// is offered.
+    pub name: Option<String>,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    /// What this computer or its settings lack; while any is listed it cannot be installed.
+    pub unmet: Vec<String>,
+    /// Its files are all there (their hashes are checked before each load).
+    pub installed: bool,
+    pub installing: bool,
+    /// Why the last install failed.
+    pub error: Option<String>,
+}
+
 /// `models.download`: starts downloading a model from Hugging Face into `models.download_dir`.
 /// The download runs in the background, reported by `models.download_progress`; once done the
 /// model is in `models.local`.

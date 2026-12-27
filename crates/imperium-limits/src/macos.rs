@@ -159,12 +159,23 @@ pub(crate) struct UnitOs {
 
 impl UnitOs {
     /// Stops the process group (the kernel signals all of it at once, a forking child included)
-    /// and waits until its leader shows stopped.
+    /// and every descendant that left it, and waits until each shows stopped. A stopped process
+    /// cannot fork, so a walk that finds nothing running has seen them all.
     pub(crate) fn freeze(&self, within: Duration) -> bool {
         let deadline = std::time::Instant::now() + within;
         loop {
             self.signal_group(Signal::STOP);
-            if bsd_info(self.pgid).is_some_and(|info| info.pbi_status == STOPPED) {
+            let mut all = true;
+            for pid in self.tree() {
+                if gone(pid) || bsd_info(pid).is_some_and(|info| info.pbi_status == STOPPED) {
+                    continue;
+                }
+                all = false;
+                if let Some(start) = started(pid) {
+                    signal_checked(pid, start, Signal::STOP);
+                }
+            }
+            if all && bsd_info(self.pgid).is_some_and(|info| info.pbi_status == STOPPED) {
                 return true;
             }
             if std::time::Instant::now() >= deadline {
@@ -175,7 +186,26 @@ impl UnitOs {
     }
 
     pub(crate) fn thaw(&self) {
+        for pid in self.tree() {
+            if let Some(start) = started(pid) {
+                signal_checked(pid, start, Signal::CONT);
+            }
+        }
         self.signal_group(Signal::CONT);
+    }
+
+    /// The group and the descendants of its members.
+    fn tree(&self) -> BTreeSet<i32> {
+        let mut queue = group_pids(self.pgid);
+        let mut set: BTreeSet<i32> = queue.iter().copied().collect();
+        while let Some(parent) = queue.pop() {
+            for child in child_pids(parent) {
+                if set.len() <= MAX_PIDS && set.insert(child) {
+                    queue.push(child);
+                }
+            }
+        }
+        set
     }
 
     fn signal_group(&self, signal: Signal) {

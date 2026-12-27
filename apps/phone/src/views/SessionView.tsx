@@ -102,7 +102,7 @@ function useFollowEnd(entries: readonly Entry[]) {
 const NO_ENTRIES: Entry[] = [];
 
 export function SessionView({ summary, client, interact, onBack }: { summary: SessionSummary; client: DaemonClient | null; interact: boolean; onBack: () => void }) {
-  const drive: Drive = interact && !summary.reaches_further && client ? { sessionId: summary.session_id, client } : null;
+  const drive: Drive = interact && (!summary.reaches_further || summary.further_by_mode_only) && client ? { sessionId: summary.session_id, client } : null;
   const [session, setSession] = useState<SessionState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // A refreshed list gives a new summary of the same session, which is no reason to start over.

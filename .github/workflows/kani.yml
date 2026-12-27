@@ -1,7 +1,7 @@
 name: Kani proofs
 
-# The Kani proofs of the command screen's form readers (crates/imperium-policy, the `proofs` module
-# of src/auto_scope/forms.rs) and their mutants, run by scripts/ci/kani-mutants.sh. A time-boxed
+# The Kani proofs of the command screen's form readers (crates/imperium-policy,
+# src/auto_scope/forms/proofs.rs) and their mutants, run by scripts/ci/kani-mutants.sh. A time-boxed
 # pilot: it informs and does not gate, so ci.yml's gate does not wait for it. It runs weekly, by
 # hand, and on a pull request that changes the proven code, the proofs or this check.
 #
@@ -15,6 +15,7 @@ on:
       - ".github/workflows/kani.yml"
       - "crates/imperium-policy/Cargo.toml"
       - "crates/imperium-policy/src/auto_scope/forms.rs"
+      - "crates/imperium-policy/src/auto_scope/forms/proofs.rs"
       - "crates/imperium-policy/src/auto_scope/words.rs"
       - "crates/imperium-policy/src/rules/paths.rs"
       - "scripts/ci/kani-mutants.sh"

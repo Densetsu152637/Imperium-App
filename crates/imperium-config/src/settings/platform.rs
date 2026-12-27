@@ -109,6 +109,9 @@ pub struct HandoverSettings {
     pub accept: bool,
     /// The second copy of the ownership marker, outside the data folder.
     pub marker_file: Option<PathBuf>,
+    /// Whether project files travel with a hand-over, apart from the conversation. Off until
+    /// reviewed.
+    pub files: bool,
 }
 
 /// `[tools.cas]`: the computer algebra tool.

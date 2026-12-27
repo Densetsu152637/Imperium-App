@@ -186,6 +186,10 @@ pub struct VoiceSpeakParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub personality: Option<String>,
+    /// The session the text is from: a labelled one is never sent to hosted speech.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -95,7 +95,7 @@ impl Loop<'_> {
         let next = if stopped || blocked {
             None
         } else {
-            queue.pop()
+            queue.pop_for_turn()
         };
         if let Some(message) = next {
             return Next::Message(message);
@@ -117,6 +117,7 @@ impl Loop<'_> {
             Some(Command::Message(message)) => {
                 // It may have been chosen while this waited.
                 self.apply_next_model(root);
+                queue.hold(&message);
                 Next::Message(message)
             }
             Some(Command::CancelTurn { cause, reply }) => Next::Cancel(cause, reply),
@@ -239,8 +240,8 @@ impl Loop<'_> {
         self.latch = latch;
     }
 
-    /// Saves the root's conversation.
-    pub(super) fn save(&self, root: &Agent, compacted: bool) {
+    /// Saves the root's conversation; whether it is on disk.
+    pub(super) fn save(&self, root: &Agent, compacted: bool) -> bool {
         save_messages(
             self.shared,
             &self.settings.journal_path,
@@ -248,7 +249,17 @@ impl Loop<'_> {
             root.messages(),
             root.spans(),
             compacted,
-        );
+        )
+    }
+
+    /// Saves the conversation at a turn's end. The turn's kept copy goes only once that
+    /// worked: else it is the only whole one on disk, and a restart takes it.
+    fn save_ended_turn(&self, root: &Agent) {
+        if self.save(root, false) {
+            self.shared.end_running_turn();
+        } else {
+            self.shared.leave_running_turn();
+        }
     }
 
     /// Runs one turn for `message`. `Err` is the reason the session must end.
@@ -314,7 +325,9 @@ impl Loop<'_> {
         // An unattended turn on a local model, and every turn of a deferrable session, waits for
         // its permit and keeps it until it ends.
         // Dropped on every way out of this function.
-        let _place = if priority.is_user() {
+        // A workflow's root only runs the program, and its agents are admitted one by one: a
+        // place it held while joining them would be one they could never get.
+        let _place = if priority.is_user() || shared.controls.workflow.get().is_some() {
             None
         } else {
             let seat = shared.controls.unattended_turns().and_then(|host| {
@@ -352,6 +365,9 @@ impl Loop<'_> {
                 None => None,
             }
         };
+        // A workflow's root only waits for its turn to begin: its agents are admitted one by
+        // one, and a place held by the root while it joins them would never come free.
+        let _place = _place.filter(|_| shared.controls.workflow.get().is_none());
         let prepared = match self
             .before_turn(
                 shared.prepare_prompt(text.clone(), user_typed),
@@ -405,6 +421,8 @@ impl Loop<'_> {
             Fit::Skip => return Ok(()),
             Fit::Stop => return Err("stopped"),
         }
+        // From here the turn is journalled: the message is no longer one that waits.
+        shared.inboxes.open(ROOT_AGENT).taken();
         if let Err(blocked) = root.could_take(&text) {
             shared.emitter.emit(
                 ROOT_AGENT,
@@ -421,8 +439,8 @@ impl Loop<'_> {
                     reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
                 },
             );
-            shared.controls.set_turn_message(None);
             shared.inboxes.open(ROOT_AGENT).push_front(waiting);
+            shared.controls.set_turn_message(None);
             self.set_latch(Some(Latch::of(shared, root, false)));
             return Ok(());
         }
@@ -467,7 +485,9 @@ impl Loop<'_> {
                 Err(()) => return Fit::Stop,
             };
             match settled {
-                Ok(Some(fit)) if fit.compaction.is_some() => self.save(root, true),
+                Ok(Some(fit)) if fit.compaction.is_some() => {
+                    self.save(root, true);
+                }
                 Ok(_) => {}
                 // The steps that need no model, which the turn takes before its first request,
                 // may still fit it; the check before the message is added says if they cannot.
@@ -494,7 +514,9 @@ impl Loop<'_> {
                 Err(()) => return Fit::Stop,
             };
             match fitted {
-                Ok(fit) if fit.compaction.is_some() => self.save(root, true),
+                Ok(fit) if fit.compaction.is_some() => {
+                    self.save(root, true);
+                }
                 Ok(_) => {}
                 Err(error) => shared.emitter.emit(
                     ROOT_AGENT,
@@ -672,6 +694,7 @@ impl Loop<'_> {
     fn cancel_unstarted(&self, text: &str, attachments: &[Attachment]) {
         let shared = self.shared;
         let cause = shared.controls.cancel_asked().unwrap_or_default();
+        shared.inboxes.open(ROOT_AGENT).taken();
         shared.emitter.emit(
             ROOT_AGENT,
             SessionEvent::TurnStarted {
@@ -705,8 +728,7 @@ impl Loop<'_> {
             },
         );
         shared.controls.set_turn_message(None);
-        self.save(root, false);
-        shared.end_running_turn();
+        self.save_ended_turn(root);
     }
 
     /// What follows every turn: it is saved and what it changed is recorded.
@@ -738,11 +760,10 @@ impl Loop<'_> {
                 );
             }
         }
-        self.save(root, false);
         // The turn's rounds were kept as it ran, to go on from after a restart. The conversation
         // just saved holds them all, so the copy goes; a restart between the two finds a copy
         // that is no newer than the conversation and leaves it out.
-        shared.end_running_turn();
+        self.save_ended_turn(root);
         // Whoever cancelled it hears of it once the conversation is saved.
         shared.controls.end_cancel(true);
         if let Some(checkpoints) = checkpoints {

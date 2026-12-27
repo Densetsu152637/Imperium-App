@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use imperium_media::attachments::{PDF_IMAGES, page_images, render, undescribed};
+use imperium_media::attachments::{PDF_IMAGES, page_images, pdf_text, render, undescribed};
 use imperium_media::pdf_draw::{self, DrawError, IMAGE_BYTES, LONG_SIDE, TIME_LIMIT};
 use imperium_protocol::session::{Attachment, AttachmentKind};
 
@@ -273,4 +273,60 @@ fn a_page_that_would_use_too_much_memory_ends_the_child_only() {
     // Whatever the renderer makes of it, this returns and the test process lives.
     let _ = pdf_draw::draw_pages(&pdf(&objects), &[1]);
     assert!(started.elapsed() < TIME_LIMIT * 2);
+}
+
+#[test]
+fn a_hostile_file_ends_reading_its_text_without_text() {
+    helper();
+    // The forms of the page that would take for ever, read for its text.
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] \
+          /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>"
+            .to_vec(),
+        stream("", b"/F Do"),
+    ];
+    for level in 0..8 {
+        let (resources, content) = if level == 7 {
+            (String::new(), "f ".repeat(20))
+        } else {
+            (
+                format!("/XObject << /F {} 0 R >>", 6 + level),
+                "/F Do ".repeat(20),
+            )
+        };
+        objects.push(stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 500 500] /Resources << {resources} >>"
+            ),
+            content.as_bytes(),
+        ));
+    }
+    let started = Instant::now();
+    let (text, _) = pdf_text(&pdf(&objects));
+    assert!(text.is_none_or(|text| text.trim().is_empty()));
+    assert!(started.elapsed() < TIME_LIMIT * 2);
+}
+
+#[test]
+fn a_form_that_draws_itself_ends_only_the_reading_child() {
+    helper();
+    let bytes = pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+           /Resources << /XObject << /F 5 0 R >> >> >>"
+            .to_vec(),
+        stream("", b"/F Do"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+             /Resources << /XObject << /F 5 0 R >> >>",
+            b"/F Do",
+        ),
+    ]);
+    let started = Instant::now();
+    let (text, _) = pdf_text(&bytes);
+    assert!(text.is_none_or(|text| text.trim().is_empty()));
+    assert!(started.elapsed() < TIME_LIMIT * 3);
 }

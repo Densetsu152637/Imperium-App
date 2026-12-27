@@ -4,6 +4,7 @@
 #![warn(unreachable_pub)]
 
 pub mod arbiter;
+pub(crate) mod archive;
 pub mod backend;
 pub mod calibration;
 pub mod caller;
@@ -19,11 +20,13 @@ pub mod gpu_profile;
 pub mod gpu_windows;
 pub mod hardware;
 pub mod hf;
+pub mod house;
 pub mod ledger;
 pub mod media_sidecar;
 pub mod moe_fit;
 pub mod monitor;
 pub mod ncm;
+pub mod ncm_release;
 pub mod ncm_runtime;
 pub mod planner;
 pub mod preflight;

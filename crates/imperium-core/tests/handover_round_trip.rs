@@ -242,10 +242,16 @@ async fn hand_over_and_back(tls: bool) {
     )
     .await;
     assert!(refused.is_err(), "home ran a session it handed over");
+    for method in [
+        "session.review_pull_request",
+        "session.declassify",
+        "workflows.run",
+    ] {
+        let refused = call(&mut connection, method, json!({"session_id": id})).await;
+        assert!(refused.unwrap_err().contains("runs on"), "{method}");
+    }
 
-    // Home stops; the far side goes on by itself.
-    drop(connection);
-    drop(state);
+    // The far side goes on by itself.
     let far_session = far_state.session(&id).expect("the session runs there");
     let prompt = format!("far-only words and {far_secret}");
     common::events::finish_turn(&far_session, &prompt).await;
@@ -255,8 +261,7 @@ async fn hand_over_and_back(tls: bool) {
         "a secret went over"
     );
 
-    let state = daemon(home.path(), &model, false, "");
-    let mut connection = common::rpc::user_connection(&state, PROTOCOL_VERSION.minor);
+    // The same daemon brings it back, with the session still loaded.
     let back = call(
         &mut connection,
         "handover.bring_back",
@@ -271,6 +276,15 @@ async fn hand_over_and_back(tls: bool) {
         Vec::<PathBuf>::new(),
         "a secret came back"
     );
+    assert!(state.session(&id).is_some(), "it is loaded at home again");
+    // A second hand-over waits for the first copy to be closed, which therefore still can be.
+    let again = call(
+        &mut connection,
+        "handover.start",
+        json!({"session_id": id, "remote": "srv", "files": false, "token": preview["token"]}),
+    )
+    .await;
+    assert!(again.unwrap_err().contains("close the copy"));
     let closed = call(
         &mut connection,
         "handover.close",
@@ -314,6 +328,8 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
     }
     let bytes = std::fs::read(bundle["file"]["path"].as_str().unwrap()).unwrap();
     let put = HandoverPutParams {
+        files: false,
+        left_out: Vec::new(),
         session_id: id.clone(),
         epoch: 1,
         offset: 0,

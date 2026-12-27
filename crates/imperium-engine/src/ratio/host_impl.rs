@@ -92,6 +92,7 @@ impl Host for RatioHost {
             let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
             for batch in texts.chunks(EMBED_BATCH) {
                 self.admit(&frame, &entry)?;
+                let started = std::time::Instant::now();
                 let reply = imperium_models::embed::embed(
                     &entry.model.endpoint,
                     &entry.model.model,
@@ -108,6 +109,18 @@ impl Host for RatioHost {
                     };
                     usage.charge(&entry.spec, &used);
                 }
+                // The session's budgets and the usage page count it as any other model call.
+                let reported = imperium_api::Usage {
+                    prompt_tokens: reply.prompt_tokens,
+                    ..imperium_api::Usage::default()
+                };
+                (entry.calls.emit)(entry.calls.runtime.completed(
+                    &entry.model,
+                    &reported,
+                    started,
+                    None,
+                    None,
+                ));
                 if reply.vectors.len() != batch.len() {
                     return Err(failed("the embedding reply is short".to_owned()));
                 }

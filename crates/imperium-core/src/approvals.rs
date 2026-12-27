@@ -220,6 +220,7 @@ impl Approvals {
                     .map(|wait| (Local::now() + wait).to_rfc3339())
             }),
             questions: card.questions,
+            computer_only: false,
         };
         // The pet is told the request's id, or the session it stands for, and nothing it says.
         let pet = daemon
@@ -387,7 +388,12 @@ impl Approvals {
         };
         let key = (session_id.to_string(), turn);
         let turns = self.turns();
-        !turns.steered.contains(&key) && (review || turns.unattended.contains(&key))
+        // The id of a daemon's message says so by itself: the notes above are lost with a
+        // restart, the id is not.
+        !turns.steered.contains(&key)
+            && (review
+                || turns.unattended.contains(&key)
+                || imperium_engine::is_daemon_turn(&key.1))
     }
 
     /// Keeps what the user said with a decline for the call that waits for the card `id`.
@@ -753,6 +759,16 @@ mod agent_cards {
         assert!(approvals.expiring().is_empty(), "no work is left");
         assert_eq!(approvals.respond_with(id, true, None), Ok(false));
         assert!(answer.try_recv() != Ok(true));
+    }
+
+    #[test]
+    fn a_daemon_message_is_unattended_without_a_note() {
+        let home = tempfile::tempdir().unwrap();
+        let approvals = Approvals::load(home.path());
+        let id = imperium_engine::daemon_turn_id("q7");
+        assert!(approvals.is_unattended("A", Some(id.clone()), false));
+        approvals.user_steered("A", Some(id.clone()));
+        assert!(!approvals.is_unattended("A", Some(id), false));
     }
 
     #[test]

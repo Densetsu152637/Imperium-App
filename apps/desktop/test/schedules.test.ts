@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ScheduleRow, ScheduleRunRecord } from "@imperium/protocol";
+import type { ScheduleRow, ScheduleRunRecord, ScheduleTask } from "@imperium/protocol";
 
 import { callGated, GATED_METHODS } from "../src/daemon/userCall.ts";
-import { draftOf, fieldsOf, grantLines, needingYou, panelState, PERMISSIONS, statusText } from "../src/schedules/model.ts";
+import { draftOf, fieldsOf, grantLines, needingYou, panelState, PERMISSIONS, statusText, taskFields } from "../src/schedules/model.ts";
 
 const row = (extra: Partial<ScheduleRow> = {}): ScheduleRow => ({
   id: "t1",
@@ -66,4 +66,31 @@ test("create, approve and pause-all are made through the app's own connection", 
     await callGated(own, method, {}, bridge, "token");
   }
   assert.deepEqual(made, ["runtime_user_call schedules.create", "runtime_user_call schedules.approve", "runtime_user_call schedules.kill_switch"]);
+});
+
+test("the review shows every workflow and agent field an approval covers", () => {
+  const task = {
+    permission: "auto",
+    allow: [],
+    folders: [],
+    budget: {},
+    triggers: [],
+    worktree: { enabled: false },
+    notify: [],
+    workflow: { name: "w", args: { goal: "X" }, hosted_strong: true, max_agents: 5, package_hash: "abc123" },
+    to_agent: "a1",
+  } as unknown as ScheduleTask;
+  const shown = taskFields(task).map(([, value]) => value).join("\n");
+  for (const value of ['"goal": "X"', "yes", "5", "abc123", "a1"]) assert.ok(shown.includes(value), value);
+  assert.ok(grantLines(task).some((line) => line.includes("a1")));
+});
+
+test("an emptied folder box and a default mode are sent, so the stored ones do not stay", () => {
+  const fields = fieldsOf({ ...draftOf(undefined, "e"), folders: "", mode: "" });
+  assert.deepEqual(fields.folders, []);
+  assert.equal(fields.clear_mode, true);
+});
+
+test("a hosted strong model is named in the grant", () => {
+  assert.match(grantLines({ workflow: { name: "std:x", hosted_strong: true } }).join("\n"), /hosted model/);
 });

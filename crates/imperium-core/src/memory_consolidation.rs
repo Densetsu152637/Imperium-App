@@ -108,30 +108,63 @@ async fn complete(
     } else {
         (model.endpoint.clone(), None)
     };
-    let client = ChatClients::default()
+    let mut client = ChatClients::default()
         .build(&model.kind, &reqwest::Client::new(), endpoint)
         .ok_or("no client for this kind of model")?;
+    // A hosted model is sent no stored secret, as in every other call to one.
+    if !model.local {
+        let secrets = crate::export::redaction::SessionSecrets {
+            state: state.me.clone(),
+            session_id: PROPOSALS.to_string(),
+        };
+        client = imperium_engine::hosted_client(client, &model.spec, Arc::new(secrets), None);
+    }
     let messages = [ChatMessage::user(prompt.to_string())];
     let max_tokens = lease
         .as_ref()
         .and_then(|lease| lease.max_tokens)
         .map_or(REPLY_TOKENS, |cap| cap.min(REPLY_TOKENS));
+    // Held against the Imperium Cloud caps like any other call, which also blocks it when the
+    // limits cannot be read.
+    let held = crate::cloud::caps::reserve(
+        state,
+        PROPOSALS,
+        &model.spec,
+        serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
+        Some(max_tokens),
+    )?;
     let request = ChatRequest {
         model: &model.model,
         messages: &messages,
         tools: &[],
         slot: lease.as_ref().and_then(|lease| lease.slot),
-        max_tokens: Some(max_tokens),
+        max_tokens: held.max_tokens.or(Some(max_tokens)),
         effort: None,
     };
     let seam = imperium_models::RequestSeam {
         thinking_off: model.local,
         ..imperium_models::RequestSeam::default()
     };
+    // A call to an Imperium Cloud model is held against the caps like any other.
+    let held = crate::cloud::caps::reserve(
+        state,
+        PROPOSALS,
+        &model.spec,
+        serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
+        request.max_tokens,
+    )
+    .map_err(|stop| stop.to_string())?;
     let completion = client
         .stream_seam(request, &seam, &mut |_| {})
         .await
         .map(|sent| sent.completion);
+    if let Some(hold) = held.hold {
+        let charged = match &completion {
+            Ok(done) => done.usage.and_then(|usage| usage.charged),
+            Err(error) => error.charged(),
+        };
+        crate::cloud::caps::release(state, hold, charged.map(|charged| charged.micro));
+    }
     drop(lease);
     if !model.local {
         let (usage, unknown) = match &completion {
@@ -154,7 +187,7 @@ async fn complete(
                     agent_id: None,
                     unattended: true,
                     tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                    cost_usd: usage.cost(None),
+                    cost_usd: usage.cost(model.pricing.as_ref()),
                     currency: usage.charged.map(|c| c.currency.code().to_string()),
                 },
                 None,

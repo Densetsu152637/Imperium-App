@@ -1,10 +1,10 @@
 //! `memory.history`, `memory.show`, `memory.restore` and `memory.history_purge` (MG/5). The
 //! user's own calls: `access.rs` refuses them for phone and remote clients.
 
+use imperium_memory::Store;
 use imperium_memory::change::By;
 use imperium_memory::environment::{EnvironmentMemory, FILE_NAME, sections};
 use imperium_memory::overlay::{Overlay, Waiting};
-use imperium_memory::{Scope, Store};
 use imperium_protocol::methods::{
     Accepted, MemoryConsolidate, MemoryHistory, MemoryHistoryPurge, MemoryHistoryResult,
     MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayApplyResult, MemoryOverlayChange,

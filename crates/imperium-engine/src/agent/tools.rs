@@ -1558,7 +1558,9 @@ impl Agent {
                 if self.fork.is_some() {
                     return finish(false, fork::ask_refusal(&summary));
                 }
-                if decision == Decision::Run {
+                // The hook's demand is the user's to answer: no classifier, session allowance
+                // or pre-approval does it for them.
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
                     decision = Decision::Ask { sticky: false };
                 }
             }
@@ -1653,7 +1655,7 @@ impl Agent {
                             || (floored
                                 && imperium_policy::permissions::user_only_call(kind, &target)),
                         ask_site.clone().map(site_ask),
-                        gated,
+                        gated || hook_asked,
                     )
                     .await
                 && {
@@ -1752,7 +1754,7 @@ impl Agent {
         arguments: &str,
         judged: Option<&SiteCheck>,
     ) -> Result<(), String> {
-        let now = provider.check_live(name, arguments).await?.site;
+        let now = provider.check_site(name, arguments).await?;
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         match (judged, now) {
             (
@@ -1788,9 +1790,15 @@ impl Agent {
         for (index, (name, arguments)) in items.iter().enumerate() {
             let number = index + 1;
             let outcome = match self.gate_item(provider, name, arguments).await {
-                Ok(()) => authority::call(provider, context, name, arguments)
-                    .await
-                    .map(|output| output.text),
+                Ok(()) => {
+                    let (ok, text) = match authority::call(provider, context, name, arguments).await
+                    {
+                        Ok(output) => (true, output.text),
+                        Err(error) => (false, error),
+                    };
+                    let text = self.after_tool(name, arguments, ok, text).await;
+                    if ok { Ok(text) } else { Err(text) }
+                }
                 Err(why) => Err(why),
             };
             match outcome {
@@ -1816,6 +1824,19 @@ impl Agent {
         name: &str,
         arguments: &str,
     ) -> Result<(), String> {
+        // An action of a batch is a call of its own to the user's hooks too.
+        let hook_asked = match self.before_tool(name, arguments).await {
+            Hooked::Blocked(why) => return Err(why),
+            Hooked::Rewrite(_) => {
+                return Err(
+                    "a hook changes this action's arguments, which it cannot do inside \
+                            a batch: make the call on its own"
+                        .into(),
+                );
+            }
+            Hooked::Ask => true,
+            Hooked::Run | Hooked::Allowed(_) => false,
+        };
         let LiveCheck { check, site, fresh } = provider.check_live(name, arguments).await?;
         let summary = self.annotate(check.summary.clone());
         let judged = self.workspace.permissions().judge(
@@ -1850,10 +1871,13 @@ impl Agent {
             }
             _ => {}
         }
-        if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
+        // A hook's question is the user's to answer, in every mode.
+        floored |= hook_asked;
+        if (ask_site.is_some() || hook_asked || (check.ask && !full)) && decision == Decision::Run {
             decision = Decision::Ask { sticky: false };
         }
         let asked_anyway = ask_site.is_some()
+            || hook_asked
             || (matches!(decision, Decision::Ask { .. })
                 && (floored || rule == Some(RuleAction::Ask)));
         let mut judged_write = None;
@@ -3284,13 +3308,15 @@ impl Agent {
             return finish(false, fork::ask_refusal(&summary));
         }
         let mut decision = decision;
+        let mut hook_asked = false;
         match self.before_tool(tool, &hook_arguments).await {
             Hooked::Run => {}
             Hooked::Ask => {
                 if self.fork.is_some() {
                     return finish(false, fork::ask_refusal(&summary));
                 }
-                if decision == Decision::Run {
+                hook_asked = true;
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
                     decision = Decision::Ask { sticky: false };
                 }
             }
@@ -3364,8 +3390,8 @@ impl Agent {
                 return finish(false, refusal);
             }
             if gate != AutoGate::Allowed
-                && let approval = self
-                    .approve_decided(
+                && let (approval, _) = self
+                    .approve_site(
                         tool,
                         &target,
                         &gate.question(&summary),
@@ -3385,6 +3411,8 @@ impl Agent {
                             && (matches!(&target, Target::Path { absolute, .. }
                                 if imperium_policy::permissions::project_extension_file(absolute))
                                 || imperium_policy::permissions::user_only_call(kind, &target)),
+                        None,
+                        hook_asked,
                     )
                     .await
                 && !self.auto_answered(&gate, &approval)
@@ -4070,6 +4098,12 @@ impl Agent {
         let request_id = shared.broker.next_request_id();
         let mut answer = shared.plan_reviews.register(request_id);
         let mut stop = shared.controls.stop_signal();
+        // A call dropped while it waits (a script's wall clock) still withdraws the card.
+        let withdraw = WithdrawReview {
+            shared: Arc::clone(&shared),
+            agent_id: self.id.clone(),
+            request_id,
+        };
         self.emit(SessionEvent::PlanReviewRequested {
             request_id,
             plan: truncate(&plan, crate::plan_review::PLAN_CHARS),
@@ -4080,8 +4114,7 @@ impl Agent {
             Ok(_) = stop.wait_for(|stopped| *stopped) => None,
             answer = &mut answer => answer.ok(),
         };
-        shared.plan_reviews.cancel(request_id);
-        self.emit(SessionEvent::PlanReviewResolved { request_id });
+        drop(withdraw);
         let Some(answer) = answered else {
             return Err("the review ended without an answer: nothing was approved".into());
         };
@@ -4089,6 +4122,22 @@ impl Agent {
             self.workspace.permissions().plan_gate().approve_plan();
         }
         Ok(answer.reply())
+    }
+}
+
+/// Takes a plan review back and says so, however the wait for it ends.
+struct WithdrawReview {
+    shared: Arc<crate::session::Shared>,
+    agent_id: String,
+    request_id: u64,
+}
+
+impl Drop for WithdrawReview {
+    fn drop(&mut self) {
+        let request_id = self.request_id;
+        self.shared.plan_reviews.cancel(request_id);
+        let resolved = SessionEvent::PlanReviewResolved { request_id };
+        self.shared.emitter.emit(&self.agent_id, resolved);
     }
 }
 

@@ -59,7 +59,7 @@ impl Drop for PetWait {
 
 /// Imperium's mascot. Its package ships once the owner has approved the art; until then this
 /// id is not installed and the first pet is shown.
-pub const MASCOT_PET: &str = "galea";
+pub(crate) const MASCOT_PET: &str = "galea";
 
 /// Which installed pet shows: `chosen` (`pets.pet`), else the mascot, else the first.
 fn default_pet<'a>(

@@ -211,6 +211,14 @@ impl Runs {
         lock(&self.records).get(id).cloned()
     }
 
+    /// Lets go of the run of session `id`, so that nothing writes its journal again.
+    pub(crate) fn forget(&self, id: &str) {
+        let record = lock(&self.records).remove(id);
+        if let Some(record) = record {
+            lock(&record).journal = None;
+        }
+    }
+
     pub(crate) fn add(&self, record: Record) {
         let id = record.run.session_id.clone();
         lock(&self.records).insert(id, Arc::new(Mutex::new(record)));
@@ -350,12 +358,22 @@ impl DaemonState {
                 let Some(next) = queue.pop_front() else {
                     return;
                 };
+                let mut waited = None;
                 if let Some(record) = self.workflow_runs.get(next.session.id()) {
-                    lock(&record).run.status = WorkflowStatus::Running;
+                    let mut record = lock(&record);
+                    if record.run.status == WorkflowStatus::Queued {
+                        waited = Some(record.run.workflow.clone());
+                    }
+                    record.run.status = WorkflowStatus::Running;
                 }
-                next
+                (next, waited)
             };
+            let (next, waited) = next;
             let id = next.session.id().to_string();
+            // A run that was shown as queued is told to have started.
+            if let Some(workflow) = waited {
+                self.workflow_report(&id, WorkflowEvent::RunStarted { workflow });
+            }
             self.mark_workflow(&id, WorkflowStatus::Running);
             // Its wall time starts now, not when it was asked for.
             next.guard.start();
@@ -373,6 +391,13 @@ impl DaemonState {
                 self.end_workflow(&next.session, WorkflowStatus::Failed);
             }
         }
+    }
+
+    /// Whether run `id` is queued or going.
+    pub(crate) fn workflow_is_live(&self, id: &str) -> bool {
+        self.workflow_runs
+            .get(id)
+            .is_some_and(|record| live(lock(&record).run.status))
     }
 
     /// An agent of run `id` waits for the lease `holder` has, or (`None`) got it.
@@ -436,21 +461,27 @@ impl DaemonState {
         };
         self.journal_update(&id, |header| header.status = status);
         // Nothing starts and no call is made from here on, then the agents are reported and
-        // cancelled. A completed run's agents are done with.
-        if status != WorkflowStatus::Completed {
+        // cancelled. A completed run may leave agents its root never waited for: nothing would
+        // count or time their calls any more, so they are stopped too.
+        let left = if status == WorkflowStatus::Completed {
+            session.end_workflow_agents();
+            session.close_workflow();
+            WorkflowStatus::Stopped
+        } else {
             lock(&self.workflow_runs.queue).retain(|pending| pending.session.id() != id);
             session.cancel_workflow();
-            for agent in agents {
-                self.workflow_report(
-                    &id,
-                    WorkflowEvent::AgentFinished {
-                        agent_id: agent,
-                        status,
-                        tokens: 0,
-                        cost_usd: None,
-                    },
-                );
-            }
+            status
+        };
+        for agent in agents {
+            self.workflow_report(
+                &id,
+                WorkflowEvent::AgentFinished {
+                    agent_id: agent,
+                    status: left,
+                    tokens: 0,
+                    cost_usd: None,
+                },
+            );
         }
         self.workflow_report(&id, WorkflowEvent::RunFinished { status });
         if let Some(parent) = parent.and_then(|parent| self.session(&parent)) {

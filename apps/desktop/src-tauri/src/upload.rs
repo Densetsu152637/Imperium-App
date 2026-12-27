@@ -95,7 +95,7 @@ impl Uploads {
 /// The size of a regular file; a link, a directory, a device or a pipe has none.
 fn regular_size(path: &Path) -> Option<u64> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
-    metadata.is_file().then(|| metadata.len())
+    metadata.is_file().then_some(metadata.len())
 }
 
 /// Records a drop on a window attached to a server, for the page to take.

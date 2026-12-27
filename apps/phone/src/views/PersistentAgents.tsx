@@ -45,7 +45,7 @@ export function AgentList({ agents, approve, resume, onAct }: { agents: AgentRow
         return (
           <li key={`${agent.environment_id}/${agent.id}`} className="card row">
             <span className="row-title">
-              {agent.name} · {agent.environment_name}
+              {agent.name} Â· {agent.environment_name}
             </span>
             <Badge tone="neutral">{STATE_TEXT[agent.status] ?? agent.status}</Badge>
             {agent.reason && <span className="row-detail">{agent.reason}</span>}

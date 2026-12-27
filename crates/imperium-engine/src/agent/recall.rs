@@ -210,7 +210,7 @@ impl Agent {
                 ));
             }
         }
-        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.sort_by_key(|item| std::cmp::Reverse(item.0));
         let all = items.len();
         let items: Vec<Item> = items
             .into_iter()
