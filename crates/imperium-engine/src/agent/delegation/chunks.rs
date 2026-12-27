@@ -146,7 +146,6 @@ impl Agent {
         // An id as long as the store's, so the estimate is that of the real handle.
         Cow::Owned(handle_message("a0000-0000", text))
     }
-    }
 
     /// Whether `text` is past the share of the window that makes it an artefact: only the root
     /// can chunk, so only its inputs are.
