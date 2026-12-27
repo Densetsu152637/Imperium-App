@@ -3007,3 +3007,5 @@ the offered list (asked once a turn) and refuses it, `deny` refuses a call. The 
 `profile`, for calls from the model, `run_script`, `run_harness`, MCP tools and Ratio tool calls alike.
 A subagent passes its own gate, every delegator's and the session's. A gate that fails, or one of a
 delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.
+
+Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.

@@ -127,7 +127,7 @@ function ApprovalCardView({
       )}
       <p className="approval-card-summary">{summary}</p>
       {command && (
-        <pre className="approval-card-command">
+        <pre className="approval-card-command" tabIndex={0}>
           <code>{command}</code>
         </pre>
       )}

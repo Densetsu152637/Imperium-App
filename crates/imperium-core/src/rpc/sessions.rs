@@ -1,7 +1,10 @@
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
+use imperium_protocol::session::{
+    PermissionDecision, PermissionOption, SessionDeclassify, SessionDeclassifyChallenge,
+    SessionDeclassifyChallengeResult, SessionEvent,
+};
 
 use super::pull_requests::forbidden;
 
@@ -16,6 +19,47 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
+            // Synchronous: a challenge belongs to this connection. The desktop app only, so no
+            // command line, paired device, agent's process or unattended work can lift labels.
+            SessionDeclassifyChallenge::NAME => {
+                call::<SessionDeclassifyChallenge>(c.params.take(), |params| {
+                    self.require_desktop_app_for(
+                        "declassify a conversation",
+                        "declassify a conversation",
+                    )?;
+                    self.session(&params.session_id)?;
+                    let (challenge, expires_ms) = self
+                        .declassify_challenges
+                        .issue(&params.session_id, imperium_api::time::unix_ms());
+                    Ok(SessionDeclassifyChallengeResult {
+                        challenge,
+                        expires_ms,
+                    })
+                })
+            }
+            SessionDeclassify::NAME => {
+                call_later::<SessionDeclassify, _>(c.params.take(), c.later, |params| {
+                    let admitted = self
+                        .require_desktop_app_for(
+                            "declassify a conversation",
+                            "declassify a conversation",
+                        )
+                        .and_then(|()| {
+                            self.declassify_challenges
+                                .redeem(
+                                    &params.challenge,
+                                    &params.session_id,
+                                    imperium_api::time::unix_ms(),
+                                )
+                                .map_err(forbidden)
+                        })
+                        .and_then(|()| self.session(&params.session_id));
+                    async move {
+                        admitted?.declassify().await.map_err(forbidden)?;
+                        Ok(Accepted::default())
+                    }
+                })
+            }
             SessionCreate::NAME => self.dispatch_create_session(c),
             SessionPrepareEnvelope::NAME => self.dispatch_prepare_envelope(c),
             SessionEvalCreate::NAME => call::<SessionEvalCreate>(c.params.take(), |params| {

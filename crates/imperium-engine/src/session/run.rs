@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Why a declassification is refused while the conversation is in use.
+const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";
+
 /// How a turn that was running when the daemon stopped is failed.
 const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
 
@@ -549,6 +552,9 @@ pub(super) fn serve_busy(
         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
             let _ = reply.send(Err(SwitchError::Busy));
         }
+        Some(Command::Declassify { reply }) => {
+            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
+        }
         Some(Command::SetHarness { reply, .. }) => {
             let _ = reply.send(Err(SwitchError::Busy));
         }
@@ -654,6 +660,9 @@ pub(super) async fn run_bridged_calls(
                         }
                         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
                             let _ = reply.send(Err(SwitchError::Busy));
+                        }
+                        Some(Command::Declassify { reply }) => {
+                            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
                         }
                         Some(Command::ApplyNextModel) => {}
                         Some(Command::SetHarness { reply, .. }) => {
@@ -779,6 +788,9 @@ pub(super) async fn wait_for_model(
             }
             Command::Compact { reply } => {
                 let _ = reply.send(Err(SwitchError::NoModel));
+            }
+            Command::Declassify { reply } => {
+                let _ = reply.send(Err("this session has no model yet".into()));
             }
             Command::RunTool(run) => bridge.finish(
                 &run.id,

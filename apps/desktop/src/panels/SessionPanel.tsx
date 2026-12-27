@@ -48,6 +48,8 @@ import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
 import { PlanView } from "./SessionEntries";
+import { HarnessInspector } from "./HarnessInspector";
+import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
 
@@ -193,6 +195,17 @@ export function SessionPanel(props: SessionPanelProps) {
         archived={archived}
         client={client}
       />
+
+      <LabelledBanner
+        key={sessionId}
+        sessionId={sessionId}
+        labelled={session.labelled}
+        onBranch={archived ? undefined : props.onBranch}
+      />
+
+      {client && session.summary.harness && session.summary.harness.name !== "native" && (
+        <HarnessInspector key={`harness-${sessionId}`} sessionId={sessionId} harness={session.summary.harness.name} client={client} />
+      )}
 
       {session.plan && <PlanView plan={session.plan} />}
 
