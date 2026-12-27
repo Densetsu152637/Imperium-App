@@ -63,6 +63,7 @@ async fn mcp_server(label: &'static str) -> String {
 
 fn server(name: &str, url: String) -> ServerSpec {
     ServerSpec {
+        cap_class: None,
         caps: Default::default(),
         read_only: Vec::new(),
         name: name.into(),

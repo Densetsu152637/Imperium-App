@@ -266,6 +266,81 @@ async fn a_fork_bomb_is_stopped_at_its_cap() {
     probe.wait_empty().await;
 }
 
+fn lookup_spec(caps: Caps) -> UnitSpec {
+    UnitSpec {
+        class: Class::Lookup,
+        ..spec(caps)
+    }
+}
+
+/// A `lookup` unit's memory spin and fork attempt are stopped at its caps (smaller here than
+/// the class's own, so the probes' ceilings stay above them), and a unit started afterwards
+/// runs normally.
+#[tokio::test]
+async fn a_lookup_unit_is_stopped_at_its_caps_and_the_next_one_runs() {
+    let _serial = SERIAL.lock().await;
+    let Some(limits) = limits("lookup") else {
+        return;
+    };
+    let memory = Caps {
+        memory_bytes: Some(128 * MIB),
+        ..Caps::default()
+    };
+    let mut probe = Probe::start(
+        &limits,
+        lookup_spec(memory),
+        &["alloc", "32", "512", "--pause-ms", "50"],
+    );
+    let ending = probe.ended(Duration::from_secs(60)).await;
+    assert!(
+        matches!(
+            ending,
+            Ending::Limited {
+                limit: Limit::Memory,
+                ..
+            }
+        ),
+        "not stopped by its cap: {ending:?}; printed {:?}",
+        probe.lines()
+    );
+    probe.wait_empty().await;
+
+    let (forks, limit, ceiling) = if cfg!(target_os = "linux") {
+        (
+            Caps {
+                tasks: Some(16),
+                ..Caps::default()
+            },
+            Limit::Tasks,
+            "64",
+        )
+    } else {
+        (
+            Caps {
+                processes: Some(4),
+                ..Caps::default()
+            },
+            Limit::Processes,
+            "16",
+        )
+    };
+    let mut probe = Probe::start(&limits, lookup_spec(forks), &["fork", ceiling]);
+    let ending = probe.ended(Duration::from_secs(60)).await;
+    assert!(
+        matches!(ending, Ending::Limited { limit: stopped, .. } if stopped == limit),
+        "not stopped by its cap: {ending:?}; printed {:?}",
+        probe.lines()
+    );
+    probe.wait_empty().await;
+
+    let mut probe = Probe::start(&limits, lookup_spec(memory), &["sleep", "1"]);
+    let ending = probe.ended(Duration::from_secs(60)).await;
+    assert!(
+        matches!(ending, Ending::Exited(status) if status.success()),
+        "a new unit did not run: {ending:?}"
+    );
+}
+
 /// A four-thread spin under a 25% cap uses at most 35% of the machine, measured as the
 /// unit's own CPU time. Where the mechanism cannot cap CPU, the cap is reported as not enforced.
 #[tokio::test]

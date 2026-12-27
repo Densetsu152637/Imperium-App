@@ -283,6 +283,7 @@ mod tests {
             name: name.into(),
             description: "test".into(),
             servers: vec![ServerSpec {
+                cap_class: None,
                 caps: Default::default(),
                 read_only: Vec::new(),
                 name: format!("{name}_server"),

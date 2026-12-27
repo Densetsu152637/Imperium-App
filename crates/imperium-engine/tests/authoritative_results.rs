@@ -402,6 +402,7 @@ async fn claiming_server() -> String {
 #[tokio::test]
 async fn a_mark_claimed_by_an_mcp_server_is_ignored() {
     let servers = McpTools::new(vec![ServerSpec {
+        cap_class: None,
         caps: Default::default(),
         name: "words".into(),
         launch: Launch::Http {

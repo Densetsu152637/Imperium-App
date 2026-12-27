@@ -218,6 +218,7 @@ async fn run(options: Options) -> Outcome {
             reasoning: None,
         }),
         tools: vec![Arc::new(McpTools::new(vec![ServerSpec {
+            cap_class: None,
             caps: Default::default(),
             read_only: Vec::new(),
             name: "w".into(),

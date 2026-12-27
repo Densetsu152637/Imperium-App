@@ -15,6 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 fn spec(name: &str, url: String, allow: &[&str], sampling: bool) -> ServerSpec {
     ServerSpec {
+        cap_class: None,
         caps: Default::default(),
         read_only: Vec::new(),
         name: name.into(),
