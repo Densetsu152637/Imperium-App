@@ -169,9 +169,11 @@ impl Shared {
     /// no task of theirs asks for an exception; a subagent's own is in its record
     /// ([`Shared::keeps_agent_off`]).
     pub(crate) fn keeps_off(&self, model: &str) -> bool {
-        if !self.local_session() {
-            return false;
-        }
+        self.local_session() && self.is_hosted(model)
+    }
+
+    /// Whether `model` (a table id or spec) runs on someone else's machine.
+    fn is_hosted(&self, model: &str) -> bool {
         match self
             .catalog
             .iter()
@@ -188,11 +190,6 @@ impl Shared {
     /// Why the session may not switch to `target` now: it is local and a subagent the user did
     /// not pick a model for still runs on a hosted one.
     pub(crate) fn hosted_subagent_in_the_way(&self, target: &ResolvedModel) -> Option<String> {
-        let hosted = |spec: &str| {
-            self.catalog
-                .iter()
-                .any(|row| row.model.spec == spec && row.location == Location::Cloud)
-        };
         if !target.local {
             return None;
         }
@@ -202,7 +199,7 @@ impl Shared {
             .find(|running| {
                 running.agent_id != ROOT_AGENT
                     && running.status == AgentStatus::Running
-                    && hosted(&running.model)
+                    && self.is_hosted(&running.model)
                     && !self.agents.chose(&running.agent_id, &running.model)
             })
             .map(|running| format!("{} ({})", running.agent_id, running.model))
