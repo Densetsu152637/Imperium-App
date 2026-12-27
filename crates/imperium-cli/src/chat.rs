@@ -1391,14 +1391,22 @@ impl Chat {
             | SessionEvent::PermissionResolved { .. }
             | SessionEvent::PlanReviewRequested { .. }
             | SessionEvent::PlanReviewResolved { .. } => {}
-            // Escalation's ledger and life cycle; a notice tells of a takeover, and there is no
-            // view of the rest yet.
+            // A model's words: printed as plain text, control characters dropped.
+            SessionEvent::EscalationQuestion(asked) => {
+                println!("\n{tag}Consul asks: {}", plain(&asked.question));
+            }
+            SessionEvent::EscalationHandback(back) => {
+                let status = serde_json::to_value(back.status).unwrap_or_default();
+                println!(
+                    "\n{tag}note: Consul handed the task back: {}",
+                    status.as_str().unwrap_or("done")
+                );
+            }
+            // Escalation's ledger; a notice tells of a takeover or a skip.
             SessionEvent::AgentRejected { .. }
             | SessionEvent::CriticStarted { .. }
             | SessionEvent::CriticVerdict { .. }
             | SessionEvent::EscalationTakeover(_)
-            | SessionEvent::EscalationHandback(_)
-            | SessionEvent::EscalationQuestion(_)
             | SessionEvent::EscalationSkipped(_) => {}
         }
     }
@@ -2301,6 +2309,24 @@ fn choose_answer(question: &Question, input: &str) -> String {
         .and_then(|number| question.options.get(number.checked_sub(1)?))
         .cloned()
         .unwrap_or_else(|| input.to_string())
+}
+
+/// `text` with no control characters but line breaks, so it cannot drive the terminal.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect()
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn markup_stays_text_and_escapes_are_dropped() {
+        assert_eq!(
+            super::plain("**a** [b](http://x)\u{1b}[2J"),
+            "**a** [b](http://x)[2J"
+        );
+    }
 }
 
 #[cfg(test)]

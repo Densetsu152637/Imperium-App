@@ -494,6 +494,14 @@ function applyToEntries(
         message: `Continued ${tasks[event.task_id]?.title ?? event.task_id} on ${shown(event.model)}: ${event.text.split("\n")[0]}`,
       });
       break;
+    // A takeover and a skip already come with the engine's own notice. The question is a
+    // model's words: a notice shows it as plain text.
+    case "escalation_question":
+      next.push({ kind: "notice", message: `Consul asks about ${tasks[event.task_id]?.title ?? event.task_id}: ${event.question}` });
+      break;
+    case "escalation_handback":
+      next.push({ kind: "notice", message: `Consul handed ${tasks[event.task_id]?.title ?? event.task_id} back: ${event.status}` });
+      break;
     case "model_changed":
       next.push({
         kind: "notice",

@@ -31,6 +31,7 @@ import { FIELDS, type Field } from "./fields";
 import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
+import { EscalationCard } from "./EscalationCard";
 import { FieldRow } from "./FieldRow";
 import { WorkspacesRootRow } from "./WorkspacesRootRow";
 import { DefaultProfileRow } from "./DefaultProfileRow";
@@ -285,6 +286,20 @@ export function SettingsWindow(props: Props) {
         return (
           <>
             <WorktreeLocationNotice client={client} onMoved={loadConfig} />
+            {rows}
+          </>
+        );
+      if (id === "agents")
+        return (
+          <>
+            <EscalationCard
+              client={client}
+              profile={String(config.entries.find((entry) => entry.key === "escalation.profile")?.value ?? "")}
+              onWritten={(restart) => {
+                if (restart) setNeedsRestart(true);
+                void loadConfig();
+              }}
+            />
             {rows}
           </>
         );
