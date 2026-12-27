@@ -838,3 +838,10 @@ Import, accept, decline, reading the proposals and undoing one of these changes 
 own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
 travels through the desktop app; the command line neither writes nor applies it.
 
+## Limits per persistent agent
+
+A `[[budgets.limits]]` row with `scope = "agent"` and the agent's id as `target` counts every model call of that agent: its own turns, its reviews, and the sessions and subagents it started. It is a hard stop with no share of the environment's budget; a blocking one pauses the agent and names the budget as the reason.
+
+An agent without such a row has a default daily limit on unattended work on hosted models: `budgets.unattended_daily_tokens` (2,000,000) or `budgets.unattended_daily_cost_usd` (2.00), whichever is reached first; 0 turns one off. Local models and turns the user started are not counted. Reaching it pauses the agent and sends one notice.
+
+The sessions an agent may run at once and start in a day are its `max_concurrent` and `max_per_day` settings (2 and 20 unless set). Only the user may raise them.

@@ -783,6 +783,11 @@ impl DaemonState {
                 .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions))
     }
 
+    /// The persistent agent whose profile binds the session.
+    pub(crate) fn bound_agent(&self, session_id: &str) -> Option<String> {
+        self.placement(session_id).agent_id
+    }
+
     pub(super) fn placement(&self, id: &str) -> super::Placement {
         self.placements
             .lock()

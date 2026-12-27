@@ -286,11 +286,13 @@ fn current(daemon: &DaemonState, agent_id: &str) -> Option<PersistentAgentStatus
     let session = daemon.project_agents().agent(agent_id)?;
     let reviewing = daemon.initiative().is_reviewing(agent_id);
     let trackers = daemon.project_agents().statuses().lock();
-    Some(
-        trackers
-            .get(agent_id)?
-            .status(reviewing, session.is_stopped()),
-    )
+    let mut status = trackers
+        .get(agent_id)?
+        .status(reviewing, session.is_stopped());
+    if status.state == PersistentAgentState::Paused {
+        status.reason = super::pause_reason(daemon.data_dir(), agent_id);
+    }
+    Some(status)
 }
 
 /// Announces the agent's status when it changed.

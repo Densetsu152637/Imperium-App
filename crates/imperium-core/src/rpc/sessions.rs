@@ -1585,6 +1585,10 @@ impl Connection {
         // whose own permissions allow more is the user's own to start or steer.
         self.steering_gate(&params.session_id, "send a message to this session")?;
         let session = self.session(&params.session_id)?;
+        // What the user writes into a session an agent started makes its work the user's.
+        if self.is_the_user() {
+            self.state.budgets().user_took(&params.session_id);
+        }
         // Anyone but the harness that made the session writing to it takes it over.
         self.state
             .release_taken_over(&params.session_id, self.release_id);
