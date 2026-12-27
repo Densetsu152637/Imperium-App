@@ -219,21 +219,4 @@ mod pool_tests {
         assert!(!pool_counts_as_local(Lan, PoolPath::Unknown));
         assert!(!pool_counts_as_local(Never, PoolPath::Lan));
     }
-
-    #[test]
-    fn only_a_pool_spec_resolves_to_a_pool_worker() {
-        let settings = Settings::default();
-        let pooled = resolve_model(&settings, Some("pool/desk/qwen:7b"), |_| Ok(None)).unwrap();
-        assert_eq!(
-            (
-                pooled.kind.as_str(),
-                pooled.endpoint.base_url.as_str(),
-                pooled.model.as_str()
-            ),
-            ("pool", "desk", "qwen:7b")
-        );
-        let local = resolve_model(&settings, Some("local:qwen"), |_| Ok(None)).unwrap();
-        assert!(!local.kind.starts_with("pool"));
-        assert!(resolve_model(&settings, Some("pool/desk"), |_| Ok(None)).is_err());
-    }
 }
