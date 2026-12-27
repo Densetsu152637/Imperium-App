@@ -2395,8 +2395,8 @@ A call that would ask with the session allowance offered goes through two steps.
      `npm config set`;
    - **software installed outside the project**: system package managers (`brew`, `apt`,
      `winget`, `choco`, `scoop`, ...), `pipx`, global `npm`/`pnpm`/`bun` installs and
-     `yarn global`, `npm link` with no package, `cargo install`, `go install`, `gem install`, `pip install --user` (or
-     `--target`, `--prefix`, `--root`, `--break-system-packages`), `dotnet tool install -g`,
+     `yarn global`, `npm link` with no package, `cargo install`, `go install`, `gem install`, any `pip install`
+     or `pip uninstall` (also as `python -m pip`), `dotnet tool install -g`,
      `rustup` other than `show`, `which`, `run` and `doc`, and editor extension installs;
    - **links**: creating a link or junction (`mklink`, `ln`, `junction`, `New-Item -ItemType
      SymbolicLink|Junction|HardLink`), which can open a way out of the folders;
@@ -3783,6 +3783,7 @@ combined change is separate.
 | `crates/imperium-script/src/process.rs` | its own unit: the script worker's |
 | `crates/imperium-script/src/windows/launch.rs` | its own job: the script worker's |
 | `crates/imperium-tools/src/caps.rs` | `command` |
+| `crates/imperium-tools/src/cas.rs` | `cas`: the calculator, in a unit through `run_capped` |
 | `crates/imperium-tools/src/caps/groups.rs` | no cap: the daemon's one-shot container runtime calls (info, stats, removal) |
 | `crates/imperium-tools/src/confine/linux.rs` | `command` |
 | `crates/imperium-tools/src/confine/macos.rs` | `command` |

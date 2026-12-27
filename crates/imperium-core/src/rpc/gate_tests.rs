@@ -877,7 +877,9 @@ async fn only_the_users_own_process_lets_an_evaluation_escalate() {
     {
         let _machine = pretend(FakeMachine::over_ssh(Some(&["127.0.0.1"])));
         let refused = call(&mut command(&daemon), "session.eval_create", params.clone()).await;
-        assert_refused(&refused, "escalation from a loopback session");
+        // Refused as the `escalation.*` settings are.
+        let code = refused.as_ref().err().map(|error| error.code);
+        assert_eq!(code, Some(codes::USER_ONLY_SETTING), "{refused:?}");
     }
     let _machine = pretend(FakeMachine::over_ssh(REMOTE));
     let created = call(&mut command(&daemon), "session.eval_create", params).await;
@@ -986,7 +988,8 @@ async fn nothing_but_an_evaluation_is_opened_to_a_person_over_ssh() {
 }
 
 /// On a server the gate of an evaluation's options stays open to every token holder and the
-/// user-only calls stay closed to all, wherever the SSH session comes from.
+/// user-only calls stay closed to all, wherever the SSH session comes from. The paired phones
+/// alone are also the server operator's, from the server's own shell and never an agent's.
 #[tokio::test]
 async fn a_server_judges_no_ssh_session() {
     let daemon = daemon_with(|settings| settings.daemon.server = true);
@@ -997,9 +1000,14 @@ async fn a_server_judges_no_ssh_session() {
             let admitted = call(&mut command(&daemon), "session.eval_create", params).await;
             assert_admitted(&admitted, &format!("{option} on a server, {clients:?}"));
         }
-        let refused = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+        let refused = call(&mut command(&daemon), "api.set", json!({"enabled": true})).await;
         assert_refused(&refused, "a user-only call on a server");
+        let listed = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+        assert_admitted(&listed, "the operator lists the phones");
     }
+    let _machine = pretend(FakeMachine::over_ssh(REMOTE).marked());
+    let refused = call(&mut command(&daemon), PhoneDevices::NAME, json!({})).await;
+    assert_refused(&refused, "an agent's command lists the phones of a server");
 }
 
 // session bundles
@@ -1202,10 +1210,17 @@ async fn a_run_without_a_starter_in_an_unasked_mode_is_the_users() {
         daemon_with(|settings| settings.permissions.mode = imperium_api::PermissionMode::Full);
     let project = tempfile::tempdir().unwrap();
     let params = json!({"workflow": "none", "project_dir": project.path()});
+    // The built-in Home environment is there from the start.
+    let ids = || -> Vec<String> {
+        let all = daemon.state.environments().list();
+        all.into_iter().map(|env| env.id).collect()
+    };
+    let before = ids();
     let refused = call(&mut other(&daemon), "workflows.run", params.clone()).await;
     assert_refused(&refused, "a run in full mode");
-    assert!(
-        daemon.state.environments().list().is_empty(),
+    assert_eq!(
+        ids(),
+        before,
         "the folder's temporary environment is not left"
     );
     let admitted = call(&mut user(&daemon), "workflows.run", params).await;

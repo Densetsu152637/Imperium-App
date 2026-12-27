@@ -933,7 +933,7 @@ impl Agent {
             judged.decision = Decision::Run;
         }
         if let Decision::Refuse(why) = judged.decision {
-            return Err(self.refusal(why, refused(why, summary)));
+            return Err(self.refusal(why, name, summary));
         }
         let asks = judged.rule == Some(RuleAction::Ask);
         if asks && self.fork.is_some() {
@@ -1525,10 +1525,13 @@ impl Agent {
             decision = Decision::Run;
         }
         if let Decision::Refuse(why) = decision {
-            return finish(false, self.refusal(why, refused(why, &summary)));
+            return finish(false, self.refusal(why, rule_tool, &summary));
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
+        }
+        if fresh && !self.shared.attended {
+            return finish(false, unattended_fresh(&summary));
         }
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         let mut ask_site = None;
@@ -1858,7 +1861,10 @@ impl Agent {
         let (mut decision, mut floored) = (judged.decision, judged.floored);
         let rule = judged.rule;
         if let Decision::Refuse(why) = decision {
-            return Err(self.refusal(why, refused(why, &summary)));
+            return Err(self.refusal(why, name, &summary));
+        }
+        if fresh && !self.shared.attended {
+            return Err(unattended_fresh(&summary));
         }
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         let mut ask_site = None;
@@ -1990,10 +1996,8 @@ impl Agent {
             match judged.decision {
                 Decision::Refuse(why) => Some(self.refusal(
                     why,
-                    refused(
-                        why,
-                        &format!("{summary} (action {}, {})", index + 1, inner.name),
-                    ),
+                    &inner.name,
+                    &format!("{summary} (action {}, {})", index + 1, inner.name),
                 )),
                 _ => None,
             }
@@ -2466,6 +2470,7 @@ impl Agent {
         if decision == Decision::Refuse(Refusal::DontAsk)
             && (floored || !self.shared.pre_approved.contains(name))
         {
+            self.shared.broker.note_unasked(&self.id, name, name);
             return refuse(
                 DeniedBy::Mode,
                 "it would ask, and this session never asks (dont_ask)",
@@ -2553,7 +2558,11 @@ impl Agent {
     }
 
     /// [`Self::denied`] for a refusal of the permission judge.
-    pub(super) fn refusal(&self, why: Refusal, text: String) -> String {
+    pub(super) fn refusal(&self, why: Refusal, tool: &str, summary: &str) -> String {
+        if why == Refusal::DontAsk {
+            self.shared.broker.note_unasked(&self.id, tool, summary);
+        }
+        let text = refused(why, summary);
         if let Some(run) = self.scheduled_run() {
             run.denied();
         }
@@ -3309,7 +3318,7 @@ impl Agent {
                 Ok(verdict) => verdict,
                 Err(Unrun::Said(why)) => return finish(false, why),
                 Err(Unrun::Judged(why)) => {
-                    return finish(false, self.refusal(why, refused(why, &summary)));
+                    return finish(false, self.refusal(why, &call.function.name, &summary));
                 }
             };
         if let Err(why) = self.move_tree_check(&invocation).await {
@@ -4154,6 +4163,11 @@ impl Drop for WithdrawReview {
 
 fn unattended_site(pattern: &str) -> String {
     format!("error: {pattern} has no site grant and no one can be asked in this session")
+}
+
+/// A step that is approved afresh each time does not run where no one can be asked.
+fn unattended_fresh(summary: &str) -> String {
+    format!("error: {summary} asks every time and no one can be asked in this session")
 }
 
 fn site_question(site: Option<&str>, summary: &str) -> String {

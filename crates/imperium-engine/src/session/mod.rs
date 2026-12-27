@@ -15,6 +15,7 @@ pub use effort::EffortSent;
 pub(crate) use effort::SessionEffort;
 use emitter::*;
 pub use emitter::{ConversationFault, Recovery, conversation_fault, recover_conversation};
+pub use emitter::UnaskedCall;
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
 use history::*;
 use latch::Latch;

@@ -29,7 +29,6 @@ export const AGENT_SETTABLE: readonly string[] = [
   "github.automerge.default_method",
   "media.image.backend",
   "media.image.model",
-  "voice.transcription",
   "voice.local.model",
   "voice.local.gpu",
   "voice.local.threads",

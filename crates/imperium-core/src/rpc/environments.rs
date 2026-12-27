@@ -679,7 +679,7 @@ impl Connection {
             }
             EnvironmentAgentNoteWrite::NAME => {
                 call::<EnvironmentAgentNoteWrite>(params, |p: AgentNoteWriteParams| {
-                    self.user_only_widening(false, "write an agent's notes")?;
+                    self.user_only("write an agent's notes")?;
                     self.known_agent(&p.environment_id, &p.agent_id)?;
                     crate::agent_store::notes::edit(
                         self.state.data_dir(),
@@ -694,7 +694,7 @@ impl Connection {
             }
             EnvironmentAgentNotesClear::NAME => {
                 call::<EnvironmentAgentNotesClear>(params, |p: EnvironmentAgentRef| {
-                    self.user_only_widening(false, "clear an agent's notes")?;
+                    self.user_only("clear an agent's notes")?;
                     self.known_agent(&p.environment_id, &p.agent_id)?;
                     crate::agent_store::notes::clear(self.state.data_dir(), &p.agent_id)
                         .map_err(refused)?;
@@ -703,7 +703,7 @@ impl Connection {
             }
             EnvironmentAgentNoteDecide::NAME => {
                 call::<EnvironmentAgentNoteDecide>(params, |p: AgentNoteDecideParams| {
-                    self.user_only_widening(false, "decide on a suggested note")?;
+                    self.user_only("decide on a suggested note")?;
                     self.known_agent(&p.environment_id, &p.agent_id)?;
                     let data_dir = self.state.data_dir();
                     let max = self.state.settings().initiative.notes_max_chars;

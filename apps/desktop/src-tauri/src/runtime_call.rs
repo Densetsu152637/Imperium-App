@@ -334,7 +334,6 @@ const AGENT_SETTABLE: &[&str] = &[
     "github.automerge.default_method",
     "media.image.backend",
     "media.image.model",
-    "voice.transcription",
     "voice.local.model",
     "voice.local.gpu",
     "voice.local.threads",
@@ -620,7 +619,14 @@ mod tests {
         let gated: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
         assert!(!gated.is_empty());
         for method in gated {
-            assert!(allowed(method, &serde_json::json!({})), "{method}");
+            // `workflows.run` is gated for resuming a run only: starting one is not this call.
+            let params = if method == "workflows.run" {
+                assert!(!allowed(method, &serde_json::json!({})), "{method}");
+                serde_json::json!({"workflow": "w", "resume": "r"})
+            } else {
+                serde_json::json!({})
+            };
+            assert!(allowed(method, &params), "{method}");
         }
         for method in ["plugins.marketplace_add", "models.test", "session.rewind"] {
             assert_eq!(limit(method, &serde_json::json!({})), REVIEW_LIMIT);

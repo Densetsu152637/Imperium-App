@@ -490,6 +490,8 @@ models. Clearing removes text and labels for later conversations.
 
 The user reads, edits, clears and accepts notes (`environments.agent_notes`,
 `agent_note_write`, `agent_notes_clear`, `agent_note_decide`); an agent's command is refused.
+On a server, where no caller can be told from a person, nobody may write, clear or decide on a
+note over the protocol.
 
 ### Home (implemented)
 

@@ -3181,15 +3181,24 @@ mod tests {
         // approval does not lift them.
         let ask = Some(RuleAction::Ask);
         for mode in PermissionMode::ALL {
+            // `dont_ask` refuses what would ask.
             assert_eq!(
                 decide_call(mode, CallKind::Read, ask, false),
-                ASK_EVERY_TIME,
+                if mode == PermissionMode::DontAsk {
+                    Decision::Refuse(Refusal::DontAsk)
+                } else {
+                    ASK_EVERY_TIME
+                },
                 "{mode}"
             );
-            if !matches!(mode, Plan | PermissionMode::DontAsk) {
+            if mode != Plan {
                 assert_eq!(
                     decide_call(mode, CallKind::Execute, ask, false),
-                    ASK_EVERY_TIME,
+                    if mode == PermissionMode::DontAsk {
+                        Decision::Refuse(Refusal::DontAsk)
+                    } else {
+                        ASK_EVERY_TIME
+                    },
                     "{mode}"
                 );
             }
@@ -3224,11 +3233,12 @@ mod tests {
                 );
             }
             let floored = decide_call(mode, CallKind::Execute, Some(RuleAction::Allow), true);
-            if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
-                assert_eq!(floored, Decision::Refuse(Refusal::Plan));
-            } else {
-                assert_eq!(floored, ASK_EVERY_TIME, "{mode}");
-            }
+            let expected = match mode {
+                PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                _ => ASK_EVERY_TIME,
+            };
+            assert_eq!(floored, expected, "{mode}");
         }
     }
 
@@ -3331,14 +3341,15 @@ mod tests {
         ] {
             assert!(project_extension_file(floored), "{floored}");
             assert!(safety_floor(CallKind::Edit, &at(floored)), "{floored}");
-            // The floor asks every time, whatever an allow rule says; plan mode refuses.
+            // The floor asks every time, whatever an allow rule says; plan and dont_ask refuse.
             for mode in PermissionMode::ALL {
                 let decision = decide_call(mode, CallKind::Edit, Some(RuleAction::Allow), true);
-                if matches!(mode, PermissionMode::Plan | PermissionMode::DontAsk) {
-                    assert_eq!(decision, Decision::Refuse(Refusal::Plan), "{floored}");
-                } else {
-                    assert_eq!(decision, ASK_EVERY_TIME, "{floored} {mode}");
-                }
+                let expected = match mode {
+                    PermissionMode::Plan => Decision::Refuse(Refusal::Plan),
+                    PermissionMode::DontAsk => Decision::Refuse(Refusal::DontAsk),
+                    _ => ASK_EVERY_TIME,
+                };
+                assert_eq!(decision, expected, "{floored} {mode}");
             }
         }
         for open in [

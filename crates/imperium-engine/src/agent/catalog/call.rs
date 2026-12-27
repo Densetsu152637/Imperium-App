@@ -17,6 +17,17 @@ pub(super) fn inner_arguments(arguments: Value) -> String {
     }
 }
 
+/// A call's arguments as the model sent them, a `call_tool` wrapper included: for storing,
+/// rewriting and searching that text. What a call is comes from [`effective_call`].
+pub(crate) fn sent_arguments(call: &ToolCall) -> &str {
+    &call.function.arguments
+}
+
+/// Replaces the text [`sent_arguments`] reads.
+pub(crate) fn set_sent_arguments(call: &mut ToolCall, text: String) {
+    call.function.arguments = text;
+}
+
 /// The call a stored call stands for: the inner tool's name and arguments for a `call_tool`
 /// call, the call itself for any other (or for a `call_tool` call whose arguments cannot be
 /// read, which ran as nothing). The conversation keeps the outer call, so every place that

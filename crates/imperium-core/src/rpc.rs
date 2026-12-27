@@ -2358,6 +2358,11 @@ mod tests {
             false,
         );
         let id = crate::config_changes::list(&connection.state)[0].id;
+        connection.handle_text(&request(
+            0,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
         let handled =
             settle(connection.handle_text(&request(1, "config.undo", json!({"id": id})))).await;
         let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
