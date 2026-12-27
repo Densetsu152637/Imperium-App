@@ -900,3 +900,52 @@ fn read_all<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 #[path = "candidates_tests.rs"]
 mod tests;
+
+/// Whether a standing range may cover `knob`: an evolvable number or unit enum of the package,
+/// with every named value inside its declaration. The checker refuses an evolvable tune that an
+/// invariant or obligation reads, so none of those is evolvable here.
+pub fn range_allows(
+    targets: &dyn CandidateTargets,
+    package: &str,
+    knob: &str,
+    values: &[String],
+) -> Result<(), String> {
+    let base = Base::load(targets, package)?;
+    knob_takes_range(&base.program, base.index, knob, values)
+}
+
+fn knob_takes_range(
+    program: &::ratio::ir::Program,
+    index: usize,
+    knob: &str,
+    values: &[String],
+) -> Result<(), String> {
+    use ::ratio::checker::tune::Range;
+    let range = program
+        .packages
+        .get(index)
+        .into_iter()
+        .flat_map(|package| package.modules.iter())
+        .filter_map(|module| program.modules.get(*module as usize))
+        .flat_map(|module| module.items.iter().flatten())
+        .find_map(|item| match &item.kind {
+            ::ratio::ir::ItemKind::Const {
+                tune: Some(tune), ..
+            } if tune.evolvable && item.name.as_str() == knob => Some(&tune.range),
+            _ => None,
+        })
+        .ok_or("no range: the knob is not evolvable, or an invariant or obligation covers it")?;
+    let inside = match range {
+        Range::Int { first, last } => values.iter().all(|value| {
+            value
+                .parse::<i64>()
+                .is_ok_and(|n| (first..=last).contains(&&n))
+        }),
+        Range::Enum { choices, .. } => values.iter().all(|value| choices.contains(value)),
+        _ => return Err("no range over a text or list knob".into()),
+    };
+    if !inside || values.is_empty() {
+        return Err("a range names values inside the knob's declaration".into());
+    }
+    Ok(())
+}

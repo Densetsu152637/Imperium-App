@@ -349,13 +349,18 @@ impl DaemonState {
                         tracing::warn!(%error, "the evaluation's evidence was not stored");
                     }
                     // A standing range may take the change, or a regression revert one.
-                    match crate::eval::promote::on_evaluated(
-                        state.paths(),
-                        environment.as_deref(),
-                        &proposal,
-                        &record,
-                        imperium_api::time::unix_ms(),
-                    ) {
+                    let taken = if state.session_is_attended(&proposal.session) {
+                        crate::eval::promote::on_evaluated(
+                            state.paths(),
+                            environment.as_deref(),
+                            &proposal,
+                            &record,
+                            imperium_api::time::unix_ms(),
+                        )
+                    } else {
+                        Ok(false)
+                    };
+                    match taken {
                         Ok(true) => state.reselect_harness(|id, _| id == proposal.session),
                         Ok(false) => {}
                         Err(error) => {

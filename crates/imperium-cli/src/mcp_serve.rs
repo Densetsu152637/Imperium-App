@@ -946,6 +946,13 @@ async fn run_tool(
         "answer_questions" => answer_questions(hub, args).await,
         "stop_session" => stop_session(hub, args).await,
         "end_session" => end_session(hub, args).await,
+        // List and revert only: promoting is the user's act in the app.
+        "list_harness_promotions" => hub.call("harnesses.promotions", json!({})).await,
+        "revert_harness_version" => {
+            let package = required(args, "package")?;
+            hub.call("harnesses.revert", json!({"package": package}))
+                .await
+        }
         other => {
             if let Some(result) = models::run(hub, other, args).await {
                 return result;
@@ -2288,6 +2295,18 @@ fn tools() -> Vec<Value> {
             json!({"session_id": session}),
             &["session_id"],
         ),
+        tool(
+            "list_harness_promotions",
+            "List promoted harness versions, standing ranges and every canaried change. Read only; nothing here promotes.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "revert_harness_version",
+            "Put a harness package back to its previous promoted version. Promoting is done by the user in the Imperium app.",
+            json!({"package": {"type": "string", "description": "The package, such as user:consul."}}),
+            &["package"],
+        ),
     ]
     .into_iter()
     .chain(models::tools())
@@ -2299,6 +2318,17 @@ fn tools() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_tools_list_and_revert_and_never_promote() {
+        let names: Vec<String> = tools()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .filter(|name| name.contains("harness"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(names, ["list_harness_promotions", "revert_harness_version"]);
+    }
 
     /// A session started without a caller key is refused here, before the daemon is asked,
     /// unless the daemon is a server (which answers every token holder); one with a key goes on.

@@ -179,3 +179,34 @@ fn an_evaluation_answers_once_per_candidate_and_names_only_this_sessions() {
     candidates.keep_evaluation(1, "totals");
     assert_eq!(candidates.evaluation(1).as_deref(), Some("totals"));
 }
+
+#[test]
+fn a_standing_range_covers_only_evolvable_numbers_inside_their_declaration() {
+    use ::ratio::{Loader, MemoryRegistry, PackageId, PackageName, RelPath, Source};
+    let source = r#"
+meta { canary: "suite" }
+tune(evolvable) STEPS: Int in 4..=60 = 12
+tune(evolvable) STYLE: Str in ["brief", "full"] = "brief"
+tune FIXED: Int in 1..=10 = 3
+"#;
+    let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+    let entry = RelPath::parse("main.ratio").unwrap();
+    let mut registry = MemoryRegistry::new();
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, source.as_bytes().to_vec());
+    let loaded = Loader::new(&registry, &MemoryRegistry::new())
+        .load(&QualifiedName::parse("user:app").unwrap());
+    let program = ::ratio::lower(&loaded, &::ratio::check(&loaded)).unwrap();
+    let allows = |knob: &str, value: &str| knob_takes_range(&program, 0, knob, &[value.into()]);
+    assert_eq!(allows("STEPS", "17"), Ok(()));
+    for (knob, value) in [
+        ("STEPS", "61"),
+        ("STEPS", "many"),
+        // Text is instruction material, and a knob that is not evolvable is never tuned.
+        ("STYLE", "brief"),
+        ("FIXED", "3"),
+        ("MISSING", "1"),
+    ] {
+        assert!(allows(knob, value).is_err(), "{knob} = {value}");
+    }
+}

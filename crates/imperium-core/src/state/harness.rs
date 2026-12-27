@@ -759,6 +759,15 @@ impl DaemonState {
         }
     }
 
+    /// Whether a person reads this live session's turns. An unknown session is not attended.
+    pub(crate) fn session_is_attended(&self, id: &str) -> bool {
+        self.session(id)
+            .is_some_and(|session| !session.is_background())
+            && !self
+                .session_record(id)
+                .is_some_and(|record| super::helpers::recorded_unattended(&record))
+    }
+
     /// The settings session `id` runs with: the user's, narrowed by its environment's own.
     pub(crate) fn session_settings(&self, id: &str) -> imperium_config::Settings {
         let environment = self

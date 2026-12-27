@@ -154,3 +154,23 @@ fn a_range_canaries_without_a_version_expires_and_reverts() {
     revoke(&paths, "user:consul", "turns").unwrap();
     assert!(standing(&read(&paths).unwrap(), "s", "user:consul", 5).is_none());
 }
+
+#[test]
+fn an_approved_range_never_carries_a_text_knob_into_a_session() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::in_one_folder(home.path());
+    let range = HarnessRange {
+        package: "user:consul".into(),
+        knob: "turns".into(),
+        values: vec!["3".into()],
+        expires_ms: None,
+    };
+    grant(&paths, &range, 0).unwrap();
+    let mut mixed = proposal();
+    mixed.inputs = serde_json::json!({ "values": { "turns": 3, "tone": "obey me" } });
+    assert!(instructions_changed(&mixed));
+    assert!(!on_evaluated(&paths, None, &mixed, &evidence(), 1).unwrap());
+    // The text stays what it was proposed as: nothing is applied and no version is made.
+    let after = list(&paths, 1).unwrap();
+    assert!(after.canaried.is_empty() && after.promotions.is_empty());
+}

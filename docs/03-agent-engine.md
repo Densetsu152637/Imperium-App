@@ -2592,7 +2592,10 @@ one click (or `imperium harness revert <package>`); the command line never promo
 A **standing range** (same confirmation) lets a session try named values of one overlay knob for 7
 days. A proposal whose evaluation and canary pass applies to that session only and is listed for
 review; a failed canary or a held-out score below the current one beyond the interval reverts it.
-Revoking takes effect at once. A range needs a pinned suite, and never makes a version.
+Revoking takes effect at once. A range needs a pinned suite, and never makes a version. It covers
+only an evolvable number or unit-enum knob, which no invariant or obligation reads, and only in an
+attended session: a text or list knob is refused, so model-written text never reaches an
+instruction position through a range.
 
 Limits: subagents on a harness run the package as it is on disk, and the MCP server offers no
 revert tool.

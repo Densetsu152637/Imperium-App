@@ -242,6 +242,16 @@ impl Connection {
         .map_err(refused)?;
         if let Some(range) = &range {
             promote::range_fits(range, &checked.proposal).map_err(refused)?;
+            imperium_engine::ratio::range_allows(
+                &crate::harnesses::UserCandidates(self.state.paths().config_dir().to_path_buf()),
+                &range.package,
+                &range.knob,
+                &range.values,
+            )
+            .map_err(refused)?;
+            if !self.state.session_is_attended(&checked.proposal.session) {
+                return Err(refused("a range is granted only for an attended session"));
+            }
         }
         let asked = Asked {
             connection: self.release_id,
