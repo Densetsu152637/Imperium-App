@@ -12,6 +12,7 @@ mod browser_takeover;
 mod daemon;
 mod file_write;
 mod declassify;
+mod microphone;
 mod mod_frames;
 mod mod_latch;
 mod plugin_approval;
@@ -191,6 +192,7 @@ fn main() {
     // What refuses both native relays, shared (see `mod_latch`).
     let latch = mod_latch::ModLatch::new();
     tauri::Builder::default()
+        .plugin(microphone::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

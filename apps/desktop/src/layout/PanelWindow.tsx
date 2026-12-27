@@ -3,6 +3,7 @@
 // secondary actions are in a ⋯ menu. The window never writes the layout; pinning, moving, and
 // docking are reported to the main window (panelWindows.ts), which does.
 
+import { RecordingIndicator } from "../components/RecordingIndicator";
 import { PanelLeftClose, Pin } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -105,6 +106,7 @@ export function PanelWindow({ id, panel }: { id: string; panel: PanelSpec | null
     <section className="panel panel-window" data-panel={id} aria-labelledby={`panel-${id}`}>
       <header className="panel-header">
         <h2 id={`panel-${id}`}>{title}</h2>
+        <RecordingIndicator />
         {panel?.actions}
         {panel?.menu && panel.menu.length > 0 && (
           <Menu label={`${title} options`} items={panel.menu} className="panel-menu-button" />

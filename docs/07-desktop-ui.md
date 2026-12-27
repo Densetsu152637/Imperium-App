@@ -2691,16 +2691,41 @@ no text layer) is described by a model that has, and the model reads the descrip
 **Push-to-talk.** Hold the push-to-talk key (Settings → Chat: Ctrl+Space by default, Alt+Space,
 Ctrl+Shift+Space, F8, or *Off*; on macOS Cmd counts as Ctrl, and where the system keeps a
 combination for itself, such as Spotlight's, pick another) while
-focus is in a session, or hold the mic button beside the message box, to record from the
-microphone; release to transcribe. A status line above the composer shows a pulsing dot and
+focus is in a session, to record from the microphone and release to transcribe, or press the mic button beside the message
+box to start and again to stop. A status line above the composer shows a pulsing dot and
 the time while recording, then *Transcribing…*. The words go into the message box at the caret
 (not sent), so they can be checked first. Esc cancels a recording; a tap shorter than 0.3 s is
-discarded. A keyboard press of the mic button (Enter or Space) toggles recording instead.
+discarded.
 
-Recording uses the browser's MediaRecorder (Opus in WebM where supported), the same in the app
-and a browser. The audio goes to the daemon (`voice.transcribe`), which sends it to the
+**Capture and the recording indicator.** An AudioWorklet (`public/pcm-worklet.js`, a same-origin
+file) feeds samples that become 16 kHz mono PCM16 in a WAV built in memory; nothing is written to
+disk or logged. `voice.input.mode = "toggle"` starts on one press and stops on the next, or after
+`voice.input.max_seconds` (default 120); the mic button toggles in both modes, and Esc cancels. Every
+microphone track stops on stop, cancel, error, window close and session switch. While one is live,
+"Recording" shows in the composer and the window title bar. Starting a recording stops speech
+playback. A window without `getUserMedia` or `AudioWorklet` says it cannot record. On macOS the app
+carries the audio-input entitlement; on Linux it enables WebKitGTK media streams and allows the
+microphone only to its main and panel windows.
+
+The audio goes to the daemon (`voice.transcribe`), which sends it to the
 OpenAI-compatible `/audio/transcriptions` endpoint configured as `[media.transcription]` (see
 [media](09-media-generation.md)); without one the status line says speech-to-text is not set up.
+
+**Consent before speech leaves this computer.** A hosted speech request to a host that is not this
+machine needs a consent for that endpoint, origin and kind (recorded audio or reply text), else the
+daemon refuses it (`VOICE_CONSENT_REQUIRED`) and sends nothing. After something you did in a visible
+window the app shows a card: Allow once, Always for this endpoint, or Cancel. Loopback endpoints and
+local engines never ask. "Always" is kept in `voice-consent.json` in the data folder (only your own
+process can change it; a missing or unreadable file means no consent) and listed, removable, under
+Settings, Media and voice. Speech requests follow no redirect and use no proxy. While a hosted
+transcription is in flight the status line reads *Transcribing on <host>*.
+
+**Reading replies aloud (daemon API).** `voice.speak` strips markdown, leaves out code blocks unless
+`voice.speak.read_code` is on, and streams one `voice.audio` chunk per sentence to the requesting
+connection only; nothing is written to disk or the session log. `voice.stop`, a new `voice.speak` or
+closing the connection ends it. `voice.speak.engine = "auto"` uses a local engine, else the system
+voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. No button
+reads a reply yet. Settings, Media and voice says when the system has no voices.
 
 **Local whisper (implemented).** With `[voice] transcription = "local"` (default `hosted`) the
 daemon transcribes on this machine instead: it runs whisper.cpp's `whisper-server` as a
@@ -2711,8 +2736,8 @@ supervised child process and sends the recording to its OpenAI-compatible
   `voice.local.model` a ggml model file such as `ggml-base.en.bin`. With no model, turning on
   `voice.local.download` fetches `voice.local.model_file` from `voice.local.model_repo` the first
   time, through the same Hugging Face path model downloads use, into the models download folder;
-  it is off by default so nothing downloads unasked. The app's WebM/Opus recordings are decoded
-  by ffmpeg (`voice.local.convert`, on by default), which must be installed.
+  it is off by default so nothing downloads unasked. The app sends WAV; ffmpeg is used only
+  when `voice.local.convert` is on (off by default).
 - **Lifecycle.** The server starts on the first recording (loading the model takes a few
   seconds, shown as *Transcribing…*), is checked until it answers (`/health`, else its start
   page) and abandoned after `voice.local.start_timeout_s`, stays up while recordings come, and

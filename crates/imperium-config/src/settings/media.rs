@@ -234,8 +234,8 @@ pub struct LocalWhisperSettings {
     pub idle_stop_s: u64,
     /// Seconds the server may take to load its model before the start is abandoned.
     pub start_timeout_s: u64,
-    /// Decode recordings with ffmpeg first (`--convert`): the app records WebM/Opus, which
-    /// whisper.cpp reads only through ffmpeg.
+    /// Decode recordings with ffmpeg first (`--convert`). The app records 16 kHz WAV, which
+    /// whisper.cpp reads itself; turn this on for other clients' compressed audio.
     pub convert: bool,
     /// Extra arguments for `whisper-server`.
     pub extra_args: Vec<String>,
@@ -254,8 +254,20 @@ impl Default for LocalWhisperSettings {
             language: "auto".into(),
             idle_stop_s: 300,
             start_timeout_s: 120,
-            convert: true,
+            convert: false,
             extra_args: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod convert_tests {
+    use super::LocalWhisperSettings;
+
+    #[test]
+    fn conversion_is_off_by_default_and_an_explicit_true_is_kept() {
+        assert!(!LocalWhisperSettings::default().convert);
+        let set: LocalWhisperSettings = toml::from_str("convert = true").unwrap();
+        assert!(set.convert);
     }
 }

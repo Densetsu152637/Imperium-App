@@ -75,7 +75,25 @@ impl MediaError {
     }
 }
 
-fn service_error(error: reqwest::Error) -> MediaError {
+/// The clients speech is sent with follow no redirect, so one answered is a refusal, never a body
+/// to read.
+fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response, MediaError> {
+    if response.status().is_redirection() {
+        return Err(MediaError::Status {
+            status: response.status().as_u16(),
+            message: "the service answered with a redirect, which is not followed".into(),
+        });
+    }
+    Ok(response)
+}
+
+/// The URL's query and user name are left out: either may hold a key.
+fn service_error(mut error: reqwest::Error) -> MediaError {
+    if let Some(url) = error.url_mut() {
+        url.set_query(None);
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+    }
     match error.status() {
         Some(status) => MediaError::Status {
             status: status.as_u16(),
@@ -170,6 +188,7 @@ impl Media {
             .await
             .and_then(reqwest::Response::error_for_status)
             .map_err(service_error)?;
+        let response = refuse_redirect(response)?;
         let bytes = response.bytes().await.map_err(service_error)?;
         save(
             root,
@@ -180,6 +199,38 @@ impl Media {
                 "kind": "speech", "text": text, "voice": voice, "model": service.model,
             }),
         )
+    }
+
+    /// Speech for `text` as MP3 bytes; nothing is written.
+    pub async fn speech_bytes(
+        &self,
+        http: &reqwest::Client,
+        text: &str,
+        voice: Option<&str>,
+        speed: f64,
+    ) -> Result<Vec<u8>, MediaError> {
+        let (service, default_voice) = self
+            .speech
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("speech"))?;
+        let response = authorized(
+            http.post(format!("{}/audio/speech", service.base_url)),
+            service,
+        )
+        .json(&json!({
+            "model": service.model, "input": text, "speed": speed,
+            "voice": voice.unwrap_or(default_voice), "response_format": "mp3",
+        }))
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(service_error)?;
+        let bytes = refuse_redirect(response)?
+            .bytes()
+            .await
+            .map_err(service_error)?;
+        Ok(bytes.to_vec())
     }
 
     /// Transcribes an audio file inside `root`.
@@ -224,7 +275,7 @@ impl Media {
         let form = reqwest::multipart::Form::new()
             .text("model", service.model.clone())
             .part("file", part);
-        let body: Value = authorized(
+        let response = authorized(
             http.post(format!("{}/audio/transcriptions", service.base_url)),
             service,
         )
@@ -233,10 +284,11 @@ impl Media {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(service_error)?
-        .json()
-        .await
         .map_err(service_error)?;
+        let body: Value = refuse_redirect(response)?
+            .json()
+            .await
+            .map_err(service_error)?;
         body.get("text")
             .and_then(Value::as_str)
             .map(str::to_string)

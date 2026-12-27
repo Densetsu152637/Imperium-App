@@ -3,7 +3,7 @@
 // Files come in by the paperclip button, by pasting, or by dropping them on the composer (in the
 // desktop app the window reports dropped paths; in a browser the files themselves are uploaded).
 // Each is staged with `session.attach` and shows as a chip until the message is sent or the chip
-// removed. Holding the push-to-talk key (Settings → Chat) or the mic button records speech;
+// removed. Holding the push-to-talk key (Settings → Chat) or pressing the mic button records speech;
 // releasing it transcribes into the message box (`voice.transcribe`) without sending, and Esc
 // cancels. Typing `@` opens a picker over the session's files (`session.files`): the chosen path goes
 // into the message and the file becomes a chip, staged like any attachment but refused by the daemon
@@ -88,7 +88,7 @@ export function Composer({
   useComposerPrefill({ prefill, draftKey, setDraft, field });
 
   const attachments = useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker, onRefused: () => setDropRefused(true) });
-  const voice = useComposerVoice({ client, hidden, shortcut: settings.pushToTalkKey, field, root, setDraft });
+  const voice = useComposerVoice({ client, hidden, shortcut: settings.pushToTalkKey, field, root, setDraft, sessionId });
   const { attachFiles, choose } = attachments;
   // ---- Sending ----
 

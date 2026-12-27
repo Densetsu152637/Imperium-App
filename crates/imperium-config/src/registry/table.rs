@@ -210,7 +210,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("voice.local.language", "Whisper language", STRING, "A language code such as en, or auto to detect it."),
     def("voice.local.idle_stop_s", "Stop whisper after idle (seconds)", Integer, "Seconds without a transcription before whisper-server stops and gives its memory back; 0 keeps it running."),
     def("voice.local.start_timeout_s", "Whisper start timeout (seconds)", Integer, "Seconds whisper-server may take to load its model before starting is abandoned."),
-    def("voice.local.convert", "Decode recordings with ffmpeg", Bool, "Start whisper-server with --convert so the app's WebM/Opus recordings are decoded by ffmpeg, which must be installed."),
+    def("voice.local.convert", "Decode recordings with ffmpeg", Bool, "Start whisper-server with --convert so compressed audio is decoded by ffmpeg, which must be installed. The app records WAV and does not need it."),
     def("voice.local.extra_args", "Whisper extra arguments", StringList, "Extra command-line arguments for whisper-server."),
     def("phone.bind", "Phone listener address", STRING, "Address and port to serve paired phones on, such as 127.0.0.1:7681; empty is off. Only loopback addresses are accepted unless the next setting allows more: reach it from a phone through an encrypting proxy such as tailscale serve."),
     def("phone.allow_lan", "Allow the phone listener on the network", Bool, "Lets the phone address be one that other computers can reach, and makes the listener serve HTTPS with a self-signed certificate. Risky on a shared network: the phone must accept the certificate warning, so compare the fingerprint `imperium phone pair` prints before you do."),

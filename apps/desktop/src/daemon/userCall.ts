@@ -183,6 +183,8 @@ export const GATED_METHODS = [
   "harnesses.check",
   "harnesses.source",
   "harnesses.replay",
+  "voice.consent_grant",
+  "voice.consent_revoke",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];
