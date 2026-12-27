@@ -137,6 +137,7 @@ imperium-config = { path = "../imperium-config" }
 imperium-core = { path = ".", features = ["testing", "test-hooks", "pool"] }
 imperium-github = { path = "../imperium-github", features = ["test-host"] }
 imperium-github-fake = { path = "../imperium-github-fake" }
+imperium-relay-fake = { path = "../imperium-relay-fake" }
 imperium-tools = { path = "../imperium-tools", features = ["test-support", "test-hooks"] }
 imperium-web = { path = "../imperium-web", features = ["test-support"] }
 tempfile = "3.27.0"

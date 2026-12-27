@@ -425,6 +425,140 @@ impl Frames for Peer {
     }
 }
 
+#[cfg(all(test, feature = "test-hooks"))]
+mod relay_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use imperium_config::{CloudSecret, CloudSecrets, MemorySecrets, Paths, SecretStore};
+    use imperium_relay_fake::{Endpoint, FakeRelay, Link, Server};
+    use imperium_remote_proto::control::{Connect, Control, LinkMessage};
+    use imperium_remote_proto::frame::RelayMessage;
+    use imperium_remote_proto::keys::{Addr, NoiseKeypair, PairingSecret, RelaySigningKey};
+    use imperium_remote_proto::noise::{Initiator, Mode};
+    use imperium_remote_proto::ticket::Ticket;
+
+    use crate::DaemonState;
+
+    const DEVICE_KEY: &str = "test-device-key";
+
+    async fn next(link: &Link) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(bytes) = link.recv() {
+                    return bytes;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a message within 10 s")
+    }
+
+    async fn data(link: &Link) -> Vec<u8> {
+        loop {
+            if let Ok(RelayMessage::Data { message, .. }) = RelayMessage::decode(&next(link).await)
+            {
+                return message;
+            }
+        }
+    }
+
+    fn send(link: &Link, message: Vec<u8>) {
+        let data = RelayMessage::Data {
+            peer_id: 0,
+            message,
+        };
+        link.send(&data.encode().unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_phone_pairs_through_the_relay_and_gets_a_bound_ticket() {
+        let relay = FakeRelay::new("relay.test");
+        relay.add_account(DEVICE_KEY);
+        relay.set_now(super::super::now());
+        let server = Server::start(relay.clone()).await.unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(MemorySecrets::new());
+        CloudSecrets::new(Arc::clone(&secrets) as Arc<dyn SecretStore>)
+            .store(CloudSecret::Key, DEVICE_KEY)
+            .unwrap();
+        let paths = Paths::under(home.path());
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::with_secrets(paths, settings, None, secrets);
+        state
+            .remote()
+            .set_relay_for_tests("relay.test", &server.daemon_url());
+        assert!(super::ticket_key(&state).is_none(), "off by default");
+        let store = state.secrets().as_ref();
+        let key = super::super::relay_key(store, true).unwrap().unwrap();
+        super::super::write_state(state.data_dir(), store, true, "relay.test").unwrap();
+        super::start(&state);
+
+        state.devices().new_code();
+        let secret_hex = state.devices().new_secret();
+        let secret = PairingSecret::from_bytes(&super::super::unhex32(&secret_hex).unwrap());
+        let addr = Addr::of_daemon(&key.public());
+        let (psk, proof) = secret.derive(&addr);
+        let ticket = Ticket::pairing(&key, &proof, super::super::now());
+
+        // The daemon registers on its own; the phone tries until it has.
+        let phone = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let link = relay.open(Endpoint::Phone, DEVICE_KEY).unwrap();
+                next(&link).await;
+                let connect = Connect::pairing(
+                    addr,
+                    ticket.clone(),
+                    imperium_remote_proto::keys::PairingProof::from_bytes(&proof.to_bytes()),
+                );
+                link.send(&Control::Connect(connect).encode()).unwrap();
+                let reply = next(&link).await;
+                if matches!(
+                    LinkMessage::decode(&reply),
+                    Ok(LinkMessage::Control(control)) if *control == Control::Accepted
+                ) {
+                    return link;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the daemon registers");
+
+        let noise = NoiseKeypair::generate();
+        let daemon = state.devices().noise_key(state.secrets().as_ref()).unwrap();
+        let (initiator, first) =
+            Initiator::start(Mode::Pairing(&psk), &noise, &daemon.public(), Some(&addr)).unwrap();
+        send(&phone, first);
+        let mut channel = initiator.finish(&data(&phone).await).unwrap();
+        let relay_key: String = RelaySigningKey::generate()
+            .public()
+            .to_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let hello = serde_json::json!({ "name": "Phone", "relay_key": relay_key }).to_string();
+        for part in channel.seal(hello.as_bytes()).unwrap() {
+            send(&phone, part);
+        }
+        let answer = channel.open(&data(&phone).await).unwrap().unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+        assert!(answer["ticket"].as_str().is_some(), "{answer}");
+        let devices = state.devices().list();
+        assert_eq!(devices.len(), 1);
+        // Revoking it queues the revocation the relay is told.
+        state.devices().revoke(&devices[0].id).unwrap();
+        assert_eq!(
+            super::super::revocations(state.data_dir(), &key).len(),
+            1,
+            "queued"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::target;

@@ -3134,6 +3134,7 @@ dependencies = [
  "imperium-policy",
  "imperium-protocol",
  "imperium-pty",
+ "imperium-relay-fake",
  "imperium-remote-proto",
  "imperium-sandbox",
  "imperium-script",
