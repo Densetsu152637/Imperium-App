@@ -242,12 +242,15 @@ impl DaemonState {
     /// Raises the one setup question for session `id`, if [`Self::note_cas_session`] noted it
     /// and nothing was answered, tried or asked before.
     pub(crate) fn offer_cas_setup(self: &Arc<Self>, id: &str) {
+        self.offer_with(id, Pins::current().as_ref());
+    }
+
+    fn offer_with(self: &Arc<Self>, id: &str, pins: Option<&Pins>) {
         let data_dir = self.data_dir().to_path_buf();
         let noted = runs()
             .get_mut(&data_dir)
             .is_some_and(|run| run.candidates.remove(id));
-        let pins = Pins::current();
-        let Ok(pins) = available(pins.as_ref()) else {
+        let Ok(pins) = available(pins) else {
             return;
         };
         if !noted
@@ -366,16 +369,14 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let state = daemon(&home);
         let data = state.data_dir().to_path_buf();
-        if available(Pins::current().as_ref()).is_err() {
-            return;
-        }
+        let pins = pins();
         // A session nothing noted (headless, scheduled, remote) asks nothing.
-        state.offer_cas_setup("other");
+        state.offer_with("other", Some(&pins));
         assert!(state.approvals().list().is_empty());
         assert_eq!(state.note_cas_session("a"), None);
         state.note_cas_session("b");
-        state.offer_cas_setup("a");
-        state.offer_cas_setup("b");
+        state.offer_with("a", Some(&pins));
+        state.offer_with("b", Some(&pins));
         let cards = state.approvals().list();
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].kind, APPROVAL_KIND);
@@ -384,17 +385,16 @@ mod tests {
         assert!(text.contains(&cas_env::root(&data).display().to_string()));
         assert!(!cas_env::root(&data).exists());
         state.approvals().respond(cards[0].id, false);
-        let pins = Pins::current().unwrap();
         while cas_env::status(&data, &pins) != Status::Declined {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         state.note_cas_session("c");
-        state.offer_cas_setup("c");
+        state.offer_with("c", Some(&pins));
         assert!(state.approvals().list().is_empty());
         // Remove clears the answer, so the question comes again.
         state.remove_cas().unwrap();
         state.note_cas_session("d");
-        state.offer_cas_setup("d");
+        state.offer_with("d", Some(&pins));
         assert_eq!(state.approvals().list().len(), 1);
     }
 }
