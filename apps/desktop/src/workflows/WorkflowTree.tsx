@@ -1,5 +1,6 @@
 // The Agents panel of a workflow run: phases in program order, one row per agent, the run's caps
-// and Stop. Starting, approving and resuming a run are not here.
+// Stop, and
+// Resume for a stopped run. Starting and approving a run are not here.
 
 import { useEffect, useState } from "react";
 
@@ -12,7 +13,7 @@ import { AgentPlaceholder, AgentStatus } from "../panels/AgentRows";
 import { agentState, applyWorkflowEvent, applyWorkflowEvents, budgetUsed, cut, dotStatus, isLiveRun, missedEvents, type WorkflowView } from "./workflowRun";
 
 /** Follows the run of `sessionId`: fetched once per connection, then moved on by events. */
-function useWorkflowRun(client: DaemonClient | null, sessionId: string): { view: WorkflowView | null; failed: boolean } {
+function useWorkflowRun(client: DaemonClient | null, sessionId: string, round: number): { view: WorkflowView | null; failed: boolean } {
   const [view, setView] = useState<WorkflowView | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -60,7 +61,7 @@ function useWorkflowRun(client: DaemonClient | null, sessionId: string): { view:
       live = false;
       off();
     };
-  }, [client, sessionId]);
+  }, [client, sessionId, round]);
   return { view, failed };
 }
 
@@ -76,9 +77,12 @@ export function WorkflowTree({
   openAgent?: string | null;
   onOpen?: (agentId: string) => void;
 }) {
-  const { view, failed } = useWorkflowRun(client, sessionId);
+  // Bumped by a resume, to read the run again.
+  const [round, setRound] = useState(0);
+  const { view, failed } = useWorkflowRun(client, sessionId, round);
   const aliases = useModelNames();
   const [stopError, setStopError] = useState<string | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   if (!view) {
     return <EmptyState className="compact" title="Workflow" body={failed ? "This daemon cannot show the run." : "Loading the run…"} />;
   }
@@ -86,6 +90,14 @@ export function WorkflowTree({
   const stop = () => {
     setStopError(null);
     client?.call("workflows.stop", { session_id: sessionId }).catch(() => setStopError("Could not stop the run."));
+  };
+  // The daemon decides whether the run can resume, and asks the user where it must.
+  const resume = () => {
+    setResumeError(null);
+    client
+      ?.call("workflows.run", { workflow: run.workflow, resume: sessionId })
+      .then(() => setRound((value) => value + 1))
+      .catch((reason: unknown) => setResumeError(`Could not resume the run: ${reason instanceof Error ? reason.message : String(reason)}`));
   };
   return (
     <div className="agents-crew">
@@ -99,8 +111,14 @@ export function WorkflowTree({
             Stop
           </button>
         )}
+        {run.status === "stopped" && (
+          <button type="button" className="ghost" onClick={resume}>
+            Resume
+          </button>
+        )}
       </div>
       {stopError && <p role="alert">{stopError}</p>}
+      {resumeError && <p role="alert">{resumeError}</p>}
       {run.phases.map((phase, index) => (
         <section key={index} aria-label={`Phase ${cut(phase.name)}`}>
           <h3>{cut(phase.name)}</h3>
