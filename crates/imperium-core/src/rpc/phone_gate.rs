@@ -13,6 +13,7 @@ pub(super) fn scopes(allowed: &[&str]) -> Vec<&'static str> {
         ("read", "session.list"),
         ("approve", "approvals.respond"),
         ("interact", SessionSend::NAME),
+        ("resume", "environments.agent_resume"),
     ]
     .into_iter()
     .filter(|(_, method)| allowed.contains(method))
