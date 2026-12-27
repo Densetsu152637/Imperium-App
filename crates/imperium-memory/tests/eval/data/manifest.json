@@ -1,0 +1,15 @@
+{
+  "distractor_seed": 20261227,
+  "bootstrap_seed": 1,
+  "bootstrap_samples": 1000,
+  "test_frozen": true,
+  "files": {
+    "corpus.jsonl": "d525d159a6a3eae87b63b131aea5ec89f8e621053ae5bb593d08534794cc1ebb",
+    "sessions.jsonl": "63e0be27cce4d1c65136cdd8b0421038e22bc458d4168d2e04812c92a187ccde",
+    "queries-dev.jsonl": "6a64701ad8871b945580b6151ac25f9c37151644b25b08e57b01225b41ce6e29",
+    "queries-test.jsonl": "bbb1d8e0f2a9e00aebe21c7faefb267d3f238e8a0396beaa93ddf8820fb44a73",
+    "docs/15-mobile-and-remote.md": "1315e3eb86bb11a31e4c7bf82fcb4e8336d195435a92fa86be1de39d5bdfbe6a",
+    "docs/16-pets.md": "c70f4f767255bb0c40c155221d1b71f0940e972b57fa4a2caccf6c8a32e4cf2b",
+    "docs/17-memory.md": "d17e1a72594a7dee56240b2016cadd4f626ce5a38ddfe7d0899d1d30cc5425ee"
+  }
+}

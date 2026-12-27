@@ -1,0 +1,184 @@
+{"id": "test-direct-0", "type": "direct", "corpus": "memory", "text": "thread model blocking", "relevant": ["thread-model"], "superseded": []}
+{"id": "test-paraphrase-1", "type": "paraphrase", "corpus": "memory", "text": "the interface freezes during heavy computation", "relevant": ["thread-model"], "superseded": []}
+{"id": "test-path-2", "type": "path", "corpus": "memory", "text": "what applies to crates/engine/src/pool.rs", "relevant": ["thread-model"], "superseded": []}
+{"id": "test-multi-3", "type": "multi", "corpus": "memory", "text": "blocking work goes to a worker thread and also back up the data folder before upgrading", "relevant": ["thread-model", "backup-rule"], "superseded": []}
+{"id": "test-direct-4", "type": "direct", "corpus": "memory", "text": "backup rule back", "relevant": ["backup-rule"], "superseded": []}
+{"id": "test-paraphrase-5", "type": "paraphrase", "corpus": "memory", "text": "what to do before installing a newer version", "relevant": ["backup-rule"], "superseded": []}
+{"id": "test-path-6", "type": "path", "corpus": "memory", "text": "what applies to scripts/ops/backup.sh", "relevant": ["backup-rule"], "superseded": []}
+{"id": "test-multi-7", "type": "multi", "corpus": "memory", "text": "back up the data folder before upgrading and also warnings fail the build", "relevant": ["backup-rule", "lint-rule"], "superseded": []}
+{"id": "test-direct-8", "type": "direct", "corpus": "memory", "text": "lint rule warnings", "relevant": ["lint-rule"], "superseded": []}
+{"id": "test-paraphrase-9", "type": "paraphrase", "corpus": "memory", "text": "may I ignore a compiler complaint", "relevant": ["lint-rule"], "superseded": []}
+{"id": "test-path-10", "type": "path", "corpus": "memory", "text": "what applies to clippy.toml", "relevant": ["lint-rule"], "superseded": []}
+{"id": "test-multi-11", "type": "multi", "corpus": "memory", "text": "warnings fail the build and also modules are named for what they hold", "relevant": ["lint-rule", "naming"], "superseded": []}
+{"id": "test-direct-12", "type": "direct", "corpus": "memory", "text": "naming modules", "relevant": ["naming"], "superseded": []}
+{"id": "test-paraphrase-13", "type": "paraphrase", "corpus": "memory", "text": "where should a helper function live", "relevant": ["naming"], "superseded": []}
+{"id": "test-path-14", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/lib.rs", "relevant": ["naming"], "superseded": []}
+{"id": "test-multi-15", "type": "multi", "corpus": "memory", "text": "modules are named for what they hold and also new dependencies need a licence check", "relevant": ["naming", "license-check"], "superseded": []}
+{"id": "test-direct-16", "type": "direct", "corpus": "memory", "text": "license check new", "relevant": ["license-check"], "superseded": []}
+{"id": "test-paraphrase-17", "type": "paraphrase", "corpus": "memory", "text": "can I add this library", "relevant": ["license-check"], "superseded": []}
+{"id": "test-path-18", "type": "path", "corpus": "memory", "text": "what applies to deny.toml", "relevant": ["license-check"], "superseded": []}
+{"id": "test-multi-19", "type": "multi", "corpus": "memory", "text": "new dependencies need a licence check and also no telemetry without consent", "relevant": ["license-check", "telemetry"], "superseded": []}
+{"id": "test-direct-20", "type": "direct", "corpus": "memory", "text": "telemetry no", "relevant": ["telemetry"], "superseded": []}
+{"id": "test-paraphrase-21", "type": "paraphrase", "corpus": "memory", "text": "does the program report usage statistics", "relevant": ["telemetry"], "superseded": []}
+{"id": "test-path-22", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/telemetry.rs", "relevant": ["telemetry"], "superseded": []}
+{"id": "test-multi-23", "type": "multi", "corpus": "memory", "text": "no telemetry without consent and also crash dumps stay on disk", "relevant": ["telemetry", "crash-reports"], "superseded": []}
+{"id": "test-direct-24", "type": "direct", "corpus": "memory", "text": "crash reports crash", "relevant": ["crash-reports"], "superseded": []}
+{"id": "test-paraphrase-25", "type": "paraphrase", "corpus": "memory", "text": "where do failure records go after a crash", "relevant": ["crash-reports"], "superseded": []}
+{"id": "test-path-26", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/crash.rs", "relevant": ["crash-reports"], "superseded": []}
+{"id": "test-multi-27", "type": "multi", "corpus": "memory", "text": "crash dumps stay on disk and also indent with four spaces in Rust", "relevant": ["crash-reports", "editor-config"], "superseded": []}
+{"id": "test-direct-28", "type": "direct", "corpus": "memory", "text": "editor config indent", "relevant": ["editor-config"], "superseded": []}
+{"id": "test-paraphrase-29", "type": "paraphrase", "corpus": "memory", "text": "how wide is one indentation level", "relevant": ["editor-config"], "superseded": []}
+{"id": "test-path-30", "type": "path", "corpus": "memory", "text": "what applies to .editorconfig", "relevant": ["editor-config"], "superseded": []}
+{"id": "test-multi-31", "type": "multi", "corpus": "memory", "text": "indent with four spaces in Rust and also branches start with the ticket id", "relevant": ["editor-config", "branch-names"], "superseded": []}
+{"id": "test-direct-32", "type": "direct", "corpus": "memory", "text": "branch names branches", "relevant": ["branch-names"], "superseded": []}
+{"id": "test-paraphrase-33", "type": "paraphrase", "corpus": "memory", "text": "what should I call my new branch", "relevant": ["branch-names"], "superseded": []}
+{"id": "test-path-34", "type": "path", "corpus": "memory", "text": "what applies to docs/branching.md", "relevant": ["branch-names"], "superseded": []}
+{"id": "test-multi-35", "type": "multi", "corpus": "memory", "text": "branches start with the ticket id and also interface changes need screenshots", "relevant": ["branch-names", "screenshot-rule"], "superseded": []}
+{"id": "test-direct-36", "type": "direct", "corpus": "memory", "text": "screenshot rule interface", "relevant": ["screenshot-rule"], "superseded": []}
+{"id": "test-paraphrase-37", "type": "paraphrase", "corpus": "memory", "text": "what evidence does a visual change require", "relevant": ["screenshot-rule"], "superseded": []}
+{"id": "test-path-38", "type": "path", "corpus": "memory", "text": "what applies to docs/ui-review.md", "relevant": ["screenshot-rule"], "superseded": []}
+{"id": "test-multi-39", "type": "multi", "corpus": "memory", "text": "interface changes need screenshots and also the small local model answers first", "relevant": ["screenshot-rule", "model-default"], "superseded": []}
+{"id": "test-direct-40", "type": "direct", "corpus": "memory", "text": "model default the", "relevant": ["model-default"], "superseded": []}
+{"id": "test-paraphrase-41", "type": "paraphrase", "corpus": "memory", "text": "which brain replies to a plain question", "relevant": ["model-default"], "superseded": []}
+{"id": "test-path-42", "type": "path", "corpus": "memory", "text": "what applies to crates/models/src/route.rs", "relevant": ["model-default"], "superseded": []}
+{"id": "test-multi-43", "type": "multi", "corpus": "memory", "text": "the small local model answers first and also downloaded files go to the cache folder", "relevant": ["model-default", "cache-location"], "superseded": []}
+{"id": "test-direct-44", "type": "direct", "corpus": "memory", "text": "cache location downloaded", "relevant": ["cache-location"], "superseded": []}
+{"id": "test-paraphrase-45", "type": "paraphrase", "corpus": "memory", "text": "disk is filling up, what can I remove", "relevant": ["cache-location"], "superseded": []}
+{"id": "test-path-46", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/cache.rs", "relevant": ["cache-location"], "superseded": []}
+{"id": "test-multi-47", "type": "multi", "corpus": "memory", "text": "downloaded files go to the cache folder and also commands run inside the sandbox", "relevant": ["cache-location", "sandbox-rule"], "superseded": []}
+{"id": "test-direct-48", "type": "direct", "corpus": "memory", "text": "sandbox rule commands", "relevant": ["sandbox-rule"], "superseded": []}
+{"id": "test-paraphrase-49", "type": "paraphrase", "corpus": "memory", "text": "why can a tool not write outside the project", "relevant": ["sandbox-rule"], "superseded": []}
+{"id": "test-path-50", "type": "path", "corpus": "memory", "text": "what applies to crates/sandbox/src/policy.rs", "relevant": ["sandbox-rule"], "superseded": []}
+{"id": "test-multi-51", "type": "multi", "corpus": "memory", "text": "commands run inside the sandbox and also every action has a keyboard shortcut", "relevant": ["sandbox-rule", "keyboard-shortcuts"], "superseded": []}
+{"id": "test-direct-52", "type": "direct", "corpus": "memory", "text": "keyboard shortcuts every", "relevant": ["keyboard-shortcuts"], "superseded": []}
+{"id": "test-paraphrase-53", "type": "paraphrase", "corpus": "memory", "text": "can I operate the app without a mouse", "relevant": ["keyboard-shortcuts"], "superseded": []}
+{"id": "test-path-54", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/src/keys.ts", "relevant": ["keyboard-shortcuts"], "superseded": []}
+{"id": "test-multi-55", "type": "multi", "corpus": "memory", "text": "every action has a keyboard shortcut and also lists return fifty items per page", "relevant": ["keyboard-shortcuts", "pagination"], "superseded": []}
+{"id": "test-direct-56", "type": "direct", "corpus": "memory", "text": "pagination lists", "relevant": ["pagination"], "superseded": []}
+{"id": "test-paraphrase-57", "type": "paraphrase", "corpus": "memory", "text": "why do I only see part of the results", "relevant": ["pagination"], "superseded": []}
+{"id": "test-path-58", "type": "path", "corpus": "memory", "text": "what applies to crates/api/src/page.rs", "relevant": ["pagination"], "superseded": []}
+{"id": "test-multi-59", "type": "multi", "corpus": "memory", "text": "lists return fifty items per page and also all text files are UTF-8", "relevant": ["pagination", "encoding"], "superseded": []}
+{"id": "test-direct-60", "type": "direct", "corpus": "memory", "text": "encoding all", "relevant": ["encoding"], "superseded": []}
+{"id": "test-paraphrase-61", "type": "paraphrase", "corpus": "memory", "text": "strange characters show at the start of a file", "relevant": ["encoding"], "superseded": []}
+{"id": "test-path-62", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/text.rs", "relevant": ["encoding"], "superseded": []}
+{"id": "test-multi-63", "type": "multi", "corpus": "memory", "text": "all text files are UTF-8 and also pairing needs a code shown on the desktop", "relevant": ["encoding", "phone-pairing"], "superseded": []}
+{"id": "test-direct-64", "type": "direct", "corpus": "memory", "text": "phone pairing pairing", "relevant": ["phone-pairing"], "superseded": []}
+{"id": "test-paraphrase-65", "type": "paraphrase", "corpus": "memory", "text": "how does my mobile connect the first time", "relevant": ["phone-pairing"], "superseded": []}
+{"id": "test-path-66", "type": "path", "corpus": "memory", "text": "what applies to crates/remote/src/pair.rs", "relevant": ["phone-pairing"], "superseded": []}
+{"id": "test-multi-67", "type": "multi", "corpus": "memory", "text": "pairing needs a code shown on the desktop and also unattended runs stop at the daily budget", "relevant": ["phone-pairing", "spend-limit"], "superseded": []}
+{"id": "test-direct-68", "type": "direct", "corpus": "memory", "text": "spend limit unattended", "relevant": ["spend-limit"], "superseded": []}
+{"id": "test-paraphrase-69", "type": "paraphrase", "corpus": "memory", "text": "can a background job cost unlimited money", "relevant": ["spend-limit"], "superseded": []}
+{"id": "test-path-70", "type": "path", "corpus": "memory", "text": "what applies to crates/core/src/budget.rs", "relevant": ["spend-limit"], "superseded": []}
+{"id": "test-multi-71", "type": "multi", "corpus": "memory", "text": "unattended runs stop at the daily budget and also services expose a health route", "relevant": ["spend-limit", "health-check"], "superseded": []}
+{"id": "test-direct-72", "type": "direct", "corpus": "memory", "text": "health check services", "relevant": ["health-check"], "superseded": []}
+{"id": "test-paraphrase-73", "type": "paraphrase", "corpus": "memory", "text": "how do monitors know the server is alive", "relevant": ["health-check"], "superseded": []}
+{"id": "test-path-74", "type": "path", "corpus": "memory", "text": "what applies to crates/server/src/health.rs", "relevant": ["health-check"], "superseded": []}
+{"id": "test-multi-75", "type": "multi", "corpus": "memory", "text": "services expose a health route and also notify only when input is needed", "relevant": ["health-check", "notifications"], "superseded": []}
+{"id": "test-direct-76", "type": "direct", "corpus": "memory", "text": "notifications notify", "relevant": ["notifications"], "superseded": []}
+{"id": "test-paraphrase-77", "type": "paraphrase", "corpus": "memory", "text": "the app pings me too often", "relevant": ["notifications"], "superseded": []}
+{"id": "test-path-78", "type": "path", "corpus": "memory", "text": "what applies to apps/desktop/src/notify.ts", "relevant": ["notifications"], "superseded": []}
+{"id": "test-multi-79", "type": "multi", "corpus": "memory", "text": "notify only when input is needed and also blocking work goes to a worker thread", "relevant": ["notifications", "thread-model"], "superseded": []}
+{"id": "test-superseded-80", "type": "superseded", "corpus": "memory", "text": "which port does the billing service of kelp listen on", "relevant": ["kelp-billing-port"], "superseded": ["kelp-billing-port-old"]}
+{"id": "test-superseded-81", "type": "superseded", "corpus": "memory", "text": "kelp billing port", "relevant": ["kelp-billing-port"], "superseded": ["kelp-billing-port-old"]}
+{"id": "test-contradiction-82", "type": "contradiction", "corpus": "memory", "text": "when does kelp ship the billing service on Friday", "relevant": ["kelp-billing-deploy-day", "kelp-billing-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-83", "type": "contradiction", "corpus": "memory", "text": "kelp billing deploy day", "relevant": ["kelp-billing-deploy-day", "kelp-billing-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-84", "type": "superseded", "corpus": "memory", "text": "which port does the search service of laurel listen on", "relevant": ["laurel-search-port"], "superseded": ["laurel-search-port-old"]}
+{"id": "test-superseded-85", "type": "superseded", "corpus": "memory", "text": "laurel search port", "relevant": ["laurel-search-port"], "superseded": ["laurel-search-port-old"]}
+{"id": "test-contradiction-86", "type": "contradiction", "corpus": "memory", "text": "when does laurel ship the search service on Friday", "relevant": ["laurel-search-deploy-day", "laurel-search-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-87", "type": "contradiction", "corpus": "memory", "text": "laurel search deploy day", "relevant": ["laurel-search-deploy-day", "laurel-search-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-88", "type": "superseded", "corpus": "memory", "text": "which port does the export service of maple listen on", "relevant": ["maple-export-port"], "superseded": ["maple-export-port-old"]}
+{"id": "test-superseded-89", "type": "superseded", "corpus": "memory", "text": "maple export port", "relevant": ["maple-export-port"], "superseded": ["maple-export-port-old"]}
+{"id": "test-contradiction-90", "type": "contradiction", "corpus": "memory", "text": "when does maple ship the export service on Friday", "relevant": ["maple-export-deploy-day", "maple-export-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-91", "type": "contradiction", "corpus": "memory", "text": "maple export deploy day", "relevant": ["maple-export-deploy-day", "maple-export-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-92", "type": "superseded", "corpus": "memory", "text": "which port does the mailer service of nettle listen on", "relevant": ["nettle-mailer-port"], "superseded": ["nettle-mailer-port-old"]}
+{"id": "test-superseded-93", "type": "superseded", "corpus": "memory", "text": "nettle mailer port", "relevant": ["nettle-mailer-port"], "superseded": ["nettle-mailer-port-old"]}
+{"id": "test-contradiction-94", "type": "contradiction", "corpus": "memory", "text": "when does nettle ship the mailer service on Friday", "relevant": ["nettle-mailer-deploy-day", "nettle-mailer-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-95", "type": "contradiction", "corpus": "memory", "text": "nettle mailer deploy day", "relevant": ["nettle-mailer-deploy-day", "nettle-mailer-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-96", "type": "superseded", "corpus": "memory", "text": "which port does the scheduler service of olive listen on", "relevant": ["olive-scheduler-port"], "superseded": ["olive-scheduler-port-old"]}
+{"id": "test-superseded-97", "type": "superseded", "corpus": "memory", "text": "olive scheduler port", "relevant": ["olive-scheduler-port"], "superseded": ["olive-scheduler-port-old"]}
+{"id": "test-contradiction-98", "type": "contradiction", "corpus": "memory", "text": "when does olive ship the scheduler service on Friday", "relevant": ["olive-scheduler-deploy-day", "olive-scheduler-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-99", "type": "contradiction", "corpus": "memory", "text": "olive scheduler deploy day", "relevant": ["olive-scheduler-deploy-day", "olive-scheduler-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-100", "type": "superseded", "corpus": "memory", "text": "which port does the billing service of poppy listen on", "relevant": ["poppy-billing-port"], "superseded": ["poppy-billing-port-old"]}
+{"id": "test-superseded-101", "type": "superseded", "corpus": "memory", "text": "poppy billing port", "relevant": ["poppy-billing-port"], "superseded": ["poppy-billing-port-old"]}
+{"id": "test-contradiction-102", "type": "contradiction", "corpus": "memory", "text": "when does poppy ship the billing service on Friday", "relevant": ["poppy-billing-deploy-day", "poppy-billing-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-103", "type": "contradiction", "corpus": "memory", "text": "poppy billing deploy day", "relevant": ["poppy-billing-deploy-day", "poppy-billing-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-104", "type": "superseded", "corpus": "memory", "text": "which port does the search service of quince listen on", "relevant": ["quince-search-port"], "superseded": ["quince-search-port-old"]}
+{"id": "test-superseded-105", "type": "superseded", "corpus": "memory", "text": "quince search port", "relevant": ["quince-search-port"], "superseded": ["quince-search-port-old"]}
+{"id": "test-contradiction-106", "type": "contradiction", "corpus": "memory", "text": "when does quince ship the search service on Friday", "relevant": ["quince-search-deploy-day", "quince-search-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-107", "type": "contradiction", "corpus": "memory", "text": "quince search deploy day", "relevant": ["quince-search-deploy-day", "quince-search-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-108", "type": "superseded", "corpus": "memory", "text": "which port does the export service of rowan listen on", "relevant": ["rowan-export-port"], "superseded": ["rowan-export-port-old"]}
+{"id": "test-superseded-109", "type": "superseded", "corpus": "memory", "text": "rowan export port", "relevant": ["rowan-export-port"], "superseded": ["rowan-export-port-old"]}
+{"id": "test-contradiction-110", "type": "contradiction", "corpus": "memory", "text": "when does rowan ship the export service on Friday", "relevant": ["rowan-export-deploy-day", "rowan-export-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-111", "type": "contradiction", "corpus": "memory", "text": "rowan export deploy day", "relevant": ["rowan-export-deploy-day", "rowan-export-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-112", "type": "superseded", "corpus": "memory", "text": "which port does the mailer service of sorrel listen on", "relevant": ["sorrel-mailer-port"], "superseded": ["sorrel-mailer-port-old"]}
+{"id": "test-superseded-113", "type": "superseded", "corpus": "memory", "text": "sorrel mailer port", "relevant": ["sorrel-mailer-port"], "superseded": ["sorrel-mailer-port-old"]}
+{"id": "test-contradiction-114", "type": "contradiction", "corpus": "memory", "text": "when does sorrel ship the mailer service on Friday", "relevant": ["sorrel-mailer-deploy-day", "sorrel-mailer-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-115", "type": "contradiction", "corpus": "memory", "text": "sorrel mailer deploy day", "relevant": ["sorrel-mailer-deploy-day", "sorrel-mailer-deploy-freeze"], "superseded": []}
+{"id": "test-superseded-116", "type": "superseded", "corpus": "memory", "text": "which port does the scheduler service of thyme listen on", "relevant": ["thyme-scheduler-port"], "superseded": ["thyme-scheduler-port-old"]}
+{"id": "test-superseded-117", "type": "superseded", "corpus": "memory", "text": "thyme scheduler port", "relevant": ["thyme-scheduler-port"], "superseded": ["thyme-scheduler-port-old"]}
+{"id": "test-contradiction-118", "type": "contradiction", "corpus": "memory", "text": "when does thyme ship the scheduler service on Friday", "relevant": ["thyme-scheduler-deploy-day", "thyme-scheduler-deploy-freeze"], "superseded": []}
+{"id": "test-contradiction-119", "type": "contradiction", "corpus": "memory", "text": "thyme scheduler deploy day", "relevant": ["thyme-scheduler-deploy-day", "thyme-scheduler-deploy-freeze"], "superseded": []}
+{"id": "test-null-120", "type": "null", "corpus": "memory", "text": "aquarium nitrogen cycle", "relevant": [], "superseded": []}
+{"id": "test-null-121", "type": "null", "corpus": "memory", "text": "bonsai wiring copper", "relevant": [], "superseded": []}
+{"id": "test-null-122", "type": "null", "corpus": "memory", "text": "curling stone granite", "relevant": [], "superseded": []}
+{"id": "test-null-123", "type": "null", "corpus": "memory", "text": "harpsichord tuning temperament", "relevant": [], "superseded": []}
+{"id": "test-null-124", "type": "null", "corpus": "memory", "text": "lighthouse lens history", "relevant": [], "superseded": []}
+{"id": "test-null-125", "type": "null", "corpus": "memory", "text": "saffron harvest yield", "relevant": [], "superseded": []}
+{"id": "test-null-126", "type": "null", "corpus": "memory", "text": "juggling cascade pattern", "relevant": [], "superseded": []}
+{"id": "test-null-127", "type": "null", "corpus": "memory", "text": "snowshoe hare molt", "relevant": [], "superseded": []}
+{"id": "test-null-128", "type": "null", "corpus": "memory", "text": "calligraphy gouache", "relevant": [], "superseded": []}
+{"id": "test-null-129", "type": "null", "corpus": "memory", "text": "meteorite classification", "relevant": [], "superseded": []}
+{"id": "test-null-130", "type": "null", "corpus": "memory", "text": "vineyard frost candles", "relevant": [], "superseded": []}
+{"id": "test-null-131", "type": "null", "corpus": "memory", "text": "sculpting armature clay", "relevant": [], "superseded": []}
+{"id": "test-null-132", "type": "null", "corpus": "memory", "text": "hang glider sink rate", "relevant": [], "superseded": []}
+{"id": "test-null-133", "type": "null", "corpus": "memory", "text": "lacemaking bobbins", "relevant": [], "superseded": []}
+{"id": "test-null-134", "type": "null", "corpus": "memory", "text": "truffle oak orchard", "relevant": [], "superseded": []}
+{"id": "test-null-135", "type": "null", "corpus": "memory", "text": "stargazing bortle class", "relevant": [], "superseded": []}
+{"id": "test-null-136", "type": "null", "corpus": "memory", "text": "pierogi dough filling", "relevant": [], "superseded": []}
+{"id": "test-null-137", "type": "null", "corpus": "memory", "text": "windmill sail cloth", "relevant": [], "superseded": []}
+{"id": "test-null-138", "type": "null", "corpus": "memory", "text": "penguin rookery count", "relevant": [], "superseded": []}
+{"id": "test-null-139", "type": "null", "corpus": "memory", "text": "mosaic tesserae grout", "relevant": [], "superseded": []}
+{"id": "test-session-140", "type": "session", "corpus": "session", "text": "rename the settings panel aster search", "relevant": ["session-20"], "superseded": []}
+{"id": "test-session-141", "type": "session", "corpus": "session", "text": "rename the settings panel birch export", "relevant": ["session-21"], "superseded": []}
+{"id": "test-session-142", "type": "session", "corpus": "session", "text": "rename the settings panel cedar mailer", "relevant": ["session-22"], "superseded": []}
+{"id": "test-session-143", "type": "session", "corpus": "session", "text": "rename the settings panel dahlia scheduler", "relevant": ["session-23"], "superseded": []}
+{"id": "test-session-144", "type": "session", "corpus": "session", "text": "speed up the startup elm billing", "relevant": ["session-24"], "superseded": []}
+{"id": "test-session-145", "type": "session", "corpus": "session", "text": "speed up the startup fennel search", "relevant": ["session-25"], "superseded": []}
+{"id": "test-session-146", "type": "session", "corpus": "session", "text": "speed up the startup ginger export", "relevant": ["session-26"], "superseded": []}
+{"id": "test-session-147", "type": "session", "corpus": "session", "text": "speed up the startup hazel mailer", "relevant": ["session-27"], "superseded": []}
+{"id": "test-session-148", "type": "session", "corpus": "session", "text": "speed up the startup iris scheduler", "relevant": ["session-28"], "superseded": []}
+{"id": "test-session-149", "type": "session", "corpus": "session", "text": "speed up the startup juniper billing", "relevant": ["session-29"], "superseded": []}
+{"id": "test-session-150", "type": "session", "corpus": "session", "text": "speed up the startup kelp search", "relevant": ["session-30"], "superseded": []}
+{"id": "test-session-151", "type": "session", "corpus": "session", "text": "speed up the startup laurel export", "relevant": ["session-31"], "superseded": []}
+{"id": "test-session-152", "type": "session", "corpus": "session", "text": "upgrade the parser maple mailer", "relevant": ["session-32"], "superseded": []}
+{"id": "test-session-153", "type": "session", "corpus": "session", "text": "upgrade the parser nettle scheduler", "relevant": ["session-33"], "superseded": []}
+{"id": "test-session-154", "type": "session", "corpus": "session", "text": "upgrade the parser olive billing", "relevant": ["session-34"], "superseded": []}
+{"id": "test-session-155", "type": "session", "corpus": "session", "text": "upgrade the parser poppy search", "relevant": ["session-35"], "superseded": []}
+{"id": "test-session-156", "type": "session", "corpus": "session", "text": "upgrade the parser quince export", "relevant": ["session-36"], "superseded": []}
+{"id": "test-session-157", "type": "session", "corpus": "session", "text": "upgrade the parser rowan mailer", "relevant": ["session-37"], "superseded": []}
+{"id": "test-session-158", "type": "session", "corpus": "session", "text": "upgrade the parser sorrel scheduler", "relevant": ["session-38"], "superseded": []}
+{"id": "test-session-159", "type": "session", "corpus": "session", "text": "upgrade the parser thyme billing", "relevant": ["session-39"], "superseded": []}
+{"id": "test-docs-160", "type": "docs", "corpus": "docs", "text": "projects sessions live status telemetry Read", "relevant": ["15-mobile-and-remote.md#Scope"], "superseded": []}
+{"id": "test-docs-161", "type": "docs", "corpus": "docs", "text": "Noise session with daemon local network", "relevant": ["15-mobile-and-remote.md#Connectivity"], "superseded": []}
+{"id": "test-docs-162", "type": "docs", "corpus": "docs", "text": "model worker name paired worker model", "relevant": ["15-mobile-and-remote.md#Pool model calls"], "superseded": []}
+{"id": "test-docs-163", "type": "docs", "corpus": "docs", "text": "worker tools here under this session", "relevant": ["15-mobile-and-remote.md#Placing subagents on workers"], "superseded": []}
+{"id": "test-docs-164", "type": "docs", "corpus": "docs", "text": "imperium client imperium generated protocol types", "relevant": ["15-mobile-and-remote.md#Technology"], "superseded": []}
+{"id": "test-docs-165", "type": "docs", "corpus": "docs", "text": "turns remote access says which default", "relevant": ["15-mobile-and-remote.md#Remote access through the relay"], "superseded": []}
+{"id": "test-docs-166", "type": "docs", "corpus": "docs", "text": "relay switch reach each other through", "relevant": ["15-mobile-and-remote.md#The pool through the relay (cargo feature `pool-relay`, off)"], "superseded": []}
+{"id": "test-docs-167", "type": "docs", "corpus": "docs", "text": "approval sends push request each paired", "relevant": ["15-mobile-and-remote.md#Push through the relay"], "superseded": []}
+{"id": "test-docs-168", "type": "docs", "corpus": "docs", "text": "Rust inside daemon which removes plugin", "relevant": ["16-pets.md#Engine (`imperium-pets`)"], "superseded": []}
+{"id": "test-docs-169", "type": "docs", "corpus": "docs", "text": "level fields Imperium adds optional imperium", "relevant": ["16-pets.md#Imperium extensions (optional)"], "superseded": []}
+{"id": "test-docs-170", "type": "docs", "corpus": "docs", "text": "default Settings Mods turns that desktop", "relevant": ["16-pets.md#Imperium-Nursery"], "superseded": []}
+{"id": "test-docs-171", "type": "docs", "corpus": "docs", "text": "import codex format Agent Skills they", "relevant": ["16-pets.md#Creating pets"], "superseded": []}
+{"id": "test-docs-172", "type": "docs", "corpus": "docs", "text": "memory search memory read still accept", "relevant": ["17-memory.md#Names kept for one protocol version"], "superseded": []}
+{"id": "test-docs-173", "type": "docs", "corpus": "docs", "text": "with this version again whenever session", "relevant": ["17-memory.md#Migrating older project memory"], "superseded": []}
+{"id": "test-docs-174", "type": "docs", "corpus": "docs", "text": "whole memory keep note current without", "relevant": ["17-memory.md#Editing and forgetting (implemented)"], "superseded": []}
+{"id": "test-docs-175", "type": "docs", "corpus": "docs", "text": "lines global entries within token budget", "relevant": ["17-memory.md#How agents use memory"], "superseded": []}
+{"id": "test-docs-176", "type": "docs", "corpus": "docs", "text": "list models with query ranks models", "relevant": ["17-memory.md#Model cards (implemented)"], "superseded": []}
+{"id": "test-docs-177", "type": "docs", "corpus": "docs", "text": "replace memory edit memory forget implemented", "relevant": ["17-memory.md#How memory is written"], "superseded": []}
+{"id": "test-docs-178", "type": "docs", "corpus": "docs", "text": "leave machine except inside prompts memory", "relevant": ["17-memory.md#Privacy"], "superseded": []}
+{"id": "test-docs-179", "type": "docs", "corpus": "docs", "text": "global environment project project private were", "relevant": ["17-memory.md#Configuration"], "superseded": []}
+{"id": "test-docs-180", "type": "docs", "corpus": "docs", "text": "fuse three rankings with reciprocal rank", "relevant": ["17-memory.md#Retrieval"], "superseded": []}
+{"id": "test-docs-181", "type": "docs", "corpus": "docs", "text": "whose applies path named file gone", "relevant": ["17-memory.md#Out-of-date memories"], "superseded": []}
+{"id": "test-docs-182", "type": "docs", "corpus": "docs", "text": "overlay data sessions memory reads shared", "relevant": ["17-memory.md#Branch overlays (MG/6)"], "superseded": []}
+{"id": "test-docs-183", "type": "docs", "corpus": "docs", "text": "PageRank spreads fused scores personalized PageRank", "relevant": ["17-memory.md#PageRank experiment (MG/7)"], "superseded": []}
