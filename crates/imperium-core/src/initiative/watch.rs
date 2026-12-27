@@ -187,6 +187,7 @@ fn reconcile(daemon: &Arc<DaemonState>, agent_id: &str) -> Option<broadcast::Rec
 fn handle_event(daemon: &Arc<DaemonState>, agent_id: &str, event: AgentEvent) {
     let book = daemon.initiative();
     let root = event.agent_id == ROOT_AGENT;
+    crate::agent_store::status::observe(daemon, agent_id, &event);
     match event.event {
         // Whoever started the turn, what its agents ask also goes to the approval queue: nobody
         // may be watching the session.

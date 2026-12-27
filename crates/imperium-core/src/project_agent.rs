@@ -19,10 +19,12 @@
 //! at once but gets its brief only when the machine is quiet, or after `max_defer`. The waiting
 //! brief is kept with the session, so a restart resumes the wait instead of losing it.
 
+mod control;
 mod model;
 
 pub(crate) use model::apply_agent_model;
 
+pub(crate) use control::*;
 use imperium_api::time::unix_ms;
 use imperium_protocol::session::StopCause;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -144,6 +146,8 @@ pub struct ProjectAgents {
     restarting: Mutex<HashMap<String, Option<String>>>,
     /// The limit on that wait, in milliseconds, where it is not [`RESTART_WAIT`].
     restart_wait_ms: Mutex<Option<u64>>,
+    /// Each environment agent's status, as its session's events have left it.
+    statuses: crate::agent_store::status::AgentStatuses,
 }
 
 impl ProjectAgents {
@@ -154,6 +158,10 @@ impl ProjectAgents {
     }
 
     /// Fills in why each of `agents` did not start, where it did not.
+    pub(crate) fn statuses(&self) -> &crate::agent_store::status::AgentStatuses {
+        &self.statuses
+    }
+
     pub(crate) fn fill_start_errors(&self, agents: &mut [EnvironmentAgent]) {
         let errors = self.lock_start_errors();
         for agent in agents {
@@ -464,6 +472,9 @@ fn start_one(
     }
     .map_err(|error| error.to_string())?;
     launcher.agent.set(&session);
+    if !resumed {
+        crate::agent_store::status::session_started(daemon, &agent.id, session.id());
+    }
     let key = match environment_id {
         Some(id) => environment_key(id),
         None => canonical(&project.path),
@@ -560,7 +571,11 @@ pub(crate) fn sync_environment_agent_report(
 ) -> Vec<(String, String)> {
     let lock = daemon.project_agents().sync_lock(environment_id);
     let _sync = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    sync_locked(daemon, environment_id)
+    let failed = sync_locked(daemon, environment_id);
+    for (agent_id, reason) in &failed {
+        crate::agent_store::status::start_failed(daemon, environment_id, agent_id, reason);
+    }
+    failed
 }
 
 /// Stops an environment's running agents (all of them, or just `only`) and starts them again
@@ -879,12 +894,17 @@ fn start_environment_agent(
         (None, Some(recorded)) => Some(recorded_or_default(daemon, recorded)?),
         (None, None) => None,
     };
+    // A store written by a newer version is neither run nor overwritten.
+    let store = crate::agent_store::AgentStore::open(daemon.data_dir(), &agent.id)?;
+    // Nor is one with a damaged or newer inbox.
+    let inbox = crate::agent_store::inbox::AgentInbox::open(daemon, &store, &agent.id)?;
     let (session, events) = daemon
         .create_in_environment(
             &env.id,
             model.as_deref(),
             SessionOptions {
                 resume_id,
+                queue_store: Some(Arc::new(inbox)),
                 launcher: Some(Arc::clone(&launcher) as Arc<dyn SessionLauncher>),
                 instructions: Some(agent_instructions(agent)),
                 persistent: true,
@@ -900,6 +920,10 @@ fn start_environment_agent(
     crate::initiative::watch_agent(daemon, agent.id.clone(), events);
     // A review that was stopped when the daemon went down is still a review.
     crate::initiative::restore_review(daemon, &agent.id, &session);
+    // A paused agent's session holds what is queued for it until the user resumes it.
+    if crate::agent_store::is_paused(daemon.data_dir(), &agent.id) {
+        session.stop();
+    }
     launcher.agent.set(&session);
     // A new agent is listed under its name until its first exchange is worth titling; so is an
     // agent made from an older persistent session, whose title was its first message. Otherwise
@@ -947,6 +971,7 @@ fn start_environment_agent(
             session,
         },
     );
+    crate::agent_store::status::started(daemon, &env.id, &agent.id);
     tracing::info!(environment = %env.name, agent = %agent.name, "environment agent started");
     Ok(())
 }
@@ -1085,6 +1110,9 @@ impl Launcher {
                     .find(|candidate| candidate.id == *agent)
                     .cloned()
                     .ok_or("the agent is gone")?;
+                if crate::agent_store::is_paused(daemon.data_dir(), agent) {
+                    return Err("the agent is paused; nothing starts until it is resumed".into());
+                }
                 let initiative = crate::initiative::initiative_turn(&daemon, agent);
                 let reason = request
                     .reason
@@ -1161,6 +1189,9 @@ impl Launcher {
             let (session, events) = created.map_err(|error| error.to_string())?;
             let id = session.id().to_string();
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
+            if let Target::Environment { agent, .. } = &self.target {
+                crate::agent_store::status::session_started(&daemon, agent, &id);
+            }
             if let Some((env, agent)) = &announce {
                 crate::initiative::announce_started(
                     &daemon,
@@ -1231,6 +1262,10 @@ fn dispatch(
             // Its brief is not sent any more, nor kept for a later run of it.
             daemon.set_deferred_brief(&id, None);
             Err(daemon.until_gone(&session).await)
+        } else if session.is_stopped() && daemon.started_by_agent(&id).is_some() {
+            // Its agent was paused (or it was stopped) before it began: it does not start.
+            daemon.set_deferred_brief(&id, None);
+            Err("it was stopped before it began".to_string())
         } else if let Err(stop) = crate::budgets::check(&daemon, &id, false) {
             Err(stop.message)
         } else if session.send(brief).is_ok() {
@@ -1269,6 +1304,10 @@ fn dispatch(
         if let Some(slot) = agent
             && let Some(agent) = slot.get()
         {
+            // A report is outside text: the conversation only proposes notes from here on.
+            if let Some(agent_id) = &slot.agent_id {
+                crate::agent_store::notes::taint(daemon.data_dir(), agent_id, agent.id());
+            }
             // The agent's turn on this report follows the initiative limits when the session
             // was started on its own initiative. The restriction is tied to the report itself:
             // its message id is noted before it is sent, and the turn that answers that id is

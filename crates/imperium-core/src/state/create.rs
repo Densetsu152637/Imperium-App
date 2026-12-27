@@ -1433,6 +1433,10 @@ impl DaemonState {
                 daemon: self.me.clone(),
                 agent_id: agent_id.clone(),
             }));
+            tools.push(Arc::new(crate::agent_store::notes::NotesTool::new(
+                self.me.clone(),
+                agent_id.clone(),
+            )));
         }
         if self.suggestions.enabled() {
             tools.push(Arc::new(SuggestTool {
@@ -1957,6 +1961,7 @@ impl DaemonState {
             imperium_engine::SessionOptions {
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
+                queue_store: options.queue_store,
                 permission_envelope: options.permission_envelope,
                 permission_envelope_root: options.permission_envelope_root,
                 root_agent,

@@ -115,7 +115,10 @@ pub(super) async fn run(
         model: &model,
         settings: &settings,
         messages_path,
+        latch: Latch::load(&shared),
     };
+    // A blocked turn is continued once its latch clears, also after a restart.
+    held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     loop {
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
             Next::Message(message) => message,
@@ -124,6 +127,7 @@ pub(super) async fn run(
                 if let Err(reason) = idle.finish_held_turn(&mut root).await {
                     return session_ended(&shared, &settings.id, reason);
                 }
+                held = idle.latch.as_ref().is_some_and(|latch| latch.held);
                 continue;
             }
             // Between turns only a turn that a stop holds across a restart is there to cancel.
@@ -131,6 +135,7 @@ pub(super) async fn run(
                 let cancelled = std::mem::take(&mut held);
                 if cancelled {
                     idle.cancel_held_turn(&root, cause);
+                    idle.set_latch(None);
                 }
                 let _ = reply.send(cancelled);
                 continue;
@@ -141,6 +146,7 @@ pub(super) async fn run(
         if let Err(reason) = idle.take_turn(&mut root, message).await {
             return session_ended(&shared, &settings.id, reason);
         }
+        held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
 

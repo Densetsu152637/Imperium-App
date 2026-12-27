@@ -46,6 +46,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Local, TimeZone};
+use imperium_protocol::agents::NoteProposal;
 use imperium_protocol::initiative::{Initiative, WorkDigest, WorkSuggestion};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -91,17 +92,34 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     "suggest_work",
     "work_digest",
     "start_session",
+    // Only proposes during a review or a report turn.
+    "agent_notes",
 ];
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A proposed note and the labels of the conversation that proposed it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingNote {
+    #[serde(flatten)]
+    proposal: NoteProposal,
+    #[serde(default)]
+    labels: u32,
+}
+
+/// Proposals kept per agent; the user decides on one before another is taken.
+const KEEP_PROPOSALS: usize = 8;
+
 /// What is kept for one agent.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct AgentBook {
     #[serde(default)]
     suggestions: Vec<WorkSuggestion>,
+    /// Notes the agent proposed; none reaches a prompt until the user accepts it.
+    #[serde(default)]
+    note_proposals: Vec<PendingNote>,
     #[serde(default)]
     last_review_at: Option<u64>,
     #[serde(default)]
@@ -351,5 +369,73 @@ impl InitiativeBook {
 
     fn snapshot(&self, agent_id: &str) -> AgentBook {
         self.read(agent_id, Clone::clone)
+    }
+}
+
+impl InitiativeBook {
+    /// Keeps a note the agent may not write itself.
+    pub(crate) fn propose_note(
+        &self,
+        agent_id: &str,
+        text: &str,
+        source: &str,
+        labels: u32,
+    ) -> Result<(), String> {
+        if self.gone(agent_id) {
+            return Err("the agent was deleted".to_string());
+        }
+        if self.read(agent_id, |agent| agent.note_proposals.len()) >= KEEP_PROPOSALS {
+            return Err("too many proposed notes wait for the user already".to_string());
+        }
+        self.change(agent_id, |agent| {
+            agent.note_proposals.push(PendingNote {
+                proposal: NoteProposal {
+                    id: crate::agent_store::notes::new_id(),
+                    text: text.to_string(),
+                    created_at: imperium_api::time::unix_ms(),
+                    source: source.to_string(),
+                },
+                labels,
+            });
+        });
+        Ok(())
+    }
+
+    pub(crate) fn note_proposals(&self, agent_id: &str) -> Vec<NoteProposal> {
+        self.read(agent_id, |agent| {
+            agent
+                .note_proposals
+                .iter()
+                .map(|pending| pending.proposal.clone())
+                .collect()
+        })
+    }
+
+    /// Takes the user's decision on a proposal: `keep` stores it (and the proposal stays when
+    /// that fails), otherwise it is dropped.
+    pub(crate) fn decide_note(
+        &self,
+        agent_id: &str,
+        proposal_id: &str,
+        keep: Option<&dyn Fn(&NoteProposal, u32) -> Result<(), String>>,
+    ) -> Result<(), String> {
+        let pending = self
+            .read(agent_id, |agent| {
+                agent
+                    .note_proposals
+                    .iter()
+                    .find(|pending| pending.proposal.id == proposal_id)
+                    .cloned()
+            })
+            .ok_or("there is no proposed note with that id")?;
+        if let Some(keep) = keep {
+            keep(&pending.proposal, pending.labels)?;
+        }
+        self.change(agent_id, |agent| {
+            agent
+                .note_proposals
+                .retain(|pending| pending.proposal.id != proposal_id);
+        });
+        Ok(())
     }
 }

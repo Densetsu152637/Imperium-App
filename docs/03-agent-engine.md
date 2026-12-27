@@ -1572,6 +1572,16 @@ If the request still does not fit, nothing is sent and the turn fails with
 what helps: a model with a larger window, releasing loaded references, or a new conversation.
 Sending the same message again does not help.
 
+A conversation that ends a turn this way stops the session's queue, so it is not retried in a loop.
+A message that could not fit even alone (the system prompt, the tools and the message) is not added
+to the conversation: the turn fails once and the message goes back to the front of the queue. A turn
+that ran out of room after a tool round keeps its rounds and is continued from them, without the
+message being sent again. New messages only queue. The queue runs again when the model, its window
+or the conversation changes, when a pin changes, or when the user resumes the session
+(`session.control` `resume`), which tries once. This is kept across a daemon restart. A model that
+cannot be measured after a switch no longer fails the turn: the steps that need no model fit the
+conversation instead.
+
 The check needs a known window; an unknown one is not guarded. A task of a single model call
 (a chunk, a title) has nothing that can give way and is sized by its caller, so only the window
 itself bounds it. When a model with a smaller window takes over a conversation and no summary
