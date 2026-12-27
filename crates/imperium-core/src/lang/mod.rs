@@ -389,6 +389,8 @@ async fn start(
             },
         );
     }
+    // A command that began while the server was starting did not see it.
+    hooks::hold_new(state, &key);
     listen(Arc::downgrade(state), key, events);
     tick(state);
     Ok(())

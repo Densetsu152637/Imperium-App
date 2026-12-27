@@ -73,6 +73,13 @@ fn freeze(state: &DaemonState, which: impl Fn(&Key) -> bool) {
     halt(state, |key| stuck.contains(key));
 }
 
+/// Freezes the server `key`, just started, if a command is running over its project.
+pub(super) fn hold_new(state: &DaemonState, key: &Key) {
+    if commanding(state, &key.0) && runs_project_code(&data(state), &key.0, &key.1) {
+        freeze(state, |running| running == key);
+    }
+}
+
 /// Lets the frozen servers of projects no command overlaps run again.
 fn thaw(state: &DaemonState) {
     let inner = state.lang.lock();
