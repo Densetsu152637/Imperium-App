@@ -41,6 +41,11 @@ impl TurnRequests {
         self.made.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// How many requests the turn has sent.
+    pub(super) fn made(&self) -> u32 {
+        self.made.load(Ordering::SeqCst)
+    }
+
     /// Whether the turn may ask for another summary.
     pub(super) fn may_summarise(&self) -> bool {
         ladder::may_summarise(

@@ -498,6 +498,7 @@ impl Agent {
             usage,
             appended,
             context_blocked,
+            model_calls,
         } = run;
         self.cancelled |= cancelled;
         // Tool-free turns never pass through serve_dispatch, so record their inline context here.
@@ -534,7 +535,9 @@ impl Agent {
                 self.emit(SessionEvent::TurnCompleted {
                     usage: token_usage(&usage),
                     cost_usd: self.cost(&usage),
-                    steps: 1,
+                    // The model calls, as the native loop counts its steps; a turn whose
+                    // program made none of them by `model.chat` is one step.
+                    steps: model_calls.max(1),
                     no_file_changed: sub.is_none()
                         && self.model.local
                         && self.shared.activity.wrote_nothing(),
