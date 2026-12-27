@@ -21,8 +21,16 @@ impl InitiativeBook {
     ) -> Result<WorkSuggestion, String> {
         self.take_share(agent_id)?;
         let now = unix_ms();
+        // Asked first: the book's change holds another lock.
+        let forge = self.forge_shown(agent_id);
         let result = self.change(agent_id, |agent| {
-            record_suggestion(agent, now, title, prompt, reason, source)
+            let added = record_suggestion(agent, now, title, prompt, reason, source)?;
+            let kept: Vec<&String> = agent.suggestions.iter().map(|s| &s.id).collect();
+            agent.from_forge.retain(|id| kept.contains(&id));
+            if forge {
+                agent.from_forge.push(added.id.clone());
+            }
+            Ok(added)
         });
         if result.is_err() {
             // It was not added after all: give the review its share back.
@@ -137,6 +145,13 @@ pub(super) fn prune(suggestions: &mut Vec<WorkSuggestion>, now: u64) {
     *suggestions = keep;
 }
 
+impl InitiativeBook {
+    /// Whether suggestion `id` was written by a review that was shown text from a forge.
+    pub(crate) fn suggested_from_forge(&self, agent_id: &str, id: &str) -> bool {
+        self.snapshot(agent_id).from_forge.iter().any(|known| known == id)
+    }
+}
+
 /// Adds the suggestion to the agent's book unless the same work is open or was handled lately,
 /// or too many wait for the user.
 fn record_suggestion(
@@ -195,6 +210,17 @@ mod tests {
             "why".into(),
             "PLAN.md".into(),
         )
+    }
+
+    #[test]
+    fn a_suggestion_written_after_forge_text_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("t1.json");
+        let mut agent = AgentBook::default();
+        agent.from_forge.push("s1-0".into());
+        std::fs::write(&file, serde_json::to_vec(&agent).unwrap()).unwrap();
+        let read: AgentBook = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(read.from_forge, ["s1-0"]);
     }
 
     #[test]

@@ -130,6 +130,9 @@ const KEEP_PROPOSALS: usize = 8;
 struct AgentBook {
     #[serde(default)]
     suggestions: Vec<WorkSuggestion>,
+    /// Ids of the suggestions recorded by a review that was shown issues or pull requests.
+    #[serde(default)]
+    from_forge: Vec<String>,
     /// Notes the agent proposed; none reaches a prompt until the user accepts it.
     #[serde(default)]
     note_proposals: Vec<PendingNote>,
