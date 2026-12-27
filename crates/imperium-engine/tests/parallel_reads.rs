@@ -1259,8 +1259,16 @@ async fn a_read_only_command_runs_ahead_and_any_other_ends_the_run() {
     let workspace = Workspace::new(dir.path())
         .unwrap()
         .with_permissions(Permissions::new(
+            // The user's own rules: one for every command is never applied.
+            rules(&[
+                (
+                    "run_command",
+                    show.split(' ').next().unwrap(),
+                    RuleAction::Allow,
+                ),
+                ("run_command", "mkdir", RuleAction::Allow),
+            ]),
             rules(&[]),
-            rules(&[("run_command", "", RuleAction::Allow)]),
         ));
     let session = start_gated(&url, workspace, 4, Some(held.clone()));
     let mut events = session.subscribe();

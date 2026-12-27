@@ -43,7 +43,7 @@ async fn session(dir: &std::path::Path) -> Session {
             }
         }),
     );
-    let url = format!("{}/v1", serve_chat(app).await);
+    let url = serve_chat(app).await;
     let workspace = Workspace::new(dir).unwrap();
     // Full mode: review holds writes whatever the session's own mode is.
     workspace.permissions().set_mode(PermissionMode::Full);

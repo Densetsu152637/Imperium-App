@@ -134,7 +134,7 @@ impl Agent {
 
     /// Whether `text` is past the share of the window that makes it an artefact: only the root
     /// can chunk, so only its inputs are.
-    fn fills_window(&self, text: &str, window: u64) -> bool {
+    pub(in crate::agent) fn fills_window(&self, text: &str, window: u64) -> bool {
         self.can_delegate
             && artefacts::estimate_tokens(text)
                 > window.saturating_mul(ARTEFACT_THRESHOLD_PERCENT) / 100
