@@ -1777,7 +1777,13 @@ async fn messages_waiting_at_a_runtime_change_are_the_new_sessions_to_run() {
             .is_ok_and(|text| text.contains("waits one") && text.contains("waits two"))
     })
     .await;
-    assert!(!state.project_agents().agent(&busy.agent).unwrap().is_stopped());
+    assert!(
+        !state
+            .project_agents()
+            .agent(&busy.agent)
+            .unwrap()
+            .is_stopped()
+    );
 }
 
 #[tokio::test]
