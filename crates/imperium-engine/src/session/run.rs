@@ -99,6 +99,8 @@ pub(super) async fn run(
             (settings.journal_path.as_path(), messages_path.as_path()),
             restart,
         );
+    // Everything read once from the whole history has been: hold the recent part from here on.
+    shared.emitter.bound_history();
     let queue = shared.inboxes.open(ROOT_AGENT);
     let mut stop = shared.controls.stop_signal();
     let mut idle = Loop {
@@ -488,9 +490,10 @@ fn close_kept_turn(
     messages: &mut Vec<imperium_api::ChatMessage>,
     events: Option<usize>,
 ) -> usize {
-    shared.emitter.with_history(|history| {
+    let since = events.unwrap_or_default();
+    shared.emitter.with_history_since(since, |history, since| {
         let mut unknown = super::recover::close_open_calls(messages, history);
-        if let Some(since) = events {
+        if events.is_some() {
             let later = super::recover::unrecorded_calls(history, since, messages);
             if !later.is_empty() {
                 unknown += later.len();

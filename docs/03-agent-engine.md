@@ -2882,3 +2882,10 @@ rotation is on; positions in the journal (checkpoints) count across all of them.
 session removes the folder too, and a copy made from the journal (a branch or a rewind) is one
 file. A segment that is missing or unreadable may have held a secret label, so the
 conversation then counts as labelled.
+
+### History in memory
+
+A running session holds at most 20,000 events. Past that, the older half is dropped from memory,
+except what running state is rebuilt from: labels, loaded tools, scope fingerprints and the first
+message. The journal keeps everything, and `session.subscribe` returns the whole history, read
+from the journal for the trimmed part, so indexes and clients are unchanged.

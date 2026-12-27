@@ -112,10 +112,7 @@ impl Agent {
         // A program the dropped call ran, and reads run ahead for calls that never came.
         self.end_program();
         self.clear_prefetched();
-        let recorded = self
-            .shared
-            .emitter
-            .with_history(|history| recorded_turn(history, since));
+        let recorded = self.shared.emitter.with_history_since(since, recorded_turn);
         // Open calls are in the conversation only once the turn began.
         let closed = self.close_open_calls();
         if recorded == Recorded::NotBegun
