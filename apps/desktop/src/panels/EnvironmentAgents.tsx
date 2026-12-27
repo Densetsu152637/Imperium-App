@@ -6,15 +6,17 @@
 // the daemon announces the changed environment (`environments.changed`), which redraws the list.
 
 import { Plus } from "lucide-react";
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 
 import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { Row } from "../components/SettingsRow";
-import type { DaemonClient } from "@imperium/client";
+import type { DaemonClient, SessionState } from "@imperium/client";
+import { agentDraftOf } from "../sessions/agentForm";
 import { AgentForm } from "./agents/AgentForm";
+import { AgentPage } from "./agents/AgentPage";
 import { AgentList } from "./agents/AgentList";
-import { useAgentActions, useAgentModels, useAgentState, useAgentSuggestions } from "./agents/agentHooks";
+import { useAgentActions, useAgentModels, useAgentState, useAgentStatuses, useAgentSuggestions } from "./agents/agentHooks";
 import { useSettings } from "../settings/settings";
 
 type Props = {
@@ -24,6 +26,10 @@ type Props = {
   disabled?: boolean;
   /** Opens a session the user started from an agent's suggestion. */
   onOpenSession?: (sessionId: string) => void;
+  /** An agent's session, for the context list on its page. */
+  sessionOf?: (sessionId: string) => SessionState | undefined;
+  /** The agent whose page shows first. */
+  initialAgent?: string;
   /** Lets the window save the open agent form (Ctrl+S). */
   ref?: Ref<EnvironmentAgentsHandle>;
   /** The agent form was opened, changed or closed: `open` while shown, `dirty` while it holds unsaved changes. */
@@ -33,7 +39,9 @@ type Props = {
 export type EnvironmentAgentsHandle = { save: () => void };
 
 /** The agents section: the list, or the form of one agent; a new environment has none yet. */
-export function EnvironmentAgents({ environment, client, disabled, onOpenSession, ref, onDraftChange }: Props) {
+export function EnvironmentAgents({ environment, client, disabled, onOpenSession, initialAgent, sessionOf, ref, onDraftChange }: Props) {
+  const [shown, setShown] = useState<string | null>(initialAgent ?? null);
+  const statusOf = useAgentStatuses(client, environment);
   const s = useAgentState(environment, onDraftChange);
   const suggestions = useAgentSuggestions(client, environment, s.agents);
   const { choices, failed } = useAgentModels(client, s.agents);
@@ -65,6 +73,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
         models={choices}
         modelMarks={modelMarks}
         environmentId={environment.id}
+        folders={environment.folders}
         client={client}
         disabled={disabled}
         onSave={() => void save()}
@@ -72,9 +81,31 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
       />
     );
   }
+  const page = agents.find((agent) => agent.id === shown);
+  if (page) {
+    return (
+      <AgentPage
+        key={page.id}
+        client={client}
+        environmentId={environment.id}
+        agent={page}
+        session={page.session_id ? sessionOf?.(page.session_id) : undefined}
+        status={statusOf(page)}
+        disabled={disabled}
+        onBack={() => setShown(null)}
+        onEdit={() => {
+          open(agentDraftOf(page));
+        }}
+        onOpenSession={onOpenSession}
+      />
+    );
+  }
   return (
     <AgentList
       agents={agents}
+      statusOf={statusOf}
+      onShow={setShown}
+      onOpenSession={onOpenSession}
       models={choices}
       suggestions={suggestions}
       deleting={deleting}

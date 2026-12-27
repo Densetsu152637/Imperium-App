@@ -2125,3 +2125,12 @@ schedules` shows it). Waiting messages of one schedule are merged into one with 
 "(fired N times)". A persistent or project agent's root queue takes 50 waiting messages; further
 sends from `session.send`, `project.tell` and schedules are refused. Reports, reviews and steering
 are never refused, and ordinary sessions have no limit.
+
+## The agent form (implemented)
+
+Adding and editing a persistent agent use the same form, and nothing is sent until Save; leaving
+with unsaved changes asks first. `environments.agent_create` also takes `first_task` (at most
+32000 bytes): the daemon puts it in the agent's inbox as the user's message before the agent can
+start, so it is sent once, also after a failed start or a restart. `environments.agent_list` adds
+`missing_folders`, the environment's folders that do not exist, when the environment runs on this
+machine. `request_expiry_minutes` on an agent overrides `initiative.request_expiry_min`.

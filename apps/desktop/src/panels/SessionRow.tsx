@@ -4,7 +4,7 @@
 // offers is worked out by the pure helpers below; the panel (NavigationPanels.tsx) owns which row
 // is selected or being renamed.
 
-import { Archive, ArchiveRestore, Download, FolderInput, Pencil, Pin, PinOff, Trash } from "lucide-react";
+import { Archive, ArchiveRestore, Download, FolderInput, Pencil, Pin, PinOff, Settings, Trash } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
 import type { EnvironmentInfo } from "@imperium/protocol";
@@ -30,7 +30,13 @@ export type SessionRowActions = {
   onDelete?: (sessionId: string) => void;
   onRename: (sessionId: string, title: string) => void;
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
+  /** Opens a persistent agent's page in its environment's window. */
+  onAgentSettings?: (environmentId: string, agentId: string) => void;
 };
+
+/** Why a persistent agent's session is neither renamed nor archived from its row. */
+export const AGENT_RENAME_REASON = "Rename the agent in Agent settings";
+export const AGENT_ARCHIVE_REASON = "A persistent agent's session stays; pause or delete the agent instead";
 
 /** What the row calls its session, and where that session works. */
 type Named = { title: string; place: string; persistent: boolean };
@@ -88,21 +94,23 @@ const filingItems = (session: SessionState, persistent: boolean, actions: Sessio
       ? [{ label: "Move to project…", icon: FolderInput, onSelect: () => actions.onMove?.(id), disabled: persistent, reason: persistent ? "A project's agent stays" : undefined }]
       : []),
     // An environment's agent runs while the daemon does.
-    { label: "Archive", icon: Archive, onSelect: () => actions.onSetArchived(id, true), disabled: persistent },
+    { label: "Archive", icon: Archive, onSelect: () => actions.onSetArchived(id, true), disabled: persistent, reason: persistent ? AGENT_ARCHIVE_REASON : undefined },
   ];
 };
 
 /** The row's ⋯ menu. */
-const menuItems = (
+export const menuItems = (
   session: SessionState,
   { persistent }: Named,
   actions: SessionRowActions,
   onRename: () => void,
+  agentSettings?: () => void,
 ): MenuItem[] => {
   const id = session.summary.session_id;
   const { onExport, onDelete } = actions;
   return [
-    { label: "Rename", icon: Pencil, onSelect: onRename, disabled: persistent },
+    ...(agentSettings ? [{ label: "Agent settings", icon: Settings, onSelect: agentSettings }] : []),
+    { label: "Rename", icon: Pencil, onSelect: onRename, disabled: persistent, reason: persistent ? AGENT_RENAME_REASON : undefined },
     ...filingItems(session, persistent, actions),
     ...(onExport
       ? [
@@ -149,6 +157,9 @@ export function SessionRow({
   const id = session.summary.session_id;
   const named = nameOf(session, env);
   const { title, persistent } = named;
+  const agent = persistent ? agentOfSession(env, id) : null;
+  const { onAgentSettings } = actions;
+  const agentSettings = env && agent && onAgentSettings ? () => onAgentSettings(env.id, agent.id) : undefined;
   // `updatedAt` is a time once the session has had an event here, else only an ordering key.
   const at = session.summary.archived ? session.summary.archived_at : Math.max(session.updatedAt, session.summary.created_at ?? 0);
   // Enter and leaving the field keep the new title; Escape keeps the old one.
@@ -187,7 +198,7 @@ export function SessionRow({
             </button>
           </Tooltip>
         )}
-        <Menu label={`More for ${title}`} items={menuItems(session, named, actions, () => onRenaming(true))} />
+        <Menu label={`More for ${title}`} items={menuItems(session, named, actions, () => onRenaming(true), agentSettings)} />
       </div>
     </li>
   );

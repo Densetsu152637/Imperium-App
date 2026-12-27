@@ -1,22 +1,19 @@
 // A persistent agent's initiative, in its edit view (Agents section of the environment window): how much it takes
 // (off, suggest, act), where it stands (reviewing, waiting and why, limits in act mode), the
 // work it suggests with one-click Start and Dismiss, and its latest reminder of what is left. The
-// mode is saved at once; the state follows `initiative.changed`.
+// mode is a field of the form above, saved with it; the state follows `initiative.changed`.
 
 import { useEffect, useState } from "react";
 
 import type {
   EnvironmentAgent,
-  Initiative,
   InitiativeStartResult,
   InitiativeState,
   Notification,
 } from "@imperium/protocol";
 
-import { INITIATIVE_OPTIONS, actLimits, initiativeHeadline, openSuggestions } from "../sessions/agents";
-import { Field } from "../components/Field";
+import { actLimits, initiativeHeadline, openSuggestions } from "../sessions/agents";
 import { Notice } from "@imperium/ui";
-import { Select } from "../components/Select";
 import { Tooltip } from "../components/Tooltip";
 import type { DaemonClient } from "@imperium/client";
 import { callGated, wideningCaller } from "../daemon/userCall";
@@ -28,11 +25,13 @@ type Props = {
   disabled?: boolean;
   /** Opens a session the user started from a suggestion. */
   onOpenSession?: (sessionId: string) => void;
+  /** Runs `leave`, which closes the form, after asking about unsaved changes. */
+  guard?: (leave: () => void) => void;
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function AgentInitiative({ environmentId, agent, client, disabled, onOpenSession }: Props) {
+export function AgentInitiative({ environmentId, agent, client, disabled, onOpenSession, guard = (leave) => leave() }: Props) {
   const [state, setState] = useState<InitiativeState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,15 +75,6 @@ export function AgentInitiative({ environmentId, agent, client, disabled, onOpen
     }
   };
 
-  const setMode = (next: Initiative) =>
-    attempt((c) =>
-      wideningCaller(c).call("environments.agent_update", {
-        environment_id: environmentId,
-        agent_id: agent.id,
-        initiative: next,
-      }),
-    );
-
   const ref = { environment_id: environmentId, agent_id: agent.id };
   const open = openSuggestions(state);
   const handled = (state?.suggestions ?? []).filter((suggestion) => suggestion.status !== "open").slice(0, 3);
@@ -92,18 +82,6 @@ export function AgentInitiative({ environmentId, agent, client, disabled, onOpen
   return (
     <section className="agent-initiative" aria-label={`Initiative of ${agent.name}`}>
       <h4 className="environment-subhead">Initiative</h4>
-      <Field label="Mode" hint="What the agent does on its own, when the machine and this environment are idle.">
-        <Select
-          value={mode}
-          disabled={disabled || busy || !client}
-          options={INITIATIVE_OPTIONS.map(({ value, label, description }) => ({
-            value,
-            label,
-            description,
-          }))}
-          onChange={(value) => void setMode(value as Initiative)}
-        />
-      </Field>
       {mode !== "off" && (
         <div className="environment-actions start">
           <Tooltip text="Ask the agent to review the environment now, without waiting for idle time">
@@ -143,13 +121,16 @@ export function AgentInitiative({ environmentId, agent, client, disabled, onOpen
                       className="primary small"
                       disabled={disabled || busy}
                       onClick={() =>
-                        void attempt(async (c) => {
-                          const started = await wideningCaller(c).call<InitiativeStartResult>("initiative.start", {
-                            ...ref,
-                            suggestion_id: suggestion.id,
-                          });
-                          onOpenSession?.(started.session_id);
-                        })
+                        guard(
+                          () =>
+                            void attempt(async (c) => {
+                              const started = await wideningCaller(c).call<InitiativeStartResult>("initiative.start", {
+                                ...ref,
+                                suggestion_id: suggestion.id,
+                              });
+                              onOpenSession?.(started.session_id);
+                            }),
+                        )
                       }
                     >
                       Start

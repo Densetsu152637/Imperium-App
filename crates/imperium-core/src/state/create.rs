@@ -782,7 +782,15 @@ impl DaemonState {
         let unattended = self
             .approvals
             .is_unattended(session.id(), session.turn_message(), review);
-        let minutes = self.settings().initiative.request_expiry_min;
+        // The agent's own time, else the global setting.
+        let own = identity.environment_id.as_ref().and_then(|environment| {
+            let env = self.environments.get(environment)?;
+            env.agents
+                .iter()
+                .find(|agent| identity.agent_id.as_ref() == Some(&agent.id))?
+                .request_expiry_minutes
+        });
+        let minutes = own.map_or_else(|| self.settings().initiative.request_expiry_min, u64::from);
         Some(crate::approvals::AgentCard {
             environment_id: identity.environment_id,
             persistent_agent_id: identity.agent_id,

@@ -447,3 +447,35 @@ button.colour-choice[aria-checked="true"] {
 .knowledge-keep-field {
   flex: 1;
 }
+
+/* A persistent agent's page and status. */
+.environment-list button.agent-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.agent-status {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.agent-page-header,
+.agent-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.agent-picker {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.agent-picker-row {
+  display: block;
+}

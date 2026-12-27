@@ -1,6 +1,7 @@
 // The environment window's state: the drafts of everything it edits, what it read from the daemon,
 // and what is derived from them. Its calls are in windowActions.ts, its sections in window/*.tsx.
 
+import type { SessionState } from "@imperium/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type {
@@ -28,6 +29,10 @@ export interface WindowProps {
   client: DaemonClient | null;
   /** Open with the delete confirmation showing. */
   confirmDelete?: boolean;
+  /** Open on this agent's page in the Agents section. */
+  agentId?: string;
+  /** A session as the app holds it, for an agent page's context list. */
+  sessionOf?: (sessionId: string) => SessionState | undefined;
   /** An environment was created or changed. */
   onSaved: (env: EnvironmentInfo) => void;
   onDeleted: (id: string) => void;
@@ -40,7 +45,7 @@ export interface WindowProps {
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The window's state, in the order its parts are drawn. */
-export function useWindowState({ environment, client, confirmDelete = false }: WindowProps) {
+export function useWindowState({ environment, client, confirmDelete = false, agentId }: WindowProps) {
   const creating = environment === null;
   // A new environment's default icon comes from a fresh seed, as an existing one's does from its id.
   const seed = useMemo(() => environment?.id ?? `new-${Date.now()}`, [environment?.id]);
@@ -68,7 +73,7 @@ export function useWindowState({ environment, client, confirmDelete = false }: W
   const runtimeChanged = !creating && !sameRuntime(environment.runtime, runtime);
   const builtin = environment?.builtin === true;
   const [section, setSection] = useState<EnvironmentSectionId>(() =>
-    initialSection({ creating, builtin }, confirmDelete),
+    agentId ? "agents" : initialSection({ creating, builtin }, confirmDelete),
   );
   const [initialChoice] = useState(choice);
   const [discarding, setDiscarding] = useState(false);
