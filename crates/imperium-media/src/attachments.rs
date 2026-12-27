@@ -13,7 +13,6 @@ use crate::pdf_draw::{self, DrawError};
 use imperium_api::encoding::hex;
 use std::collections::HashMap;
 use std::io::Read;
-use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -766,40 +765,22 @@ fn cut_chars(text: &str, limit: usize, path: &str) -> String {
     }
 }
 
-/// A PDF's text and page count; `None` text when extraction failed. The extractor panics on
-/// some malformed files, so it runs behind `catch_unwind`.
+/// A PDF's text and page count; `None` text when extraction failed. The file is parsed in a
+/// limited child process (see [`pdf_draw`]).
 pub fn pdf_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
-    let pages = pdf_extract::Document::load_mem(bytes)
-        .ok()
-        .map(|document| document.get_pages().len());
-    let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
-        .ok()
-        .and_then(Result::ok);
-    (text, pages)
+    pdf_draw::read_text(bytes)
 }
 
 /// Up to `limit` images of the PDF's pages in page order, as `data:` URLs: the JPEG images
 /// embedded in a page (a scanned page is usually one) as they are, and a page with neither a
-/// JPEG nor extractable text drawn. When pages could not be drawn the others are still
+/// JPEG nor extractable text drawn. When pages could not be read or drawn the others are still
 /// returned, with the reason.
 pub fn page_images(bytes: &[u8], limit: usize) -> (Vec<String>, Option<DrawError>) {
-    let Ok(document) = pdf_extract::Document::load_mem(bytes) else {
-        return (Vec::new(), None);
-    };
     // `None` marks a page to draw.
-    let mut slots: Vec<(usize, Option<String>)> = Vec::new();
-    for (number, page) in document.get_pages() {
-        if slots.len() >= limit {
-            break;
-        }
-        let number = number as usize;
-        let jpegs = jpeg_images(&document, page, limit - slots.len());
-        if !jpegs.is_empty() {
-            slots.extend(jpegs.into_iter().map(|url| (number, Some(url))));
-        } else if !has_text(&document, number) {
-            slots.push((number, None));
-        }
-    }
+    let slots = match pdf_draw::scan_pages(bytes, limit) {
+        Ok(slots) => slots,
+        Err(error) => return (Vec::new(), Some(error)),
+    };
     let wanted: Vec<usize> = slots
         .iter()
         .filter(|(_, image)| image.is_none())
@@ -815,51 +796,12 @@ pub fn page_images(bytes: &[u8], limit: usize) -> (Vec<String>, Option<DrawError
     }
     let images = slots
         .into_iter()
-        .filter_map(|(number, image)| {
-            image.or_else(|| drawn.remove(&number).map(|png| data_url("image/png", &png)))
+        .filter_map(|(number, image)| match image {
+            Some(jpeg) => Some(data_url("image/jpeg", &jpeg)),
+            None => drawn.remove(&number).map(|png| data_url("image/png", &png)),
         })
         .collect();
     (images, failure)
-}
-
-/// Whether text can be extracted from a page (numbered from 1). The extractor panics on some
-/// malformed pages; those count as having none.
-fn has_text(document: &pdf_extract::Document, number: usize) -> bool {
-    let Ok(number) = u32::try_from(number) else {
-        return false;
-    };
-    std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let mut text = String::new();
-        let mut output = pdf_extract::PlainTextOutput::new(&mut text);
-        pdf_extract::output_doc_page(document, &mut output, number).is_ok()
-            && !text.trim().is_empty()
-    }))
-    .unwrap_or(false)
-}
-
-/// Up to `limit` JPEG images of one page. Images in other encodings are left to the drawing.
-fn jpeg_images(
-    document: &pdf_extract::Document,
-    page: pdf_extract::ObjectId,
-    limit: usize,
-) -> Vec<String> {
-    let mut images = Vec::new();
-    let Ok(found) = document.get_page_images(page) else {
-        return images;
-    };
-    for image in found {
-        let jpeg = image
-            .filters
-            .as_ref()
-            .is_some_and(|filters| filters.len() == 1 && filters[0] == "DCTDecode");
-        if jpeg {
-            images.push(data_url("image/jpeg", image.content));
-            if images.len() == limit {
-                return images;
-            }
-        }
-    }
-    images
 }
 
 #[cfg(test)]
