@@ -880,10 +880,12 @@ async fn replace_after_turn(
     session: Arc<Session>,
 ) {
     let wait = daemon.project_agents().restart_wait();
+    // The waiting messages are the new session's to run, not this one's.
+    session.hold_queue();
     // The future that borrows the session ends with this block.
     let in_time = {
         let ended = async {
-            // Again while a waiting message starts another turn in the old session.
+            // Again for a turn that was just beginning when the queue was held.
             while session.turn_message().is_some() {
                 if session.cancel_turn(StopCause::Other).await.is_err() {
                     break;

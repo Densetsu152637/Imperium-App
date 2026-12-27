@@ -837,6 +837,15 @@ impl Session {
         }
     }
 
+    /// Keeps every waiting and later message in the queue from here on, for a session that is
+    /// being replaced: ending its turn must not start the next one. Unlike [`Self::stop`] this
+    /// is not recorded, so the session that takes the conversation over is not stopped by it.
+    pub fn hold_queue(&self) {
+        self.controls
+            .queue_held
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Resumes a stopped session: every agent goes on from where it halted.
     pub fn resume_work(&self) {
         // Also tries a queue again that the window had blocked.
