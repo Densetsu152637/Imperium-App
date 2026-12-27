@@ -698,6 +698,11 @@ pub fn state() -> Option<&'static Arc<LimitsState>> {
     STATE.get()
 }
 
+/// Whether this daemon can put a program in a cap unit of its own.
+pub(crate) fn units_available() -> bool {
+    current().is_some_and(|state| state.limits.is_some())
+}
+
 /// What a test installs in place of [`install`]'s global state.
 #[cfg(feature = "testing")]
 static OVERRIDE: Mutex<Option<Arc<LimitsState>>> = Mutex::new(None);

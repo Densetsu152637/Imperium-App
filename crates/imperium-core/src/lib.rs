@@ -45,6 +45,7 @@ mod load;
 mod local;
 mod local_search;
 pub mod lookup_packs;
+mod lookup_server;
 mod marketplaces;
 mod mcp;
 mod merge;

@@ -272,6 +272,17 @@ fn start_servers(
         }
     })
     .map_err(|error| format!(".mcp.json: {error}"))?;
+    // The built-in server's name is not a plugin's to take.
+    let reserved = imperium_mcp::BUILTIN_LOOKUP;
+    if specs
+        .iter()
+        .any(|spec| spec.name.eq_ignore_ascii_case(reserved))
+    {
+        specs.retain(|spec| !spec.name.eq_ignore_ascii_case(reserved));
+        notes.push(format!(
+            "plugin {name}: server {reserved} was not started: the name is Imperium's own"
+        ));
+    }
     // A downloaded server whose required variable has no secret does not start.
     for (server, definition) in entries {
         let required = secret_variables(definition);
