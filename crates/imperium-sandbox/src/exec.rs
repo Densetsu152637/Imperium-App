@@ -272,6 +272,7 @@ pub async fn execute(
     // Whatever the command left running goes with it, and the sandbox with the tree.
     unit.stop();
     let _ = unit.finished().await;
+    backend.stop(spec);
     drop(watcher);
     // The poll may have crossed the cap just as the command ended on its own.
     let outcome = match (stopped_by, ending) {
