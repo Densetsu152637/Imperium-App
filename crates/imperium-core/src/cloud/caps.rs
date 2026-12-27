@@ -266,6 +266,15 @@ pub(crate) fn reserve(
     })
 }
 
+/// What the hold `id` holds.
+pub(crate) fn held(state: &DaemonState, id: u64) -> i64 {
+    let _ledger = lock(&state.cloud().spend);
+    load(state)
+        .ok()
+        .and_then(|ledger| ledger.entries.into_iter().find(|entry| entry.id == id))
+        .map_or(0, |entry| entry.micro)
+}
+
 /// Settles the hold `id` at the gateway's charge; with no charge known it stays at its worst
 /// case.
 pub(crate) fn release(state: &DaemonState, id: u64, charged_micro: Option<i64>) {
@@ -282,6 +291,10 @@ pub(crate) fn release(state: &DaemonState, id: u64, charged_micro: Option<i64>) 
     let mut settled = ledger.entries.swap_remove(at);
     settled.id = 0;
     settled.micro = charged.max(0);
+    // API calls hold one at a time under their own names and are summed together.
+    if settled.session.starts_with("api:") {
+        settled.session = "api".to_string();
+    }
     let oldest = (state.budget_today() - chrono::Duration::days(KEPT_DAYS))
         .format("%Y-%m-%d")
         .to_string();
@@ -396,6 +409,38 @@ mod tests {
         write(&state, &CloudLimits::default()).unwrap();
         let sent = reserve(&state, "s", "imperium:x/y", 1, None).unwrap();
         assert_eq!(sent.max_tokens, Some(FALLBACK_MAX_TOKENS));
+    }
+
+    #[tokio::test]
+    async fn the_local_api_serves_cloud_rows_only_after_the_opt_in() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            "[endpoints.imperium]\nkind = \"imperium\"\n\
+             api_key = { secret = \"imperium.cloud\" }\n\
+             [[models.catalog]]\nid = \"c\"\nspec = \"imperium:a/b\"\n\
+             location = \"cloud\"\ntier = \"standard\"\n",
+        )
+        .unwrap();
+        let state = daemon(home.path(), &Arc::new(MemorySecrets::new()));
+        let served = |state: &DaemonState| {
+            crate::openai::models::candidates(state)
+                .iter()
+                .any(|model| model.id == "imperium:a/b")
+        };
+        write(&state, &defaults()).unwrap();
+        assert!(!served(&state));
+        write(
+            &state,
+            &CloudLimits {
+                allow_local_api: true,
+                ..defaults()
+            },
+        )
+        .unwrap();
+        assert!(served(&state));
     }
 
     #[test]

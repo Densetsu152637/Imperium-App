@@ -2846,3 +2846,10 @@ The caps are in `<data>/cloud/limits.json`, signed with a key in the keychain
 altered caps file blocks every Imperium Cloud call until the caps are set again with
 `cloud.set_limits`, which then takes the same approval as raising one. Restoring an older signed
 copy of the file is not detected; the account's caps in the cloud cover that.
+
+The local OpenAI-compatible API neither lists nor serves `imperium:` models until
+`allow_local_api` is set in the caps, which takes the gate; a program holding an API token cannot
+set it. An allowed call is numbered with `Imperium-Request-Id`, held at its worst case under the
+caps (each request counts as its own session for the per-session cap) and under the `api` source
+budgets, sent with `max_tokens`, never retried, and booked at the gateway's charge. A stream that
+ends, or a client that disconnects, with no usage keeps the worst case.
