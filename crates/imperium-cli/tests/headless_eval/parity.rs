@@ -133,6 +133,8 @@ async fn observed(case: &Case, harness: Option<&str>) -> Value {
     let journal = files.path().join("events.jsonl").display().to_string();
     let (url, seen) = endpoint((case.replies)()).await;
     let mut extra = vec![
+        "--sandbox",
+        "none",
         "--json",
         "--context-tokens",
         "32768",
@@ -149,7 +151,7 @@ async fn observed(case: &Case, harness: Option<&str>) -> Value {
             "Do the task.",
             workspace.path(),
             &url,
-            &refusing(&extra),
+            &extra,
         ))
         .await;
     assert_eq!(outcome.code, 0, "{}: {:#}", case.name, outcome.json);
