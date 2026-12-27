@@ -372,6 +372,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     }
     daemon.start_load_monitor();
     daemon.start_project_agents();
+    // After the sessions and agents are back: what an update's snapshot adds to them.
+    daemon.restore_handoff();
     daemon.start_initiative();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();

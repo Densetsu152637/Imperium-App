@@ -37,6 +37,41 @@ impl Local {
     }
 }
 
+/// What the restart will not bring back by itself, read from the snapshot. A snapshot that cannot
+/// be read says nothing: it is the daemon that restores from it.
+fn notes(snapshot: &Path) -> Vec<String> {
+    let Some(value) = std::fs::read(snapshot)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    else {
+        return Vec::new();
+    };
+    let list = |key: &str| value[key].as_array().cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    for session in list("sessions") {
+        let count = |key: &str| session[key].as_u64().unwrap_or(0);
+        let (commands, terminals) = (count("lost_background_commands"), count("lost_terminals"));
+        if commands + terminals > 0 {
+            lines.push(format!(
+                "Session {}: {commands} background command(s) and {terminals} terminal(s) \
+                 will be lost.",
+                session["session_id"].as_str().unwrap_or("?")
+            ));
+        }
+    }
+    for client in list("mcp_clients") {
+        // A client names itself: keep control characters off the terminal.
+        let label: String = client
+            .as_str()
+            .unwrap_or("?")
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        lines.push(format!("MCP client that has to reconnect: {label}"));
+    }
+    lines
+}
+
 fn answers() -> bool {
     block_on(async { connect_existing().await.map(drop) }).is_ok()
 }
@@ -49,7 +84,10 @@ impl Daemon for Local {
     fn handoff(&mut self) -> anyhow::Result<()> {
         block_on(async {
             let (mut client, _) = connect_existing().await?;
-            client.call::<SystemHandoff>(SystemHandoffParams {}).await?;
+            let written = client.call::<SystemHandoff>(SystemHandoffParams {}).await?;
+            for line in notes(Path::new(&written.snapshot)) {
+                eprintln!("{line}");
+            }
             Ok(())
         })
     }
@@ -103,5 +141,26 @@ fn wait_healthy(paths: &Paths, child: &mut Child) -> anyhow::Result<()> {
             bail!("imperium-core did not answer within 60 s");
         }
         std::thread::sleep(POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_snapshot_names_what_is_lost_and_who_must_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.json");
+        std::fs::write(
+            &path,
+            r#"{"sessions":[{"session_id":"s","lost_background_commands":2,"lost_terminals":0},
+                {"session_id":"t"}],"mcp_clients":["bridge\u001b"]}"#,
+        )
+        .unwrap();
+        let lines = notes(&path);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("Session s: 2 background"));
+        assert_eq!(lines[1], "MCP client that has to reconnect: bridge");
     }
 }

@@ -55,6 +55,18 @@ impl Connection {
                     })
                 },
             ),
+            SystemHandoff::NAME => {
+                call::<SystemHandoff>(c.params.take(), |_: SystemHandoffParams| {
+                    // Only the user's own local process may ask for a restart snapshot.
+                    self.user_only("hand the daemon over for an update")?;
+                    let path = self.state.write_handoff().map_err(|error| {
+                        ErrorObject::new(codes::INTERNAL_ERROR, error.to_string())
+                    })?;
+                    Ok(SystemHandoffResult {
+                        snapshot: path.display().to_string(),
+                    })
+                })
+            }
             Shutdown::NAME => call::<Shutdown>(c.params.take(), |_: ShutdownParams| {
                 tracing::info!("a client asked imperium-core to stop");
                 self.state.request_shutdown();

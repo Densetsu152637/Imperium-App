@@ -706,6 +706,14 @@ the package manager and a desktop install from the app, and the command refuses 
 - **Daemon:** a running daemon writes its handoff snapshot and stops first. The new one must answer
   the protocol handshake within 60 seconds, or the previous files and daemon come back and the
   command fails.
+- **Handoff:** `system.handoff` (the user's own local process only, so not on a server: stop the
+  daemon there first) writes `handoff.json` in the data folder, readable by the owner only. It names
+  the running sessions, whether each waits for an answer, its model, the daemon's own work, outside
+  MCP clients, and the background commands and terminals that will be lost, which the command
+  prints. It holds no prompts, command lines, approvals or tokens. The next start loads those
+  sessions, tells them what was lost and deletes the file; one older than an hour is ignored.
+  Cut-off turns, queued messages and agents come back as after any restart, and an open permission
+  request or question is asked again when the resumed turn repeats the call.
 - **Rollback:** `imperium update --rollback` goes back to the files the last update replaced.
 
 ### Desktop updates
