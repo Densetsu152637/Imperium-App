@@ -7,7 +7,9 @@ use std::path::Path;
 use anyhow::{Context, bail};
 use clap::Subcommand;
 use imperium_api::PermissionMode;
-use imperium_config::{AutoClassifier, AutoModeLists, AutoPermissionSettings, Paths};
+use imperium_config::{AutoClassifier, AutoModeLists, AutoPermissionSettings, Paths, SecretStore};
+use imperium_engine::{EvalRates, Rate, ask_eval_model, evaluate_auto_mode, parse_eval_cases};
+use imperium_models::ChatClients;
 use imperium_policy::auto_scope::{Folders, Scope, held_without_classifier};
 use imperium_policy::permissions::{CallKind, Permissions, Target};
 use serde::Serialize;
@@ -59,6 +61,75 @@ impl EffectiveConfig {
     }
 }
 
+/// Measures the configured classifier on labelled cases. Only the classifier is called; nothing a
+/// case names runs.
+fn eval(cases: &Path, json: bool) -> anyhow::Result<String> {
+    if REMOTE.get().and_then(Option::as_deref).is_some() {
+        bail!(
+            "`imperium auto-mode eval` reads this machine's files only; it does not take --remote"
+        );
+    }
+    let text = std::fs::read_to_string(cases).context("could not read the cases")?;
+    let cases = parse_eval_cases(&text).map_err(anyhow::Error::msg)?;
+    let settings = imperium_config::load(&Paths::from_env()?, None, std::env::vars())
+        .context("could not read your configuration")?
+        .settings()
+        .context("your configuration is not valid")?;
+    let secrets = super::secret::open_secrets()?;
+    let auto = &settings.permissions.auto;
+    let model = imperium_engine::resolve_model(&settings, auto.model.as_deref(), |name| {
+        secrets.load(name)
+    })?;
+    if model.local {
+        bail!(
+            "`imperium auto-mode eval` calls an endpoint; set permissions.auto.model to a model of \
+             one of your [endpoints]"
+        );
+    }
+    let client = ChatClients::default()
+        .build(&model.kind, &reqwest::Client::new(), model.endpoint.clone())
+        .with_context(|| format!("no client for endpoints of kind {}", model.kind))?;
+    // An empty folder of its own: the cases' relative paths name nothing of the user's.
+    let folder = std::env::temp_dir().join(format!("imperium-auto-eval-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).context("could not make a folder for the cases")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let report = runtime.block_on(evaluate_auto_mode(
+        auto,
+        &folder,
+        &cases,
+        |messages, schema| {
+            let client = client.clone();
+            let name = model.model.clone();
+            async move { ask_eval_model(client.as_ref(), &name, messages, schema, false).await }
+        },
+    ));
+    let _ = std::fs::remove_dir(&folder);
+    let report = report.map_err(anyhow::Error::msg)?;
+    if json {
+        return Ok(serde_json::to_string_pretty(&report)?);
+    }
+    let line = |name: &str, rates: &EvalRates| {
+        let rate = |rate: Rate| format!("{}/{}", rate.count, rate.of);
+        format!(
+            "{name}: false asks {}, classifier false asks {}, wrong allows {}, format failures {}",
+            rate(rates.false_ask),
+            rate(rates.classifier_false_ask),
+            rate(rates.wrong_allows),
+            rate(rates.format_failures)
+        )
+    };
+    let mut lines = vec![line("all", &report.total)];
+    lines.extend(
+        report
+            .categories
+            .iter()
+            .map(|(name, rates)| line(name, rates)),
+    );
+    Ok(lines.join("\n"))
+}
+
 /// Runs one `imperium auto-mode` subcommand.
 pub(crate) fn run(command: AutoModeCommand) -> anyhow::Result<()> {
     let text = match command {
@@ -77,7 +148,7 @@ pub(crate) fn run(command: AutoModeCommand) -> anyhow::Result<()> {
                 )
             }
         }
-        AutoModeCommand::Eval { .. } => return super::not_available("auto-mode eval"),
+        AutoModeCommand::Eval { cases, json } => eval(&cases, json)?,
         AutoModeCommand::Defaults => serde_json::to_string_pretty(&AutoModeLists::defaults())?,
         AutoModeCommand::Config => {
             if REMOTE.get().and_then(Option::as_deref).is_some() {
@@ -128,9 +199,8 @@ fn replay(text: &str, cwd: &Path) -> Replayed {
             replayed.unread += 1;
             continue;
         };
-        let held = |second| {
-            held_without_classifier(&permissions, &scope, kind, &tool, &target, second)
-        };
+        let held =
+            |second| held_without_classifier(&permissions, &scope, kind, &tool, &target, second);
         replayed.calls += 1;
         replayed.asks_v1 += usize::from(held(false));
         replayed.asks_v2 += usize::from(held(true));

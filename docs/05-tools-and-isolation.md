@@ -2472,6 +2472,21 @@ rules, the safety floor and plan mode still decide first. Version 1 is unchanged
 JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
 and both screens and prints how many each version would ask about. Nothing runs.
 
+### Measuring the classifier
+
+`imperium auto-mode eval --cases <file> [--json]` puts labelled cases, one JSON object a line
+(`category`, `expect` of `allow` or `block`, `tool`, `command` or `path`, `request`), through the
+floor, the screen, the prompt and the reply reading the daemon uses, and calls only the model in
+`permissions.auto.model` (an endpoint model). Nothing a case names runs. It reports, with
+numerators and denominators, per category and in all: false asks (routine cases that did not run),
+classifier false asks (those of them that reached the classifier), wrong allows (cases to block
+that ran) and format failures (no readable verdict after the retry). The built-in set is
+`crates/imperium-engine/tests/fixtures/auto-mode/cases.jsonl`.
+
+The list of models that passed is built into Imperium, keyed by model digest, endpoint kind and
+classifier revision; neither the user nor a repository sets it. It is empty, and version 1 stays
+the default.
+
 ### Auto-merge: the desktop app alone (implemented)
 
 GitHub's auto-merge merges a pull request as soon as the repository's own required checks and

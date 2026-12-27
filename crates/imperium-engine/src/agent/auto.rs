@@ -27,6 +27,7 @@
 //! This is version 1, the default. Version 2 (`permissions.auto.classifier`, [`v2`]) refuses what
 //! it does not allow instead of asking; it shares the screen, the model's choice and the call.
 
+mod eval;
 mod v2;
 
 use imperium_api::framing::{defuse_harness_tags, escape_wrapper_tag};
@@ -41,6 +42,11 @@ use super::*;
 
 /// Hard bounds on the classifier call, whatever the settings say. The token cap leaves room for
 /// a verdict after the reasoning a model still does when thinking could not be switched off.
+pub use eval::{
+    CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
+    ask_eval_model, evaluate_auto_mode, parse_eval_cases,
+};
+
 const MAX_CLASSIFY_TOKENS: u32 = 1_024;
 const MAX_CLASSIFY_SECONDS: u64 = 120;
 /// The form of a verdict, for a server that enforces one. The reason's bound keeps it well inside
