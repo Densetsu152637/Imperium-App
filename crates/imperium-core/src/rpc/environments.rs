@@ -286,10 +286,21 @@ impl Connection {
                     };
                     // Only a changed name or role restarts the agent (resuming its
                     // conversation); saving the same values leaves it running untouched.
-                    let changed = before.is_none_or(|before| {
+                    let changed = before.as_ref().is_none_or(|before| {
                         before.name != agent.name || before.role != agent.role
                     });
-                    let could_not_start = if changed {
+                    // In the middle of a turn, it takes them from its next one instead.
+                    let live = changed
+                        && before.as_ref().is_some_and(|before| {
+                            crate::project_agent::update_busy_agent(&self.state, before, &agent)
+                        });
+                    if live {
+                        crate::project_agent::retitle_environment_agents(
+                            &self.state,
+                            &p.environment_id,
+                        );
+                    }
+                    let could_not_start = if changed && !live {
                         let could_not_start = crate::project_agent::restart_environment_agents(
                             &self.state,
                             &p.environment_id,

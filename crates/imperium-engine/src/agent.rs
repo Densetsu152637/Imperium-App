@@ -937,6 +937,35 @@ impl Agent {
         self
     }
 
+    /// Puts `new` where the system message's extra instructions begin with `old`, keeping
+    /// every other part, and what follows `old` in that one.
+    pub(crate) fn replace_instructions(&mut self, old: &str, new: &str) {
+        let (Some(ChatMessage::System { content }), Some(spans)) =
+            (self.messages.first_mut(), self.spans.get_mut(&0))
+        else {
+            return;
+        };
+        let Some(start) = spans.iter().find_map(|(category, range)| {
+            (*category == Category::SystemProject && content.get(range.clone())?.starts_with(old))
+                .then_some(range.start)
+        }) else {
+            return;
+        };
+        let end = start + old.len();
+        content.replace_range(start..end, new);
+        let moved = |at: usize| {
+            if at >= end {
+                at - old.len() + new.len()
+            } else {
+                at
+            }
+        };
+        for (_, range) in spans.iter_mut() {
+            *range = moved(range.start)..moved(range.end);
+        }
+        self.fixed_len = moved(self.fixed_len);
+    }
+
     /// The conversation so far.
     pub(crate) fn messages(&self) -> &[ChatMessage] {
         &self.messages

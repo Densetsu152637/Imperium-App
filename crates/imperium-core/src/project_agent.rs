@@ -103,6 +103,9 @@ impl AgentSlot {
     }
 }
 
+/// How long a restart waits for an agent's running turn to end.
+const RESTART_WAIT: Duration = Duration::from_secs(30);
+
 /// A running environment agent.
 #[derive(Debug, Clone)]
 struct EnvironmentAgentRun {
@@ -128,6 +131,11 @@ pub struct ProjectAgents {
     /// Agents whose chosen model was cleared and whose session has not been put back on the
     /// default yet: their next start takes the default, not the model their journal recorded.
     cleared_models: Mutex<HashSet<String>>,
+    /// Agents whose replaced session is still ending its turn, by agent id: no sync starts
+    /// them meanwhile. With the reason once the wait for them ran over its limit.
+    restarting: Mutex<HashMap<String, Option<String>>>,
+    /// The limit on that wait, in milliseconds, where it is not [`RESTART_WAIT`].
+    restart_wait_ms: Mutex<Option<u64>>,
 }
 
 impl ProjectAgents {
@@ -160,6 +168,28 @@ impl ProjectAgents {
                 (environment_id.to_string(), reason.clone()),
             );
         }
+    }
+
+    fn restarting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.restarting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn restart_wait(&self) -> Duration {
+        self.restart_wait_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map_or(RESTART_WAIT, Duration::from_millis)
+    }
+
+    /// Shortens how long a restart waits for the running turn, for tests.
+    pub fn set_restart_wait(&self, wait: Duration) {
+        *self
+            .restart_wait_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
     }
 
     fn lock_environments(&self) -> std::sync::MutexGuard<'_, HashMap<String, EnvironmentAgentRun>> {
@@ -491,6 +521,9 @@ pub(crate) fn sync_environment_agent_report(
 /// with the environment as it is now, resuming their conversations. Their launchers stay, so
 /// what they started goes on reporting to them and their limits are not reset. The whole
 /// restart is one sync.
+///
+/// An agent in the middle of a turn is not started here: the turn is cancelled in a task, and
+/// the new session starts once it has ended ([`replace_after_turn`]).
 pub(crate) fn restart_environment_agents(
     daemon: &Arc<DaemonState>,
     environment_id: &str,
@@ -502,11 +535,114 @@ pub(crate) fn restart_environment_agents(
         if only.is_some_and(|only| only != agent_id) {
             continue;
         }
-        if let Some(session) = daemon.project_agents().forget_agent(&agent_id) {
-            daemon.forget_session(session.id());
+        let Some(session) = daemon.project_agents().forget_agent(&agent_id) else {
+            continue;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) if session.turn_message().is_some() => {
+                daemon
+                    .project_agents()
+                    .restarting()
+                    .insert(agent_id.clone(), None);
+                runtime.spawn(replace_after_turn(
+                    Arc::clone(daemon),
+                    environment_id.to_string(),
+                    agent_id,
+                    session,
+                ));
+            }
+            _ => {
+                session.close_journal();
+                daemon.forget_session(session.id());
+            }
         }
     }
     sync_locked(daemon, environment_id)
+}
+
+/// Ends the replaced session's turn, then starts the agent again. A turn that does not end
+/// within the limit leaves the agent stopped with a start error: a second session never starts
+/// beside it. Once it has ended after all, the next sync starts the agent.
+async fn replace_after_turn(
+    daemon: Arc<DaemonState>,
+    environment_id: String,
+    agent_id: String,
+    session: Arc<Session>,
+) {
+    let wait = daemon.project_agents().restart_wait();
+    let ended = async {
+        // Again while a waiting message starts another turn in the old session.
+        while session.turn_message().is_some() {
+            if session.cancel_turn(StopCause::Other).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::pin!(ended);
+    // No wait at all is over before it begins.
+    let in_time = !wait.is_zero() && tokio::time::timeout(wait, &mut ended).await.is_ok();
+    if !in_time {
+        let reason = format!(
+            "its running turn did not end within {} s, so it was not started again",
+            wait.as_secs()
+        );
+        tracing::warn!(environment = %environment_id, agent = %agent_id, "{reason}");
+        daemon
+            .project_agents()
+            .restarting()
+            .insert(agent_id.clone(), Some(reason.clone()));
+        daemon
+            .project_agents()
+            .lock_start_errors()
+            .insert(agent_id.clone(), (environment_id.clone(), reason));
+        daemon.announce_environments();
+        ended.await;
+    }
+    let lock = daemon.project_agents().sync_lock(&environment_id);
+    let _sync = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let wanted = daemon
+        .environments()
+        .get(&environment_id)
+        .is_some_and(|env| env.agents.iter().any(|agent| agent.id == agent_id));
+    if wanted {
+        session.close_journal();
+        daemon.forget_session(session.id());
+    } else {
+        // Deleted while its turn ended.
+        daemon.project_agents().launchers().remove(&agent_id);
+        if daemon.archive_retired_agent(session.id()).is_err() {
+            daemon.forget_session(session.id());
+        }
+        session.close_journal();
+    }
+    drop(session);
+    daemon.project_agents().restarting().remove(&agent_id);
+    if in_time {
+        sync_locked(&daemon, &environment_id);
+        daemon.announce_environments();
+    }
+}
+
+/// Gives a running agent its new name and role from its next turn, without stopping the turn.
+/// `false` when no turn runs: the caller restarts it.
+pub(crate) fn update_busy_agent(
+    daemon: &Arc<DaemonState>,
+    before: &EnvironmentAgent,
+    after: &EnvironmentAgent,
+) -> bool {
+    daemon
+        .project_agents()
+        .agent(&after.id)
+        .is_some_and(|session| {
+            session.turn_message().is_some()
+                && session
+                    .set_instructions_from_next_turn(
+                        agent_instructions(before),
+                        agent_instructions(after),
+                    )
+                    .is_ok()
+        })
 }
 
 fn sync_locked(daemon: &Arc<DaemonState>, environment_id: &str) -> Vec<(String, String)> {
@@ -536,6 +672,11 @@ fn sync_locked(daemon: &Arc<DaemonState>, environment_id: &str) -> Vec<(String, 
     };
     for agent in &env.agents {
         if daemon.project_agents().agent(&agent.id).is_some() {
+            continue;
+        }
+        let restarting = daemon.project_agents().restarting().get(&agent.id).cloned();
+        if let Some(reason) = restarting {
+            failed.extend(reason.map(|reason| (agent.id.clone(), reason)));
             continue;
         }
         if let Err(error) = start_environment_agent(daemon, &env, agent) {
@@ -1030,9 +1171,18 @@ fn dispatch(
             Err(stop.message)
         } else if session.send(brief).is_ok() {
             daemon.set_deferred_brief(&id, None);
-            daemon
-                .wait_for_turn(&session, events, SESSION_TIMEOUT)
-                .await
+            // The limit counts time at work only, so the wait itself has none.
+            let turn = daemon.wait_for_turn(&session, events, Duration::from_secs(u32::MAX.into()));
+            tokio::select! {
+                result = turn => result,
+                () = crate::initiative::run_out(&session, SESSION_TIMEOUT) => {
+                    let _ = session.cancel_turn(StopCause::Timeout).await;
+                    Err(format!(
+                        "it ran over its limit of {} s of work",
+                        SESSION_TIMEOUT.as_secs()
+                    ))
+                }
+            }
         } else {
             Err("the session closed before it started".to_string())
         };

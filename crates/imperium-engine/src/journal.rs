@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 /// Append-only JSON Lines record of a session: one object per event, with a timestamp.
 #[derive(Debug)]
 pub(crate) struct Journal {
-    file: File,
+    /// `None` once [`Journal::close`] was called: a replaced session writes nothing more.
+    file: Option<File>,
+    /// The exclusive lock on the sibling file [`lock_path`], held while this journal is live.
+    lock: Option<File>,
     path: PathBuf,
     /// The size past which the active segment is set aside; `None` (the default): never.
     rotate_at: Option<u64>,
@@ -41,6 +44,30 @@ fn head_number(journal: &Path) -> Option<u32> {
         .map(|head| head.segment)
 }
 
+/// The file locked in place of the journal: a lock on the journal itself is mandatory on
+/// Windows and would stop it being read and exported while its session runs.
+fn lock_path(journal: &Path) -> PathBuf {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn take_lock(journal: &Path) -> std::io::Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path(journal))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "another running session holds this journal",
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 #[derive(Serialize)]
 struct Line<'a> {
     at_ms: u64,
@@ -53,12 +80,27 @@ impl Journal {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let lock = take_lock(path)?;
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Journal {
-            file,
+            file: Some(file),
+            lock: Some(lock),
             path: path.to_path_buf(),
             rotate_at: None,
         })
+    }
+
+    /// Lets another session open the journal. This one still writes: it is for a session
+    /// nothing holds any more, whose task has not ended yet.
+    pub(crate) fn release_lock(&mut self) {
+        self.lock = None;
+    }
+
+    /// Ends writing and releases the lock, for a session that another one replaces: nothing of
+    /// it is written after the new session's first line.
+    pub(crate) fn close(&mut self) {
+        self.file = None;
+        self.lock = None;
     }
 
     /// Sets the active segment aside once it holds `bytes`.
@@ -72,7 +114,10 @@ impl Journal {
         let Some(limit) = self.rotate_at else {
             return Ok(());
         };
-        if self.file.metadata()?.len() < limit {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if file.metadata()?.len() < limit {
             return Ok(());
         }
         let folder = segments_dir(&self.path);
@@ -84,9 +129,9 @@ impl Journal {
         if to.exists() {
             return Ok(());
         }
-        self.file.sync_data()?;
+        file.sync_data()?;
         std::fs::rename(&self.path, &to)?;
-        self.file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?;
@@ -94,7 +139,9 @@ impl Journal {
             segment: number.saturating_add(1),
         })?;
         head.push(b'\n');
-        self.file.write_all(&head)
+        let written = file.write_all(&head);
+        self.file = Some(file);
+        written
     }
 
     pub(crate) fn record(&mut self, event: &AgentEvent) -> std::io::Result<()> {
@@ -105,12 +152,15 @@ impl Journal {
         if let Err(error) = self.rotate() {
             tracing::warn!(path = %self.path.display(), %error, "could not rotate the journal");
         }
-        self.file.write_all(&line)
+        match &mut self.file {
+            Some(file) => file.write_all(&line),
+            None => Ok(()),
+        }
     }
 
     /// Flushes every recorded line to the disk, so it is there after a power cut too.
     pub(crate) fn sync(&mut self) -> std::io::Result<()> {
-        self.file.sync_data()
+        self.file.as_ref().map_or(Ok(()), File::sync_data)
     }
 }
 
@@ -433,5 +483,27 @@ mod tests {
         assert!(!segments_dir(&journal).exists());
         let text = std::fs::read_to_string(&journal).unwrap();
         assert_eq!(text.lines().count(), 3);
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_journal_cannot_be_opened_again_but_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("journal-lock-{}", std::process::id()));
+        let path = dir.join("s.jsonl");
+        let mut first = Journal::open(&path).unwrap();
+        let error = Journal::open(&path).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        // The journal itself is not locked: reading it works while it is held.
+        assert!(std::fs::read_to_string(&path).is_ok());
+        first.close();
+        first.sync().unwrap();
+        let mut second = Journal::open(&path).unwrap();
+        second.release_lock();
+        assert!(Journal::open(&path).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

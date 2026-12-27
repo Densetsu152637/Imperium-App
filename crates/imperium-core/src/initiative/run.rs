@@ -6,11 +6,13 @@ use imperium_api::time::unix_ms;
 use imperium_protocol::agents::EnvironmentAgent;
 use imperium_protocol::initiative::{Initiative, NoticeKind, SuggestionStatus};
 use imperium_protocol::methods::EnvironmentInfo;
-use imperium_protocol::session::StopCause;
+use imperium_protocol::session::{AgentStatus, ROOT_AGENT, StopCause};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+use super::limits::{ActiveTime, TICK, waiting};
 use super::schedule::{Trigger, announce, due, effective_mode, gate, notice, user_active};
 use super::{Outcome, Review, forge, prompt};
 
@@ -18,8 +20,7 @@ use super::{Outcome, Review, forge, prompt};
 /// mode**, and for the length of the turn the launcher refuses every tool but [`REVIEW_TOOLS`]
 /// (`start_session` only in `act` and within the limits). The restrictions, and the mode the
 /// agent had, are undone by the watcher when the review's own turn ends ([`conclude`]), not when
-/// this function stops waiting: a review that times out is stopped, and stays restricted until
-/// its turn ends.
+/// this function stops waiting. At its deadline the turn is cancelled ([`watch_deadline`]).
 ///
 /// An `Err` says why nothing ran (nothing is recorded then), how the turn failed, or why the
 /// wait ended early.
@@ -40,6 +41,7 @@ pub(crate) async fn run_review(
         None
     };
     let (done, finished) = oneshot::channel();
+    let message_id = session.reserve_message_id();
     let review = Review {
         mode,
         max_suggestions: settings.initiative.max_suggestions,
@@ -49,6 +51,8 @@ pub(crate) async fn run_review(
         before: session.permission_mode(),
         session_id: session.id().to_string(),
         started: false,
+        message: message_id.clone(),
+        closing: false,
         reply: String::new(),
         done: Some(done),
     };
@@ -65,12 +69,24 @@ pub(crate) async fn run_review(
     announce(daemon, &agent.id);
 
     let message = prompt::render(&review_facts, mode, tasks);
-    send_review(daemon, &session, &agent.id, message)?;
+    // Subagents that exist now are not the review's to cancel.
+    let before: HashSet<String> = session
+        .agents()
+        .into_iter()
+        .map(|agent| agent.agent_id)
+        .collect();
+    send_review(daemon, &session, &agent.id, message_id.clone(), message)?;
     let timeout = Duration::from_secs(settings.initiative.review_timeout_s.max(1));
-    wait_for_review(
-        daemon, &session, &env.id, &agent.id, trigger, timeout, finished,
-    )
-    .await
+    // The deadline is the review's own: it holds whether or not anyone still waits.
+    tokio::spawn(watch_deadline(
+        Arc::clone(daemon),
+        Arc::clone(&session),
+        agent.id.clone(),
+        message_id,
+        timeout,
+        before,
+    ));
+    wait_for_review(daemon, &session, &env.id, &agent.id, trigger, finished).await
 }
 
 /// The agent, its environment and its session when a review may run now: the agent exists, the
@@ -123,13 +139,14 @@ fn send_review(
     daemon: &Arc<DaemonState>,
     session: &Arc<imperium_engine::Session>,
     agent_id: &str,
+    message_id: String,
     message: String,
 ) -> Result<(), String> {
     // The review's limits live in memory alone, so a restart lifts them: its turn must be cut
     // off by a restart, never kept on disk and continued in the user's mode.
     session.keep_turns(false);
     set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
-    if session.send(message).is_err() {
+    if session.send_as(message_id, message).is_err() {
         conclude(daemon, agent_id, Err("the agent's session closed".into()));
         return Err("the agent's session closed".into());
     }
@@ -151,45 +168,22 @@ pub(super) fn set_review_mode(
     );
 }
 
-/// Waits for the review to end, checking now and then that it should go on.
+/// Waits for the review to end, or for the user to become active.
 async fn wait_for_review(
     daemon: &Arc<DaemonState>,
     session: &Arc<imperium_engine::Session>,
     environment_id: &str,
     agent_id: &str,
     trigger: Trigger,
-    timeout: Duration,
     mut finished: oneshot::Receiver<Result<Outcome, String>>,
 ) -> Result<Outcome, String> {
-    let deadline = tokio::time::sleep(timeout);
-    tokio::pin!(deadline);
     let mut look = tokio::time::interval(Duration::from_secs(2));
     loop {
         tokio::select! {
             result = &mut finished => {
                 return result.unwrap_or_else(|_| Err("the review ended without a result".into()));
             }
-            () = &mut deadline => {
-                // Nothing more runs; the turn ends when the agent is resumed, still restricted.
-                // Only if this review is still the one running: it may have ended just now.
-                if daemon.initiative().is_reviewing(agent_id) {
-                    session.stop_for(StopCause::Timeout);
-                }
-                announce(daemon, agent_id);
-                return Err(format!(
-                    "the review timed out after {} s and the agent was stopped; resume it to let the turn end",
-                    timeout.as_secs()
-                ));
-            }
             _ = look.tick() => {
-                let current = daemon.environments().find_agent_anywhere(agent_id);
-                if current.is_none_or(|(_, agent)| agent.initiative == Initiative::Off) {
-                    if daemon.initiative().is_reviewing(agent_id) {
-                        session.stop_for(StopCause::Disabled);
-                    }
-                    announce(daemon, agent_id);
-                    return Err("initiative was turned off during the review, so the agent was stopped; resume it to let the turn end".into());
-                }
                 let book = daemon.initiative();
                 if trigger == Trigger::Schedule && book.review_started(agent_id) {
                     let queued = session.queue(None).is_ok_and(|queued| !queued.is_empty());
@@ -199,6 +193,95 @@ async fn wait_for_review(
                 }
             }
         }
+    }
+}
+
+/// Cancels the review once it has been at work for `timeout`, or initiative was turned off.
+/// The restrictions are lifted only after its turn and every subagent it started have ended.
+async fn watch_deadline(
+    daemon: Arc<DaemonState>,
+    session: Arc<imperium_engine::Session>,
+    agent_id: String,
+    message_id: String,
+    timeout: Duration,
+    before: HashSet<String>,
+) {
+    let mut active = ActiveTime::default();
+    let mut last = Instant::now();
+    let cause = loop {
+        tokio::time::sleep(TICK).await;
+        if !daemon.initiative().is_review_of(&agent_id, &message_id) {
+            return;
+        }
+        let current = daemon.environments().find_agent_anywhere(&agent_id);
+        if current.is_none_or(|(_, agent)| agent.initiative == Initiative::Off) {
+            break StopCause::Disabled;
+        }
+        let now = Instant::now();
+        if active.tick(now - last, waiting(&session), timeout) {
+            break StopCause::Timeout;
+        }
+        last = now;
+    };
+    if !daemon.initiative().close_review(&agent_id, &message_id) {
+        return;
+    }
+    if session.turn_message().as_deref() == Some(message_id.as_str()) {
+        let _ = session.cancel_turn(cause).await;
+        loop {
+            let running: Vec<String> = session
+                .agents()
+                .into_iter()
+                .filter(|agent| {
+                    agent.agent_id != ROOT_AGENT
+                        && !before.contains(&agent.agent_id)
+                        && matches!(agent.status, AgentStatus::Running | AgentStatus::Paused)
+                })
+                .map(|agent| agent.agent_id)
+                .collect();
+            if running.is_empty() {
+                break;
+            }
+            for id in running {
+                let _ = session.cancel_agent(&id);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    } else {
+        // Still waiting behind another turn, which goes on untouched.
+        let _ = session.remove_queued(None, &message_id);
+    }
+    if cause == StopCause::Disabled {
+        conclude(
+            &daemon,
+            &agent_id,
+            Err("initiative was turned off during the review, so it was cancelled".into()),
+        );
+        return;
+    }
+    let seconds = timeout.as_secs();
+    let first = daemon.initiative().note_timeout(&agent_id) == 1;
+    conclude(
+        &daemon,
+        &agent_id,
+        Err(format!(
+            "the review timed out after {seconds} s of work and was cancelled"
+        )),
+    );
+    // One notice for a run of timeouts.
+    if first && let Some((env, agent)) = daemon.environments().find_agent_anywhere(&agent_id) {
+        notice(
+            &daemon,
+            &env,
+            &agent,
+            NoticeKind::ReviewFailed,
+            format!("{}'s review failed", agent.name),
+            format!(
+                "It ran over its limit of {seconds} s. Set a longer limit \
+                 (initiative.review_timeout_s) or choose another model for the agent."
+            ),
+            None,
+        );
     }
 }
 
