@@ -303,6 +303,17 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_run_log_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.jsonl");
+        let damaged = [&b"not a run\n"[..], &[0xffu8, b'\n'][..]].concat();
+        std::fs::write(&path, &damaged).unwrap();
+        let now = Local::now();
+        RunLog::load(path.clone(), &dir.path().join("history.jsonl"), now);
+        assert_eq!(std::fs::read(set_aside(&path, now)).unwrap(), damaged);
+    }
+
+    #[test]
     fn retention_keeps_500_runs_per_task_and_90_days() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("runs.jsonl");
