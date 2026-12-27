@@ -639,6 +639,18 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: cargo test --locked -p imperium-limits -- --nocapture --test-threads=1 2>&1 | tee limits.log
+      # What a unit adds to starting a process and a hook: printed, never a pass or fail bound
+      # (docs/05 'Resource caps').
+      - name: Spawn time with and without a unit (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          IMPERIUM_REQUIRE_CGROUP: "1"
+        run: bash scripts/ci/limits-cgroup.sh cargo test --locked -p imperium-limits --test spawn_time -- --ignored --nocapture
+      - name: Spawn time with and without a unit
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo test --locked -p imperium-limits --test spawn_time -- --ignored --nocapture
 
   # The CAS confinement profile on a second Linux kernel and userland. Ubuntu 24.04 restricts
   # unprivileged user namespaces through AppArmor, so bubblewrap may not run there: the test then
