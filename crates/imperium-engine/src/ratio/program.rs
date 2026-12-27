@@ -155,7 +155,7 @@ fn quoted_after<'a>(debug: &'a str, marker: &'a str) -> impl Iterator<Item = Str
 }
 
 /// The items that `debug`, an item's debug form, refers to.
-fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
+pub(super) fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
     const MARKER: &str = "ItemId { module: ";
     debug.match_indices(MARKER).filter_map(|(at, _)| {
         let rest = &debug[at + MARKER.len()..];
@@ -168,7 +168,9 @@ fn references(debug: &str) -> impl Iterator<Item = ItemId> + '_ {
 }
 
 /// Every lowered item of `program`, by its id.
-fn items(program: &::ratio::ir::Program) -> impl Iterator<Item = (ItemId, &::ratio::ir::Item)> {
+pub(super) fn items(
+    program: &::ratio::ir::Program,
+) -> impl Iterator<Item = (ItemId, &::ratio::ir::Item)> {
     (0u32..).zip(&program.modules).flat_map(|(module, m)| {
         (0u32..)
             .zip(&m.items)

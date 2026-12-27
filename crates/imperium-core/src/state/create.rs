@@ -956,7 +956,9 @@ impl DaemonState {
         }
         // A named eval root with a workflow pack resolves from the same pack as delegation.
         // Keep the existing explicit agent lookup for evaluations without a workflow pack.
+        let tool_less = eval.as_ref().is_some_and(|eval| eval.tool_less);
         let root_agent = match eval.as_ref().and_then(|eval| eval.agent.as_deref()) {
+            _ if tool_less => Some(crate::eval::tool_less_agent()),
             Some(name) => {
                 let agent = if context.is_some() {
                     extensions.agent(name).cloned()

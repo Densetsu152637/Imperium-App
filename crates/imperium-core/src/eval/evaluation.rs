@@ -533,6 +533,31 @@ mod tests {
     }
 
     #[test]
+    fn held_out_cases_go_to_a_hosted_model_only_when_the_suite_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::in_one_folder(home.path());
+        let cancel = AtomicBool::new(false);
+        let options = Options {
+            candidate: "c1",
+            suite_sha256: "s",
+            prediction: "better",
+            seed: 1,
+            token_ceiling: 10_000,
+            cancel: &cancel,
+        };
+        for allowed in [false, true] {
+            let mut suite = suite(false);
+            suite.hosted = allowed;
+            let mut runner = Scripted {
+                hosted: true,
+                ..Scripted::default()
+            };
+            let result = evaluate(&paths, &suite, &mut runner, &options);
+            assert_eq!(result.is_ok(), allowed);
+        }
+    }
+
+    #[test]
     fn an_unattended_session_only_proposes_and_evaluates() {
         assert!(unattended_may("evaluate"));
         assert!(

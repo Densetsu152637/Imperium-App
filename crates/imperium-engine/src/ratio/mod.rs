@@ -80,6 +80,7 @@ mod requests;
 mod resend;
 mod store;
 mod thinking;
+mod thought;
 mod turn;
 mod typed;
 
@@ -144,6 +145,7 @@ pub use store::{
     MAX_STATEMENT_CHARS, MemoryJournal, Proposal, StoreJournal, purpose_key,
 };
 pub(crate) use thinking::EffortNow;
+pub use thought::thought_gate;
 pub use turn::{
     EntryInput, Reply, TapeMode, TaskStart, TurnExtras, TurnInput, TurnOutcome, run_entry,
     run_turn, run_turn_with,
