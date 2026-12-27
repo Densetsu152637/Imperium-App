@@ -1,4 +1,5 @@
 use imperium_config::autostart;
+use imperium_protocol::methods::DaemonAutostart;
 
 use super::*;
 
