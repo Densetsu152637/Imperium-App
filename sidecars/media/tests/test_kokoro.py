@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from imperium_media.errors import INTERNAL_ERROR, INVALID_PARAMS, RpcError
-from imperium_media.pipelines import kokoro
+from imperium_media.pipelines import Pipelines, kokoro
 
 
 def refused(params: dict) -> RpcError:
@@ -37,3 +37,10 @@ def test_without_setup_it_says_so(monkeypatch):
     monkeypatch.delenv(kokoro.MODELS_ENV, raising=False)
     error = refused({"text": "hello"})
     assert error.code == INTERNAL_ERROR and "media setup" in error.message
+
+
+def test_the_sidecar_claims_no_video_memory_for_speech_on_a_gpu_machine():
+    # Speech runs on the CPU, so a GPU the language models filled must not refuse it.
+    listed = {pipeline["id"]: pipeline for pipeline in Pipelines("cuda").list()}
+    assert listed[kokoro.NAME]["vram_bytes"] == 0
+    assert listed[kokoro.NAME]["ram_bytes"] > 0

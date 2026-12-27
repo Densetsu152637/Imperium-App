@@ -17,6 +17,10 @@ const STAGE: &str = ".imperium-update";
 /// The files the last update replaced.
 const PREVIOUS: &str = ".imperium-previous";
 const VERSION_FILE: &str = "VERSION";
+/// Where a failed rollback leaves the only copy of the earlier version. No run removes it.
+const KEPT: &str = ".imperium-kept";
+/// Marks a [`STAGE`] that holds that copy because it could not be renamed to [`KEPT`].
+const KEEP_MARK: &str = "KEEP";
 
 fn binary(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -61,6 +65,12 @@ pub(super) struct Stage(PathBuf);
 impl Stage {
     pub(super) fn create(dir: &Path) -> anyhow::Result<Self> {
         let path = dir.join(STAGE);
+        if path.join(KEEP_MARK).exists() {
+            bail!(
+                "{} holds the only copy of an earlier version: move it elsewhere first",
+                path.display()
+            );
+        }
         if path.exists() {
             fs::remove_dir_all(&path).context("could not clear an earlier update's files")?;
         }
@@ -70,6 +80,20 @@ impl Stage {
 
     pub(super) fn path(&self) -> &Path {
         &self.0
+    }
+
+    /// Leaves the folder on disk, under a name no later run clears; returns where it is.
+    fn keep(self, dir: &Path) -> PathBuf {
+        let kept = dir.join(format!("{KEPT}-{}", std::process::id()));
+        let path = match fs::rename(&self.0, &kept) {
+            Ok(()) => kept,
+            Err(_) => {
+                let _ = fs::write(self.0.join(KEEP_MARK), "");
+                self.0.clone()
+            }
+        };
+        std::mem::forget(self);
+        path
     }
 }
 
@@ -285,9 +309,8 @@ pub(super) fn rollback(dir: &Path, daemon: &mut impl Daemon) -> anyhow::Result<S
             if held.exists()
                 && let Err(back) = fs::rename(&held, previous.join(&item))
             {
-                let held = stage.path().display().to_string();
-                // The only copy: it must outlive this run.
-                std::mem::forget(stage);
+                // The only copy: it must outlive this run and the next.
+                let held = stage.keep(dir).display().to_string();
                 return Err(error.context(format!(
                     "the earlier version could not be put back ({back}); it is kept in {held}"
                 )));
@@ -308,6 +331,9 @@ mod tests {
         running: bool,
         calls: Vec<String>,
         no_handoff: bool,
+        /// Made a folder that is not empty when the old build starts again: nothing can be
+        /// renamed onto it.
+        block: Option<PathBuf>,
     }
 
     impl Daemon for Fake {
@@ -330,6 +356,9 @@ mod tests {
             self.calls.push(format!("start {build}"));
             if build == "broken" {
                 bail!("no answer");
+            }
+            if let Some(block) = &self.block {
+                fs::create_dir_all(block.join("in-use"))?;
             }
             Ok(())
         }
@@ -431,6 +460,44 @@ mod tests {
         assert!(rollback(dir.path(), &mut daemon).is_err());
         assert!(all(dir.path(), "new"));
         assert!(all(&dir.path().join(PREVIOUS), "broken"));
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_put_back_outlives_the_next_update() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "broken");
+        let stage = Stage::create(dir.path()).unwrap();
+        put(stage.path(), "new");
+        let mut daemon = Fake::default();
+        apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap();
+        drop(stage);
+        daemon.running = true;
+        daemon.block = Some(dir.path().join(PREVIOUS).join(binary("imperium")));
+        let error = rollback(dir.path(), &mut daemon).unwrap_err();
+        let kept = dir.path().join(format!("{KEPT}-{}", std::process::id()));
+        assert!(
+            format!("{error:#}").contains(&kept.display().to_string()),
+            "{error:#}"
+        );
+        drop(Stage::create(dir.path()).unwrap());
+        assert!(all(&kept, "broken"));
+    }
+
+    #[test]
+    fn a_marked_stage_is_never_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = dir.path().join(STAGE);
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join(KEEP_MARK), "").unwrap();
+        assert!(Stage::create(dir.path()).is_err());
+        assert!(stage.join(KEEP_MARK).exists());
     }
 
     #[test]
