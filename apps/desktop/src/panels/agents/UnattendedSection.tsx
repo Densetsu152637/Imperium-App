@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
+import type { InitiativeState } from "@imperium/protocol";
 import { Notice, Switch } from "@imperium/ui";
 
 import { wideningCaller } from "../../daemon/userCall";
@@ -20,7 +21,10 @@ export function UnattendedView({
   busy,
   error,
   onSet,
+  keepAwake,
 }: {
+  /** `initiative.keep_awake` and why it cannot work; undefined until known. */
+  keepAwake?: { on: boolean; unavailable?: string };
   /** Undefined until the daemon has answered. */
   autostart: Autostart | undefined;
   busy: boolean;
@@ -44,6 +48,12 @@ export function UnattendedView({
         Start the daemon at login
       </label>
       {autostart && !autostart.supported && <p className="muted">{UNSUPPORTED_AUTOSTART}</p>}
+      {keepAwake && (
+        <p className="muted">
+          Keep awake while agents work (initiative.keep_awake): {keepAwake.on ? "on" : "off"}.
+          {keepAwake.on && keepAwake.unavailable ? ` Unavailable: ${keepAwake.unavailable}` : ""}
+        </p>
+      )}
       {error && <Notice tone="danger">{error}</Notice>}
     </section>
   );
@@ -51,7 +61,18 @@ export function UnattendedView({
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function UnattendedSection({ client, disabled }: { client: DaemonClient | null; disabled?: boolean }) {
+export function UnattendedSection({
+  client,
+  disabled,
+  environmentId,
+  agentId,
+}: {
+  client: DaemonClient | null;
+  disabled?: boolean;
+  environmentId: string;
+  agentId: string;
+}) {
+  const [keepAwake, setKeepAwake] = useState<{ on: boolean; unavailable?: string }>();
   const [autostart, setAutostart] = useState<Autostart>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +89,19 @@ export function UnattendedSection({ client, disabled }: { client: DaemonClient |
     };
   }, [client]);
 
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    client.call<InitiativeState>("initiative.get", { environment_id: environmentId, agent_id: agentId }).then(
+      (state) => live && state.keep_awake !== undefined && setKeepAwake({ on: state.keep_awake, unavailable: state.keep_awake_unavailable }),
+      // The line is left out; the rest of the section stands on its own.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, environmentId, agentId]);
+
   const set = async (enabled: boolean) => {
     if (!client) return;
     setBusy(true);
@@ -81,5 +115,5 @@ export function UnattendedSection({ client, disabled }: { client: DaemonClient |
     }
   };
 
-  return <UnattendedView autostart={autostart} busy={busy || !!disabled} error={error} onSet={(enabled) => void set(enabled)} />;
+  return <UnattendedView keepAwake={keepAwake} autostart={autostart} busy={busy || !!disabled} error={error} onSet={(enabled) => void set(enabled)} />;
 }

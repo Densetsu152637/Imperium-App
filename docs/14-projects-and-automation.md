@@ -2221,3 +2221,11 @@ and widening the agent's mode or permissions ends its approval. While the turn i
 every call but a read asks, only the user answers, and the agent's own mode is left as it is.
 `imperium schedule add --env NAME --to-agent AGENT --name N --prompt P --every 1d` creates one and
 `imperium schedule delete ID` removes it.
+
+## Keeping the machine awake (implemented)
+
+With `initiative.keep_awake` on (off by default) the daemon holds one request to stay awake while a
+persistent agent's turn, its review or a turn of a session it started runs, and gives it back when
+the turn ends, is paused or waits for the user. Windows uses a system-required power request (the
+display may sleep), macOS `caffeinate`, Linux `systemd-inhibit`. Where the request fails, work goes
+on and the agent page says why.

@@ -152,6 +152,8 @@ pub struct ProjectAgents {
     restarting: Mutex<HashMap<String, Option<String>>>,
     /// The limit on that wait, in milliseconds, where it is not [`RESTART_WAIT`].
     restart_wait_ms: Mutex<Option<u64>>,
+    /// The request to stay awake that agents' turns share.
+    pub(crate) keep_awake: crate::keep_awake::KeepAwake,
     /// Each environment agent's status, as its session's events have left it.
     statuses: crate::agent_store::status::AgentStatuses,
 }
@@ -554,6 +556,7 @@ fn start_one(
     launcher.agent.set(&session);
     if !resumed {
         crate::agent_store::status::session_started(daemon, &agent.id, session.id());
+        crate::keep_awake::watch(daemon, &session);
     }
     let key = match environment_id {
         Some(id) => environment_key(id),
@@ -1429,6 +1432,7 @@ impl Launcher {
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
             if let Target::Environment { agent, .. } = &self.target {
                 crate::agent_store::status::session_started(&daemon, agent, &id);
+                crate::keep_awake::watch(&daemon, &session);
             }
             if let Some((env, agent)) = &announce {
                 crate::initiative::announce_started(

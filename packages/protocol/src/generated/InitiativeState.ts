@@ -40,4 +40,12 @@ running: number, max_concurrent: number,
 /**
  * Notes the agent proposes, waiting for the user (protocol 0.131).
  */
-note_proposals?: Array<NoteProposal>, };
+note_proposals?: Array<NoteProposal>, 
+/**
+ * `initiative.keep_awake` as it is set.
+ */
+keep_awake?: boolean, 
+/**
+ * Why the machine cannot be kept awake here, once a request failed.
+ */
+keep_awake_unavailable?: string, };

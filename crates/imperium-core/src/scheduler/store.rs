@@ -885,3 +885,23 @@ mod tests {
         assert!(checked_triggers(&[]).is_err());
     }
 }
+
+#[cfg(test)]
+mod agent_task_tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_agent_ends_the_approval_and_an_old_task_keeps_its_hash() {
+        let mut task = blank("t".into(), ScheduleOrigin::User);
+        let before = gate::task_hash(&task);
+        let written = serde_json::to_value(&task).unwrap();
+        assert!(written.get("to_agent").is_none());
+        task.to_agent = Some("a1".into());
+        assert_ne!(gate::task_hash(&task), before);
+        let fields = ScheduleTaskFields {
+            to_agent: Some(String::new()),
+            ..ScheduleTaskFields::default()
+        };
+        assert_eq!(merged(task, fields).to_agent, None);
+    }
+}

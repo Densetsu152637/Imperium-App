@@ -2147,3 +2147,66 @@ async fn deleting_an_agent_or_its_environment_ends_its_retries() {
     );
     assert_eq!(state.project_agents().start_retries(), 0);
 }
+
+#[derive(Debug, Default)]
+struct CountedAwake(Arc<std::sync::atomic::AtomicUsize>);
+
+struct CountedHold(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for CountedHold {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl imperium_ipc::Awake for CountedAwake {
+    fn hold(&self) -> Result<Box<dyn Send>, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(CountedHold(Arc::clone(&self.0))))
+    }
+}
+
+#[tokio::test]
+async fn the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to() {
+    // A model that accepts and never answers, so a turn runs until it is stopped.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    });
+    for on in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let state = daemon_with(
+            home.path(),
+            &url,
+            &format!("[initiative]\nkeep_awake = {on}"),
+        );
+        let held = CountedAwake::default();
+        let live = Arc::clone(&held.0);
+        state.set_awake_holder(Arc::new(held));
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let session = state
+            .session(agent["session_id"].as_str().unwrap())
+            .unwrap();
+        session.send("work".into()).unwrap();
+        let count = || live.load(std::sync::atomic::Ordering::SeqCst);
+        if on {
+            until(|| count() == 1).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(count(), 0);
+        }
+        session.stop();
+        until(|| count() == 0).await;
+    }
+}

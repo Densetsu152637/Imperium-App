@@ -69,3 +69,6 @@ none. A single notice announces the failed start; Imperium tries again by itself
 An agent's page has "Scheduled work": the tasks that send it a prompt, each with its last outcome
 ("held", "not delivered: why"), a form (name, prompt, every) and "Remove". Entries from the
 configuration file are listed without "Remove".
+
+"Running unattended" on an agent's page also shows whether the machine is kept awake while agents
+work, and why it cannot be.

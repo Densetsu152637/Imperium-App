@@ -135,6 +135,8 @@ pub(crate) fn state(
         ))
     });
     InitiativeState {
+        keep_awake: Some(settings.initiative.keep_awake),
+        keep_awake_unavailable: daemon.keep_awake().unavailable(),
         environment_id: env.id.clone(),
         agent_id: agent.id.clone(),
         mode: agent.initiative,

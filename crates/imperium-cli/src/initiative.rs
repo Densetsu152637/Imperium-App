@@ -170,6 +170,8 @@ mod tests {
     #[test]
     fn the_state_is_described_with_its_limits_in_act_mode() {
         let state = InitiativeState {
+            keep_awake: None,
+            keep_awake_unavailable: None,
             environment_id: "e".into(),
             agent_id: "a".into(),
             mode: Initiative::Act,

@@ -57,6 +57,7 @@ pub(crate) async fn run_review(
     // keeps its mode and its tools, and their messages do not wait behind the review.
     let (session, events) =
         crate::project_agent::start_review_session(daemon, &env, &agent, chat_model)?;
+    crate::keep_awake::watch(daemon, &session);
     let message_id = session.reserve_message_id();
     let review = Review {
         mode,

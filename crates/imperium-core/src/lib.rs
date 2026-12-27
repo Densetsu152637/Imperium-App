@@ -12,6 +12,7 @@ mod automerge;
 mod bench;
 mod browser_control;
 mod budgets;
+mod keep_awake;
 pub use budgets::{CallGate, CallUsage};
 mod bundle;
 mod cas_setup;
