@@ -242,14 +242,20 @@ fn resolved(folder: &Path) -> io::Result<PathBuf> {
 /// renamed while the label was passed down is missed by that and keeps no label, so one found
 /// with none is labelled here; it is reported when it still does not carry the label. An entry
 /// that is gone by the time it is read was renamed or removed: after such a walk, or one that had
-/// to label something, the folder is walked again for the new names, at most [`WALKS`] times.
+/// to label something, the folder is walked again for the new names, at most [`WALKS`] times. When
+/// the last walk still met a change, this is an error: the folder is not marked finished, and the
+/// next run checks it again.
 fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
     for _ in 0..WALKS {
         if !walk(root, closing)? {
-            break;
+            return Ok(());
         }
     }
-    Ok(())
+    Err(format!(
+        "{} changed during each of {WALKS} checks of its labels; code mode is unavailable until \
+         one check finds every file labelled",
+        root.display()
+    ))
 }
 
 /// How often [`verify`] walks a folder that changes under it.
