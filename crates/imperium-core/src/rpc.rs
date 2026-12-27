@@ -2148,6 +2148,12 @@ mod tests {
                 json!({"fingerprint": "0".repeat(64), "name": "someone"}),
             ),
             ("signing.pins", json!({})),
+            ("team.bind", json!({"template": "none", "folders": {}})),
+            (
+                "team.ignore",
+                json!({"spelling": "rules", "tool": "x", "action": "deny", "ignored": true}),
+            ),
+            ("team.push", json!({"message": "m", "dry_run": true})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),

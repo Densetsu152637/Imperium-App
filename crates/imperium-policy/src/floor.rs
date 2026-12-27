@@ -1060,7 +1060,9 @@ const SHARING_VERBS: &[(&str, &[&str])] = &[
     ("signing", &["pin"]),
     (
         "team",
-        &["join", "accept", "push", "leave", "ignore", "bind"],
+        &[
+            "join", "accept", "push", "leave", "ignore", "unignore", "bind",
+        ],
     ),
     // Not sharing, but the user's alone for the same reason: applying or dropping a branch's
     // memory changes (an agent would approve its own), and rewriting memory.
@@ -2621,6 +2623,11 @@ mod tests {
     #[test]
     fn team_leave_is_refused() {
         assert_sharing_verb_refused("team", "leave");
+    }
+
+    #[test]
+    fn team_unignore_is_refused() {
+        assert_sharing_verb_refused("team", "unignore");
     }
 
     #[test]

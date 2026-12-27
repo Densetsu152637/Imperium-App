@@ -50,3 +50,9 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+
+## Team lock list
+
+A plugin or skill accepted from the team's lock list shows "Installed by team sync `<name>` from
+`<source>`" and stays withheld until approved like any other download. Undoing the install removes
+it.

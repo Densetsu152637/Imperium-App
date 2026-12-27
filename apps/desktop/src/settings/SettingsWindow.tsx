@@ -50,6 +50,7 @@ import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
 import { RemoteSection } from "./RemoteSection";
 import { CloudSection } from "./CloudSection";
+import { TeamSection } from "./TeamSection";
 import { AboutSection } from "./AboutSection";
 import { EditorSection } from "./EditorSection.tsx";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -417,6 +418,8 @@ export function SettingsWindow(props: Props) {
         return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
       case "api":
         return <EmptyState title="Connect to imperium-core to manage the API." />;
+      case "team":
+        return client ? <TeamSection client={client} settings={settings} onChange={onChange} /> : <EmptyState title="Connect to imperium-core to use a team." />;
       case "agent-changes":
         return client ? (
           <AgentChangesSection client={client} onChanged={props.onModelsChanged} />

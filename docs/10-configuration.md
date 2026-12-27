@@ -907,7 +907,10 @@ password in the URL, no prompts). Its root holds `team.toml` (`format = 1`, `nam
 `require_signed` and `allowed_signers`) and, optionally, `settings.toml`, `extensions.toml` and
 `environments.toml`. It is fetched into a bare repository and nothing is checked out, so no hook,
 filter or submodule runs; a link, a path outside the repository or a file over 1 MiB fails
-validation. A repository that asks for signed commits is refused for now. The last good copy is
+validation. With `require_signed`,
+every new commit must carry an SSH signature by a signer of the `allowed_signers` file (kept in
+`<config>/signers`), or the pull keeps the earlier copy. A later commit that drops the requirement
+or adds a signer is not trusted until you accept it in `imperium config proposals`. The last good copy is
 kept in `<config>/team.toml`, so an unreachable remote or a damaged repository changes nothing;
 `imperium team status` says so. The daemon pulls at start and every hour, and says when the copy is
 over 30 days old. `imperium team leave` removes the copy and the repository.
@@ -919,3 +922,34 @@ accept <id>` records it in `<config>/team.toml`, and it applies while the reposi
 value. Removing a key from the repository, or leaving, takes its effect away. `pets.*`, the
 personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
 names the team and commit of a value the team set.
+
+`imperium team status` and `imperium config explain permissions.allow|ask|deny` list each team rule
+in both spellings, with whether it is in force, ignored or not accepted. `imperium team ignore
+<rules|lists> <allow|ask|deny> <tool> [pattern]` turns one off on this computer (`unignore` turns it
+back on); the mark matches the rule exactly and is dropped when a pull changes or removes it. A team
+deny applies in every permission mode, and the safety floor is unchanged.
+
+### Publishing to the team
+
+`imperium team push -m <message>` shows what would change, then commits your team-scope settings
+(`models.catalog`, `endpoints`, `budgets.limits`, `permissions.rules|allow|ask|deny`, from your own
+and the app's settings file) to the repository's default branch; `--dry-run` only shows it. Entries
+the team holds and you do not are kept; removing one is a hand edit in Git. A secret or a path of
+this computer stops the push and names the key. The push is a plain fast-forward: if the remote
+moved, pull and push again.
+
+## Team extensions and environment templates
+
+A team repository may hold `extensions.toml`, a lock list of `[[extension]]` entries with `kind`
+(`skill`, `plugin` or `mod`), `url`, `commit` (all 40 characters) and an optional `subdir`, and
+`environments.toml`, with `[[template]]` entries: `name`, `icon`, `color`, `runtime`
+(`{ kind = "local" }` or `{ kind = "docker", image = "..." }`), `worktrees`, `pet`, `slots` (folder
+names) and `rules`. No path, host or mount is read.
+
+Each new entry waits as a proposal (`imperium config accept`); an extension's proposal names the
+host it installs from. An accepted extension is installed like any download: skills and plugins stay
+withheld until approved, a mod stays off until confirmed, an existing install of the same name is
+not overwritten, and undo removes it. An accepted template becomes an environment only through
+`imperium team bind <template> --folder <slot>=<path>`. Later template changes that can only take
+rights away apply to the environments made from it; anything else is proposed again. Leaving the
+team keeps what was installed or made.

@@ -10,19 +10,24 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use imperium_config::{TeamAccepted, apply_team, apply_team_file, team_warnings};
-use imperium_protocol::methods::TeamStatusResult;
+use imperium_config::{
+    TeamAccepted, TeamCopy, TeamMark, apply_team, apply_team_file, team_rules, team_warnings,
+};
+use imperium_protocol::methods::{ProposalKind, TeamIgnoreParams, TeamRule, TeamStatusResult};
 use serde::{Deserialize, Serialize};
 
 use crate::state::DaemonState;
-use crate::state::protect::{TEAM_CHECKOUT_DIR, TEAM_FILE};
+use crate::state::protect::{SIGNERS_FILE, TEAM_CHECKOUT_DIR, TEAM_FILE};
+
+/// The proposal that changes who may sign.
+const SIGNING_UNIT: &str = "team.signing";
 
 /// How often a joined daemon fetches.
 pub(crate) const PULL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// A copy older than this is said to be stale.
 const STALE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_FILE: u64 = 1024 * 1024;
-const REPO: &str = "repo";
+pub(crate) const REPO: &str = "repo";
 
 /// Runs git in a folder with these arguments. Tests give a recording double.
 pub(crate) type Git<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<Vec<u8>, String>;
@@ -59,6 +64,10 @@ pub(crate) fn system_git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 /// Serialises every change to the team file and the repository.
 static LOCK: Mutex<()> = Mutex::new(());
 
+pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// `<config>/team.toml`: what was joined and the last good copy of it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct TeamFile {
@@ -78,9 +87,23 @@ pub(crate) struct TeamFile {
     pub extensions: String,
     #[serde(default)]
     pub environments: String,
+    /// The environment templates the user accepted.
+    #[serde(default)]
+    pub templates: Vec<crate::team_content::ApprovedTemplate>,
     /// What the user accepted of the repository's proposals.
     #[serde(default)]
     pub accepted: Vec<TeamAccepted>,
+    /// The team rules the user turned off.
+    #[serde(default)]
+    pub ignored: Vec<TeamMark>,
+    /// What signing is trusted; only the user widens it.
+    #[serde(default)]
+    pub require_signed: bool,
+    #[serde(default)]
+    pub signers: String,
+    /// What the repository asks to trust instead, waiting for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<crate::team_sign::Signing>,
 }
 
 /// The repository root's `team.toml`.
@@ -99,12 +122,14 @@ struct Manifest {
 pub(crate) struct Folders {
     pub file: PathBuf,
     pub checkout: PathBuf,
+    pub signers: PathBuf,
 }
 
 impl Folders {
     pub(crate) fn new(config: &Path, data: &Path) -> Self {
         Self {
             file: config.join(TEAM_FILE),
+            signers: config.join(SIGNERS_FILE),
             checkout: data.join(TEAM_CHECKOUT_DIR),
         }
     }
@@ -148,11 +173,76 @@ pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
         None => (String::new(), Vec::new()),
     };
     crate::sync::record_team(state, &source, waiting)?;
+    if let Some(TeamFile {
+        offered: Some(offered),
+        require_signed,
+        signers,
+        ..
+    }) = &team
+    {
+        crate::sync::propose_team(
+            state,
+            &source,
+            ProposalKind::Setting,
+            (SIGNING_UNIT, ""),
+            Some(serde_json::json!({"require_signed": require_signed, "signers": signers})),
+            serde_json::to_value(offered).map_err(|error| error.to_string())?,
+            Some("Changes who may sign the team's settings.".into()),
+        )?;
+    }
+    if let Some(team) = &team {
+        // A failure here must not keep the narrowing settings below from applying.
+        if let Err(error) = crate::team_content::refresh(state, &source, team) {
+            tracing::warn!("could not take in the team's extensions and templates: {error}");
+        }
+    }
     apply_live(state)
 }
 
-fn source_of(team: &TeamFile) -> String {
+fn copy_of(team: &TeamFile) -> TeamCopy {
+    TeamCopy {
+        name: team.name.clone(),
+        commit: team.commit.clone(),
+        settings: team.settings.clone(),
+        accepted: team.accepted.clone(),
+        ignored: team.ignored.clone(),
+    }
+}
+
+/// Marks a rule the repository holds as ignored, or clears the mark.
+pub(crate) fn set_ignored(folders: &Folders, params: TeamIgnoreParams) -> Result<(), String> {
+    let mark = TeamMark {
+        spelling: params.spelling,
+        tool: params.tool,
+        pattern: params.pattern,
+        action: params.action,
+    };
+    let _lock = lock();
+    let mut team = read(folders)?.ok_or("not in a team")?;
+    if params.ignored && !team_rules(&copy_of(&team)).iter().any(|r| r.mark == mark) {
+        return Err("the team holds no such rule".into());
+    }
+    team.ignored.retain(|old| *old != mark);
+    if params.ignored {
+        team.ignored.push(mark);
+    }
+    write(folders, &team)
+}
+
+pub(crate) fn source_of(team: &TeamFile) -> String {
     format!("team:{}@{}", team.name, team.commit)
+}
+
+/// Changes the joined team's file under its lock.
+pub(crate) fn update_file(
+    state: &DaemonState,
+    change: impl FnOnce(&mut TeamFile),
+) -> Result<(), String> {
+    let folders = folders(state);
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut team = read(&folders)?.ok_or("not in a team")?;
+    change(&mut team);
+    write(&folders, &team)
 }
 
 /// Records the user's acceptance of one proposal in the team file, if the repository still holds
@@ -165,6 +255,19 @@ pub(crate) fn accept(
     after: &serde_json::Value,
 ) -> Result<(), String> {
     let folders = folders(state);
+    if unit == SIGNING_UNIT {
+        let _lock = lock();
+        let mut team = read(&folders)?.ok_or("not in a team")?;
+        let offered = team
+            .offered
+            .take()
+            .filter(|offered| serde_json::to_value(offered).ok().as_ref() == Some(after))
+            .ok_or("the team's signers changed since; pull and look again")?;
+        crate::team_sign::write_signers(&folders, &offered.signers)?;
+        team.require_signed = offered.require_signed;
+        team.signers = offered.signers;
+        return write(&folders, &team);
+    }
     let mut settings = files_only(state)?;
     let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let stale = || "the team's settings changed since; pull and look again".to_string();
@@ -172,12 +275,7 @@ pub(crate) fn accept(
     if source_of(&team) != source {
         return Err(stale());
     }
-    let copy = imperium_config::TeamCopy {
-        name: team.name.clone(),
-        commit: team.commit.clone(),
-        settings: team.settings.clone(),
-        accepted: team.accepted.clone(),
-    };
+    let copy = copy_of(&team);
     let change = apply_team(&mut settings, &copy)
         .waiting
         .into_iter()
@@ -234,7 +332,7 @@ pub(crate) fn read(folders: &Folders) -> Result<Option<TeamFile>, String> {
     }
 }
 
-fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
+pub(crate) fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("could not save the team file: {error}");
     if let Some(dir) = folders.file.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -247,7 +345,7 @@ fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
 
 /// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
 /// git would read as an option or as a transport helper.
-fn check_url(url: &str) -> Result<(), String> {
+pub(crate) fn check_url(url: &str) -> Result<(), String> {
     let refused = |why: &str| {
         Err(format!(
             "this is not a repository URL the app will use: {why}"
@@ -315,7 +413,12 @@ fn blob(git: Git<'_>, repo: &Path, commit: &str, name: &str) -> Result<Option<St
 }
 
 /// Fetches `url` and returns the validated copy of it.
-fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String> {
+fn fetch(
+    git: Git<'_>,
+    folders: &Folders,
+    url: &str,
+    old: Option<&TeamFile>,
+) -> Result<TeamFile, String> {
     let repo = folders.checkout.join(REPO);
     std::fs::create_dir_all(&folders.checkout)
         .map_err(|error| format!("could not make the team folder: {error}"))?;
@@ -350,14 +453,17 @@ fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String>
     if manifest.format != 1 {
         return Err("the team repository is in a format this version does not know".into());
     }
-    if let Some(signers) = &manifest.allowed_signers {
-        blob(git, &repo, &commit, signers)?
-            .ok_or("the file of allowed signers is not in the repository")?;
-    }
-    // No signature is checked yet, so a repository that asks for it is refused.
-    if manifest.require_signed {
-        return Err("the team asks for signed commits, which cannot be checked yet".into());
-    }
+    let signers = match &manifest.allowed_signers {
+        Some(file) => blob(git, &repo, &commit, file)?
+            .ok_or("the file of allowed signers is not in the repository")?,
+        None => String::new(),
+    };
+    let asked = crate::team_sign::Signing {
+        require_signed: manifest.require_signed,
+        signers,
+    };
+    let (trusted, offered) = crate::team_sign::decide(old, asked);
+    crate::team_sign::verify_new(git, folders, &repo, old, &commit, &trusted)?;
     let name = shown(manifest.name.trim());
     if name.is_empty() {
         return Err("the team has no name".into());
@@ -383,7 +489,12 @@ fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String>
         settings,
         extensions,
         environments,
+        templates: Vec::new(),
         accepted: Vec::new(),
+        ignored: Vec::new(),
+        require_signed: trusted.require_signed,
+        signers: trusted.signers,
+        offered,
     })
 }
 
@@ -399,12 +510,25 @@ fn status_of(team: Option<&TeamFile>, at: u64) -> TeamStatusResult {
         notices.push("The team's settings are more than 30 days old.".to_string());
     }
     notices.extend(team_warnings(&team.settings));
+    if team.offered.is_some() {
+        notices.push("The team asks to change who may sign; accept it to trust that.".into());
+    }
     TeamStatusResult {
         joined: true,
         name: Some(team.name.clone()),
         url: Some(team.url.clone()),
         commit: Some(team.commit.clone()),
-        rules: Vec::new(),
+        rules: team_rules(&copy_of(team))
+            .into_iter()
+            .map(|rule| TeamRule {
+                spelling: rule.mark.spelling,
+                tool: rule.mark.tool,
+                pattern: rule.mark.pattern,
+                action: rule.mark.action,
+                ignored: rule.ignored,
+                accepted: rule.accepted,
+            })
+            .collect(),
         notices,
     }
 }
@@ -419,7 +543,7 @@ pub(crate) fn join(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamSta
     if read(folders)?.is_some() {
         return Err("already in a team: leave it first".into());
     }
-    let team = fetch(git, folders, url).inspect_err(|_| {
+    let team = fetch(git, folders, url, None).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&folders.checkout);
     })?;
     write(folders, &team)?;
@@ -433,12 +557,18 @@ pub(crate) fn pull(git: Git<'_>, folders: &Folders) -> Result<TeamStatusResult, 
         return Err("not in a team".into());
     };
     check_url(&team.url)?;
-    match fetch(git, folders, &team.url) {
+    match fetch(git, folders, &team.url, Some(&team)) {
         Ok(fetched) => {
             team = TeamFile {
                 accepted: std::mem::take(&mut team.accepted),
+                templates: std::mem::take(&mut team.templates),
+                ignored: std::mem::take(&mut team.ignored),
                 ..fetched
             };
+            // A rule that changed or went away is a new rule: its mark goes.
+            let held = team_rules(&copy_of(&team));
+            team.ignored
+                .retain(|mark| held.iter().any(|rule| rule.mark == *mark));
         }
         Err(error) => team.failure = Some(error),
     }
@@ -455,6 +585,7 @@ pub(crate) fn leave(folders: &Folders) -> Result<(), String> {
         _ => Ok(()),
     };
     gone(std::fs::remove_file(&folders.file))?;
+    gone(std::fs::remove_file(&folders.signers))?;
     gone(std::fs::remove_dir_all(&folders.checkout))
 }
 
@@ -496,6 +627,33 @@ mod tests {
 
     fn manifest() -> (&'static str, &'static str, String) {
         ("team.toml", "100644", "format = 1\nname = \"ops\"\n".into())
+    }
+
+    #[test]
+    fn an_ignore_mark_goes_when_the_rule_changes_and_leave_drops_every_rule() {
+        let home = tempfile::tempdir().unwrap();
+        let folders = folders(home.path());
+        let calls = RefCell::default();
+        let file = |action: &str| {
+            format!("[[permissions.rules]]\ntool = \"write_file\"\naction = \"{action}\"\n")
+        };
+        let files = [manifest(), ("settings.toml", "100644", file("deny"))];
+        join(&double(&files, &calls), &folders, URL).unwrap();
+        let params = TeamIgnoreParams {
+            spelling: "rules".into(),
+            tool: "write_file".into(),
+            pattern: String::new(),
+            action: "deny".into(),
+            ignored: true,
+        };
+        set_ignored(&folders, params.clone()).unwrap();
+        assert!(status(&folders).unwrap().rules[0].ignored);
+        let changed = [manifest(), ("settings.toml", "100644", file("ask"))];
+        pull(&double(&changed, &calls), &folders).unwrap();
+        assert!(read(&folders).unwrap().unwrap().ignored.is_empty());
+        assert!(set_ignored(&folders, params).is_err());
+        leave(&folders).unwrap();
+        assert!(status(&folders).unwrap().rules.is_empty());
     }
 
     #[test]
@@ -635,5 +793,45 @@ mod tests {
         for call in calls.borrow().iter() {
             assert!(!call.contains("://") || call.contains(URL), "{call}");
         }
+    }
+
+    /// A template waits as a proposal, is bound only after acceptance and with every slot
+    /// filled, and a changed image is proposed again.
+    #[tokio::test]
+    async fn a_template_becomes_an_environment_only_after_yes_and_binding() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, _) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+        let repository = |image: &str| {
+            let text = format!(
+                "[[template]]\nname = \"web\"\nslots = [\"code\"]\n\
+                 runtime = {{ kind = \"docker\", image = \"{image}\" }}\n"
+            );
+            [manifest(), ("environments.toml", "100644", text)]
+        };
+        let code = home.path().join("code");
+        std::fs::create_dir_all(&code).unwrap();
+        let given =
+            std::collections::BTreeMap::from([("code".to_string(), code.display().to_string())]);
+
+        join(&double(&repository("rust:1"), &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+        assert!(crate::team_content::bind(&state, "web", &given).is_err());
+        let waiting = crate::sync::proposals(&state).unwrap();
+        crate::team_content::accept(&state, &waiting[0].id)
+            .await
+            .unwrap();
+        assert!(crate::team_content::bind(&state, "web", &Default::default()).is_err());
+        let id = crate::team_content::bind(&state, "web", &given).unwrap();
+        assert!(state.environments().get(&id).is_some());
+
+        pull(&double(&repository("rust:2"), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        let waiting = crate::sync::proposals(&state).unwrap();
+        assert!(waiting.iter().any(|proposal| {
+            proposal.entry_id == "web"
+                && proposal.state == imperium_protocol::methods::ProposalState::Pending
+        }));
     }
 }

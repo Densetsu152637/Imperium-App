@@ -43,6 +43,13 @@ function cardLine(card: string | null): string {
 }
 
 /** Whether an agent installed the extension (its source names a session). */
+/** The words before an installed extension's source. */
+export function installedLabel(item: { installed_from?: InstallSource | null }): string {
+  const kind = item.installed_from?.kind ?? "";
+  if (kind.startsWith("team:")) return `Installed by team sync ${kind.slice(5)} from `;
+  return installedByAgent(item) ? "Installed by an agent from " : "Installed from ";
+}
+
 export function installedByAgent(item: { installed_from?: InstallSource | null }): boolean {
   return Boolean(item.installed_from?.session_id);
 }

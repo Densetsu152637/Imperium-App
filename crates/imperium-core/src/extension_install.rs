@@ -395,6 +395,40 @@ fn record_plugin(
     Ok(seen.hash)
 }
 
+/// Marks a fresh install as the team's: its source says so, and a plugin's record gets the team
+/// origin, still with no approval.
+pub(crate) fn mark_team(
+    state: &DaemonState,
+    installed: &mut Installed,
+    team: &str,
+) -> Result<(), String> {
+    use crate::plugin_records::{self, Origin, Record};
+    installed.source.kind = format!("team:{team}");
+    write_source(&installed.path, &installed.source)?;
+    if installed.kind != ExtensionKind::Plugin {
+        return Ok(());
+    }
+    let seen = plugin_records::measure(&installed.path)?;
+    let plugin = plugin_records::parse(&installed.path)
+        .ok_or("the installed folder holds no plugin that can be read")?;
+    plugin_records::add_record(
+        state.paths(),
+        &installed.path,
+        Record {
+            name: plugin.name.clone(),
+            origin: Origin::Team,
+            id: None,
+            source: Some(installed.source.location.clone()),
+            commit: installed.source.revision.clone(),
+            hash: seen.hash.clone(),
+            runs: imperium_extensions::plugins::runs(&plugin).digest(),
+            approval: None,
+        },
+    )?;
+    installed.sha256 = Some(seen.hash);
+    Ok(())
+}
+
 /// What [`fetch`] left in the staging folder.
 pub(crate) struct Fetched {
     /// The copy of the source (without `.git` or symbolic links), ready to inspect.

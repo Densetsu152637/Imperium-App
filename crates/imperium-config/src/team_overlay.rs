@@ -29,6 +29,82 @@ pub struct TeamAccepted {
     pub value: String,
 }
 
+/// One team rule as written, which is also what an ignore mark stores and matches exactly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMark {
+    /// `rules` for `permissions.rules`, `lists` for the allow, ask and deny lists.
+    pub spelling: String,
+    pub tool: String,
+    #[serde(default)]
+    pub pattern: String,
+    /// `allow`, `ask` or `deny`.
+    pub action: String,
+}
+
+/// One rule of the repository and whether it may decide here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeamRuleState {
+    pub mark: TeamMark,
+    pub ignored: bool,
+    /// False only for an allow the user has not accepted.
+    pub accepted: bool,
+}
+
+/// The rule that the entry `incoming` of `unit` is, if it is a rule.
+fn mark_of(unit: &str, incoming: &Json) -> Option<TeamMark> {
+    if unit == "permissions.rules" {
+        let text = |key: &str| incoming.get(key).and_then(Json::as_str);
+        return Some(TeamMark {
+            spelling: "rules".into(),
+            tool: text("tool")?.into(),
+            pattern: text("pattern").unwrap_or_default().into(),
+            action: text("action")?.into(),
+        });
+    }
+    let action = unit.strip_prefix("permissions.")?;
+    let item = incoming.as_str()?;
+    let (tool, pattern) = item
+        .strip_suffix(')')
+        .and_then(|item| item.split_once('('))
+        .unwrap_or((item, ""));
+    Some(TeamMark {
+        spelling: "lists".into(),
+        tool: tool.into(),
+        pattern: pattern.into(),
+        action: action.into(),
+    })
+}
+
+/// Every rule the repository holds, in both spellings.
+pub fn team_rules(copy: &TeamCopy) -> Vec<TeamRuleState> {
+    let document = document(&copy.settings);
+    let mut rules = Vec::new();
+    for unit in SYNC_UNITS.iter().filter(|u| u.scope == SyncScope::Team) {
+        let unit = unit.key;
+        let Some(entries) = lookup(&document, unit).and_then(|v| unit_entries(unit, v)) else {
+            continue;
+        };
+        for (id, incoming) in entries {
+            let Some(mark) = mark_of(unit, &incoming) else {
+                continue;
+            };
+            let accepted = mark.action != "allow"
+                || copy.accepted.iter().any(|accepted| {
+                    accepted.unit == unit
+                        && accepted.id == id
+                        && serde_json::from_str::<Json>(&accepted.value).ok()
+                            == Some(incoming.clone())
+                });
+            rules.push(TeamRuleState {
+                ignored: copy.ignored.contains(&mark),
+                accepted,
+                mark,
+            });
+        }
+    }
+    rules
+}
+
 /// What the layer reads of `<config>/team.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct TeamCopy {
@@ -38,6 +114,8 @@ pub struct TeamCopy {
     pub settings: String,
     #[serde(default)]
     pub accepted: Vec<TeamAccepted>,
+    #[serde(default)]
+    pub ignored: Vec<TeamMark>,
 }
 
 /// An entry of the repository that waits for the user.
@@ -277,6 +355,9 @@ pub fn apply_team(settings: &mut Settings, copy: &TeamCopy) -> TeamOutcome {
             if unit == "endpoints" && !valid_endpoint_id(&id) {
                 continue;
             }
+            if mark_of(unit, &incoming).is_some_and(|mark| copy.ignored.contains(&mark)) {
+                continue;
+            }
             let before = value_of(settings, unit)
                 .and_then(|value| unit_entries(unit, &value))
                 .and_then(|rows| rows.into_iter().find(|(row, _)| *row == id))
@@ -336,20 +417,63 @@ pub fn team_explain(config_dir: &Path, settings: &Settings, key: &str) -> Option
         })
         .map(|(_, id)| id.as_str())
         .collect();
-    (!ids.is_empty()).then(|| {
-        format!(
+    let mut lines = Vec::new();
+    if !ids.is_empty() {
+        lines.push(format!(
             "{key}: set by team {} at commit {} ({})",
             copy.name,
             copy.commit,
             ids.join(", ")
-        )
-    })
+        ));
+    }
+    for rule in team_rules(&copy) {
+        let mark = &rule.mark;
+        if key != format!("permissions.{}", mark.action) {
+            continue;
+        }
+        let state = if rule.ignored {
+            "ignored"
+        } else if !rule.accepted {
+            "not accepted"
+        } else {
+            "in force"
+        };
+        lines.push(format!(
+            "{key}: team {} at commit {}: {}({}) [{}], {state}",
+            copy.name, copy.commit, mark.tool, mark.pattern, mark.spelling
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Config, Layer};
+
+    #[test]
+    fn a_team_deny_applies_in_either_spelling_until_it_is_ignored() {
+        let text = "[permissions]\ndeny = [\"run_command(rm *)\"]\nallow = [\"read_file\"]\n\
+                    [[permissions.rules]]\ntool = \"write_file\"\naction = \"deny\"\n";
+        let mut team = copy(text);
+        let mut applied = settings();
+        apply_team(&mut applied, &team);
+        assert_eq!(applied.permissions.deny, ["run_command(rm *)"]);
+        assert!(applied.permissions.allow.is_empty());
+        assert_eq!(applied.permissions.rules.len(), 1);
+        let states = team_rules(&team);
+        assert_eq!(states.len(), 3);
+        assert!(
+            states
+                .iter()
+                .all(|r| r.accepted == (r.mark.action != "allow"))
+        );
+        team.ignored = states.into_iter().map(|rule| rule.mark).collect();
+        let mut ignored = settings();
+        apply_team(&mut ignored, &team);
+        assert!(ignored.permissions.deny.is_empty() && ignored.permissions.rules.is_empty());
+        assert!(team_rules(&team).iter().all(|rule| rule.ignored));
+    }
 
     fn settings() -> Settings {
         Config::from_layers([Layer::defaults()]).settings().unwrap()
@@ -361,6 +485,7 @@ mod tests {
             commit: "abc".into(),
             settings: text.into(),
             accepted: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 

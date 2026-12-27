@@ -26,7 +26,8 @@ pub(super) async fn local_user(
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{
     Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
-    ConfigProposals, ConfigProposalsResult, TeamJoin, TeamLeave, TeamPull, TeamStatus,
+    ConfigProposals, ConfigProposalsResult, TeamBind, TeamBindResult, TeamIgnore, TeamJoin,
+    TeamLeave, TeamPull, TeamPush, TeamStatus,
 };
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
 
@@ -606,6 +607,22 @@ impl Connection {
                     .map(|proposals| ConfigProposalsResult { proposals })
                     .map_err(refused_params)
             }),
+            ConfigAccept::NAME
+                if c.params
+                    .as_ref()
+                    .and_then(|params| params.get("id"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| crate::sync::pending_team(&self.state, id).is_ok()) =>
+            {
+                self.user_only("accept a proposal")
+                    .and_then(|()| self.team_content_accept(c))
+            }
+            TeamBind::NAME => call::<TeamBind>(c.params.take(), |params| {
+                self.user_only("bind a team template")?;
+                crate::team_content::bind(&self.state, &params.template, &params.folders)
+                    .map(|environment_id| TeamBindResult { environment_id })
+                    .map_err(refused_params)
+            }),
             ConfigAccept::NAME => call::<ConfigAccept>(c.params.take(), |params| {
                 self.user_only("accept a proposal")?;
                 crate::sync::accept(&self.state, &params.id)
@@ -642,6 +659,40 @@ impl Connection {
                 decode::<TeamPull>(c.params.take())?;
                 self.team_fetch(c, None)
             }),
+            TeamPush::NAME => self.user_only("publish to the team").and_then(|()| {
+                let params = decode::<TeamPush>(c.params.take())?;
+                let state = Arc::clone(&self.state);
+                *c.later = Some(Box::pin(async move {
+                    tokio::task::spawn_blocking(move || {
+                        let scan = crate::export::redaction::FinalScan::without_session(&state)
+                            .map_err(|_| "the known secrets cannot be read".to_string())?;
+                        let pushed = crate::team_push::push(
+                            &crate::team::system_git,
+                            &crate::team::folders(&state),
+                            &crate::team_push::own_values(&state)?,
+                            &scan,
+                            &params.message,
+                            params.dry_run,
+                        )?;
+                        if pushed.commit.is_some() {
+                            crate::team::refresh(&state)?;
+                        }
+                        Ok::<_, String>(pushed)
+                    })
+                    .await
+                    .map_err(|error| refused_params(error.to_string()))?
+                    .map(|pushed| to_value(&pushed))
+                    .map_err(refused_params)
+                }));
+                Ok(Value::Null)
+            }),
+            TeamIgnore::NAME => call::<TeamIgnore>(c.params.take(), |params| {
+                self.user_only("change which team rules apply")?;
+                crate::team::set_ignored(&crate::team::folders(&self.state), params)
+                    .and_then(|()| crate::team::refresh(&self.state))
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
             TeamStatus::NAME => call::<TeamStatus>(c.params.take(), |_| {
                 self.user_only("read the team")?;
                 crate::team::status(&crate::team::folders(&self.state)).map_err(refused_params)
@@ -655,6 +706,19 @@ impl Connection {
             }),
             _ => return None,
         })
+    }
+
+    /// Accepting a team's extension fetches it, so it runs off the connection.
+    fn team_content_accept(&mut self, c: &mut Dispatch<'_>) -> Result<Value, ErrorObject> {
+        let params = decode::<ConfigAccept>(c.params.take())?;
+        let state = Arc::clone(&self.state);
+        *c.later = Some(Box::pin(async move {
+            crate::team_content::accept(&state, &params.id)
+                .await
+                .map(|()| to_value(&Accepted {}))
+                .map_err(refused_params)
+        }));
+        Ok(Value::Null)
     }
 
     /// `team.join` (with a URL) and `team.pull`: git can wait on the network, so it runs off

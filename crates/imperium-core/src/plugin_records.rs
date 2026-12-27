@@ -50,6 +50,8 @@ pub(crate) enum Origin {
     Agent,
     User,
     Preexisting,
+    /// Accepted from the team's lock list.
+    Team,
 }
 
 impl Origin {
@@ -59,6 +61,7 @@ impl Origin {
             Origin::Agent => "agent",
             Origin::User => "user",
             Origin::Preexisting => "preexisting",
+            Origin::Team => "team",
         }
     }
 
@@ -67,12 +70,15 @@ impl Origin {
     /// treated the same: it is often a copied-in download. Only `preexisting` plugins, the
     /// user's own carried over by the migration, keep the daemon environment.
     pub(crate) fn downloaded(self) -> bool {
-        matches!(self, Origin::Marketplace | Origin::Agent | Origin::User)
+        matches!(
+            self,
+            Origin::Marketplace | Origin::Agent | Origin::User | Origin::Team
+        )
     }
 
     /// Imperium made the folder, named for the plugin (the gate's folder-name rule applies).
     fn placed_by_imperium(self) -> bool {
-        matches!(self, Origin::Marketplace | Origin::Agent)
+        matches!(self, Origin::Marketplace | Origin::Agent | Origin::Team)
     }
 }
 

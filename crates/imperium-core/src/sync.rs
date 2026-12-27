@@ -184,7 +184,7 @@ fn holds_absolute_path(text: &str) -> bool {
 }
 
 /// Stops an export at the first key or string that holds a secret or a path, naming the key.
-fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String> {
+pub(crate) fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String> {
     let check = |text: &str| {
         if scan.text_holds_secret(text.as_bytes()) {
             Err(format!("export stopped: a secret is in {place}"))
@@ -214,7 +214,7 @@ fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String
 }
 
 /// `value` without nulls, which TOML cannot hold.
-fn without_nulls(value: Json) -> Json {
+pub(crate) fn without_nulls(value: Json) -> Json {
     match value {
         Json::Object(map) => Json::Object(
             map.into_iter()
@@ -543,6 +543,63 @@ pub(crate) fn record_team(
             note: None,
         });
     }
+    write_store(state, &mut store)
+}
+
+/// Adds a team proposal for an extension or a template, unless the user declined this very
+/// value. An extension already accepted is not proposed again.
+pub(crate) fn propose_team(
+    state: &DaemonState,
+    source: &str,
+    kind: ProposalKind,
+    (unit, entry_id): (&str, &str),
+    before: Option<Json>,
+    after: Json,
+    note: Option<String>,
+) -> Result<(), String> {
+    let _store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut store = read_store(state)?;
+    let decided = store.proposals.iter().any(|old| {
+        old.source.starts_with("team:")
+            && old.unit == unit
+            && old.entry_id == entry_id
+            && old.after.as_ref() == Some(&after)
+            && (old.state == ProposalState::Declined
+                || (old.state == ProposalState::Accepted && kind == ProposalKind::Extension))
+    });
+    if decided {
+        return Ok(());
+    }
+    store.next_id += 1;
+    store.proposals.push(ConfigProposal {
+        id: format!("p{}", store.next_id),
+        kind,
+        source: source.into(),
+        unit: unit.into(),
+        entry_id: entry_id.into(),
+        before,
+        after: Some(after),
+        state: ProposalState::Pending,
+        note,
+    });
+    write_store(state, &mut store)
+}
+
+/// The waiting team proposal `id` that is not a setting.
+pub(crate) fn pending_team(state: &DaemonState, id: &str) -> Result<ConfigProposal, String> {
+    let _store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut store = read_store(state)?;
+    let proposal = pending(&mut store, id)?;
+    if proposal.kind == ProposalKind::Setting {
+        return Err(format!("proposal {id} is a setting"));
+    }
+    Ok(proposal.clone())
+}
+
+pub(crate) fn settle_accepted(state: &DaemonState, id: &str) -> Result<(), String> {
+    let _store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut store = read_store(state)?;
+    pending(&mut store, id)?.state = ProposalState::Accepted;
     write_store(state, &mut store)
 }
 
