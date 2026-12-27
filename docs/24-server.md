@@ -152,3 +152,16 @@ docker compose up -d --wait
 Name the same override files (`-f`) as when you started the stack, or set them once as
 `COMPOSE_FILE` in `.env`. Stop the stack with `docker compose down`; adding `--volumes` also
 deletes your data.
+
+## Taking a handed-over conversation
+
+A build with the `handover` cargo feature can take a conversation from another of your computers.
+It is off until the operator sets, in the server's configuration file (never over RPC),
+`handover.accept = true` and `handover.marker_file`. Only a full remote token or a forwarded socket
+can use it; a paired phone and a process an agent ran are refused. An uploaded bundle is checked
+like an import and staged, and cannot run until it is activated; a staged copy expires after 24
+hours. The session then runs in a workspace of its own with this server's default permissions.
+`close` erases it only while frozen, with the hash of the current list of files that stay behind.
+
+The operator settles records with `handover.decide` from the server's own shell (local or SSH):
+`list`, `keep` (branch under a new id) and `erase`.

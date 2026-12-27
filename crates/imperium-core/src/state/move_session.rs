@@ -322,7 +322,11 @@ impl DaemonState {
 
     /// Refuses to move a session that belongs to its project, or that has something going on which
     /// a move would cut off.
-    fn check_movable(&self, session: &Session, placement: &Placement) -> Result<(), String> {
+    pub(super) fn check_movable(
+        &self,
+        session: &Session,
+        placement: &Placement,
+    ) -> Result<(), String> {
         let id = session.id();
         let refused = |why: &str| Err(why.to_string());
         if placement.persistent || placement.project_agent {

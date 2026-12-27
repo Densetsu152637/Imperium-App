@@ -463,13 +463,23 @@ impl DaemonState {
         id: &str,
         remove_worktrees: bool,
     ) -> Result<SessionDeleteResult, String> {
+        if let Some(why) = self.handover_refusal(id) {
+            return Err(why);
+        }
+        self.delete_session_frozen(id, remove_worktrees)
+    }
+
+    /// [`Self::delete_session`] without the hand-over freeze: only for the erasing that
+    /// `handover.close` and the operator's `erase` do, of a session a hand-over made.
+    pub(super) fn delete_session_frozen(
+        &self,
+        id: &str,
+        remove_worktrees: bool,
+    ) -> Result<SessionDeleteResult, String> {
         let workspaces = self
             .workspaces_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = self.handover_refusal(id) {
-            return Err(why);
-        }
         if self.is_moving(id) {
             return Err(format!(
                 "session {id} is being moved to another project; try again in a moment"

@@ -12,6 +12,10 @@ use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
 use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored, save};
 
+/// The calls another computer makes about a session it hands to this one.
+#[cfg(feature = "handover")]
+mod far;
+
 const MARKER: &str = "marker.json";
 /// The sessions frozen by a detected restore, until the user decided about each.
 const RESTORED: &str = "restored.json";
@@ -192,7 +196,15 @@ impl DaemonState {
     /// Continues a session that runs elsewhere as a branch with a new id, owned here. On the far
     /// side the copy gets the tombstone `kept`; at home the record stays as it is.
     pub(crate) fn keep_handed_over(&self, id: &str) -> Result<String, String> {
-        if self.handover_refusal(id).is_none() {
+        // A session handed to this computer is kept while it runs too: its home may be gone.
+        let handed_here = matches!(
+            load(&self.record_path(id)),
+            Loaded::Record(Record {
+                state: State::Far(Far::Active | Far::Frozen),
+                ..
+            })
+        );
+        if !handed_here && self.handover_refusal(id).is_none() {
             return Err("this session runs here; there is nothing to keep".into());
         }
         let Loaded::Record(mut record) = load(&self.record_path(id)) else {
