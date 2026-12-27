@@ -9,7 +9,8 @@ use imperium_protocol::methods::{
     SessionList, SessionListParams, SessionSummary,
 };
 use imperium_protocol::methods::{
-    SessionBranch, SessionBranchParams, SessionBranchResult, SessionImport, SessionImportParams,
+    Method as _, SessionBranch, SessionBranchParams, SessionBranchResult, SessionImport,
+    SessionImportParams,
 };
 
 use crate::rpc::{block_on, connect};
