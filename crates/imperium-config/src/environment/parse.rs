@@ -43,7 +43,12 @@ impl EnvironmentConfig {
         }
         // `harness.select`, `harness.offered` and `harness.settings` would choose or configure
         // the harness that runs the repository: one notice per key (D15).
-        if let Some(harness) = self.section(&mut table, "harness") {
+        if let Some(mut harness) = self.section(&mut table, "harness") {
+            // Turning task scopes off only narrows, so that one value is taken.
+            if harness.get("task_scope").and_then(Value::as_str) == Some("off") {
+                harness.remove("task_scope");
+                self.task_scope_off = true;
+            }
             self.leftovers(
                 "harness",
                 harness,

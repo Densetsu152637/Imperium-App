@@ -1161,6 +1161,20 @@ impl DaemonState {
             .data_dir()
             .join("sessions")
             .join(format!("{id}.jsonl"));
+        // Recorded with the session, so a later change of the default does not reach it.
+        // An evaluation runs unchanged: off.
+        let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
+            .is_ok_and(|mut entries| entries.next().is_some());
+        let task_scope = placement.marks.task_scope_mode(
+            resume,
+            marked,
+            if eval.is_some() {
+                imperium_config::HarnessMode::Off
+            } else {
+                settings.harness.task_scope
+            },
+        );
+        placement.marks.task_scope = Some(task_scope);
         // Writer subagents started with `access: "write"` get worktrees of their own (local
         // folders only, and not for a read-only mount). Not in an evaluation session: making one
         // runs `git worktree add` (and later `git add -A`) in the host repository, whose filter
@@ -1485,9 +1499,13 @@ impl DaemonState {
                         result_spill: flags.result_spill,
                         clear_stale_results: flags.clear_stale_results,
                         parallel_reads: flags.parallel_reads,
+                        task_scope,
                         ..imperium_config::HarnessSettings::default()
                     },
-                    None => self.settings().harness.clone(),
+                    None => imperium_config::HarnessSettings {
+                        task_scope,
+                        ..self.settings().harness.clone()
+                    },
                 },
                 attachments: self.settings().attachments.clone(),
                 auto_permissions: self.settings().permissions.auto.clone(),

@@ -171,7 +171,6 @@ pub(crate) fn resume_subagent_as(
     agent.kind = shared.agents.kind(agent_id);
     if before.knowledge.is_some() {
         agent.can_ask = false;
-        agent.leave_task_scopes();
         crate::knowledge::resumed(shared, agent_id);
     }
     let agent = agent.pausable();

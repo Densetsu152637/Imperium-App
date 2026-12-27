@@ -244,16 +244,20 @@ pub(super) fn recall_scope_spec() -> ToolSpec {
                       names the id, as a number or as the name it writes (such as t1/7). Only \
                       scopes the conversation or its scope index still names can be read back. \
                       Returns them as data, each with the label and untrusted flag it \
-                      was stored with; long results come in pages, each saying how to read on."
+                      was stored with; long results come in pages, each saying how to read on. \
+                      Give exactly one of id, path (the newest stored items of that file, URL or \
+                      command) or query (words to search for)."
             .into(),
         parameters: json!({"type": "object", "properties": {
-            "id": {"type": ["integer", "string"], "description": "One of your own scopes, as its summary or index line names it: a number (7, or \"7\") or its full name (\"t1/7\")"},
+            "id": {"type": ["integer", "string"], "description": "One of your own scopes, as its summary or index line names it: a number (7, or \"7\") or its full name (\"t1/7\"), or the m<N> of a [culled: ...] stub"},
+            "path": {"type": "string", "description": "A file path or other key; only compared with stored keys"},
+            "query": {"type": "string", "description": "Words to search the stored results for"},
             "part": {"type": "string", "description": "summary, files, or call:<n> (the nth result, from 1); every result when left out"},
             "range": {"type": "object", "description": "Where to read from, as a previous page says", "properties": {
                 "offset": {"type": "integer", "description": "Characters into the results"},
                 "limit": {"type": "integer", "description": "Most characters to return"}
             }}
-        }, "required": ["id"]}),
+        }}),
     }
 }
 
@@ -277,5 +281,19 @@ pub(super) fn end_task_spec() -> ToolSpec {
         name: crate::scope_recall::END_TASK_TOOL.into(),
         description: "End the task you began with begin_task.".into(),
         parameters: json!({"type": "object", "properties": {}}),
+    }
+}
+
+/// `done_with`: declares a sub-goal finished, so what it read can leave the conversation.
+pub(super) fn done_with_spec() -> ToolSpec {
+    ToolSpec {
+        name: crate::scope_recall::DONE_WITH_TOOL.into(),
+        description: "Say that a sub-goal is finished: the tool results read for it are replaced \
+                      by one-line stubs later, and recall_scope reads them back."
+            .into(),
+        parameters: json!({"type": "object", "properties": {
+            "note": {"type": "string", "description": "What is finished, in at most 200 characters"},
+            "keep": {"type": "array", "items": {"type": "string"}, "description": "Paths whose results stay"}
+        }, "required": ["note"]}),
     }
 }

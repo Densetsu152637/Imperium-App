@@ -71,6 +71,8 @@ const TMP_SUFFIX: &str = ".tmp";
 pub(crate) const EJECTED_STUB_OPEN: &str = "[ejected: scope ";
 /// The opening of the block that stands in for a scope's results: `<scope-summary id="7" ...>`
 /// (`id="<agent>/7"` for a subagent's scope).
+/// How a cull stub opens, before the microtask's number.
+pub(crate) const CULLED_OPEN: &str = "[culled: m";
 pub(crate) const SUMMARY_OPEN: &str = "<scope-summary id=\"";
 
 /// The folder of the root agent inside the scope folder.
@@ -307,6 +309,14 @@ impl StoredScope {
         stored
     }
 
+    /// The fingerprint of `scope` as it is now, for one whose parts were added to.
+    pub(crate) fn fingerprint(scope: &StoredScope) -> String {
+        let mut scope = scope.clone();
+        scope.fingerprint = String::new();
+        scope.tag = None;
+        fingerprint_of(&scope)
+    }
+
     /// Marks a scope whose file did not verify: whatever it says of itself, its parts are the
     /// most restricted kind. The file may have been altered to hold no parts, so a reader that
     /// decides anything for the whole scope asks `unverified`, never the parts alone.
@@ -396,8 +406,26 @@ pub(crate) struct IndexEntry {
 struct IndexFile {
     v: u32,
     entries: Vec<IndexEntry>,
+    /// The ids of the culled microtasks kept beside the scopes, `m<N>.json`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    micro: Vec<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tag: Option<Tag>,
+}
+
+/// A culled microtask as it is kept on disk, `m<N>.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredMicro {
+    pub(crate) v: u32,
+    pub(crate) id: u64,
+    pub(crate) tool: String,
+    pub(crate) key: String,
+    pub(crate) call_id: String,
+    /// Noise, which makes room first when the store is full.
+    pub(crate) drop: bool,
+    pub(crate) part: StoredPart,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tag: Option<Tag>,
 }
 
 /// What the user pinned for one agent: it stays in the conversation, through ejection, the
@@ -470,6 +498,22 @@ pub(crate) fn referenced_ids(texts: &[&str]) -> BTreeSet<ScopeRef> {
         }
     }
     refs
+}
+
+/// The microtasks a text names through a cull stub (`[culled: m4 ...`).
+pub(crate) fn culled_ids(texts: &[&str]) -> BTreeSet<u64> {
+    texts
+        .iter()
+        .flat_map(|text| {
+            text.match_indices(CULLED_OPEN).filter_map(|(at, _)| {
+                let digits: String = text[at + CULLED_OPEN.len()..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                digits.parse().ok()
+            })
+        })
+        .collect()
 }
 
 /// The scope a marker's tail starts with: `7`, or `<agent>/7`, up to the first character that is
@@ -790,6 +834,92 @@ impl ScopeStore {
         Ok(())
     }
 
+    fn micro_file(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("m{id}.json"))
+    }
+
+    /// The ids of the `m<N>.json` files, an interrupted write's included when `with_tmp`.
+    pub(crate) fn micro_ids(&self, with_tmp: bool) -> BTreeSet<u64> {
+        if is_link(&self.root) || is_link(&self.dir) {
+            return BTreeSet::new();
+        }
+        let tmp = format!(".json{TMP_SUFFIX}");
+        std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                let stem = name
+                    .strip_suffix(".json")
+                    .or_else(|| name.strip_suffix(tmp.as_str()).filter(|_| with_tmp))?;
+                let digits = stem.strip_prefix('m')?;
+                let id = digits.parse::<u64>().ok()?;
+                (digits == id.to_string()).then_some(id)
+            })
+            .collect()
+    }
+
+    /// Writes a culled microtask whole. When the store is full, noise makes room first.
+    pub(crate) fn put_micro(&self, micro: &StoredMicro) -> std::io::Result<()> {
+        let mut micro = micro.clone();
+        micro.v = FORMAT_VERSION;
+        micro.tag = None;
+        let entry = format!("m{}", micro.id);
+        let unsigned = serde_json::to_vec(&micro).map_err(std::io::Error::other)?;
+        micro.tag = Some(self.sign(&entry, &unsigned)?);
+        let bytes = serde_json::to_vec(&micro).map_err(std::io::Error::other)?;
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if size > self.per_scope {
+            return Err(std::io::Error::other(
+                "the result is past the store's size bound",
+            ));
+        }
+        self.prepare()?;
+        let path = self.micro_file(micro.id);
+        let dirs = self.budget_paths();
+        let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+        let mut noise = self
+            .micro_ids(false)
+            .into_iter()
+            .filter(|id| self.get_micro(*id).is_some_and(|found| found.drop));
+        while let Err(error) = check_budget(&dirs, size, regular_len(&path), self.cap) {
+            let Some(id) = noise.next() else {
+                return Err(error);
+            };
+            std::fs::remove_file(self.micro_file(id))?;
+        }
+        let tmp = write_tmp(&self.dir, &format!("{entry}.json"), &bytes)?;
+        std::fs::rename(&tmp, &path)?;
+        sync_dir(&self.dir);
+        let entries = self.index();
+        self.write_index(&entries);
+        Ok(())
+    }
+
+    /// The microtask `m<id>`, `None` when there is none or it cannot be read. One whose tag does
+    /// not hold comes back untrusted and local-only.
+    pub(crate) fn get_micro(&self, id: u64) -> Option<StoredMicro> {
+        let path = self.micro_file(id);
+        if !self.readable() || is_link(&path) {
+            return None;
+        }
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut micro: StoredMicro = serde_json::from_str(&text).ok()?;
+        let tag = micro.tag.take();
+        let bytes = serde_json::to_vec(&micro).ok()?;
+        if micro.v != FORMAT_VERSION || micro.id != id {
+            return None;
+        }
+        if !self.verifies(&format!("m{id}"), &bytes, tag.as_ref()) {
+            micro.part.untrusted = true;
+            micro.part.local_only = true;
+        }
+        Some(micro)
+    }
+
     /// The entries `index.json` holds; `None` when it is missing, is in another format or does
     /// not verify.
     fn read_index(&self) -> Option<Vec<IndexEntry>> {
@@ -944,6 +1074,7 @@ impl ScopeStore {
         let mut file = IndexFile {
             v: FORMAT_VERSION,
             entries: entries.to_vec(),
+            micro: self.micro_ids(false).into_iter().collect(),
             tag: None,
         };
         file.tag = serde_json::to_vec(&file)
@@ -1116,12 +1247,23 @@ pub fn inherit_scopes(
         let scope = parse(&rewrite_prefix(&text, parent, child), id)?;
         to.for_agent(reference.agent).put(&scope)?;
     }
+    let culled = culled_ids(referenced);
     for folder in from.agent_dirs() {
         let agent = folder
             .file_name()
             .and_then(std::ffi::OsStr::to_str)
             .and_then(AgentKey::of_dir);
         let Some(agent) = agent else { continue };
+        let source = from.for_agent(agent.clone());
+        for id in &culled {
+            let Some(micro) = source.get_micro(*id) else {
+                continue;
+            };
+            let text = serde_json::to_string(&micro).map_err(std::io::Error::other)?;
+            let micro = serde_json::from_str(&rewrite_prefix(&text, parent, child))
+                .map_err(std::io::Error::other)?;
+            to.for_agent(agent.clone()).put_micro(&micro)?;
+        }
         let pins = from.for_agent(agent.clone()).pins();
         if pins != Pins::default() {
             to.for_agent(agent).write_pins(&pins)?;
@@ -2250,5 +2392,56 @@ mod tests {
         ] {
             assert_ne!(other, base.fingerprint);
         }
+    }
+
+    fn micro(id: u64, drop: bool) -> StoredMicro {
+        StoredMicro {
+            v: FORMAT_VERSION,
+            id,
+            tool: "read_file".into(),
+            key: "a.rs".into(),
+            call_id: "c1".into(),
+            drop,
+            part: part("body", Label::WorkspaceFile, false),
+            tag: None,
+        }
+    }
+
+    #[test]
+    fn microtasks_round_trip_distrust_tampering_and_never_free_an_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScopeStore::for_journal(&dir.path().join("aaaa.jsonl"));
+        store.put_micro(&micro(1, false)).unwrap();
+        assert!(!store.get_micro(1).unwrap().part.untrusted);
+        let file = store.dir().join("m1.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("body", "evil")).unwrap();
+        let found = store.get_micro(1).unwrap();
+        assert!(found.part.untrusted && found.part.local_only);
+        std::fs::write(store.dir().join("m9.json"), "planted").unwrap();
+        assert!(store.get_micro(9).is_none());
+        assert_eq!(store.micro_ids(true).into_iter().max(), Some(9));
+        assert_eq!(store.max_id(), UNSCOPED);
+    }
+
+    #[test]
+    fn a_branch_copies_the_microtasks_its_stubs_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("aaaa.jsonl");
+        let child = dir.path().join("bbbb.jsonl");
+        let from = ScopeStore::for_journal(&parent);
+        from.put_micro(&micro(1, false)).unwrap();
+        from.put_micro(&micro(2, false)).unwrap();
+        inherit_scopes(
+            &parent,
+            &child,
+            "aaaa",
+            "bbbb",
+            &["[culled: m2 read_file a.rs, aged]"],
+        )
+        .unwrap();
+        let to = ScopeStore::for_journal(&child);
+        assert!(to.get_micro(1).is_none());
+        assert_eq!(to.get_micro(2).unwrap().part.content, "body");
     }
 }

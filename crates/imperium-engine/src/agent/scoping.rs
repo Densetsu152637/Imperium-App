@@ -296,5 +296,6 @@ impl Agent {
         self.scopes.set_index(index);
         self.scopes.follow_plan(&self.plan_ids);
         self.sync_pins();
+        self.raise_cull_floor();
     }
 }
