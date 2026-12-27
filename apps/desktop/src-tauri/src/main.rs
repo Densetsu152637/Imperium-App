@@ -10,7 +10,9 @@ mod auto_merge;
 mod browser;
 mod browser_takeover;
 mod daemon;
+mod file_write;
 mod mod_frames;
+mod mod_latch;
 mod plugin_approval;
 mod remote_servers;
 mod reveal;
@@ -19,6 +21,7 @@ mod session_erase;
 mod store;
 mod terminal;
 mod update;
+mod webview2_policy;
 mod window_glass;
 
 use tauri::Manager;
@@ -184,6 +187,8 @@ fn main() {
         eprintln!("could not narrow the DLL search path: {error}");
     }
     let background = update::background();
+    // What refuses both native relays, shared (see `mod_latch`).
+    let latch = mod_latch::ModLatch::new();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -201,7 +206,9 @@ fn main() {
         // The connection the Browser panel's takeover goes through (see `browser_takeover`).
         .manage(browser_takeover::Takeover::default())
         // The relay that carries terminal traffic for the windows (see `terminal`).
-        .manage(terminal::Relay::new())
+        .manage(terminal::Relay::new(latch.clone()))
+        // The relay that saves files, refused together with terminals (see `file_write`).
+        .manage(file_write::FileRelay::new(latch))
         // The trusted mods' modules the daemon vouched for in this run (see `mod_frames`).
         .manage(mod_frames::TrustedMods::default())
         .register_uri_scheme_protocol(mod_frames::SCHEME, |context, request| {
@@ -253,6 +260,7 @@ fn main() {
             terminal::terminal_resize,
             terminal::terminal_close,
             terminal::terminal_list,
+            file_write::files_write,
             mod_frames::mod_load_trusted,
             reveal::reveal_file,
             window_glass::window_glass,
