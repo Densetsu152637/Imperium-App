@@ -3274,7 +3274,10 @@ wired into the engine. Every bundle and CLI package already carries the worker.
     container's grant, such as the CAS container's read and execute on its runtime folder under
     the data folder, is kept. When the daemon sets a folder, a file in it that cannot take the
     label or still lets the worker's container in makes code mode unavailable, and the reason names
-    the file. A folder already labelled and closed is only read, itself, so an entry added later
+    the file. The daemon writes while it labels, and a file written before the folder had its
+    label and renamed while the label was passed down is missed by that, so the check labels a
+    file it finds with no label at all, and walks again (at most three times in all) when it
+    did so or a file was renamed under it. A folder already labelled and closed is only read, itself, so an entry added later
     to a file inside it is not noticed until the folder is set again. While the folders are being
     labelled (after a move of the working folders, say), no worker starts. When the labelling
     cannot start at all, code mode is unavailable until the daemon restarts. When the labelling panics, code mode is unavailable until the same folders are labelled by a later call, or until a restarted daemon labels them.
