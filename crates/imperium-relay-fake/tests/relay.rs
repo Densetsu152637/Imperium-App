@@ -615,7 +615,7 @@ fn a_computer_connects_with_its_pool_ticket_and_the_relay_sees_no_content() {
     };
     assert_eq!(connect(Endpoint::Phone, "alice"), Control::Refused);
     assert_eq!(connect(Endpoint::Computer, "alice"), Control::Accepted);
-    expect_open(&daemon.link, PeerKind::Computer);
+    expect_open(&daemon, PeerKind::Computer);
     relay.set_pool_capped(true);
     assert_eq!(connect(Endpoint::Computer, "alice"), Control::PoolCapped);
 }

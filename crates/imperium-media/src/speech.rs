@@ -107,7 +107,7 @@ impl SpeechGenerator for OpenAiSpeech {
         voice: &'a str,
     ) -> SpeechFuture<'a> {
         Box::pin(async move {
-            let format = if wav { "wav" } else { "mp3" };
+            let format = "mp3";
             let service = &self.service;
             let response = authorized(
                 http.post(format!("{}/audio/speech", service.base_url)),

@@ -433,7 +433,7 @@ export function SettingsWindow(props: Props) {
       case "editor":
         return <EditorSection />;
       case "remote":
-        return client ? <RemoteSection client={client} /> : <Notice tone="warning">Connect to the daemon first.</Notice>;
+        return client ? <RemoteSection client={client} /> : <Notice tone="warn">Connect to the daemon first.</Notice>;
       case "about":
         return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
       default:

@@ -1,11 +1,36 @@
+// Sharing a session (src/sessions/sharing.ts, SharingLists.tsx).
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
 
 import type { RedactionSpan } from "@imperium/protocol";
 
-import { BINARY_WARNING, bundleParams, checkpointNumber, isCheckpointLine, canKeep, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle } from "./sharing";
-import { BinaryList, SpanList } from "./SharingLists";
+await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
+const { BINARY_WARNING, bundleParams, checkpointNumber, isCheckpointLine, canKeep, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle } = await import("../src/sessions/sharing.ts");
+const { BinaryList, SpanList } = await import("../src/sessions/SharingLists.tsx");
+
+// The few matchers these tests use, on node:assert.
+const contains = (got: unknown, part: unknown) => (got as string).includes(part as string);
+const matches = (got: unknown, want: unknown): boolean =>
+  Object.entries(want as object).every(([key, value]) => {
+    try {
+      assert.deepStrictEqual((got as Record<string, unknown>)[key], value);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+const expect = (got: unknown) => ({
+  toBe: (want: unknown) => assert.strictEqual(got, want),
+  toBeNull: () => assert.strictEqual(got, null),
+  toEqual: (want: unknown) => assert.deepStrictEqual(got, want),
+  toHaveLength: (length: number) => assert.strictEqual((got as unknown[]).length, length),
+  toMatchObject: (want: unknown) => assert.ok(matches(got, want), JSON.stringify(got)),
+  toContain: (part: unknown) => assert.ok(contains(got, part), String(got)),
+  not: { toContain: (part: unknown) => assert.ok(!contains(got, part), String(got)) },
+});
 
 const span = (id: string, strength: RedactionSpan["strength"]): RedactionSpan => ({
   id,

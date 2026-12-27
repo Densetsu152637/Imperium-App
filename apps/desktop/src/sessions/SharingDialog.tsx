@@ -127,7 +127,7 @@ export function ShareDialog({
         </Notice>
       ) : (
         <>
-          <Notice tone="warning">{NO_GUARANTEE}</Notice>
+          <Notice tone="warn">{NO_GUARANTEE}</Notice>
           {tooShort.length > 0 && <p>Too short to search for, so they may still be in the text: {tooShort.join(", ")}</p>}
           <label>
             <input type="checkbox" disabled={busy} checked={choices.memory} onChange={() => choose({ ...choices, memory: !choices.memory })} /> Include
@@ -208,7 +208,7 @@ export function ImportDialog({ call, onClose }: { call: Call; onClose: () => voi
       {done ? (
         <>
           <Notice>Imported as a read-only session among the archived sessions.</Notice>
-          {done.notice && <Notice tone="warning">{done.notice}</Notice>}
+          {done.notice && <Notice tone="warn">{done.notice}</Notice>}
         </>
       ) : (
         <p>

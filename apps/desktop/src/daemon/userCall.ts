@@ -86,9 +86,6 @@ const explainRefusal = (error: unknown): never => {
  * the daemon this window is attached to (`daemon`, by default the one `attachDaemon` recorded),
  * else directly.
  */
-/** The token of the daemon this window is attached to, for the app's own commands. */
-export const attachedToken = (): string => attached.get()?.token ?? "";
-
 export async function callAsUser<Result>(
   client: Caller,
   method: string,

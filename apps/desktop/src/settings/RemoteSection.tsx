@@ -45,7 +45,7 @@ export function RemoteSection({ client }: { client: DaemonClient }) {
         </button>
       </Row>
       {status.account_email === undefined && (
-        <Notice tone="warning">Not signed in to Imperium Cloud. Sign in under Connectors (or run imperium cloud login), then turn this on.</Notice>
+        <Notice tone="warn">Not signed in to Imperium Cloud. Sign in under Connectors (or run imperium cloud login), then turn this on.</Notice>
       )}
       {status.fingerprint !== undefined && <Row label="This computer" description={`Fingerprint ${status.fingerprint}`} />}
       <Row label="Pair a phone" description="Run imperium phone pair on this computer and scan the QR code it shows with the phone app." />

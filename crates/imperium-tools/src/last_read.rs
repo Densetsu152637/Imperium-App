@@ -112,6 +112,15 @@ struct Seen {
     inconsistent: bool,
 }
 
+/// The record is what an agent has seen, not part of what a workspace is.
+impl PartialEq for LastRead {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LastRead {}
+
 /// What one agent last saw of each file. Clones share the record; [`LastRead::fresh`] does not.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LastRead {
