@@ -501,8 +501,9 @@ async fn eval_harness(connection: &mut Connection, mut params: Value) -> Value {
     result["harness"]["name"].clone()
 }
 
-/// An evaluation session is held to `default` while it runs too: a wider mode set on it becomes
-/// `default`, a stricter one applies, and an ordinary session takes whatever the user sets.
+/// An evaluation session is held below `default` while it runs too: nobody answers for it, so
+/// `default` and every wider mode set on it become `dont_ask`, a stricter one applies, and an
+/// ordinary session takes whatever the user sets.
 #[tokio::test]
 async fn a_running_evaluation_session_is_never_raised_above_the_default_mode() {
     let home = tempfile::tempdir().unwrap();
@@ -522,10 +523,11 @@ async fn a_running_evaluation_session_is_never_raised_above_the_default_mode() {
     let other = tempfile::tempdir().unwrap();
     let ordinary = json!(create(&mut user, other.path(), json!({})).await.unwrap());
     for (session, asked, applied) in [
-        (&evaluation, "full", "default"),
+        (&evaluation, "full", "dont_ask"),
         (&evaluation, "plan", "plan"),
-        (&evaluation, "accept_edits", "default"),
-        (&evaluation, "auto", "default"),
+        (&evaluation, "default", "dont_ask"),
+        (&evaluation, "accept_edits", "dont_ask"),
+        (&evaluation, "auto", "dont_ask"),
         (&ordinary, "full", "full"),
     ] {
         let set = rpc(

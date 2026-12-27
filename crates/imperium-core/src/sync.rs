@@ -802,7 +802,9 @@ api_key = { secret = "openrouter-api-key" }
     #[test]
     fn a_known_value_or_a_path_stops_the_export_and_names_the_key() {
         let home = tempfile::tempdir().unwrap();
-        let state = daemon(home.path(), "");
+        // The configuration names the secret: a store that cannot list itself, as an OS keychain,
+        // is searched for the names it is told of.
+        let state = daemon(home.path(), USER);
         // L31 and L32.
         for (value, why) in [
             (SECRET, "a secret"),
@@ -818,7 +820,7 @@ api_key = { secret = "openrouter-api-key" }
         }
         // L33: a model card's text.
         let card = format!(
-            "[[models.catalog]]\nid = \"m\"\nspec = \"open:m\"\nlocation = \"cloud\"\ntier = \"small\"\ncard = \"key {SECRET}\"\n"
+            "{USER}\n[[models.catalog]]\nid = \"m\"\nspec = \"open:m\"\nlocation = \"cloud\"\ntier = \"basic\"\ncard = \"key {SECRET}\"\n"
         );
         let other = tempfile::tempdir().unwrap();
         let error = export(&daemon(other.path(), &card), None).unwrap_err();

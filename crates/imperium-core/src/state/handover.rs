@@ -531,7 +531,11 @@ mod tests {
             .unwrap();
         state.check_handover_restore();
         assert_eq!(state.handover_refusal("s1"), None);
-        // An older data folder: its marker is not the one kept outside.
+        // An older data folder: its marker is not the one kept outside. It is two writes behind;
+        // one write behind with the same records is a write cut off between its two copies.
+        state
+            .put_handover("s1", &record(State::Home(Home::Here)), "returned")
+            .unwrap();
         std::fs::remove_file(state.handover_dir().join(MARKER)).unwrap();
         state.check_handover_restore();
         assert!(state.handover_refusal("s1").unwrap().contains("restored"));

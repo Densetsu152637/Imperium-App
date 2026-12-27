@@ -718,6 +718,10 @@ async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(first[0].contains("credential store is full"), "{first:?}");
 
+    // The old daemon's process is gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
     drop((user, state));
 
     for _ in 0..2 {
@@ -725,6 +729,9 @@ async fn a_full_secret_store_is_told_once_and_not_after_each_restart() {
         let restarted = start();
         assert_eq!(restarted.resume_sessions(), 1);
         assert_eq!(memory_notices(&restarted, &id).await, first);
+        for session in restarted.sessions() {
+            session.release_journal();
+        }
     }
 }
 

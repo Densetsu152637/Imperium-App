@@ -397,7 +397,8 @@ fn artefacts_are_redacted_renamed_or_left_out() {
         shared,
         [
             ("notes.txt".to_string(), b"a [redacted]".to_vec()),
-            ("artefact-1".to_string(), b"plain".to_vec()),
+            // The name's token ends at the `.`, so the made name keeps the extension.
+            ("artefact-1.txt".to_string(), b"plain".to_vec()),
             ("chosen.bin".to_string(), binary("fine")),
         ]
     );
@@ -420,6 +421,7 @@ fn artefacts_are_redacted_renamed_or_left_out() {
     );
     assert_eq!(pass.refused, ["known.bin", "shaped.bin", "wide.bin"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(&token()));
+    assert!(shared.iter().all(|(name, _)| !name.contains(&token())));
 }
 
 #[test]

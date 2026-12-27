@@ -192,6 +192,8 @@ struct Seen {
     asked: Vec<(String, bool)>,
     /// Every tool output, notice and piece of streamed text a client was sent.
     shown: Vec<String>,
+    /// Each tool output of an agent under the root, as the session keeps it.
+    subagent_results: Vec<String>,
     /// What the checkpoints were asked.
     did: Vec<String>,
     /// `a.txt` after the turn.
@@ -373,6 +375,9 @@ pub harness turn(turn: Turn) -> Reply
             .expect("an event within 30 s")
             .unwrap();
         if event.agent_id != ROOT_AGENT {
+            if let SessionEvent::ToolFinished { output, .. } = event.event {
+                seen.subagent_results.push(output);
+            }
             continue;
         }
         match event.event {
@@ -735,12 +740,9 @@ async fn a_subagent_of_a_harness_reads_no_private_memory() {
         .await;
         assert_eq!(seen.reply, "reported", "{seen:?}");
         let bodies = lock(&bodies).clone();
-        let results = bodies
-            .iter()
-            .map(tool_results)
-            .max_by_key(Vec::len)
-            .unwrap_or_default();
-        (bodies, results)
+        // The subagent's own results, not the requests: a hosted model's requests leave
+        // private memory out anyway, which would hide a read that was not refused.
+        (bodies, seen.subagent_results)
     };
     let (bodies, results) = read(Some(Vec::new())).await;
     assert_withheld(&results);
@@ -749,8 +751,13 @@ async fn a_subagent_of_a_harness_reads_no_private_memory() {
         "no request to the model holds it"
     );
 
-    // Without labels a subagent reads what it asks for by name, as in any session.
-    let (_, results) = read(None).await;
+    // Without labels a subagent reads what it asks for by name, as in any session; what is
+    // private still stays out of what a hosted model is sent.
+    let (bodies, results) = read(None).await;
+    assert!(
+        !bodies.iter().any(|body| body.to_string().contains("1234")),
+        "no request to a hosted model holds it"
+    );
     assert_eq!(results.len(), 5, "{results:?}");
     assert!(
         results[..3].iter().all(|text| text.contains("1234")),

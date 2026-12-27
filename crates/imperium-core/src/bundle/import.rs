@@ -498,19 +498,16 @@ pub(crate) mod tests {
     #[test]
     fn a_flipped_byte_names_the_file() {
         let mut bytes = bundle("1.0", &base());
-        let at = bytes
-            .windows(17)
-            .position(|window| window == b"conversation.json")
+        // The first byte of the entry's own stored data.
+        let at = zip::ZipArchive::new(Cursor::new(&bytes))
+            .unwrap()
+            .by_name("conversation.json")
+            .unwrap()
+            .data_start()
             .unwrap();
-        // The manifest lists the name first; the entry's own data follows its local header.
-        let at = at
-            + 1
-            + bytes[at + 1..]
-                .windows(17)
-                .position(|window| window == b"conversation.json")
-                .unwrap();
-        bytes[at + 17] ^= 0xff;
-        assert!(refusal(&bytes).contains("conversation.json"));
+        bytes[usize::try_from(at).unwrap()] ^= 0xff;
+        let refused = refusal(&bytes);
+        assert!(refused.contains("conversation.json"), "{refused}");
     }
 
     #[test]

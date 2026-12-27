@@ -1171,7 +1171,8 @@ async fn a_key_never_leaves_a_session_unmasked() {
     for body in bodies.lock().unwrap().iter() {
         assert!(hides_body(body), "{body}");
     }
-    assert!(bodies.lock().unwrap()[0].contains("it is imk_test_..."));
+    // A hosted model's request masks every stored secret whole.
+    assert!(bodies.lock().unwrap()[0].contains("it is [redacted]"));
     // The export, Markdown and JSON.
     for format in ["markdown", "json"] {
         let export = ok(

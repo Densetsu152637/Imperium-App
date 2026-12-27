@@ -306,21 +306,20 @@ mod tests {
             text: "hi".into(),
             attachments: Vec::new(),
         };
-        let loaded = json!({"type": "extension_loaded", "kind": "plugin", "name": "p",
-                            "tools": []});
-        let mut loaded_line: Value =
-            serde_json::from_str(&line(ROOT_AGENT, started())).unwrap_or_default();
-        if let (Some(fields), Some(extra)) = (loaded_line.as_object_mut(), loaded.as_object()) {
-            fields.remove("text");
-            fields.extend(extra.clone());
-        }
+        let loaded = SessionEvent::ExtensionLoaded {
+            kind: imperium_protocol::session::ExtensionKind::Plugin,
+            name: "p".into(),
+            tools: Vec::new(),
+        };
         let raw = [
             line(ROOT_AGENT, started()),
-            loaded_line.to_string(),
+            line(ROOT_AGENT, loaded),
             line("sub", started()),
         ]
         .join("\n");
-        assert_eq!(kept_lines(&raw, 3).len(), 1);
+        let read = |text: &str| serde_json::from_str::<Value>(text).ok();
+        let kept: Vec<_> = kept_lines(&raw, 3).iter().map(|text| read(text)).collect();
+        assert_eq!(kept, [read(&line(ROOT_AGENT, started()))]);
     }
 
     #[test]
