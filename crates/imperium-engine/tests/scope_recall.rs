@@ -215,8 +215,7 @@ fn first_seen(requests: &[Value], id: &str) -> String {
 
 /// A recall result the model has replied to is dropped at the next cull point ("consumed
 /// recall"): the material stays stored, and one line stands in for it.
-fn assert_consumed(body: &Value, id: &str) {
-    let (_, name, arguments) = SCRIPT.iter().find(|(call, ..)| *call == id).unwrap();
+fn assert_consumed(body: &Value, id: &str, key: &str) {
     let stub = result_of(body, id);
     let rest = stub
         .strip_prefix("[culled: m")
@@ -225,7 +224,7 @@ fn assert_consumed(body: &Value, id: &str) {
     assert!(number.parse::<u64>().is_ok(), "{stub}");
     assert_eq!(
         rest,
-        format!("{name} {arguments}, consumed recall]"),
+        format!("recall_scope {key}, consumed recall]"),
         "{stub}"
     );
 }
@@ -330,8 +329,8 @@ async fn recall_reads_back_exactly_and_explicit_tasks_bound_their_work() {
     assert!(!last.to_string().contains("gamma-line 100"));
     assert_eq!(fake.summaries.lock().unwrap().len(), 2);
     // Replied to, the large recalls are then stubs, and their text is gone from the request.
-    assert_consumed(last, "recall-all");
-    assert_consumed(last, "recall-b");
+    assert_consumed(last, "recall-all", r#"{"id":1}"#);
+    assert_consumed(last, "recall-b", "1");
     assert!(!last.to_string().contains("alpha-line"));
     assert!(!last.to_string().contains("beta-line"));
 }
@@ -449,7 +448,7 @@ async fn an_outside_tool_named_recall_scope_is_ordinary_with_the_setting_off_and
                 recalled.starts_with("<recalled-scope id=\"1\""),
                 "{recalled}"
             );
-            assert_consumed(last, "recall-all");
+            assert_consumed(last, "recall-all", r#"{"id":1}"#);
             assert!(
                 requests
                     .iter()
