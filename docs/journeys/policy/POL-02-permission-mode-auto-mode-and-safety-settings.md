@@ -67,3 +67,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1 (copy): the quoted setting descriptions follow the plain-language rewrite in the registry (no raw keys, environment variables or method names; F-02).
 - 2026-12-22 AUTO-NOABLIT: step 3: a classifier whose refusals were removed is passed over; the new setting and the session's warning are the only way to use one. Not yet walked.
 - 2026-12-27 classifier version 2: step 3b and its edge cases, and the rows "Auto-mode version" and "Auto-mode judges every command". Not yet walked.
+- 2026-12-27 PP/8b: the auto-mode settings are on Settings, Permissions, Auto mode tab. There: choose a session under Recently blocked, read each refused call and its reason, press Approve once (the button then reads "Approved for one retry" and is disabled; "No longer waiting" if the daemon no longer holds it). Refresh reloads. Not yet walked.
