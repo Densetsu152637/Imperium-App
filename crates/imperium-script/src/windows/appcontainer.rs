@@ -172,10 +172,55 @@ fn profile_lock() -> io::Result<File> {
 
 /// Makes the AppContainer profile `name` (or finds it) and returns its package SID.
 pub fn make_profile(name: &str, display: &str) -> io::Result<Sid> {
+    let _lock = profile_lock()?;
+    create_profile(name, display)
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`: what the folder of a profile Windows does not know
+/// is asked for gets.
+const NO_SUCH_PROFILE: i32 = 0x8007_0002_u32.cast_signed();
+
+/// [`make_profile`], with the profile's folder. A profile can be left half made, its folder there
+/// and Windows' record of it gone: making it again finds it there, so it stays without a folder for
+/// good, and nothing starts in it. Such a profile is deleted and made again, under the one lock.
+/// Its folder and what is in it go with it, so this is only for a container that keeps nothing.
+pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, PathBuf)> {
+    let _lock = profile_lock()?;
+    let package = create_profile(name, display)?;
+    let folder = folder_or_remade(
+        || profile_folder(&package),
+        || {
+            let name = wide(name);
+            // SAFETY: a NUL-terminated name.
+            unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+        },
+        || create_profile(name, display).map(drop),
+    )?;
+    Ok((package, folder))
+}
+
+/// What `folder` finds; if it finds no profile, what it finds after `delete` and `create`. The
+/// second look is the proof, so a deletion that fails is not an error of its own.
+fn folder_or_remade<T>(
+    folder: impl Fn() -> io::Result<T>,
+    delete: impl FnOnce(),
+    create: impl FnOnce() -> io::Result<()>,
+) -> io::Result<T> {
+    match folder() {
+        Err(error) if error.raw_os_error() == Some(NO_SUCH_PROFILE) => {
+            delete();
+            create()?;
+            folder()
+        }
+        found => found,
+    }
+}
+
+/// [`make_profile`] for a caller that holds [`profile_lock`].
+fn create_profile(name: &str, display: &str) -> io::Result<Sid> {
     let wide_name = wide(name);
     let display = wide(display);
     let mut sid: PSID = ptr::null_mut();
-    let _lock = profile_lock()?;
     // SAFETY: NUL-terminated strings, no capabilities, and a valid out-pointer.
     let created = unsafe {
         CreateAppContainerProfile(
@@ -712,7 +757,9 @@ unsafe fn grants(dacl: *const ACL, sids: &[&Sid]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closing, is_protected};
+    use std::{cell::RefCell, io};
+
+    use super::{Closing, NO_SUCH_PROFILE, folder_or_remade, is_protected};
 
     fn closing() -> Closing {
         Closing {
@@ -796,5 +843,61 @@ mod tests {
              (A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-1-2-3-1001)"
         );
         assert!(!closing.opens(&closed));
+    }
+
+    /// Runs [`folder_or_remade`] over the answers `found`, in order, and records the calls.
+    fn remade(found: [Result<u8, i32>; 2], created: bool) -> (Result<u8, i32>, Vec<&'static str>) {
+        let calls = RefCell::new(Vec::new());
+        let answers = RefCell::new(found.into_iter());
+        let result = folder_or_remade(
+            || {
+                calls.borrow_mut().push("folder");
+                let next = answers.borrow_mut().next().unwrap();
+                next.map_err(io::Error::from_raw_os_error)
+            },
+            || calls.borrow_mut().push("delete"),
+            || {
+                calls.borrow_mut().push("create");
+                if created {
+                    Ok(())
+                } else {
+                    Err(io::Error::from_raw_os_error(5))
+                }
+            },
+        );
+        (
+            result.map_err(|error| error.raw_os_error().unwrap()),
+            calls.into_inner(),
+        )
+    }
+
+    #[test]
+    fn a_profile_with_no_folder_is_deleted_and_made_again() {
+        let (found, calls) = remade([Err(NO_SUCH_PROFILE), Ok(7)], true);
+        assert_eq!(found, Ok(7));
+        assert_eq!(calls, ["folder", "delete", "create", "folder"]);
+    }
+
+    #[test]
+    fn a_profile_that_has_its_folder_or_fails_otherwise_is_never_deleted() {
+        assert_eq!(remade([Ok(7), Ok(8)], true), (Ok(7), vec!["folder"]));
+        // Access denied, and the plain Windows code for a missing file, are not this state.
+        for code in [0x8007_0005_u32.cast_signed(), 2] {
+            assert_eq!(
+                remade([Err(code), Ok(8)], true),
+                (Err(code), vec!["folder"])
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_made_again_still_fails() {
+        assert_eq!(
+            remade([Err(NO_SUCH_PROFILE), Ok(7)], false),
+            (Err(5), vec!["folder", "delete", "create"])
+        );
+        let (found, calls) = remade([Err(NO_SUCH_PROFILE), Err(NO_SUCH_PROFILE)], true);
+        assert_eq!(found, Err(NO_SUCH_PROFILE));
+        assert_eq!(calls, ["folder", "delete", "create", "folder"]);
     }
 }
