@@ -341,3 +341,33 @@ pub(crate) fn approve_program(
     state.lang_runtime(root)?;
     guard::approve(&data(state), root, Path::new(&params.program), &params.hash)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_background_commands_change_to_a_build_file_is_found_by_the_poll() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let root = home.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        guard::start_baseline(&data(&state), &root).unwrap();
+        // A parked server is enough to make the project one that is swept.
+        state
+            .lang
+            .lock()
+            .parked
+            .entry((root.clone(), "typescript".to_owned()))
+            .or_default();
+        let hook = Hook(Arc::downgrade(&state));
+        hook.background_started(&root);
+        std::fs::write(root.join("build.rs"), "fn main() {}").unwrap();
+        tokio::time::sleep(POLL * 3).await;
+        assert!(guard::paused(&data(&state), &root).unwrap().is_some());
+        hook.background_ended(&root);
+    }
+}
