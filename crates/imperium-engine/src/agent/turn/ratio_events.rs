@@ -135,3 +135,17 @@ impl crate::ratio::Observer for RatioEvents {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::unshown;
+
+    #[test]
+    fn only_what_was_not_streamed_is_shown() {
+        assert_eq!(unshown("done\n", "done"), None);
+        assert_eq!(unshown("anything", "  "), None);
+        assert_eq!(unshown("", "count is 3").as_deref(), Some("count is 3"));
+        assert_eq!(unshown("done", "done\nOpen").as_deref(), Some("\nOpen"));
+        assert_eq!(unshown("draft", "unknown").as_deref(), Some("\n\nunknown"));
+    }
+}

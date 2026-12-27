@@ -2330,6 +2330,9 @@ harness), and is pinned when chosen:
   counts of a local model are the native loop's estimate, as no tokenizer is asked without a
   slot. The slot is pinned on chat and raw requests (`id_slot`). The saved slots of the pool
   holders are dropped when the session ends (a subagent can be resumed until then).
+- **A composed reply is shown.** When a harness's reply is not what its model calls streamed,
+  the part not yet shown is sent as a `text_delta`, so it is in the session and its journal. A
+  labelled reply is not sent.
 - **Redaction with `k_redact`.** A labelled value the host shows outside the daemon is
   `[secret: <digest>]`, the digest HMAC-SHA-256 of the value's text under the session's
   `k_redact` (a purpose key of the session key, never sent to a client): an approval's summary

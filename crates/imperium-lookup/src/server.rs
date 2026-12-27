@@ -377,7 +377,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (path, query) in [
             // A pack file has one name, so each fixture needs a folder of its own.
-            (fixtures::dictionary(&dir.path().join("dict")).unwrap(), "run"),
+            (
+                fixtures::dictionary(&dir.path().join("dict")).unwrap(),
+                "run",
+            ),
             (fixtures::api(&dir.path().join("api")).unwrap(), "push"),
         ] {
             let server = Server::open(&[pack(path, None)]);
