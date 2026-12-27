@@ -5,7 +5,7 @@
 
 import type { HandoverStatusResult, SessionAway } from "@imperium/protocol";
 
-import { plain } from "../shared/plainText";
+import { plain } from "../shared/plainText.ts";
 
 export type HandoverOffer =
   | "start" // Continue on another computer
