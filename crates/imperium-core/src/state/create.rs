@@ -869,7 +869,22 @@ impl DaemonState {
         request_id: u64,
         questions: Vec<imperium_protocol::session::Question>,
     ) -> Option<crate::approvals::AgentCard> {
-        let identity = self.project_agents.identity(session.id())?;
+        // A review runs in a session of its own, which is not the agent's own session: what it
+        // asks is still the agent's, and expires as the agent's requests do.
+        let identity = self.project_agents.identity(session.id()).or_else(|| {
+            let agent_id = self.initiative().reviewing_in(session.id())?;
+            let environment_id = self
+                .environments
+                .list()
+                .into_iter()
+                .find(|env| env.agents.iter().any(|agent| agent.id == agent_id))
+                .map(|env| env.id);
+            Some(crate::project_agent::AgentIdentity {
+                environment_id,
+                agent_id: Some(agent_id),
+                project: None,
+            })
+        })?;
         let agent_name = match (&identity.environment_id, &identity.agent_id) {
             (Some(environment), Some(agent)) => self
                 .environments

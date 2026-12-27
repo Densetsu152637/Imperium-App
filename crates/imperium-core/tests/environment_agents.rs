@@ -1242,6 +1242,16 @@ async fn sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_an
     tokio::time::sleep(Duration::from_millis(200)).await;
     let state = daemon_with(home.path(), &url, "");
     state.resume_sessions();
+    // Deleting an agent stops the sessions it started, and a stopped session stays stopped
+    // across a restart: it holds what it is sent until the user resumes it.
+    for session in [&recorded, &stripped] {
+        let session = state.session(session).unwrap();
+        assert!(
+            session.is_stopped(),
+            "the deleted agent's session stays stopped"
+        );
+        session.resume_work();
+    }
     say(&state, &recorded, "after restart recorded").await;
     say(&state, &stripped, "after restart stripped").await;
     let recorded_tools = tools_offered_for(&log, "after restart recorded").unwrap();
