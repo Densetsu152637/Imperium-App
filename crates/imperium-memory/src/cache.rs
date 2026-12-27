@@ -120,7 +120,8 @@ impl Cache {
         }
         let mut connection = Connection::open(&self.path)?;
         connection.busy_timeout(BUSY)?;
-        connection.pragma_update(None, "secure_delete", true)?;
+        // The pragma answers with a row.
+        connection.query_row("PRAGMA secure_delete = ON", [], |_| Ok(()))?;
         if version(&connection)? == 0 {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
