@@ -99,10 +99,7 @@ pub(super) async fn offer(
             writer: false,
             keep: &keep,
             guarded: &|path| guarded(path),
-            known: &|bytes| {
-                scan.bytes_hold_secret(bytes)
-                    || (std::str::from_utf8(bytes).is_ok() && scan.text_holds_secret(bytes))
-            },
+            known: &|bytes| scan.bytes_hold_secret(bytes),
             held: held.as_deref(),
             cap: None,
             #[cfg(test)]
