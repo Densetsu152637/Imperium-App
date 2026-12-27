@@ -496,6 +496,8 @@ pub struct RemoteAsk {
     pub worker: String,
     /// The worker's local model.
     pub model: String,
+    /// The asking session's id.
+    pub session: String,
     pub project: std::path::PathBuf,
     /// Whether the user's rules call a project path secret; such a file is not sent.
     pub guarded: Arc<dyn Fn(&str) -> bool + Send + Sync>,

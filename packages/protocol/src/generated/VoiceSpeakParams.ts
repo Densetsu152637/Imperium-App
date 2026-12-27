@@ -8,4 +8,8 @@ os_voices: boolean,
 /**
  * Preview another personality's voice profile.
  */
-personality?: string, };
+personality?: string, 
+/**
+ * The session the text is from: a labelled one is never sent to hosted speech.
+ */
+session_id?: string, };

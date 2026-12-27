@@ -14,6 +14,9 @@ use super::session::Commands;
 use super::walk::{self, Kind};
 use crate::safe_git::{pool_command, run, run_with_input};
 
+/// Why a walk stored nothing further: the granted values it redacts with are gone.
+pub(super) const LAPSED: &str = "the lease ran out";
+
 /// Most files a capture takes.
 const MAX_FILES: usize = 100_000;
 /// Most bytes of paths handed to one read, within every system's command line.
@@ -169,13 +172,16 @@ impl Writer {
             if ignored.contains(&path) {
                 continue;
             }
-            if grants.redact(&path) != path {
+            let shown = grants
+                .redact_bytes(path.clone().into_bytes())
+                .ok_or(LAPSED)?;
+            if shown != path.as_bytes() {
                 return Err("a file name holds a granted secret".into());
             }
             let known = self.known.get(&path).map(|(mode, _)| mode.as_str());
             match kind {
                 Kind::Link(target) => {
-                    let id = self.blob(grants.redact_bytes(target))?;
+                    let id = self.blob(grants.redact_bytes(target).ok_or(LAPSED)?)?;
                     tree.insert(path, (LINK.to_string(), id));
                 }
                 Kind::File(executable) => {
@@ -194,7 +200,7 @@ impl Writer {
             }
         }
         for (path, body) in read_changed(commands, &files).await? {
-            let id = self.blob(grants.redact_bytes(body))?;
+            let id = self.blob(grants.redact_bytes(body).ok_or(LAPSED)?)?;
             tree.get_mut(&path)
                 .ok_or("the walk gave a file that was not asked")?
                 .1 = id;

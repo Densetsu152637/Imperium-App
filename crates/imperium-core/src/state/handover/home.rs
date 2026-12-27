@@ -199,6 +199,7 @@ fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Va
         })
         .map(|(index, line)| {
             let mut line = line.clone();
+            crate::state::fork_import::unlink_attachments(&mut line);
             line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index, "base": base});
             line
         })

@@ -84,7 +84,13 @@ impl Taped {
                 guard,
             } => {
                 let inner: Arc<dyn Host> = Arc::clone(host) as Arc<dyn Host>;
-                let tape = super::journal::tape_host(inner, *key, journal, Arc::clone(guard))?;
+                let tape = super::journal::tape_host(
+                    inner,
+                    *key,
+                    journal,
+                    Arc::clone(guard),
+                    host.secrecy.is_some(),
+                )?;
                 return Ok(Taped::Record(Arc::new(tape), "record"));
             }
             TapeMode::Replay { tape, key } => {
@@ -115,8 +121,9 @@ impl Taped {
         key: [u8; 32],
         sink: Arc<dyn TapeSink>,
     ) -> Result<Taped, String> {
-        let options =
-            RecordOptions::new(key).map_err(|e| format!("the tape cannot be recorded: {}", e.0))?;
+        let options = RecordOptions::new(key)
+            .map_err(|e| format!("the tape cannot be recorded: {}", e.0))?
+            .headless(true);
         let inner: Arc<dyn Host> = Arc::clone(host) as Arc<dyn Host>;
         Ok(Taped::Record(
             Arc::new(TapeHost::record_to(inner, options, sink)),

@@ -32,15 +32,17 @@ const SHORTEST: usize = 8;
 const POOL_KEY_SECRET: &str = "imperium.remote.noise";
 /// The secret the `pool` module keeps the digest of its worker mode file under.
 const POOL_WORKER_SECRET: &str = "imperium.pool.worker";
-/// The key the `pool` module signs a task's approval answers with.
+/// The secret the `pool` module keeps the key it signs with under.
 const POOL_SIGN_SECRET: &str = "imperium.pool.sign";
+/// The key `imperium_config::repository_trust` seals its records with.
+const REPOSITORY_TRUST_SECRET: &str = "imperium.repository-trust-key";
 /// The secrets the `remote` module signs its state and speaks to the relay with.
 const REMOTE_STATE_SECRET: &str = "imperium.remote.state";
 const REMOTE_RELAY_SECRET: &str = "imperium.remote.relay";
 
 /// Every secret with a fixed name that the daemon itself uses. A test collects the workspace's
 /// `*_SECRET` constants and fails when one is missing here.
-pub(super) const FIXED_NAMES: [&str; 11] = [
+pub(super) const FIXED_NAMES: [&str; 12] = [
     CLOUD_KEY_SECRET,
     GITHUB_TOKEN_SECRET,
     REMOTE_TOKEN_SECRET,
@@ -52,9 +54,11 @@ pub(super) const FIXED_NAMES: [&str; 11] = [
     REMOTE_STATE_SECRET,
     REMOTE_RELAY_SECRET,
     POOL_WORKER_SECRET,
-    POOL_SIGN_SECRET,
     // This install's bundle signing key.
     SIGNING_KEY_SECRET,
+    // The pool's result signing key and the key that seals repository trust records.
+    POOL_SIGN_SECRET,
+    REPOSITORY_TRUST_SECRET,
 ];
 
 /// Tokens the daemon may have been given in its own environment instead of its store.
@@ -333,12 +337,15 @@ fn names(
         .secrets()
         .stored_names()
         .map_err(|_| RedactionError::Unreadable("the list of stored secrets".into()))?;
-    // Names of Imperium's own, which do not parse.
-    // Every fixed name of Imperium's own; the cloud ones are taken out again below.
+    // Names of Imperium's own, which do not parse: every fixed one (the cloud's is removed
+    // below), and the push key of each paired device.
     let internal = FIXED_NAMES
         .into_iter()
         .filter(|name| imperium_config::reserved_secret(name))
-        .map(SecretName::internal);
+        .map(SecretName::internal)
+        .chain(state.devices().list().into_iter().filter_map(|device| {
+            SecretName::internal_owned(format!("imperium.remote.push.{}", device.id))
+        }));
     for name in crate::ratio_state::key_names(session)
         .chain(internal)
         .chain(listed.into_iter().flatten())

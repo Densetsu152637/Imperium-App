@@ -162,7 +162,7 @@ impl FinalScan {
     }
 
     /// The look for what leaves outside a share: every secret `state` can reach for `session`.
-    #[allow(dead_code)] // The pool dispatch that calls this is a later piece.
+    #[cfg_attr(not(feature = "pool"), allow(dead_code))] // Only the pool dispatch calls this.
     pub(crate) fn of_session(state: &DaemonState, session: &str) -> Result<Self, RedactionError> {
         Known::collect(state, session, &BTreeSet::new()).map(FinalScan)
     }

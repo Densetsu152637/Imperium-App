@@ -162,6 +162,7 @@ impl Agent {
             .offer(RemoteAsk {
                 worker: id.clone(),
                 model,
+                session: self.shared.session_id.clone(),
                 project: root,
                 guarded,
             })

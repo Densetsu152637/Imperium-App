@@ -150,12 +150,22 @@ async fn erasing_a_session_removes_what_was_stored_for_it_and_nothing_else() {
     assert!(world.listed().await.contains(&id));
     assert!(world.leftovers(&id).contains(&"jsonl".to_string()));
 
+    let data = imperium_config::Paths::under(world.home.path())
+        .data_dir()
+        .to_path_buf();
+    let run = data.join("workflow-runs").join(&id);
+    let stage = data.join("handover").join(format!("{id}.stage"));
+    for folder in [&run, &stage] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("tape.jsonl"), "private text").unwrap();
+    }
     let mut app = world.app().await;
     let mut notices = world.daemon.announcements();
     result(call(&mut app, "session.erase", erase(&id)).await);
 
     assert!(world.daemon.session(&id).is_none());
     assert_eq!(world.leftovers(&id), Vec::<String>::new());
+    assert!(!run.exists() && !stage.exists());
     let listed = world.listed().await;
     assert!(!listed.contains(&id), "{listed:?}");
     // Every client hears of it.

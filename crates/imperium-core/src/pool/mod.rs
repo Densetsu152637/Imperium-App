@@ -54,7 +54,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use imperium_config::SecretStore;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use imperium_config::{PoolCountsAsLocal, SecretError, SecretName, SecretStore};
 use imperium_protocol::methods::{PoolPeer, PoolRight};
 use imperium_remote_proto::keys::NoiseKeypair;
 use tokio::net::TcpListener;
@@ -397,6 +399,22 @@ impl Pool {
         lock(&self.channels).retain(|channel| !channel.through_listener);
     }
 
+    /// Whether what goes to the worker `peer` stays local under `pool.counts_as_local`.
+    pub(super) fn is_local_path(&self, peer: &str, setting: PoolCountsAsLocal) -> bool {
+        #[cfg(feature = "pool-relay")]
+        {
+            self.counts_as_local(peer, setting)
+        }
+        #[cfg(not(feature = "pool-relay"))]
+        {
+            let _ = peer;
+            imperium_engine::pool_counts_as_local(
+                setting,
+                imperium_protocol::methods::PoolPath::Lan,
+            )
+        }
+    }
+
     /// Keeps `link` open as the channel of `peer` for `right`, in place of an earlier one. One
     /// from the pool listener has a `desk`, which answers its requests. When it is lost and this
     /// computer sends work to that one, it is opened again.
@@ -419,6 +437,11 @@ impl Pool {
             PoolRight::Uses => Some(requests::pair()).unzip(),
             PoolRight::Serves => (None, None),
         };
+        // Before the channel is listed, so that it is never taken for one on the local network.
+        #[cfg(feature = "pool-relay")]
+        if S::OVER_RELAY {
+            self.mark_relayed(number);
+        }
         lock(&self.channels).push(OpenChannel {
             number,
             peer: peer.id.clone(),

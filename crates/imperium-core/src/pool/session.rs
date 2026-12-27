@@ -399,11 +399,18 @@ impl Sessions {
                         Err(error) => Err(error),
                     };
                     task.done.store(true, Ordering::Release);
-                    task.grants.clear();
+                    // Sent while the values are still held, so the last text is redacted too.
                     match done {
-                        Ok(text) => task.emit(json!({"kind": "done", "text": text})),
-                        Err(error) => task.emit(json!({"kind": "failed", "error": error})),
+                        Ok(text) => {
+                            let text = task.grants.redact(&text);
+                            task.emit(json!({"kind": "done", "text": text}));
+                        }
+                        Err(error) => {
+                            let error = task.grants.redact(&error);
+                            task.emit(json!({"kind": "failed", "error": error}));
+                        }
                     }
+                    task.grants.clear();
                     // Kept for a re-attach to read the result.
                     std::future::pending::<()>().await;
                 } => {}
@@ -484,7 +491,11 @@ async fn capture(task: &Task, place: &Place) -> Result<(), String> {
             () = task.until_paused() => continue,
             done = walk => done,
         };
-        let commit = done.map_err(|_| "the walk of the folder timed out".to_string())??;
+        let commit = match done.map_err(|_| "the walk of the folder timed out".to_string())? {
+            // The lease lapsed as the walk ended: nothing was committed, so walk again.
+            Err(error) if error == super::result::LAPSED => continue,
+            done => done?,
+        };
         if let Some(commit) = commit {
             task.emit(json!({
                 "kind": "commit", "commit": commit, "background_processes": false,

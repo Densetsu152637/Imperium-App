@@ -155,8 +155,7 @@ pub(super) fn apply(
     old: &Version,
     daemon: &mut impl Daemon,
 ) -> anyhow::Result<()> {
-    let previous = fresh_previous(dir)?;
-    fs::write(previous.join(VERSION_FILE), old.to_string())?;
+    // Before the older backup is cleared: a daemon that cannot hand over leaves it as it was.
     let was_running = daemon.running();
     if was_running {
         daemon
@@ -164,12 +163,20 @@ pub(super) fn apply(
             .context("the daemon could not write its handoff snapshot; nothing is changed")?;
         daemon.stop()?;
     }
-    if let Err(error) = swap(dir, from, &previous) {
-        if was_running {
-            daemon.start(dir)?;
+    let swapped = fresh_previous(dir).and_then(|previous| {
+        fs::write(previous.join(VERSION_FILE), old.to_string())?;
+        swap(dir, from, &previous)?;
+        Ok(previous)
+    });
+    let previous = match swapped {
+        Ok(previous) => previous,
+        Err(error) => {
+            if was_running {
+                daemon.start(dir)?;
+            }
+            return Err(error.context("nothing is changed"));
         }
-        return Err(error.context("nothing is changed"));
-    }
+    };
     match daemon.start(dir) {
         Ok(()) => {
             if !was_running {
@@ -178,9 +185,8 @@ pub(super) fn apply(
             Ok(())
         }
         Err(cause) => {
-            let failed = Stage(dir.join(format!("{STAGE}-failed")));
-            fs::create_dir_all(failed.path())?;
-            swap(dir, &previous, failed.path()).with_context(|| {
+            // The new files go back where they came from, which the swap left empty.
+            swap(dir, &previous, from).with_context(|| {
                 format!(
                     "the new daemon failed ({cause:#}) and the previous files, in {}, could not \
                      be put back",
@@ -211,13 +217,38 @@ pub(super) fn rollback(dir: &Path, daemon: &mut impl Daemon) -> anyhow::Result<S
     {
         bail!("there is no earlier version to go back to");
     }
-    let stage = Stage::create(dir)?;
-    for item in items() {
-        fs::rename(previous.join(&item), stage.path().join(&item))?;
-    }
     let current = super::parse_version(crate::cli::BUILD_VERSION)?;
-    apply(dir, stage.path(), &current, daemon)?;
+    let stage = Stage::create(dir)?;
+    let applied = items()
+        .try_for_each(|item| {
+            fs::rename(previous.join(&item), stage.path().join(&item))
+                .context("could not take the earlier version out of its backup")
+        })
+        .and_then(|()| apply(dir, stage.path(), &current, daemon));
+    if let Err(error) = applied {
+        // The staged files are the only copy of the earlier version: they go back.
+        restore(&previous, stage.path(), &version).with_context(|| {
+            format!("{error:#}; and the earlier version could not be put back in its backup")
+        })?;
+        return Err(error);
+    }
     Ok(version.trim().to_string())
+}
+
+/// Returns what `stage` holds of the earlier version to its backup `previous`.
+fn restore(previous: &Path, stage: &Path, version: &str) -> anyhow::Result<()> {
+    let staged: Vec<_> = items()
+        .filter(|item| stage.join(item).exists() && !previous.join(item).exists())
+        .collect();
+    if staged.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(previous)?;
+    for item in &staged {
+        fs::rename(stage.join(item), previous.join(item))?;
+    }
+    fs::write(previous.join(VERSION_FILE), version)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -229,6 +260,7 @@ mod tests {
     struct Fake {
         running: bool,
         calls: Vec<String>,
+        no_handoff: bool,
     }
 
     impl Daemon for Fake {
@@ -237,6 +269,9 @@ mod tests {
         }
         fn handoff(&mut self) -> anyhow::Result<()> {
             self.calls.push("handoff".into());
+            if self.no_handoff {
+                bail!("the disk is full");
+            }
             Ok(())
         }
         fn stop(&mut self) -> anyhow::Result<()> {
@@ -336,5 +371,25 @@ mod tests {
         fs::write(dir.path().join(binary("imperium-desktop")), "").unwrap();
         assert!(refuse_managed(dir.path()).is_err());
         assert!(refuse_managed(Path::new("/usr/bin")).is_err());
+    }
+
+    #[test]
+    fn a_rollback_that_fails_keeps_the_earlier_version() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "1.0.0");
+        let stage = Stage::create(dir.path()).unwrap();
+        put(stage.path(), "1.1.0");
+        let mut daemon = Fake {
+            running: true,
+            ..Fake::default()
+        };
+        apply(dir.path(), stage.path(), &version("1.0.0"), &mut daemon).unwrap();
+        drop(stage);
+        daemon.no_handoff = true;
+        assert!(rollback(dir.path(), &mut daemon).is_err());
+        assert!(all(dir.path(), "1.1.0"));
+        daemon.no_handoff = false;
+        assert_eq!(rollback(dir.path(), &mut daemon).unwrap(), "1.0.0");
+        assert!(all(dir.path(), "1.0.0"));
     }
 }

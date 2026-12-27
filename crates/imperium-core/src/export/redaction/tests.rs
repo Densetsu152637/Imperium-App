@@ -661,3 +661,28 @@ fn every_fixed_secret_name_is_one_that_is_loaded() {
         );
     }
 }
+
+/// The keychain cannot list what it holds, so every name of Imperium's own must be asked for.
+#[test]
+fn every_reserved_secret_is_loaded_from_a_store_that_cannot_list() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state(home.path());
+    let device = state.devices().pair_for_tests(&"ab".repeat(32));
+    let reserved: Vec<String> = FIXED_NAMES
+        .iter()
+        .filter(|name| imperium_config::reserved_secret(name))
+        // The cloud's are loaded by their own reader.
+        .filter(|name| **name != CLOUD_KEY_SECRET)
+        .map(|name| name.to_string())
+        .chain([format!("imperium.remote.push.{device}")])
+        .collect();
+    let value = |index: usize| format!("reserved-value-number-{index}");
+    for (index, name) in reserved.iter().enumerate() {
+        let name = imperium_config::SecretName::internal_owned(name.clone()).unwrap();
+        state.secrets().store(&name, &value(index)).unwrap();
+    }
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    for (index, name) in reserved.iter().enumerate() {
+        assert!(known.is_in(&value(index)), "{name} is not searched for");
+    }
+}

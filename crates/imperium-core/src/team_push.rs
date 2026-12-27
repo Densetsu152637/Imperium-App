@@ -240,6 +240,8 @@ pub(crate) fn push(
     if dry_run {
         return Ok(TeamPushResult { diff, commit: None });
     }
+    // The message goes into the team's history as well, where nothing can be taken back.
+    crate::sync::check_leaks(scan, "the message", &message.into())?;
     let commit = publish(git, folders, &team, &text, message)?;
     team.commit.clone_from(&commit);
     team.settings = text;
@@ -387,6 +389,23 @@ mod tests {
             assert!(error.contains("permissions.rules"), "{path}: {error}");
             assert!(calls.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn a_path_in_the_message_stops_the_push() {
+        let setup = setup();
+        let calls = RefCell::default();
+        let error = push(
+            &double(COMMIT, &calls),
+            &setup.folders,
+            &own("rm"),
+            &setup.scan,
+            "see C:\\work",
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("the message"), "{error}");
+        assert!(calls.borrow().is_empty());
     }
 
     #[test]

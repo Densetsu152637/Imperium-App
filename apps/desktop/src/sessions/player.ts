@@ -43,6 +43,8 @@ export class Player {
   private env: SpeechEnv;
   private speaker: Speaker;
   private client: SpeechClient | null = null;
+  /** The session on screen, whose replies are what gets read. */
+  session: string | null = null;
   private speakId: string | null = null;
   /** Chunks that arrived before `voice.speak` answered with the job's id. */
   private early: VoiceAudio[] | null = null;
@@ -144,6 +146,7 @@ export class Player {
         text: request.texts.join("\n\n"),
         os_voices: hasOsVoices(this.env),
         ...(request.personality ? { personality: request.personality } : {}),
+        ...(this.session && !request.personality ? { session_id: this.session } : {}),
       });
       if (generation !== this.generation) return this.cancel(job.speak_id);
       const early = this.early ?? [];
