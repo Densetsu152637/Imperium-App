@@ -51,7 +51,9 @@ pub fn commands_of(acceptance: Untrusted<Str>) -> [Untrusted<Str>] {
     let t = text.trim(line)
     if text.starts_with(text.lower(t), "check:") {
       if let c = re.captures(r"`([^`\n]+)`", t) {
-        out = list.push(out, c.groups[1])
+        if let found = c.groups[1] {
+          out = list.push(out, found)
+        }
       }
     }
   }
@@ -65,7 +67,9 @@ pub fn needs_of(acceptance: Untrusted<Str>) -> [Untrusted<Str>] {
     let t = text.trim(line)
     if text.starts_with(text.lower(t), "need:") {
       if let q = re.captures(r"^[^:]*:\s*(.+)$", t) {
-        out = list.push(out, q.groups[1])
+        if let found = q.groups[1] {
+          out = list.push(out, found)
+        }
       }
     }
   }
