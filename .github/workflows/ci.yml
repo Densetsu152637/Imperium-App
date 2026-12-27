@@ -114,7 +114,7 @@ jobs:
       # Lines of code per crate and kind, in the job summary. Steps of this job, which every pull
       # request runs, rather than a job of its own.
       - name: Lines-of-code report tests
-        run: node --test scripts/ci/loc-report.test.mjs
+        run: node --test scripts/ci/loc-report.test.mjs scripts/knob-prompt.test.mjs
       - name: Lines of code by crate and kind
         run: node scripts/ci/loc-report.mjs
 
