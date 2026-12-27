@@ -554,3 +554,20 @@ A workflow conforms to IWC 1.0 when `imperium workflow validate` passes: the man
 front matter match the schemas, every `ref` and `depends_on` resolves, triggers are
 well-formed, and required token totals fit the declared budgets. The validator also runs in
 the workflow's own CI through a published GitHub Action.
+
+## Ratio harness subagents (`agents.*`)
+
+A Ratio program's `agents.spawn`, `spawn_as`, `join`, `join_as` and `delegate` (and so
+`delegate_as` and `std:workflow`'s `workflow.agent`) run as engine subagents. Each one is a
+`spawn_agent`, `await_tasks` or `resume_agent` call that passes the frame's tool set, the
+permission rules, the mode and hooks, so a writer is refused in plan mode and in a read-only
+session.
+
+- Tiers map `basic` to `economy`, `standard` to `specialist`, `strong` and `frontier` to
+  `frontier`.
+- `join_as` returns the report the engine accepted against the type's schema, never its text.
+  A report that fails the schema goes back to the subagent at most `repairs` times (8 at most),
+  and the join then raises `SchemaMismatch`.
+- With `package:`, the subagent runs that harness; Ratio checks its report's text against the type.
+- A `budget` cap on `wall`, `steps` or `tool_calls`, a join `timeout`, and the other `agents.*`
+  operations (`merge`, `worktree`, `steer`, `map` and the rest) are refused as unsupported.
