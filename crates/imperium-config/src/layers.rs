@@ -699,6 +699,7 @@ pub(crate) const USER_ONLY_SETTINGS: &[&str] = &[
     "browser.diagnostics",
     "handover.accept",
     "handover.marker_file",
+    "handover.files",
     "eval.suites",
 ];
 

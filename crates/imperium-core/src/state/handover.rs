@@ -15,6 +15,9 @@ use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored,
 /// The calls another computer makes about a session it hands to this one.
 #[cfg(feature = "handover")]
 mod far;
+/// The project files that travel with a hand-over.
+#[cfg(feature = "handover")]
+mod files;
 /// What this daemon does to hand one of its own sessions over and back.
 #[cfg(feature = "handover")]
 mod home;

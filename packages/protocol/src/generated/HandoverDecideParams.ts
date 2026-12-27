@@ -2,6 +2,7 @@
 
 export type HandoverDecideParams = { session_id: string, 
 /**
- * `keep` or `erase`; anything else is refused.
+ * `keep` or `erase`; for files that came back, `files` (preview), `apply` or `apply_held`.
+ * Anything else is refused.
  */
 choice: string, };

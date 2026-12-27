@@ -4,4 +4,13 @@ export type HandoverPutParams = { session_id: string, epoch: number, offset: num
 /**
  * Base64, at most `HANDOVER_PIECE_BYTES` before encoding.
  */
-data: string, last: boolean, };
+data: string, last: boolean, 
+/**
+ * The piece is of the project files' bundle, not of the conversation. Sent only to a far
+ * side whose `hello` said it takes files.
+ */
+files: boolean, 
+/**
+ * With the files' last piece: the paths that were not sent.
+ */
+left_out: Array<string>, };

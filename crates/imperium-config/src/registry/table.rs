@@ -343,6 +343,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("browser.blocked_sites", "Blocked sites", StringList, "Sites the browser tools refuse."),
     def("handover.accept", "Take hand-overs", Bool, "Let your other computers hand conversations over to this one; needs handover.marker_file. Read only from your own config file."),
     def("handover.marker_file", "Hand-over marker file", PathKind, "The second copy of the ownership marker, on another volume. Read only from your own config file."),
+    def("handover.files", "Hand over project files", Bool, "Send a Git project's files with a hand-over and take back what changed there. Read only from your own config file."),
     def("tools.cas.enabled", "Maths tool", Bool, "Offer agents the computer algebra tool."),
     def("eval.token_ceiling", "Evaluation token ceiling", Integer, "Tokens one evaluation may use before it stops."),
     def("permissions.disable_bypass_mode", "Disable full mode", Bool, "Refuse the full permission mode everywhere. Read only from your own config file."),
