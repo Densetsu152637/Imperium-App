@@ -32,7 +32,7 @@ const MODEL_LABEL_CHARS: usize = 120;
 const REASON: &str = "model kept loaded between sessions; agents on it ask for gpu compute only";
 const MIB: u64 = 1024 * 1024;
 /// How far a process's start time may be from the record's.
-const START_SLACK_MS: u64 = 10_000;
+pub(crate) const START_SLACK_MS: u64 = 10_000;
 
 /// What one loaded model server holds, in the units Hardware-Lock leases.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +67,11 @@ fn lock_root(override_root: Option<OsString>, home: Option<OsString>) -> Option<
         None if cfg!(any(test, feature = "testing")) => None,
         None => home_root(home),
     }
+}
+
+/// The lock folder as this daemon finds it.
+pub(crate) fn root_from_env() -> Option<PathBuf> {
+    lock_root(std::env::var_os("IMPERIUM_HARDWARE_LOCK_ROOT"), home_var())
 }
 
 /// The home folder variable of this OS, as `~` is read elsewhere in the daemon.
@@ -152,7 +157,7 @@ fn record(h: &Holding, acquired_at_ms: u64, image: &str, started_ms: u64) -> Str
 /// What the process table says `pid` is: its image name and start time (ms since the epoch), or
 /// `None` when it is gone. Hardware-Lock checks both, so a pid another program reuses after a
 /// crash does not keep the record alive.
-fn identity(pid: u32) -> Option<(String, u64)> {
+pub(crate) fn identity(pid: u32) -> Option<(String, u64)> {
     let pid = sysinfo::Pid::from_u32(pid);
     let mut system = sysinfo::System::new().ok()?;
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
@@ -161,7 +166,7 @@ fn identity(pid: u32) -> Option<(String, u64)> {
     (!name.is_empty()).then(|| (name, process.start_time().saturating_mul(1000)))
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))

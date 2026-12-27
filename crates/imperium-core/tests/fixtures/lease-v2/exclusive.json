@@ -1,0 +1,22 @@
+{
+  "v": 2,
+  "leaseId": "lease-gpu",
+  "sessionId": "session-demo",
+  "agentId": "",
+  "hardware": "gpu profiling",
+  "reason": "exclusive profiling",
+  "class": "profile",
+  "amounts": {
+    "gpu-0": 100
+  },
+  "exclusive": [
+    "gpu-0"
+  ],
+  "kind": "tool",
+  "reservedUntil": 0,
+  "shared": false,
+  "acquiredAt": 1700000000000,
+  "expectedEndAt": 1700000900000,
+  "heartbeatAt": 1700000090000,
+  "token": "fixture-token"
+}

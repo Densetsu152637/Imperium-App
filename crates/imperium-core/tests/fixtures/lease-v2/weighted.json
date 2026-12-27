@@ -1,0 +1,21 @@
+{
+  "v": 2,
+  "leaseId": "lease-cpu",
+  "sessionId": "session-demo",
+  "agentId": "",
+  "hardware": "compile",
+  "reason": "build",
+  "class": "cargo",
+  "amounts": {
+    "cpu": 4,
+    "ram": 4096
+  },
+  "exclusive": [],
+  "kind": "command",
+  "reservedUntil": 0,
+  "shared": false,
+  "acquiredAt": 1700000000000,
+  "expectedEndAt": 1700000900000,
+  "heartbeatAt": 1700000090000,
+  "token": "fixture-token"
+}
