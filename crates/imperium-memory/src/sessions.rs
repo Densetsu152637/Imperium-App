@@ -541,13 +541,11 @@ impl SessionIndex {
                 indexed.open.clone(),
             )
         };
-        let len = match fs::metadata(&journal) {
-            Ok(meta) => meta.len(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Progress::default());
-            }
-            Err(error) => return Err(error),
-        };
+        let (parts, complete) = journal_parts(&journal)?;
+        if parts.is_empty() {
+            return Ok(Progress::default());
+        }
+        let len: u64 = parts.iter().map(|(_, len)| len).sum();
         let restart = len < offset;
         if restart {
             // The journal was replaced: start over.
@@ -556,8 +554,7 @@ impl SessionIndex {
         if len == offset {
             return Ok(Progress::default());
         }
-        let mut file = File::open(&journal)?;
-        file.seek(SeekFrom::Start(offset))?;
+        let mut file = open_at(&parts, offset)?;
         let mut bytes = Vec::new();
         Read::by_ref(&mut file)
             .take(max_bytes.max(1))
@@ -602,6 +599,11 @@ impl SessionIndex {
         } else if indexed.offset != offset {
             // Another pass got here first.
             return Ok(Progress::default());
+        }
+        // A part of the journal is missing: what it held may have been secret, so nothing of
+        // this session goes to the embedding model.
+        if !complete {
+            indexed.labelled_from = Some(0);
         }
         if indexed.labelled_from.is_none()
             && let Some(at) = chunker.labelled_at
@@ -982,4 +984,81 @@ fn read_vectors(path: &Path, dims: usize, count: usize) -> Option<Vec<(u32, Vec<
             })
             .collect(),
     )
+}
+/// The files of a journal with their lengths, oldest first: the older segments in
+/// `<id>.journal/NNNN.jsonl`, then `<id>.jsonl`. Read as one run of bytes, so a position in it
+/// stays the same across a rotation. The flag says whether no segment is missing. No files when
+/// there is no journal.
+fn journal_parts(journal: &Path) -> io::Result<(Vec<(PathBuf, u64)>, bool)> {
+    let mut numbered = Vec::new();
+    match fs::read_dir(journal.with_extension("journal")) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry?.path();
+                let number = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".jsonl"))
+                    .filter(|digits| digits.len() >= 4)
+                    .and_then(|digits| digits.parse::<u32>().ok());
+                if let Some(number) = number {
+                    numbered.push((number, path));
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    numbered.sort();
+    let complete = numbered
+        .iter()
+        .zip(1u32..)
+        .all(|((number, _), expected)| *number == expected);
+    let mut paths: Vec<PathBuf> = numbered.into_iter().map(|(_, path)| path).collect();
+    paths.push(journal.to_path_buf());
+    let mut parts = Vec::new();
+    for path in paths {
+        match fs::metadata(&path) {
+            Ok(meta) => parts.push((path, meta.len())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok((parts, complete))
+}
+
+/// A reader over `parts` from byte `offset` of the whole.
+fn open_at(parts: &[(PathBuf, u64)], mut offset: u64) -> io::Result<Box<dyn Read>> {
+    let mut reader: Box<dyn Read> = Box::new(io::empty());
+    for (path, len) in parts {
+        if offset >= *len {
+            offset -= len;
+            continue;
+        }
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        offset = 0;
+        reader = Box::new(reader.chain(file));
+    }
+    Ok(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_segmented_journal_reads_as_one_and_tells_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("s.jsonl");
+        let folder = journal.with_extension("journal");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("0001.jsonl"), "ab").unwrap();
+        std::fs::write(&journal, "cd").unwrap();
+        let (parts, complete) = super::journal_parts(&journal).unwrap();
+        assert!(complete);
+        let mut read = String::new();
+        std::io::Read::read_to_string(&mut super::open_at(&parts, 1).unwrap(), &mut read).unwrap();
+        assert_eq!(read, "bcd");
+        std::fs::rename(folder.join("0001.jsonl"), folder.join("0002.jsonl")).unwrap();
+        assert!(!super::journal_parts(&journal).unwrap().1);
+    }
 }

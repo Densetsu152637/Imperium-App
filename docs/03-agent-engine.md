@@ -2872,3 +2872,13 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Journal segments
+
+A session's journal is `<id>.jsonl`, the active segment. Older segments, when there are any,
+are `<id>.journal/NNNN.jsonl`, numbered from 0001 (never `<id>.N.jsonl`: a session id is the
+file name without `.jsonl`). Every consumer reads them as one journal, in order, whether or not
+rotation is on; positions in the journal (checkpoints) count across all of them. Erasing a
+session removes the folder too, and a copy made from the journal (a branch or a rewind) is one
+file. A segment that is missing or unreadable may have held a secret label, so the
+conversation then counts as labelled.

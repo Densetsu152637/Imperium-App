@@ -75,7 +75,8 @@ pub use compact::SwitchError;
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
 pub use journal::{
-    conversation_files, journalled_model, messages_path, read_events as journal_events,
+    conversation_files, journal_bytes, journal_len, journalled_model, messages_path,
+    missing_part_line, read_events as journal_events, segments_dir,
 };
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};

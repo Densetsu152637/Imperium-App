@@ -300,8 +300,8 @@ search box ([07](07-desktop-ui.md#session-search-implemented)) and the agents'
 `search_sessions` tool both use it. It is built in `imperium_memory::sessions` on the same
 retrieval layer as memory search, and the daemon keeps it current.
 
-- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`), running and
-  archived, split into chunks: the user's messages (and steering messages), the root agent's
+- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`, with its older
+  segments in `<id>.journal/`), running and archived, split into chunks: the user's messages (and steering messages), the root agent's
   replies (split about every 2,000 characters), tool calls by tool and summary (which name the
   files and commands they touched), subagent briefs and follow-ups, and subagent reports. Each
   chunk keeps the index of the history event it starts at (as `session.subscribe` counts them)
@@ -317,7 +317,8 @@ retrieval layer as memory search, and the daemon keeps it current.
   `<id>.chunks.jsonl` (append-only chunks), and `<id>.vec` (append-only vectors). A session whose
   files are missing, do not parse, disagree with each other, or come from another index version
   is indexed again from its journal; damaged vectors alone are dropped and made again. A journal
-  that became shorter (replaced) is read again from the start.
+  that became shorter (replaced) is read again from the start. A journal with a segment
+  missing counts as secret, so none of it goes to the embedding model.
 - **Ranking:** BM25 over the chunks' words (a user message weighs a little more and a tool call
   a little less than a reply; chunks with more of the query's words rank higher), plus the title.
   When `memory.embedding_model` names an embedding model on an OpenAI-compatible endpoint

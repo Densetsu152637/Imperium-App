@@ -836,7 +836,7 @@ impl SessionCheckpoints {
             .iter()
             .map(|top| self.snapshot(inner, top))
             .collect::<Result<Vec<_>, _>>()?;
-        let offset = std::fs::metadata(&self.journal).map_or(0, |meta| meta.len());
+        let offset = imperium_engine::journal_len(&self.journal);
         let taken = Pending {
             prompt: prompt.to_string(),
             at_unix_ms: unix_ms(),
@@ -885,7 +885,7 @@ impl SessionCheckpoints {
         let taken = Pending {
             prompt: prompt.to_string(),
             at_unix_ms: unix_ms(),
-            journal_offset: std::fs::metadata(&self.journal).map_or(0, |meta| meta.len()),
+            journal_offset: imperium_engine::journal_len(&self.journal),
             messages: None,
             snapshots,
             unwatched: 0,
@@ -1044,7 +1044,7 @@ impl SessionCheckpoints {
 impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
     fn begin_turn(&self) {
         self.turn_active.store(true, Ordering::SeqCst);
-        let journal_offset = std::fs::metadata(&self.journal).map_or(0, |meta| meta.len());
+        let journal_offset = imperium_engine::journal_len(&self.journal);
         let messages = std::fs::read(imperium_engine::messages_path(&self.journal)).ok();
         *self.begun.lock().unwrap_or_else(PoisonError::into_inner) = Some(Begun {
             at_unix_ms: unix_ms(),
@@ -1073,7 +1073,7 @@ impl imperium_engine::TurnCheckpoints for SessionCheckpoints {
             .take()
             .unwrap_or_else(|| Begun {
                 at_unix_ms: unix_ms(),
-                journal_offset: std::fs::metadata(&self.journal).map_or(0, |meta| meta.len()),
+                journal_offset: imperium_engine::journal_len(&self.journal),
                 messages: std::fs::read(imperium_engine::messages_path(&self.journal)).ok(),
             });
         inner.pending = Some(Pending {
