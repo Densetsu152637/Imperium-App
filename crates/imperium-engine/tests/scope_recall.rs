@@ -207,6 +207,29 @@ fn tool_names(body: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The result of a call of [`SCRIPT`] as the model first saw it, in the request after the call.
+fn first_seen(requests: &[Value], id: &str) -> String {
+    let at = SCRIPT.iter().position(|(call, ..)| *call == id).unwrap();
+    result_of(&requests[at + 1], id)
+}
+
+/// A recall result the model has replied to is dropped at the next cull point ("consumed
+/// recall"): the material stays stored, and one line stands in for it.
+fn assert_consumed(body: &Value, id: &str) {
+    let (_, name, arguments) = SCRIPT.iter().find(|(call, ..)| *call == id).unwrap();
+    let stub = result_of(body, id);
+    let rest = stub
+        .strip_prefix("[culled: m")
+        .unwrap_or_else(|| panic!("{stub}"));
+    let (number, rest) = rest.split_once(' ').unwrap();
+    assert!(number.parse::<u64>().is_ok(), "{stub}");
+    assert_eq!(
+        rest,
+        format!("{name} {arguments}, consumed recall]"),
+        "{stub}"
+    );
+}
+
 /// The text of a recalled part, between its header line and its close.
 fn part_body(result: &str, n: usize) -> String {
     let open = format!("<recalled-part n=\"{n}\" ");
@@ -242,7 +265,8 @@ async fn recall_reads_back_exactly_and_explicit_tasks_bound_their_work() {
 
     // Scope 1 was ejected, and a recall reads both results back exactly, framed as data.
     assert!(result_of(last, "read-a").starts_with("<scope-summary id=\"1\""));
-    let all = result_of(last, "recall-all");
+    // The model has each recall whole in the request after it.
+    let all = first_seen(&requests, "recall-all");
     assert!(
         all.starts_with(
             "<recalled-scope id=\"1\" title=\"read the files\" part=\"all\" \
@@ -275,7 +299,7 @@ async fn recall_reads_back_exactly_and_explicit_tasks_bound_their_work() {
     assert!(all.chars().count() <= 25_000);
     assert!(!all.contains("more:"));
     // One result alone, by number (the id may come as a string).
-    let one = result_of(last, "recall-b");
+    let one = first_seen(&requests, "recall-b");
     assert_eq!(part_body(&one, 2), stored("b.txt"));
     assert!(!one.contains("alpha-line"));
     // The summary and the files touched.
@@ -305,8 +329,11 @@ async fn recall_reads_back_exactly_and_explicit_tasks_bound_their_work() {
     );
     assert!(!last.to_string().contains("gamma-line 100"));
     assert_eq!(fake.summaries.lock().unwrap().len(), 2);
-    // The recalls belong to the open step, so they are still whole.
-    assert!(result_of(last, "recall-all").contains("alpha-line 249"));
+    // Replied to, the large recalls are then stubs, and their text is gone from the request.
+    assert_consumed(last, "recall-all");
+    assert_consumed(last, "recall-b");
+    assert!(!last.to_string().contains("alpha-line"));
+    assert!(!last.to_string().contains("beta-line"));
 }
 
 #[tokio::test]
@@ -405,7 +432,7 @@ async fn an_outside_tool_named_recall_scope_is_ordinary_with_the_setting_off_and
             "{mode:?}: {names:?}"
         );
         let last = requests.last().unwrap();
-        let recalled = result_of(last, "recall-all");
+        let recalled = first_seen(&requests, "recall-all");
         if mode == HarnessMode::Off {
             // Off, it is the outside tool, and its large result is saved aside like any other.
             assert!(!recalled.contains("<recalled-scope"), "{recalled}");
@@ -422,7 +449,12 @@ async fn an_outside_tool_named_recall_scope_is_ordinary_with_the_setting_off_and
                 recalled.starts_with("<recalled-scope id=\"1\""),
                 "{recalled}"
             );
-            assert!(!last.to_string().contains("impostor-line"));
+            assert_consumed(last, "recall-all");
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| !request.to_string().contains("impostor-line"))
+            );
         }
     }
 }
