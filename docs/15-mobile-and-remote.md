@@ -170,7 +170,7 @@ link): all traffic is end-to-end encrypted between the phone and the daemon, wha
 
 The relay's wire protocol and the end-to-end channel (`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s`
 to pair, `Noise_IK_25519_ChaChaPoly_BLAKE2s` after) exist as the `imperium-remote-proto` crate,
-with an in-process fake relay for tests; neither the daemon nor a phone uses them yet. The same
+with a fake relay for tests; the daemon uses them ([below](#remote-access-through-the-relay)), the phone app not yet. The same
 channel serves the LAN and overlay paths, where a QR with no relay fields pairs with no relay
 address at all. The
 format, limits and test vectors are in `crates/imperium-remote-proto/README.md`.
@@ -269,3 +269,18 @@ off by default. Only a command of your own on this computer may call `remote.ena
 refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
 key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
 environment variable turns it on. This build names no relay host yet, so enabling fails.
+
+While it is on and this computer is signed in to Imperium Cloud, the daemon keeps one outbound
+`wss` connection to the relay (TLS 1.3, checked as the system checks certificates). It sends the
+Cloud device key only as that request's bearer token, registers with its relay key, and runs one
+Noise session per phone the relay forwards, with the same scopes and method limits as on the
+local network. The relay sees ciphertext only and admits nobody by itself. Turning remote access
+off or signing out closes the connection and every session on it. It serves at most 16 phones.
+
+`imperium phone pair --qr` (with the phone listener on) then adds the daemon's relay address,
+the relay host and a short-lived pairing ticket to the link. A phone that names its relay key
+while pairing gets a ticket that lasts 30 days; when fewer than 7 days are left the daemon sends
+a new one in a `relay.ticket` notice over the channel. A phone that was paired without a relay
+key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
+the relay to refuse its tickets, at once or at the next connection. Your own clients get a
+`phone.paired` notice when a phone pairs over the channel.
