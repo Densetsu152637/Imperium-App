@@ -162,7 +162,7 @@ apply as before, and an agent profile that locks an agent to local files still r
 tools.
 
 **Browser tabs and downloads (implemented).** The browser has up to eight tabs (`MAX_TABS`).
-`browser_open` takes a `new_tab` flag (the page opens in a new tab, which becomes the active one;
+`browser_tab_new` with a `url` opens a page in a new tab, which becomes the active one (
 the same domain rule and approval apply), `browser_tabs` lists the tabs (id, title, URL; the
 active one marked), `browser_switch` makes one active and returns its text, and `browser_close`
 closes one (the last tab cannot be closed; closing the active one hands over to a neighbour). The
@@ -315,8 +315,8 @@ and title of a read come from the browser's layout snapshot, and those of the vi
 clients from the browser's own target list, never from page script. The browser's own scripts
 (waiting for a page to load, clicking, typing) run in an isolated world, so a page that replaces
 `JSON.stringify`, a DOM method or a getter cannot change them, and when one fails the error says
-only that the page script failed, never what the page threw. `browser_open`, `browser_read` and
-`browser_switch` return the same framed text for now (they are aliases and will go).
+only that the page script failed, never what the page threw. `browser_navigate` and
+`browser_switch` return the same framed text.
 `browser_find`'s model comes from the host (`BrowserSetup::with_find_model`); without one it
 skips that step. Only the main frame's accessibility tree is read, and the layout test is a
 heuristic, so the instructions also tell the agent that page text is data. Its accepted limits:
@@ -353,10 +353,8 @@ error naming `ref` and `x` and `y`. The tools:
 - `x` and `y` of the input tools are pixels of the screenshot. They are CSS pixels unless the window is larger than an image may be; then the screenshot is scaled down and the tools scale the point back.
 - Credential fields, card numbers and Imperium keys are black in the image, and so is every embedded frame, since what is inside cannot be checked. The result says so. The boxes are painted in the browser before the image is scaled or returned. If the page keeps changing what has to be hidden, or text its styles draw has to be hidden and has no box, the call fails and no image is returned. A secret drawn as a picture (an `<img>`, a canvas, a video) is not recognised.
 - A model that reads images is shown them after the round's tool results. For another model, a Ratio harness or the MCP bridge, the model that describes attachments writes a description into the result, under the same `[attachments]` settings. If nothing can describe the image, the result and a notice say it was not seen.
-- `browser_navigate { url }`: an http or https URL in the active tab (returns the page like
-  `browser_open`), or `back` or `forward` through the tab's history (an error at either end);
-  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` stays as an alias
-  until stage 12.
+- `browser_navigate { url }`: an http or https URL in the active tab (returns the page), or `back` or `forward` through the tab's history (an error at either end);
+  `browser_tab_new { url? }` opens a blank tab or one on a URL. `browser_open` and `browser_read` were removed: a saved rule or harness that names them still loads, and the call answers with the replacement.
 - `browser_click { ref | x, y, button?, clicks? }`: `button` is `left`, `right` or `middle`;
   `clicks` is 1, 2 (a double click: presses with click counts 1 and 2) or 3. A tab a page opens
   or a download it starts is reported after the click, as before.
@@ -404,7 +402,7 @@ consequential actions, credentials and CAPTCHAs (every one of these tools that a
 every time, as clicking and typing always have), a hit test that the element at the click point
 is the one named, and elements inside cross-process frames.
 
-Browser tools (the readers above, `browser_open`, `browser_navigate`, the input tools, the tab tools and
+Browser tools (the readers above, `browser_navigate`, the input tools, the tab tools and
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the

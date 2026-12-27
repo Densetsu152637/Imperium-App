@@ -1,7 +1,6 @@
 //! The session's browser tools as a [`ToolProvider`]: the page readers (`browser_read_page`,
 //! `browser_find`, `browser_get_text`, the images `browser_screenshot` and `browser_zoom` (see
-//! [`super::shot`]), and `browser_open` and `browser_read`, which stay as
-//! aliases of them for a while), navigation (`browser_navigate`), input by ref or coordinate
+//! [`super::shot`])), navigation (`browser_navigate`), input by ref or coordinate
 //! (`browser_click`, `browser_hover`, `browser_drag`, `browser_scroll`, `browser_scroll_to`,
 //! `browser_type`, `browser_key`, `browser_form_input`, `browser_wait`; see [`super::input`]),
 //! the tab tools (`browser_tabs`, `browser_tab_new`, `browser_switch`, `browser_close`),
@@ -47,7 +46,20 @@ const RESTARTED_NOTICE: &str = "the browser was restarted (its settings changed 
 const PROTECTION_LOST_NOTICE: &str = "the browser's download protection failed, so the browser was closed: the next \
      browser tool starts a new one, and the open pages are gone";
 
-pub(crate) const BROWSER_TOOLS: [&str; 27] = [
+/// Tools that were removed, and what to call instead. They are not offered, but a saved rule,
+/// harness or transcript may still name them: such a call is answered with the replacement.
+fn removed(name: &str) -> Option<&'static str> {
+    match name {
+        "browser_open" => Some(
+            "browser_open was removed: call browser_navigate, which returns the page (or \
+             browser_tab_new to open it in a new tab)",
+        ),
+        "browser_read" => Some("browser_read was removed: call browser_get_text"),
+        _ => None,
+    }
+}
+
+pub(crate) const BROWSER_TOOLS: [&str; 25] = [
     "browser_console",
     "browser_network",
     "browser_eval",
@@ -56,8 +68,6 @@ pub(crate) const BROWSER_TOOLS: [&str; 27] = [
     "browser_get_text",
     "browser_screenshot",
     "browser_zoom",
-    "browser_open",
-    "browser_read",
     "browser_navigate",
     "browser_click",
     "browser_hover",
@@ -378,8 +388,6 @@ pub(crate) struct BrowserArgs {
     #[serde(default)]
     url: String,
     #[serde(default)]
-    new_tab: bool,
-    #[serde(default)]
     tab: String,
     #[serde(default)]
     filename: String,
@@ -633,7 +641,7 @@ impl BrowserTools {
     async fn call_target(&self, name: &str, arguments: &str) -> Option<(Option<String>, String)> {
         let args: BrowserArgs = parse_arguments(arguments).ok()?;
         match name {
-            "browser_navigate" | "browser_tab_new" | "browser_open" => {
+            "browser_navigate" | "browser_tab_new" => {
                 let url = args.url.trim();
                 if url.is_empty() || matches!(url.to_ascii_lowercase().as_str(), "back" | "forward")
                 {
@@ -684,11 +692,7 @@ impl BrowserTools {
         // A page may have moved since it was judged: never act on a refused one.
         if !matches!(
             name,
-            "browser_navigate"
-                | "browser_tab_new"
-                | "browser_open"
-                | "browser_tabs"
-                | "browser_close"
+            "browser_navigate" | "browser_tab_new" | "browser_tabs" | "browser_close"
         ) {
             let url = if args.tab.trim().is_empty() {
                 browser.active_page().await.ok().map(|(_, url)| url)
@@ -704,16 +708,12 @@ impl BrowserTools {
             }
         }
         let result = match name {
-            "browser_read_page" | "browser_find" | "browser_get_text" | "browser_read" => {
+            "browser_read_page" | "browser_find" | "browser_get_text" => {
                 read_the_page(browser, name, &args, setup.find_model.as_ref()).await
             }
             "browser_screenshot" => shot::take(browser, context, args.tab.trim(), None).await,
             "browser_zoom" => match shot::region(&args.region) {
                 Ok(region) => shot::take(browser, context, args.tab.trim(), Some(region)).await,
-                Err(error) => Err(error),
-            },
-            "browser_open" => match browser.open_page(&args.url, args.new_tab).await {
-                Ok(()) => read_the_page(browser, name, &args, None).await,
                 Err(error) => Err(error),
             },
             "browser_navigate" => match navigate(browser, args.url.trim()).await {
@@ -1315,15 +1315,18 @@ impl ToolProvider for BrowserTools {
     }
 
     fn handles(&self, name: &str) -> bool {
-        BROWSER_TOOLS.contains(&name)
-            && match name {
-                "browser_download" => self.downloads.is_some(),
-                "browser_console" | "browser_network" | "browser_eval" => self.setup.diagnostics,
-                _ => true,
-            }
+        removed(name).is_some()
+            || BROWSER_TOOLS.contains(&name)
+                && match name {
+                    "browser_download" => self.downloads.is_some(),
+                    "browser_console" | "browser_network" | "browser_eval" => {
+                        self.setup.diagnostics
+                    }
+                    _ => true,
+                }
     }
 
-    /// `browser_open`, `browser_navigate` and `browser_tab_new` ask unless the domain is
+    /// `browser_navigate` and `browser_tab_new` ask unless the domain is
     /// allowed (going back or forward always asks); every input that does something on the page
     /// (clicking, hovering, dragging, typing, keys, form values) always asks; reading, scrolling
     /// and waiting never do. A batch asks if any of its actions does, and says what each is.
@@ -1333,6 +1336,9 @@ impl ToolProvider for BrowserTools {
             return Err(USER_DRIVING.into());
         }
         let args: BrowserArgs = parse_arguments(arguments)?;
+        if let Some(replacement) = removed(name) {
+            return Err(replacement.into());
+        }
         let input: InputArgs = parse_arguments(arguments)?;
         input.refuse_selector()?;
         let (summary, ask) = match name {
@@ -1370,18 +1376,6 @@ impl ToolProvider for BrowserTools {
                     )
                 }
             }
-            "browser_open" => (
-                format!(
-                    "open {} in {} in the browser",
-                    escaped(&args.url),
-                    if args.new_tab {
-                        "a new tab"
-                    } else {
-                        "the current tab"
-                    }
-                ),
-                !self.allows(&args.url),
-            ),
             "browser_read_page" | "browser_find" | "browser_get_text" => (
                 match name {
                     "browser_find" => format!(
@@ -1477,6 +1471,9 @@ impl ToolProvider for BrowserTools {
         arguments: &'a str,
     ) -> ToolFuture<'a> {
         Box::pin(async move {
+            if let Some(replacement) = removed(name) {
+                return Err(replacement.into());
+            }
             if let Some(refused) = self.setup.unattended_refusal().await {
                 return Err(refused.into());
             }
@@ -1537,20 +1534,8 @@ fn browser_specs(downloads: bool) -> Vec<ToolSpec> {
             }, "required": ["region"]}),
         ),
         spec(
-            "browser_open",
-            "Open a page in the browser and return its visible text (the same as opening it and calling browser_get_text). Use for pages that need JavaScript or interaction; web_fetch is cheaper for plain pages. With new_tab the page opens in a new tab (which becomes the active one) and the current page stays open; at most 8 tabs can be open.",
-            json!({"type": "object", "properties": {
-                "url": {"type": "string"}, "new_tab": {"type": "boolean"}
-            }, "required": ["url"]}),
-        ),
-        spec(
-            "browser_read",
-            "Return the current browser page's visible text (the same as browser_get_text).",
-            json!({"type": "object", "properties": {}}),
-        ),
-        spec(
             "browser_navigate",
-            "Open a URL in the active tab and return the page (like browser_open), or go through the tab's history: url \"back\" or \"forward\". http and https only. Refs from before the navigation stop working; read the page again.",
+            "Open a URL in the active tab and return the page or go through the tab's history: url \"back\" or \"forward\". http and https only. Refs from before the navigation stop working; read the page again.",
             json!({"type": "object", "properties": {
                 "url": {"type": "string", "description": "An http(s) URL, or back or forward."}
             }, "required": ["url"]}),

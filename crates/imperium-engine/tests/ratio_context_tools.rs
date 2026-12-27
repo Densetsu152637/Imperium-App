@@ -417,7 +417,7 @@ const OUTSIDE: &[(&str, &str)] = &[
         "# Home\nURL: https://one.test/\nCharacters 0-4 of 9; continue with offset 4\n\nbody",
     ),
     (
-        "browser_open",
+        "browser_navigate",
         "<page-content tab=\"1\" url=\"https://one.test/\" nonce=\"ab\">\nTitle: Home\n\nHello\n\
          </page-content nonce=\"ab\">\nnote",
     ),
@@ -440,7 +440,7 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
     let body = [
         r#"  let hits = tools.web_search("q")
   let page = tools.web_fetch(hits[0].url)
-  let view = tools.browser_open("https://one.test")
+  let view = tools.browser_navigate("https://one.test")
   let clicked = tools.browser_click("ref_3")
   let voice = tools.media_speak("Hello.")
   let called = tools.mcp_call("srv", "lookup", json.encode({ q: "x" }))

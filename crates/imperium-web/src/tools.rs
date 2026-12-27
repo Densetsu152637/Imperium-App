@@ -227,7 +227,7 @@ impl ToolProvider for WebTools {
                 .is_some_and(|browser| browser.handles(name))
     }
 
-    /// `web_fetch` and `browser_open` ask unless the domain is allowed; clicking and typing
+    /// `web_fetch` and `browser_navigate` ask unless the domain is allowed; clicking and typing
     /// always ask; searching and reading never do.
     fn check(&self, name: &str, arguments: &str) -> Result<ToolCheck, String> {
         if name.starts_with("browser_") {
@@ -355,8 +355,6 @@ mod tests {
                 "browser_get_text",
                 "browser_screenshot",
                 "browser_zoom",
-                "browser_open",
-                "browser_read",
                 "browser_navigate",
                 "browser_click",
                 "browser_hover",
@@ -375,8 +373,8 @@ mod tests {
                 "browser_handoff"
             ]
         );
-        assert!(!tools(false).handles("browser_open"));
-        assert!(tools(true).handles("browser_open"));
+        assert!(!tools(false).handles("browser_navigate"));
+        assert!(tools(true).handles("browser_navigate"));
         assert!(tools(true).handles("browser_tabs"));
         // Downloads are offered only where the session has a folder for them.
         assert!(!tools(true).handles("browser_download"));
@@ -403,8 +401,7 @@ mod tests {
         assert!(check("browser_click", r#"{"ref":"ref_1"}"#).ask);
         // A selector is refused, before anything is asked.
         assert!(tools.check("browser_click", r#"{"selector":"a"}"#).is_err());
-        assert!(!check("browser_read", "").ask);
-        assert_eq!(check("browser_read", "").summary, "read the browser page");
+        assert!(!check("browser_get_text", "").ask);
         assert!(tools.check("web_fetch", "{").is_err());
     }
 
@@ -457,10 +454,10 @@ mod tests {
         // Giving back restores the agent's tools (they get as far as starting the browser).
         assert!(setup.give_back());
         assert!(!setup.give_back());
-        let error = agent_call(&tools, "browser_open").await.unwrap_err();
+        let error = agent_call(&tools, "browser_navigate").await.unwrap_err();
         assert_ne!(error, USER_DRIVING);
         assert!(error.contains("could not start"), "{error}");
-        assert!(tools.check("browser_read", "").is_ok());
+        assert!(tools.check("browser_get_text", "").is_ok());
     }
 
     #[tokio::test]
@@ -471,7 +468,7 @@ mod tests {
         let slot = setup.instance.lock().await;
         let waiting = {
             let tools = tools.clone();
-            tokio::spawn(async move { agent_call(&tools, "browser_read").await })
+            tokio::spawn(async move { agent_call(&tools, "browser_get_text").await })
         };
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         setup.takeover.set_user(true);
@@ -579,26 +576,25 @@ mod tests {
         ] {
             assert!(!tools.check(name, arguments).unwrap().ask, "{name}");
         }
-        let open = tools
-            .check(
-                "browser_open",
-                r#"{"url":"https://other.org/","new_tab":true}"#,
-            )
-            .unwrap();
-        assert!(open.ask, "a new tab follows the same domain rule");
-        assert_eq!(
-            open.summary,
-            "open https://other.org/ in a new tab in the browser"
-        );
+        let open = |url: &str| {
+            let arguments = format!(r#"{{"url":"{url}"}}"#);
+            tools.check("browser_tab_new", &arguments).unwrap().ask
+        };
         assert!(
-            !tools
-                .check(
-                    "browser_open",
-                    r#"{"url":"https://docs.rs/x","new_tab":true}"#
-                )
-                .unwrap()
-                .ask
+            open("https://other.org/"),
+            "a new tab follows the same domain rule"
         );
+        assert!(!open("https://docs.rs/x"));
+        // The removed names are answered with what to call instead.
+        for (name, replacement) in [
+            ("browser_open", "browser_navigate"),
+            ("browser_read", "browser_get_text"),
+        ] {
+            assert!(tools.handles(name));
+            assert!(!tools.specs().iter().any(|spec| spec.name == name));
+            let error = tools.check(name, "{}").unwrap_err();
+            assert!(error.contains(replacement), "{error}");
+        }
     }
 
     #[tokio::test]

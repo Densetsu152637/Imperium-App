@@ -199,7 +199,7 @@ async fn browser_actions_are_mirrored_as_screenshots() {
                 let (step, start) = (Arc::clone(&step), start.clone());
                 async move {
                     let body = match step.fetch_add(1, Ordering::SeqCst) {
-                        0 => call("browser_open", json!({"url": start})),
+                        0 => call("browser_navigate", json!({"url": start})),
                         // The only element found is the first ref the tab gives out.
                         1 => call("browser_find", json!({"query": "Next"})),
                         2 => call("browser_click", json!({"ref": "ref_1"})),
@@ -332,11 +332,8 @@ async fn agents_use_tabs_and_save_downloads_after_approval() {
                 let (step, start) = (Arc::clone(&step), start.clone());
                 async move {
                     let body = match step.fetch_add(1, Ordering::SeqCst) {
-                        0 => call("browser_open", json!({"url": start})),
-                        1 => call(
-                            "browser_open",
-                            json!({"url": format!("{start}two"), "new_tab": true}),
-                        ),
+                        0 => call("browser_navigate", json!({"url": start})),
+                        1 => call("browser_tab_new", json!({"url": format!("{start}two")})),
                         2 => call("browser_tabs", json!({})),
                         3 => call("browser_switch", json!({"tab": "1"})),
                         4 => call("browser_find", json!({"query": "Get report"})),

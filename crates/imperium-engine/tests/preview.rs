@@ -317,10 +317,10 @@ async fn browser_tools_are_refused_while_the_user_drives_and_return_when_given_b
         dir.path(),
         vec![tools],
         vec![
-            ("browser_open", json!({"url": "http://127.0.0.1:1/"})),
-            ("browser_read", json!({})),
+            ("browser_navigate", json!({"url": "http://127.0.0.1:1/"})),
+            ("browser_get_text", json!({})),
             ("", json!(null)),
-            ("browser_open", json!({"url": "http://127.0.0.1:1/"})),
+            ("browser_navigate", json!({"url": "http://127.0.0.1:1/"})),
         ],
     )
     .await;
