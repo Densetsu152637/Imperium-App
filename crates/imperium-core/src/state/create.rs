@@ -1132,6 +1132,14 @@ impl DaemonState {
                 session_id: id.clone(),
             }));
         }
+        // The maths tool runs a fixed program in its own confinement, on this machine only.
+        if !remote
+            && self.settings().tools.cas.enabled
+            && eval.is_none()
+            && let Some(tool) = crate::cas_tool::for_session(self.paths.data_dir(), &id)
+        {
+            tools.push(Arc::new(tool));
+        }
         // Every session may change the app config through the daemon, wherever it runs; the
         // permission rules decide whether each change asks.
         tools.push(Arc::new(agent_config::AgentConfigTools {

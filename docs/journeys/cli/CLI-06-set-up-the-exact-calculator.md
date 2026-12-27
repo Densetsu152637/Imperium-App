@@ -11,6 +11,7 @@ Steps
 | 2 | Read before agreeing | `imperium cas setup` | Size, source and folder, then `Set it up? [y/N]`; Enter means no |
 | 3 | Agree | `y`, or `imperium cas setup --yes` | Progress lines, then "The exact calculator is set up." |
 | 4 | Run it again | `imperium cas setup` | "Already set up; nothing changed." |
+| 4a | Use it | Start a session and ask for an exact result | The agent calls `cas` without asking; if a protection is missing the session says why the tool is not offered |
 | 5 | Remove it | `imperium cas remove` | Asks first; then the environment and the approval are gone |
 
 Edge and error branches

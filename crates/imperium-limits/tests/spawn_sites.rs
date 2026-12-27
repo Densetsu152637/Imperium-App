@@ -125,6 +125,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("crates/imperium-script/src/windows/launch.rs", 2, OWN_UNIT),
     ("crates/imperium-tools/src/caps.rs", 1, BUILDS),
     ("crates/imperium-tools/src/caps/groups.rs", 3, BUILDS),
+    ("crates/imperium-tools/src/cas.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/linux.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/macos.rs", 1, BUILDS),
     ("crates/imperium-tools/src/confine/mod.rs", 2, BUILDS),

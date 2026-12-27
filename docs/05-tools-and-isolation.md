@@ -3067,6 +3067,17 @@ grants the CAS AppContainer read and execute on that folder, and writes `managed
 failure removes the folder. `runtimes/cas.env` carries no `uv` digests yet, so setup refuses on
 every platform until they are filled in from the release's `.sha256` files.
 
+#### The `cas` tool (implemented; offered only over a set-up environment)
+
+One tool, `cas` (`function`: one of eleven, `args`), runs one calculation per call with the base
+interpreter of that environment inside the CAS confinement, always with `--outer`. It reads only, so
+it asks for no approval; deny rules and agent profiles still refuse it, and `tools.cas.enabled`
+turns it off. A session is offered it when the environment is ready, the sandbox is available and
+one `status` run inside it reports every protection; otherwise the session is told why, or, when
+nothing is set up, `imperium cas status` says so. Evaluation sessions and remote machines are not
+offered it. `crates/imperium-tools/src/cas_functions.json` is the package's own function listing,
+checked in CI.
+
 ### Programs (`run_script`): the interpreter worker (implemented in part)
 
 Code mode is **not reachable yet**: there is no
