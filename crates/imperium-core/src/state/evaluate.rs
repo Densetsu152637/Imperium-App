@@ -11,14 +11,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use imperium_engine::ResolvedModel;
-use imperium_engine::ratio::{Program, Trial, trial};
+use imperium_engine::ratio::{Program, Trial, thought_gate, trial};
 use imperium_protocol::methods::{EvalOptions, HarnessEvaluateResult};
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent, StopCause};
 use tokio::sync::broadcast::error::RecvError;
 
 use super::DaemonState;
 use crate::eval::evaluation::{Arm, CaseRun, CaseRunner, Change, Options, evaluate};
-use crate::eval::suite::Case;
+use crate::eval::suite::{Case, Suite};
 
 /// The longest one case may take.
 const CASE_SECONDS: u64 = 900;
@@ -72,6 +72,22 @@ struct Live {
     judge: Option<ResolvedModel>,
     token_ceiling: u64,
     cancel: Arc<AtomicBool>,
+    /// The candidate passed the frame gate: every session of the evaluation is tool-less and
+    /// in plan mode, and there is no sandbox.
+    thought: bool,
+}
+
+/// Closes a thought's session: no tools, so no delegation, and plan mode.
+fn model_only(prepared: &mut crate::eval::Prepared) {
+    prepared.tool_less = true;
+    prepared.permission_mode = imperium_api::PermissionMode::Plan;
+}
+
+/// Why a thought cannot be evaluated against `suite`: it never writes.
+fn thought_refusal(thought: bool, suite: &Suite) -> Option<String> {
+    (thought && suite.cases.iter().any(|case| case.write)).then(|| {
+        "the suite has write tasks, and a thought's evaluation has no workspace write".to_owned()
+    })
 }
 
 fn options(
@@ -116,6 +132,9 @@ impl Live {
         let mut prepared = crate::eval::Prepared::new(&options, false)?;
         prepared.model = model.clone();
         prepared.candidate = harness.map(|(_, program)| program);
+        if self.thought {
+            model_only(&mut prepared);
+        }
         let run = Arc::clone(&prepared.run);
         let (session, mut events) = self
             .state
@@ -303,6 +322,14 @@ impl DaemonState {
             return Err("`ratio.enabled` is off, so no harness can run".into());
         }
         let targets = crate::harnesses::UserCandidates(self.paths.config_dir().to_path_buf());
+        // A model-only thought needs no sandbox. Every other candidate keeps the evaluation of
+        // HL-AI/S5. Both refusals come before any model call or write.
+        let thought = thought_gate(&targets, &proposal)
+            .inspect_err(|why| tracing::debug!(%why, "not a thought's evaluation"))
+            .is_ok();
+        if let Some(why) = thought_refusal(thought, &suite) {
+            return Err(why);
+        }
         let trial = trial(&targets, &proposal)?;
         let model = self.resolve_model(None).map_err(|e| e.to_string())?;
         let judge = suite
@@ -329,6 +356,7 @@ impl DaemonState {
             judge,
             token_ceiling,
             cancel: Arc::clone(&cancel),
+            thought,
         };
         let environment = environment_id.map(str::to_owned);
         let stop = Arc::clone(&cancel);
@@ -397,6 +425,30 @@ impl DaemonState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thought_runs_without_tools_in_plan_mode_and_never_writes() {
+        let options = options("y", true, Some("user:p"), false, 10).unwrap();
+        let mut prepared = crate::eval::Prepared::new(&options, false).unwrap();
+        assert!(!prepared.tool_less);
+        model_only(&mut prepared);
+        assert!(prepared.tool_less);
+        assert_eq!(prepared.permission_mode, imperium_api::PermissionMode::Plan);
+        let root = crate::eval::tool_less_agent();
+        assert!(root.no_tools && root.tools.is_none());
+
+        let suite = |write: bool| {
+            serde_json::from_value::<Suite>(serde_json::json!({
+                "package": "user:p", "entry": "main",
+                "case": [{"id": "c", "text": "t", "split": "held_out",
+                    "grader": "exact", "expect": "y", "write": write}],
+            }))
+            .unwrap()
+        };
+        assert!(thought_refusal(true, &suite(true)).is_some());
+        assert!(thought_refusal(true, &suite(false)).is_none());
+        assert!(thought_refusal(false, &suite(true)).is_none());
+    }
 
     #[test]
     fn a_case_writes_only_in_a_sandbox_and_runs_code_only_with_a_harness() {

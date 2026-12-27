@@ -2984,3 +2984,18 @@ cannot, nor can an evaluation's own sessions. It runs the same evaluation as the
 one runs at a time and `eval.token_ceiling` bounds it, and a cancelled turn stops it. The program
 gets only the held-out totals, `improved`, the tokens and the time, once per candidate and session.
 Unattended sessions may evaluate.
+
+## Evaluating a thought
+
+A thought candidate is an overlay proposal that changes only `tune` values, where every harness
+that reads one of them is declared `effects: model` with `tools: []`,
+`permissions: { mode: plan }` and `context: fresh`. A `fn`, constant or prompt that reads one,
+a value nothing is proven to read, and any tool, patch or harness proposal do not qualify.
+
+The evaluation of a thought needs no sandbox: each of its sessions, the judge's too, runs in
+plan mode as a root agent with no tools, so it can call none, start no agent and write nothing,
+whatever the program or the model asks. A suite with write tasks is refused before any model
+call. The sealed cases, the totals the proposer sees, the second run, the canary, the token
+ceiling, cancellation and the suite's `hosted` setting (default `false`: held-out text goes
+only to a local model) apply as for every candidate, and no evaluation changes an active pin.
+Every other candidate is evaluated as above.
