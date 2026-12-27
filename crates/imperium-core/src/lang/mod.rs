@@ -663,29 +663,73 @@ pub(crate) fn close(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(
     .map(|_| ())
 }
 
-/// The held edits of the file's server, and those of `edit`, as texts to review.
-fn response(
+/// `held` and `edit` as texts to review.
+async fn response(
     state: &Arc<DaemonState>,
     file: &LangFileParams,
     result: Value,
     edit: Option<Value>,
+    held: Vec<Value>,
 ) -> Result<LangResponse, String> {
     let (root, ..) = target(state, file)?;
-    let mut waiting: Vec<Value> = with_running(state, file, |running, _| {
-        running.held.drain(..).map(|held| held.edit).collect()
+    let buffer = with_running(state, file, |running, path| {
+        running
+            .docs
+            .get(path)
+            .map(|doc| (path.to_path_buf(), doc.text.clone()))
     })?
-    .unwrap_or_default();
+    .flatten();
+    let mut waiting = held;
     waiting.extend(edit);
     let mut response = LangResponse {
         result,
         ..LangResponse::default()
     };
     for edit in waiting {
-        let (files, refused) = edits::workspace_edit(&root, &edit);
+        let (files, refused) = edits::workspace_edit(
+            &root,
+            &edit,
+            buffer
+                .as_ref()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        );
         response.held_edits.extend(files);
         response.refused.extend(refused);
     }
+    if let Some(session) = &file.session_id {
+        classify(state, session, &mut response.held_edits).await;
+    }
     Ok(response)
+}
+
+/// Gives each edit the hash of the file it was made from, and marks the files `files.write` guards.
+/// A file it cannot judge is marked too.
+async fn classify(state: &Arc<DaemonState>, session: &str, edits: &mut [LangFileEdit]) {
+    let Some(roots) = state
+        .session(session)
+        .map(|session| session.workspace().roots().to_vec())
+    else {
+        return;
+    };
+    for edit in edits {
+        let path = Path::new(&edit.path);
+        let found = roots.iter().enumerate().find_map(|(index, root)| {
+            let relative = path.strip_prefix(root).ok()?;
+            let index = u32::try_from(index).ok()?;
+            Some((index, relative.to_string_lossy().replace('\\', "/")))
+        });
+        let judged = match found {
+            Some((index, relative)) => state.files_needs(session, index, relative).await.ok(),
+            None => None,
+        };
+        match judged {
+            Some((guarded, hash)) => {
+                edit.harness_or_secret |= guarded;
+                edit.base_hash = hash;
+            }
+            None => edit.harness_or_secret = true,
+        }
+    }
 }
 
 pub(crate) async fn ask(
@@ -724,12 +768,17 @@ pub(crate) async fn ask(
         let offered: Vec<Value> = actions
             .iter()
             .enumerate()
-            .map(|(id, action)| json!({"id": id.to_string(), "title": action["title"]}))
+            .map(|(id, action)| {
+                json!({"id": id.to_string(), "title": action["title"],
+                    "preferred": action["isPreferred"] == true})
+            })
             .collect();
         with_running(state, &params.file, |running, _| running.actions = actions)?;
         result = Value::Array(offered);
     }
-    response(state, &params.file, result, edit)
+    // What a server asked to apply on its own opens nothing.
+    with_running(state, &params.file, |running, _| running.held.clear())?;
+    response(state, &params.file, result, edit, Vec::new()).await
 }
 
 pub(crate) async fn run_action(
@@ -738,6 +787,8 @@ pub(crate) async fn run_action(
 ) -> Result<LangResponse, String> {
     let (client, action) = with_running(state, &params.file, |running, _| {
         running.acted = Some(Instant::now());
+        // Only what arrives during this command belongs to it.
+        running.held.clear();
         let action = params.action.parse::<usize>().ok();
         let action = action.and_then(|id| running.actions.get(id).cloned());
         (running.client.clone(), action)
@@ -759,8 +810,14 @@ pub(crate) async fn run_action(
             .await
             .map_err(|error| error.to_string())?;
     }
+    // The server's applyEdit reaches the listening task just before the command's answer.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let held = with_running(state, &params.file, |running, _| {
+        running.held.drain(..).map(|held| held.edit).collect()
+    })?
+    .unwrap_or_default();
     let edit = action.get("edit").cloned();
-    response(state, &params.file, Value::Null, edit)
+    response(state, &params.file, Value::Null, edit, held).await
 }
 
 #[cfg(test)]

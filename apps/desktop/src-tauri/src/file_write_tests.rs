@@ -290,7 +290,7 @@ fn lang_request_refuses_other_methods_and_mod_frames() {
     for method in [
         "lang.resume",
         "lang.approve_program",
-        "lang.run_action",
+        "lang.consent",
         "files.write",
     ] {
         assert!(!send(&page(&main), method), "{method} was passed on");

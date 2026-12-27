@@ -15,9 +15,10 @@ use std::time::Duration;
 
 use imperium_client::{Client, ClientError};
 use imperium_protocol::methods::{
-    FilesWrite, FilesWriteParams, FilesWriteResult, LangChange, LangClose, LangCompletion,
-    LangDidSave, LangHover, LangKeepPaused, LangOpen, LangProjectParams, LangResume, Method,
-    ModList, ModListParams, ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
+    FilesWrite, FilesWriteParams, FilesWriteResult, LangActions, LangChange, LangClose,
+    LangCompletion, LangDidSave, LangFormat, LangHover, LangKeepPaused, LangOpen,
+    LangProjectParams, LangResume, LangRunAction, Method, ModList, ModListParams,
+    ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -33,14 +34,18 @@ const MODS_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The only methods `lang_request` passes on: what the editor needs for a buffer. Nothing that
-/// approves, resumes, changes settings or runs an action is here.
-const LANG_METHODS: [&str; 6] = [
+/// approves, resumes or changes settings is here. An action the user picked may be run; its edits
+/// come back for review and nothing is written.
+const LANG_METHODS: [&str; 9] = [
     LangOpen::NAME,
     LangChange::NAME,
     LangDidSave::NAME,
     LangClose::NAME,
     LangCompletion::NAME,
     LangHover::NAME,
+    LangActions::NAME,
+    LangRunAction::NAME,
+    LangFormat::NAME,
 ];
 
 /// Why a save was not made. The daemon's errors keep their code and data (`FILE_CONFLICT` with the
