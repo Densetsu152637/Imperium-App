@@ -31,6 +31,7 @@ mod input;
 #[cfg(test)]
 mod input_tests;
 mod page_model;
+mod pane;
 mod proxy;
 #[cfg(test)]
 mod read_tests;
@@ -48,6 +49,7 @@ mod tools;
 
 pub use find::{FindFuture, FindModel, FindRequest};
 pub use host::{DirectLauncher, Launched, Launcher};
+pub use pane::{MousePhase, PaneInput};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use proxy::allow_loopback_for_tests;

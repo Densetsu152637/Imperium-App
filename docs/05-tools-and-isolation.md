@@ -419,6 +419,14 @@ any approval with a message saying so (a call already waiting for the browser re
 holds it). Giving the browser back restores the agent's tools. Screenshots for vision models are
 later work.
 
+The panel's live picture is `session.browser_pane` (`show`, and while the user drives `input`:
+a mouse press, move or release, or the page's size). It is behind the same check as the takeover,
+so phones, mods, servers and other processes are refused. It is pulled, never pushed: a frame goes
+only to the caller that asked, the daemon holds only the newest one, it never starts the browser,
+and it stops the screencast 3 seconds after the last request. Frames are not blacked out, so they
+are never events and never reach agent tools. The method is declared by the daemon and the desktop
+app alone, not by the protocol crate.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives

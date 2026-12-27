@@ -7,11 +7,11 @@ use std::sync::Arc;
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::{
     BrowserActParams, BrowserActResult, BrowserControlParams, BrowserControlResult, BrowserPage,
-    BrowserTab,
+    BrowserTab, Method,
 };
 use imperium_protocol::session::SessionEvent;
 use imperium_web::BrowserSetup;
-use imperium_web::browser::View;
+use imperium_web::browser::{PaneInput, View};
 
 use crate::DaemonState;
 
@@ -89,6 +89,45 @@ pub(crate) async fn control(
     }
     session.notify(view_event(&view));
     Ok(BrowserControlResult { view: Some(view) })
+}
+
+/// `session.browser_pane`: the live pane asks for the newest frame. Declared here and in the
+/// desktop app (`browser_takeover.rs`), not in the protocol crate: only the app calls it. A
+/// frame goes to the caller alone and is never an event, so no phone or other client sees it.
+pub(crate) struct SessionBrowserPane;
+
+impl Method for SessionBrowserPane {
+    const NAME: &'static str = "session.browser_pane";
+    type Params = PaneParams;
+    type Result = PaneResult;
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PaneParams {
+    pub session_id: String,
+    /// False when the pane is hidden or closed.
+    pub show: bool,
+    #[serde(default, skip_serializing)]
+    pub input: Option<PaneInput>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PaneResult {
+    /// A base64 JPEG; absent when nothing changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+}
+
+pub(crate) async fn pane(
+    state: Arc<DaemonState>,
+    params: PaneParams,
+) -> Result<PaneResult, ErrorObject> {
+    let browser = browser_of(&state, &params.session_id)?;
+    let frame = browser
+        .pane(params.show, params.input)
+        .await
+        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+    Ok(PaneResult { frame })
 }
 
 /// `session.browser_act`.

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { actInBrowser, controlBrowser } from "../src/sessions/browserTakeover.ts";
+import { actInBrowser, controlBrowser, PANE_INTERVAL_MS, PANE_RETRY_MS, watchPane } from "../src/sessions/browserTakeover.ts";
 
 test("taking over and giving back ask the app's browser_control command", async () => {
   const sent: Array<[string, Record<string, unknown>]> = [];
@@ -37,4 +37,31 @@ test("an action asks the app's browser_act command and a refusal reaches the pan
     }, "s1", { type: "reload" }),
     /only the desktop app/,
   );
+});
+
+test("the live pane asks one frame at a time, waits after a failure, and says when it ends", async () => {
+  const sent: boolean[] = [];
+  const frames: string[] = [];
+  const pauses: number[] = [];
+  let done = () => {};
+  const ended = new Promise<void>((resolve) => (done = resolve));
+  const stop = watchPane(
+    async (command, args) => {
+      assert.equal(command, "browser_pane");
+      sent.push(args.show as boolean);
+      if (!args.show) done();
+      if (sent.length === 2) throw new Error("refused");
+      return sent.length === 1 ? { frame: "one" } : {};
+    },
+    "s1",
+    (frame) => frames.push(frame),
+    async (ms) => {
+      pauses.push(ms);
+      if (pauses.length === 3) stop();
+    },
+  );
+  await ended;
+  assert.deepEqual(sent, [true, true, true, false]);
+  assert.deepEqual(frames, ["one"]);
+  assert.deepEqual(pauses, [PANE_INTERVAL_MS, PANE_RETRY_MS, PANE_INTERVAL_MS]);
 });

@@ -172,6 +172,15 @@ pub struct Takeover {
     /// Whether the user has acted since the agent last handed the browser over.
     touched: AtomicBool,
     returned: tokio::sync::Notify,
+    /// The user's live pane.
+    pub(super) pane: super::pane::Pane,
+}
+
+impl Takeover {
+    /// The user did something in the browser, so a handoff no longer returns by itself.
+    pub(super) fn touch_by_user(&self) {
+        self.touched.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Returns control to the agent when a handoff ends, is cancelled or times out without the user
