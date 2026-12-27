@@ -301,3 +301,8 @@ task's folder, which is deleted with the task, or transform them in ways redacti
 `imperium.*`, `IMPERIUM_*`, the sandbox's own variables and names that change how the sandbox or
 container client starts (`LD_*`, `DOCKER_*`, `*_PROXY` and similar) are refused. When the lease
 runs out the values are overwritten, and the task waits for a re-attach that sends them again.
+
+A returned bundle is imported only when it has the one ref `refs/pool/<task>/head`, builds on the
+wire commit that was sent and passes the wire snapshot replay (docs/24). Changes to
+`.gitattributes`, `.lfsconfig` or `.gitmodules` are held for the user. No branch or work tree
+changes.
