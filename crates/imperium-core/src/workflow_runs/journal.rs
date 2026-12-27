@@ -90,23 +90,9 @@ impl Header {
     }
 }
 
-fn rank(mode: PermissionMode) -> u8 {
-    match mode {
-        PermissionMode::Default => 1,
-        PermissionMode::Auto => 2,
-        PermissionMode::AcceptEdits => 3,
-        PermissionMode::Full => 4,
-        _ => 0,
-    }
-}
-
 /// The narrower of what the run started with and what its session has now.
 pub(crate) fn narrower(recorded: PermissionMode, now: PermissionMode) -> PermissionMode {
-    if rank(now) < rank(recorded) {
-        now
-    } else {
-        recorded
-    }
+    crate::permissions::stricter(recorded, now)
 }
 
 #[cfg(test)]
@@ -175,6 +161,8 @@ mod tests {
         use PermissionMode::{Ask, Default, Full};
         assert_eq!(narrower(Default, Full), Default);
         assert_eq!(narrower(Full, Ask), Ask);
+        assert_eq!(narrower(DontAsk, Plan), Plan);
+        assert_eq!(narrower(DontAsk, Ask), Plan);
         assert!(dir(tmp.path(), "../x").is_none());
     }
 }

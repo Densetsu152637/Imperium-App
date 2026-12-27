@@ -232,6 +232,30 @@ pub(crate) fn profile_rules(permissions: &AgentPermissions) -> ProfileRules {
     }
 }
 
+/// The stricter of two modes ([`imperium_protocol::session::PermissionMode::ALL`] goes from the strictest to the loosest).
+pub(crate) fn stricter(
+    a: imperium_protocol::session::PermissionMode,
+    b: imperium_protocol::session::PermissionMode,
+) -> imperium_protocol::session::PermissionMode {
+    // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is within both.
+    if matches!(
+        (a, b),
+        (
+            imperium_protocol::session::PermissionMode::Ask,
+            imperium_protocol::session::PermissionMode::DontAsk
+        ) | (
+            imperium_protocol::session::PermissionMode::DontAsk,
+            imperium_protocol::session::PermissionMode::Ask
+        )
+    ) {
+        return imperium_protocol::session::PermissionMode::Plan;
+    }
+    imperium_protocol::session::PermissionMode::ALL
+        .into_iter()
+        .find(|mode| *mode == a || *mode == b)
+        .unwrap_or(imperium_protocol::session::PermissionMode::Plan)
+}
+
 /// The strictest profile there is: local files only, no servers, no plugins.
 pub(crate) fn strictest_agent_permissions() -> AgentPermissions {
     AgentPermissions {
