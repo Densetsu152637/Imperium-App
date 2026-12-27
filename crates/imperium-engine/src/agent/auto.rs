@@ -154,6 +154,16 @@ pub(crate) struct AutoGuard {
 }
 
 impl AutoGuard {
+    /// The calls version 2 blocked, newest first.
+    pub(crate) fn blocked_calls(&self) -> Vec<imperium_protocol::permissions::BlockedCall> {
+        self.blocks.recent()
+    }
+
+    /// The user's yes to one blocked call. Whether the list held it.
+    pub(crate) fn approve_block(&mut self, id: &str) -> bool {
+        self.blocks.approve_once(id)
+    }
+
     /// How long the classifier still rests at `now`; `None` when it may be called. A rest that
     /// has ended clears the count.
     fn resting(&mut self, now: Instant) -> Option<std::time::Duration> {

@@ -1249,6 +1249,16 @@ Planned:
 
 ## Permissions
 
+`permissions.scoped_get` returns the `allow`, `ask` and `deny` rules as strings by scope: the user's
+lists, the environment's rules (`tool` or `tool(pattern)`) and the repository's, whose `allow` rules
+are listed as held until `imperium permissions trust` records them. `permissions.scoped_set` replaces
+the user's or an environment's lists; the user's older `rules` and grants are not touched, and a
+repository's rules change only in its files. In Auto mode version 2 the daemon keeps each session's
+last 50 blocked calls in memory (`permissions.blocks`, or `/blocked` in the chat).
+`permissions.approve_block` lets one of them, with the same tool and arguments, run once without the
+classifier; deny rules, the floor and plan mode still apply. Saving rules and approving a block are the
+user's own calls, refused to agents, the MCP bridge, harness clients and paired phones.
+
 Without rules, reads and listings run, and writes, edits, commands, and the tools whose
 providers ask (MCP tools, `web_fetch` outside the allowed domains, browser actions, memory
 saves) ask the user, who can allow once, allow the tool for the rest of the session, or deny.
