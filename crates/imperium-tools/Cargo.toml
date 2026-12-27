@@ -27,6 +27,8 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["process", "fs", "time", "io-util", "rt", "macros", "sync"] }
 # Line diff for the changed-line count of a rewritten file.
 similar = "3.2.1"
+# Tells two names of one file apart from two files (`move_text`).
+same-file = "1.0.6"
 # The syntax backend of the `codeq` tool (MIT).
 tree-sitter = "=0.25.10"
 tree-sitter-go = "=0.23.4"
