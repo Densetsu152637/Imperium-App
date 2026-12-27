@@ -42,7 +42,7 @@ type Options = {
 };
 
 /** The place the last closed `keepPlace` view was scrolled to, if it was not following. */
-let keptPlace: { key: string; state: FollowState; scrollTop: number } | null = null;
+const kept: { place: { key: string; state: FollowState; scrollTop: number } | null } = { place: null };
 
 export type FollowScroll = {
   /** Goes on the scrolling element. */
@@ -133,8 +133,8 @@ export function useFollowScroll({ count, activity, enabled, resetKey, keepPlace 
   // Another transcript starts followed, at its end, unless its place was kept.
   useLayoutEffect(() => {
     const element = ref.current;
-    const place = keepPlace && keptPlace?.key === resetKey ? keptPlace : null;
-    if (keepPlace) keptPlace = null;
+    const place = keepPlace && kept.place?.key === resetKey ? kept.place : null;
+    if (keepPlace) kept.place = null;
     if (element && place) {
       follow.current = place.state;
       setState(place.state);
@@ -146,7 +146,9 @@ export function useFollowScroll({ count, activity, enabled, resetKey, keepPlace 
       snap();
     }
     return () => {
-      if (keepPlace && element && !follow.current.following) keptPlace = { key: resetKey, state: follow.current, scrollTop: element.scrollTop };
+      // With *Follow new output* off the view stays where it is though nothing stopped following.
+      const stayed = () => !follow.current.following || (!live.current.enabled && element !== null && !atBottom(metricsOf(element)));
+      if (keepPlace && element && stayed()) kept.place = { key: resetKey, state: follow.current, scrollTop: element.scrollTop };
     };
   }, [resetKey, keepPlace, dispatch, snap]);
 
