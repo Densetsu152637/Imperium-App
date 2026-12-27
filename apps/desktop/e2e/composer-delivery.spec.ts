@@ -11,7 +11,11 @@ const notes: Attachment = {
 };
 
 test("a confirmed budget retry keeps its attachment and its refusal preserves both drafts", async ({ page, daemon }) => {
-  daemon.on("session.attach", () => ({ attachment: notes, vision: false }));
+  // A file picked in the page goes up in chunks (APP-UPLOAD-SERVER).
+  daemon.on("session.upload_limit", () => ({ max_bytes: 1024 }));
+  daemon.on("session.upload_start", () => ({ upload_id: "u1" }));
+  daemon.on("session.upload_chunk", () => ({}));
+  daemon.on("session.upload_finish", () => ({ attachment: notes, vision: false }));
   let release = (): void => undefined;
   const held = new Promise<void>((resolve) => (release = resolve));
   const original = "First message";
@@ -35,6 +39,9 @@ test("a confirmed budget retry keeps its attachment and its refusal preserves bo
     name: notes.name, mimeType: notes.mime, buffer: Buffer.from("notes"),
   });
   await expect(chip).toBeVisible();
+  await expect.poll(() => daemon.called("session.upload_finish")).toEqual([{ upload_id: "u1" }]);
+  expect(daemon.called("session.upload_start")).toEqual([{ session_id: "s1", name: notes.name, size: notes.size }]);
+  expect(daemon.called("session.upload_chunk")).toEqual([{ upload_id: "u1", offset: 0, data: Buffer.from("notes").toString("base64") }]);
   await box.fill(original);
   try {
     await send.click();

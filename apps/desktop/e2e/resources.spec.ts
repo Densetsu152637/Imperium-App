@@ -80,7 +80,7 @@ test("Unload stays where it was pressed while the model unloads, and the row's s
   await openApp(page);
   const resources = panel(page, "Resources");
   // Alone in the column, so the table's rows are in view.
-  for (const other of ["Agents", "Review", "Models", "Telemetry", "Usage", "Worktrees", "Preview", "Browser"]) {
+  for (const other of ["Agents", "Review", "Models", "Telemetry", "Usage", "Worktrees", "Preview", "Browser", "Schedules"]) {
     await page.getByRole("button", { name: `Collapse ${other}`, exact: true }).click();
   }
   const unload = resources.getByRole("button", { name: "Unload tiny-q4" });
