@@ -92,3 +92,10 @@ After a restart of the app, opening the Files panel of a paused project shows th
 3. Hover a name for its documentation; type `.` and choose a completion.
 4. With servers paused or stopped the last problems show as stale and editing carries on.
 5. With `editor.lang.enabled` off, none of this happens and only the built-in checks show.
+
+## Semantic highlighting (66/E14b)
+
+1. With language servers enabled, open a Rust file in a trusted project: once the server has read
+   the project, parameters are coloured and italic.
+2. Import a theme with `semanticTokenColors` and choose it: matching tokens take its colours.
+3. Set `editor.semantic_highlighting` to `off` and reopen the file: only grammar colours show.

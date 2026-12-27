@@ -8,6 +8,7 @@ import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirr
 import type { LangResponse } from "@imperium/protocol";
 
 import { markdownDom } from "./markdown.ts";
+import { readTokens, setTokens, tokenRanges } from "./semantic.ts";
 import { publishedFor, subscribeProblems, type Published } from "./problemStore.ts";
 import { completionItems, debounceMs, editIn, mapDiagnostics, markdownOf, snippetTemplate, type Item, type LangSettings } from "./server.ts";
 
@@ -34,15 +35,30 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
   let list: Diagnostic[] | null = null;
   let seen: Published | undefined;
 
-  const send = (method: "lang.open" | "lang.change", doc: Text) => {
+  let alive = true;
+  // Semantic tokens for the text the server last saw; a server without them draws none.
+  const colour = async (view: EditorView) => {
+    const doc = sentDoc;
+    if (file.settings.semantic === "off" || !doc) return;
+    try {
+      const tokens = readTokens(await call("lang.semantic_tokens", target));
+      if (alive && doc === sentDoc && since) view.dispatch({ effects: setTokens.of(tokenRanges(doc, since, tokens)) });
+    } catch {
+      // An older daemon or a refusal: the grammar's colours stay.
+    }
+  };
+
+  const send = (method: "lang.open" | "lang.change", doc: Text, view: EditorView) => {
     version = ++versions;
     sentDoc = doc;
     since = ChangeSet.empty(doc.length);
-    return call(method, { file: target, text: doc.toString(), version }).catch(() => undefined);
+    const sent = call(method, { file: target, text: doc.toString(), version }).catch(() => undefined);
+    void colour(view);
+    return sent;
   };
   const flush = (view: EditorView) => {
     clearTimeout(timer);
-    if (sentDoc && !view.state.doc.eq(sentDoc)) void send("lang.change", view.state.doc);
+    if (sentDoc && !view.state.doc.eq(sentDoc)) void send("lang.change", view.state.doc, view);
   };
 
   const show = (view: EditorView) => {
@@ -53,10 +69,12 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
     seen = published;
     list = mapDiagnostics(sentDoc, since, published.diagnostics, published.stale);
     view.dispatch(setDiagnostics(view.state, list));
+    // A server that has just read the project has tokens now too.
+    void colour(view);
   };
 
   const plugin = ViewPlugin.define((view) => {
-    void send("lang.open", view.state.doc);
+    void send("lang.open", view.state.doc, view);
     const stop = subscribeProblems(() => show(view));
     queueMicrotask(() => show(view));
     return {
@@ -72,6 +90,7 @@ export function serverView(file: ServerFile): { extension: Extension; current: (
         timer = setTimeout(() => flush(update.view), debounceMs(update.state.doc.lines));
       },
       destroy() {
+        alive = false;
         clearTimeout(timer);
         stop();
         void call("lang.close", target).catch(() => undefined);

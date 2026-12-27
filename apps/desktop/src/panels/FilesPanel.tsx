@@ -21,7 +21,8 @@ import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
 import { ProblemsView } from "../editor/lang/ProblemsView.tsx";
-import { langSettings } from "../editor/lang/server.ts";
+import { semanticStyle } from "../editor/lang/semantic.ts";
+import { langSettings, languageOf } from "../editor/lang/server.ts";
 import { openAt } from "../files/openAt.ts";
 import { useEditor } from "../editor/useEditor.ts";
 import { useExternal } from "../editor/useExternal.ts";
@@ -187,7 +188,10 @@ function TextContent({
     if (!settings.enabled) return undefined;
     return { sessionId: model.sessionId, path: `${rootPath.replace(/[\\/]$/, "")}/${filePath}`, request, settings };
   }, [model.sessionId, request, rootPath, filePath, entries]);
-  const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
+  const theme = useThemes().find((one) => one.id === prefs.theme);
+  const colours = theme?.colours;
+  const semanticMode = server?.settings.semantic ?? "off";
+  const semantic = useMemo(() => semanticStyle(semanticMode, theme, languageOf(filePath ?? "")), [semanticMode, theme, filePath]);
   // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
   const autoSave = prefs.autoSave && editor.dirty && editor.auto;
   const latestSave = useRef(editor.save);
@@ -210,6 +214,7 @@ function TextContent({
           text={editor.text}
           check={model.check}
           server={server}
+          semantic={semantic}
           saved={editor.saves}
           path={file?.path}
           editable={editor.reason === null}

@@ -176,6 +176,39 @@
   font-style: italic;
 }
 
+/* A language server's semantic tokens (66/E14b), above the grammar's colours whichever way the two
+   spans nest. */
+.files-viewer .sem.sem-parameter,
+.files-viewer .sem.sem-parameter span {
+  color: var(--syntax-parameter);
+  font-style: italic;
+}
+
+.files-viewer .sem.sem-type,
+.files-viewer .sem.sem-type span {
+  color: var(--syntax-type);
+}
+
+.files-viewer .sem.sem-keyword,
+.files-viewer .sem.sem-keyword span {
+  color: var(--syntax-keyword);
+}
+
+.files-viewer .sem.sem-string,
+.files-viewer .sem.sem-string span {
+  color: var(--syntax-string);
+}
+
+.files-viewer .sem.sem-comment,
+.files-viewer .sem.sem-comment span {
+  color: var(--syntax-comment);
+}
+
+.files-viewer .sem.sem-rule,
+.files-viewer .sem.sem-rule span {
+  color: var(--syntax-token);
+}
+
 /* The editor's notices, view and status line, in the open file's column. */
 .files-editor {
   display: flex;
