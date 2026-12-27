@@ -799,11 +799,28 @@ before, so Settings → *Changes by agents* or `imperium config undo <id>` puts 
 
 ## Which settings may sync
 
-Settings sharing works from an allow-list (`SYNC_UNITS` in `imperium-config`); nothing calls it
-yet. A setting that is not on it never leaves the machine, so a new setting cannot leak by
+Settings sharing works from an allow-list (`SYNC_UNITS` in `imperium-config`). A setting that is not on it never leaves the machine, so a new setting cannot leak by
 accident. Model table rows, endpoints (with the name of their secret, never its value), budgets
 and permission rules may be shared with a team. Pet settings and the personality id move only
 between your own machines. Paths, secrets, isolation, resource limits, hooks, MCP servers and the
 phone, API, daemon and remote settings never sync. A change that arrives applies by itself only
 when it narrows, such as a new deny rule or a lower budget; every other change waits for your
 approval.
+
+### Export, import and proposals
+
+`imperium config export [-o file]` writes the syncable settings of your own `config.toml` and the
+app's settings file as TOML with a format version. Secrets appear by name. The export stops,
+naming the key, if a value holds a known secret or an absolute path.
+
+`imperium config import <file>` applies narrowing changes and personal preferences at once and
+leaves every other change as a proposal. A file over 1 MiB, of a newer format or not valid TOML
+is refused and writes nothing; unknown keys are ignored with a note. `imperium config
+proposals`, `accept <id>` and `decline <id>` act on the proposals, kept in
+`<data>/sync/proposals.json`. Accept is refused when the value changed since the proposal was
+made. `imperium config changes` and `undo <id>` list and reverse what was applied or declined.
+
+Import, accept, decline, reading the proposals and undoing one of these changes are only for your
+own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
+travels through the desktop app; the command line neither writes nor applies it.
+

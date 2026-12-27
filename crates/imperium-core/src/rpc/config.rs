@@ -24,7 +24,15 @@ pub(super) async fn local_user(
     .unwrap_or(false)
 }
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{
+    Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
+    ConfigProposals, ConfigProposalsResult,
+};
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
+
+fn refused_params(message: String) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message)
+}
 
 /// Whether `key` is `terminal` or inside it.
 fn is_terminal_setting(key: &str) -> bool {
@@ -561,6 +569,48 @@ impl Connection {
             // Checks 1 to 5 now, on this connection, which holds the challenge; the presence
             // check can wait minutes for the user, so it and the record run off the connection.
             PluginsApprove::NAME => self.plugins_approve(c),
+            ConfigExport::NAME => {
+                // The desktop section is not part of the declared params.
+                let desktop = c.params.as_ref().and_then(|p| p.get("desktop")).cloned();
+                call::<ConfigExport>(c.params.take(), |_| {
+                    self.bundle_gate("export your settings")?;
+                    crate::sync::export(&self.state, desktop.as_ref())
+                        .map(|text| ConfigExportResult { text })
+                        .map_err(refused_params)
+                })
+            }
+            ConfigImport::NAME => {
+                let dry_run =
+                    c.params.as_ref().and_then(|p| p.get("dry_run")) == Some(&Value::Bool(true));
+                self.user_only("import settings").and_then(|()| {
+                    let params = decode::<ConfigImport>(c.params.take())?;
+                    let (result, desktop) = crate::sync::import(&self.state, &params.text, dry_run)
+                        .map_err(refused_params)?;
+                    let mut result = to_value(&result);
+                    if let (Some(map), Some(desktop)) = (result.as_object_mut(), desktop) {
+                        map.insert("desktop".into(), desktop);
+                    }
+                    Ok(result)
+                })
+            }
+            ConfigProposals::NAME => call::<ConfigProposals>(c.params.take(), |_| {
+                self.user_only("read the waiting proposals")?;
+                crate::sync::proposals(&self.state)
+                    .map(|proposals| ConfigProposalsResult { proposals })
+                    .map_err(refused_params)
+            }),
+            ConfigAccept::NAME => call::<ConfigAccept>(c.params.take(), |params| {
+                self.user_only("accept a proposal")?;
+                crate::sync::accept(&self.state, &params.id)
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
+            ConfigDecline::NAME => call::<ConfigDecline>(c.params.take(), |params| {
+                self.user_only("decline a proposal")?;
+                crate::sync::decline(&self.state, &params.id)
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
             ConfigChanges::NAME => {
                 call::<ConfigChanges>(c.params.take(), |_: ConfigChangesParams| {
                     Ok(ConfigChangesResult {
@@ -571,6 +621,9 @@ impl Connection {
             // Undoing an agent's change can put back what was removed: the user's own call.
             ConfigUndo::NAME => call::<ConfigUndo>(c.params.take(), |params: ConfigUndoParams| {
                 self.user_only_widening(false, "undo a change to the config")?;
+                if crate::config_changes::is_setting(&self.state, params.id) {
+                    self.user_only("undo a shared setting")?;
+                }
                 crate::config_changes::undo(&self.state, params.id)
                     .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
             }),

@@ -105,9 +105,13 @@ impl Known {
             }
         }
         // The session's Ratio key is in the data folder, sealed under one of the secrets above.
-        match state.ratio_state().session_key_text(session) {
-            Ok(key) => known.add_stored("the session's Ratio key", key.as_deref()),
-            Err(_) => return Err(RedactionError::Unreadable("the session's Ratio key".into())),
+        if !session.is_empty() {
+            match state.ratio_state().session_key_text(session) {
+                Ok(key) => known.add_stored("the session's Ratio key", key.as_deref()),
+                Err(_) => {
+                    return Err(RedactionError::Unreadable("the session's Ratio key".into()));
+                }
+            }
         }
         Ok(known)
     }
