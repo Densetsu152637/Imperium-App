@@ -2476,7 +2476,7 @@ async fn ratio_consul_reviews_the_h2_plan_headless() {
     assert_eq!(outcome.code, 0, "{out:#}");
     assert_eq!(out["schema_version"], 3);
     assert_eq!(out["harness"]["name"], "user:consul");
-    assert_eq!(out["harness"]["version"], "0.1.0");
+    assert_eq!(out["harness"]["version"], "0.2.0");
     assert_eq!(out["harness"]["source"], "user (shipped)");
     let registry = imperium_core::harnesses::resolve("user:consul", &daemon.config_dir())
         .expect("the registry resolves Consul");

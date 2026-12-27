@@ -1,9 +1,12 @@
 meta {
   name: "apparitor",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Apparitor, Imperium's strict executor subagent: runs exactly the steps of its brief with the tools it names, refuses anything else, and returns output in the declared format",
 }
 
+// Harness language: the package offers no tool of its own (the engine's and MCP tools stay
+// named), states no `obligation`, and is not a Lite file. It has no `@turn` entry.
+//
 // Apparitor merges the user's Apparitor (executes orders without independent decisions) and Lictor (enforces
 // rules and commands) roles. The engine and Ratio's attenuation already enforce permissions; what
 // remains of Lictor is the tool discipline and the output contract here.

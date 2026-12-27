@@ -26,6 +26,7 @@ use super::{Hub, text_arg};
 pub(super) const DEFAULT: &str = "emperor";
 
 /// Ratio profiles with no `@turn` entry: they run only as subagents, never as a session's root.
+// Aedile stays subagent-only (decided for PV2-AEDILE): it gets no turn entry.
 const NO_TURN: [&str; 3] = ["aedile", "apparitor", "quaestor"];
 
 /// A session made by [`create`]: the daemon's reply, the profile it runs (`native` for the
