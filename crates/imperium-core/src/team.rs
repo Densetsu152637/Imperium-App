@@ -148,11 +148,7 @@ fn files_only(state: &DaemonState) -> Result<imperium_config::Settings, String> 
 
 /// Puts the team layer as it is now into the running daemon: settings, budgets and rules.
 pub(crate) fn apply_live(state: &DaemonState) -> Result<(), String> {
-    crate::sync::reload(state)?;
-    let settings = state.settings();
-    state.budgets().set_settings(settings.budgets.clone());
-    state.permissions().set_global(&settings.permissions);
-    Ok(())
+    crate::sync::reload(state)
 }
 
 /// After a join, pull or leave: proposes what waits for the user and applies the rest.
