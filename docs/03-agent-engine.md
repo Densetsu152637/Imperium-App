@@ -2892,6 +2892,15 @@ is not offered it.
   present; otherwise the tool reports the choice as ambiguous or unsupported.
 - At most 60 locations are listed. A location outside the working folders shows its path only.
 
+A language server that is already running for a trusted project answers first (D24). Its answer
+is labelled `proven` and marked authoritative. `codeq` never starts, installs or restarts a
+server and runs no project code. In every other case the syntax answer is given and the result
+names why: absent, not running, untrusted, turned off, still indexing (the server reports work in
+progress), no such capability, unsaved edits, a definition outside the project folder, too many
+definitions or callers, files left out of the walk, or an error. A server's partial answer is
+never shown as proven. `tests` picks the server's callers that syntax sees as tests, so it is not
+marked proven. In CLI-only sessions no server runs, so every result is heuristic.
+
 Cost (CI5): `crates/imperium-tools/tests/codeq.rs` counts tool output as bytes / 4, no model.
 Structural set (12 questions): `callers total`, `callees total` and `impact side` in each of the
 four languages, against `grep` of the symbol plus reading the file. Plain-lookup set (12):

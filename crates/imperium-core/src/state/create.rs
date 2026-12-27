@@ -1120,7 +1120,11 @@ impl DaemonState {
         if !remote && self.settings().harness.code_query {
             tools.push(Arc::new(imperium_tools::codeq::CodeqTool::new(
                 workspace.clone(),
-                None,
+                // A language server that is already running proves answers; none is started.
+                Some(Arc::new(crate::lang::query::ServerBackend {
+                    daemon: self.me.clone(),
+                    root: workspace.root().to_path_buf(),
+                })),
             )));
         }
         if self.settings().memory.session_search {

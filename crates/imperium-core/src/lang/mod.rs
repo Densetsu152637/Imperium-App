@@ -4,6 +4,7 @@
 
 mod edits;
 mod launch;
+pub(crate) mod query;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

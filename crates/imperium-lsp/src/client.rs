@@ -88,6 +88,10 @@ struct State {
     docs: HashMap<PathBuf, Doc>,
     incremental: bool,
     watchers: HashMap<String, Vec<String>>,
+    /// The server's `capabilities` from `initialize`.
+    capabilities: Value,
+    /// Progress tokens begun and not yet ended: the server is still working, e.g. indexing.
+    working: std::collections::HashSet<String>,
     dropped: u64,
     closed: bool,
 }
@@ -131,6 +135,18 @@ impl Shared {
                 self.send(answer);
             }
             (Some("textDocument/publishDiagnostics"), None) => self.diagnostics(&params),
+            (Some("$/progress"), None) => {
+                let token = params["token"].to_string();
+                match params["value"]["kind"].as_str() {
+                    Some("begin") => {
+                        self.lock().working.insert(token);
+                    }
+                    Some("end") => {
+                        self.lock().working.remove(&token);
+                    }
+                    _ => {}
+                }
+            }
             (Some(_), None) => {}
             (None, Some(id)) => {
                 let Some(id) = id.as_u64() else { return };
@@ -394,7 +410,7 @@ impl Client {
                             "didChangeWatchedFiles": {"dynamicRegistration": true,
                                 "relativePatternSupport": true},
                         },
-                        "window": {"showDocument": {"support": true}},
+                        "window": {"showDocument": {"support": true}, "workDoneProgress": true},
                         "textDocument": {
                             "synchronization": {"didSave": true},
                             "publishDiagnostics": {"versionSupport": true},
@@ -402,6 +418,10 @@ impl Client {
                             "hover": {"contentFormat": ["plaintext", "markdown"]},
                             "codeAction": {},
                             "formatting": {},
+                            "definition": {},
+                            "references": {},
+                            "implementation": {},
+                            "callHierarchy": {},
                         },
                     },
                 }),
@@ -409,9 +429,38 @@ impl Client {
             .await?;
         let sync = &result["capabilities"]["textDocumentSync"];
         let kind = sync.as_u64().or_else(|| sync["change"].as_u64());
-        self.shared.lock().incremental = kind == Some(2);
+        {
+            let mut state = self.shared.lock();
+            state.incremental = kind == Some(2);
+            state.capabilities = result["capabilities"].clone();
+        }
         self.notify("initialized", json!({}));
         Ok(result)
+    }
+
+    /// Whether the server offers the capability, e.g. `referencesProvider`.
+    #[must_use]
+    pub fn supports(&self, capability: &str) -> bool {
+        !matches!(
+            self.shared.lock().capabilities[capability],
+            Value::Null | Value::Bool(false)
+        )
+    }
+
+    /// Whether the server reports work in progress, so its answers may be partial.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        !self.shared.lock().working.is_empty()
+    }
+
+    /// The text of an open file.
+    #[must_use]
+    pub fn text(&self, path: &Path) -> Option<String> {
+        self.shared
+            .lock()
+            .docs
+            .get(path)
+            .map(|doc| doc.text.clone())
     }
 
     /// `shutdown` then `exit`. The caller stops the process if it lingers.
@@ -422,6 +471,31 @@ impl Client {
         )
         .await;
         self.notify("exit", Value::Null);
+    }
+
+    /// Opens a file for one question, unless something already has it open; `true` means the
+    /// caller must [`close`](Self::close) it. It never changes an open file's text.
+    pub fn open_if_closed(&self, path: &Path, language: &str, text: &str) -> bool {
+        {
+            let mut state = self.shared.lock();
+            if state.docs.contains_key(path) {
+                return false;
+            }
+            state.docs.insert(
+                path.to_path_buf(),
+                Doc {
+                    version: 1,
+                    text: text.to_owned(),
+                    tabs: 1,
+                },
+            );
+        }
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": to_uri(path), "languageId": language,
+                "version": 1, "text": text}}),
+        );
+        true
     }
 
     /// Opens a file, or joins its version stream when another tab has it open.
