@@ -347,6 +347,12 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
+            EnvironmentDeletePreview::NAME => {
+                call::<EnvironmentDeletePreview>(params, |p: EnvironmentRef| {
+                    self.user_only_widening(false, "preview deleting an environment")?;
+                    Ok(self.state.delete_preview(&p.id))
+                })
+            }
             EnvironmentDelete::NAME => {
                 call::<EnvironmentDelete>(params, |p: EnvironmentDeleteParams| {
                     // Deleting an environment takes its agents, rules and folders with it.
@@ -355,6 +361,12 @@ impl Connection {
                         .get(&p.id)
                         .map(|env| env.agents.iter().map(|agent| agent.id.clone()).collect())
                         .unwrap_or_default();
+                    // Nothing is removed for an environment that cannot be deleted.
+                    if envs.get(&p.id).is_some_and(|env| !env.builtin) {
+                        self.state
+                            .delete_owned(&p)
+                            .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+                    }
                     envs.delete(&p.id).map_err(failed)?;
                     self.state.sync_environment_agent(&p.id);
                     for agent in agents {

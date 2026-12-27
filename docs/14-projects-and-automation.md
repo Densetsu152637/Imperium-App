@@ -57,6 +57,16 @@ environment has that folder first, which sends `session.create` `temporary_envir
 in `environments.json`, and `environments.list` shows the flag so a client can hide or badge it
 (protocol 0.110).
 
+**What an environment owns.** The worktrees its sessions are given are recorded as its own
+(`environments-owned.json`). `environments.delete` removes them with the environment, and
+`environments.delete_preview` (the user's own call) lists what would be removed and kept. A
+worktree with uncommitted or untracked changes, a populated submodule or commits on no remote
+branch is refused until the call keeps it (`keep`) or removes it anyway (`force`). A branch is
+deleted only with `git branch -d` once merged into the branch it was made from. A running session
+in an owned worktree, or a failed removal, leaves the environment in place. Temporary folders are
+removed only when empty. A temporary environment's automatic deletion keeps, and logs, anything
+holding work or ignored files.
+
 The daemon deletes a temporary environment when no session in it is left that is neither archived
 nor deleted: when its last session is archived (`session.control` `archive`, the harness's
 `end_session`, the idle auto-archive) or deleted, and, for a daemon that ended first, once at

@@ -287,7 +287,7 @@ impl DaemonState {
     }
 
     /// The running sessions whose folders are inside the worktree at `tree`.
-    fn running_in(&self, tree: &str) -> Vec<String> {
+    pub(super) fn running_in(&self, tree: &str) -> Vec<String> {
         let wanted = trees::normalised(Path::new(tree));
         let placements: Vec<(String, super::Placement)> = self
             .placements
@@ -404,6 +404,7 @@ impl DaemonState {
                 self.drop_recorded(id, &owned.path);
             }
         }
+        self.prune_owned();
         Ok(WorktreesRemoveResult {
             path: info.path.clone(),
             branch: info.branch.clone(),
