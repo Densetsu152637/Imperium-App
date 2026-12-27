@@ -1,0 +1,26 @@
+finish-reserve/3 finish-reserve vectors-3 producer-drain-fit
+node root - 100,-,-,-,- 4 40
+node tool root -,-,-,-,- - 5
+node department root 100,-,-,-,- 3 28
+node reviewer department -,-,-,-,- - -
+required final reviewer 40,0,0,1,0 0 0
+subject review reviewer final open - - -
+subject lookup tool - open final 40,0,0,1,0 8
+
+event producer-drain-fit/01 0 grant original review 40,0,0,1,0 5,5,5,5 guarded | granted 0
+event producer-drain-fit/02 0 queue original | ready 0
+event producer-drain-fit/03 1 send original | sent 0
+event producer-drain-fit/04 1 grant lookup lookup 0,0,0,0,1 1,1,1,1 guarded | granted 0
+event producer-drain-fit/05 1 queue lookup | ready 0
+event producer-drain-fit/06 1 send lookup | sent 0
+event producer-drain-fit/07 5 receipt-forecast lookup tool producer-drain-fit/06 4 0,0,0,0,1 success final 40,0,0,1,0 0 0 | settled 1
+event producer-drain-fit/08 5 cancel original | draining 1
+event producer-drain-fit/09 19 grant early review 40,0,0,1,0 2,2,2,2 guarded | bad-binding 1
+event producer-drain-fit/10 19 ledger department | ledger:0,0,0,0,0/40,0,0,1,0/40,0,0,1,0/1/1/0 1
+event producer-drain-fit/11 20 receipt original reviewer producer-drain-fit/03 15 40,0,0,1,0 success | drained 2
+event producer-drain-fit/12 20 grant replacement review 40,0,0,1,0 2,2,2,2 guarded | granted 2
+event producer-drain-fit/13 22 queue replacement | ready 2
+event producer-drain-fit/14 24 send replacement | sent 2
+event producer-drain-fit/15 28 receipt replacement reviewer producer-drain-fit/14 26 40,0,0,1,0 success | settled 3
+event producer-drain-fit/16 28 ledger root | ledger:80,0,0,2,1/0,0,0,0,0/0,0,0,0,0/0/0/0 3
+event producer-drain-fit/17 28 finish | complete 3

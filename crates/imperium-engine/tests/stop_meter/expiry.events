@@ -1,0 +1,24 @@
+finish-reserve/3 finish-reserve vectors-3 expiry
+node root - 100,-,-,-,- 3 40
+node optional root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject approval optional - approval - - -
+subject queued optional - open - - -
+subject review review final open - - -
+
+event expiry/01 0 grant work approval 30,0,0,1,0 6,6,6,6 guarded | granted 0
+event expiry/02 0 queue work | pending 0
+event expiry/03 0 grant queued queued 5,0,0,1,0 3,3,3,3 guarded | granted 0
+event expiry/04 1 forecast final 30,0,0,1,0 35,0,0,0,0 10,0,0,0,0 | forecast 1
+event expiry/05 4 ledger root | ledger:0,0,0,0,0/30,0,0,1,0/75,0,0,1,0/1/1/0 2
+event expiry/06 12 grant early review 75,0,0,1,0 6,6,6,6 guarded | denied-cap:root:tokens 2
+event expiry/07 13 grant timely review 75,0,0,1,0 6,6,6,6 guarded | granted 3
+event expiry/08 13 extend work 31,0,0,1,0 | expired 3
+event expiry/09 13 approval work allow | expired 3
+event expiry/10 13 send work | expired 3
+event expiry/11 13 queue timely | ready 3
+event expiry/12 14 send timely | sent 3
+event expiry/13 15 receipt timely review expiry/12 15 75,0,0,1,0 success | settled 4
+event expiry/14 15 ledger root | ledger:75,0,0,1,0/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event expiry/15 15 finish | complete 4

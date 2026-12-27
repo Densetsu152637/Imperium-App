@@ -1,0 +1,30 @@
+import std:deliberation
+
+type Lineage = { candidate: Str, origin: Str, attempt: Str }
+type InputCase = {
+  id: Str,
+  input_text: Str,
+  lineages: [Lineage],
+  review: deliberation.Review,
+  request?: deliberation.Probe,
+}
+type Inputs = { schema: Str, cases: [InputCase] }
+
+type ReplayKey = { task: Str, revision: Str, event: Str, candidate: Str }
+type GoldenCase = {
+  id: Str,
+  key: ReplayKey,
+  input_case_digest: Str,
+  assessment_digest: Str,
+  expected: deliberation.Assessment,
+}
+type Goldens = { schema: Str, cases: [GoldenCase] }
+
+fn inputs(doc: Json) -> Untrusted<Inputs> { json.decode::<Inputs>(doc) }
+fn goldens(doc: Json) -> Untrusted<Goldens> { json.decode::<Goldens>(doc) }
+fn input_digest(input: Untrusted<InputCase>) -> Str { hash.stable(input) }
+fn assessment_digest(value: Untrusted<deliberation.Assessment>) -> Str { hash.stable(value) }
+
+fn assess(review: deliberation.Review, request: deliberation.Probe?) -> deliberation.Assessment {
+  deliberation.assess(review, request)
+}

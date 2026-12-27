@@ -1,0 +1,18 @@
+finish-reserve/3 finish-reserve vectors-3 producer-recheck
+node root - 100,-,-,-,- 4 45
+node tool root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject review review final open - - -
+subject lookup tool - open final 60,0,0,1,0 12
+
+event producer-recheck/01 0 grant lookup lookup 40,0,0,0,1 4,4,4,4 guarded | granted 0
+event producer-recheck/02 0 queue lookup | ready 0
+event producer-recheck/03 1 forecast final 70,0,0,1,0 0 0 | forecast 1
+event producer-recheck/04 1 send lookup | denied-cap:root:tokens 2
+event producer-recheck/05 1 ledger root | ledger:0,0,0,0,0/0,0,0,0,0/70,0,0,1,0/0/1/0 2
+event producer-recheck/06 1 grant completion review 70,0,0,1,0 4,4,4,4 guarded | granted 2
+event producer-recheck/07 1 queue completion | ready 2
+event producer-recheck/08 2 send completion | sent 2
+event producer-recheck/09 3 receipt completion review producer-recheck/08 3 70,0,0,1,0 success | settled 3
+event producer-recheck/10 3 finish | complete 3

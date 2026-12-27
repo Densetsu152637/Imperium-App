@@ -1,0 +1,40 @@
+finish-reserve/3 finish-reserve vectors-3 receipts
+node root - 100,-,-,-,- 2 50
+node left root 80,-,-,-,- - -
+node right root 80,-,-,-,- - -
+subject left-open left - open - - -
+subject right-open right - open - - -
+subject right-approval right - approval - - -
+
+event receipts/01 0 grant a left-open 30,0,0,1,0 2,3,4,5 guarded | granted 0
+event receipts/02 0 grant b right-open 30,0,0,1,0 2,3,4,5 guarded | granted 0
+event receipts/03 0 queue a | ready 0
+event receipts/04 0 queue b | ready 0
+event receipts/05 0 receipt a left receipts/06 0 22,0,0,1,0 success | wrong-phase 0
+event receipts/06 1 send a | sent 0
+event receipts/07 1 send b | sent 0
+event receipts/08 1 send a | wrong-phase 0
+event receipts/09 2 receipt a left receipts/07 2 20,0,0,1,0 success | bad-binding 0
+event receipts/10 2 receipt b left receipts/07 2 20,0,0,1,0 success | bad-binding 0
+event receipts/11 2 cancel a | draining 0
+event receipts/12 3 missing a | uncertain 0
+event receipts/13 3 missing a | duplicate 0
+event receipts/14 3 grant early right-open 1,0,0,1,0 2,3,4,5 guarded | denied-slots:root 0
+event receipts/15 3 finish | incomplete 0
+event receipts/16 6 receipt b right receipts/07 4 20,0,0,1,0 success | settled 1
+event receipts/17 6 receipt b right receipts/07 4 20,0,0,1,0 success | duplicate 1
+event receipts/18 6 receipt b right receipts/07 4 21,0,0,1,0 success | bad-binding 1
+event receipts/19 6 ledger root | ledger:20,0,0,1,0/30,0,0,1,0/0,0,0,0,0/1/0/0 1
+event receipts/20 6 grant c right-approval 40,0,0,1,0 2,3,4,5 guarded | granted 1
+event receipts/21 6 queue c | pending 1
+event receipts/22 7 cancel c | cancelled-unsent 2
+event receipts/23 7 approval c allow | withdrawn 2
+event receipts/24 7 send c | wrong-phase 2
+event receipts/25 7 receipt c right receipts/24 7 40,0,0,1,0 success | wrong-phase 2
+event receipts/26 7 grant c right-open 40,0,0,1,0 2,3,4,5 guarded | bad-binding 2
+event receipts/27 10 receipt a left receipts/06 5 22,0,0,1,0 success | drained 3
+event receipts/28 10 receipt a left receipts/06 5 22,0,0,1,0 success | duplicate 3
+event receipts/29 10 ledger left | ledger:22,0,0,1,0/0,0,0,0,0/0,0,0,0,0/0/0/0 3
+event receipts/30 10 ledger right | ledger:20,0,0,1,0/0,0,0,0,0/0,0,0,0,0/0/0/0 3
+event receipts/31 10 ledger root | ledger:42,0,0,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 3
+event receipts/32 10 finish | complete 3

@@ -1,0 +1,17 @@
+finish-reserve/3 finish-reserve vectors-3 producer-receipt-overrun
+node root - 100,-,-,-,- 4 45
+node tool root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+required final review 30,0,0,1,0 0 0
+subject lookup tool - open final 60,0,0,1,0 12
+subject optional tool - open - - -
+
+event producer-receipt-overrun/01 0 grant lookup lookup 4,0,0,0,1 4,4,4,4 guarded | granted 0
+event producer-receipt-overrun/02 0 queue lookup | ready 0
+event producer-receipt-overrun/03 1 send lookup | sent 0
+event producer-receipt-overrun/04 2 receipt-forecast lookup tool producer-receipt-overrun/03 2 3,0,0,0,1 success final 61,0,0,1,0 0 0 | breach 1
+event producer-receipt-overrun/05 2 ledger root | ledger:3,0,0,0,1/0,0,0,0,0/61,0,0,1,0/0/1/0 1
+event producer-receipt-overrun/06 2 receipt-forecast lookup tool producer-receipt-overrun/03 2 3,0,0,0,1 success final 61,0,0,1,0 0 0 | duplicate 1
+event producer-receipt-overrun/07 2 ledger root | ledger:3,0,0,0,1/0,0,0,0,0/61,0,0,1,0/0/1/0 1
+event producer-receipt-overrun/08 2 grant other optional 1,0,0,1,0 4,4,4,4 guarded | denied-breach 1
+event producer-receipt-overrun/09 2 finish | incomplete 1

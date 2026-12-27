@@ -1,0 +1,39 @@
+finish-reserve/3 finish-reserve vectors-3 deadlines
+node root - 100,-,-,-,- 3 30
+node strict root -,-,-,-,- - 12
+node general root -,-,-,-,- - -
+subject strict-open strict - open - - -
+subject general-open general - open - - -
+subject strict-approval strict - approval - - -
+
+event deadlines/01 0 grant unsupported strict-open 1,0,0,1,0 2,2,2,2 unsupported | denied-control 0
+event deadlines/02 0 grant no-guard general-open 0,0,20000,0,0 2,2,2,2 unguarded | denied-guard 0
+event deadlines/03 0 grant unknown strict-open 1,0,0,1,0 ? guarded | denied-timing 0
+event deadlines/04 0 grant child-limit strict-open 1,0,0,1,0 2,3,4,4 guarded | denied-deadline:strict 0
+event deadlines/05 0 grant parent-limit general-open 1,0,0,1,0 2,3,12,14 guarded | denied-deadline:root 0
+event deadlines/06 0 grant queue-late strict-open 1,0,0,1,0 2,3,4,3 guarded | granted 0
+event deadlines/07a 3 extend queue-late 2,0,0,1,0 | expired 1
+event deadlines/07b 3 queue queue-late | expired 1
+event deadlines/08 3 grant permission-late strict-approval 1,0,0,1,0 1,2,2,2 guarded | granted 1
+event deadlines/09 4 queue permission-late | pending 1
+event deadlines/10 7 approval permission-late allow | expired 2
+event deadlines/11 7 grant dispatch-late strict-open 1,0,0,1,0 1,1,1,1 guarded | granted 2
+event deadlines/12 8 queue dispatch-late | ready 2
+event deadlines/13 10 send dispatch-late | expired 3
+event deadlines/14 10 grant guarded-steps general-open 0,0,20000,0,0 1,1,4,4 guarded | granted 3
+event deadlines/15 11 queue guarded-steps | ready 3
+event deadlines/16 12 send guarded-steps | sent 3
+event deadlines/17 19 receipt guarded-steps general deadlines/16 15 0,0,20000,0,0 success | settled 4
+event deadlines/18 19 grant execution-late general-open 10,0,0,1,0 1,1,2,2 guarded | granted 4
+event deadlines/19 19 grant settlement-late general-open 10,0,0,1,0 1,1,2,2 guarded | granted 4
+event deadlines/20 20 queue execution-late | ready 4
+event deadlines/21 20 queue settlement-late | ready 4
+event deadlines/22 21 send execution-late | sent 4
+event deadlines/23 21 send settlement-late | sent 4
+event deadlines/24 24 receipt execution-late general deadlines/22 24 8,0,0,1,0 success | breach 5
+event deadlines/25 25 finish | incomplete 5
+event deadlines/25a 26 ledger root | ledger:8,0,20000,1,0/10,0,0,1,0/0,0,0,0,0/1/0/0 5
+event deadlines/26 26 receipt settlement-late general deadlines/23 22 7,0,0,1,0 success | breach 6
+event deadlines/27 26 ledger root | ledger:15,0,20000,2,0/0,0,0,0,0/0,0,0,0,0/0/0/0 6
+event deadlines/28 26 grant after-breach general-open 1,0,0,1,0 1,1,1,1 guarded | denied-breach 6
+event deadlines/29 26 finish | incomplete 6

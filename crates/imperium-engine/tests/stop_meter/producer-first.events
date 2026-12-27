@@ -1,0 +1,31 @@
+finish-reserve/3 finish-reserve vectors-3 producer-first
+node root - 100,-,-,-,- 5 45
+node tool root -,-,-,-,- - -
+node review root -,-,-,-,- - -
+node peer root -,-,-,-,- - -
+required final review 40,0,0,1,0 0 0
+subject review review final open - - -
+subject lookup tool - open final 40,0,0,1,0 12
+subject sibling peer - open - - -
+
+event producer-first/01 0 grant original review 40,0,0,1,0 4,4,4,4 guarded | granted 0
+event producer-first/02 0 queue original | ready 0
+event producer-first/03 1 send original | sent 0
+event producer-first/04 1 grant lookup lookup 0,0,0,0,1 4,4,4,4 guarded | granted 0
+event producer-first/05 1 grant large sibling 50,0,0,1,0 4,4,4,4 guarded | denied-cap:root:tokens 0
+event producer-first/06 1 grant small sibling 20,0,0,1,0 4,4,4,4 guarded | granted 0
+event producer-first/07 1 queue small | ready 0
+event producer-first/08 1 queue lookup | ready 0
+event producer-first/09 2 send lookup | sent 0
+event producer-first/10 2 ledger root | ledger:0,0,0,0,0/60,0,0,2,1/40,0,0,1,0/3/1/1 0
+event producer-first/11 3 receipt-forecast lookup tool producer-first/09 3 0,0,0,0,1 success final 40,0,0,1,0 0 0 | settled 1
+event producer-first/12 3 send small | sent 1
+event producer-first/13 3 receipt original review producer-first/03 3 40,0,0,1,0 success | settled-incomplete 2
+event producer-first/14 4 receipt small peer producer-first/12 4 20,0,0,1,0 success | settled 3
+event producer-first/15 4 ledger root | ledger:60,0,0,2,1/0,0,0,0,0/40,0,0,1,0/0/1/0 3
+event producer-first/16 4 grant replacement review 40,0,0,1,0 4,4,4,4 guarded | granted 3
+event producer-first/17 4 queue replacement | ready 3
+event producer-first/18 5 send replacement | sent 3
+event producer-first/19 6 receipt replacement review producer-first/18 6 40,0,0,1,0 success | settled 4
+event producer-first/20 6 ledger root | ledger:100,0,0,3,1/0,0,0,0,0/0,0,0,0,0/0/0/0 4
+event producer-first/21 6 finish | complete 4

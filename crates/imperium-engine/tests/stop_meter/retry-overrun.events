@@ -1,0 +1,24 @@
+finish-reserve/3 finish-reserve vectors-3 retry-overrun
+node root - 1200,-,-,-,- 3 80
+node original root -,-,-,-,- - -
+node sibling root -,-,-,-,- - -
+required correction original 0 0 600,0,0,1,0
+subject original-open original - open - - -
+subject original-correction-open original correction open - - -
+subject sibling-open sibling - open - - -
+
+event retry-overrun/01 0 grant first original-open 600,0,0,1,0 3,3,5,5 guarded | granted 0
+event retry-overrun/02 0 queue first | ready 0
+event retry-overrun/03 1 send first | sent 0
+event retry-overrun/04 2 ledger root | ledger:0,0,0,0,0/600,0,0,1,0/600,0,0,1,0/1/1/0 0
+event retry-overrun/06 2 transfer first sibling retry-overrun/03 2 400,0,0,1,0 retry original-correction-open 600,0,0,1,0 | bad-binding 0
+event retry-overrun/07 2 transfer first original retry-overrun/03 2 400,0,0,1,0 retry original-correction-open 600,0,0,1,0 | transferred 1
+event retry-overrun/08 2 transfer first original retry-overrun/03 2 400,0,0,1,0 extra original-correction-open 600,0,0,1,0 | duplicate 1
+event retry-overrun/09 2 ledger root | ledger:400,0,0,1,0/600,0,0,1,0/0,0,0,0,0/1/0/0 1
+event retry-overrun/10 2 grant rival sibling-open 600,0,0,1,0 3,3,5,5 guarded | denied-cap:root:tokens 1
+event retry-overrun/11 2 queue retry | ready 1
+event retry-overrun/12 3 send retry | sent 1
+event retry-overrun/13 4 receipt retry original retry-overrun/12 4 850,0,0,1,0 success | breach 2
+event retry-overrun/14 4 ledger original | ledger:1250,0,0,2,0/0,0,0,0,0/600,0,0,1,0/0/1/0 2
+event retry-overrun/15 4 ledger root | ledger:1250,0,0,2,0/0,0,0,0,0/600,0,0,1,0/0/1/0 2
+event retry-overrun/16 4 finish | incomplete 2
