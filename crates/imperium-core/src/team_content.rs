@@ -7,11 +7,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use imperium_api::RuleAction;
 use imperium_protocol::methods::{
     EnvironmentCreateParams, EnvironmentRuntime, EnvironmentUpdateParams, ProposalKind,
 };
-use imperium_protocol::permissions::{PermissionRule, PermissionSet};
+use imperium_protocol::permissions::{PermissionRule, PermissionSet, RuleAction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 

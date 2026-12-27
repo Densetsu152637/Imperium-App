@@ -152,7 +152,10 @@ pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
     };
     crate::sync::record_team(state, &source, waiting)?;
     if let Some(team) = &team {
-        crate::team_content::refresh(state, &source, team)?;
+        // A failure here must not keep the narrowing settings below from applying.
+        if let Err(error) = crate::team_content::refresh(state, &source, team) {
+            tracing::warn!("could not take in the team's extensions and templates: {error}");
+        }
     }
     apply_live(state)
 }
