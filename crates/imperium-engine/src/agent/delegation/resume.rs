@@ -162,14 +162,10 @@ pub(crate) fn resume_subagent_as(
              continued: start a new subagent, or ask the user to switch the session's model",
             model.spec
         ));
-<<<<<<< HEAD
-    }
-=======
     } else {
         model
     };
     let spec = model.spec.clone();
->>>>>>> forest/11-6
     let note = tree.as_ref().map(|(_, start)| writer_prompt(start));
     let mut agent = Agent::new_in(
         agent_id.to_string(),

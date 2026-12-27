@@ -1381,21 +1381,17 @@ impl Connection {
                     state
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
-<<<<<<< HEAD
                     let spec = model.spec.clone();
-                    let switched = session.set_model(model).await.map_err(switch_error)?;
-                    if is_user {
-                        state.note_agent_choice(session.id(), Some(spec), None, None);
-                    }
-                    Some(switched)
-=======
                     let switched = if params.summarize_with_previous {
                         session.set_model_summarizing(model).await
                     } else {
                         session.set_model(model).await
                     };
-                    Some(switched.map_err(switch_error)?)
->>>>>>> forest/11-6
+                    let switched = switched.map_err(switch_error)?;
+                    if is_user {
+                        state.note_agent_choice(session.id(), Some(spec), None, None);
+                    }
+                    Some(switched)
                 }
                 "compact" => Some(session.compact().await.map_err(switch_error)?),
                 "set_harness" => {
