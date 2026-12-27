@@ -134,12 +134,22 @@ pub(crate) struct HarnessRun {
 pub trait HarnessWatch: std::fmt::Debug + Send + Sync {
     fn turn(&self, turn: &HarnessTurn);
 
+    /// Where a running turn of the root keeps its tape so that it can be resumed after a
+    /// restart (`ratio.resume`); `None` keeps nothing.
+    fn resume_tape(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// A model request of the harness is about to carry `text`, which is labelled secret.
     fn labelled(&self, _text: &str) {}
 }
 
 /// What a harness turn needs of its agent.
 pub(crate) struct AgentSide {
+    /// An interrupted turn this one resumes.
+    pub(crate) resume: Option<crate::ratio::Claimed>,
+    /// Whether the turn is only its message, so a restart can run it again from its tape.
+    pub(crate) resumable: bool,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) spec: String,
     /// The run's own model, and the runtime every model call of the turn goes through.

@@ -83,6 +83,7 @@ mod program;
 mod replay;
 mod requests;
 mod resend;
+mod resume;
 mod store;
 mod thinking;
 mod turn;
@@ -143,6 +144,7 @@ pub use observe::{CallDone, Observer, SafePoints, TextSink};
 pub use ops::{MAX_SETTING_BYTES, MainMessage, RunRecord};
 pub use program::{MainSystemText, Program, ProgramError, compile};
 pub use replay::{ReplayedTurn, SetupModel, TapeReport, TurnSetup, replay_turn};
+pub(crate) use resume::{Claimed, claim as claim_resume};
 pub use store::{
     AgentCommitments, AgentStore, Batch, BriefSlice, Commitment, CommitmentEntry, CommitmentKind,
     CommitmentRecord, CommitmentStatus, CommitmentStore, DISCARDED, Head, Keys, MAX_BASIS,
