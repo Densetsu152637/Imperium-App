@@ -574,3 +574,28 @@ waiting.
 ## PageRank experiment (MG/7)
 
 `fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.
+
+## Retrieval evaluation
+
+`cargo test -p imperium-memory --test eval -- --ignored` measures memory, docs and session search
+offline on the committed data in `crates/imperium-memory/tests/eval/data/`: recall@1, recall@5,
+MRR, nDCG@10, complete-recall@5, budgeted recall, superseded leak, contradiction co-retrieval,
+null precision, latency, build time and size, per query type and corpus size (memory at its
+curated size grown by seeded distractors to 600 and 3000 entries). The baseline is the term
+scorer; `cache`, `store`, `fused` and `fused-pagerank` are compared with it by a seeded paired bootstrap. The
+run fails when a query type has fewer than 20 queries in a split or a file's SHA-256 differs from
+`manifest.json`; the test split is frozen. The report goes to `IMPERIUM_EVAL_REPORT`. A new ranking
+is one more implementation of `Arm` in `arms.rs`; the queries do not change.
+
+## Search cache
+
+With `memory.search_cache = true` (off by default, and only you can change it),
+`imperium memory search` ranks with a SQLite FTS5 cache in `<data>/memory/index/`:
+`global.sqlite`, and one file per environment `Memory.md`, named from a hash of its path. The files
+of memory stay the source of truth: each search first brings the cache level with them, so a
+forgotten, trashed or edited memory's old text leaves it (with SQLite's secure delete). Deleting the
+folder loses nothing; a damaged file or an older schema is rebuilt; when the cache cannot be opened
+or written, the term scorer answers and one warning is logged. Private memories are cached too and
+filtered where they always were. It stays off until the retrieval evaluation's dev split shows no
+query type more than 0.02 below the term scorer in nDCG@10 or recall@5, nor a lower null precision.
+The recall agents use (`memory_search` and recall before a message) does not use the cache yet.

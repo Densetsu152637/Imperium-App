@@ -110,6 +110,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     // What agents remember across sessions and environments, and what they search.
     "memory.write",
     "memory.session_search_scope",
+    // Whether a second copy of memory text is kept on disk.
+    "memory.search_cache",
     // The workflow packs agents follow, and whether they are enforced.
     "workflow",
     // Whether the pack's voice rules reach every session's personality.

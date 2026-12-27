@@ -36,7 +36,16 @@ pub fn list() -> anyhow::Result<()> {
 }
 
 pub fn search(query: &str) -> anyhow::Result<()> {
-    for entry in store()?.search(query, 10) {
+    let paths = Paths::from_env()?;
+    let mut store = store()?;
+    // A configuration that cannot be read leaves the search as it always was.
+    let cached = imperium_config::load(&paths, None, std::env::vars())
+        .and_then(|config| config.settings())
+        .is_ok_and(|settings| settings.memory.search_cache);
+    if cached {
+        store = store.with_search_cache(paths.data_dir());
+    }
+    for entry in store.search(query, 10) {
         println!(
             "{:<32} {:<16} {}",
             entry.name,

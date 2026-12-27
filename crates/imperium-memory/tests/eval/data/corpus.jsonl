@@ -1,0 +1,120 @@
+{"name": "package-manager", "description": "pnpm only, never npm", "body": "Install and run JavaScript packages with pnpm. See `apps/desktop/package.json`."}
+{"name": "windows-quoting", "description": "quote paths with spaces in PowerShell", "body": "Wrap every path that holds a space in double quotes. See `scripts/dev/run.ps1`."}
+{"name": "test-runner", "description": "run one test binary at a time", "body": "Full suites exhaust memory, so filter to a single target. See `crates/core/tests/all.rs`."}
+{"name": "commit-style", "description": "imperative commit subjects under 70 characters", "body": "Write the subject as an order and keep it short. See `docs/contributing.md`."}
+{"name": "release-branch", "description": "releases are cut from the stable branch", "body": "Tag on stable after the changelog is assembled. See `scripts/release/cut.sh`."}
+{"name": "log-format", "description": "structured logs with a request id", "body": "Every log line carries the request identifier. See `crates/server/src/logging.rs`."}
+{"name": "db-migrations", "description": "migrations are append only", "body": "Never edit a migration that already ran. See `db/migrations/0001_init.sql`."}
+{"name": "api-errors", "description": "errors return a stable code and a sentence", "body": "Clients match on the code, people read the sentence. See `crates/api/src/error.rs`."}
+{"name": "ui-theme", "description": "dark theme is the default", "body": "Light theme is offered in settings. See `apps/desktop/src/theme.ts`."}
+{"name": "ci-cache", "description": "compiler cache keyed by lockfile", "body": "The runner restores the cache before building. See `.github/workflows/build.yml`."}
+{"name": "secrets-rule", "description": "secrets stay in the keychain", "body": "Do not write tokens into configuration files. See `crates/config/src/secrets.rs`."}
+{"name": "line-endings", "description": "the repository uses LF", "body": "Windows checkouts convert nothing. See `.gitattributes`."}
+{"name": "review-size", "description": "keep pull requests under 400 lines", "body": "Split larger work into a chain. See `docs/review.md`."}
+{"name": "locale-files", "description": "translations live in one file per language", "body": "Add the key to every language file. See `apps/desktop/src/i18n/en.json`."}
+{"name": "port-range", "description": "local services use ports from 4100", "body": "Pick the next free number upward. See `scripts/dev/ports.toml`."}
+{"name": "feature-flags", "description": "unfinished features are off by default", "body": "Turn them on in the developer section. See `crates/config/src/flags.rs`."}
+{"name": "image-assets", "description": "icons are vector files", "body": "Export raster sizes during packaging. See `apps/desktop/icons/app.svg`."}
+{"name": "time-handling", "description": "store timestamps in UTC milliseconds", "body": "Convert to local time only when showing. See `crates/core/src/time.rs`."}
+{"name": "retry-policy", "description": "retry network calls three times with backoff", "body": "Never retry a request that is not idempotent. See `crates/client/src/retry.rs`."}
+{"name": "doc-style", "description": "documents use plain short sentences", "body": "Avoid jargon and name the command. See `docs/style.md`."}
+{"name": "thread-model", "description": "blocking work goes to a worker thread", "body": "The async loop must never block. See `crates/engine/src/pool.rs`."}
+{"name": "backup-rule", "description": "back up the data folder before upgrading", "body": "Copy the whole folder, not single files. See `scripts/ops/backup.sh`."}
+{"name": "lint-rule", "description": "warnings fail the build", "body": "Fix the cause, do not silence it. See `clippy.toml`."}
+{"name": "naming", "description": "modules are named for what they hold", "body": "No util or misc folders. See `crates/core/src/lib.rs`."}
+{"name": "license-check", "description": "new dependencies need a licence check", "body": "Copyleft licences are refused. See `deny.toml`."}
+{"name": "telemetry", "description": "no telemetry without consent", "body": "Nothing is sent until the user agrees. See `crates/core/src/telemetry.rs`."}
+{"name": "crash-reports", "description": "crash dumps stay on disk", "body": "The user decides whether to share one. See `crates/core/src/crash.rs`."}
+{"name": "editor-config", "description": "indent with four spaces in Rust", "body": "Two spaces in TypeScript and JSON. See `.editorconfig`."}
+{"name": "branch-names", "description": "branches start with the ticket id", "body": "For example fix slash number and words. See `docs/branching.md`."}
+{"name": "screenshot-rule", "description": "interface changes need screenshots", "body": "Attach before and after images. See `docs/ui-review.md`."}
+{"name": "model-default", "description": "the small local model answers first", "body": "Escalate to a hosted model only when asked. See `crates/models/src/route.rs`."}
+{"name": "cache-location", "description": "downloaded files go to the cache folder", "body": "Deleting the cache is always safe. See `crates/core/src/cache.rs`."}
+{"name": "sandbox-rule", "description": "commands run inside the sandbox", "body": "Ask before leaving it. See `crates/sandbox/src/policy.rs`."}
+{"name": "keyboard-shortcuts", "description": "every action has a keyboard shortcut", "body": "Show it in the command palette. See `apps/desktop/src/keys.ts`."}
+{"name": "pagination", "description": "lists return fifty items per page", "body": "A cursor asks for the next page. See `crates/api/src/page.rs`."}
+{"name": "encoding", "description": "all text files are UTF-8", "body": "No byte order mark. See `crates/core/src/text.rs`."}
+{"name": "phone-pairing", "description": "pairing needs a code shown on the desktop", "body": "The code expires after two minutes. See `crates/remote/src/pair.rs`."}
+{"name": "spend-limit", "description": "unattended runs stop at the daily budget", "body": "The budget counts tokens and money. See `crates/core/src/budget.rs`."}
+{"name": "health-check", "description": "services expose a health route", "body": "It answers without authentication. See `crates/server/src/health.rs`."}
+{"name": "notifications", "description": "notify only when input is needed", "body": "Finished tasks stay silent. See `apps/desktop/src/notify.ts`."}
+{"name": "aster-billing-port-old", "description": "aster billing service port", "body": "The billing service of project aster listens on port 4100.", "valid_until": "2000-01-01"}
+{"name": "aster-billing-port", "description": "aster billing service port after the move", "body": "The billing service of project aster now listens on port 5100.", "links": ["supersedes: aster-billing-port-old"]}
+{"name": "aster-billing-deploy-day", "description": "aster billing deploys on Fridays", "body": "Project aster ships the billing service every Friday.", "links": ["contradicts: aster-billing-deploy-freeze"]}
+{"name": "aster-billing-deploy-freeze", "description": "aster billing never ships before a weekend", "body": "Releases of aster billing are frozen at the end of the week.", "links": ["contradicts: aster-billing-deploy-day"]}
+{"name": "birch-search-port-old", "description": "birch search service port", "body": "The search service of project birch listens on port 4101.", "valid_until": "2000-01-01"}
+{"name": "birch-search-port", "description": "birch search service port after the move", "body": "The search service of project birch now listens on port 5101.", "links": ["supersedes: birch-search-port-old"]}
+{"name": "birch-search-deploy-day", "description": "birch search deploys on Fridays", "body": "Project birch ships the search service every Friday.", "links": ["contradicts: birch-search-deploy-freeze"]}
+{"name": "birch-search-deploy-freeze", "description": "birch search never ships before a weekend", "body": "Releases of birch search are frozen at the end of the week.", "links": ["contradicts: birch-search-deploy-day"]}
+{"name": "cedar-export-port-old", "description": "cedar export service port", "body": "The export service of project cedar listens on port 4102.", "valid_until": "2000-01-01"}
+{"name": "cedar-export-port", "description": "cedar export service port after the move", "body": "The export service of project cedar now listens on port 5102.", "links": ["supersedes: cedar-export-port-old"]}
+{"name": "cedar-export-deploy-day", "description": "cedar export deploys on Fridays", "body": "Project cedar ships the export service every Friday.", "links": ["contradicts: cedar-export-deploy-freeze"]}
+{"name": "cedar-export-deploy-freeze", "description": "cedar export never ships before a weekend", "body": "Releases of cedar export are frozen at the end of the week.", "links": ["contradicts: cedar-export-deploy-day"]}
+{"name": "dahlia-mailer-port-old", "description": "dahlia mailer service port", "body": "The mailer service of project dahlia listens on port 4103.", "valid_until": "2000-01-01"}
+{"name": "dahlia-mailer-port", "description": "dahlia mailer service port after the move", "body": "The mailer service of project dahlia now listens on port 5103.", "links": ["supersedes: dahlia-mailer-port-old"]}
+{"name": "dahlia-mailer-deploy-day", "description": "dahlia mailer deploys on Fridays", "body": "Project dahlia ships the mailer service every Friday.", "links": ["contradicts: dahlia-mailer-deploy-freeze"]}
+{"name": "dahlia-mailer-deploy-freeze", "description": "dahlia mailer never ships before a weekend", "body": "Releases of dahlia mailer are frozen at the end of the week.", "links": ["contradicts: dahlia-mailer-deploy-day"]}
+{"name": "elm-scheduler-port-old", "description": "elm scheduler service port", "body": "The scheduler service of project elm listens on port 4104.", "valid_until": "2000-01-01"}
+{"name": "elm-scheduler-port", "description": "elm scheduler service port after the move", "body": "The scheduler service of project elm now listens on port 5104.", "links": ["supersedes: elm-scheduler-port-old"]}
+{"name": "elm-scheduler-deploy-day", "description": "elm scheduler deploys on Fridays", "body": "Project elm ships the scheduler service every Friday.", "links": ["contradicts: elm-scheduler-deploy-freeze"]}
+{"name": "elm-scheduler-deploy-freeze", "description": "elm scheduler never ships before a weekend", "body": "Releases of elm scheduler are frozen at the end of the week.", "links": ["contradicts: elm-scheduler-deploy-day"]}
+{"name": "fennel-billing-port-old", "description": "fennel billing service port", "body": "The billing service of project fennel listens on port 4105.", "valid_until": "2000-01-01"}
+{"name": "fennel-billing-port", "description": "fennel billing service port after the move", "body": "The billing service of project fennel now listens on port 5105.", "links": ["supersedes: fennel-billing-port-old"]}
+{"name": "fennel-billing-deploy-day", "description": "fennel billing deploys on Fridays", "body": "Project fennel ships the billing service every Friday.", "links": ["contradicts: fennel-billing-deploy-freeze"]}
+{"name": "fennel-billing-deploy-freeze", "description": "fennel billing never ships before a weekend", "body": "Releases of fennel billing are frozen at the end of the week.", "links": ["contradicts: fennel-billing-deploy-day"]}
+{"name": "ginger-search-port-old", "description": "ginger search service port", "body": "The search service of project ginger listens on port 4106.", "valid_until": "2000-01-01"}
+{"name": "ginger-search-port", "description": "ginger search service port after the move", "body": "The search service of project ginger now listens on port 5106.", "links": ["supersedes: ginger-search-port-old"]}
+{"name": "ginger-search-deploy-day", "description": "ginger search deploys on Fridays", "body": "Project ginger ships the search service every Friday.", "links": ["contradicts: ginger-search-deploy-freeze"]}
+{"name": "ginger-search-deploy-freeze", "description": "ginger search never ships before a weekend", "body": "Releases of ginger search are frozen at the end of the week.", "links": ["contradicts: ginger-search-deploy-day"]}
+{"name": "hazel-export-port-old", "description": "hazel export service port", "body": "The export service of project hazel listens on port 4107.", "valid_until": "2000-01-01"}
+{"name": "hazel-export-port", "description": "hazel export service port after the move", "body": "The export service of project hazel now listens on port 5107.", "links": ["supersedes: hazel-export-port-old"]}
+{"name": "hazel-export-deploy-day", "description": "hazel export deploys on Fridays", "body": "Project hazel ships the export service every Friday.", "links": ["contradicts: hazel-export-deploy-freeze"]}
+{"name": "hazel-export-deploy-freeze", "description": "hazel export never ships before a weekend", "body": "Releases of hazel export are frozen at the end of the week.", "links": ["contradicts: hazel-export-deploy-day"]}
+{"name": "iris-mailer-port-old", "description": "iris mailer service port", "body": "The mailer service of project iris listens on port 4108.", "valid_until": "2000-01-01"}
+{"name": "iris-mailer-port", "description": "iris mailer service port after the move", "body": "The mailer service of project iris now listens on port 5108.", "links": ["supersedes: iris-mailer-port-old"]}
+{"name": "iris-mailer-deploy-day", "description": "iris mailer deploys on Fridays", "body": "Project iris ships the mailer service every Friday.", "links": ["contradicts: iris-mailer-deploy-freeze"]}
+{"name": "iris-mailer-deploy-freeze", "description": "iris mailer never ships before a weekend", "body": "Releases of iris mailer are frozen at the end of the week.", "links": ["contradicts: iris-mailer-deploy-day"]}
+{"name": "juniper-scheduler-port-old", "description": "juniper scheduler service port", "body": "The scheduler service of project juniper listens on port 4109.", "valid_until": "2000-01-01"}
+{"name": "juniper-scheduler-port", "description": "juniper scheduler service port after the move", "body": "The scheduler service of project juniper now listens on port 5109.", "links": ["supersedes: juniper-scheduler-port-old"]}
+{"name": "juniper-scheduler-deploy-day", "description": "juniper scheduler deploys on Fridays", "body": "Project juniper ships the scheduler service every Friday.", "links": ["contradicts: juniper-scheduler-deploy-freeze"]}
+{"name": "juniper-scheduler-deploy-freeze", "description": "juniper scheduler never ships before a weekend", "body": "Releases of juniper scheduler are frozen at the end of the week.", "links": ["contradicts: juniper-scheduler-deploy-day"]}
+{"name": "kelp-billing-port-old", "description": "kelp billing service port", "body": "The billing service of project kelp listens on port 4110.", "valid_until": "2000-01-01"}
+{"name": "kelp-billing-port", "description": "kelp billing service port after the move", "body": "The billing service of project kelp now listens on port 5110.", "links": ["supersedes: kelp-billing-port-old"]}
+{"name": "kelp-billing-deploy-day", "description": "kelp billing deploys on Fridays", "body": "Project kelp ships the billing service every Friday.", "links": ["contradicts: kelp-billing-deploy-freeze"]}
+{"name": "kelp-billing-deploy-freeze", "description": "kelp billing never ships before a weekend", "body": "Releases of kelp billing are frozen at the end of the week.", "links": ["contradicts: kelp-billing-deploy-day"]}
+{"name": "laurel-search-port-old", "description": "laurel search service port", "body": "The search service of project laurel listens on port 4111.", "valid_until": "2000-01-01"}
+{"name": "laurel-search-port", "description": "laurel search service port after the move", "body": "The search service of project laurel now listens on port 5111.", "links": ["supersedes: laurel-search-port-old"]}
+{"name": "laurel-search-deploy-day", "description": "laurel search deploys on Fridays", "body": "Project laurel ships the search service every Friday.", "links": ["contradicts: laurel-search-deploy-freeze"]}
+{"name": "laurel-search-deploy-freeze", "description": "laurel search never ships before a weekend", "body": "Releases of laurel search are frozen at the end of the week.", "links": ["contradicts: laurel-search-deploy-day"]}
+{"name": "maple-export-port-old", "description": "maple export service port", "body": "The export service of project maple listens on port 4112.", "valid_until": "2000-01-01"}
+{"name": "maple-export-port", "description": "maple export service port after the move", "body": "The export service of project maple now listens on port 5112.", "links": ["supersedes: maple-export-port-old"]}
+{"name": "maple-export-deploy-day", "description": "maple export deploys on Fridays", "body": "Project maple ships the export service every Friday.", "links": ["contradicts: maple-export-deploy-freeze"]}
+{"name": "maple-export-deploy-freeze", "description": "maple export never ships before a weekend", "body": "Releases of maple export are frozen at the end of the week.", "links": ["contradicts: maple-export-deploy-day"]}
+{"name": "nettle-mailer-port-old", "description": "nettle mailer service port", "body": "The mailer service of project nettle listens on port 4113.", "valid_until": "2000-01-01"}
+{"name": "nettle-mailer-port", "description": "nettle mailer service port after the move", "body": "The mailer service of project nettle now listens on port 5113.", "links": ["supersedes: nettle-mailer-port-old"]}
+{"name": "nettle-mailer-deploy-day", "description": "nettle mailer deploys on Fridays", "body": "Project nettle ships the mailer service every Friday.", "links": ["contradicts: nettle-mailer-deploy-freeze"]}
+{"name": "nettle-mailer-deploy-freeze", "description": "nettle mailer never ships before a weekend", "body": "Releases of nettle mailer are frozen at the end of the week.", "links": ["contradicts: nettle-mailer-deploy-day"]}
+{"name": "olive-scheduler-port-old", "description": "olive scheduler service port", "body": "The scheduler service of project olive listens on port 4114.", "valid_until": "2000-01-01"}
+{"name": "olive-scheduler-port", "description": "olive scheduler service port after the move", "body": "The scheduler service of project olive now listens on port 5114.", "links": ["supersedes: olive-scheduler-port-old"]}
+{"name": "olive-scheduler-deploy-day", "description": "olive scheduler deploys on Fridays", "body": "Project olive ships the scheduler service every Friday.", "links": ["contradicts: olive-scheduler-deploy-freeze"]}
+{"name": "olive-scheduler-deploy-freeze", "description": "olive scheduler never ships before a weekend", "body": "Releases of olive scheduler are frozen at the end of the week.", "links": ["contradicts: olive-scheduler-deploy-day"]}
+{"name": "poppy-billing-port-old", "description": "poppy billing service port", "body": "The billing service of project poppy listens on port 4115.", "valid_until": "2000-01-01"}
+{"name": "poppy-billing-port", "description": "poppy billing service port after the move", "body": "The billing service of project poppy now listens on port 5115.", "links": ["supersedes: poppy-billing-port-old"]}
+{"name": "poppy-billing-deploy-day", "description": "poppy billing deploys on Fridays", "body": "Project poppy ships the billing service every Friday.", "links": ["contradicts: poppy-billing-deploy-freeze"]}
+{"name": "poppy-billing-deploy-freeze", "description": "poppy billing never ships before a weekend", "body": "Releases of poppy billing are frozen at the end of the week.", "links": ["contradicts: poppy-billing-deploy-day"]}
+{"name": "quince-search-port-old", "description": "quince search service port", "body": "The search service of project quince listens on port 4116.", "valid_until": "2000-01-01"}
+{"name": "quince-search-port", "description": "quince search service port after the move", "body": "The search service of project quince now listens on port 5116.", "links": ["supersedes: quince-search-port-old"]}
+{"name": "quince-search-deploy-day", "description": "quince search deploys on Fridays", "body": "Project quince ships the search service every Friday.", "links": ["contradicts: quince-search-deploy-freeze"]}
+{"name": "quince-search-deploy-freeze", "description": "quince search never ships before a weekend", "body": "Releases of quince search are frozen at the end of the week.", "links": ["contradicts: quince-search-deploy-day"]}
+{"name": "rowan-export-port-old", "description": "rowan export service port", "body": "The export service of project rowan listens on port 4117.", "valid_until": "2000-01-01"}
+{"name": "rowan-export-port", "description": "rowan export service port after the move", "body": "The export service of project rowan now listens on port 5117.", "links": ["supersedes: rowan-export-port-old"]}
+{"name": "rowan-export-deploy-day", "description": "rowan export deploys on Fridays", "body": "Project rowan ships the export service every Friday.", "links": ["contradicts: rowan-export-deploy-freeze"]}
+{"name": "rowan-export-deploy-freeze", "description": "rowan export never ships before a weekend", "body": "Releases of rowan export are frozen at the end of the week.", "links": ["contradicts: rowan-export-deploy-day"]}
+{"name": "sorrel-mailer-port-old", "description": "sorrel mailer service port", "body": "The mailer service of project sorrel listens on port 4118.", "valid_until": "2000-01-01"}
+{"name": "sorrel-mailer-port", "description": "sorrel mailer service port after the move", "body": "The mailer service of project sorrel now listens on port 5118.", "links": ["supersedes: sorrel-mailer-port-old"]}
+{"name": "sorrel-mailer-deploy-day", "description": "sorrel mailer deploys on Fridays", "body": "Project sorrel ships the mailer service every Friday.", "links": ["contradicts: sorrel-mailer-deploy-freeze"]}
+{"name": "sorrel-mailer-deploy-freeze", "description": "sorrel mailer never ships before a weekend", "body": "Releases of sorrel mailer are frozen at the end of the week.", "links": ["contradicts: sorrel-mailer-deploy-day"]}
+{"name": "thyme-scheduler-port-old", "description": "thyme scheduler service port", "body": "The scheduler service of project thyme listens on port 4119.", "valid_until": "2000-01-01"}
+{"name": "thyme-scheduler-port", "description": "thyme scheduler service port after the move", "body": "The scheduler service of project thyme now listens on port 5119.", "links": ["supersedes: thyme-scheduler-port-old"]}
+{"name": "thyme-scheduler-deploy-day", "description": "thyme scheduler deploys on Fridays", "body": "Project thyme ships the scheduler service every Friday.", "links": ["contradicts: thyme-scheduler-deploy-freeze"]}
+{"name": "thyme-scheduler-deploy-freeze", "description": "thyme scheduler never ships before a weekend", "body": "Releases of thyme scheduler are frozen at the end of the week.", "links": ["contradicts: thyme-scheduler-deploy-day"]}
