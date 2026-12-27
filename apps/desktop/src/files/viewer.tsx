@@ -104,6 +104,7 @@ export function Viewer({
   tabSize = 4,
   colours,
   check,
+  path,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -129,6 +130,8 @@ export function Viewer({
   colours?: Colours;
   /** Checks the text for the built-in problems. */
   check?: Check;
+  /** The path the check is told, so that `.vscode/` files allow comments; the name by default. */
+  path?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -177,8 +180,8 @@ export function Viewer({
 
   // Problems are shown for a file worth highlighting.
   useEffect(() => {
-    view.current?.dispatch({ effects: lint.reconfigure(highlight ? lintView(name, check) : []) });
-  }, [name, highlight, check]);
+    view.current?.dispatch({ effects: lint.reconfigure(highlight ? lintView(path ?? name, check) : []) });
+  }, [name, path, highlight, check]);
 
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {
