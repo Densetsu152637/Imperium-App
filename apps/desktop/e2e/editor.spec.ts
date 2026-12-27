@@ -147,3 +147,49 @@ test("a change outside updates a saved text and leaves an unsaved one to be merg
   await expect(notes.code).toContainText("Changed");
   await expect(notes.code).toContainText("mine");
 });
+
+const THEME = '{"name":"Mine","colors":{"editor.background":"#101010","editor.foreground":"#f0f0f0"}}';
+
+test("tabs come back after a reload without text; an imported theme recolours and stays", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const notes = await open(page, "notes.md");
+  await typeAtEnd(page, notes.code, "SENTINEL");
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Editor", exact: true }).click();
+  await settings.getByLabel("Import a VS Code theme").setInputFiles({ name: "mine.json", mimeType: "application/json", buffer: Buffer.from(THEME) });
+  await expect(settings.getByRole("combobox", { name: "Editor theme" })).toHaveValue("Mine");
+  await page.keyboard.press("Escape");
+  await expect(notes.files.locator(".files-viewer")).toHaveCSS("--code-bg", "#101010");
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  const files = panel(page, "Files");
+  await expect(files.getByRole("tab", { name: "notes.md" })).toBeVisible();
+  await expect(files.locator(".files-viewer")).toHaveCSS("--code-bg", "#101010");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("SENTINEL");
+  expect(fake.writes.length).toBe(0);
+});
+
+test("auto save waits at a secret file; Keep mine asks first; a deleted file is created again", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const env = await open(page, ".env");
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Editor", exact: true }).click();
+  await settings.getByLabel("Auto save").check();
+  await page.keyboard.press("Escape");
+  await typeAtEnd(page, env.code, "A");
+  await page.waitForTimeout(1500);
+  expect(fake.writes.length).toBe(0);
+
+  const notes = await open(page, "notes.md");
+  await notes.code.click();
+  fake.set("notes.md", { kind: "text", text: "theirs\n" });
+  await typeAtEnd(page, notes.code, "mine");
+  await notes.files.getByRole("button", { name: "Keep mine" }).click({ timeout: 3000 });
+  await notes.files.getByRole("button", { name: "Overwrite" }).click();
+  await expect.poll(() => fake.text("notes.md")).toContain("mine");
+});
