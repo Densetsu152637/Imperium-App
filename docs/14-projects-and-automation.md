@@ -74,6 +74,22 @@ in an owned worktree, or a failed removal, leaves the environment in place. Temp
 removed only when empty. A temporary environment's automatic deletion keeps, and logs, anything
 holding work or ignored files.
 
+**Creating an owned worktree.** `environments.create_worktree` (`repository`, `branch`, and
+optionally `base`, `id` or `session_id`) is called by the daemon's MCP server
+([`create_worktree`](20-claude-harness.md#environments-and-session-files)). It asks nothing, so
+only a process of the user's own on the local socket may call it. The repository must be one an
+environment folder is or contains. The daemon derives the path, never the caller: the
+environment's `worktree_dir`, else the user's `worktrees.location` (the cascade is environment,
+then user settings; project and environment `config.toml` files cannot set it). It is refused when
+`worktrees.mode` is `off`, when neither `worktree_dir` nor `worktrees.location` (or
+`sessions.worktree_dir`) is set explicitly, when an `environment_add_folder` deny rule or the
+protected-folder list covers the path (the daemon's own `<data>/worktrees` excepted), when a link
+or junction stands on the way, and at `worktrees.max_worktrees` or `worktrees.max_disk_gb`. An
+existing branch is checked out, and one checked out elsewhere is refused. The worktree becomes a
+folder of that environment (no new environment) and is recorded as owned; a branch that existed
+before is not recorded, so deleting the environment keeps it. A running session does not gain
+the folder; sessions started afterwards do.
+
 The daemon deletes a temporary environment when no session in it is left that is neither archived
 nor deleted: when its last session is archived (`session.control` `archive`, the harness's
 `end_session`, the idle auto-archive) or deleted, and, for a daemon that ended first, once at

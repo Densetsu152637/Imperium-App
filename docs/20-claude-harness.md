@@ -106,6 +106,7 @@ it and let it expire. A request not received by the daemon cannot consume it.
 | `end_session` | Finishes a task: archives a session this connection started (`session.control` `archive`). When it was the last live session in a [temporary environment](14-projects-and-automation.md#temporary-environments-implemented) the daemon deletes the environment's record (never its folders); the result says `environment_removed`. |
 | `create_environment` | Creates a temporary environment (`name`, `folders`, optional `model`); see [below](#environments-and-session-files). |
 | `add_environment_folder` | Asks to add an existing folder to an environment (`environment`, `folder`, optional `wait_timeout_s`). A request, not a change: the daemon refuses system folders, the home folder, credential stores and its own data, applies it when an `environment_add_folder` allow rule covers the folder, and otherwise asks the user in the app. Replies `applied`, `unchanged`, `pending` (with `approval_id`; applied later when the user approves) or `denied`. The harness cannot approve it. See [`environments.request_folder`](14-projects-and-automation.md#environments-implemented). |
+| `create_worktree` | Makes a worktree of a repository an environment holds and adds it as an owned folder. See [environments and session files](#environments-and-session-files). |
 | `add_environment_memory` | Asks to write an entry into an environment's `Memory.md` (`environment`, `name`, `description`, `type`, `body`, optional `wait_timeout_s`), under `memory.write.environment` (`ask` shows the user the whole entry). Same replies. |
 | `list_session_files` | Lists a folder of a session this connection started (`session_id`, `root?`, `path?`). |
 | `read_session_file` | Reads a text file of a session this connection started (`session_id`, `path`, `root?`, `max_bytes?`), framed as untrusted. |
@@ -284,6 +285,14 @@ own rules allow (an `environment_add_folder` allow rule, `memory.write.environme
 and otherwise queues an approval that only the user answers in the app. A `pending` reply
 carries the `approval_id`; the change is applied when the user approves, and `list_environments`
 shows it. `wait_timeout_s` makes the call wait for the answer. Changes are logged by the daemon.
+
+`create_worktree` (`repository`, `branch`, optional `base`, `environment`, `session_id`) makes a
+git worktree of a repository the environment already holds, in the folder the daemon derives, and
+adds it to that environment as a folder it owns. It takes no path and asks no approval; a
+`session_id` must be one this connection started and only picks the environment. The harness has
+no tool to delete, keep or force-remove a worktree: that is the user's, in the app. The refusals
+are listed under
+[what an environment owns](14-projects-and-automation.md#environments-implemented).
 
 `list_session_files` and `read_session_file` read through the daemon's read-only `files.list`
 and `files.read`, which confine every path to the session's own folders (canonicalised, no
