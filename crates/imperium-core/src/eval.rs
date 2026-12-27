@@ -18,6 +18,7 @@ pub(crate) mod scored_suite;
 pub mod suite;
 mod task_scope;
 mod throwaway;
+pub mod trace;
 pub(crate) mod variant;
 mod workflow;
 
