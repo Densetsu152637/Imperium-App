@@ -3,6 +3,7 @@
 // to; outside it they are ordinary calls.
 
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { NEEDS_DESKTOP, NOT_CONNECTED, attachToSession, callAsUser, callGated, makeUserCaller, refusedOutsideApp, turnCallerFor, userCaller, wideningCaller, withAttachedDaemon } from "../src/daemon/userCall.ts";
@@ -258,4 +259,19 @@ test("a widening call goes on the window's own connection only when that daemon 
   assert.equal(wideningCaller(server), server);
   assert.equal(wideningCaller(connected(false)), userCaller);
   assert.equal(wideningCaller({ call: server.call } as never), userCaller);
+});
+
+test("every user-only method the app sends is one the native command makes", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const list = (text: string, from: string) => [...text.slice(text.indexOf(from), text.indexOf("\n];", text.indexOf(from))).matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]);
+  const userOnly = [...list(read("../../../crates/imperium-core/src/rpc/access.rs"), "USER_ONLY_METHODS"), "phone.devices"];
+  const made = new Set(list(read("../src-tauri/src/runtime_call.rs"), "const METHODS"));
+  const sent = readdirSync(new URL("../src/", import.meta.url), { recursive: true })
+    .map(String)
+    .filter((file) => /\.tsx?$/.test(file))
+    .map((file) => read(`../src/${file.replaceAll("\\", "/")}`))
+    .join("\n");
+  // The editor's `lang.*` calls go through `lang_request`, which keeps its own list.
+  const missing = userOnly.filter((name) => !name.startsWith("lang.") && sent.includes(`"${name}"`) && !made.has(name));
+  assert.deepEqual(missing, []);
 });
