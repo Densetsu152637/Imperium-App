@@ -61,12 +61,30 @@ pub fn approvals(data_dir: &Path) -> Approvals {
     read().unwrap_or_default()
 }
 
+/// The Ratio package name of a pack's package name: `triage-ci` is `triage_ci`, as a Ratio
+/// package name holds identifiers only. A manifest and `pack:<pack>/<package>` keep the pack's
+/// own spelling.
+fn ratio_name(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+/// The entry file of the package whose Ratio name is `name`; none when two of the pack's names
+/// spell it, so that neither stands in for the other.
+fn entry<'a>(pack: &'a PackSource, name: &str) -> Option<&'a str> {
+    let mut found = pack
+        .packages
+        .iter()
+        .filter(|(listed, _)| ratio_name(listed) == name);
+    let (_, entry) = found.next()?;
+    found.next().is_none().then_some(entry.as_str())
+}
+
 /// The folder and entry file of `package`; refused when a link leads out of the pack.
 fn disk(pack: &PackSource, name: &PackageName) -> Result<Option<DiskPackage>, RegistryError> {
-    let Some(entry) = pack.packages.get(name.as_str()) else {
+    let Some(entry) = entry(pack, name.as_str()) else {
         return Ok(None);
     };
-    let (folder, file) = entry.rsplit_once('/').unwrap_or(("", entry.as_str()));
+    let (folder, file) = entry.rsplit_once('/').unwrap_or(("", entry));
     let mut root = pack.root.clone();
     for part in folder.split('/').filter(|part| !part.is_empty()) {
         if part == "." || part == ".." || part.contains(['\\', ':']) {
@@ -114,14 +132,18 @@ impl Registry for PackRegistry<'_> {
 /// Compiles one package of `pack`, approved or not.
 fn compile_package(pack: &PackSource, name: &str) -> Result<Resolved, String> {
     let spec = format!("pack:{}/{name}", pack.pack);
-    let parsed = PackageName::parse(name).map_err(|e| format!("`{spec}`: {e:?}"))?;
+    if !pack.packages.contains_key(name) {
+        return Err(format!("no package `{spec}`"));
+    }
+    let word = ratio_name(name);
+    let parsed = PackageName::parse(&word).map_err(|e| format!("`{spec}`: {e:?}"))?;
     let folder = disk(pack, &parsed)
         .map_err(|_| format!("`{spec}` is reached through a link or outside its pack"))?
         .ok_or_else(|| format!("no package `{spec}`"))?
         .root;
     compiled(
         &PackRegistry(pack),
-        &format!("user:{name}"),
+        &format!("user:{word}"),
         "pack",
         Some(folder),
     )
@@ -356,5 +378,42 @@ mod tests {
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].contains("pack:demo/broken"), "{}", failed[0]);
         assert!(describe("pack:demo/broken", &sources).is_none());
+    }
+
+    #[test]
+    fn every_name_the_bundled_pack_lists_is_a_package_that_is_checked() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
+        let manifest = bundled("imperium-workflow.toml");
+        let packages: BTreeMap<String, String> = manifest
+            .split_once("[ratio.packages]")
+            .expect("the bundled pack lists packages")
+            .1
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, entry)| {
+                let bare = |text: &str| text.trim().trim_matches('"').to_owned();
+                (bare(name), bare(entry))
+            })
+            .collect();
+        assert!(packages.contains_key("triage-ci"), "{packages:?}");
+        let source = PackSource {
+            pack: "imperium-doctrine".to_owned(),
+            root,
+            packages,
+        };
+        let failed: Vec<String> = every(&Sources::none().with_packs([source], Approvals::new()))
+            .into_iter()
+            .filter_map(|(_, result)| result.err())
+            .collect();
+        // Each name reaches its source: what still fails does so in the Ratio check, not on
+        // the name. (The pinned `research` source itself does not pass Ratio 0.12.0.)
+        assert!(
+            failed
+                .iter()
+                .all(|why| why.contains("does not pass `ratio check`")),
+            "{failed:#?}"
+        );
     }
 }
