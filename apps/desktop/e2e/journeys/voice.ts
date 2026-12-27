@@ -71,6 +71,7 @@ export const J22: Journey = {
     await expect(settings).toBeVisible();
     // Another personality brings its own voice: the request names it.
     await choose(page, settings, "Personality", /Yoda/);
+    await expect(settings.getByRole("combobox", { name: "Personality", exact: true })).toContainText("Yoda");
     await settings.getByRole("button", { name: "Preview the personality voice" }).press("Enter");
     await expect.poll(() => daemon.called<VoiceSpeakParams>("voice.speak").at(-1)?.personality).toBe("yoda");
     await page.keyboard.press("Escape");
