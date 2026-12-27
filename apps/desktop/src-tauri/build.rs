@@ -49,6 +49,8 @@ fn main() {
             "files_write",
             "projects_trust",
             "projects_untrust",
+            "lang_resume",
+            "lang_keep_paused",
             "mod_load_trusted",
             "reveal_file",
             "window_glass",

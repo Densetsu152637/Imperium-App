@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use imperium_client::{Client, ClientError};
 use imperium_protocol::methods::{
-    FilesWrite, FilesWriteParams, FilesWriteResult, Method, ModList, ModListParams,
-    ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
+    FilesWrite, FilesWriteParams, FilesWriteResult, LangKeepPaused, LangProjectParams, LangResume,
+    Method, ModList, ModListParams, ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -175,10 +175,15 @@ impl FileRelay {
         &self,
         path: String,
     ) -> Result<(), Refusal> {
+        self.user_call::<M>(ProjectTrustParams { path }).await
+    }
+
+    /// Sends one of the user's own project calls, past the same mod check.
+    async fn user_call<M: Method>(&self, params: M::Params) -> Result<(), Refusal> {
         let mut session = self.daemon.connect().await?;
         let mods = ask::<ModList>(session.as_mut(), ModListParams {}, MODS_TIMEOUT).await?;
         self.latch.judge(&mods)?;
-        ask::<M>(session.as_mut(), ProjectTrustParams { path }, WRITE_TIMEOUT).await?;
+        ask::<M>(session.as_mut(), params, WRITE_TIMEOUT).await?;
         Ok(())
     }
 }
@@ -224,6 +229,38 @@ pub async fn projects_untrust<R: Runtime>(
 ) -> Result<(), Refusal> {
     relay.gate(&window, request.headers(), &guard, &daemon)?;
     relay.project::<ProjectsUntrust>(path).await
+}
+
+/// The user accepts a paused project's changed files: its language servers may start again.
+#[tauri::command]
+pub async fn lang_resume<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay
+        .user_call::<LangResume>(LangProjectParams { path })
+        .await
+}
+
+/// The user leaves a project's language servers paused.
+#[tauri::command]
+pub async fn lang_keep_paused<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay
+        .user_call::<LangKeepPaused>(LangProjectParams { path })
+        .await
 }
 
 #[cfg(test)]

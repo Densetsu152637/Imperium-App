@@ -75,3 +75,9 @@ What changed
 3. F8 moves to the next problem, Shift-F8 to the previous one, Ctrl/Cmd-Shift-M opens the list.
 4. No language server starts for this, and no project trust is needed.
 
+
+## Paused language servers
+
+When files that decide what a language server runs change, a notice names the project and the
+files. **Resume** accepts them and starts the servers again; **Keep paused** closes the notice and
+leaves them stopped. Only the desktop app can answer.
