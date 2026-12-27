@@ -449,7 +449,8 @@ for base in experimental main; do
 done
 
 # The protocol check: a pull request into a release train that touches Rust code or the generated
-# types, never a documentation or web change, and not the train's own pull request (full suites).
+# types, never a documentation or web change, and always on the train's own pull request: node pull
+# requests start no CI, and only this mode removes the generated types before comparing them.
 protocol() { # protocol <diff base> <base ref> <head ref>
   DIFF_BASE="$1" BASE_REF="$2" HEAD_REF="$3" bash "$here/detect-train.sh" coverage |
     sed -n 's/^protocol=//p'
@@ -467,8 +468,10 @@ done
 expect "a missing diff runs the protocol check" true "$(protocol "" release/0.2.545 node)"
 expect "an unreadable diff runs the protocol check" true \
   "$(protocol 0000000000000000000000000000000000000000 release/0.2.545 node)"
-expect "the train's own pull request does not run the light protocol check" false \
-  "$(protocol "" main release/0.2.545)"
+for base in experimental main; do
+  expect "a release train into $base runs the protocol check" true "$(protocol "" "$base" release/0.2.545)"
+  expect "a direct pull request into $base leaves it to the Rust suite" false "$(protocol "" "$base" node)"
+done
 before="$(git rev-parse HEAD)"
 git mv crates/imperium-limits/src/lib.rs docs/old-limits.md
 git commit -qm "move a security path"
@@ -538,6 +541,18 @@ expect "the bundle check re-runs on a base change" true "$(
   grep -qF -- '    types: [opened, synchronize, reopened, ready_for_review, edited]' \
     "$here/../../.github/workflows/bundle-check.yml" && echo true || echo false
 )"
+# A pull request into a release train starts no hosted CI; one moved out of the train does.
+for workflow in ci bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$file")"
+  expect "$workflow.yml ignores pull requests into a release train" true "$(
+    grep -qF -- "    branches-ignore: ['release/**']" <<< "$trigger" && echo true || echo false
+  )"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
 full="steps.train.outputs.full == 'true' || "
 expect "ci.yml takes light and full from the branches alone" true \
   "$(wired 'bash scripts/ci/detect-train.sh coverage >> "$GITHUB_OUTPUT"')"

@@ -5,7 +5,8 @@ name: Bundle check
 # pull request instead of on the next push to experimental. No signing secrets are passed.
 #
 # The doctrine-pack job holds policy/imperium-doctrine to the Doctrine commit its PINNED file names.
-# It compiles nothing, so it also runs on drafts and on pull requests into a release train.
+# It compiles nothing, so it also runs on drafts. Nothing here runs on a pull request into a release
+# train: the train's own pull request does.
 #
 # On a pull request into experimental it builds the two x86-64 bundles (Linux and Windows): the
 # owner's merge rule of 2026-12-20 puts release builds after the merge, and the Experimental
@@ -14,6 +15,7 @@ name: Bundle check
 # Draft pull requests build nothing.
 on:
   pull_request:
+    branches-ignore: ['release/**']
     # edited: a base change, such as leaving a release train, builds the bundles the new base needs.
     types: [opened, synchronize, reopened, ready_for_review, edited]
     paths:
@@ -77,7 +79,8 @@ jobs:
         run: bash scripts/ci/check-doctrine-pack.sh .doctrine-pinned
 
   build:
-    # A pull request into a release train builds nothing: the train's own pull request does.
+    # The release/ condition also keeps a manual run's expression simple; pull requests into a
+    # release train never start this workflow (branches-ignore).
     if: >-
       github.event.pull_request.draft != true &&
       (github.event_name == 'workflow_dispatch' || !startsWith(github.base_ref, 'release/'))

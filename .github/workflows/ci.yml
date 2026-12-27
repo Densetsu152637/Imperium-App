@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    branches-ignore: ['release/**']
     # ready_for_review starts the full run of a draft (a draft runs detect, lint and docs only); a
     # label change re-runs it, so the `security` label (Windows and Linux both required) takes effect.
     # edited re-runs it on a base change, so a pull request moved out of a release train is gated for

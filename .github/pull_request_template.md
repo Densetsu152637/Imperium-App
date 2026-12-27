@@ -11,7 +11,7 @@ Fixes #
 
 ## Kind
 
-<!-- Tick one box and delete the other. Release-train policy: a node PR into the current `release/<version>` train needs its fast checks green before merge into the train (`detect`, `docs`, `workflows` and `lint` in `ci.yml`); CI may run more. A train PR into the integration branch `experimental` needs the full suite green on the train head (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`). -->
+<!-- Tick one box and delete the other. Release-train policy: a node pull request into `release/<version>` starts no hosted CI, and the train's own pull request runs the full tests; a push of a release branch starts and publishes nothing. A train PR into the integration branch `experimental` needs the full suite green on the train head (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`). -->
 
 - [ ] Node PR into the current `release/<version>` train
 - [ ] Train PR into the integration branch `experimental`

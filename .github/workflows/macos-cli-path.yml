@@ -2,6 +2,9 @@ name: macOS CLI PATH
 
 on:
   pull_request:
+    # edited: a pull request moved out of a release train starts this for its new base.
+    types: [opened, synchronize, reopened, edited]
+    branches-ignore: ['release/**']
     paths:
       - .github/workflows/macos-cli-path.yml
       - apps/desktop/src-tauri/macos/**
