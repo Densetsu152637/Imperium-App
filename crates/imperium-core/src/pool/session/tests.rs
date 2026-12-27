@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
-use imperium_api::{Completion, FunctionCall, ToolCall};
+use imperium_api::{FunctionCall, ToolCall};
+use imperium_models::Completion;
 
 use super::super::infer::Deltas;
 use super::*;

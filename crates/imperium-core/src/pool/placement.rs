@@ -37,7 +37,7 @@ fn unfit(candidate: &Candidate, model: &str) -> Option<String> {
     let Some(report) = &candidate.report else {
         return Some("it is not connected".into());
     };
-    if !report.available || report.load != PoolWorkerLoad::Idle {
+    if !report.available || report.load != PoolWorkerLoad::Quiet {
         let reason = report.reason.as_deref().unwrap_or("it is busy");
         return Some(format!(
             "it takes no work now ({})",
@@ -211,7 +211,7 @@ mod tests {
                 memory_mb: 32_000,
                 gpus: Vec::new(),
                 models: models.iter().map(ToString::to_string).collect(),
-                load: PoolWorkerLoad::Idle,
+                load: PoolWorkerLoad::Quiet,
                 available: true,
                 reason: None,
                 offered_models: vec!["m".into()],

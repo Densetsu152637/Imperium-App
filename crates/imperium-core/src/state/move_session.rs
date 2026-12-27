@@ -493,7 +493,7 @@ impl DaemonState {
     }
 
     /// The session's record as it is on disk.
-    fn session_record(&self, id: &str) -> Option<Value> {
+    pub(crate) fn session_record(&self, id: &str) -> Option<Value> {
         std::fs::read_to_string(self.meta_path(id))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())

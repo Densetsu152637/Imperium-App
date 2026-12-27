@@ -604,6 +604,8 @@ impl RatioHost {
             });
         }
         Ok(entry)
+    }
+
     /// `meta.evaluate`: the held-out totals of one candidate of this session, against the
     /// suite the user pinned. The candidate is named by its handle only.
     fn evaluate_candidate(&self, op: &Operation) -> HostFuture<Result<Value, HostError>> {

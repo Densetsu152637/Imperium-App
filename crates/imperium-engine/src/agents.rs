@@ -254,6 +254,7 @@ fn add(total: &mut TokenUsage, usage: &TokenUsage) {
 
 fn new_record(id: &str, parent: Option<String>, role: &str, task: &str, model: &str) -> Record {
     Record {
+        pool: None,
         summary: AgentSummary {
             agent_id: id.to_string(),
             parent,

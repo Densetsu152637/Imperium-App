@@ -458,7 +458,11 @@ fn describe_agent(agent: &EnvironmentAgent) -> String {
             crate::initiative::plain(&agent.role)
         ));
     }
-    if let Some(waiting) = &agent.status.waiting_item {
+    if let Some(waiting) = agent
+        .status
+        .as_ref()
+        .and_then(|status| status.waiting_item.as_ref())
+    {
         text.push_str(&format!(
             "    waiting for you: {} {}\n",
             crate::initiative::plain(&waiting.item_id),

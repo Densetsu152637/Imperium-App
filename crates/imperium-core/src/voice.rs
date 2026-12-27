@@ -30,7 +30,7 @@ const MODEL_NAME: &str = "whisper";
 
 /// Whether dictation stays on this computer: `local`, or `auto` with no `[media.transcription]`.
 /// A hosted endpoint is used only when the user named it, and then only after consent.
-pub(crate) fn runs_locally(settings: &Effective) -> bool {
+pub(crate) fn runs_locally(settings: &imperium_config::Settings) -> bool {
     match settings.voice.transcription {
         VoiceTranscription::Local => true,
         VoiceTranscription::Hosted => false,
@@ -86,6 +86,14 @@ pub(crate) struct SpeechSlot {
     pub(crate) server: Option<Arc<SpeechServer>>,
     /// Given from outside (tests): never rebuilt from the settings.
     pub(crate) fixed: bool,
+}
+
+impl std::fmt::Debug for SpeechSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpeechSlot")
+            .field("fixed", &self.fixed)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Rebuilding happens one at a time, so two recordings do not start two servers.

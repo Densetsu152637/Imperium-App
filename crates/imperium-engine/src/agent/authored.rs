@@ -328,8 +328,6 @@ impl Agent {
             tool_specs,
             secrecy: self.workspace.permissions().secrecy().cloned(),
             workflow: self.shared.controls.workflow.get().cloned(),
-            // A harness the model wrote evaluates nothing.
-            evaluation: None,
             throwaway_commands: matches!(
                 self.workspace.sandbox(),
                 imperium_tools::Sandbox::Throwaway(_)

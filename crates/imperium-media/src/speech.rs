@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::{MediaError, Service, TIMEOUT, authorized, refuse_redirect, service_error};
 
 /// The spoken audio and the file extension of its format.
+#[derive(Debug)]
 pub struct Speech {
     pub bytes: Vec<u8>,
     pub extension: &'static str,

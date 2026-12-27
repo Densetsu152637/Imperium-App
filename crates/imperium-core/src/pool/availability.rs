@@ -122,7 +122,6 @@ fn judge(
     }
 }
 
-use crate::DaemonState;
 
 #[cfg(test)]
 mod tests {

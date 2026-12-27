@@ -20,7 +20,7 @@ use imperium_api::{
 use imperium_policy::browser_sites::site_of;
 use imperium_policy::permissions::{CallKind, Target, safety_floor};
 use imperium_protocol::methods::BrowserAction;
-use imperium_protocol::methods::browser_sites::BrowserSiteDecision;
+use imperium_protocol::methods::BrowserSiteDecision;
 use imperium_tools::plain_path;
 use serde::Deserialize;
 use serde_json::json;

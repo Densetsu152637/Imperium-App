@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pool-indicator"
+description = "Enables the pool_indicator command without any pre-configured scope."
+commands.allow = ["pool_indicator"]
+
+[[permission]]
+identifier = "deny-pool-indicator"
+description = "Denies the pool_indicator command without any pre-configured scope."
+commands.deny = ["pool_indicator"]

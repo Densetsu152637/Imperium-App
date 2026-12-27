@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use imperium_policy::browser_sites::{blocked, covers, normalize_pattern, site_of};
-use imperium_protocol::methods::browser_sites::{BrowserSiteDecision, BrowserSiteGrant};
+use imperium_protocol::methods::{BrowserSiteDecision, BrowserSiteGrant};
 use serde::{Deserialize, Serialize};
 
 /// The grants file's name in the data folder.

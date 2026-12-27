@@ -160,7 +160,7 @@ impl Agent {
         });
         let offer = placer
             .offer(RemoteAsk {
-                worker: id,
+                worker: id.clone(),
                 model,
                 project: root,
                 guarded,

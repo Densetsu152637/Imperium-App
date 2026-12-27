@@ -54,6 +54,9 @@ async fn a_thought_cannot_write_run_or_delegate() {
     let project = tempfile::tempdir().unwrap();
     let journal = tempfile::tempdir().unwrap();
     let workspace = Workspace::new(project.path()).unwrap();
+    workspace
+        .permissions()
+        .set_mode(imperium_api::PermissionMode::Plan);
     let session = Session::spawn_with(
         SessionConfig {
             model: Some(common::openai_model("m", url)),
@@ -61,9 +64,9 @@ async fn a_thought_cannot_write_run_or_delegate() {
             ..common::session_config("thought".into(), workspace, journal.path().join("s.jsonl"))
         },
         SessionOptions {
-            permission_mode: Some(imperium_api::PermissionMode::Plan),
             headless: true,
             root_agent: Some(AgentDef {
+                machine: None,
                 name: "thought-evaluation".into(),
                 description: String::new(),
                 tools: None,

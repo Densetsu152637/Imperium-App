@@ -4088,7 +4088,6 @@ fn answer_site(
     };
     provider.site_answered(pattern, answer);
 }
-}
 
 #[cfg(test)]
 mod media_notice_tests {

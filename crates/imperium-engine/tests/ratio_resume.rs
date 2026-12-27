@@ -23,7 +23,7 @@ use serde_json::json;
 use tokio::runtime::Runtime;
 
 /// `mark` returns at once; `held` never does.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Tools {
     marks: AtomicUsize,
     held: AtomicUsize,

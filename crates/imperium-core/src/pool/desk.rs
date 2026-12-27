@@ -390,7 +390,7 @@ impl Desk {
             load: if hello.status.unavailable == Some(PoolUnavailable::Busy) {
                 PoolWorkerLoad::Busy
             } else {
-                PoolWorkerLoad::Idle
+                PoolWorkerLoad::Quiet
             },
             available: hello.status.unavailable.is_none(),
             reason: hello.status.unavailable.map(|reason| {

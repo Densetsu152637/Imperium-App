@@ -196,6 +196,7 @@ async fn run(body: &str, report: Value, mode: PermissionMode) -> Seen {
     let mut extensions = imperium_extensions::Extensions::default();
     // The agent file `std:workflow` names for the `implementer` profile.
     extensions.agents.push(imperium_extensions::AgentDef {
+        machine: None,
         name: "doctrine:implementer".into(),
         description: "implements".into(),
         tools: None,

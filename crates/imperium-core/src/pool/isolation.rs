@@ -36,10 +36,13 @@ pub(super) enum Isolation {
 
 /// The `pool` cap: half of this computer's memory and cores.
 fn half() -> (u64, usize) {
-    let mut system = sysinfo::System::new();
-    system.refresh_memory();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    (system.total_memory() / 2, (cores / 2).max(1))
+    // Unreadable memory gives no memory to the pool.
+    let memory = sysinfo::System::new().map_or(0, |mut system| {
+        system.refresh_memory();
+        system.total_memory()
+    });
+    (memory / 2, (cores / 2).max(1))
 }
 
 fn has_image(runtime: &str, image: &str) -> bool {
@@ -159,6 +162,7 @@ impl Commands for Sandboxed {
                 disk_total_bytes: Some(DISK),
                 capture: true,
                 label: "pool-walk".to_string(),
+                ..ExecOptions::default()
             };
             match execute(&self.limits, self.backend.as_ref(), &spec, &options).await {
                 Ok(done) if done.exit_code() == 0 => Ok(done.stdout),
@@ -194,6 +198,7 @@ impl Commands for Sandboxed {
                 disk_total_bytes: Some(DISK),
                 capture: true,
                 label: "pool".to_string(),
+                ..ExecOptions::default()
             };
             match execute(&self.limits, self.backend.as_ref(), &spec, &options).await {
                 Ok(done) => {

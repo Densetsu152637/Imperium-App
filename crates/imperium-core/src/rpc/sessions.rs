@@ -5,7 +5,7 @@ use crate::attachments::uploads::{
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::methods::browser_sites::{
+use imperium_protocol::methods::{
     BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
 };
 use imperium_protocol::session::{

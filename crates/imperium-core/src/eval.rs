@@ -161,6 +161,7 @@ struct Asks {
 /// no agent and write nothing.
 pub(crate) fn tool_less_agent() -> imperium_extensions::AgentDef {
     imperium_extensions::AgentDef {
+        machine: None,
         name: "thought-evaluation".into(),
         description: String::new(),
         tools: None,

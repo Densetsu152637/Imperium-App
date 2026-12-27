@@ -382,7 +382,7 @@ impl Candidates {
             let mine = record.session == self.session;
             let other = Mutex::new(CandidateStore::new(SessionKey::new(self.key)));
             let store = if mine { &self.store } else { &other };
-            match propose(store, &record.tool, &record.inputs, targets) {
+            match propose(store, &record.tool, &record.inputs, targets, &|_| {}) {
                 Ok((id, checked))
                     if checked.base_closure == record.base_closure
                         && checked.source_hash == record.source_hash =>

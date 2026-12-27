@@ -331,7 +331,7 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
-        self.sessions.forget(id);
+        self.sessions.forget(id, &every_task());
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -347,7 +347,7 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
-            self.sessions.forget(&peer.id);
+            self.sessions.forget(&peer.id, &every_task());
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }
@@ -732,5 +732,13 @@ mod tests {
         assert!(!pool.heard(0, &peer.id, PoolRight::Serves, news));
         let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
         assert!(peer.addresses.is_empty());
+    }
+}
+
+/// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
+fn every_task() -> imperium_protocol::methods::PoolTaskRef {
+    imperium_protocol::methods::PoolTaskRef {
+        task_id: String::new(),
+        epoch: 0,
     }
 }

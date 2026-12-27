@@ -193,7 +193,7 @@ mod tests {
             (shown.digest, shown.blocked),
             (None, vec!["not evaluated".to_owned()])
         );
-        assert!(start(&paths, &secrets, None, &id).is_err());
+        assert!(prepare(&paths, &secrets, None, &id).is_err());
         assert!(evidence(&paths, &secrets, None, "other").is_err());
 
         Record {

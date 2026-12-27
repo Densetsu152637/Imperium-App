@@ -2191,17 +2191,6 @@ impl DaemonState {
                             options.environment_id.as_deref(),
                         )
                     }),
-                // An evaluation session is given no runner (code mode there waits for the
-                // throwaway sandbox); for the rest, a runner exists only when code mode is on or
-                // `auto` and the worker is installed beside the daemon.
-                script: match &eval {
-                    Some(_) => None,
-                    None => crate::code_mode::runner(
-                        &self.paths,
-                        &self.workspaces_root(),
-                        &self.settings().harness,
-                    ),
-                },
                 // `read_gate` exists only with the engine's `testing` feature.
                 ..imperium_engine::SessionOptions::default()
             },

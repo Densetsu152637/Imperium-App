@@ -57,7 +57,7 @@ const READS: [&str; 15] = [
 
 /// The agent's own tools that change something outside the conversation, or run a program: with an
 /// ask rule they are tools that would ask, which plan mode refuses.
-const CHANGES: [&str; 16] = [
+const CHANGES: [&str; 21] = [
     "run_script",
     "spawn_agent",
     "run_board",
