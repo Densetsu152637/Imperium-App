@@ -26,6 +26,7 @@ use imperium_engine::{RunNow, Session, Waited, wait_for_quiet};
 use imperium_protocol::methods::{
     SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleNotify, ScheduleOrigin,
     ScheduleRow, ScheduleRunRecord, ScheduleRunRef, ScheduleTask, ScheduleTaskFields,
+    WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
 use tokio::sync::Notify;
 
@@ -324,6 +325,7 @@ impl Scheduler {
                     action: match &entry.settings.action {
                         action if action.prompt.is_some() => "prompt".into(),
                         action if action.agent.is_some() => "agent".into(),
+                        action if action.workflow.is_some() => "workflow".into(),
                         _ => "command".into(),
                     },
                     project: entry.settings.action.project.display().to_string(),
@@ -1103,6 +1105,61 @@ async fn act(
         return match run_command(command, &dir, environment, timeout).await {
             Ok((ok, output)) => (ok, output, None),
             Err(error) => (false, error, None),
+        };
+    }
+    if let Some(workflow) = &action.workflow {
+        let Some(env) = &environment else {
+            return (false, "a workflow needs an environment".into(), None);
+        };
+        // The entry's approval does not cover a package's source, so only the user's own and
+        // the shipped ones run: a project's copy could change under it.
+        let own = daemon.workflow_package_hash(&workflow.name, None);
+        if own.is_err() || own != daemon.workflow_package_hash(&workflow.name, Some(&env.id)) {
+            let why = "a [[schedules]] entry runs a std package or one of your own";
+            return (false, why.into(), None);
+        }
+        let params = WorkflowsRunParams {
+            workflow: workflow.name.clone(),
+            args: workflow.args.clone(),
+            environment_id: Some(env.id.clone()),
+            hosted_strong: workflow.hosted_strong,
+            limits: Some(WorkflowLimits {
+                limit: None,
+                max_agents: workflow.max_agents,
+                budget_tokens: None,
+                wall_seconds: Some(timeout.as_secs()),
+            }),
+            ..WorkflowsRunParams::default()
+        };
+        let options = SessionOptions {
+            background: true,
+            unattended: true,
+            run_now,
+            schedule: Some(ScheduleRunRef {
+                task_id: settings.id.clone(),
+                run_id: run_id.to_string(),
+            }),
+            ..SessionOptions::default()
+        };
+        let mut held = None;
+        let started = daemon.start_scheduled_workflow(params, options, None, &mut |session| {
+            *lock(slot) = Some(Arc::clone(session));
+            crate::budgets::check(daemon, session.id(), false).map_err(|stop| stop.message)?;
+            held = Some((Arc::clone(session), session.subscribe()));
+            Ok(())
+        });
+        let (session, events) = match (started, held) {
+            (Ok(_), Some(held)) => held,
+            (Err(error), _) => return (false, truncate(&error.message), None),
+            _ => return (false, "the run did not start".into(), None),
+        };
+        let session_id = Some(session.id().to_string());
+        return match daemon.wait_for_turn(&session, events, timeout).await {
+            Ok(reply) => (true, truncate(&reply), session_id),
+            Err(message) => {
+                daemon.end_workflow(&session, WorkflowStatus::Stopped);
+                (false, truncate(&message), session_id)
+            }
         };
     }
     let prompt = action.prompt.clone().unwrap_or_default();

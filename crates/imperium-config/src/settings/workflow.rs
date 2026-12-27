@@ -151,9 +151,26 @@ pub struct TriggerSettings {
     pub at: Option<String>,
 }
 
+/// The workflow a `[[schedules]]` entry runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduledWorkflowSettings {
+    /// A shipped `std` package or one of your own, not a project's.
+    pub name: String,
+    #[serde(default)]
+    pub args: Option<serde_json::Value>,
+    #[serde(default)]
+    pub max_agents: Option<u32>,
+    #[serde(default)]
+    pub hosted_strong: bool,
+}
+
 /// A prompt for a new session in `project`, or a shell command run there.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ActionSettings {
+    /// A workflow to run in `environment`, in place of `prompt`, `command` and `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<ScheduledWorkflowSettings>,
     /// The folder the action works in. Set this or `environment`.
     #[serde(default)]
     pub project: PathBuf,

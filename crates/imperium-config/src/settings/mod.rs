@@ -499,9 +499,17 @@ impl Settings {
                 ));
             }
             let kinds = [&action.prompt, &action.command, &action.agent];
-            if kinds.iter().filter(|kind| kind.is_some()).count() != 1 {
+            let given = kinds.iter().filter(|kind| kind.is_some()).count()
+                + usize::from(action.workflow.is_some());
+            if action.workflow.is_some() && action.environment.is_none() {
                 return Err(format!(
-                    "schedules.{}: set exactly one of action.prompt, action.command, or action.agent",
+                    "schedules.{}: action.workflow needs action.environment",
+                    schedule.id
+                ));
+            }
+            if given != 1 {
+                return Err(format!(
+                    "schedules.{}: set exactly one of action.prompt, action.command, action.agent, or action.workflow",
                     schedule.id
                 ));
             }

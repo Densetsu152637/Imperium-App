@@ -2140,4 +2140,6 @@ defaults. Hosted `strong` is used only when the approved task turns it on. The d
 package's hash on the task: a package that changed or is missing starts nothing, ends the approval
 and asks again. The run history keeps the session id and end state. `tasks.json` is version 2;
 version 1 files load unchanged. Scheduled runs are not journalled for resume.
-`[[schedules]]` entries of the configuration cannot run a workflow yet.
+A `[[schedules]]` entry may set `action.workflow` (`name`, `args`, `max_agents`, `hosted_strong`)
+with `action.environment`, in place of a prompt, command or agent message; it runs only a `std`
+package or one of your own.
