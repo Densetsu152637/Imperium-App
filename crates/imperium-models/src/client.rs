@@ -122,6 +122,17 @@ pub trait Tokenizer: Send + Sync {
         tools: &'a [Value],
     ) -> TokenFuture<'a, u64>;
 
+    /// The tokens the model reads for `messages` (OpenAI wire shapes), images included, as its
+    /// server counts them for the model it serves. A server that cannot say is an error: this
+    /// count is never an estimate.
+    fn input_tokens<'a>(&'a self, _messages: &'a Value) -> TokenFuture<'a, u64> {
+        Box::pin(async {
+            Err(ModelError::Decode(
+                "this server counts no image input".to_owned(),
+            ))
+        })
+    }
+
     /// The context window one request gets, if the server reports it.
     fn context_window(&self) -> TokenFuture<'_, Option<u64>>;
 }
@@ -362,6 +373,14 @@ impl Tokenizer for LlamaCpp {
             &self.chat.endpoint,
             messages,
             tools,
+        ))
+    }
+
+    fn input_tokens<'a>(&'a self, messages: &'a Value) -> TokenFuture<'a, u64> {
+        Box::pin(llamacpp::input_tokens(
+            &self.chat.http,
+            &self.chat.endpoint,
+            messages,
         ))
     }
 

@@ -113,26 +113,50 @@ impl Host for RatioHost {
         self.stream(frame, cx, req)
     }
 
-    /// Counted here, on this machine: the text as estimated and each image by the image.
+    /// Ratio sends images only on an exact count, which the model's own server gives. Where it
+    /// cannot, the answer is the estimate (the text's, and each image by the image), marked so.
     fn count_image_tokens(
         self: Arc<Self>,
         _frame: FrameCtx,
-        _cx: Option<EffectCtx>,
+        cx: Option<EffectCtx>,
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
-        if let Err(e) = self.model(&model.0) {
-            return ready(Err(e));
+        if let Some(cx) = &cx {
+            self.ask(cx);
         }
+        let entry = match self.model(&model.0) {
+            Ok(entry) => entry.clone(),
+            Err(e) => return ready(Err(e)),
+        };
         let Countable::Rendered(rendered) = what else {
             return ready(Err(HostError::unsupported(
                 "only a rendered request's images can be counted",
             )));
         };
-        ready(Ok(TokenCount {
-            tokens: models::estimate_rendered(&rendered),
-            method: CountMethod::Estimated,
-        }))
+        let estimate = models::estimate_rendered(&rendered);
+        let messages = match models::chat_messages(&rendered) {
+            Ok(messages) => {
+                serde_json::Value::Array(messages.iter().map(|m| m.to_wire()).collect())
+            }
+            Err(e) => return ready(Err(e)),
+        };
+        self.spawn(async move {
+            let counted = entry
+                .input_tokens(&messages, estimate)
+                .await
+                .map_err(failed)?;
+            Ok(match counted {
+                Some(tokens) => TokenCount {
+                    tokens,
+                    method: CountMethod::Exact,
+                },
+                None => TokenCount {
+                    tokens: estimate,
+                    method: CountMethod::Estimated,
+                },
+            })
+        })
     }
 
     /// The model's row is tagged `vision`.

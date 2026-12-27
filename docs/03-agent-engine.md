@@ -2596,6 +2596,10 @@ model's own call id.
   `tools.browser_screenshot` gives the program the picture as an `Image`, which it puts in a
   prompt (`prompt { image shot }`). The picture is untrusted page content. Only a model whose row
   is tagged `vision` is sent it, as an image part; any other is refused before anything is sent.
+  An image is sent only once the model's server has counted the request exactly
+  (llama.cpp's `POST /v1/chat/completions/input_tokens`; a local model is loaded and takes a slot
+  for the count). A server without that count, including a hosted provider's, is sent no image:
+  the call fails with `the host must count image input exactly`.
   A picture over 4 MiB, 4096 pixels a side or 8,388,608 pixels is refused. Its bytes are not
   kept in turn tapes or workflow journals, so `harnesses.replay` of such a turn, and resuming a
   workflow run past it, stop with `image not stored`. The temporary file that lets a restarted
