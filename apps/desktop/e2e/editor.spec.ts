@@ -102,3 +102,33 @@ test("a save of a file that changed on disk keeps the buffer until Reload", asyn
   await files.getByRole("button", { name: "Reload" }).click();
   await expect(code).toContainText("theirs");
 });
+
+test("tabs switch by keyboard, a dirty one asks before closing, and new file refuses a taken name", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const notes = await open(page, "notes.md");
+  await open(page, ".env");
+  await open(page, "config");
+  const tabs = notes.files.getByRole("tablist", { name: "Open files" }).getByRole("tab");
+  await expect(tabs).toHaveCount(3);
+  await tabs.last().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+
+  await typeAtEnd(page, notes.code, "SENTINEL");
+  await notes.files.getByRole("button", { name: "Close notes.md" }).click();
+  await notes.files.getByRole("button", { name: "Cancel" }).click();
+  await expect(tabs).toHaveCount(3);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("SENTINEL");
+
+  for (const name of ["notes.md", "made.txt"]) {
+    await notes.files.getByRole("button", { name: "New file" }).click();
+    await notes.files.getByRole("textbox", { name: "Path of the new file" }).fill(name);
+    await notes.files.getByRole("button", { name: "Create" }).click();
+    if (name === "notes.md") {
+      await expect(notes.files.getByText("A file with that name already exists.")).toBeVisible();
+      await notes.files.getByRole("button", { name: "Cancel" }).click();
+    }
+  }
+  await expect.poll(() => fake.text("made.txt")).toBe("");
+});

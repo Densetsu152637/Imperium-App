@@ -16,6 +16,8 @@ import type { SessionFile } from "@imperium/protocol";
 import { EmptyState, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
+import { TabStrip } from "../editor/TabStrip.tsx";
+import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
 import { useEditor } from "../editor/useEditor.ts";
 import { useSettings } from "../settings/settings";
@@ -70,6 +72,7 @@ export function FilesPanel({ model, client, onNewSession }: { model: FilesModel;
         </Notice>
       )}
       {model.tree.rows.length > 0 && <TreeView tree={model.tree} openKey={model.openKey} onOpen={model.openFromTree} treeRef={tree} idBase={treeId} />}
+      <TabStrip model={model} />
       <div className="files-open">
         <Body model={model} preview={preview} focusSearch={() => input.current?.focus()} toTree={toTree} />
       </div>
@@ -166,6 +169,16 @@ function TextContent({
     },
     { reread: model.refresh, baseline: model.baseline },
   );
+  const prefs = useEditorDoc().prefs;
+  // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
+  const autoSave = prefs.autoSave && editor.dirty && editor.auto;
+  const latestSave = useRef(editor.save);
+  latestSave.current = editor.save;
+  useEffect(() => {
+    if (!autoSave) return;
+    const timer = window.setTimeout(() => latestSave.current(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, editor.text]);
     const markers = markerNotice(view.markers);
     const viewer = (
         <Viewer
@@ -181,6 +194,8 @@ function TextContent({
           target={model.viewerTarget}
           onReady={model.setViewerApi}
           onEscape={toTree}
+          wrap={prefs.wordWrap}
+          tabSize={prefs.tabSize}
         />
     );
     return (

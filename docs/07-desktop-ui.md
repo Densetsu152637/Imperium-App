@@ -412,6 +412,12 @@ is read again when the connection returns.
   change since the earlier version (`files.baseline`). A conflict says *Changed on disk* with
   *Reload*; a refused save keeps the text and says why. A server's files, a capped view and a file
   Core refuses are read-only, with the reason. Unsaved text lives in memory only.
+- **Tabs and editor settings.** Up to 20 tabs per session; over that the oldest saved one closes.
+  Only their places are kept (app-store document `editor`), never text. Closing an unsaved tab,
+  switching session or restarting asks *Save*, *Don't save* or *Cancel*; a window reload asks the
+  browser's own question. *New file* creates an empty file and refuses an existing name. Settings ->
+  Editor has auto save (off by default; a file that asks for a confirmation waits), line wrap and
+  tab width.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses

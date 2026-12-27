@@ -43,6 +43,7 @@ import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
+import { EditorSection } from "./EditorSection.tsx";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
 import { ServersSection } from "./ServersSection";
@@ -379,6 +380,8 @@ export function SettingsWindow(props: Props) {
             {paneRows("data")}
           </>
         );
+      case "editor":
+        return <EditorSection />;
       case "about":
         return <AboutSection updates={props.updates} client={client} onStartTour={guard.closeThen(props.onStartTour)} />;
       default:

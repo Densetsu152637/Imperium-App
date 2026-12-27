@@ -131,6 +131,7 @@ export const APP_SECTIONS: Section[] = [
   { id: "panels", label: "Panels", group: "Imperium" },
   { id: "mods", label: "Mods", group: "Imperium" },
   { id: "shortcuts", label: "Keyboard", group: "Imperium" },
+  { id: "editor", label: "Editor", group: "Imperium" },
   { id: "daemon", label: "Daemon", group: "Imperium" },
   { id: "updates", label: "Updates", group: "Imperium" },
   { id: "connectors", label: "Connectors", group: "Imperium" },

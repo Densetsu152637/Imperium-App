@@ -95,6 +95,8 @@ export function useEditor(file: EditorFile, actions: { reread(): void; baseline(
     text: buffer.text,
     state: buffer.state,
     dirty: isDirty(buffer),
+    /** Whether a save would go through without asking or being refused. */
+    auto: reason === null && problem === null && ask === null && !mustAsk(buffer.disk.needs, buffer.confirmed),
     reason,
     ask,
     problem,

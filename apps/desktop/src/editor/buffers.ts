@@ -46,4 +46,10 @@ export function syncBuffer(key: string, read: { text: string; disk: Disk; encodi
 }
 
 export const getBuffer = (key: string): Buffer | undefined => buffers.get(key);
+/** The open buffers with unsaved text, as their session, root and path. */
+export const dirtyFiles = (): { sessionId: string; root: number; path: string }[] =>
+  [...buffers].filter(([, buffer]) => isDirty(buffer)).map(([key]) => {
+    const [sessionId, root, path] = JSON.parse(key) as [string, number, string];
+    return { sessionId, root, path };
+  });
 export const dropBuffer = (key: string): void => void buffers.delete(key);

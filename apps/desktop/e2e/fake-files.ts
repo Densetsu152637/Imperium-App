@@ -70,6 +70,7 @@ export class FakeFiles {
   private write(params: FilesWriteParams): unknown {
     this.writes.push(params);
     const entry = this.files.get(params.path);
+    if (params.create && entry) return { refusal: { code: -32011, message: "the file exists", data: { hash: `h${entry.version}` } } };
     if (params.base && params.base.hash !== `h${entry?.version ?? 0}`)
       return { refusal: { code: -32011, message: "the file changed", data: { hash: `h${entry?.version ?? 0}` } } };
     this.set(params.path, { kind: "text", text: params.text, encoding: params.encoding });

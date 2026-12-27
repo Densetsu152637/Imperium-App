@@ -50,6 +50,8 @@ function marker(code: number): HTMLElement {
 // Shared by every editor, so a state kept while its file was off screen can be reconfigured.
 const language = new Compartment();
 const mode = new Compartment();
+const layout = new Compartment();
+const layoutExtensions = (wrap: boolean, tabSize: number): Extension[] => [EditorState.tabSize.of(tabSize), wrap ? EditorView.lineWrapping : []];
 
 /** What depends on whether the file may be edited. */
 function modeExtensions(editable: boolean, label: string, leave: () => boolean): Extension[] {
@@ -67,6 +69,7 @@ function extensions(editable: boolean, label: string, leave: () => boolean, chan
   return [
     history(),
     mode.of(modeExtensions(editable, label, leave)),
+    layout.of(layoutExtensions(false, 4)),
     lineNumbers(),
     highlightSpecialChars({ specialChars: new RegExp(MARKED_CHARS.source, "gu"), render: (code) => marker(code) }),
     syntaxHighlighting(classHighlighter),
@@ -91,6 +94,8 @@ export function Viewer({
   initial,
   onChange,
   onState,
+  wrap = false,
+  tabSize = 4,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -110,6 +115,8 @@ export function Viewer({
   onChange?: (text: string) => void;
   /** Called with the state when the editor goes. */
   onState?: (state: EditorState) => void;
+  wrap?: boolean;
+  tabSize?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -141,6 +148,10 @@ export function Viewer({
       view.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: layout.reconfigure(layoutExtensions(wrap, tabSize)) });
+  }, [wrap, tabSize]);
 
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {

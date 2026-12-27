@@ -137,7 +137,7 @@
 .files-viewer .tok-operator,
 .files-viewer .tok-meta,
 .files-viewer .tok-link {
-  color: var(--accent-text);
+  color: var(--syntax-keyword);
 }
 
 .files-viewer .tok-keyword {
@@ -152,12 +152,12 @@
 .files-viewer .tok-atom,
 .files-viewer .tok-bool,
 .files-viewer .tok-deleted {
-  color: var(--warn);
+  color: var(--syntax-string);
 }
 
 .files-viewer .tok-comment,
 .files-viewer .tok-punctuation {
-  color: var(--text-muted);
+  color: var(--syntax-comment);
 }
 
 .files-viewer .tok-comment {
@@ -168,6 +168,7 @@
 .files-viewer .tok-className,
 .files-viewer .tok-heading,
 .files-viewer .tok-strong {
+  color: var(--syntax-type);
   font-weight: var(--fw-semibold);
 }
 
@@ -190,4 +191,20 @@
   overflow: auto;
   font-family: var(--font-code);
   font-size: var(--fs-code);
+}
+
+/* The editor's tabs. */
+.files-tabs,
+.files-tabs [role="tablist"],
+.files-tab,
+.files-tabs form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.files-tabs [role="tab"][aria-selected="true"] {
+  background: var(--accent-soft);
+  font-weight: var(--fw-semibold);
 }
