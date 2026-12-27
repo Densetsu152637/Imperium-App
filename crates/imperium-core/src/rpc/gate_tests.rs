@@ -1139,3 +1139,28 @@ async fn an_ask_rule_that_replaces_a_saved_deny_is_the_users() {
         .await
         .expect("the user may soften it");
 }
+
+#[tokio::test]
+async fn a_session_that_runs_without_asking_is_steered_by_the_user_alone() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let session = new_session(&mut mine, folder.path()).await;
+    call(
+        &mut mine,
+        "session.control",
+        json!({"session_id": session, "action": "set_permission_mode", "permission_mode": "full"}),
+    )
+    .await
+    .expect("the user chooses full");
+    for (method, params) in [
+        ("session.send", json!({"session_id": session, "text": "go on"})),
+        (
+            "workflows.run",
+            json!({"session_id": session, "workflow": "std:none"}),
+        ),
+    ] {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+}

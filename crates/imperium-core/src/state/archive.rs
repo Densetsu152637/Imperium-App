@@ -776,13 +776,16 @@ impl DaemonState {
     /// Whether a turn in session `id` runs with more than a plain session's rights: a
     /// persistent agent's or a project agent's session (it runs on its own, under the agent's
     /// profile), one bound to an agent, or one in an environment whose own permissions allow
-    /// more (a path grant or an allow rule). Starting or steering a turn in it is the user's own
+    /// more (a path grant or an allow rule), or one in a mode that runs calls without asking the
+    /// person (`accept_edits`, `auto`, `full`). Starting or steering a turn in it is the user's own
     /// call ([`crate::rpc`]'s widening gate).
     pub(crate) fn session_reaches_further(&self, id: &str) -> bool {
         let placement = self.placement(id);
-        self.session(id)
-            .is_some_and(|session| session.has_permission_envelope())
-            || placement.persistent
+        self.session(id).is_some_and(|session| {
+            use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
+            session.has_permission_envelope()
+                || matches!(session.permission_mode(), AcceptEdits | Auto | Full)
+        }) || placement.persistent
             // A scheduled run's session is answered and steered by the person alone.
             || placement.marks.schedule.is_some()
             || placement.project_agent
