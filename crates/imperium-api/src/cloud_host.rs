@@ -14,6 +14,13 @@
 /// a reserved `.invalid` name that resolves nowhere: nothing can be sent to it by accident.
 pub const DEFAULT_BASE_URL: &str = "https://api.imperium-cloud.invalid/v1";
 
+/// The host a paired phone signs in to. A reserved name, like [`DEFAULT_BASE_URL`].
+pub const API_HOST: &str = "api.imperium-cloud.invalid";
+
+/// The one relay the daemon registers with for remote access. A reserved name, like
+/// [`DEFAULT_BASE_URL`].
+pub const RELAY_HOST: &str = "relay.imperium-cloud.invalid";
+
 #[cfg(feature = "cloud-test-origins")]
 static TEST_DEFAULT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 

@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use imperium_tools::runtime::{RunFuture, sh_quote};
-use imperium_tools::{Invocation, ProcessSpec, Remote, RunOutput, Runner, ToolError, Workspace};
+use imperium_tools::{
+    Invocation, ProcessSpec, Remote, RunOutput, Runner, ToolError, Workspace, file_digest, move_text,
+};
 
 /// Records every process it is asked to run and answers with `stdout`.
 #[derive(Debug, Default)]
@@ -812,6 +814,15 @@ impl Runner for OneFile {
     }
 }
 
+/// `move_text` as the engine runs it: with the digests of both files as last read.
+async fn move_after_reading(workspace: &Workspace, arguments: &str) -> Result<String, ToolError> {
+    let call = Invocation::parse("move_text", arguments).unwrap();
+    let source = file_digest(workspace, "a.md").await;
+    let target = file_digest(workspace, "b.md").await;
+    assert!(source.is_some() && target.is_some());
+    move_text(workspace, &call, source, target).await
+}
+
 #[tokio::test]
 async fn move_text_between_two_names_of_one_remote_file_writes_nothing() {
     let fake = Arc::new(OneFile::default());
@@ -823,9 +834,8 @@ async fn move_text_between_two_names_of_one_remote_file_writes_nothing() {
         fake.clone(),
     )
     .unwrap();
-    let refused = call(
+    let refused = move_after_reading(
         &workspace,
-        "move_text",
         r#"{"source":"a.md","first_line":"moved","last_line":"moved","target":"b.md","anchor_line":"keep","position":"after"}"#,
     )
     .await
@@ -886,9 +896,8 @@ async fn a_failed_first_remote_write_puts_the_target_back() {
         fake.clone(),
     )
     .unwrap();
-    call(
+    move_after_reading(
         &workspace,
-        "move_text",
         r#"{"source":"a.md","first_line":"moved","last_line":"moved","target":"b.md","anchor_line":"keep","position":"after"}"#,
     )
     .await

@@ -437,7 +437,13 @@ async fn agents_use_tabs_and_save_downloads_after_approval() {
             && asked[1].contains("/report.csv into "),
         "{asked:?}"
     );
-    assert!(asked[1].ends_with("(at most 1 MB)"), "{asked:?}");
+    // It also says that the browser's sign-in cookies for that host go with the request.
+    assert!(
+        asked[1].ends_with(
+            "(at most 1 MB), sending the browser's sign-in cookies for 127.0.0.1 if it has any"
+        ),
+        "{asked:?}"
+    );
     let output = |tool: &str| {
         outputs
             .iter()

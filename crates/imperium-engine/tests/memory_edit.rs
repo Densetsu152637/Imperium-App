@@ -370,7 +370,7 @@ enum Allowed {
     ByProgram,
     /// `ask`, and the session was started with the tools pre-approved.
     PreApproved,
-    /// `memory.write = auto`.
+    /// `memory.write = auto`: asked only to change an entry the user confirmed.
     Auto,
 }
 
@@ -382,6 +382,8 @@ async fn write(
     steps: Vec<(&'static str, Value)>,
 ) -> Vec<SessionEvent> {
     let calls = steps.len();
+    // Every edit made here is of an entry the user confirmed.
+    let edits = steps.iter().filter(|(tool, _)| *tool == "memory_edit").count();
     let url = model(steps, Default::default()).await;
     let policy = if allowed == Allowed::Auto {
         WritePolicy::Auto
@@ -409,7 +411,8 @@ async fn write(
         .filter(|e| matches!(e, SessionEvent::PermissionRequested { .. }))
         .count();
     let expected = match allowed {
-        Allowed::PreApproved | Allowed::Auto => 0,
+        Allowed::PreApproved => 0,
+        Allowed::Auto => edits,
         _ => calls,
     };
     assert_eq!(asked, expected, "{allowed:?}");
@@ -480,6 +483,12 @@ async fn a_write_is_confirmed_only_when_the_user_read_and_approved_it() {
             ),
         ];
         write(dir.path(), &file, allowed, steps).await;
+        // `auto` asks before it changes a confirmed entry, so that yes is the user's own.
+        let expected = if allowed == Allowed::Auto {
+            Confidence::Confirmed
+        } else {
+            expected
+        };
         let tools = store.get("tools").unwrap();
         assert_eq!(
             (tools.body.as_str(), tools.confidence),

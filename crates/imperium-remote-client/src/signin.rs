@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 
 pub const CLIENT_ID: &str = "imperium-phone";
 /// Imperium Cloud. No domain exists yet, so it is a reserved name that resolves nowhere.
-pub const CLOUD_HOST: &str = "api.imperium-cloud.invalid";
+pub use imperium_config::CLOUD_HOST;
 const WAIT: Duration = Duration::from_secs(300);
 const MAX_ANSWER: u64 = 64 * 1024;
 const FAILED: &str = "signing in did not finish";
