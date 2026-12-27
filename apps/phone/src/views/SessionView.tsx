@@ -54,6 +54,8 @@ function EntryView({ entry }: { entry: Entry }) {
           {entry.message}
         </Notice>
       );
+    case "harness":
+      return <p className="meta">Harness {entry.name} v{entry.version} written by the model</p>;
     case "notice":
       return <p className="meta">{entry.message}</p>;
     case "suggestion":
