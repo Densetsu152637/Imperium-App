@@ -1563,6 +1563,17 @@ impl DaemonState {
                             &self.settings().endpoints,
                         ),
                     }),
+                // Harness candidates, per environment, in the daemon's data folder; only where
+                // the model may write harnesses.
+                candidate_dir: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| {
+                        crate::state::protect::candidates_dir(
+                            &self.paths,
+                            options.environment_id.as_deref(),
+                        )
+                    }),
                 // An evaluation session is given no runner (code mode there waits for the
                 // throwaway sandbox); for the rest, a runner exists only when code mode is on or
                 // `auto` and the worker is installed beside the daemon.

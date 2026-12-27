@@ -81,6 +81,11 @@ pub fn all() -> Vec<ToolDefinition> {
         run_script(),
         write_harness(),
         run_harness(),
+        harness_knobs(),
+        propose_overlay(),
+        propose_tool(),
+        propose_patch(),
+        candidate_status(),
     ]
 }
 

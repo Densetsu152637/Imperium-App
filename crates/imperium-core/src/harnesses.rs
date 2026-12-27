@@ -1626,6 +1626,24 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         self.started(resolved.program, resolved.source, settings, notices)
     }
 
+    fn candidate_registry(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        let allowed = self.enabled
+            && name.starts_with("user:")
+            && (selected == Some(name) || offered(name, &self.offered));
+        if !allowed {
+            return Err(format!(
+                "`{name}` takes no candidates: only this session's package and offered `user:` \
+                 packages do"
+            ));
+        }
+        let registry = UserRegistry::new(&self.config_dir, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+
     fn offered(&self, name: &str) -> Result<Program, String> {
         if !self.enabled {
             return Err("`ratio.enabled` is off, so no harness runs".to_owned());
@@ -1641,6 +1659,31 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Candidates are data under the daemon's data folder: a proposed tool package resolves to
+    /// nothing a live session can select, and only `user:` packages the session may change are
+    /// bases to propose against.
+    #[test]
+    fn an_unpromoted_candidate_is_not_selectable_and_std_takes_none() {
+        use imperium_engine::ratio::SubagentHarnesses as _;
+        let home = tempfile::tempdir().unwrap();
+        let registry = subagents(home.path(), true, &["std:*", "user:*", "authored:*"]);
+        assert!(
+            resolve_offered(
+                "user:tool0",
+                &registry.offered,
+                home.path(),
+                &Sources::none()
+            )
+            .is_err()
+        );
+        assert!(
+            registry
+                .candidate_registry("std:consul", Some("std:consul"))
+                .is_err()
+        );
+        assert!(registry.candidate_registry("user:mine", None).is_ok());
+    }
 
     /// A folder link where `at` is, to `target`: a symbolic link on Unix, a junction (which
     /// needs no privilege) on Windows.

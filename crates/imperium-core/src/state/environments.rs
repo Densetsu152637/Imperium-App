@@ -139,6 +139,7 @@ impl DaemonState {
         }
         match self.environments.delete_temporary(environment_id) {
             Ok(true) => {
+                self.forget_candidates(environment_id);
                 tracing::info!(environment = %environment_id, "removed a temporary environment whose sessions ended");
                 self.announce_environments();
                 true
