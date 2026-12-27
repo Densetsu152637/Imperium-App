@@ -1,6 +1,6 @@
 # ENV-04: Environment permissions and persistent agents (with initiative)
 
-Persona: user who wants an always-available agent in a project that may suggest work on its own.
+Persona: user who wants a persistent agent in a project that may suggest work on its own.
 Goal: add path grants and rules for one environment, create a persistent agent with narrowed tools, and set its initiative.
 Entry state: existing environment "Proj" saved with at least one folder; global permissions empty (POL-01).
 Preconditions: F-DEV; a usable model.
@@ -12,7 +12,7 @@ Steps
 | 2 | Grant a path | Click a preset (group "Presets", e.g. a package cache) or type in "Path to grant" and choose "Access for the new path": "Read-only" or "Read and write" | The path appears in "Granted paths" ("Access to <path>" select, "Remove <path>"); a preset not on this machine shows "(not found)" |
 | 3 | Add a rule | Rules: "Action" (Allow/Ask/Deny), "Tool" (run_command, write_file, edit_file, read_file, list_dir, web_fetch, *), "Pattern" (placeholder per tool, e.g. "command prefix, e.g. cargo test") | Rule line appears; "Remove rule <action tool pattern>" removes it; empty state "No rules: reads run, and writes, edits, and commands ask." |
 | 4 | Save | Save | Rules reach running sessions at their next tool call; paths reach sessions started afterwards |
-| 5 | Open Agents | "Agents" section | Intro "Persistent agents are always-available sessions that keep their conversation across days..." and an Add button (title "Add a persistent agent"); empty "No agents - Add one to get an always-available assistant for this environment." |
+| 5 | Open Agents | "Agents" section | Intro "Persistent agents are sessions that keep their conversation across days..." and an Add button (title "Add a persistent agent"); empty "No agents - Add one to get an assistant for this environment that keeps its conversation." |
 | 6 | Create an agent | Add -> form: "Name" (placeholder Planner), "Role", permission scope ("All the environment allows" / "None" / "Only these"), switch "Local files only" (description "No web, browser, search, MCP, plugin or command tools; files stay inside this environment's folders and the agent's scratch folder."), "MCP servers" (placeholder github, slack), "Plugins" (placeholder docs, search); "Model" (Tab to the control, Enter or Down to open, arrows, Enter) | Note "Permissions only narrow what this environment already allows"; Save the form with Ctrl+S (not the environment Save). The row shows the chosen model, or "Default model (name)" with none chosen; if the model cannot be used, a notice says the agent is not running yet and names the model |
 | 7 | Open its page | Click the agent's name in the list | Page with "Back to agents", the name and one status (state, reason, warning); buttons "Open chat", "Pause" ("Resume" while paused), "Restart", "Fresh conversation", "Agent settings"; "Activity", newest first, where a started session has "Open session" |
 | 7a | Start working with it | "Open chat" (row or page) | The window closes on the persistent session; it keeps history across restarts |
@@ -56,3 +56,7 @@ What changed
 - 2026-12-23 AGENT-MODEL: step 6: a model selector for an agent; not yet walked.
 - 2026-12-27 PERSIST-26A: steps 7 to 7d: the agent page, status, Pause and the session menu; not yet walked.
 - 2026-12-27 PERSIST-26B: steps 7e to 7g: notes, proposed notes and the context list; not yet walked.
+
+## Running unattended
+
+An agent's page has "Running unattended": the daemon must run (switch "Start the daemon at login") and the machine must be awake. Where the daemon cannot make a login entry (server, AppImage, no daemon binary) the switch is disabled and the page says why.

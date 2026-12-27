@@ -152,6 +152,7 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "daemon.autostart_set",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",

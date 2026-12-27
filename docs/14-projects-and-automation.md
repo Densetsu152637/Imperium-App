@@ -2122,3 +2122,12 @@ are never refused, and ordinary sessions have no limit.
 A review or digest runs in a short session of the agent, separate from its conversation. That session carries the agent's role, notes, gathered facts, model, permission profile, budget and labels, is in plan mode with only the review's tools, is not listed with your sessions, does not count as your activity, and is archived when the review ends. The conversation keeps its mode and tools, and your messages do not wait behind a review. Pausing or deleting the agent, turning initiative off, or the review's time limit ends the review session only. A review cut off by a restart is archived and reported as failed, as is one left open by an older release. This replaces the statements above that a review runs in the agent's conversation.
 
 A review that records suggestions adds one short note (at most 1200 characters) to the conversation, delivered with your next message and without a model call: numbered titles with their ids, or ids and a count only after a review that was shown issues or pull requests. The agent reads one with `read_suggestion`.
+
+#### What keeps a shared daemon up for agents (implemented)
+
+A persistent agent with initiative on, a queued inbox item that may run, or a waiting request with a
+time to expire keeps a shared daemon up; so does an enabled schedule with a next run. A paused agent
+(including one a budget stopped) does not. To run unattended the daemon must also start at login
+(`daemon.autostart_get`/`_set`, only the user sets it; `imperium daemon autostart`) and the machine
+must stay awake. No login entry is made for a server daemon, one run from an AppImage mount, or one
+that is not an `imperium-core` binary.

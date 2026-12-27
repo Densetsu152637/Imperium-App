@@ -249,6 +249,20 @@ impl Inbox {
     }
 }
 
+/// Whether the agent has an item that may run (a held one waits for the user). Creates
+/// nothing; an inbox that cannot be read counts as empty.
+pub(crate) fn has_queued(data_dir: &std::path::Path, agent_id: &str) -> bool {
+    super::folder(data_dir, agent_id).is_some_and(|dir| {
+        Inbox::open(&AgentStore { dir }).is_ok_and(|inbox| {
+            inbox
+                .kept
+                .items
+                .iter()
+                .any(|item| item.admission() != Admission::Held)
+        })
+    })
+}
+
 /// A live agent's inbox, as its session's queue store.
 #[derive(Debug)]
 pub(crate) struct AgentInbox {

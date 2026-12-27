@@ -21,6 +21,7 @@ use imperium_protocol::PROTOCOL_VERSION;
 use imperium_protocol::discovery::DaemonEndpoint;
 use imperium_protocol::jsonrpc::codes;
 use imperium_protocol::methods::{
+    DaemonAutostartGet, DaemonAutostartGetParams, DaemonAutostartSet, DaemonAutostartSetParams,
     LeaseKind, LifetimeMode, ModelDownload, ModelDownloadParams, Peer, Ping, PingParams,
     SessionCreate, SessionCreateParams, SessionSend, SessionSendParams, Shutdown, ShutdownParams,
     SystemLifetime, SystemLifetimeParams, WorkKind,
@@ -604,4 +605,84 @@ async fn the_daemon_writes_its_log_and_reports_a_killed_run() {
         "a clean stop leaves nothing to report: {}",
         read()
     );
+}
+
+/// An environment with one agent; returns its id.
+fn an_agent(daemon: &DaemonState) -> (String, String) {
+    let env = daemon
+        .environments()
+        .create(serde_json::from_value(serde_json::json!({"name": "Night"})).unwrap())
+        .unwrap();
+    let agent = daemon
+        .environments()
+        .add_agent(&env.id, "Owl", None)
+        .unwrap();
+    (env.id, agent.id)
+}
+
+fn queue_one(data: &std::path::Path, agent_id: &str) {
+    let dir = data.join("agents").join(agent_id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("version"), "1").unwrap();
+    std::fs::write(
+        dir.join("inbox.json"),
+        r#"{"version":1,"items":[{"message":{"id":"q1","text":"x","steer":false},"origin":"user","limit":"nothing"}]}"#,
+    )
+    .unwrap();
+}
+
+fn keeps_up(daemon: &DaemonState) -> bool {
+    daemon
+        .lifetime_status()
+        .work
+        .iter()
+        .any(|work| work.kind == WorkKind::Initiative)
+}
+
+#[tokio::test]
+async fn a_queued_item_or_initiative_keeps_the_daemon_up_unless_the_agent_is_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon_with("", dir.path());
+    let (env, agent) = an_agent(&daemon);
+    assert!(!keeps_up(&daemon));
+    queue_one(&Paths::under(dir.path()).data_dir, &agent);
+    assert!(keeps_up(&daemon));
+    daemon
+        .environments()
+        .set_agent_initiative(
+            &env,
+            &agent,
+            imperium_protocol::initiative::Initiative::Suggest,
+        )
+        .unwrap();
+    // A pause, the user's or a budget's, is the same marker.
+    std::fs::write(
+        Paths::under(dir.path())
+            .data_dir
+            .join("agents")
+            .join(&agent)
+            .join("paused"),
+        "",
+    )
+    .unwrap();
+    assert!(!keeps_up(&daemon));
+}
+
+/// The test binary is not `imperium-core`, so no login entry is written by these calls.
+#[tokio::test]
+async fn start_at_login_is_refused_where_there_is_no_daemon_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon_with("", dir.path());
+    let endpoint = serve(&daemon).await;
+    let mut client = Client::connect(&endpoint, me()).await.unwrap();
+    let state = client
+        .call::<DaemonAutostartGet>(DaemonAutostartGetParams {})
+        .await
+        .unwrap();
+    assert!(!state.supported && !state.enabled);
+    // Over loopback TCP the caller is not known to be the user.
+    let refused = client
+        .call::<DaemonAutostartSet>(DaemonAutostartSetParams { enabled: true })
+        .await;
+    assert!(refused.is_err());
 }

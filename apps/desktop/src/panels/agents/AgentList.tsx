@@ -130,7 +130,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
     <>
       <Row
         label="Agents"
-        description="Persistent agents are always-available sessions that keep their conversation across days. An environment has none until you add one."
+        description="Persistent agents are sessions that keep their conversation across days. An environment has none until you add one."
       >
         <button
           type="button"
@@ -174,7 +174,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
         <EmptyState
           icon={Bot}
           title="No agents"
-          body="Add one to get an always-available assistant for this environment."
+          body="Add one to get an assistant for this environment that keeps its conversation."
         />
       )}
       {notice && <Notice tone="info">{notice}</Notice>}
