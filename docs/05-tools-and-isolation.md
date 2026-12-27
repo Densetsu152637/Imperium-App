@@ -3480,7 +3480,9 @@ network on, also `com.apple.SystemConfiguration.DNSConfiguration` and
 
 **Windows.** Commands run in the AppContainer `Imperium.Sandbox` at Low integrity, without network
 capabilities. Only the run's own capability opens its folder and its processes. Where Windows
-refuses that, each run gets an AppContainer profile of its own, deleted with the run. A tool chain
+refuses that, each run gets an AppContainer profile of its own, deleted with the run. A profile left
+half made, its folder there and unknown to Windows, is deleted with that folder and made again;
+the sandbox keeps nothing in it. A tool chain
 installed for one user, such as Python under `%LOCALAPPDATA%`, is closed to the sandbox: its folder
 is opened once with the `icacls` command the refusal prints, then named as a read grant
 (`--sandbox-read` on a headless run, `--read` on `sandbox exec`). Without one, only the system's
