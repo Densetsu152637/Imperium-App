@@ -285,12 +285,12 @@ impl Connection {
             VoiceConsentGrant::NAME => call::<VoiceConsentGrant>(c.params.take(), |params| {
                 self.user_only("allow speech to be sent to a hosted service")?;
                 crate::voice_consent::grant(self.state.data_dir(), &params)?;
-                Ok(Accepted::default())
+                Ok(Accepted {})
             }),
             VoiceConsentRevoke::NAME => call::<VoiceConsentRevoke>(c.params.take(), |params| {
                 self.user_only("change where speech may be sent")?;
                 crate::voice_consent::revoke(self.state.data_dir(), &params)?;
-                Ok(Accepted::default())
+                Ok(Accepted {})
             }),
             VoiceSpeak::NAME => call::<VoiceSpeak>(c.params.take(), |params| {
                 crate::voice_speak::speak(
@@ -302,7 +302,7 @@ impl Connection {
             }),
             VoiceStop::NAME => call::<VoiceStop>(c.params.take(), |params| {
                 crate::voice_speak::stop(self.release_id, params.speak_id.as_deref());
-                Ok(Accepted::default())
+                Ok(Accepted {})
             }),
             VoiceTranscribe::NAME => {
                 call_later::<VoiceTranscribe, _>(c.params.take(), c.later, |params| {
