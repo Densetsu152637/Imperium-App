@@ -73,6 +73,19 @@ impl State {
         self.contexts.retain(|_, known| *known != owner);
     }
 
+    /// Notes a tab's own debugger session, attached by this program. Its attach event may
+    /// have come before the guarding began, and would then never have been seen.
+    pub(crate) fn attached(&mut self, session: &str, target: &str) {
+        self.sessions
+            .entry(session.to_string())
+            .or_insert_with(|| Attached {
+                target: target.to_string(),
+                opener: None,
+                parent: None,
+                context: String::new(),
+            });
+    }
+
     pub(crate) fn tab(&mut self, owner: u64, target: &str, label: u32) {
         self.tabs.insert(target.to_string(), (owner, label));
     }

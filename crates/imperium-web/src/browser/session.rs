@@ -222,11 +222,19 @@ impl Browser {
         }
         self.guard = Some(owner);
         let done = self.begin_guarding().await;
+        self.note_active_session();
         if done.is_err() {
             self.guard = None;
             self.guards().remove(owner);
         }
         done
+    }
+
+    /// Tells the guard which tab the active session is.
+    fn note_active_session(&self) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.label == self.active) {
+            self.guards().attached(&self.session, &tab.target);
+        }
     }
 
     async fn begin_guarding(&mut self) -> Result<(), String> {
@@ -758,6 +766,9 @@ impl Browser {
             .to_string();
         let previous = std::mem::replace(&mut self.session, session);
         self.active = label;
+        if self.guard.is_some() {
+            self.note_active_session();
+        }
         if !previous.is_empty() && previous != self.session {
             self.conn.forget_attached(&previous);
             // Its events are of no use any more; a tab already closed has no session to end.
