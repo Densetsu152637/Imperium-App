@@ -115,9 +115,11 @@ impl TaskStore {
         environments: &Environments,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         let id = new_id().map_err(|error| invalid(error.to_string()))?;
         let mut task = checked(merged(blank(id, origin), fields), environments)?;
+        capped(&mut task.budget, cost_cap)?;
         task.approved_hash = (origin == ScheduleOrigin::User).then(|| gate::task_hash(&task));
         self.change(|tasks| {
             if tasks.len() >= MAX_TASKS {
@@ -142,6 +144,7 @@ impl TaskStore {
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.change(|tasks| {
             let stored = find(tasks, id)?;
@@ -150,6 +153,7 @@ impl TaskStore {
             }
             let approved = gate::may_start(stored).is_ok();
             let mut task = checked(merged(stored.clone(), fields), environments)?;
+            capped(&mut task.budget, cost_cap)?;
             task.approved_hash =
                 (by == ScheduleOrigin::User && approved).then(|| gate::task_hash(&task));
             if by != ScheduleOrigin::User {
@@ -596,6 +600,19 @@ fn checked_budget(budget: &ScheduleBudget) -> Result<(), TaskError> {
         .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
     {
         return Err(invalid("budget: cost_usd must be 0 or more"));
+    }
+    Ok(())
+}
+
+/// A proposal's cost budget: filled in with `cap` when it names none, refused above it.
+fn capped(budget: &mut ScheduleBudget, cap: Option<f64>) -> Result<(), TaskError> {
+    let Some(cap) = cap else { return Ok(()) };
+    let cost = *budget.cost_usd.get_or_insert(cap);
+    if cost > cap {
+        return Err(invalid(format!(
+            "budget: a task that an agent makes or changes may cost at most {cap} US$ a run \
+             (scheduler.agent_max_budget_usd)"
+        )));
     }
     Ok(())
 }

@@ -1149,3 +1149,87 @@ async fn a_run_nobody_answers_stops_and_waiting_is_not_running_time() {
     assert_eq!(run["reason"], "nobody answered");
     assert!(!home.path().join("app/one/made.txt").exists());
 }
+
+/// A proposed task is held to `scheduler.agent_max_budget_usd`, and cannot leave its
+/// environment or name `full`. The user's own task is held to no such limit.
+#[tokio::test]
+async fn a_proposed_task_is_held_to_the_agent_budget_and_its_environment() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "[scheduler]\n        agent_max_budget_usd = 2.0");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let propose = |task: Value| json!({"task": task, "as_agent": true});
+    let created = call(&mut app, "schedules.create", propose(task_in(&env.id))).unwrap();
+    assert_eq!(created["task"]["budget"]["cost_usd"], 2.0);
+    assert_eq!(created["task"]["permission"], "auto");
+    let id = created["task"]["id"].clone();
+
+    let dear = with(task_in(&env.id), &json!({"budget": {"cost_usd": 2.5}}));
+    let (code, message) = call(&mut app, "schedules.create", propose(dear.clone())).unwrap_err();
+    assert_eq!(code, codes::INVALID_PARAMS);
+    assert!(message.contains("agent_max_budget_usd"), "{message}");
+    let change = json!({"id": id, "task": {"budget": {"cost_usd": 2.5}}, "as_agent": true});
+    assert!(call(&mut app, "schedules.update", change).is_err());
+    // A budget replaced without a cost is filled in again.
+    let change = json!({"id": id, "task": {"budget": {"seconds": 60}}, "as_agent": true});
+    let changed = call(&mut app, "schedules.update", change).unwrap();
+    assert_eq!(changed["task"]["budget"]["cost_usd"], 2.0);
+
+    let outside = home.path().display().to_string();
+    for refused in [json!({"folders": [outside]}), json!({"permission": "full"})] {
+        let task = with(task_in(&env.id), &refused);
+        assert!(
+            call(&mut app, "schedules.create", propose(task)).is_err(),
+            "{refused}"
+        );
+    }
+    let own = call(&mut app, "schedules.create", json!({"task": dear})).unwrap();
+    assert_eq!(own["task"]["budget"]["cost_usd"], 2.5);
+}
+
+/// A proposal cannot remove a task that has run, even once a change has ended its approval.
+#[tokio::test]
+async fn a_task_that_has_run_cannot_be_deleted_by_a_proposal() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let task = with(
+        task_in(&env.id),
+        &json!({"triggers": [{"kind": "every", "interval": "24h"}]}),
+    );
+    let given = json!({"task": task, "as_agent": true});
+    let id = call(&mut app, "schedules.create", given).unwrap()["task"]["id"].clone();
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    let problem = row["problem"].as_str().unwrap();
+    let hash = problem
+        .split("(hash ")
+        .nth(1)
+        .unwrap()
+        .split(')')
+        .next()
+        .unwrap();
+    call(
+        &mut app,
+        "schedules.approve",
+        json!({"id": id, "hash": hash}),
+    )
+    .unwrap();
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    for _ in 0..100 {
+        let runs = call(&mut app, "schedules.history", json!({"id": id})).unwrap();
+        if !runs["runs"].as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let change = json!({"id": id, "task": {"name": "again"}, "as_agent": true});
+    call(&mut app, "schedules.update", change).unwrap();
+    let given = json!({"id": id, "as_agent": true});
+    let (code, message) = call(&mut app, "schedules.delete", given).unwrap_err();
+    assert_eq!(code, codes::FORBIDDEN);
+    assert!(message.contains("has run"), "{message}");
+}
