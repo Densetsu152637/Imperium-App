@@ -383,7 +383,7 @@ impl DaemonState {
         // A hook's allow counts only for a definition the user approved, and only for the
         // user's own hooks: a plugin's (a repository may suggest one) never allows.
         let data_dir = self.paths.data_dir().to_path_buf();
-        let secrets = Arc::clone(self.secrets());
+        let approval_secrets = Arc::clone(&self.secrets);
         extensions.hooks = std::mem::take(&mut extensions.hooks).with_approvals(
             imperium_extensions::hooks::HookApprovals::new(move |hook, project_dir| {
                 hook.may_rewrite
@@ -391,7 +391,7 @@ impl DaemonState {
                     && !hook.origin.starts_with("plugin:")
                     && imperium_config::hook_approvals::approved(
                         &data_dir,
-                        secrets.as_ref(),
+                        approval_secrets.as_ref(),
                         &hook.command,
                         hook.args.as_deref(),
                         hook.cwd.as_deref().unwrap_or(project_dir),
