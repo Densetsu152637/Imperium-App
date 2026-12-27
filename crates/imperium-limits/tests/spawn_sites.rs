@@ -41,7 +41,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ("apps/desktop/src-tauri/src/daemon.rs", 2, USER),
     ("apps/desktop/src-tauri/src/remote_servers/ssh.rs", 2, USER),
     ("apps/desktop/src-tauri/src/reveal.rs", 7, ONE_SHOT),
-    ("crates/imperium-cli/src/autostart.rs", 2, USER),
     ("crates/imperium-cli/src/pack.rs", 1, USER),
     // `stty`, for the keys of `imperium pet` in the user's own terminal.
     ("crates/imperium-cli/src/pet.rs", 1, USER),
