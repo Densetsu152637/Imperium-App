@@ -318,6 +318,8 @@ pub struct Connection {
     /// The sessions this connection created with `session.create`: a caller that is not the
     /// user may archive these (ending work it started itself), and no other.
     created_sessions: std::collections::HashSet<String>,
+    /// The chunked uploads this connection has open; their part files go with it.
+    uploads: crate::attachments::uploads::Uploads,
 }
 
 impl Connection {
@@ -351,6 +353,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 
@@ -441,6 +444,7 @@ impl Connection {
             cloud_owned: Arc::default(),
             release_id: next_release_id(),
             created_sessions: std::collections::HashSet::new(),
+            uploads: Default::default(),
         }
     }
 

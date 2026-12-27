@@ -9,6 +9,7 @@ pub mod attachments;
 pub mod image;
 pub mod pdf_draw;
 mod tools;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ pub use image::{
     OpenAiImages,
 };
 pub use tools::MediaTools;
+pub use video::{Video, VideoRequest};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
 const COMFY_POLL: Duration = Duration::from_millis(500);
@@ -50,6 +52,7 @@ pub struct Media {
     pub image: Option<Arc<dyn ImageGenerator>>,
     pub speech: Option<(Service, String)>,
     pub transcription: Option<Service>,
+    pub video: Option<Video>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -105,7 +108,10 @@ fn service_error(mut error: reqwest::Error) -> MediaError {
 
 impl Media {
     pub fn is_empty(&self) -> bool {
-        self.image.is_none() && self.speech.is_none() && self.transcription.is_none()
+        self.image.is_none()
+            && self.speech.is_none()
+            && self.transcription.is_none()
+            && self.video.is_none()
     }
 
     /// Tool definitions for the configured backends.
@@ -138,7 +144,36 @@ impl Media {
                 parameters: json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
             });
         }
+        if self.video.is_some() {
+            specs.push(ToolSpec {
+                name: "media_video".into(),
+                description: "Make a short video from a text prompt, or from a project image and a prompt; it is saved in the project's media folder.".into(),
+                parameters: json!({"type": "object", "properties": {
+                    "prompt": {"type": "string"},
+                    "image": {"type": "string", "description": "PNG, JPEG or WebP in the project to start from"},
+                    "frames": {"type": "integer", "minimum": 1, "maximum": 257},
+                    "fps": {"type": "integer", "minimum": 1, "maximum": 60},
+                    "width": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "height": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "name": {"type": "string", "description": "Short file name, without extension"}
+                }, "required": ["prompt"]}),
+            });
+        }
         specs
+    }
+
+    /// Makes a video into `<root>/media/`; returns the saved path relative to `root`.
+    pub async fn video(
+        &self,
+        http: &reqwest::Client,
+        root: &Path,
+        request: VideoRequest<'_>,
+    ) -> Result<String, MediaError> {
+        self.video
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("video generation"))?
+            .generate(http, root, request)
+            .await
     }
 
     /// Generates an image into `<root>/media/`; returns the saved path relative to `root`.
@@ -398,6 +433,7 @@ mod tests {
             })),
             speech: Some((service("tts-1"), "alloy".into())),
             transcription: Some(service("whisper-1")),
+            ..Media::default()
         };
         assert_eq!(media.tool_specs().len(), 3);
         let root = tempfile::tempdir().unwrap();
