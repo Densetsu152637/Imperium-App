@@ -2566,6 +2566,57 @@ async fn emperors_consul_calls_ask_for_the_consul_model_setting() {
     assert!(consul.iter().all(|b| b["model"] == "critic-model"));
 }
 
+/// Consul's `skip_method` setting leaves one method out of a headless review, and only there.
+#[tokio::test]
+async fn consuls_skip_method_setting_leaves_one_method_out_of_a_headless_review() {
+    let setting =
+        |name: &str| format!("[harness.settings.\"user:consul\"]\nskip_method = \"{name}\"");
+    let rivals = "Name the strongest alternative";
+    let task = harnesses_dir().join("consul/fixtures/h2-plan.json");
+    let task = task.display().to_string();
+    let workspace = tempfile::tempdir().unwrap();
+    let review = |url: &str| {
+        run_args(
+            &task,
+            workspace.path(),
+            url,
+            &[
+                "--json",
+                "--context-tokens",
+                "32768",
+                "--harness",
+                "consul",
+                "--model-alias",
+                "princeps=root",
+            ],
+        )
+    };
+
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{}", setting("rivals"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let out = try_run(&daemon, &review(&url)).await.expect("runs").json;
+    let reply = out["final_reply"].as_str().expect("Consul's reply");
+    let critique: Value = serde_json::from_str(reply).expect("a JSON critique");
+    let methods = critique["methods"].as_array().unwrap();
+    assert_eq!(methods.len(), 6, "{critique}");
+    assert!(!methods.iter().any(|m| m == "rivals"), "{critique}");
+    let asked = seen.lock().unwrap().clone();
+    assert!(!asked.iter().any(|b| b.to_string().contains(rivals)));
+
+    let wrong = Daemon::start(&format!("{RATIO_ON}\n{}", setting("nope"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let said = match try_run(&wrong, &review(&url)).await {
+        Ok(outcome) => outcome.json.to_string(),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(said.contains("names no method of Consul"), "{said}");
+    assert!(seen.lock().unwrap().is_empty(), "no model was called");
+
+    // Emperor's calls still run every method.
+    let (_, consul) = emperor_reviewing_a_plan(&setting("rivals")).await;
+    assert!(consul.iter().any(|b| b.to_string().contains(rivals)));
+}
+
 /// The run's harness refused: `ratio.enabled` off in the user's configuration, or on in an
 /// environment's configuration only, or turned off by the environment's.
 #[tokio::test]
