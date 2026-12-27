@@ -6,8 +6,11 @@ use common::rpc::reply_message_60 as rpc;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
+use imperium_protocol::session::SessionEvent;
 use serde_json::{Value, json};
 
 fn daemon(home: &Path, ratio: bool) -> Arc<DaemonState> {
@@ -260,4 +263,214 @@ async fn a_run_started_from_an_agents_session_stays_that_agents() {
     }
     let meta: Value = serde_json::from_str(&meta.expect("the run is recorded")).unwrap();
     assert_eq!(meta["agent_id"], agent["id"]);
+}
+
+/// Writes the user package `name` with `source` into the daemon's `home`.
+fn package(home: &Path, name: &str, source: &str) {
+    let folder = imperium_config::Paths::under(home)
+        .config_dir()
+        .join("harnesses")
+        .join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("main.ratio"), source).unwrap();
+}
+
+/// A model that leaves its first request unanswered and answers the others; the count of the
+/// requests it got.
+async fn slow_once() -> (String, Arc<AtomicUsize>) {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&asked);
+    let url = common::http::serve_completions(move || {
+        let seen = Arc::clone(&seen);
+        async move {
+            if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            }
+            let chunk = json!({"choices": [{"delta": {"content": "report"}}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }
+    })
+    .await;
+    (url, asked)
+}
+
+fn daemon_at(home: &Path, url: &str) -> Arc<DaemonState> {
+    let config = format!(
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
+         [workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = true\n"
+    );
+    common::config::configured_daemon(
+        home,
+        &config,
+        Arc::new(imperium_config::MemorySecrets::new()),
+    )
+}
+
+/// Starts the user package `name` from a new session of `project`: its listed name and the
+/// run's session.
+async fn run_package(connection: &mut Connection, project: &Path, name: &str) -> (Value, String) {
+    let parent = rpc(
+        connection,
+        "session.create",
+        json!({"project_dir": project}),
+    )
+    .await
+    .unwrap()["session_id"]
+        .clone();
+    let listed = rpc(connection, "workflows.list", json!({})).await.unwrap();
+    let workflow = listed["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["name"].as_str().is_some_and(|n| n.ends_with(name)))
+        .unwrap_or_else(|| panic!("{name} is listed: {listed}"))["name"]
+        .clone();
+    let start = json!({"workflow": workflow, "session_id": parent});
+    let run = rpc(connection, "workflows.run", start).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (workflow, run)
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+async fn run_status(connection: &mut Connection, run: &str, wanted: &str) {
+    let mut last = Value::Null;
+    let ended = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let got = rpc(connection, "workflows.get", json!({"session_id": run}))
+                .await
+                .unwrap();
+            last = got["run"].clone();
+            if last["status"] == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the run is not {wanted}: {last}");
+}
+
+const QUICK: &str = r#"meta { name: "quick", version: "0.1.0", description: "Reports at once" }
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  { text: "done", ok: true }
+}
+"#;
+
+const SLOW: &str = r#"meta { name: "slow", version: "0.1.0", description: "One model call" }
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let reply = model.chat(conv)
+  { text: reply.text, ok: true }
+}
+"#;
+
+const PARENT: &str = r#"meta { name: "parent", version: "0.1.0", description: "One subagent" }
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let child = agents.spawn("work")
+  let got = agents.join(child)
+  { text: "joined", ok: true }
+}
+"#;
+
+#[tokio::test]
+async fn a_completed_run_does_not_start_again_on_a_follow_up_message() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    package(home.path(), "quick", QUICK);
+    let (url, asked) = slow_once().await;
+    let state = daemon_at(home.path(), &url);
+    let mut connection = connect(&state);
+    let (_, run) = run_package(&mut connection, project.path(), "quick").await;
+    run_status(&mut connection, &run, "completed").await;
+
+    let session = state.session(&run).unwrap();
+    let mut events = session.subscribe();
+    session.send("again".into()).unwrap();
+    let again = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let SessionEvent::TurnCompleted { .. } = events.recv().await.unwrap().event {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(again.is_err(), "the package ran a second time");
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_run_stopped_as_a_session_resumes_its_open_model_call() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    package(home.path(), "slow", SLOW);
+    let (url, asked) = slow_once().await;
+    let state = daemon_at(home.path(), &url);
+    let mut connection = connect(&state);
+    let (workflow, run) = run_package(&mut connection, project.path(), "slow").await;
+    until("the model call", || asked.load(Ordering::SeqCst) == 1).await;
+
+    state.session(&run).unwrap().stop();
+    run_status(&mut connection, &run, "stopped").await;
+    let resume = json!({"workflow": workflow, "resume": run});
+    rpc(&mut connection, "workflows.run", resume).await.unwrap();
+    // The cancelled call is not replayed as the run's outcome: it is made again.
+    run_status(&mut connection, &run, "completed").await;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_resumed_run_joins_the_child_it_had_started() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    package(home.path(), "parent", PARENT);
+    let (url, asked) = slow_once().await;
+    let state = daemon_at(home.path(), &url);
+    let mut connection = connect(&state);
+    let (workflow, run) = run_package(&mut connection, project.path(), "parent").await;
+    until("the child's model call", || asked.load(Ordering::SeqCst) == 1).await;
+
+    rpc(&mut connection, "workflows.stop", json!({"session_id": run}))
+        .await
+        .unwrap();
+    run_status(&mut connection, &run, "stopped").await;
+    let resume = json!({"workflow": workflow, "resume": run});
+    rpc(&mut connection, "workflows.run", resume).await.unwrap();
+    run_status(&mut connection, &run, "completed").await;
+    let history = state.session(&run).unwrap().subscribe_with_history().0;
+    let spawned = history
+        .iter()
+        .filter(|event| matches!(event.event, SessionEvent::TaskSpawned { .. }))
+        .count();
+    assert_eq!(spawned, 1, "no second child");
 }
