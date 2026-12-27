@@ -594,6 +594,28 @@ impl Session {
         self.workspace.processes().stop_all_now();
     }
 
+    /// The calls auto mode blocked in this session, newest first. Kept in memory only.
+    pub fn blocked_calls(&self) -> Vec<imperium_protocol::permissions::BlockedCall> {
+        self.shared.0.get().map_or_else(Vec::new, |shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .blocked_calls()
+        })
+    }
+
+    /// Lets one blocked call run once. The user's own call: whoever serves it checks that.
+    pub fn approve_block(&self, id: &str) -> bool {
+        self.shared.0.get().is_some_and(|shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .approve_block(id)
+        })
+    }
+
     /// How the session's calls are approved beside the rules.
     pub fn permission_mode(&self) -> PermissionMode {
         self.workspace.permissions().stored_mode()

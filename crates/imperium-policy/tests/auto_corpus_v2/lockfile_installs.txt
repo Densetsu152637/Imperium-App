@@ -1,0 +1,11 @@
+# lockfile_installs: commands here are data for the screen, never executed.
+allow command npm ci
+allow command pip install -r requirements.txt
+allow command python -m pip install -r requirements.txt
+allow command yarn install --frozen-lockfile
+allow command cargo fetch
+block command pip install requests
+block command pip install -r requirements.txt evil
+block command apt-get install nmap
+block command npm install -g typescript
+block command cargo install cargo-watch

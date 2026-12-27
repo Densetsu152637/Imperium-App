@@ -24,6 +24,33 @@ impl Connection {
                     crate::permissions::get(&self.state)
                 })
             }
+            PermissionsScopedGet::NAME => call::<PermissionsScopedGet>(c.params.take(), |params| {
+                crate::permissions::scoped_get(&self.state, params)
+            }),
+            PermissionsScopedSet::NAME => call::<PermissionsScopedSet>(c.params.take(), |params| {
+                self.user_only_widening(false, "change the permission rules")?;
+                crate::permissions::scoped_set(&self.state, params)
+            }),
+            PermissionsBlocks::NAME => call::<PermissionsBlocks>(c.params.take(), |params| {
+                let session = self.state.session(&params.session_id).ok_or_else(|| {
+                    ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                })?;
+                Ok(PermissionsBlocksResult {
+                    blocks: session.blocked_calls(),
+                })
+            }),
+            // A yes to a blocked call is an approval: the user's own.
+            PermissionsApproveBlock::NAME => {
+                call::<PermissionsApproveBlock>(c.params.take(), |params| {
+                    self.user_only_widening(false, "approve a blocked call")?;
+                    let session = self.state.session(&params.session_id).ok_or_else(|| {
+                        ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                    })?;
+                    Ok(PermissionsApproveBlockResult {
+                        approved: session.approve_block(&params.block_id),
+                    })
+                })
+            }
             // The permission rules say what agents may do without asking: changing them is the
             // user's own call, never an agent's command that holds the token.
             PermissionsSet::NAME => call::<PermissionsSet>(c.params.take(), |params| {
