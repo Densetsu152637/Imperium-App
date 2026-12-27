@@ -99,6 +99,20 @@ fn user_may_spend(
     Ok(())
 }
 
+/// Whether an evaluation, or its next case, may spend: a program's is held to its session's
+/// budgets, the user's own to the limits that block.
+fn may_evaluate(
+    state: &Arc<DaemonState>,
+    caller: Option<&str>,
+    environment: Option<&str>,
+    spec: &str,
+) -> Result<(), String> {
+    match caller {
+        Some(caller) => crate::budgets::may_spend(state, caller, spec),
+        None => user_may_spend(state, environment, spec),
+    }
+}
+
 /// Books a case of the user's own evaluation, in no agent's name.
 fn book_users(
     state: &DaemonState,
@@ -175,10 +189,12 @@ impl Live {
         if left == 0 {
             return Err("the evaluation's token ceiling is used up".into());
         }
-        match &self.caller {
-            Some(caller) => crate::budgets::may_spend(&self.state, caller, &model.spec)?,
-            None => user_may_spend(&self.state, self.environment.as_deref(), &model.spec)?,
-        }
+        may_evaluate(
+            &self.state,
+            self.caller.as_deref(),
+            self.environment.as_deref(),
+            &model.spec,
+        )?;
         let workspace = Workspace::new()?;
         let folder = workspace.0.to_string_lossy().into_owned();
         let spec = harness.as_ref().map(|(spec, _)| *spec);
@@ -412,10 +428,7 @@ impl DaemonState {
             .transpose()
             .map_err(|e| e.to_string())?;
         // Refused before the first model call.
-        match caller {
-            Some(caller) => crate::budgets::may_spend(&state, caller, &model.spec)?,
-            None => user_may_spend(&state, environment_id, &model.spec)?,
-        }
+        may_evaluate(&state, caller, environment_id, &model.spec)?;
         let token_ceiling = self.settings().eval.token_ceiling;
         let cancel = Arc::new(AtomicBool::new(false));
         {
@@ -545,6 +558,30 @@ mod tests {
         assert!(user_may_spend(&state, None, "openrouter:m").is_ok());
         book_users(&state, "eval", None, "openrouter:m", 10, Some(0.5));
         assert!(user_may_spend(&state, None, "openrouter:m").is_err());
+        // A program's evaluation is refused by the same used-up limit.
+        assert!(may_evaluate(&state, Some("caller"), None, "openrouter:m").is_err());
+    }
+
+    #[test]
+    fn what_a_programs_evaluation_uses_counts_against_the_next_case() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            "[[budgets.limits]]\nid = \"day\"\nwindow = \"daily\"\ntokens = 10\n\
+             action = \"block\"\n",
+        )
+        .unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let secrets = Arc::new(imperium_config::MemorySecrets::new());
+        let state = DaemonState::with_secrets(paths, settings, None, secrets);
+        assert!(may_evaluate(&state, Some("caller"), None, "openrouter:m").is_ok());
+        crate::budgets::record_for(&state, "caller", "openrouter:m", 10, Some(0.5));
+        assert!(may_evaluate(&state, Some("caller"), None, "openrouter:m").is_err());
     }
 
     #[test]
