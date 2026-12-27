@@ -70,6 +70,82 @@ impl SpeechEngine for Hosted {
     }
 }
 
+/// Kokoro in the media sidecar: one job per sentence, its WAV read and removed.
+struct Kokoro {
+    sidecar: Arc<imperium_local::media_sidecar::MediaSidecar>,
+    voice: String,
+    speed: f64,
+}
+
+static SPOKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Removes the sidecar's file however the job ends, a cancelled one included.
+struct Written(std::path::PathBuf);
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl SpeechEngine for Kokoro {
+    fn name(&self) -> &'static str {
+        "kokoro"
+    }
+    fn synthesize<'a>(&'a self, sentence: &'a str) -> Synthesis<'a> {
+        Box::pin(async move {
+            let name = format!(
+                "speech-{}-say-{}.wav",
+                imperium_api::time::unix_ms(),
+                SPOKEN.fetch_add(1, Ordering::Relaxed)
+            );
+            let written = Written(self.sidecar.output_dir().join(&name));
+            let params =
+                serde_json::json!({"text": sentence, "voice": self.voice, "speed": self.speed});
+            self.sidecar
+                .run(
+                    imperium_local::media_sidecar::KOKORO_PIPELINE,
+                    &name,
+                    params,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            std::fs::read(&written.0)
+                .map(|bytes| Some((bytes, "audio/wav")))
+                .map_err(|error| format!("the speech file could not be read: {error}"))
+        })
+    }
+}
+
+/// The voices the licence manifest lists for Kokoro.
+pub(crate) fn kokoro_voices() -> Vec<String> {
+    imperium_media::licenses::manifest()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.kind == "voice")
+        .filter_map(|entry| entry.id.strip_prefix("kokoro-").map(str::to_owned))
+        .collect()
+}
+
+/// The engines on this computer: Kokoro once `imperium media setup` has finished. Nothing is
+/// downloaded from here.
+fn local_engines(state: &DaemonState) -> Vec<Box<dyn SpeechEngine>> {
+    if !imperium_local::media_sidecar::is_ready(state.data_dir()) {
+        return Vec::new();
+    }
+    let speak = state.settings().voice.speak.clone();
+    let voice = if kokoro_voices().contains(&speak.voice) {
+        speak.voice.clone()
+    } else {
+        imperium_local::media_sidecar::KOKORO_VOICE.to_owned()
+    };
+    vec![Box::new(Kokoro {
+        sidecar: state.media_sidecar(),
+        voice,
+        speed: speak.rate.clamp(0.5, 2.0),
+    })]
+}
+
 fn refused(message: &str) -> ErrorObject {
     ErrorObject::new(codes::INVALID_PARAMS, message)
 }
@@ -90,7 +166,8 @@ fn engine(
                 let url = media
                     .speech
                     .as_ref()
-                    .map(|(service, _)| service.base_url.clone())?;
+                    .and_then(|speech| speech.base_url())?
+                    .to_owned();
                 Some((media, url))
             }));
             let Some((endpoint, (media, url))) = found else {
@@ -112,9 +189,11 @@ fn engine(
         },
         VoiceEngine::Os if os_voices => Ok(Box::new(OsVoices)),
         VoiceEngine::Os => Err(refused("this computer has no system voices")),
-        VoiceEngine::Kokoro | VoiceEngine::Piper => {
-            Err(refused("this speech engine is not installed"))
-        }
+        VoiceEngine::Kokoro => local
+            .into_iter()
+            .find(|engine| engine.name() == "kokoro")
+            .ok_or_else(|| refused("Kokoro is not set up: run `imperium media setup`")),
+        VoiceEngine::Piper => Err(refused("this speech engine is not installed")),
     }
 }
 
@@ -261,7 +340,7 @@ pub(crate) fn speak(
         return Err(refused("the text is too long to read aloud"));
     }
     let spoken = sentences(&prose(&params.text, state.settings().voice.speak.read_code));
-    let engine = engine(state, params.os_voices, Vec::new())?;
+    let engine = engine(state, params.os_voices, local_engines(state))?;
     stop(owner, None);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let speak_id = format!("speak-{}", NEXT.fetch_add(1, Ordering::Relaxed));
@@ -348,5 +427,31 @@ mod tests {
             ["Title", "See the docs.", "Done!"]
         );
         assert!(prose(text, true).contains("rm -rf x"));
+    }
+}
+
+#[cfg(test)]
+mod kokoro_tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_list_is_the_manifests_and_matches_the_sidecars() {
+        let mut listed = kokoro_voices();
+        listed.sort();
+        let mut known: Vec<String> = imperium_local::media_sidecar::KOKORO_VOICES
+            .iter()
+            .map(|voice| (*voice).to_string())
+            .collect();
+        known.sort();
+        assert_eq!(listed, known);
+    }
+
+    #[test]
+    fn a_cancelled_job_leaves_no_speech_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("speech-1.wav");
+        std::fs::write(&path, b"wav").unwrap();
+        drop(Written(path.clone()));
+        assert!(!path.exists());
     }
 }

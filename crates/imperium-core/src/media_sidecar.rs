@@ -137,6 +137,19 @@ impl SetupHook for SetupConsent {
     }
 }
 
+/// Speech files a crash left behind.
+fn remove_leftovers(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("speech-") && name.ends_with(".wav") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl DaemonState {
     /// The one media sidecar, its memory accounted beside the local models.
     pub(crate) fn media_sidecar(&self) -> Arc<MediaSidecar> {
@@ -147,6 +160,7 @@ impl DaemonState {
                 .sidecar
                 .as_ref()
                 .map_or(10, |sidecar| sidecar.idle_minutes);
+            remove_leftovers(&self.data_dir().join("runtimes").join("media").join("out"));
             MediaSidecar::new(
                 Box::new(ProcessLauncher {
                     data_dir: self.data_dir().to_path_buf(),

@@ -241,28 +241,11 @@ impl Media {
         voice: Option<&str>,
         speed: f64,
     ) -> Result<Vec<u8>, MediaError> {
-        let (service, default_voice) = self
+        let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        let response = authorized(
-            http.post(format!("{}/audio/speech", service.base_url)),
-            service,
-        )
-        .json(&json!({
-            "model": service.model, "input": text, "speed": speed,
-            "voice": voice.unwrap_or(default_voice), "response_format": "mp3",
-        }))
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(service_error)?;
-        let bytes = refuse_redirect(response)?
-            .bytes()
-            .await
-            .map_err(service_error)?;
-        Ok(bytes.to_vec())
+        Ok(generator.mp3(http, text, voice, speed).await?.bytes)
     }
 
     /// Transcribes an audio file inside `root`.
