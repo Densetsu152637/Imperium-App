@@ -2268,3 +2268,53 @@ async fn the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to
         until(|| count() == 0).await;
     }
 }
+
+/// A session an agent starts in a turn nobody typed counts as unattended work; one it starts
+/// because the user asked does not.
+#[tokio::test]
+async fn a_session_started_in_an_unattended_turn_counts_as_unattended() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let state = daemon(
+        home.path(),
+        &fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await,
+    );
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let agent = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Planner", "role": "Plans."}),
+    );
+    let session_id = agent["session_id"].as_str().unwrap().to_string();
+    let ids = || -> Vec<String> {
+        state
+            .sessions()
+            .iter()
+            .map(|session| session.id().to_string())
+            .filter(|id| id != &session_id)
+            .collect()
+    };
+
+    say(&state, &session_id, "please start a session typed").await;
+    let typed = ids();
+    assert_eq!(typed.len(), 1, "{typed:?}");
+    assert!(!state.budgets().is_self_started(&typed[0]));
+
+    let session = state.session(&session_id).unwrap();
+    session
+        .send_unattended("please start a session alone".into())
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while ids().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the unattended turn starts a session");
+    let own = ids().into_iter().find(|id| id != &typed[0]).unwrap();
+    assert!(state.budgets().is_self_started(&own));
+    gate.send_replace(true);
+}

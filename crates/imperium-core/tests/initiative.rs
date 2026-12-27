@@ -2475,3 +2475,67 @@ async fn a_hanging_review_holds_one_slot_and_the_others_go_on() {
     expected.sort();
     assert_eq!(reviewed, expected);
 }
+
+/// A session the agent started on its own is still unattended work after a daemon restart.
+#[tokio::test]
+async fn a_restart_keeps_a_self_started_session_unattended() {
+    let fixture = fixture(
+        Initiative::Act,
+        "[initiative]\nmax_sessions_per_day = 5\nmax_concurrent = 1\nidle_min = 0\n",
+    )
+    .await;
+    fixture.hold.store(true, Ordering::SeqCst);
+    assert_eq!(fixture.daemon.initiative_tick().await.len(), 1);
+    let started = fixture.other_sessions();
+    assert_eq!(started.len(), 1, "{started:#?}");
+    let id = started[0].session_id.clone();
+    assert!(fixture.daemon.budgets().is_self_started(&id));
+
+    let second = DaemonState::new(
+        imperium_config::Paths::under(fixture._home.path()),
+        fixture.settings.clone(),
+        None,
+    );
+    second.use_load_view(ManualLoad::new(Load::Quiet));
+    second.resume_sessions();
+    second.start_project_agents();
+    assert!(second.budgets().is_self_started(&id));
+    fixture.hold.store(false, Ordering::SeqCst);
+}
+
+/// A request of an unattended turn that nobody answers in time is told to the user.
+#[tokio::test]
+async fn an_expired_request_of_an_agent_leaves_a_notice() {
+    let (fixture, stuck, mut notices) =
+        stuck_fixture("[initiative]\nrequest_expiry_min = 1\nidle_min = 0\n").await;
+    let review = {
+        let daemon = Arc::clone(&fixture.daemon);
+        let id = stuck.id.clone();
+        tokio::spawn(async move { daemon.initiative_review_now(&id).await })
+    };
+    let reviewing = review_session(&fixture).await;
+    until("the approval to be asked", || reviewing.is_asking()).await;
+    let expired = serde_json::to_value(NoticeKind::RequestExpired).unwrap();
+    let mut told = Vec::new();
+    for _ in 0..200 {
+        // Paused only to move the clock: the fake model is reached over real HTTP.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        told.extend(
+            drain(&mut notices, "initiative.notice")
+                .into_iter()
+                .filter(|notice| notice["kind"] == expired),
+        );
+        if !told.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    tokio::time::timeout(Duration::from_secs(30), review)
+        .await
+        .expect("the review goes on after the denial")
+        .unwrap()
+        .ok();
+}
