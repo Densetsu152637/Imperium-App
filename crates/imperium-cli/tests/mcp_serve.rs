@@ -3419,3 +3419,81 @@ async fn the_harness_has_no_tool_that_answers_a_folder_approval() {
         .len();
     assert_eq!(folders, 1);
 }
+
+/// The workflow tools are offered, a run belongs to the server that started it, and only its
+/// permission requests may be answered or its life changed from here.
+#[tokio::test]
+async fn workflow_tools_act_only_on_runs_this_server_started() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = format!(
+        "{}[ratio]\nenabled = true\n",
+        CONFIG.replace("{URL}", "http://127.0.0.1:1/v1")
+    );
+    let endpoint = start_daemon(daemon_with(&config, data.path())).await;
+    let mut harness = Harness::start(&endpoint).await;
+    let names = tool_names(&mut harness).await;
+    for expected in [
+        "list_workflows",
+        "run_workflow",
+        "get_workflow_run",
+        "wait_for_workflow",
+        "stop_workflow",
+        "resume_workflow",
+    ] {
+        assert!(names.iter().any(|n| n == expected), "missing {expected}");
+    }
+    for tool in [
+        "get_workflow_run",
+        "wait_for_workflow",
+        "stop_workflow",
+        "resume_workflow",
+    ] {
+        let (failed, error) = harness.tool(tool, json!({"session_id": "other"})).await;
+        assert!(failed, "{tool}: {error}");
+        assert!(error.to_string().contains("not started by this server"));
+    }
+    let listed = harness.ok("list_workflows", json!({})).await;
+    assert!(
+        listed["notice"]
+            .as_str()
+            .unwrap()
+            .contains("untrusted data")
+    );
+    let started = harness
+        .ok(
+            "run_workflow",
+            json!({"workflow": listed["workflows"][0]["name"], "project_dir": folder(&project)}),
+        )
+        .await;
+    assert!(started.get("caller_key").is_none(), "{started}");
+    let session = started["session_id"].clone();
+    let run = harness
+        .ok("get_workflow_run", json!({"session_id": session}))
+        .await;
+    assert_eq!(run["run"]["hosted_strong"], false);
+    assert_eq!(run["run"]["limits"]["max_agents"], 64);
+    // The run is one of this server's sessions, so its requests reach the usual answer tool.
+    let (failed, error) = harness
+        .tool(
+            "respond_permission",
+            json!({"session_id": session, "request_id": 999, "decision": "deny"}),
+        )
+        .await;
+    assert!(failed);
+    assert!(
+        error.to_string().contains("no permission request"),
+        "{error}"
+    );
+    let (failed, error) = harness
+        .tool(
+            "resume_workflow",
+            json!({"session_id": session, "caps": {"limit": 9}}),
+        )
+        .await;
+    assert!(failed);
+    assert!(error.to_string().contains("only session_id"), "{error}");
+    harness
+        .ok("stop_workflow", json!({"session_id": session}))
+        .await;
+}

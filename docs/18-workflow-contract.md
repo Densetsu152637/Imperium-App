@@ -608,6 +608,13 @@ session.
   argument. A match never turns on hosted `strong`. `workflow.triggers = off` or
   `workflow.enabled = false` turns matching off. Steering messages never match.
 
+- **From a folder or an approval.** `workflows.run` also takes `project_dir` (the folder's
+  environment, temporary when new, judged as `session.create` judges a bare folder), `caller_key`
+  (the run's key, after the same person check) and `permission_envelope_ref` (the user's own
+  connection only, with `project_dir` and no override). An enveloped run gets no key and is not
+  journalled. MCP clients use these through `imperium mcp-serve`
+  ([tools](20-claude-harness.md#tools)).
+
 ### Pack packages (`pack:<pack>/<package>`)
 
 A pack's `ratio.packages` load as `pack:<pack>/<package>`. A package's `user:<sibling>` imports
