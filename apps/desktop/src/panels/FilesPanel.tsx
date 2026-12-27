@@ -16,6 +16,14 @@ import type { SessionFile } from "@imperium/protocol";
 import { EmptyState, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
+import { TabStrip } from "../editor/TabStrip.tsx";
+import { useThemes } from "../editor/themes/store.ts";
+import { useEditorDoc } from "../editor/tabStore.ts";
+import { EditorNotices } from "../editor/EditorNotices.tsx";
+import { useEditor } from "../editor/useEditor.ts";
+import { useExternal } from "../editor/useExternal.ts";
+import { useSettings } from "../settings/settings";
+import { triggers } from "../settings/shortcuts.ts";
 import { cutNotice, formatBytes, markerNotice, parseQuickOpen, visibleName, type FileView } from "../files/content.ts";
 import type { FilesModel } from "../files/useFiles.ts";
 import { TreeView } from "../files/treeView.tsx";
@@ -66,6 +74,7 @@ export function FilesPanel({ model, client, onNewSession }: { model: FilesModel;
         </Notice>
       )}
       {model.tree.rows.length > 0 && <TreeView tree={model.tree} openKey={model.openKey} onOpen={model.openFromTree} treeRef={tree} idBase={treeId} />}
+      <TabStrip model={model} />
       <div className="files-open">
         <Body model={model} preview={preview} focusSearch={() => input.current?.focus()} toTree={toTree} />
       </div>
@@ -130,32 +139,92 @@ function Body({ model, preview, focusSearch, toTree }: { model: FilesModel; prev
   );
 }
 
-function Content({ view, model, name, preview, toTree }: { view: FileView; model: FilesModel; name: string; preview: PreviewActions; toTree: () => boolean }) {
+function TextContent({
+  view,
+  model,
+  name,
+  preview,
+  toTree,
+  previewShown,
+  setPreviewShown,
+}: {
+  view: Extract<FileView, { kind: "text" }>;
+  model: FilesModel;
+  name: string;
+  preview: PreviewActions;
+  toTree: () => boolean;
+  previewShown: boolean;
+  setPreviewShown: (change: (on: boolean) => boolean) => void;
+}) {
   const file = model.file;
-  const [previewShown, setPreviewShown] = useState(true);
-  if (view.kind === "text") {
+  const shortcuts = useSettings().shortcuts;
+  const editor = useEditor(
+    {
+      sessionId: model.sessionId ?? "",
+      root: file?.root.index ?? 0,
+      path: file?.path ?? "",
+      text: view.text,
+      disk: view.disk,
+      encoding: view.encoding,
+      cut: view.cut !== null,
+      onServer: model.onServer,
+    },
+    { reread: model.refresh, baseline: model.baseline },
+  );
+  const prefs = useEditorDoc().prefs;
+  const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
+  // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
+  const autoSave = prefs.autoSave && editor.dirty && editor.auto;
+  const latestSave = useRef(editor.save);
+  latestSave.current = editor.save;
+  useEffect(() => {
+    if (!autoSave) return;
+    const timer = window.setTimeout(() => latestSave.current(), 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, editor.text]);
+  useExternal(
+    () => (file ? model.stat(file.root.index, file.path) : Promise.resolve(undefined)),
+    editor.hash,
+    model.refresh,
+    editor.markGone,
+  );
     const markers = markerNotice(view.markers);
     const viewer = (
         <Viewer
-          key={`${file?.root.index ?? 0}:${file?.path ?? ""}`}
-          text={view.text}
+          key={`${model.sessionId}:${file?.root.index ?? 0}:${file?.path ?? ""}`}
+          text={editor.text}
+          editable={editor.reason === null}
+          initial={editor.state}
+          onChange={editor.change}
+          onState={editor.keep}
           name={file?.name ?? ""}
           highlight={view.highlight}
           label={`Contents of ${name}`}
           target={model.viewerTarget}
           onReady={model.setViewerApi}
           onEscape={toTree}
+          wrap={prefs.wordWrap}
+          tabSize={prefs.tabSize}
+          colours={colours}
         />
     );
     return (
-      <>
+      <div
+        className="files-editor"
+        onKeyDown={(event) => {
+          if (!triggers(event.nativeEvent, shortcuts, "editor.save")) return;
+          event.preventDefault();
+          editor.save();
+        }}
+      >
+        <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
         {markers && <Notice tone="warn">{markers}</Notice>}
         {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
         {view.note && <Notice tone="info">{view.note}</Notice>}
         {file && isMarkdownName(file.name) ? (
           <MarkdownSplit
             size={view.size}
-            text={view.text}
+            text={editor.text}
             name={name}
             file={{ root: file.root.index, path: file.path }}
             actions={preview}
@@ -170,9 +239,17 @@ function Content({ view, model, name, preview, toTree }: { view: FileView; model
         <p className="files-status muted">
           {view.lines} {view.lines === 1 ? "line" : "lines"} · {formatBytes(view.size)} · {view.encoding}
           {!view.highlight && " · highlighting off"}
+          {editor.dirty && <span className="files-dirty"> · ● Unsaved changes</span>}
         </p>
-      </>
+      </div>
     );
+}
+
+function Content({ view, model, name, preview, toTree }: { view: FileView; model: FilesModel; name: string; preview: PreviewActions; toTree: () => boolean }) {
+  const file = model.file;
+  const [previewShown, setPreviewShown] = useState(true);
+  if (view.kind === "text") {
+    return <TextContent view={view} model={model} name={name} preview={preview} toTree={toTree} previewShown={previewShown} setPreviewShown={setPreviewShown} />;
   }
   if (view.kind === "binary") {
     return (
