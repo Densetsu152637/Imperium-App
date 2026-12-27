@@ -2137,7 +2137,10 @@ fn control_command(text: &str) -> Option<Control> {
         let effort = effort.trim();
         return (!effort.is_empty()).then(|| Control::SetEffort(effort.to_ascii_lowercase()));
     }
-    if let Some(name) = text.strip_prefix("/harness ") {
+    let harness = text
+        .strip_prefix("/profile ")
+        .or_else(|| text.strip_prefix("/harness "));
+    if let Some(name) = harness {
         let name = name.trim();
         return (!name.is_empty()).then(|| Control::SetHarness(name.to_string()));
     }

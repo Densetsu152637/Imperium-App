@@ -241,6 +241,14 @@ impl Connection {
                             .map_err(failed)?,
                         None => agent,
                     };
+                    let agent = envs
+                        .set_agent_limits(
+                            &p.environment_id,
+                            &agent.id,
+                            p.max_concurrent,
+                            p.max_per_day,
+                        )
+                        .map_err(failed)?;
                     // Started at once; an environment without folders starts it when one is
                     // added. Whether it did, and if not why, goes back with it.
                     let failed = crate::project_agent::sync_environment_agent_report(
@@ -272,6 +280,29 @@ impl Connection {
                         self.user_only_widening(
                             false,
                             "change a persistent agent's permissions, initiative or model",
+                        )?;
+                    }
+                    // Raising a session limit widens what the agent does alone; lowering it
+                    // does not.
+                    let kept = self.agent_of(&p.environment_id, &p.agent_id);
+                    let raises = |new: Option<u32>, old: Option<u32>, default: u32| {
+                        new.is_some_and(|new| {
+                            let new = if new == 0 { default } else { new };
+                            new > old.unwrap_or(default)
+                        })
+                    };
+                    if raises(
+                        p.max_concurrent,
+                        kept.as_ref().and_then(|agent| agent.max_concurrent),
+                        crate::project_agent::ENVIRONMENT_MAX_SESSIONS as u32,
+                    ) || raises(
+                        p.max_per_day,
+                        kept.as_ref().and_then(|agent| agent.max_per_day),
+                        crate::project_agent::ENVIRONMENT_MAX_PER_DAY,
+                    ) {
+                        self.user_only_widening(
+                            false,
+                            "raise a persistent agent's session limits",
                         )?;
                     }
                     // Checked before anything changes, so a refused name changes nothing.
@@ -306,6 +337,17 @@ impl Connection {
                             p.role.as_deref(),
                         )
                         .map_err(failed)?;
+                    let agent = if p.max_concurrent.is_some() || p.max_per_day.is_some() {
+                        envs.set_agent_limits(
+                            &p.environment_id,
+                            &agent.id,
+                            p.max_concurrent,
+                            p.max_per_day,
+                        )
+                        .map_err(failed)?
+                    } else {
+                        agent
+                    };
                     // A changed profile applies at once to the agent's running sessions and
                     // to the ones it started, without a restart.
                     let agent = match &permissions {
@@ -524,7 +566,8 @@ impl Connection {
             }
             EnvironmentAgentResume::NAME => {
                 call::<EnvironmentAgentResume>(params, |p: EnvironmentAgentRef| {
-                    self.user_only_widening(false, "resume a persistent agent")?;
+                    // A phone reaches this only with the `resume` scope.
+                    self.user_only_widening(true, "resume a persistent agent")?;
                     crate::project_agent::resume_agent(&self.state, &p.environment_id, &p.agent_id)
                         .map(|()| Accepted {})
                         .map_err(refused)

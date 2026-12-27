@@ -28,6 +28,8 @@ export interface WindowProps {
   client: DaemonClient | null;
   /** Open with the delete confirmation showing. */
   confirmDelete?: boolean;
+  /** Open on the Agents section (an agent's notice was answered). */
+  section?: "agents";
   /** An environment was created or changed. */
   onSaved: (env: EnvironmentInfo) => void;
   onDeleted: (id: string) => void;
@@ -40,7 +42,7 @@ export interface WindowProps {
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The window's state, in the order its parts are drawn. */
-export function useWindowState({ environment, client, confirmDelete = false }: WindowProps) {
+export function useWindowState({ environment, client, confirmDelete = false, section: opensOn }: WindowProps) {
   const creating = environment === null;
   // A new environment's default icon comes from a fresh seed, as an existing one's does from its id.
   const seed = useMemo(() => environment?.id ?? `new-${Date.now()}`, [environment?.id]);
@@ -68,7 +70,7 @@ export function useWindowState({ environment, client, confirmDelete = false }: W
   const runtimeChanged = !creating && !sameRuntime(environment.runtime, runtime);
   const builtin = environment?.builtin === true;
   const [section, setSection] = useState<EnvironmentSectionId>(() =>
-    initialSection({ creating, builtin }, confirmDelete),
+    opensOn ?? initialSection({ creating, builtin }, confirmDelete),
   );
   const [initialChoice] = useState(choice);
   const [discarding, setDiscarding] = useState(false);

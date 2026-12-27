@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod inbox;
 pub(crate) mod notes;
+pub(crate) mod notices;
 pub(crate) mod status;
+pub(crate) mod status_list;
 
 /// The format of the files here.
 const VERSION: u32 = 1;
@@ -162,6 +164,20 @@ pub(crate) fn set_paused(data_dir: &Path, agent_id: &str, paused: bool) -> Resul
     done.map_err(|error| format!("the agent's pause cannot be kept: {error}"))
 }
 
+/// Why the daemon paused the agent; `None` for a pause the user asked for.
+pub(crate) fn pause_reason(data_dir: &Path, agent_id: &str) -> Option<String> {
+    let dir = folder(data_dir, agent_id)?;
+    let reason = std::fs::read_to_string(dir.join(PAUSED_FILE)).ok()?;
+    Some(reason).filter(|reason| !reason.is_empty())
+}
+
+/// Pauses the agent and keeps why.
+pub(crate) fn set_paused_for(data_dir: &Path, agent_id: &str, reason: &str) -> Result<(), String> {
+    let dir = AgentStore::open(data_dir, agent_id)?.dir;
+    std::fs::write(dir.join(PAUSED_FILE), reason)
+        .map_err(|error| format!("the agent's pause cannot be kept: {error}"))
+}
+
 /// What is kept of a deleted agent until it is purged.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Tombstone {
@@ -220,6 +236,20 @@ pub(crate) fn remove(data_dir: &Path, agent_id: &str) {
 mod tests {
     use super::*;
     use imperium_protocol::agents::AgentActivityKind;
+
+    #[test]
+    fn a_pause_over_a_budget_keeps_its_reason() {
+        let home = tempfile::tempdir().unwrap();
+        set_paused_for(home.path(), "a1", "stopped by a budget: daily").unwrap();
+        assert!(is_paused(home.path(), "a1"));
+        assert_eq!(
+            pause_reason(home.path(), "a1").as_deref(),
+            Some("stopped by a budget: daily")
+        );
+        set_paused(home.path(), "a1", false).unwrap();
+        set_paused(home.path(), "a1", true).unwrap();
+        assert_eq!(pause_reason(home.path(), "a1"), None);
+    }
 
     #[test]
     fn a_pause_and_a_deletion_record_are_kept_in_the_store() {

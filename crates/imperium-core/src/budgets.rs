@@ -31,6 +31,9 @@ pub(crate) const SOURCE_AUTOFIX: &str = "autofix";
 const KEEP_DAYS: u64 = 400;
 const DATE: &str = "%Y-%m-%d";
 
+/// The id of the built-in limit on unattended agent work.
+pub const UNATTENDED_DEFAULT: &str = "unattended-default";
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -43,6 +46,10 @@ pub struct CallUsage {
     pub source: Option<String>,
     /// `<endpoint>:<model>`.
     pub spec: String,
+    /// The persistent agent whose session made the call, if any.
+    pub agent_id: Option<String>,
+    /// Whether nobody started the turn: an agent's own work.
+    pub unattended: bool,
     /// Prompt plus completion tokens.
     pub tokens: u64,
     /// `None` when the model has no prices.
@@ -62,6 +69,11 @@ struct Row {
     #[serde(default)]
     source: String,
     spec: String,
+    /// Empty for calls of no persistent agent (and for rows written by older releases).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    agent: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unattended: bool,
     tokens: u64,
     cost_usd: f64,
     /// The currency `cost_usd` is in: empty for US dollars priced locally, else the gateway's
@@ -126,6 +138,8 @@ pub struct BudgetBook {
     /// Calls that were admitted but have not been recorded yet, with what they are expected to
     /// use, so calls that arrive together cannot all pass a budget that has room for one.
     reserved: Mutex<Vec<Reserved>>,
+    /// Sessions agents started on their own that the user has not written to.
+    self_started: Mutex<std::collections::HashSet<String>>,
     /// Budgets from environments' own configuration files, by environment id: counted beside
     /// the user's, but not part of their settings (they are never saved).
     environment_limits: Mutex<BTreeMap<String, Vec<Budget>>>,
@@ -142,6 +156,8 @@ struct Reserved {
     environment: Option<String>,
     spec: String,
     source: Option<String>,
+    agent: Option<String>,
+    unattended: bool,
     tokens: u64,
     cost_usd: f64,
 }
@@ -152,6 +168,8 @@ impl Reserved {
             environment: self.environment.as_deref(),
             spec: Some(&self.spec),
             source: self.source.as_deref(),
+            agent: self.agent.as_deref(),
+            unattended: self.unattended,
         }
     }
 }
@@ -169,6 +187,7 @@ impl BudgetBook {
         BudgetBook {
             path: Some(path),
             inner: Mutex::new((settings, ledger)),
+            self_started: Mutex::default(),
             reserved: Mutex::new(Vec::new()),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
@@ -254,6 +273,8 @@ impl BudgetBook {
             environment: origin.environment.map(str::to_string),
             spec: origin.spec.unwrap_or_default().to_string(),
             source: origin.source.map(str::to_string),
+            agent: origin.agent.map(str::to_string),
+            unattended: origin.unattended,
             tokens,
             cost_usd,
         });
@@ -338,9 +359,14 @@ impl BudgetBook {
         let (settings, ledger) = &mut *inner;
         let environment = call.environment_id.clone().unwrap_or_default();
         let source = call.source.clone().unwrap_or_default();
+        let agent = call.agent_id.clone().unwrap_or_default();
         let rows = ledger.days.entry(day(today)).or_default();
         let index = match rows.iter().position(|row| {
-            row.environment == environment && row.source == source && row.spec == call.spec
+            row.environment == environment
+                && row.source == source
+                && row.spec == call.spec
+                && row.agent == agent
+                && row.unattended == call.unattended
         }) {
             Some(index) => index,
             None => {
@@ -348,6 +374,8 @@ impl BudgetBook {
                     environment,
                     source,
                     spec: call.spec.clone(),
+                    agent,
+                    unattended: call.unattended,
                     ..Row::default()
                 });
                 rows.len() - 1
@@ -371,6 +399,8 @@ impl BudgetBook {
                 environment: call.environment_id.as_deref(),
                 spec: Some(&call.spec),
                 source: call.source.as_deref(),
+                agent: call.agent_id.as_deref(),
+                unattended: call.unattended,
             };
             if !applies(budget, origin) {
                 continue;
@@ -470,6 +500,67 @@ impl BudgetBook {
             .reduce(f64::min)
     }
 
+    /// The default daily limit on an agent's unattended work on hosted models, when it is used
+    /// up; `None` for any other call, and for an agent the user gave a budget of its own.
+    pub fn unattended_stop(&self, today: NaiveDate, origin: Origin<'_>) -> Option<Stop> {
+        let agent = origin.agent.filter(|_| origin.unattended)?;
+        let hosted = |spec: &str| !imperium_config::is_local_endpoint(endpoint(spec));
+        if !origin.spec.is_some_and(hosted) {
+            return None;
+        }
+        let own =
+            |budget: &Budget| budget.scope == BudgetScope::Agent && budget.target.trim() == agent;
+        if self.environment_budgets().iter().any(own) {
+            return None;
+        }
+        let inner = lock(&self.inner);
+        let (settings, ledger) = &*inner;
+        if settings.limits.iter().any(own) {
+            return None;
+        }
+        let (mut tokens, mut cost) = (0u64, 0.0);
+        for row in ledger.days.get(&day(today)).into_iter().flatten() {
+            if row.agent == agent && row.unattended && hosted(&row.spec) {
+                tokens = tokens.saturating_add(row.tokens);
+                cost += row.cost_usd;
+            }
+        }
+        // 0 turns a limit off.
+        let token_limit = Some(settings.unattended_daily_tokens).filter(|limit| *limit > 0);
+        let cost_limit = Some(settings.unattended_daily_cost_usd).filter(|limit| *limit > 0.0);
+        let reached = token_limit.is_some_and(|limit| tokens >= limit)
+            || cost_limit.is_some_and(|limit| cost >= limit);
+        reached.then(|| Stop {
+            budget: Budget {
+                id: UNATTENDED_DEFAULT.to_string(),
+                name: "The daily limit for an agent's unattended work".to_string(),
+                scope: BudgetScope::Agent,
+                target: agent.to_string(),
+                window: BudgetWindow::Daily,
+                tokens: token_limit,
+                cost_usd: cost_limit,
+                action: BudgetAction::Block,
+                ..Budget::default()
+            },
+            window_end: today.succ_opt().unwrap_or(today),
+        })
+    }
+
+    /// Marks a session an agent started on its own: its turns are unattended until the user
+    /// writes to it.
+    pub fn mark_self_started(&self, session_id: &str) {
+        lock(&self.self_started).insert(session_id.to_string());
+    }
+
+    /// The user wrote to the session.
+    pub fn user_took(&self, session_id: &str) {
+        lock(&self.self_started).remove(session_id);
+    }
+
+    pub fn is_self_started(&self, session_id: &str) -> bool {
+        lock(&self.self_started).contains(session_id)
+    }
+
     /// The used-up budget, among those over a call from `origin`, that has the strongest action
     /// (block over ask); `None` when new turns may start.
     pub fn gate(&self, today: NaiveDate, origin: Origin<'_>) -> Option<Stop> {
@@ -534,6 +625,33 @@ impl BudgetBook {
             ranked(endpoints),
             ranked(models),
         )
+    }
+
+    /// The usage of each persistent agent over the `days` days up to `today`, limited to
+    /// `budget`'s scope when given; `key` is the agent's id.
+    pub fn usage_by_agent(
+        &self,
+        today: NaiveDate,
+        days: u32,
+        budget: Option<&Budget>,
+    ) -> Vec<Total> {
+        let inner = lock(&self.inner);
+        let first = today
+            .checked_sub_days(Days::new(u64::from(days.max(1) - 1)))
+            .unwrap_or(today);
+        let mut agents: HashMap<String, Total> = HashMap::new();
+        for (_, rows) in inner.1.days.range(day(first)..=day(today)) {
+            for row in rows {
+                if row.agent.is_empty() || budget.is_some_and(|b| !applies(b, row.origin())) {
+                    continue;
+                }
+                agents
+                    .entry(row.agent.clone())
+                    .or_insert_with(|| Total::new(row.agent.clone()))
+                    .add(row);
+            }
+        }
+        ranked(agents)
     }
 
     fn save(&self, ledger: &Ledger) {
@@ -607,6 +725,10 @@ pub struct Origin<'a> {
     pub spec: Option<&'a str>,
     /// The entry point, for calls that are not a session's (`api`).
     pub source: Option<&'a str>,
+    /// The persistent agent the session belongs to.
+    pub agent: Option<&'a str>,
+    /// Whether nobody started the turn.
+    pub unattended: bool,
 }
 
 impl Row {
@@ -615,6 +737,8 @@ impl Row {
             environment: Some(self.environment.as_str()).filter(|e| !e.is_empty()),
             spec: Some(&self.spec),
             source: Some(self.source.as_str()).filter(|s| !s.is_empty()),
+            agent: Some(self.agent.as_str()).filter(|a| !a.is_empty()),
+            unattended: self.unattended,
         }
     }
 }
@@ -628,8 +752,7 @@ fn applies(budget: &Budget, origin: Origin<'_>) -> bool {
         BudgetScope::Endpoint => origin.spec.is_some_and(|spec| endpoint(spec) == target),
         BudgetScope::Model => origin.spec == Some(target),
         BudgetScope::Source => origin.source == Some(target),
-        // Calls carry no agent yet, and such a budget is refused when it is set.
-        BudgetScope::Agent => false,
+        BudgetScope::Agent => origin.agent == Some(target),
     }
 }
 
@@ -746,13 +869,17 @@ pub(crate) fn watch_session(
                 return;
             };
             // A wake's turn, or a session auto-fix started, counts under its source too.
+            let (agent_id, unattended) = bound(&state, &session_id);
             let call = CallUsage {
+                agent_id,
+                unattended,
                 environment_id: environment_id.clone(),
                 source: state.budgets().source_of(&session_id),
                 spec: model,
                 tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                 cost_usd,
                 currency: cost_currency,
+                ..Default::default()
             };
             record(&state, &call, Some(&session_id));
         }
@@ -950,7 +1077,17 @@ pub(crate) fn usage(
                 amount(t, key)
             })
             .collect(),
-        agents: Default::default(),
+        agents: book
+            .usage_by_agent(Local::now().date_naive(), days, budget.as_ref())
+            .into_iter()
+            .map(|t| {
+                let name = state
+                    .environments()
+                    .find_agent_anywhere(&t.key)
+                    .map_or_else(|| t.key.clone(), |(_, agent)| agent.name);
+                amount(t, name)
+            })
+            .collect(),
     })
 }
 
@@ -993,6 +1130,46 @@ fn verdict(stops: &[Stop], confirmed: bool) -> Option<&Stop> {
         .or_else(|| stops.first().filter(|_| !confirmed))
 }
 
+/// The persistent agent a session's calls count for, and whether nobody started its turn.
+fn bound(state: &DaemonState, session_id: &str) -> (Option<String>, bool) {
+    let Some(agent_id) = state.bound_agent(session_id) else {
+        return (None, false);
+    };
+    let unattended = state
+        .session(session_id)
+        .is_some_and(|session| !session.turn_priority().is_user())
+        || state.budgets().is_self_started(session_id)
+        || (state.initiative().is_initiative_session(session_id)
+            && crate::initiative::initiative_turn(state, &agent_id));
+    (Some(agent_id), unattended)
+}
+
+/// Pauses an agent that used up a limit of its own and tells the user, once: a paused agent
+/// is left as it is.
+fn pause_over_budget(state: &Arc<DaemonState>, agent_id: Option<&str>, limit: &str) {
+    let Some((env, agent)) = agent_id.and_then(|id| state.environments().find_agent_anywhere(id))
+    else {
+        return;
+    };
+    if crate::agent_store::is_paused(state.data_dir(), &agent.id) {
+        return;
+    }
+    let reason = format!("stopped by a budget: {limit}");
+    if let Err(error) = crate::project_agent::pause_agent_for(state, &env.id, &agent.id, &reason) {
+        tracing::warn!(agent = %agent.id, %error, "could not pause an agent over its budget");
+        return;
+    }
+    crate::initiative::notice(
+        state,
+        &env,
+        &agent,
+        imperium_protocol::initiative::NoticeKind::Budget,
+        format!("{} is paused", agent.name),
+        reason,
+        agent.session_id.clone(),
+    );
+}
+
 /// The used-up budgets that stop a session's call to `model` (a catalog id or a spec) in
 /// `environment`. Budgets scoped to an entry point such as the API do not apply.
 pub(crate) fn stops_for(
@@ -1007,6 +1184,7 @@ pub(crate) fn stops_for(
             environment,
             spec: spec.as_deref(),
             source: None,
+            ..Default::default()
         },
     )
 }
@@ -1039,7 +1217,23 @@ impl imperium_engine::BudgetGate for CallGate {
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);
         let spec = (!spec.is_empty()).then_some(spec);
-        let stops = stops_for(&state, environment.as_deref(), spec);
+        let (agent_id, unattended) = bound(&state, &self.session_id);
+        let resolved = spec.map(|spec| resolve_spec(&state, spec));
+        let origin = Origin {
+            environment: environment.as_deref(),
+            spec: resolved.as_deref(),
+            source: None,
+            agent: agent_id.as_deref(),
+            unattended,
+        };
+        let today = state.budget_today();
+        let mut stops = state.budgets().stops(today, origin);
+        stops.extend(state.budgets().unattended_stop(today, origin));
+        if let Some(stop) = stops.iter().find(|stop| {
+            stop.budget.scope == BudgetScope::Agent && stop.budget.action == BudgetAction::Block
+        }) {
+            pause_over_budget(&state, agent_id.as_deref(), &label(&state, &stop.budget));
+        }
         // Block wins; otherwise the first budget that asks and was not approved yet.
         if let Some(stop) = stops
             .iter()
@@ -1088,13 +1282,17 @@ impl imperium_engine::BudgetGate for CallGate {
         let environment_id = state
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);
+        let (agent_id, unattended) = bound(&state, &self.session_id);
         let call = CallUsage {
+            agent_id,
+            unattended,
             environment_id,
             source: state.budgets().source_of(&self.session_id),
             spec: spec.to_string(),
             tokens: 0,
             cost_usd: cost,
             currency: currency.map(str::to_string),
+            ..Default::default()
         };
         record(&state, &call, Some(&self.session_id));
         true
@@ -1112,6 +1310,7 @@ impl imperium_engine::BudgetGate for CallGate {
                 environment: environment.as_deref(),
                 spec: spec.as_deref(),
                 source: None,
+                ..Default::default()
             },
         )
     }
@@ -1146,6 +1345,7 @@ pub(crate) fn reserve_api_call(
         environment: None,
         spec: Some(spec),
         source: Some(SOURCE_API),
+        ..Default::default()
     };
     match state.budgets().reserve(today, origin, tokens, cost_usd) {
         Ok(id) => Ok(ApiReservation {
@@ -1296,6 +1496,7 @@ mod tests {
             tokens,
             cost_usd: cost,
             currency: None,
+            ..Default::default()
         }
     }
 
@@ -1304,6 +1505,7 @@ mod tests {
             environment,
             spec,
             source: None,
+            ..Default::default()
         }
     }
 
@@ -1773,5 +1975,109 @@ mod tests {
         assert_eq!(book.source_of("s1"), None);
         book.untag_session("s1");
         assert_eq!(book.source_of("s1"), None);
+    }
+
+    fn agent_call(agent: &str, unattended: bool, spec: &str, tokens: u64) -> CallUsage {
+        CallUsage {
+            environment_id: Some("env".into()),
+            spec: spec.into(),
+            agent_id: Some(agent.into()),
+            unattended,
+            tokens,
+            ..CallUsage::default()
+        }
+    }
+
+    fn agent_origin<'a>(agent: &'a str, unattended: bool, spec: &'a str) -> Origin<'a> {
+        Origin {
+            environment: Some("env"),
+            spec: Some(spec),
+            agent: Some(agent),
+            unattended,
+            ..Origin::default()
+        }
+    }
+
+    #[test]
+    fn an_agent_budget_counts_and_stops_only_that_agent() {
+        let limit = Budget {
+            id: "a".into(),
+            scope: BudgetScope::Agent,
+            target: "one".into(),
+            tokens: Some(30),
+            action: BudgetAction::Block,
+            ..Budget::default()
+        };
+        let settings = BudgetSettings {
+            limits: vec![limit],
+            ..BudgetSettings::default()
+        };
+        let book = BudgetBook::load(PathBuf::new().join("missing/usage.json"), settings);
+        let today = date("2026-03-02");
+        // A turn, a review and a started session of the same agent, and another agent.
+        for unattended in [false, true, true] {
+            book.record(today, &agent_call("one", unattended, "openai:m", 10));
+        }
+        book.record(today, &agent_call("two", false, "openai:m", 10));
+        assert_eq!(book.standings(today)[0].tokens, 30);
+        // A model without a price still shows its tokens.
+        let agents = book.usage_by_agent(today, 1, None);
+        let one = agents.iter().find(|total| total.key == "one").unwrap();
+        assert_eq!((one.tokens, one.cost_usd), (30, 0.0));
+        assert_eq!(
+            book.stops(today, agent_origin("one", false, "openai:m"))
+                .len(),
+            1
+        );
+        assert!(
+            book.stops(today, agent_origin("two", false, "openai:m"))
+                .is_empty()
+        );
+        // Its own budget replaces the default limit.
+        assert!(
+            book.unattended_stop(today, agent_origin("one", true, "openai:m"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_default_limit_covers_unattended_hosted_work_only() {
+        let settings = BudgetSettings {
+            unattended_daily_tokens: 100,
+            unattended_daily_cost_usd: 0.0,
+            ..BudgetSettings::default()
+        };
+        let book = BudgetBook::load(PathBuf::new().join("missing/usage.json"), settings.clone());
+        let today = date("2026-03-02");
+        book.record(today, &agent_call("one", false, "openai:m", 500));
+        book.record(today, &agent_call("one", true, "llamacpp:m", 500));
+        let hosted = agent_origin("one", true, "openai:m");
+        assert!(book.unattended_stop(today, hosted).is_none());
+        // An unpriced hosted model is stopped by the tokens.
+        book.record(today, &agent_call("one", true, "openai:m", 100));
+        assert!(book.unattended_stop(today, hosted).is_some());
+        assert!(
+            book.unattended_stop(today, agent_origin("one", false, "openai:m"))
+                .is_none()
+        );
+        assert!(
+            book.unattended_stop(today, agent_origin("one", true, "llamacpp:m"))
+                .is_none()
+        );
+        book.set_settings(BudgetSettings {
+            unattended_daily_tokens: 0,
+            ..settings
+        });
+        assert!(book.unattended_stop(today, hosted).is_none());
+    }
+
+    #[test]
+    fn a_row_from_an_older_release_loads_without_an_agent() {
+        let row: Row = serde_json::from_str(
+            r#"{"environment":"env","spec":"openai:m","tokens":5,"cost_usd":0.0,"calls":1}"#,
+        )
+        .unwrap();
+        assert!(row.origin().agent.is_none() && !row.origin().unattended);
+        assert_eq!(row.origin().environment, Some("env"));
     }
 }

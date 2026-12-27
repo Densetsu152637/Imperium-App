@@ -9,7 +9,7 @@ import { toError } from "./errors.ts";
 /** Where a computer's link stands (`LinkStatus` in `src-tauri/src/bridge/mod.rs`). */
 export type LinkStatus = "connecting" | "connected" | "offline" | "unpaired" | "certificate_changed" | "stopped";
 
-export type ComputerView = { id: string; name: string; address: string; status: LinkStatus; message?: string };
+export type ComputerView = { id: string; name: string; address: string; status: LinkStatus; message?: string; scopes?: string[] };
 
 export type BridgeEvent =
   | { type: "status"; computer: ComputerView }
@@ -25,6 +25,20 @@ export interface Native {
   subscribe(listener: (event: BridgeEvent) => void, failed: (error: Error) => void): () => void;
   openLink(url: string): Promise<void>;
 }
+
+/** The notification switches (`NotifySettings` in `src-tauri/src/notify.rs`). */
+export type NotifySettings = { notifications: boolean; background: boolean; background_supported: boolean };
+
+/** Whether calls that act on a computer wait for the app lock (`src-tauri/src/lock.rs`). */
+export const getLock = (): Promise<boolean> => command("get_lock");
+
+/** Turning the lock off asks the user to authenticate, and rejects when they do not. */
+export const setLock = (enabled: boolean): Promise<void> => command("set_lock", { enabled });
+
+export const notifySettings = (): Promise<NotifySettings> => command("notify_settings");
+
+export const setNotifySettings = ({ notifications, background }: NotifySettings): Promise<void> =>
+  command("set_notify_settings", { notifications, background });
 
 const command = async <Result>(name: string, args?: Record<string, unknown>): Promise<Result> => {
   try {

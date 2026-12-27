@@ -1,5 +1,5 @@
-// One session, followed read-only: a phone may read a session but not write to it, so what waits
-// for an answer in it says to answer on the computer.
+// One session, followed. A phone may write to it only when paired with `interact` and the session
+// reaches no further than a plain one; a permission request is always answered on the computer.
 
 import { atBottom, describeOutcome, groupToolRuns, type DaemonClient, type Entry, type SessionState, type ToolRunItem } from "@imperium/client";
 import type { SessionSummary } from "@imperium/protocol";
@@ -10,11 +10,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { describe } from "../bridge/errors.ts";
 import { Content } from "../content.tsx";
 import { followSession } from "../state/follow.ts";
+import { Composer, QuestionForm } from "./Drive.tsx";
 import { sessionName, sessionStatus } from "./status.ts";
 
 const ON_THE_COMPUTER = "Answer this on the computer.";
+const WAITING = "Waiting for permission on the computer.";
 
-function EntryView({ entry }: { entry: Entry }) {
+type Drive = { sessionId: string; client: DaemonClient } | null;
+
+function EntryView({ entry, drive }: { entry: Entry; drive: Drive }) {
   switch (entry.kind) {
     case "user":
     case "steer":
@@ -35,10 +39,11 @@ function EntryView({ entry }: { entry: Entry }) {
           kind={entry.tool}
           summary={entry.summary}
           answered="closed"
-          decisionText={entry.answered ? describeOutcome(entry) : ON_THE_COMPUTER}
+          decisionText={entry.answered ? describeOutcome(entry) : drive ? WAITING : ON_THE_COMPUTER}
         />
       );
     case "questions":
+      if (drive && !entry.answered && entry.closedReason === undefined) return <QuestionForm {...drive} requestId={entry.requestId} questions={entry.questions} />;
       return (
         <Notice title={entry.questions.map(({ question }) => question).join(" ")} announce={false}>
           {entry.answered ? "Answered" : ON_THE_COMPUTER}
@@ -63,10 +68,10 @@ function EntryView({ entry }: { entry: Entry }) {
   }
 }
 
-function Item({ item }: { item: ToolRunItem<Entry> }) {
+function Item({ item, drive }: { item: ToolRunItem<Entry>; drive: Drive }) {
   switch (item.kind) {
     case "entry":
-      return <EntryView entry={item.entry} />;
+      return <EntryView entry={item.entry} drive={drive} />;
     case "tools":
       return <ToolGroup calls={item.calls} />;
     case "program":
@@ -95,7 +100,8 @@ function useFollowEnd(entries: readonly Entry[]) {
 
 const NO_ENTRIES: Entry[] = [];
 
-export function SessionView({ summary, client, onBack }: { summary: SessionSummary; client: DaemonClient | null; onBack: () => void }) {
+export function SessionView({ summary, client, interact, onBack }: { summary: SessionSummary; client: DaemonClient | null; interact: boolean; onBack: () => void }) {
+  const drive: Drive = interact && !summary.reaches_further && client ? { sessionId: summary.session_id, client } : null;
   const [session, setSession] = useState<SessionState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // A refreshed list gives a new summary of the same session, which is no reason to start over.
@@ -127,9 +133,10 @@ export function SessionView({ summary, client, onBack }: { summary: SessionSumma
       {session === null && failure === null && <LoadingState label="Loading the session…" />}
       <div className="transcript" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript">
         {groupToolRuns(entries).map((item) => (
-          <Item key={item.index} item={item} />
+          <Item key={item.index} item={item} drive={drive} />
         ))}
       </div>
+      {drive && <Composer summary={summary} client={drive.client} />}
     </section>
   );
 }

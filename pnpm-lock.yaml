@@ -156,6 +156,9 @@ importers:
       '@imperium/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@imperium/pet-view':
+        specifier: workspace:*
+        version: link:../../packages/pet-view
       '@imperium/ui':
         specifier: workspace:*
         version: link:../../packages/ui
