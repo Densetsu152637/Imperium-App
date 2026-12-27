@@ -58,12 +58,15 @@ enum Takes {
     Hangs,
     /// Replies with a question, then finishes once it has an answer.
     Asks,
-    /// Its model call is refused with `402`: no balance.
+    /// Its model is on Imperium Cloud, which refuses it with `402`: no balance.
     Unpaid,
 }
 
 /// The takeover model calls refused with `402`.
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
+
+/// The model calls that reached the stronger route of an `Unpaid` session.
+static STRONGER: AtomicUsize = AtomicUsize::new(0);
 
 /// What the critic answers, when the session has a route for one.
 #[derive(Clone, Copy, PartialEq)]
@@ -114,7 +117,12 @@ async fn serve(takes: Takes, critic: Critic) -> String {
                         0 => call(
                             "root0",
                             "spawn_agent",
-                            &json!({"brief": "work", "model": "m"}),
+                            // Read-only: a writer is never retried on a stronger route.
+                            &if takes == Takes::Unpaid {
+                                json!({"brief": "work", "model": "m", "access": "read"})
+                            } else {
+                                json!({"brief": "work", "model": "m"})
+                            },
                         ),
                         1 => call("root1", "await_tasks", &json!({})),
                         // One reply for both: the root has 4 model calls, its last reply too.
@@ -168,7 +176,15 @@ async fn serve(takes: Takes, critic: Critic) -> String {
     common::serve_chat(app).await
 }
 
-fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
+/// With a `stronger` route, the session's model is on Imperium Cloud and a failed subagent may be
+/// retried once there.
+fn start(
+    url: &str,
+    dir: &Path,
+    critic: Critic,
+    headless: bool,
+    stronger: Option<(String, String)>,
+) -> Session {
     let mut model = common::openai_model("m", url.into());
     model.local = critic == Critic::HostedForLocalWork;
     let row = |id: &str, model, tier, location| CatalogModel {
@@ -185,7 +201,17 @@ fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
     } else {
         Location::Cloud
     };
+    if let Some((_, key)) = stronger.clone() {
+        imperium_api::cloud_host::allow_test_origin(url.trim_end_matches("/v1"));
+        model.kind = "imperium".into();
+        model.endpoint.api_key = Some(key);
+    }
     let mut catalog = vec![row("m", model.clone(), Tier::Standard, place)];
+    let escalation_attempts = u32::from(stronger.is_some());
+    if let Some((url, _)) = stronger {
+        let strong = common::openai_model("strong", url);
+        catalog.push(row("strong", strong, Tier::Strong, Location::Cloud));
+    }
     if critic != Critic::NoRoute {
         let judge = common::openai_model("judge", url.into());
         catalog.push(row("judge", judge, Tier::Frontier, Location::Cloud));
@@ -198,6 +224,10 @@ fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
             model: Some(model),
             catalog,
             max_steps: 4,
+            routing: imperium_config::RoutingSettings {
+                escalation_attempts,
+                ..imperium_config::RoutingSettings::default()
+            },
             ..common::session_config(
                 "s".into(),
                 Workspace::new(dir).unwrap(),
@@ -237,7 +267,29 @@ async fn run(takes: Takes) -> Vec<HandbackStatus> {
 async fn run_with(takes: Takes, critic: Critic, headless: bool) -> Vec<AgentEvent> {
     let dir = tempfile::tempdir().unwrap();
     let url = serve(takes, critic).await;
-    let session = start(&url, dir.path(), critic, headless);
+    let stronger = match takes {
+        Takes::Unpaid => Some((
+            common::serve_chat(Router::new().route(
+                "/v1/chat/completions",
+                post(|| async {
+                    STRONGER.fetch_add(1, Ordering::SeqCst);
+                    (
+                        [("content-type", "text/event-stream")],
+                        common::text_body("retried"),
+                    )
+                }),
+            ))
+            .await,
+            // A well-formed Imperium key; the gateway here does not read it.
+            imperium_cloud_fake::FakeCloud::start()
+                .await
+                .test_key()
+                .expose_secret()
+                .to_string(),
+        )),
+        _ => None,
+    };
+    let session = start(&url, dir.path(), critic, headless, stronger);
     let mut events = session.subscribe();
     session.send("go".into()).unwrap();
     let mut seen = Vec::new();
@@ -321,8 +373,9 @@ async fn a_never_finishing_takeover_stops_at_the_cap() {
 /// model or to another paid one.
 #[tokio::test]
 async fn a_takeover_refused_for_balance_is_not_retried_elsewhere() {
-    let seen = run_with(Takes::Unpaid, Critic::Says(true), false).await;
-    assert_eq!(handbacks(&seen), [HandbackStatus::Failed]);
+    let seen = run_with(Takes::Unpaid, Critic::NoRoute, false).await;
+    assert_eq!(STRONGER.load(Ordering::SeqCst), 0);
+    assert_eq!(handbacks(&seen), [HandbackStatus::Error]);
     assert_eq!(REFUSED.load(Ordering::SeqCst), 1);
 }
 
