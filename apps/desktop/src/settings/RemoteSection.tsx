@@ -17,7 +17,7 @@ export function RemoteSection({ client }: { client: DaemonClient }) {
   const fail = (failure: unknown) => setError(String(failure instanceof Error ? failure.message : failure));
 
   const load = useCallback(() => {
-    client.call<RemoteStatusResult>("remote.status", {}).then(setStatus, fail);
+    wideningCaller(client).call<RemoteStatusResult>("remote.status", {}).then(setStatus, fail);
     client.call<PhoneDevicesResult>("phone.devices", {}).then((result) => setDevices(result.devices), fail);
   }, [client]);
   useEffect(load, [load]);

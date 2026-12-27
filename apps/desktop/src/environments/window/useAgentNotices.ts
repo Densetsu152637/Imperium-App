@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 
 import type { DaemonClient } from "@imperium/client";
 import type { NoticesListResult } from "@imperium/protocol";
-import { wideningCaller } from "../../daemon/userCall";
 
 export function useAgentNotices(client: DaemonClient | null, environmentId: string | null, open: boolean): number {
   const [unread, setUnread] = useState(0);
@@ -15,7 +14,7 @@ export function useAgentNotices(client: DaemonClient | null, environmentId: stri
     void (async () => {
       const { notices } = await client.call<NoticesListResult>("notices.list", { unread_only: true });
       const ids = notices.filter((notice) => notice.environment_id === environmentId).map((notice) => notice.id);
-      if (open && ids.length > 0) await wideningCaller(client).call("notices.mark_read", { ids });
+      if (open && ids.length > 0) await client.call("notices.mark_read", { ids });
       if (live) setUnread(open ? 0 : ids.length);
       // A daemon from before stored notices refuses the call: there is nothing to count.
     })().catch(() => undefined);
