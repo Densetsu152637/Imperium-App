@@ -88,16 +88,13 @@ impl Exports {
     /// Fails when a bundle of `entries` files and `size` bytes, before compression, is too large
     /// or finds no place. Nothing is written yet, so its compressed size is not known and `size`
     /// stands for it.
-    pub(super) fn admit(&self, entries: usize, size: u64) -> Result<(), BundleError> {
+    pub(super) fn admit(&self, entries: usize, size: u64, most: u64) -> Result<(), BundleError> {
         let limits = self.limits;
         if entries > limits.bundle_entries {
             return Err(BundleError::TooManyEntries(entries, limits.bundle_entries));
         }
-        if size > limits.bundle_bytes {
-            return Err(BundleError::TooLarge(
-                "the session".into(),
-                limits.bundle_bytes,
-            ));
+        if size > most {
+            return Err(BundleError::TooLarge("the session".into(), most));
         }
         let held: Vec<(String, std::fs::Metadata)> = self
             .files()?

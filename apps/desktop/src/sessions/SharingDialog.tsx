@@ -10,7 +10,7 @@ import { Dialog } from "../components/Dialog";
 import { pickFile } from "../daemon/connection";
 import { saveBytes } from "./exportSession";
 import { bundleParams, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle, type BundleChoices } from "./sharing";
-import { BinaryList, SpanList } from "./SharingLists";
+import { BinaryList, CheckpointList, SpanList } from "./SharingLists";
 
 type Call = <Result>(method: string, params: unknown) => Promise<Result>;
 
@@ -134,6 +134,10 @@ export function ShareDialog({
             <input type="checkbox" disabled={busy} checked={choices.personal} onChange={() => choose({ ...choices, personal: !choices.personal })} />{" "}
             Include my name, computer name and email addresses
           </label>
+          <label>
+            <input type="checkbox" disabled={busy} checked={choices.checkpoints} onChange={() => choose({ ...choices, checkpoints: !choices.checkpoints })} />{" "}
+            Include checkpoints
+          </label>
           {spans === null ? (
             <p className="muted">Looking through the session…</p>
           ) : (
@@ -144,6 +148,19 @@ export function ShareDialog({
                 chosen={choices.binary}
                 busy={busy}
                 onChoose={(name) => choose({ ...choices, binary: toggle(choices.binary, name) })}
+              />
+              <CheckpointList
+                artefacts={artefacts}
+                chosen={choices.binaryCheckpoints}
+                busy={busy}
+                onChoose={(number) =>
+                  choose({
+                    ...choices,
+                    binaryCheckpoints: choices.binaryCheckpoints.includes(number)
+                      ? choices.binaryCheckpoints.filter((other) => other !== number)
+                      : [...choices.binaryCheckpoints, number],
+                  })
+                }
               />
             </>
           )}

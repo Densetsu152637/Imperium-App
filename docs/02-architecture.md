@@ -699,7 +699,25 @@ for; only the caller sees those.
 
 `imperium session bundle <id>` shows the preview; `--yes` makes the bundle and `-o <file>` copies it
 to a file here, also from a `--remote` daemon, checks its hash and deletes the daemon's copy.
-Checkpoints are not part of a bundle, and a bundle cannot be imported yet.
+
+#### Checkpoint packs
+
+`include_checkpoints` adds the session's checkpoints as thin git bundles, one a repository
+(`checkpoints.pack`, then `checkpoints-<n>.pack`), and `checkpoints.json`: for each included
+checkpoint its number, repository index and prerequisite commit, and for each left-out one the
+file and reason. Every recorded parent is a prerequisite, so no earlier history ships; a
+repository without commits ships the whole tree.
+
+- A checkpoint is left out whole when a file, a file's name or its commit message holds a secret,
+  including one that only looks like a secret (it cannot be kept). One with a binary file (a NUL
+  in the first 8 KiB, or not UTF-8) is left out unless its number is in `checkpoints`, and even
+  then a known secret found in the bytes leaves it out.
+- The preview lists each checkpoint and its files among `artefacts`, under `checkpoints/`, and
+  says why there is no pack. The choice and the recorded checkpoints are part of what was
+  previewed.
+- The final scan reads each pack as written (`pack` in its table) with the wire snapshot's scan.
+- A bundle with a pack holds at most 2 GiB; without one, 256 MiB. Importing a pack is not built
+  yet, and the importer's size limit is still 256 MiB.
 
 ## Who may run a handed-over session
 

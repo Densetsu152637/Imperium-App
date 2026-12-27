@@ -1368,6 +1368,26 @@ pub(crate) fn commit_after(
         .map(|candidate| candidate.commit)
 }
 
+/// The checkpoints session `session_id` has recorded on disk, oldest first, whether it is
+/// running or not.
+pub(crate) fn recorded(data_dir: &Path, session_id: &str) -> Vec<SessionCheckpoint> {
+    let mut checkpoints: Vec<SessionCheckpoint> =
+        std::fs::read_dir(records_dir(data_dir, session_id))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.ends_with(".json") && !name.ends_with(".messages.json")
+            })
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .filter_map(|text| serde_json::from_str::<Record>(&text).ok())
+            .map(|record| record.checkpoint)
+            .collect();
+    checkpoints.sort_by_key(|checkpoint| checkpoint.number);
+    checkpoints
+}
+
 /// `session.checkpoints`.
 pub(crate) fn list(
     state: &DaemonState,
