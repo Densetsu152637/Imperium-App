@@ -73,7 +73,7 @@ impl BrowserPolicy for SessionCookiePolicy {
         else {
             return true;
         };
-        session.is_capped()
+        session.workspace().permissions().is_capped()
             || session
                 .turn_message()
                 .is_some_and(|id| imperium_engine::is_daemon_turn(&id))
