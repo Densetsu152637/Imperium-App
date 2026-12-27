@@ -8,8 +8,8 @@ import { BINARY_WARNING, canKeep, checkpointNumber, isCheckpointLine } from "./s
 export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]; keep: string[]; busy: boolean; onKeep: (id: string) => void }) {
   return (
     <ul>
-      {spans.map((span) => (
-        <li key={span.id}>
+      {spans.map((span, index) => (
+        <li key={span.id || index}>
           {span.what} in {span.place}: <code>{span.before}</code>
           <mark>{keep.includes(span.id) ? "kept" : "replaced"}</mark>
           <code>{span.after}</code>

@@ -53,13 +53,13 @@ export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: 
 });
 
 /** Only a finding that merely looks like a secret can be left in the bundle. */
-export const canKeep = (span: Pick<RedactionSpan, "strength">): boolean => span.strength === "heuristic";
+export const canKeep = (span: Pick<RedactionSpan, "strength"> & { id?: string }): boolean => span.strength === "heuristic" && !!span.id;
 
 /** `list` with `id` added or removed. */
 export const toggle = (list: string[], id: string): string[] => (list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);
 
 /** The spans, one per finding: the same text anywhere in the session has the same id. */
-export const findings = (spans: RedactionSpan[]): RedactionSpan[] => [...new Map(spans.map((span) => [span.id, span])).values()];
+export const findings = (spans: RedactionSpan[]): RedactionSpan[] => [...new Map(spans.map((span) => [span.id || span, span])).values()];
 
 /** The largest bundle the app fetches from a server to save it here. */
 export const FETCH_MAX_BYTES = 64 * 1024 * 1024;
