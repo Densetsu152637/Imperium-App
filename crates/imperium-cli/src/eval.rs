@@ -465,6 +465,10 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         environment_id: None,
         project_dir,
         options: setup.options.clone(),
+        suite: None,
+        baseline: None,
+        keep_tapes: None,
+        no_wall: false,
     };
     if printing {
         let wants_harness = setup.options.harness.is_some();
