@@ -1,3 +1,7 @@
+---
+section: Fixed
+---
+
 - A restart no longer loses work that was waiting: queued and just-sent messages, scheduled runs that
   had not begun, workflow runs waiting for their turn and reports still owed are taken up again.
 - Moving a session or the working folders, branching after journal rotation and keeping what a fork

@@ -658,4 +658,3 @@ again, any other interrupted call stays unknown and fails its branch, approvals 
 and children that were working are continued under their task ids. Caps, tokens and wall time carry
 over (time the daemon was down counts). A changed package, another tape version, a broken tape, or
 a session that now has more than the run started with refuses the resume with the reason.
-

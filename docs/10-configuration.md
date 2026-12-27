@@ -871,7 +871,6 @@ Kokoro runs on the CPU; `voice.speak` uses it once `imperium media setup` has fi
 real-GPU test `crates/imperium-local/tests/speech_gpu.rs` is ignored: run it by hand under the
 `gpu` and `vram` hardware leases.
 
-
 ## Imperium Cloud host
 
 The built-in host is defined once (`crates/imperium-api/src/cloud_host.rs`); CI
@@ -956,6 +955,7 @@ not overwritten, and undo removes it. An accepted template becomes an environmen
 `imperium team bind <template> --folder <slot>=<path>`. Later template changes that can only take
 rights away apply to the environments made from it; anything else is proposed again. Leaving the
 team keeps what was installed or made.
+
 ## Limits per persistent agent
 
 A `[[budgets.limits]]` row with `scope = "agent"` and the agent's id as `target` counts every model call of that agent: its own turns, its reviews, and the sessions and subagents it started. It is a hard stop with no share of the environment's budget; a blocking one pauses the agent and names the budget as the reason.

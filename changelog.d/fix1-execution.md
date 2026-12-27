@@ -1,4 +1,6 @@
-### Fixed
+---
+section: Fixed
+---
 
 - Language servers: moving files or lines now pauses a server as writing them does, also while it is
   stopped; the TypeScript compiler and configured plugins are watched; approvals of programs compare

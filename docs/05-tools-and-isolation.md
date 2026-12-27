@@ -3931,8 +3931,8 @@ named by its exact full text and must be unique in its file; the model never sen
 - The answer shows both paths, the line count and the lines around both places (not to an agent
   that may not read the files). Imports, indentation and references are not changed.
 - It works through a remote runtime, and is not a core tool, so tool loading defers it.
-#### What the agent's input may not do (implemented)
 
+### What the agent's input may not do (implemented)
 
 ## The `lookup` confinement profile
 
@@ -3959,6 +3959,7 @@ The daemon records each pack's hash, size, modification time and last full hash 
 ### The built-in reference server
 
 `imperium_lookup` is not an `[mcp.servers]` entry. With `mcp.builtin.lookup.enabled` (off by default) the daemon adds it to a session's servers: its own program, under the lookup confinement and in a `lookup` cap unit. If no pack is installed, or confinement or a cap unit is unavailable, the session starts without it and one notice says why. Only installed core packs are served. The daemon hashes a pack itself when its size or time changed, after an update and after seven days, and leaves a changed one out. `mcp.list` shows it as built in with its state. The name is refused from user, environment and project configuration and from plugins.
+
 ## Pool sessions on the computer that takes them
 
 A paired computer may start a read-only task here (`pool.session_start`). The snapshot is checked
@@ -4031,7 +4032,7 @@ or the focused one) is read from the page.
 The words are English only. A batch in a session without site grants is approved as a whole. A
 page script that moves the focus while text is being typed is not caught.
 
-#### Handing the browser to the user (implemented)
+### Handing the browser to the user (implemented)
 
 `browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
 the user and waits for *Give back* without holding the browser. On timeout or cancel, control
@@ -4039,13 +4040,12 @@ returns to the agent unless the user had started using the browser. It is refuse
 `browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
 always headless.
 
-#### Screencast of a tab (daemon side only)
+### Screencast of a tab (daemon side only)
 
 `Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
 1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
 frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
 No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
-
 
 ### Browser cookies, sign-ins and unattended turns (implemented)
 

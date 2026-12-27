@@ -1,3 +1,7 @@
+---
+section: Security
+---
+
 - Global and local `pip install` and `pip uninstall` (also `python -m pip`) now ask in auto mode; version 2 still judges `pip install -r <file in the folder>`.
 - A consequential browser step no longer asks in an unattended session: it is refused.
 - On a server, an agent's notes can no longer be written, cleared or decided on over the protocol.

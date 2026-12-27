@@ -1,6 +1,6 @@
 # 03 — Agent engine
 
-### Candidate changes a model proposes
+## Candidate changes a model proposes
 
 With `ratio.enabled` and `ratio.authored.enabled` on, an agent whose tool set has none of
 `run_command`, `run_background`, `run_script`, `spawn_agent` or the other agent tools is offered
@@ -990,7 +990,6 @@ config only. `imperium run` is bound only by `--escalation`, never by config:
 `consul`, all three kinds, threshold 2. The flag travels as `escalation: true` beside
 `session.eval_create`'s params, needs protocol 0.131 and is the user's own call. The run's JSON
 always has the `escalation` object (`enabled: false` unbound or in chat mode).
-
 
 ### Knowledge agents (implemented)
 
@@ -3277,6 +3276,7 @@ A subagent passes its own gate, every delegator's and the session's. A gate that
 delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.
 
 Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.
+
 ### Scored suites (`run --suite`)
 
 `imperium run --headless --suite <file> --harness <package> --root-model <url> [--baseline <report>] [--keep-tapes <dir>] [--no-wall]` has the daemon run a Ratio suite on the run's endpoint and prints Ratio's report as Ratio wrote it, followed by the comparison when `--baseline` is given. Ratio does the running, scoring (scripted by `ratio_fixtures.scorer_model`, or `"self"`) and comparing; runs are one at a time, in task id then run order. Only the user may ask: the daemon reads and writes the files the request names. The runs' host has no tools, so no command runs and nothing is written but the tapes of `--keep-tapes`. `--cost-ceiling` and `--token-ceiling` cover every run together; once one is used up, or the run is cancelled or past `--timeout-s`, no further run starts, the suite fails and the error names the runs not started (no report is printed then). Exit code 0 when the suite completed, 1 on a package or scorer error, a baseline that does not compare (the field is named) or a stopped suite, 2 for usage or an unreadable file.
@@ -3297,6 +3297,7 @@ reply's index order, normalised to unit length. No configured model, a supervise
 an Imperium Cloud model is `Unsupported`; a failed status, a short, ragged or zero reply is
 `ModelFailed`. A labelled text goes only to an embedder on this machine, and an unpriced embedder
 elsewhere is refused while a cost cap is set.
+
 ## Code queries (`codeq`)
 
 Agents have a `codeq` tool, arguments `{query, symbol, lang?, path?}`, for `definition`,
@@ -3337,6 +3338,7 @@ lower and prints both totals. Measured numbers: not yet recorded (awaiting the f
 Only your own settings turn it on. While a remembered session's root harness turn runs, its Ratio tape is appended to `ratio-resume.root.jsonl` in the session's data folder (0600 on Unix, the data folder's access list on Windows). With `ratio.secrets` on no tape is written, since one that keeps labelled values by digest only cannot be continued, and the turn says it could not have been resumed. Each line is chained to the one before under the session's tape key, and the file is capped at 16 MiB. It is removed when the turn ends and goes with the session. A failed write only means this turn cannot be resumed, and says so. Turns with attachments, added context or a subagent's harness are not kept.
 
 After a restart the session claims the file (so a turn is resumed at most once) and runs the turn again: everything up to the cut is answered from the tape, a tool call or engine operation that was open is answered as interrupted and its approval is not asked again, only model calls are issued again, and whatever follows runs under the session's current mode, permissions and profile. A torn or changed file, another Ratio or harness version, a changed conversation, a used-up time cap or a second stop during the resume leaves the turn interrupted, with one message saying why. With the setting off nothing is written or read.
+
 ## Aedile's verifier slot
 
 `user:aedile` runs its verify step through a `Verifier` slot (HL-PILOT/2). The default,

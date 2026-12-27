@@ -38,7 +38,6 @@ TOML, and a bundled schema for `package.json`. The schema is chosen by the file'
 in the document and any outside `$ref` are never fetched. A text over 4 MiB is refused.
 The bundled `package.json` schema is Imperium's own.
 
-
 ## Missing servers and project programs
 
 A server that is not installed is reported with the command that installs it. Imperium does not run

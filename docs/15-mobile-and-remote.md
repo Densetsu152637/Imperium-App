@@ -131,7 +131,7 @@ cannot skip it. One success counts for five minutes, and ends sooner with a cloc
 a restart. With no screen lock or biometric set up, or a cancelled prompt, nothing is sent.
 Turning the lock off in Settings asks too. The end-to-end test build, debug only, always passes.
 
-### The app pairs by keys
+## The app pairs by keys
 
 The link of `imperium phone pair --qr` is version 2: the address of `/noise`, the certificate key to
 pin, the computer's Noise public key and a one-time secret that lives 120 seconds. The app scans or
@@ -415,4 +415,3 @@ summary is sealed (XChaCha20-Poly1305, associated data `imperium-push/v1 || hand
 at most 256 bytes), which `imperium_remote_client::open_push` opens, refusing forged and replayed
 blobs. The phone app does not register for push yet: the iOS notification extension and the FCM
 service need store setup.
-
