@@ -338,7 +338,7 @@ impl Chat {
                     Some(_) => SITE_CHOICES.to_string(),
                     None => permission_choices(options, rules),
                 };
-                                print!("{}", permission_prompt(summary, &choices));
+                print!("{}", permission_prompt(summary, &choices));
             }
             Some(Asking::Questions {
                 tag,

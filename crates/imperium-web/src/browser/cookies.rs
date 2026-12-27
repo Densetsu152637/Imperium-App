@@ -109,6 +109,19 @@ impl BrowserSetup {
         self.cookies.signed_in.store(true, Ordering::SeqCst);
     }
 
+    /// Why `browser_eval` is refused now: it is for a context of its own with no sign-ins.
+    pub(super) fn eval_refusal(&self) -> Option<&'static str> {
+        if !self.diagnostics {
+            return Some("browser diagnostics are off for this session");
+        }
+        if self.cookies.opened().unwrap_or_else(|| self.next_mode()) != ProfileMode::Off {
+            return Some("browser_eval is refused: this browser keeps saved sign-ins");
+        }
+        self.cookies.signed_in.load(Ordering::SeqCst).then_some(
+            "browser_eval is refused: the user signed in or imported cookies in this browser",
+        )
+    }
+
     /// Closes the session's context and, for a profile of its own, deletes it. The shared
     /// profile is not one session's to clear: that is `BrowserService::clear_shared`.
     pub async fn clear_own_data(&self) -> Result<(), String> {

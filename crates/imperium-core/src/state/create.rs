@@ -326,6 +326,7 @@ impl DaemonState {
                 self.browser_service(program, true)
                     .session(session_id, ProfileMode::Off)
                     .with_policy(policy)
+                    .with_diagnostics(self.settings().browser.diagnostics)
                     .with_sites(
                         Arc::new(self.browser_sites()),
                         self.settings().browser.blocked_sites.clone(),

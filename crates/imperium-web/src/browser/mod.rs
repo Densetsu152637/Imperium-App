@@ -25,6 +25,7 @@ use std::time::Duration;
 mod cleanup;
 mod conn;
 mod cookies;
+mod diagnostics;
 mod find;
 mod guards;
 mod host;

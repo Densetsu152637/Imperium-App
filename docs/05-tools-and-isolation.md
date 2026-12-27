@@ -3887,3 +3887,20 @@ the floor's best-effort ask.
 
 The marker for shared sign-ins is carried on the answers to the user's own browser calls; the
 `browser_view` event does not carry it.
+
+### Browser diagnostics (implemented)
+
+`[browser] diagnostics` (off by default, read only from the user's own config) adds three tools
+to sessions started afterwards. `browser_console` and `browser_network` list the newest 500
+console messages and requests of the session's own tabs, 2,000 characters an entry, kept only
+while a tab is the active one. A request is its method, URL and status: user info, the fragment
+and every query value are redacted, and headers and bodies are never kept. Console text also
+goes through the daemon's secret redaction. All output comes in the page-content frame.
+
+`browser_eval` runs a script in the active tab (10 seconds, 20,000 characters of result). Every
+call asks, in `full` mode too, shows the whole script, and cannot be put in a batch. It exists
+only in an `off` context: not with shared or per-session cookies, not after a takeover or a
+cookie import, and not once a page read or scripted in this browser held a password, code, card
+or token field. A script that leaves the tab on another site without a grant has the tab blanked
+and its result withheld. That check is after the fact: the navigation request itself has already
+been sent, so read the script before approving it.

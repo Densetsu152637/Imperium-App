@@ -60,6 +60,10 @@ pub struct Browser {
     runtime_on: Vec<String>,
     /// The proxy of a context of its own, which ends with it.
     _proxy: Option<Proxy>,
+    /// The console and request log, with `browser.diagnostics`.
+    pub(super) diagnostics: Option<super::diagnostics::Log>,
+    /// A page read in this context held a credential field: `browser_eval` stays refused.
+    pub(super) saw_credential: bool,
     /// When a tool last used this browser, for closing it when idle.
     last_used: Instant,
     /// The tabs and context are already closed.
@@ -149,6 +153,8 @@ impl Browser {
             world: None,
             runtime_on: Vec::new(),
             _proxy: None,
+            diagnostics: None,
+            saw_credential: false,
             last_used: Instant::now(),
             closed: false,
             _live: live,
@@ -244,7 +250,7 @@ impl Browser {
     }
 
     /// `call`, giving up when the browser is silent for `limit`.
-    async fn call_within(
+    pub(super) async fn call_within(
         &mut self,
         limit: Duration,
         method: &str,
@@ -697,6 +703,7 @@ impl Browser {
         }
         self.call_within(limit, "Page.enable", json!({})).await?;
         self.conn.watch(&self.session);
+        self.watch_diagnostics().await?;
         // Frames in other processes (cross-site iframes) attach to this session and are named
         // by it, so a download of one is known to be this session's.
         if let Err(error) = self
@@ -713,6 +720,26 @@ impl Browser {
             // A tab in the background draws no frames, so a screenshot of it would wait forever.
             self.bring_to_front(Duration::from_secs(5)).await?;
         }
+        Ok(())
+    }
+
+    /// Turns the console and request log on, for this browser's tabs from now on. Only the
+    /// active tab is listened to: a background tab has no debugger session.
+    pub(super) async fn enable_diagnostics(&mut self) -> Result<(), String> {
+        if self.diagnostics.is_none() {
+            self.diagnostics = Some(Default::default());
+            self.watch_diagnostics().await?;
+        }
+        Ok(())
+    }
+
+    async fn watch_diagnostics(&mut self) -> Result<(), String> {
+        let Some(log) = self.diagnostics.clone() else {
+            return Ok(());
+        };
+        self.conn.watch_diagnostics(&self.session, self.active, log);
+        self.call("Runtime.enable", json!({})).await?;
+        self.call("Network.enable", json!({})).await?;
         Ok(())
     }
 
@@ -1022,6 +1049,7 @@ impl Browser {
             }
             let nodes = tree["nodes"].as_array().cloned().unwrap_or_default();
             let view = Viewport::from_metrics(&metrics);
+            self.saw_credential |= super::diagnostics::has_credential_field(&nodes, &snapshot);
             if !shadow {
                 return Page::build(&nodes, &snapshot, view, before, None);
             }

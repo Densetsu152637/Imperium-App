@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use super::diagnostics::{self, Log};
 use super::log_tail;
 use super::screencast::Slot;
 use crate::cdp::{Pipe, PipeSender};
@@ -60,6 +61,9 @@ struct Shared {
     contexts: Mutex<Vec<Context>>,
     /// The screencasts that are running, by the tab's debugger session.
     casts: Mutex<Vec<(String, Arc<Slot>)>>,
+    /// Where the console and request events of a tab go (`browser.diagnostics`), by its
+    /// debugger session, with the tab's label.
+    diagnostics: Mutex<Vec<(String, u32, Log)>>,
     /// Frames taken in for a running screencast.
     frames: AtomicU64,
 }
@@ -157,10 +161,21 @@ impl Conn {
             .unwrap_or_default()
     }
 
+    /// Keeps the events of tab `tab`, on debugger session `session`, in its browser's `log`.
+    pub(crate) fn watch_diagnostics(&self, session: &str, tab: u32, log: Log) {
+        let mut watched = locked(&self.shared.diagnostics);
+        watched.retain(|(known, ..)| known != session);
+        if watched.len() >= ATTACHED_SESSIONS {
+            watched.remove(0);
+        }
+        watched.push((session.to_string(), tab, log));
+    }
+
     /// Forgets what attached under a tab's session, which has ended; frames that attach later
     /// under it are ignored.
     pub(crate) fn forget_attached(&self, session: &str) {
         locked(&self.shared.attached).retain(|(known, _)| known != session);
+        locked(&self.shared.diagnostics).retain(|(known, ..)| known != session);
     }
 
     /// Where the screencast frames of a tab go from now on; one already there is ended.
@@ -417,6 +432,14 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         } else if value["method"] == "Runtime.executionContextsCleared" {
             if let Some(session) = value["sessionId"].as_str() {
                 locked(&shared.contexts).retain(|context| context.session != session);
+            }
+        } else if let Some(method) = value["method"].as_str()
+            && diagnostics::kept(method)
+        {
+            let session = value["sessionId"].as_str().unwrap_or_default();
+            let watched = locked(&shared.diagnostics);
+            if let Some((_, tab, log)) = watched.iter().find(|(known, ..)| known == session) {
+                locked(log).event(*tab, method, &value["params"]);
             }
         } else if value["method"] == "Browser.downloadWillBegin" {
             let mut downloads = locked(&shared.downloads);
