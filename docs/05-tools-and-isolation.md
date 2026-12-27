@@ -3733,11 +3733,12 @@ combined change is separate.
 | `apps/desktop/src-tauri/src/daemon.rs` | no cap: the user's own CLI, client or desktop process |
 | `apps/desktop/src-tauri/src/remote_servers/ssh.rs` | no cap: the user's own CLI, client or desktop process |
 | `apps/desktop/src-tauri/src/reveal.rs` | no cap: an opener or a one-shot probe with no tree to cap |
-| `crates/imperium-cli/src/autostart.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/commands/update/install.rs` | no cap: the user's own CLI, client or desktop process |
 | `crates/imperium-cli/src/pack.rs` | no cap: the user's own CLI, client or desktop process |
 | `crates/imperium-cli/src/pet.rs` | no cap: the user's own CLI, client or desktop process |
 | `crates/imperium-cli/src/remote.rs` | no cap: the user's own CLI, client or desktop process |
 | `crates/imperium-client/src/launch.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-config/src/autostart.rs` | no cap: an opener or a one-shot probe with no tree to cap |
 | `crates/imperium-core/src/autofix/git_fixture.rs` | no cap: test code only |
 | `crates/imperium-core/src/autofix/review/parent_folder_tests.rs` | no cap: test code only |
 | `crates/imperium-core/src/checkpoints.rs` | `internal` (git, through `safe_git`) |
@@ -3745,10 +3746,16 @@ combined change is separate.
 | `crates/imperium-core/src/eval/throwaway.rs` | no cap: the signature of the backend that refuses every command; nothing starts |
 | `crates/imperium-core/src/extension_install.rs` | `command` |
 | `crates/imperium-core/src/files/open.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/lang/launch.rs` | `lsp` (`node` discovery, through `run_capped`) |
+| `crates/imperium-core/src/lang/mod.rs` | `lsp` |
 | `crates/imperium-core/src/llama_runtime/update.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
 | `crates/imperium-core/src/local_search/mod.rs` | `search` |
 | `crates/imperium-core/src/local_search/port.rs` | `internal` |
+| `crates/imperium-core/src/memory_history.rs` | `internal` (git, through `safe_git`) |
 | `crates/imperium-core/src/plugin_records.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/pool/activity.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/pool/isolation.rs` | no cap: a container runtime's client; the container has its own memory, CPU and pid caps. The image check and the removal are one-shots |
+| `crates/imperium-core/src/pool/result.rs` | `internal` (git, through `safe_git`) |
 | `crates/imperium-core/src/rpc/caller_key_tests.rs` | no cap: test code only |
 | `crates/imperium-core/src/review.rs` | `internal` (git and `gh`, through `safe_git`) |
 | `crates/imperium-core/src/safe_git.rs` | `internal` |
@@ -3758,6 +3765,7 @@ combined change is separate.
 | `crates/imperium-github/src/lib.rs` | `internal` |
 | `crates/imperium-github/src/secret.rs` | `internal` |
 | `crates/imperium-ipc/src/inherited_fds.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/keep_awake.rs` | no cap: the system's sleep inhibitor, fixed arguments, killed on drop; a cap must not end it |
 | `crates/imperium-ipc/src/landlock_exec.rs` | the class of the caller's unit: it changes a command before the unit starts it |
 | `crates/imperium-ipc/src/windows/confine/spawn.rs` | its own job (the confined process of the OS tier) |
 | `crates/imperium-local/src/caps.rs` | `model` (the unit), plus uncapped one-shot `docker` and `wsl.exe` probes |
@@ -3778,6 +3786,7 @@ combined change is separate.
 | `crates/imperium-pty/src/supervisor.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
 | `crates/imperium-pty/src/terminate.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
 | `crates/imperium-sandbox/src/backend.rs` | `command` |
+| `crates/imperium-sandbox/src/container.rs` | `command` (the runtime's client; the container has its own caps), plus one-shot probe and removal calls |
 | `crates/imperium-sandbox/src/exec.rs` | `command` |
 | `crates/imperium-sandbox/src/linux.rs` | `command` |
 | `crates/imperium-sandbox/src/macos.rs` | `command` |

@@ -5,14 +5,12 @@
 //! ignore stay out; files the wire commit tracks always stay in.
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use super::grants::Grants;
 use super::session::Commands;
 use super::walk::{self, Kind};
-use crate::safe_git::{pool_command, run, run_with_input};
+use crate::safe_git::{output_with_input, pool_command, run, run_with_input};
 
 /// Why a walk stored nothing further: the granted values it redacts with are gone.
 pub(super) const LAPSED: &str = "the lease ran out";
@@ -120,19 +118,14 @@ impl Writer {
             .arg(excludes)
             .args(["check-ignore", "--no-index", "--stdin", "-z"])
             // `check-ignore` refuses to start with it.
-            .env_remove("GIT_LITERAL_PATHSPECS")
-            .stdin(Stdio::piped());
-        let mut child = command.spawn().map_err(io)?;
+            .env_remove("GIT_LITERAL_PATHSPECS");
         let input: Vec<u8> = paths
             .iter()
             .flat_map(|path| path.bytes().chain([0]))
             .collect();
-        let mut pipe = child.stdin.take().ok_or("git takes no input")?;
-        let feed = std::thread::spawn(move || pipe.write_all(&input));
-        let done = child.wait_with_output().map_err(io)?;
-        let fed = feed.join();
+        let done = output_with_input(&mut command, input).map_err(io)?;
         // 1: nothing is ignored.
-        if !matches!(done.status.code(), Some(0 | 1)) || !matches!(fed, Ok(Ok(()))) {
+        if !matches!(done.status.code(), Some(0 | 1)) {
             return Err("the ignore rules cannot be applied".into());
         }
         Ok(done

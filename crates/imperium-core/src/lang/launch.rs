@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use imperium_lsp::discover::{self, Server};
+use imperium_tools::{CapClass, CapScope, RunSpec, ToolError};
 
 /// The only variables a server inherits; no token, endpoint or daemon variable is among them.
 const PASSED: &[&str] = &[
@@ -72,12 +73,16 @@ async fn answer(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+    let scope = CapScope::default();
+    let run = RunSpec::new(CapClass::Lsp, "node discovery", &scope, None).with_clean_env(true);
+    let output = imperium_tools::run_capped(command, run, None, Duration::from_secs(10))
         .await
-        .map_err(|_| "node did not answer".to_owned())?
-        .map_err(|_| "node could not be run".to_owned())?;
+        .map_err(|error| match error {
+            ToolError::Timeout(_) => "node did not answer".to_owned(),
+            _ => "node could not be run".to_owned(),
+        })?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && !text.is_empty())
+    (output.code == Some(0) && !text.is_empty())
         .then(|| PathBuf::from(text))
         .ok_or_else(|| "node did not answer".to_owned())
 }
