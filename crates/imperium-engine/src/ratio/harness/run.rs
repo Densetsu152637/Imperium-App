@@ -343,7 +343,7 @@ const NOT_KEPT: &str =
 enum Kept {
     Nothing,
     Writing(Arc<ResumeFile>),
-    Claimed(Claimed),
+    Claimed(Box<Claimed>),
 }
 
 /// The tape of a resumable turn: the claimed one it goes on with, or a new durable one. `None`
@@ -375,7 +375,7 @@ fn resume_taped(
             .map_err(|why| {
                 format!("the turn was interrupted by a restart and was not resumed: {why}")
             });
-        return Ok((Some(taped), Kept::Claimed(claimed.clone())));
+        return Ok((Some(taped), Kept::Claimed(Box::new(claimed.clone()))));
     }
     let path = harness
         .watch

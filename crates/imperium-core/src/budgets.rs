@@ -879,7 +879,6 @@ pub(crate) fn watch_session(
                 tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                 cost_usd,
                 currency: cost_currency,
-                ..Default::default()
             };
             record(&state, &call, Some(&session_id));
         }
@@ -1310,7 +1309,6 @@ impl imperium_engine::BudgetGate for CallGate {
             tokens: 0,
             cost_usd: cost,
             currency: currency.map(str::to_string),
-            ..Default::default()
         };
         record(&state, &call, Some(&self.session_id));
         true

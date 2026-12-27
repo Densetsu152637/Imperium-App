@@ -226,6 +226,7 @@ type ApprovalCheck = dyn Fn(&Hook, &std::path::Path) -> bool + Send + Sync;
 pub struct HookApprovals(Arc<ApprovalCheck>);
 
 impl HookApprovals {
+    /// Approvals decided by `check`, given a hook and the path it comes from.
     pub fn new(check: impl Fn(&Hook, &std::path::Path) -> bool + Send + Sync + 'static) -> Self {
         HookApprovals(Arc::new(check))
     }

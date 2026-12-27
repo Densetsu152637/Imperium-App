@@ -55,7 +55,7 @@ struct Offer {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Outcome {
     /// The `model_suggestion` event sent to the session.
-    Offered(SessionEvent),
+    Offered(Box<SessionEvent>),
     /// `models.suggest_downloads` is off.
     Off,
     /// This session already had a suggestion for the need.
@@ -285,7 +285,7 @@ pub(crate) async fn offer(
         },
     );
     session.notify(event.clone());
-    Outcome::Offered(event)
+    Outcome::Offered(Box::new(event))
 }
 
 /// A `model_suggestion_update` event.
@@ -522,17 +522,19 @@ impl ToolProvider for SuggestTool {
                     .flatten(),
             };
             Ok(match offer(&state, &self.session_id, detected).await {
-                Outcome::Offered(SessionEvent::ModelSuggestion {
-                    repo,
-                    quant,
-                    size_bytes,
-                    fit,
-                    ..
-                }) => format!(
-                    "Suggested {repo} ({quant}, {:.1} GB, fits: {fit}) to the user, who decides whether to download it. Carry on with the current model meanwhile.",
-                    size_bytes as f64 / 1e9
-                ),
-                Outcome::Offered(_) => "Suggested a model to the user.".into(),
+                Outcome::Offered(event) => match *event {
+                    SessionEvent::ModelSuggestion {
+                        repo,
+                        quant,
+                        size_bytes,
+                        fit,
+                        ..
+                    } => format!(
+                        "Suggested {repo} ({quant}, {:.1} GB, fits: {fit}) to the user, who decides whether to download it. Carry on with the current model meanwhile.",
+                        size_bytes as f64 / 1e9
+                    ),
+                    _ => "Suggested a model to the user.".into(),
+                },
                 Outcome::Off => "Model download suggestions are turned off (models.suggest_downloads); carry on with the current model.".into(),
                 Outcome::AlreadyAsked => "A model for this need was already suggested in this session; carry on with the current model.".into(),
                 Outcome::Nothing(why) => format!("No model to suggest: {why}. Carry on with the current model."),

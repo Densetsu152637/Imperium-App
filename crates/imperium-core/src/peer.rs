@@ -288,6 +288,7 @@ fn caller(machine: &dyn Machine, peer: u32, daemon: u32, accepted_at: Option<u64
     }
 }
 
+#[cfg(feature = "handover")]
 /// Whether the local process `peer` is one an agent ran: it carries the spawn mark, runs below a
 /// daemon or an agent's unit, or is in the daemon's job. A forwarding `sshd` is not.
 pub(crate) fn is_agents(peer: u32) -> bool {

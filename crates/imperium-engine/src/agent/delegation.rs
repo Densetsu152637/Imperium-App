@@ -233,6 +233,8 @@ impl Shared {
     }
 }
 
+pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};
+
 #[cfg(test)]
 mod label_tests {
     use super::retry::transcript_digest;
@@ -340,5 +342,3 @@ mod label_tests {
         assert_eq!(local_first_window(None, None), None);
     }
 }
-
-pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};

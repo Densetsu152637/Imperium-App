@@ -6,14 +6,13 @@
 //! journal is only appended to, and only with events of the conversation.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
 use imperium_client::{Client, SpkiPin};
-use imperium_config::{SecretName, SecretStore as _};
+use imperium_config::SecretName;
 use imperium_protocol::methods::{
     HANDOVER_PIECE_BYTES, HandoverActivate, HandoverCancel, HandoverFreeze, HandoverHello,
     HandoverParams, HandoverPeerParams, HandoverPreview, HandoverPut, HandoverPutParams,
@@ -27,7 +26,7 @@ use sha2::{Digest, Sha256};
 use super::far::say;
 use super::*;
 use crate::bundle::{Since, import};
-use crate::handover::{Epoch, Far, Home, HomeSide, Status, VERSION};
+use crate::handover::{Epoch, Far, Home, HomeSide, Status};
 
 /// How long one call to the other computer may take.
 const CALL_LIMIT: Duration = Duration::from_secs(600);

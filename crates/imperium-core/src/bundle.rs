@@ -56,6 +56,7 @@ const MANIFEST: &str = "manifest.json";
 /// `events` of the bundle whose hash is `base_sha256`.
 pub(crate) const SINCE: &str = "since.json";
 
+#[cfg(feature = "handover")]
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Since {
     pub(crate) events: u64,
@@ -220,6 +221,7 @@ impl DaemonState {
         bundle(self, params, LIMITS)
     }
 
+    #[cfg(feature = "handover")]
     /// The `since` form of a bundle: what came after `base`. No preview is needed: the caller
     /// sends it back to the computer the base came from.
     pub(crate) fn bundle_since(&self, id: &str, base: &Since) -> Result<BundleFile, BundleError> {

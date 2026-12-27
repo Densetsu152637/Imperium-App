@@ -265,6 +265,9 @@ fn normal(title: &str) -> String {
         .collect()
 }
 
+/// Keeps an accepted note proposal.
+pub(crate) type Keep<'a> = dyn Fn(&NoteProposal, u32) -> Result<(), String> + 'a;
+
 impl InitiativeBook {
     /// Reads `path`; a missing file starts empty, and an unreadable one is set aside (not
     /// overwritten) with a warning.
@@ -433,7 +436,7 @@ impl InitiativeBook {
         &self,
         agent_id: &str,
         proposal_id: &str,
-        keep: Option<&dyn Fn(&NoteProposal, u32) -> Result<(), String>>,
+        keep: Option<&Keep<'_>>,
     ) -> Result<(), String> {
         let pending = self
             .read(agent_id, |agent| {

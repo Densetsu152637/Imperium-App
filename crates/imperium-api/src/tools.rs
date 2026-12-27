@@ -201,9 +201,15 @@ impl fmt::Debug for ToolImage {
 #[non_exhaustive]
 pub enum ToolEvent {
     /// The agent asks the user to take the browser for a step it may not do.
-    BrowserHandoff { reason: String },
+    BrowserHandoff {
+        /// Why the user is needed.
+        reason: String,
+    },
     /// Who drives the session's browser changed.
-    BrowserControl { user: bool },
+    BrowserControl {
+        /// Whether the user drives it now.
+        user: bool,
+    },
     /// A media file was saved in the project (`kind` is `image`, `speech` or `video`).
     MediaCreated {
         /// The saved file's path in the project.
@@ -303,7 +309,9 @@ pub trait Sampler: Send + Sync {
 
 /// A check made against the live state.
 pub struct LiveCheck {
+    /// The check the call must pass.
     pub check: ToolCheck,
+    /// The site the call acts on, when it acts on one.
     pub site: Option<SiteCheck>,
     /// Asked about every time, whatever allow rules, approvals or the mode say.
     pub fresh: bool,
@@ -312,22 +320,31 @@ pub struct LiveCheck {
 /// The site a call acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteCheck {
+    /// The site pattern asked about.
     pub pattern: String,
+    /// What the stored rules say about it.
     pub verdict: SiteVerdict,
 }
 
+/// Whether the session may act on a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiteVerdict {
+    /// Already allowed.
     Granted,
+    /// The user has to be asked.
     Ask,
+    /// Not allowed, with the reason.
     Refused(String),
 }
 
 /// A yes to a site question, or a lasting no. A plain no stores nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SiteAnswer {
+    /// Allow this call only.
     AllowOnce,
+    /// Allow the site from now on.
     Always,
+    /// Refuse the site from now on.
     Never,
 }
 

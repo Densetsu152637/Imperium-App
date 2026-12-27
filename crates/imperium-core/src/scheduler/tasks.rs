@@ -353,6 +353,10 @@ impl Scheduler {
             ))
         });
         // What holds every run's session before its first turn.
+        #[allow(
+            clippy::result_large_err,
+            reason = "the run's outcome is returned once, not propagated in a hot path"
+        )]
         let hold = |session: &Arc<Session>| -> Result<(), Outcome> {
             *lock(slot) = Some(Arc::clone(session));
             session.restrict_allows(&task.allow);

@@ -129,7 +129,7 @@ fn a_later_snapshot_builds_on_the_previous_wire_commit_only() {
         })
         .unwrap();
     let header = pack_scan::header(&fixture.bundle()).unwrap();
-    assert_eq!(header.prerequisites, [first.commit.clone()]);
+    assert_eq!(header.prerequisites, std::slice::from_ref(&first.commit));
     assert_eq!(second.sent, ["a.txt", "b.txt"]);
     // A commit of the history is not accepted as a previous one.
     let head = git(fixture.top.path(), &["rev-parse", "HEAD"]);

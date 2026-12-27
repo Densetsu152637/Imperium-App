@@ -171,8 +171,7 @@ enabled = false
 
 [memory]
 enabled = false
-"#
-        .to_string(),
+"#,
     );
     let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
     let (session, _) = state

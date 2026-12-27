@@ -130,7 +130,6 @@ pub(super) async fn run(
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
             Next::Message(message) => message,
             Next::Held => {
-                held = false;
                 if let Err(reason) = idle.finish_held_turn(&mut root).await {
                     return session_ended(&shared, &settings.id, reason);
                 }
@@ -429,33 +428,6 @@ fn unanswered(history: &[AgentEvent]) -> (Vec<Ask>, Vec<Ask>) {
         }
     }
     (permissions, questions)
-}
-
-#[cfg(test)]
-mod unanswered_tests {
-    use super::*;
-
-    #[test]
-    fn only_what_nothing_closed_is_left_after_a_restart() {
-        let event = |event| AgentEvent {
-            agent_id: ROOT_AGENT.into(),
-            event,
-        };
-        let asked = |request_id| {
-            event(SessionEvent::QuestionsAsked {
-                request_id,
-                questions: Vec::new(),
-            })
-        };
-        let history = vec![
-            asked(1),
-            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
-            asked(2),
-        ];
-        let (permissions, questions) = unanswered(&history);
-        assert!(permissions.is_empty());
-        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
-    }
 }
 
 /// Brings a resumed session's root agent back to where the restart cut it off. Returns whether
@@ -953,5 +925,32 @@ pub(super) async fn wait_for_model(
                 let _ = reply.send(false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod unanswered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_nothing_closed_is_left_after_a_restart() {
+        let event = |event| AgentEvent {
+            agent_id: ROOT_AGENT.into(),
+            event,
+        };
+        let asked = |request_id| {
+            event(SessionEvent::QuestionsAsked {
+                request_id,
+                questions: Vec::new(),
+            })
+        };
+        let history = vec![
+            asked(1),
+            event(SessionEvent::QuestionsAnswered { request_id: 1 }),
+            asked(2),
+        ];
+        let (permissions, questions) = unanswered(&history);
+        assert!(permissions.is_empty());
+        assert_eq!(questions, [(ROOT_AGENT.to_string(), 2)]);
     }
 }

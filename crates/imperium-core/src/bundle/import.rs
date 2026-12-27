@@ -37,6 +37,7 @@ pub(crate) fn read(path: &Path) -> Result<Checked, String> {
     Ok(checked)
 }
 
+#[cfg(feature = "handover")]
 /// [`read`], also taking the `since` form, for the computer that holds its base.
 pub(crate) fn read_returned(path: &Path) -> Result<Checked, String> {
     read_within(path, LIMITS)

@@ -37,13 +37,13 @@ mod pairing;
 mod peers;
 mod placement;
 mod presence;
+#[cfg(feature = "pool-relay")]
+pub(crate) mod relay;
 mod requests;
 mod result;
 mod session;
 mod snapshot;
 mod walk;
-#[cfg(feature = "pool-relay")]
-pub(crate) mod relay;
 mod worker;
 
 pub(crate) use infer::register as register_models;
@@ -487,6 +487,14 @@ fn about(peer: &Peer, right: PoolRight) -> About<'_> {
     }
 }
 
+/// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
+fn every_task() -> imperium_protocol::methods::PoolTaskRef {
+    imperium_protocol::methods::PoolTaskRef {
+        task_id: String::new(),
+        epoch: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,13 +746,5 @@ mod tests {
         assert!(!pool.heard(0, &peer.id, PoolRight::Serves, news));
         let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
         assert!(peer.addresses.is_empty());
-    }
-}
-
-/// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
-fn every_task() -> imperium_protocol::methods::PoolTaskRef {
-    imperium_protocol::methods::PoolTaskRef {
-        task_id: String::new(),
-        epoch: 0,
     }
 }

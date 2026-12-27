@@ -536,13 +536,6 @@ impl Escalation {
         Offered::Takeover(profile)
     }
 
-    /// Puts back a takeover that could not start yet (its task was still working).
-    pub(crate) fn requeue(&self, task: &str, takeover: Takeover) {
-        if self.config.is_some() {
-            self.lock().pending.insert(task.to_string(), takeover);
-        }
-    }
-
     /// Whether a takeover of `task` waits to start.
     pub(crate) fn due(&self, task: &str) -> bool {
         self.config.is_some() && self.lock().pending.contains_key(task)

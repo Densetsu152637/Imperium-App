@@ -30,12 +30,15 @@ pub enum Spread {
     PageRank,
 }
 
+/// The call that embeds texts.
+pub type Embed<'a> = dyn Fn(&[String]) -> Option<Vec<Vec<f32>>> + 'a;
+
 /// An embedding model, and where its vectors are cached.
 pub struct Vectors<'a> {
     pub model: &'a str,
     pub cache: PathBuf,
     /// The vectors of the texts, or `None` when the call fails or takes too long.
-    pub embed: &'a dyn Fn(&[String]) -> Option<Vec<Vec<f32>>>,
+    pub embed: &'a Embed<'a>,
 }
 
 pub struct Query<'a> {

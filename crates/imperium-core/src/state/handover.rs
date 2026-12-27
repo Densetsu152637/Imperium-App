@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
-use imperium_config::{SecretName, SecretStore as _};
+use imperium_config::SecretName;
 
 use super::DaemonState;
 use super::branch::BranchRequest;
@@ -282,7 +282,7 @@ impl DaemonState {
 
     /// Starts handing session `id` to `peer`: it freezes. Refused for a scheduled or workflow
     /// run, and where the marker cannot be kept twice.
-    #[cfg(any(test, feature = "handover"))]
+    #[cfg(feature = "handover")]
     pub(crate) fn begin_handover(&self, id: &str, peer: &str) -> Result<(), String> {
         use crate::handover::{Epoch, Home, VERSION};
 

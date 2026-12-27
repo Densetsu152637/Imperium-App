@@ -217,6 +217,9 @@ fn tar_files(tar: &[u8]) -> Result<Vec<(String, &[u8])>, String> {
     Err(bad())
 }
 
+/// Runs git with the given arguments and returns its output.
+type Git<'a> = dyn Fn(&[&str]) -> Result<Vec<u8>, String> + 'a;
+
 impl Cache {
     pub(super) fn new(data: &Path, limits: Limits) -> Self {
         Cache {
@@ -391,11 +394,7 @@ impl Cache {
     }
 
     /// Refuses a commit whose files are not plain ones with safe names, within the caps.
-    fn check(
-        &self,
-        git: &dyn Fn(&[&str]) -> Result<Vec<u8>, String>,
-        commit: &str,
-    ) -> Result<(), String> {
+    fn check(&self, git: &Git<'_>, commit: &str) -> Result<(), String> {
         // What the cache already holds was checked when it came.
         let listed = text(&git(&["rev-list", commit, "--not", "--all"])?);
         if listed.lines().count() > MAX_COMMITS {

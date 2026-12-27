@@ -190,6 +190,7 @@ pub(crate) fn next_cut(messages: &[ChatMessage], cut: usize) -> Option<usize> {
 }
 
 /// The request asking a model to summarise `older` in about `words` words.
+#[cfg(test)]
 pub(crate) fn summary_request(older: &[ChatMessage], words: u64) -> Vec<ChatMessage> {
     summary_request_part(&transcript(older, parts::Caps::FULL), words, None)
 }

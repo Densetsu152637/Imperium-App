@@ -82,8 +82,11 @@ pub(super) fn parse_list(out: &[u8]) -> Result<Vec<(String, Kind)>, String> {
         .collect()
 }
 
+/// Files by path, with their bytes.
+type Files = Vec<(String, Vec<u8>)>;
+
 /// Reads the output of [`READ`], or `None` when it was cut off.
-pub(super) fn parse_read(mut out: &[u8]) -> Result<Option<Vec<(String, Vec<u8>)>>, String> {
+pub(super) fn parse_read(mut out: &[u8]) -> Result<Option<Files>, String> {
     let mut files = Vec::new();
     loop {
         let Some(end) = out.iter().position(|&b| b == 0) else {

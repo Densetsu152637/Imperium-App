@@ -77,6 +77,46 @@ pub async fn wait_for_quiet(
     }
 }
 
+/// Keeps an unattended turn's place among the daemon's unattended turns until dropped.
+pub type TurnTicket = Box<dyn std::any::Any + Send>;
+
+impl std::fmt::Debug for dyn UnattendedTurns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnattendedTurns")
+    }
+}
+
+/// What the daemon gives a session so that its unattended turns give way to the user and take
+/// turns on the local models.
+pub trait UnattendedTurns: Send + Sync {
+    /// The load an unattended turn waits out between its model calls.
+    fn load(&self) -> std::sync::Arc<dyn LoadView>;
+
+    /// Whether the session's turns wait for a permit on a remote model too (a schedule's).
+    fn deferrable(&self) -> bool {
+        false
+    }
+
+    /// Waits for a turn's permit on `lane`; a local model has `slots` slots. `None`: the turn
+    /// is refused and must not run.
+    fn admit(
+        &self,
+        lane: imperium_api::Lane,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>>;
+
+    /// Waits for the place of one agent of a workflow run on the local model of `lane`: the
+    /// lane's permit, then the hardware lease. Dropping the future or the ticket gives both back.
+    fn admit_agent(
+        &self,
+        _agent_id: &str,
+        lane: imperium_api::Lane,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        self.admit(lane, slots)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -117,45 +157,5 @@ mod tests {
         assert_eq!(wait_for_quiet(&*view, &run_now, None).await, Waited::RunNow);
         // Once released it stays released.
         assert_eq!(wait_for_quiet(&*view, &run_now, None).await, Waited::RunNow);
-    }
-}
-
-/// Keeps an unattended turn's place among the daemon's unattended turns until dropped.
-pub type TurnTicket = Box<dyn std::any::Any + Send>;
-
-impl std::fmt::Debug for dyn UnattendedTurns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("UnattendedTurns")
-    }
-}
-
-/// What the daemon gives a session so that its unattended turns give way to the user and take
-/// turns on the local models.
-pub trait UnattendedTurns: Send + Sync {
-    /// The load an unattended turn waits out between its model calls.
-    fn load(&self) -> std::sync::Arc<dyn LoadView>;
-
-    /// Whether the session's turns wait for a permit on a remote model too (a schedule's).
-    fn deferrable(&self) -> bool {
-        false
-    }
-
-    /// Waits for a turn's permit on `lane`; a local model has `slots` slots. `None`: the turn
-    /// is refused and must not run.
-    fn admit(
-        &self,
-        lane: imperium_api::Lane,
-        slots: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>>;
-
-    /// Waits for the place of one agent of a workflow run on the local model of `lane`: the
-    /// lane's permit, then the hardware lease. Dropping the future or the ticket gives both back.
-    fn admit_agent(
-        &self,
-        _agent_id: &str,
-        lane: imperium_api::Lane,
-        slots: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
-        self.admit(lane, slots)
     }
 }

@@ -2,8 +2,6 @@
 //! session runs on another computer. Who may call them is the protocol's gate (`access.rs`).
 
 #[cfg(feature = "handover")]
-use base64::Engine as _;
-#[cfg(feature = "handover")]
 use imperium_protocol::methods::{
     Accepted, HandoverActivate, HandoverBringBack, HandoverCancel, HandoverClose, HandoverFreeze,
     HandoverHello, HandoverHelloResult, HandoverPreviewCall, HandoverPut, HandoverRead,

@@ -3,7 +3,6 @@ use super::*;
 use crate::app_identity::Identify;
 use crate::eval::promote::{self, Asked, Checked};
 use crate::eval::review;
-use crate::plugin_records::ApprovalVerifier;
 use imperium_protocol::methods::{
     Accepted, HarnessCandidates, HarnessCandidatesParams, HarnessCandidatesResult, HarnessEvaluate,
     HarnessEvaluateCancel, HarnessEvidence, HarnessSuiteImport, HarnessSuiteImportParams,

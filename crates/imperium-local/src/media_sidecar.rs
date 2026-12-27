@@ -649,21 +649,6 @@ fn fits_ram(need: u64, free: u64) -> Result<(), SidecarError> {
     )))
 }
 
-#[cfg(test)]
-mod room_tests {
-    use super::*;
-
-    #[test]
-    fn a_pipeline_without_room_is_refused_with_the_missing_amount() {
-        fits_ram(2 << 30, 2 << 30).unwrap();
-        let why = fits_ram(2 << 30, 1 << 30).unwrap_err().to_string();
-        assert!(
-            why.contains("2048 MiB") && why.contains("1024 MiB"),
-            "{why}"
-        );
-    }
-}
-
 impl SideLoad for MediaSidecar {
     /// A language model needs the memory: stop as soon as no job holds the sidecar.
     fn yield_now(&self) {
@@ -693,4 +678,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn a_pipeline_without_room_is_refused_with_the_missing_amount() {
+        fits_ram(2 << 30, 2 << 30).unwrap();
+        let why = fits_ram(2 << 30, 1 << 30).unwrap_err().to_string();
+        assert!(
+            why.contains("2048 MiB") && why.contains("1024 MiB"),
+            "{why}"
+        );
+    }
 }

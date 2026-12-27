@@ -20,9 +20,12 @@ enum Run {
     Panic,
 }
 
+/// A command's arguments and environment.
+type Call = (Vec<String>, Vec<(String, String)>);
+
 struct FakeRunner {
     run: Run,
-    calls: RefCell<Vec<(Vec<String>, Vec<(String, String)>)>>,
+    calls: RefCell<Vec<Call>>,
 }
 
 impl Runner for FakeRunner {
@@ -214,7 +217,7 @@ fn setup_writes_the_path_file_and_the_probe_under_the_base_interpreter() {
             ready.dir.join("project").join("src")
         ]
     );
-    assert_eq!(*rig.granted.borrow(), [ready.dir.clone()]);
+    assert_eq!(*rig.granted.borrow(), std::slice::from_ref(&ready.dir));
     assert!(!ready.dir.join("cache").exists() && !ready.dir.join("uv").exists());
     assert!(rig.fetch.urls.borrow()[0].contains("/astral-sh/uv/releases/download/0.14.0/"));
 }

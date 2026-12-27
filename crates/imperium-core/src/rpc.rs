@@ -746,14 +746,6 @@ impl Connection {
     }
 }
 
-/// The answer for a method the protocol declares and this daemon does not serve yet.
-fn not_served_yet(method: &str) -> ErrorObject {
-    ErrorObject::new(
-        codes::METHOD_NOT_FOUND,
-        format!("{method} is not available in this daemon yet"),
-    )
-}
-
 /// A number for each connection, in the order they were made.
 fn next_release_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
