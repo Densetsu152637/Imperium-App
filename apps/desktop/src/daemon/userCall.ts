@@ -184,6 +184,8 @@ export const GATED_METHODS = [
   "harnesses.source",
   "harnesses.replay",
   "voice.consent_grant",
+  "runtime.whisper_install",
+  "runtime.whisper_update",
   "voice.consent_revoke",
   "scope.list",
   "scope.read",

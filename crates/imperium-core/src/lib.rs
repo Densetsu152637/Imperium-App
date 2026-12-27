@@ -95,6 +95,7 @@ mod voice;
 mod voice_consent;
 mod voice_speak;
 mod watchdog;
+mod whisper;
 mod workflow_runs;
 mod workflow_trigger;
 mod workspaces;

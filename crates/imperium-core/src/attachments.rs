@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine;
-use imperium_config::VoiceTranscription;
 use imperium_engine::Session;
 use imperium_media::attachments::{self, AttachmentError, Source, Staging};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
@@ -227,7 +226,7 @@ pub(crate) async fn transcribe(
     params: VoiceTranscribeParams,
 ) -> Result<VoiceTranscribeResult, ErrorObject> {
     let settings = state.settings();
-    let local = settings.voice.transcription == VoiceTranscription::Local;
+    let local = crate::voice::runs_locally(&settings);
     // A provisional pass is served on this machine only, and only when the user turned it on.
     let partial = params.partial;
     if partial.is_some() && !crate::voice::partials_on(&settings.voice) {

@@ -10,6 +10,7 @@ import { modCommandEntries } from "../../mods/modCommands";
 import { approvalCounts } from "../../sessions/approvals";
 import { modEnabled, type AppSettings } from "../../settings/settings";
 import { isCapturing, PANEL_SHORTCUTS, triggers, type ShortcutId } from "../../settings/shortcuts";
+import { useSpeech } from "../../sessions/useSpeech";
 import { anyModalOpen } from "../../tour/tourSteps";
 import { goToApprovals, openPanel, toggleShortcutPanel, useDetachedWindows } from "../layout/panelWindows";
 import { appCommandContext, cycleSession, type CommandCtx } from "./appCommandContext";
@@ -113,5 +114,6 @@ export function useWorkspaceWiring(inputs: WiringInputs): void {
   // The command palette's commands, run with the handlers the panels use.
   useRegisterCommands("app", () => appCommands(appCommandContext({ ...inputs, openPanel: showPanel, goToApprovals: approvalsRunner(inputs) })));
   useWorkspaceShortcuts(isDetached, settings.shortcuts, shortcutRunner(inputs));
+  useSpeech(state.client, state.store.selected, isDetached, settings.shortcuts);
   useDetachedWindows(isDetached, layout, panels, data.mods);
 }

@@ -291,7 +291,7 @@ listed; edit them in the file.
 | `web.download_dir`, `web.download_max_mb` | empty, `25` | Where `browser_download` saves files (an absolute folder; empty means a `downloads` folder in the session's scratch folder) and the largest file it saves in MB (`0` turns downloads off, at most 4096); the browser itself never downloads ([05](05-tools-and-isolation.md#fetch-cache-and-robotstxt-implemented)) |
 | `media.image` | none | `backend = "openai"` with `endpoint` and `model`, or `backend = "comfyui"` with `comfyui_url` and `workflow`; see [media](09-media-generation.md) |
 | `media.speech`, `media.transcription` | none | `endpoint` (an `[endpoints]` entry) and `model`; speech also takes `voice`. `media.transcription` also serves push-to-talk in the app ([voice input](07-desktop-ui.md#attachments-and-voice-input-implemented)) |
-| `voice.transcription` | `hosted` | Where push-to-talk speech is transcribed: `hosted` (the `media.transcription` endpoint) or `local` (a whisper.cpp `whisper-server` the daemon supervises on this machine, [local whisper](07-desktop-ui.md#attachments-and-voice-input-implemented)). Needs a restart |
+| `voice.transcription` | `auto` | Where push-to-talk speech is transcribed: `auto` (see below), `hosted` (the `media.transcription` endpoint) or `local` (a whisper.cpp `whisper-server` the daemon supervises on this machine, [local whisper](07-desktop-ui.md#attachments-and-voice-input-implemented)). Needs a restart |
 | `voice.local.binary`, `voice.local.model` | none | The `whisper-server` executable (found on `PATH` when unset) and the ggml model file it loads |
 | `voice.local.download` | `false` | With no `voice.local.model`, download `voice.local.model_file` from `voice.local.model_repo` (Hugging Face, defaults `ggml-base.en.bin` from `ggerganov/whisper.cpp`) the first time local transcription is used, into the models download folder. Off: nothing is downloaded |
 | `voice.local.gpu` | `auto` | `auto` offloads whisper to the GPU when it has room beside the loaded language models, else it runs on the CPU; `off` always uses the CPU. Its memory is reserved against the language-model budget while it runs, and it stops itself, once idle, when a language model cannot load for lack of that memory |
@@ -841,3 +841,24 @@ Import, accept, decline, reading the proposals and undoing one of these changes 
 own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
 travels through the desktop app; the command line neither writes nor applies it.
 
+### Local dictation by default, and installing it
+
+With `voice.transcription` unset (`auto`), a configured `[media.transcription]` endpoint is used
+(after the consent card); otherwise dictation stays on this computer. `hosted` and `local` are
+explicit and no agent can change the setting. Nothing is downloaded by dictating, whatever
+`voice.local.download` says: with no server or model, `voice.transcribe` fails with the name,
+source and size, and the app asks before the first byte.
+
+`imperium runtime whisper install|update|status` manages `whisper-server` from
+github.com/ggml-org/whisper.cpp: the pinned release, or on update the newest one with a build for
+this computer, checked against the release's SHA-256 before it is used, in one folder per release
+under the data folder. The binary used is `voice.local.binary`, else that install, else `PATH`; a
+change needs no restart. There is no release build for macOS: install it on `PATH` there. Install
+and update are the user's own calls.
+
+The Local models page lists the catalogue whisper models with their checksums, and one row per
+voice server (whisper and Kokoro) with its state, memory and device. Both servers count their
+memory beside the language models, never evict one, and stop when idle if a model needs the room.
+Kokoro runs on the CPU; `voice.speak` uses it once `imperium media setup` has finished. The
+real-GPU test `crates/imperium-local/tests/speech_gpu.rs` is ignored: run it by hand under the
+`gpu` and `vram` hardware leases.

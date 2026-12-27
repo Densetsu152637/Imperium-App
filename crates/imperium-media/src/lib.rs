@@ -7,6 +7,7 @@
 
 pub mod attachments;
 pub mod image;
+pub mod licenses;
 pub mod pdf_draw;
 mod speech;
 mod tools;

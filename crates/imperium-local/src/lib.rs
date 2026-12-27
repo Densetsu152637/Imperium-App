@@ -44,4 +44,5 @@ pub mod suggest;
 pub mod supervisor;
 pub mod tuning;
 pub mod vllm_env;
+pub mod whisper_runtime;
 pub mod wsl;

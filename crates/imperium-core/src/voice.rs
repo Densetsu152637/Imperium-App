@@ -7,14 +7,17 @@
 //! language models' when they are supervised too. A failure (no binary, no model, no room, a
 //! server that did not start or answer) reaches the user as the push-to-talk error.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_config::{HarnessMode, LocalWhisperSettings, VoiceSettings, VoiceTranscription};
+use imperium_config::{
+    Effective, HarnessMode, LocalWhisperSettings, VoiceSettings, VoiceTranscription,
+};
 use imperium_local::speech::{
     ProcessSpeechLauncher, SpeechConfig, SpeechError, SpeechServer, WATCH, find_binary,
 };
+use imperium_local::whisper_runtime;
 use imperium_media::{Media, Service};
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::VoiceStatusResult;
@@ -27,6 +30,16 @@ mod tests;
 
 /// The model name sent to the server: it has one model loaded and ignores the name.
 const MODEL_NAME: &str = "whisper";
+
+/// Whether dictation stays on this computer: `local`, or `auto` with no `[media.transcription]`.
+/// A hosted endpoint is used only when the user named it, and then only after consent.
+pub(crate) fn runs_locally(settings: &Effective) -> bool {
+    match settings.voice.transcription {
+        VoiceTranscription::Local => true,
+        VoiceTranscription::Hosted => false,
+        VoiceTranscription::Auto => settings.media.transcription.is_none(),
+    }
+}
 
 /// Transcribes a recording with the local whisper, starting it first if it is not running.
 pub(crate) async fn transcribe(
@@ -123,7 +136,7 @@ pub(crate) fn check_language(
 pub(crate) fn status(state: &DaemonState) -> VoiceStatusResult {
     let settings = state.settings();
     let voice = &settings.voice;
-    let local = voice.transcription == VoiceTranscription::Local;
+    let local = runs_locally(&settings);
     let model = if local {
         model_name(&voice.local)
     } else {
@@ -148,22 +161,42 @@ pub(crate) fn partials_on(voice: &VoiceSettings) -> bool {
     voice.partials == HarnessMode::On && voice.transcription == VoiceTranscription::Local
 }
 
-/// The supervised whisper, built from `[voice.local]` the first time it is needed.
+/// Which whisper is kept for this daemon.
+#[derive(Default)]
+pub(crate) struct SpeechSlot {
+    pub(crate) server: Option<Arc<SpeechServer>>,
+    /// Given from outside (tests): never rebuilt from the settings.
+    pub(crate) fixed: bool,
+}
+
+/// Rebuilding happens one at a time, so two recordings do not start two servers.
+static REBUILD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The supervised whisper for the settings and the installed runtime as they are now. A changed
+/// binary or model stops the old server; no daemon restart is needed.
 async fn server(state: &Arc<DaemonState>, partial: bool) -> Result<Arc<SpeechServer>, ErrorObject> {
-    if let Some(server) = state.speech_server() {
-        return Ok(server);
+    let _one = REBUILD.lock().await;
+    {
+        let slot = state.speech_slot();
+        if slot.fixed
+            && let Some(server) = &slot.server
+        {
+            return Ok(Arc::clone(server));
+        }
     }
     let settings = state.settings();
     let local = &settings.voice.local;
+    // A provisional pass only uses a model that is already here.
     let model = if partial {
         present_model(state, local)?
     } else {
         model_path(state, local).await?
     };
+    let (binary, can_gpu) = binary(state, local).await?;
     let config = SpeechConfig {
-        binary: find_binary(local.binary.as_deref()).map_err(speech_error)?,
+        binary,
         model,
-        gpu: local.gpu != "off",
+        gpu: can_gpu && local.gpu != "off",
         threads: local.threads,
         language: local.language.clone(),
         convert: local.convert,
@@ -173,9 +206,16 @@ async fn server(state: &Arc<DaemonState>, partial: bool) -> Result<Arc<SpeechSer
         log: state.data_dir().join("logs").join("whisper.log"),
         watch: WATCH,
     };
+    let old = state.speech_server();
+    if let Some(old) = old {
+        if old.config() == &config {
+            return Ok(old);
+        }
+        old.shutdown().await;
+    }
     let built = SpeechServer::new(config, Arc::new(ProcessSpeechLauncher::new()));
-    // Two recordings may arrive together: the first server built is the one used.
-    Ok(Arc::clone(state.speech_slot().get_or_init(|| built)))
+    state.speech_slot().server = Some(Arc::clone(&built));
+    Ok(built)
 }
 
 /// The model file when it is already on disk: a provisional pass never downloads one.
@@ -199,11 +239,40 @@ fn present_model(
         })
 }
 
-/// Downloads run one at a time, so two recordings do not write the same file.
-static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// `voice.local.binary`, else the managed install, else `PATH`; and whether it may use the GPU.
+async fn binary(
+    state: &Arc<DaemonState>,
+    local: &LocalWhisperSettings,
+) -> Result<(PathBuf, bool), ErrorObject> {
+    let configured = local
+        .binary
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty());
+    if let Some(path) = configured {
+        return Ok((path.to_path_buf(), true));
+    }
+    if let Some(found) = managed_binary(state.data_dir()) {
+        return Ok(found);
+    }
+    match find_binary(None) {
+        Ok(path) => Ok((path, true)),
+        Err(error) => Err(crate::whisper::needs_runtime(state)
+            .await
+            .unwrap_or_else(|| speech_error(error))),
+    }
+}
 
-/// The model file: `voice.local.model`, or downloaded through the Hugging Face path when
-/// `voice.local.download` is on.
+/// The managed install, when there is one.
+pub(crate) fn managed_binary(data_dir: &Path) -> Option<(PathBuf, bool)> {
+    let installed = whisper_runtime::installed(data_dir)?;
+    Some((
+        whisper_runtime::root(data_dir).join(&installed.binary),
+        installed.cuda,
+    ))
+}
+
+/// The model file: `voice.local.model`, else one already on disk (also one an earlier version
+/// downloaded). Nothing is fetched here: without one the caller is told what to install.
 async fn model_path(
     state: &Arc<DaemonState>,
     local: &LocalWhisperSettings,
@@ -215,55 +284,15 @@ async fn model_path(
     {
         return Ok(model.clone());
     }
-    if !local.download {
-        return Err(ErrorObject::new(
-            codes::INVALID_PARAMS,
-            "local speech-to-text needs a whisper model: set voice.local.model to a ggml model \
-             file, or turn on voice.local.download to fetch one",
-        ));
+    let configured =
+        crate::downloads::destination(state, &local.model_repo).join(&local.model_file);
+    if configured.is_file() {
+        return Ok(configured);
     }
-    let _one_at_a_time = DOWNLOAD.lock().await;
-    let hub = state.hub();
-    let failed = |error: imperium_local::hf::HfError| {
-        ErrorObject::new(
-            codes::INTERNAL_ERROR,
-            format!("could not download the whisper model: {error}"),
-        )
-    };
-    let revision = "main";
-    let files = hub
-        .files(&local.model_repo, revision)
-        .await
-        .map_err(failed)?;
-    let file = files
-        .into_iter()
-        .find(|file| file.path == local.model_file)
-        .ok_or_else(|| {
-            ErrorObject::new(
-                codes::INVALID_PARAMS,
-                format!(
-                    "{} has no file {} (voice.local.model_file)",
-                    local.model_repo, local.model_file
-                ),
-            )
-        })?;
-    let dir = crate::downloads::destination(state, &local.model_repo);
-    let paths = hub
-        .download(
-            &local.model_repo,
-            revision,
-            std::slice::from_ref(&file),
-            &dir,
-            |_| {},
-        )
-        .await
-        .map_err(failed)?;
-    paths.into_iter().next().ok_or_else(|| {
-        ErrorObject::new(
-            codes::INTERNAL_ERROR,
-            "the whisper model download returned no file",
-        )
-    })
+    if let Some(found) = crate::whisper::installed_model(state) {
+        return Ok(found);
+    }
+    Err(crate::whisper::needs_model(state).await)
 }
 
 fn speech_error(error: SpeechError) -> ErrorObject {

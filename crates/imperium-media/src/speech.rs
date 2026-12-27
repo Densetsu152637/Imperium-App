@@ -23,6 +23,10 @@ pub type Mp3Future<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, MediaError>
 pub trait SpeechGenerator: Send + Sync + fmt::Debug {
     /// The model recorded in each recording's provenance.
     fn model(&self) -> &str;
+    /// The HTTP endpoint speech is sent to, for the consent gate; `None` on this computer.
+    fn base_url(&self) -> Option<&str> {
+        None
+    }
     /// The voice used when the call names none.
     fn default_voice(&self) -> &str;
     fn speak<'a>(
@@ -57,6 +61,10 @@ impl SpeechGenerator for OpenAiSpeech {
 
     fn default_voice(&self) -> &str {
         &self.voice
+    }
+
+    fn base_url(&self) -> Option<&str> {
+        Some(&self.service.base_url)
     }
 
     fn speak<'a>(

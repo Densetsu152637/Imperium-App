@@ -9,7 +9,9 @@ from imperium_media.pipelines.kokoro import KokoroPipelines
 class Pipelines:
     def __init__(self, device: str):
         self._fake = FakePipelines()
-        self._kokoro = KokoroPipelines(device)
+        # Speech runs on the CPU: the GPU is left to the language models.
+        del device
+        self._kokoro = KokoroPipelines("cpu")
 
     def _owner(self, name: str):
         return self._kokoro if name == "kokoro-speech" else self._fake

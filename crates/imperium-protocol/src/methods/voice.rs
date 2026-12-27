@@ -281,6 +281,38 @@ pub struct RuntimeWhisperInstallParams {
     /// False only reports the source and size; nothing is fetched.
     #[serde(default)]
     pub approved: bool,
+    /// A speech model of the catalogue to install instead of the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+}
+
+/// A whisper model of the licence catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SpeechModelRow {
+    pub id: String,
+    pub source: String,
+    pub sha256: String,
+    pub installed: bool,
+    /// Where it is, once installed: the value for `voice.local.model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+}
+
+/// A local voice server as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceServerRow {
+    /// `speech` (whisper) or `kokoro`.
+    pub server: String,
+    /// `stopped`, `starting` or `running`.
+    pub state: String,
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+    /// `gpu`, `cpu`, or empty while stopped.
+    pub device: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -307,4 +339,10 @@ pub struct RuntimeWhisperResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unsupported: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SpeechModelRow>>")]
+    pub models: Vec<SpeechModelRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<VoiceServerRow>>")]
+    pub servers: Vec<VoiceServerRow>,
 }

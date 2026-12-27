@@ -323,7 +323,7 @@ pub struct DaemonState {
     hub: OnceLock<imperium_local::hf::Hub>,
     /// The supervised local whisper, created the first time local transcription is used
     /// ([`crate::voice`]).
-    speech: OnceLock<Arc<imperium_local::speech::SpeechServer>>,
+    speech: std::sync::Mutex<crate::voice::SpeechSlot>,
     pub(crate) media_sidecar: OnceLock<Arc<imperium_local::media_sidecar::MediaSidecar>>,
     pub(crate) media_setup_lock: tokio::sync::Mutex<()>,
     /// One scheduled media job at a time.
@@ -558,7 +558,7 @@ impl DaemonState {
             runtime_install: Mutex::new(None),
             runtime_update: Mutex::new(None),
             hub: OnceLock::new(),
-            speech: OnceLock::new(),
+            speech: Default::default(),
             media_sidecar: OnceLock::new(),
             media_setup_lock: Default::default(),
             media_job_lock: Default::default(),

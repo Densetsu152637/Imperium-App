@@ -571,6 +571,11 @@ impl SpeechServer {
         }
     }
 
+    /// Whether a start is under way.
+    pub fn is_starting(&self) -> bool {
+        lock(&self.state).running.is_none() && self.gate.try_lock().is_err()
+    }
+
     /// The server, started if it is not running, claimed until the lease is dropped.
     pub async fn acquire(self: &Arc<Self>) -> Result<SpeechLease, SpeechError> {
         let _gate = self.gate.lock().await;

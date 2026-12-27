@@ -80,6 +80,8 @@ pub const USER_ONLY_ROOTS: &[&str] = &[
     "voice.local.model_repo",
     "voice.local.model_file",
     "voice.local.download",
+    // Local or hosted: an agent must not send the microphone to a server.
+    "voice.transcription",
     "media.image.comfyui_url",
     "media.image.endpoint",
     "media.image.workflow",
@@ -153,7 +155,6 @@ pub const AGENT_SETTABLE: &[&str] = &[
     "github.automerge.default_method",
     "media.image.backend",
     "media.image.model",
-    "voice.transcription",
     "voice.local.model",
     "voice.local.gpu",
     "voice.local.threads",
