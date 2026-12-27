@@ -50,6 +50,9 @@ pub struct Limits {
     pub max_bytes: u64,
 }
 
+/// Most commits a returned bundle may hold.
+const MAX_COMMITS: usize = 200;
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
@@ -594,7 +597,8 @@ pub fn replay(request: &ReplayRequest<'_>) -> Result<Replayed, String> {
         &format!("^{wire}"),
     ]))?);
     let lines: Vec<&str> = listed.lines().collect();
-    if lines.len() > limits.max_files {
+    // Each commit costs processes and a tree of its own; a worker makes one a command at most.
+    if lines.len() > limits.max_files.min(MAX_COMMITS) {
         return Err("the returned bundle has too many commits".into());
     }
 

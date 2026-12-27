@@ -128,8 +128,16 @@ pub(crate) fn continue_item(
         .ok_or("no work with this id is waiting for you")?
         .item;
     let text = format!("{INTERRUPTED}\n\n{}", item.message.text);
-    let id = session.reserve_message_id();
-    if item.limit == Some(Limit::Nothing) && item.origin == Origin::User {
+    // Work the daemon wrote stays marked as its own when it is taken up again.
+    let daemons = imperium_engine::is_daemon_turn(&item.message.id);
+    let reserved = session.reserve_message_id();
+    let users = item.limit == Some(Limit::Nothing) && item.origin == Origin::User;
+    let id = if users && !daemons {
+        reserved
+    } else {
+        imperium_engine::daemon_turn_id(&reserved)
+    };
+    if users {
         session
             .send_as(id, text)
             .map_err(|error| error.to_string())?;

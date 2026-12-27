@@ -1752,7 +1752,7 @@ impl Agent {
         arguments: &str,
         judged: Option<&SiteCheck>,
     ) -> Result<(), String> {
-        let now = provider.check_live(name, arguments).await?.site;
+        let now = provider.check_site(name, arguments).await?;
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         match (judged, now) {
             (
@@ -1788,9 +1788,15 @@ impl Agent {
         for (index, (name, arguments)) in items.iter().enumerate() {
             let number = index + 1;
             let outcome = match self.gate_item(provider, name, arguments).await {
-                Ok(()) => authority::call(provider, context, name, arguments)
-                    .await
-                    .map(|output| output.text),
+                Ok(()) => {
+                    let (ok, text) = match authority::call(provider, context, name, arguments).await
+                    {
+                        Ok(output) => (true, output.text),
+                        Err(error) => (false, error),
+                    };
+                    let text = self.after_tool(name, arguments, ok, text).await;
+                    if ok { Ok(text) } else { Err(text) }
+                }
                 Err(why) => Err(why),
             };
             match outcome {
@@ -1816,6 +1822,19 @@ impl Agent {
         name: &str,
         arguments: &str,
     ) -> Result<(), String> {
+        // An action of a batch is a call of its own to the user's hooks too.
+        let hook_asked = match self.before_tool(name, arguments).await {
+            Hooked::Blocked(why) => return Err(why),
+            Hooked::Rewrite(_) => {
+                return Err(
+                    "a hook changes this action's arguments, which it cannot do inside \
+                            a batch: make the call on its own"
+                        .into(),
+                );
+            }
+            Hooked::Ask => true,
+            Hooked::Run | Hooked::Allowed(_) => false,
+        };
         let LiveCheck { check, site, fresh } = provider.check_live(name, arguments).await?;
         let summary = self.annotate(check.summary.clone());
         let judged = self.workspace.permissions().judge(
@@ -1850,10 +1869,13 @@ impl Agent {
             }
             _ => {}
         }
-        if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
+        // A hook's question is the user's to answer, in every mode.
+        floored |= hook_asked;
+        if (ask_site.is_some() || hook_asked || (check.ask && !full)) && decision == Decision::Run {
             decision = Decision::Ask { sticky: false };
         }
         let asked_anyway = ask_site.is_some()
+            || hook_asked
             || (matches!(decision, Decision::Ask { .. })
                 && (floored || rule == Some(RuleAction::Ask)));
         let mut judged_write = None;

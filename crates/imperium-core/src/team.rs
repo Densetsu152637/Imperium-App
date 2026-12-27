@@ -341,6 +341,21 @@ pub(crate) fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
 
 /// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
 /// git would read as an option or as a transport helper.
+/// Whether what follows `file://` is plainly a path on this computer: `/path` or a drive,
+/// with no server, no second leading separator and nothing escaped.
+fn local_file(rest: &str) -> bool {
+    let drive = |path: &str| {
+        let mut chars = path.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':')
+    };
+    let path = match rest.strip_prefix('/') {
+        Some(path) => path,
+        None if drive(rest) => rest,
+        None => return false,
+    };
+    !path.starts_with(['/', '\\']) && !rest.contains('%') && !rest.starts_with("\\")
+}
+
 pub(crate) fn check_url(url: &str) -> Result<(), String> {
     let refused = |why: &str| {
         Err(format!(
@@ -352,6 +367,10 @@ pub(crate) fn check_url(url: &str) -> Result<(), String> {
         return refused("it starts with '-' or holds '::', spaces or control characters");
     }
     if let Some((scheme, rest)) = url.split_once("://") {
+        // git reads some file URLs as a path on another computer (`file:////server/share`).
+        if scheme == "file" && !local_file(rest) {
+            return refused("a file URL must name a folder on this computer");
+        }
         let authority = rest.split('/').next().unwrap_or_default();
         return match (scheme, authority.rsplit_once('@')) {
             ("https", Some(_)) => refused("do not put a user or password in an https URL"),

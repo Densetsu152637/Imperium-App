@@ -21,8 +21,13 @@ impl InitiativeBook {
     ) -> Result<WorkSuggestion, String> {
         self.take_share(agent_id)?;
         let now = unix_ms();
+        let own = !self.forge_shown(agent_id);
         let result = self.change(agent_id, |agent| {
-            record_suggestion(agent, now, title, prompt, reason, source)
+            let made = record_suggestion(agent, now, title, prompt, reason, source);
+            if own && let Ok(made) = &made {
+                agent.own_suggestions.insert(made.id.clone());
+            }
+            made
         });
         if result.is_err() {
             // It was not added after all: give the review its share back.

@@ -391,3 +391,19 @@ fn a_proposed_note_waits_for_the_user_and_survives_a_reload() {
     assert!(text.contains("from a web page"));
     assert_eq!(labels, 2);
 }
+
+#[test]
+fn reading_back_a_forge_suggestion_counts_as_reading_the_forge_text() {
+    let book = book();
+    review(&book, 2);
+    let own = suggest(&book, "From a file").unwrap();
+    book.set_forge_refs("e", Default::default());
+    let theirs = suggest(&book, "From an issue").unwrap();
+    book.take_review("e");
+    book.read_back("e", &own.id);
+    assert!(!book.forge_shown("e"));
+    book.read_back("e", &theirs.id);
+    assert!(book.forge_shown("e"));
+    review(&book, 2);
+    assert!(!book.forge_shown("e"));
+}

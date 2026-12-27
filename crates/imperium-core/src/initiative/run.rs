@@ -76,9 +76,10 @@ pub(crate) async fn run_review(
         discard(daemon, session.id());
         return Err("a review is running".into());
     }
-    super::watch::watch_review(daemon, agent.id.clone(), session.id().to_string(), events);
     // Written down, so a restart in the middle of the review cannot lift its restrictions.
+    // Before the watcher starts: it stops at the first event of a review it does not know.
     book.set_review_marker(&agent.id, Some(session.id()));
+    super::watch::watch_review(daemon, agent.id.clone(), session.id().to_string(), events);
     let mut review_facts = facts(daemon, &env, &agent, &settings);
     if let Some(forge) = forge {
         book.set_forge_refs(&agent.id, forge.refs);

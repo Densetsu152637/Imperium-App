@@ -196,6 +196,7 @@ impl Agent {
             cancel.clone(),
             Arc::new(::ratio::frame::Scope::session()),
         );
+        let mut reported = 0_usize;
         loop {
             let event = {
                 let next = task.next();
@@ -220,6 +221,12 @@ impl Agent {
             };
             match event {
                 RemoteEvent::Ran { tool, arguments } => {
+                    // The worker is not trusted to stop: past the most an honest one makes,
+                    // nothing more is written.
+                    reported += 1;
+                    if reported > MAX_REPORTED_CALLS {
+                        continue;
+                    }
                     let call = format!("{tool} {}", truncate(&arguments.to_string(), 200));
                     self.emit(SessionEvent::Notice {
                         message: format!("{} on the pool worker {name}: {call}", self.id),
@@ -287,6 +294,9 @@ enum Ended {
     /// The worker's name and where the task stands.
     Lost(String, PoolTask),
 }
+
+/// Most calls of a pool worker that are reported and kept.
+const MAX_REPORTED_CALLS: usize = 200;
 
 /// The conversation a subagent taken back from a worker continues from.
 fn checkpoint(brief: &str, worker: &str, calls: &[String]) -> Vec<ChatMessage> {

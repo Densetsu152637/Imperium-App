@@ -197,6 +197,7 @@ impl ToolProvider for InitiativeTools {
                         .into_iter()
                         .find(|suggestion| suggestion.id == id)
                         .ok_or_else(|| "no such suggestion".to_string())?;
+                    book.read_back(&self.agent_id, &found.id);
                     // It was written from text the review read: later turns only propose notes.
                     if let Some(chat) = daemon.project_agents().agent(&self.agent_id) {
                         crate::agent_store::notes::taint(

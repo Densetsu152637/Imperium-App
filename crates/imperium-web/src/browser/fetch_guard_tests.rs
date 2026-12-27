@@ -115,3 +115,15 @@ fn a_session_nobody_owns_needs_every_guard_and_with_none_loads_nothing() {
     guards.remove(first);
     assert!(guards.refuses("worker", "https://ok.test/"));
 }
+
+#[test]
+fn a_tab_attached_before_the_guard_is_still_known_as_that_tab() {
+    let mut state = State::default();
+    let owner = state.add(
+        Arc::new(|tab, _: &str| (tab != Some(1)).then(|| "not allowed".to_string())),
+        None,
+    );
+    state.tab(owner, "T0", 1);
+    state.attached("S0", "T0");
+    assert!(!state.refuses("S0", "https://ok.test/"));
+}

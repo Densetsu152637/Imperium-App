@@ -94,6 +94,29 @@ fn hash(path: &Path) -> String {
     )
 }
 
+/// The SHA-256 of the whole file, whatever its size: what a program's approval stands on.
+/// (A build file's baseline may go by size, as [`hash`] does.)
+fn full_hash(path: &Path) -> String {
+    let digest = || -> std::io::Result<String> {
+        let mut file = std::fs::File::open(path)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = std::io::Read::read(&mut file, &mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
+    };
+    digest().unwrap_or_else(|_| "gone".to_owned())
+}
+
 fn name(relative: &Path) -> String {
     relative.to_string_lossy().replace('\\', "/")
 }
@@ -222,7 +245,8 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
     let Ok(program) = inside_project(root, program) else {
         return false;
     };
-    let now = hash(&program);
+    // An old record that went by size alone matches no full hash, so it asks again.
+    let now = full_hash(&program);
     read(data, root, |project| {
         project.programs.get(&key(&program)) == Some(&now)
     })
@@ -231,7 +255,7 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
 
 pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> Result<(), String> {
     let program = inside_project(root, program)?;
-    if hash(&program) != seen {
+    if full_hash(&program) != seen {
         return Err("the program changed since it was shown: look again".into());
     }
     edit(data, root, |project| {
@@ -241,7 +265,7 @@ pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> R
 
 /// The hash a dialog shows for `program`.
 pub(super) fn program_hash(program: &Path) -> String {
-    hash(program)
+    full_hash(program)
 }
 
 #[cfg(test)]
@@ -300,5 +324,18 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join(FILE), "{").unwrap();
         assert!(paused(&data, &root).is_err());
+    }
+
+    #[test]
+    fn a_large_program_is_approved_by_its_bytes_not_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, root) = (dir.path().join("data"), dir.path().join("project"));
+        std::fs::create_dir_all(&root).unwrap();
+        let program = PathBuf::from("server");
+        std::fs::write(root.join(&program), vec![1_u8; 5 * 1024 * 1024]).unwrap();
+        approve(&data, &root, &program, &program_hash(&root.join(&program))).unwrap();
+        assert!(approved(&data, &root, &program));
+        std::fs::write(root.join(&program), vec![2_u8; 5 * 1024 * 1024]).unwrap();
+        assert!(!approved(&data, &root, &program));
     }
 }

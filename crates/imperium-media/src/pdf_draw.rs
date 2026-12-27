@@ -1,8 +1,9 @@
-//! Drawing PDF pages that have no text layer and no JPEG image, so a vision model can see them.
+//! Reading and drawing PDF files. Pages that have no text layer and no JPEG image are drawn,
+//! so a vision model can see them.
 //!
-//! The file is untrusted and the renderer can be neither interrupted nor given a memory budget:
-//! it decodes streams whole, and nested forms can make a small file take for ever. So pages are
-//! drawn in a child process, this program started again, held to [`MEMORY_BYTES`] by a cap unit
+//! The file is untrusted and neither the parser nor the renderer can be interrupted or given a
+//! memory budget: they decode streams whole, and nested forms can make a small file take for
+//! ever. So a file is read and its pages are in a child process, this program started again, held to [`MEMORY_BYTES`] by a cap unit
 //! and stopped after [`TIME_LIMIT`]. Pages finished by then are kept. A crash, a stack overflow
 //! or an abort on a huge allocation ends the child only.
 
@@ -18,6 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// The hidden first argument that makes a program draw pages instead of running.
 pub const DRAW_ARGUMENT: &str = "__draw-pdf-pages";
+/// The hidden first argument that makes a program read a PDF instead of running.
+pub const READ_ARGUMENT: &str = "__read-pdf";
+/// The most a reading process may answer with.
+const READ_BYTES: u64 = 128 * 1024 * 1024;
 /// Wall time for all the pages of one file.
 pub const TIME_LIMIT: Duration = Duration::from_secs(10);
 /// Memory the drawing process may use.
@@ -51,7 +56,12 @@ pub enum DrawError {
 /// again for drawing and returns `None`.
 pub fn serve_page_drawing() -> Option<i32> {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|first| first == DRAW_ARGUMENT) {
+    let first = arguments.next();
+    if first.as_deref().is_some_and(|first| first == READ_ARGUMENT) {
+        let images = arguments.next().and_then(|n| n.to_str()?.parse().ok());
+        return Some(read_from_stdin(images));
+    }
+    if first.is_some_and(|first| first == DRAW_ARGUMENT) {
         let pages: Vec<usize> = arguments
             .filter_map(|page| page.to_str()?.parse().ok())
             .collect();
@@ -67,6 +77,37 @@ pub fn serve_page_drawing() -> Option<i32> {
 /// The first call wins.
 pub fn set_draw_program(program: &Path) {
     let _ = PROGRAM.set(program.to_path_buf());
+}
+
+/// The reading child: the PDF on stdin, what was read on stdout as JSON.
+fn read_from_stdin(images: Option<usize>) -> i32 {
+    let mut bytes = Vec::new();
+    if std::io::stdin().lock().read_to_end(&mut bytes).is_err() {
+        return 1;
+    }
+    let read = crate::attachments::read_here(&bytes, images);
+    let mut out = std::io::stdout().lock();
+    match serde_json::to_writer(&mut out, &read).map(|()| out.flush()) {
+        Ok(Ok(())) => 0,
+        _ => 1,
+    }
+}
+
+/// Reads a PDF in a child process: its text and page count, or with `images` the page images of
+/// up to that many pages. `Err(Unavailable)` when no program was set to do it.
+pub(crate) fn read_pdf(
+    bytes: &[u8],
+    images: Option<usize>,
+) -> Result<crate::attachments::PdfContent, DrawError> {
+    let program = PROGRAM.get().ok_or(DrawError::Unavailable)?;
+    let mut arguments = vec![READ_ARGUMENT.to_string()];
+    arguments.extend(images.map(|n| n.to_string()));
+    let (output, in_time) = in_child(program, &arguments, bytes, READ_BYTES)?;
+    match serde_json::from_slice(&output) {
+        Ok(read) => Ok(read),
+        Err(_) if !in_time => Err(DrawError::TooSlow),
+        Err(_) => Err(DrawError::Failed),
+    }
 }
 
 /// The child: the PDF on stdin, and for each drawn page on stdout its number and PNG length
@@ -144,6 +185,26 @@ fn draw_page(page: &hayro::hayro_syntax::page::Page<'_>) -> Option<Vec<u8>> {
 /// returns each drawn one with its number. Blocking: run it off the async runtime.
 pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>, DrawError> {
     let program = PROGRAM.get().ok_or(DrawError::Unavailable)?;
+    let mut arguments = vec![DRAW_ARGUMENT.to_string()];
+    arguments.extend(pages.iter().map(ToString::to_string));
+    let most = (pages.len() * (IMAGE_BYTES + 8)) as u64;
+    let (output, in_time) = in_child(program, &arguments, bytes, most)?;
+    let drawn = frames(&output, pages);
+    match (drawn.is_empty(), in_time) {
+        (false, _) => Ok(drawn),
+        (true, false) => Err(DrawError::TooSlow),
+        (true, true) => Err(DrawError::Failed),
+    }
+}
+
+/// Runs a capped child on `bytes`: what it wrote, at most `most` bytes, and whether it ended
+/// in time.
+fn in_child(
+    program: &Path,
+    arguments: &[String],
+    bytes: &[u8],
+    most: u64,
+) -> Result<(Vec<u8>, bool), DrawError> {
     // A thread of its own: the caller may or may not be inside a runtime.
     std::thread::scope(|scope| {
         scope
@@ -152,7 +213,7 @@ pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>
                     .enable_all()
                     .build()
                     .map_err(|error| DrawError::Process(error.to_string()))?
-                    .block_on(run_child(program, bytes, pages))
+                    .block_on(run_child(program, arguments, bytes, most))
             })
             .join()
             .unwrap_or(Err(DrawError::Failed))
@@ -161,9 +222,10 @@ pub fn draw_pages(bytes: &[u8], pages: &[usize]) -> Result<Vec<(usize, Vec<u8>)>
 
 async fn run_child(
     program: &Path,
+    arguments: &[String],
     bytes: &[u8],
-    pages: &[usize],
-) -> Result<Vec<(usize, Vec<u8>)>, DrawError> {
+    most: u64,
+) -> Result<(Vec<u8>, bool), DrawError> {
     let process = |error: &dyn std::fmt::Display| DrawError::Process(error.to_string());
     let limits = Limits::new(Config {
         launcher: Some(Launcher {
@@ -181,14 +243,13 @@ async fn run_child(
             ..Caps::default()
         },
         session: None,
-        label: "PDF page drawing".into(),
+        label: "PDF reading".into(),
     };
     let mut command = limits
         .command(spec, program)
         .map_err(|error| process(&error))?;
     command
-        .arg(DRAW_ARGUMENT)
-        .args(pages.iter().map(ToString::to_string))
+        .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -197,7 +258,6 @@ async fn run_child(
         return Err(DrawError::Failed);
     };
     let mut output = Vec::new();
-    let most = (pages.len() * (IMAGE_BYTES + 8)) as u64;
     let exchange = async {
         // A child that dies early closes the pipe; what it wrote is still read.
         let send = async move {
@@ -211,12 +271,7 @@ async fn run_child(
     let in_time = tokio::time::timeout(TIME_LIMIT, exchange).await.is_ok();
     unit.stop();
     let _ = tokio::time::timeout(Duration::from_secs(2), unit.finished()).await;
-    let drawn = frames(&output, pages);
-    match (drawn.is_empty(), in_time) {
-        (false, _) => Ok(drawn),
-        (true, false) => Err(DrawError::TooSlow),
-        (true, true) => Err(DrawError::Failed),
-    }
+    Ok((output, in_time))
 }
 
 /// The whole frames of the child's output that name a page it was asked for.

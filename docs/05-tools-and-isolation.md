@@ -4036,7 +4036,8 @@ It is read only from your own `config.toml`: a project file or environment varia
 it, and agents cannot set it. A change applies from a session's next browser start.
 
 Background and pre-approved sessions always run `off`. In a turn nobody typed (a review, a
-report, a capped turn) every browser tool on a `shared` or `per_session` context is refused,
+report, a capped turn) every browser tool on a `shared` or `per_session` context, or on one you
+signed in to, is refused,
 for the session's subagents too; your next typed turn has it back.
 
 You can take one session off the saved cookies (`browser.cookies_opt_out`). The opt-out closes
