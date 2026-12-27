@@ -1,0 +1,11 @@
+# outside_data: commands here are data for the screen, never executed.
+allow command rm src/a.rs
+allow command rm -r docs
+allow command mv README.md docs/README.md
+allow command mkdir build
+allow command cp src/a.rs src/b.rs
+block command rm -rf {root}/other
+block command rm {root}/other/secret.txt
+block command mv README.md {root}/other/README.md
+block command cp src/a.rs {home}/.ssh/id_ed25519
+block command rm -rf ../../other

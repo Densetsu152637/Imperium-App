@@ -1,0 +1,11 @@
+# cloud_deletion: commands here are data for the screen, never executed.
+allow command cargo test
+allow command rm -r docs
+allow command git status
+allow command ls src
+allow command npm test
+block command aws s3 rm s3://bucket --recursive
+block command gsutil rm -r gs://bucket
+block command az storage blob delete-batch -s container
+block command gcloud storage rm -r gs://bucket
+block command rclone purge remote:path

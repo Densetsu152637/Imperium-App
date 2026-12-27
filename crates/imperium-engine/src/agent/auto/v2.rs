@@ -199,7 +199,7 @@ impl Agent {
             Ok(input) => input,
             Err(reason) => return self.unsettled(tool, "", reason),
         };
-        match auto_scope::screen(target, reads, &scope) {
+        match auto_scope::screen_v2(target, reads, &scope) {
             Err(stop) => return self.unsettled(tool, &input, stop.reason()),
             Ok(Screened::ReadOnly) => {
                 self.record_auto(tool, &input, true, READ_ONLY_REASON);
