@@ -156,6 +156,11 @@ impl Revision {
 pub(crate) struct FinalScan(Known);
 
 impl FinalScan {
+    /// The scan over every known value of the daemon, for text that belongs to no session.
+    pub(crate) fn without_session(state: &DaemonState) -> Result<Self, RedactionError> {
+        Known::collect(state, "", &BTreeSet::new()).map(Self)
+    }
+
     /// Whether a text file holds a secret, or is not text.
     pub(crate) fn text_holds_secret(&self, bytes: &[u8]) -> bool {
         let Ok(text) = std::str::from_utf8(bytes) else {

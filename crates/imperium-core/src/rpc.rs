@@ -2081,6 +2081,37 @@ mod tests {
         assert_eq!(ungated_sharing_methods(others), Vec::<&str>::new());
     }
 
+    /// A shared setting's undo is the user's own: a server's token holder, who may undo other
+    /// changes, is refused it.
+    #[tokio::test]
+    async fn a_shared_settings_undo_is_refused_on_a_server() {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let home = tempfile::tempdir().unwrap();
+        let mut connection = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        ));
+        crate::config_changes::record_setting(
+            &connection.state,
+            "pets.enabled",
+            "",
+            None,
+            None,
+            None,
+            false,
+        );
+        let id = crate::config_changes::list(&connection.state)[0].id;
+        let handled =
+            settle(connection.handle_text(&request(1, "config.undo", json!({"id": id})))).await;
+        let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
+            panic!("the undo was served");
+        };
+        assert_eq!(error.code, codes::FORBIDDEN, "{}", error.message);
+    }
+
     /// Asserts every user-only call is refused with `-32005` on `connection` and changed nothing.
     async fn refuses_every_user_only_call(connection: &mut Connection, who: &str) {
         let file = connection.state.paths().user_config_file();

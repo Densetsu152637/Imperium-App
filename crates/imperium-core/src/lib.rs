@@ -77,6 +77,7 @@ mod server;
 mod skill_records;
 mod state;
 mod suggestions;
+mod sync;
 pub mod terminal;
 pub mod tls_listener;
 mod token;

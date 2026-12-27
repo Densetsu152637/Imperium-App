@@ -147,3 +147,6 @@ pub use settings::{
     local_search_engines,
 };
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
+
+mod sync_write;
+pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
