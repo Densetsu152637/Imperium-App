@@ -2420,6 +2420,11 @@ impl DaemonState {
         Ok((session, events))
     }
 
+    /// Whether `worktrees.mode` is off.
+    pub(crate) fn worktrees_off(&self) -> bool {
+        self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
+    }
+
     /// Starts a session in an environment: its first folder is the working directory and every
     /// folder is open to the session's tools.
     pub fn create_in_environment(
@@ -2546,9 +2551,7 @@ impl DaemonState {
         if !options.worktrees.is_empty() {
             // A resumed session goes back to its worktrees.
             folders = crate::worktrees::apply(&folders, &options.worktrees);
-        } else if options.worktree
-            && self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
-        {
+        } else if options.worktree && self.worktrees_off() {
             // `worktrees.mode = "off"`: the session shares the environment's folders, as it
             // does outside git.
             tracing::info!(

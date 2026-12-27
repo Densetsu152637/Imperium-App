@@ -384,6 +384,9 @@ impl Connection {
                         && let Some(scheduler) = self.state.scheduler()
                     {
                         scheduler.unapprove_agent_tasks(&p.agent_id);
+                        scheduler.withdraw_messages(&self.state, |task| {
+                            scheduler.task_agent(task).as_deref() == Some(p.agent_id.as_str())
+                        });
                     }
                     // A changed profile applies at once to the agent's running sessions and
                     // to the ones it started, without a restart.

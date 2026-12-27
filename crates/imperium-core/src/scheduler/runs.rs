@@ -94,25 +94,50 @@ pub(super) struct RunLog {
     path: PathBuf,
     /// Oldest first.
     runs: Vec<Run>,
+    /// The file on disk could not be kept aside, so it is not written over.
+    unsaved: bool,
+}
+
+/// Where a run log that cannot be read in full is kept.
+fn set_aside(path: &Path, now: DateTime<Local>) -> PathBuf {
+    path.with_extension(format!("jsonl.damaged-{}", now.timestamp()))
 }
 
 impl RunLog {
     /// Reads `path`. Without it, `history` (the earlier format) is read into it once and left as
     /// it is. A run that was still going is recorded as failed and is not started again.
     pub(super) fn load(path: PathBuf, history: &Path, now: DateTime<Local>) -> Self {
-        let runs = match std::fs::read_to_string(&path) {
-            // A line this daemon cannot read is left out.
-            Ok(text) => text
+        // A line this daemon cannot read is left out.
+        let lines = |bytes: &[u8]| -> Vec<Run> {
+            String::from_utf8_lossy(bytes)
                 .lines()
                 .filter_map(|line| serde_json::from_str(line).ok())
-                .collect(),
+                .collect()
+        };
+        let mut unsaved = false;
+        let runs = match std::fs::read(&path) {
+            Ok(bytes) => {
+                // The file is written over below: keep one that is damaged beside it.
+                if std::str::from_utf8(&bytes).is_err()
+                    && let Err(error) = std::fs::write(set_aside(&path, now), &bytes)
+                {
+                    tracing::warn!(%error, "the damaged schedule run log is left as it is");
+                    unsaved = true;
+                }
+                lines(&bytes)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => imported(history),
             Err(error) => {
                 tracing::warn!(%error, "the schedule run log cannot be read");
+                unsaved = std::fs::rename(&path, set_aside(&path, now)).is_err();
                 Vec::new()
             }
         };
-        let mut log = RunLog { path, runs };
+        let mut log = RunLog {
+            path,
+            runs,
+            unsaved,
+        };
         for run in &mut log.runs {
             if !run.ended() {
                 run.status = "failed".into();
@@ -141,6 +166,9 @@ impl RunLog {
     }
 
     fn save(&self) {
+        if self.unsaved {
+            return;
+        }
         if let Err(error) = self.write() {
             tracing::warn!(%error, "could not write the schedule run log");
         }

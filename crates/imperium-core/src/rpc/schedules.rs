@@ -84,6 +84,9 @@ impl Connection {
                         })?,
                         None => 0,
                     };
+                    if params.engaged == Some(true) {
+                        scheduler.withdraw_messages(&self.state, |_| true);
+                    }
                     Ok(SchedulesKillSwitchResult {
                         engaged: scheduler.paused(),
                         stopped,

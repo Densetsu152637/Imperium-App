@@ -131,8 +131,22 @@ impl Outcome {
 
 /// A run waiting for a quiet machine.
 struct Deferred {
+    /// The schedule of the run held.
+    id: String,
     reason: String,
     run_now: Arc<RunNow>,
+}
+
+/// Why a task that asks for a worktree is neither stored nor run while none can be made.
+const WORKTREES_OFF: &str =
+    "worktrees.mode is off, so a run cannot have the worktree the task asks for";
+
+fn refuse_worktree_off(daemon: &DaemonState, fields: &ScheduleTaskFields) -> Result<(), TaskError> {
+    let asked = fields.worktree.as_ref().is_some_and(|w| w.enabled);
+    if asked && daemon.worktrees_off() {
+        return Err(TaskError::Invalid(WORKTREES_OFF.into()));
+    }
+    Ok(())
 }
 
 /// What a deferred run waits on.
@@ -385,7 +399,7 @@ impl Scheduler {
         active: &HashMap<String, Active>,
         id: &str,
     ) -> Option<String> {
-        if let Some(run) = deferred.get(id) {
+        if let Some(run) = deferred.values().find(|run| run.id == id) {
             return Some(run.reason.clone());
         }
         let running = active.values().any(|run| run.id == id);
@@ -402,6 +416,7 @@ impl Scheduler {
         origin: ScheduleOrigin,
         cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
+        refuse_worktree_off(daemon, &fields)?;
         let environment = fields.environment.clone();
         pin_package(daemon, &mut fields, environment.as_deref());
         let task = self
@@ -423,6 +438,7 @@ impl Scheduler {
         cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
+        refuse_worktree_off(daemon, &fields)?;
         let environment = fields
             .environment
             .clone()
@@ -432,6 +448,8 @@ impl Scheduler {
         let task = self
             .tasks
             .update(daemon.environments(), id, fields, by, proposal, cost_cap)?;
+        // What the earlier task sent and no agent has answered is not this one's to run.
+        self.withdraw_messages(daemon, |task| task == id);
         if retimed {
             self.reset_mark(&task);
         }
@@ -448,12 +466,31 @@ impl Scheduler {
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
         let task = self.tasks.enable(daemon.environments(), id, enabled)?;
+        if !enabled {
+            self.withdraw_messages(daemon, |task| task == id);
+        }
         if enabled {
             // What came due while it was off is not made up.
             lock(&self.marks).set_handled(id, Local::now());
             self.wake.notify_one();
         }
         Ok(task)
+    }
+
+    /// Takes back every message a stored task sent an agent that has not been answered yet:
+    /// those of the tasks `of` picks.
+    pub(crate) fn withdraw_messages(&self, daemon: &DaemonState, of: impl Fn(&str) -> bool) {
+        for session in daemon.project_agents().environment_agent_sessions() {
+            for message in session.queue(None).unwrap_or_default() {
+                let task = message
+                    .sender
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix(imperium_engine::AGENT_SCHEDULE_SENDER));
+                if task.is_some_and(&of) {
+                    session.withdraw_message(&message.id);
+                }
+            }
+        }
     }
 
     /// Ends the approval of every stored task for the agent: what the agent may do widened.
@@ -481,6 +518,7 @@ impl Scheduler {
             return Err(TaskError::Proposal("delete a task that has run"));
         }
         self.tasks.delete(id, proposal)?;
+        self.withdraw_messages(daemon, |task| task == id);
         self.withdraw_card(daemon, id, "the schedule was deleted");
         Ok(())
     }
@@ -511,7 +549,7 @@ impl Scheduler {
             self.skip(daemon, id, "run_now", Local::now(), &reason.to_string());
             return Err(format!("{id} is {reason}"));
         }
-        if let Some(waiting) = lock(&self.deferred).get(id) {
+        if let Some(waiting) = lock(&self.deferred).values().find(|run| run.id == id) {
             waiting.run_now.release();
             return Ok(true);
         }
@@ -605,7 +643,7 @@ impl Scheduler {
     pub(crate) fn run_going(&self) -> bool {
         let active = lock(&self.active);
         let deferred = lock(&self.deferred);
-        active.values().any(|run| !deferred.contains_key(&run.id))
+        active.keys().any(|run_id| !deferred.contains_key(run_id))
     }
 
     /// The user's approval of `id`, for the fields that `hash` stands for: refused when they are
@@ -701,6 +739,7 @@ impl Scheduler {
         &self,
         daemon: &DaemonState,
         id: &str,
+        run_id: &str,
         quiet: Option<Option<Duration>>,
         deferred: &mut HashMap<String, Deferred>,
     ) -> Option<Wait> {
@@ -722,8 +761,9 @@ impl Scheduler {
             ),
         };
         deferred.insert(
-            id.to_string(),
+            run_id.to_string(),
             Deferred {
+                id: id.to_string(),
                 reason: reason.clone(),
                 run_now: Arc::clone(&run_now),
             },
@@ -778,7 +818,7 @@ impl Scheduler {
         let (run_id, wait) = {
             let mut active = lock(&self.active);
             let mut deferred = lock(&self.deferred);
-            if !launch.manual && deferred.contains_key(&launch.id) {
+            if !launch.manual && deferred.values().any(|run| run.id == launch.id) {
                 return false;
             }
             if !launch.overlap && active.values().any(|run| run.id == launch.id) {
@@ -796,7 +836,7 @@ impl Scheduler {
             let wait = if launch.manual {
                 None
             } else {
-                self.defer(daemon, &launch.id, launch.quiet, &mut deferred)
+                self.defer(daemon, &launch.id, &run_id, launch.quiet, &mut deferred)
             };
             (run_id, wait)
         };
@@ -839,7 +879,7 @@ impl Scheduler {
                     Some(wait) => {
                         announce(daemon, &id, &run_id, "deferred", None, wait.reason);
                         let waited = wait_for_quiet(&*wait.view, &wait.run_now, wait.limit).await;
-                        lock(&self.deferred).remove(&id);
+                        lock(&self.deferred).remove(&run_id);
                         tracing::info!(schedule = %id, ?waited, "run no longer deferred");
                         let person = waited == Waited::RunNow;
                         (waited != Waited::Quiet, person)
@@ -860,7 +900,7 @@ impl Scheduler {
                     limit,
                     local: self.uses_local_model(daemon, &launch.job),
                 };
-                let _admitted = match self.admit(daemon, ask).await {
+                let admitted = match self.admit(daemon, ask).await {
                     Ok(admitted) => admitted,
                     Err(reason) => {
                         return Outcome {
@@ -874,6 +914,8 @@ impl Scheduler {
                     run.start = Some(Local::now());
                 });
                 announce(daemon, &id, &run_id, "started", None, String::new());
+                // Released from any wait by a person: the session does not give way again.
+                let run_now = run_now || admitted.released;
                 match &launch.job {
                     Job::Entry(entry) => {
                         let settings = &self.entries[*entry].settings;
@@ -889,7 +931,7 @@ impl Scheduler {
             };
             let stopped = outcome.is_none();
             let outcome = outcome.unwrap_or_else(|| {
-                lock(&self.deferred).remove(&id);
+                lock(&self.deferred).remove(&run_id);
                 if let Some(session) = lock(&slot).as_ref() {
                     session.stop();
                 }
@@ -1269,6 +1311,8 @@ async fn act(
         Err(error) => return (false, truncate(&error.to_string()), None),
     };
     *lock(slot) = Some(Arc::clone(&session));
+    // Nothing that holds this turn outlives the daemon.
+    session.keep_turns(false);
     let session_id = Some(session.id().to_string());
     if let Err(stop) = crate::budgets::check(daemon, session.id(), false) {
         return (false, truncate(&stop.message), session_id);
@@ -1279,7 +1323,11 @@ async fn act(
     }
     match daemon.wait_for_turn(&session, events, timeout).await {
         Ok(reply) => (true, truncate(&reply), session_id),
-        Err(message) => (false, truncate(&message), session_id),
+        Err(message) => {
+            // The run is over: nothing of it goes on, least of all where no stop reaches it.
+            session.stop();
+            (false, truncate(&message), session_id)
+        }
     }
 }
 
