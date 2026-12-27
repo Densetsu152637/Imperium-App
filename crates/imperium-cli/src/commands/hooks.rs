@@ -44,7 +44,11 @@ pub(crate) fn run(command: HooksCommand) -> anyhow::Result<()> {
                 _ => bail!("give the command line as one quoted word, or use --exec"),
             };
             let Some((hash, files)) = hook_approvals::definition(program, args, &cwd) else {
-                bail!("this command can never allow: it uses shell syntax or names no program");
+                bail!(
+                    "this command can never allow: it uses shell syntax, names no program, or \
+                     runs code that no file it names covers (a script runner, a wrapper or \
+                     inline code)"
+                );
             };
             println!("Command: {}", command.join(" ").escape_default());
             for file in &files {
