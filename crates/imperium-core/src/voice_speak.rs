@@ -563,7 +563,7 @@ mod tests {
             labels: 1,
         };
         let params: VoiceSpeakParams =
-            serde_json::from_value(serde_json::json!({"text": "hello", "session_id": "s1"}))
+            serde_json::from_value(serde_json::json!({"message_id": "m", "text": "hello", "session_id": "s1"}))
                 .unwrap();
         let write = |events: &[&SessionEvent]| {
             let lines: String = events

@@ -76,6 +76,28 @@ pub(crate) fn candidates(state: &DaemonState) -> Vec<Candidate> {
     found
 }
 
+/// Why an Imperium Cloud model is refused before the user let the local API spend the wallet.
+pub(crate) const CLOUD_NOT_ALLOWED: &str = "Imperium Cloud models are not available through the \
+     local API until you allow it in the Imperium Cloud settings.";
+
+/// Whether `id` is an Imperium Cloud row the user turned on for the API, left out of
+/// [`candidates`] only because the caps do not allow the local API yet.
+fn awaits_cloud_opt_in(state: &DaemonState, id: &str) -> bool {
+    let settings = state.settings();
+    let (endpoint, _) = id.split_once(':').unwrap_or((id, ""));
+    settings.api.openai_compatible.expose.iter().any(|spec| spec == id)
+        && settings
+            .models
+            .catalog
+            .iter()
+            .any(|entry| entry.spec == id && settings.models.row_enabled(entry))
+        && settings
+            .endpoints
+            .get(endpoint)
+            .is_some_and(imperium_config::is_imperium_kind)
+        && !crate::cloud::limits(state).allow_local_api
+}
+
 /// The model the API serves under `id`, or why it does not.
 pub(crate) fn find(state: &DaemonState, id: &str) -> Result<Candidate, String> {
     let all = candidates(state);
@@ -86,6 +108,7 @@ pub(crate) fn find(state: &DaemonState, id: &str) -> Result<Candidate, String> {
              for the API in Settings → API."
                 .into(),
         ),
+        None if awaits_cloud_opt_in(state, id) => Err(CLOUD_NOT_ALLOWED.into()),
         None => Err("GET /v1/models lists the models it serves.".into()),
     }
 }

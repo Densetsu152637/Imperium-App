@@ -521,9 +521,27 @@ async fn the_known_values_are_not_kept_between_calls() {
 #[tokio::test]
 async fn an_unreadable_source_shares_nothing() {
     let world = World::new(Arc::new(imperium_config::UnavailableSecrets), "").await;
-    let id = world.print("hello").await;
+    // Nor is anything sent to a hosted model, which the turn's message would be.
+    let (session, mut events) = world
+        .state
+        .create_session(&world.project.path().display().to_string(), None)
+        .unwrap();
+    session.send("print it".into()).unwrap();
+    let why = loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .expect("an event within 30 s")
+            .expect("an event");
+        match event.event {
+            SessionEvent::TurnFailed { message, .. } => break message,
+            SessionEvent::TurnCompleted { .. } => panic!("the turn was sent"),
+            _ => {}
+        }
+    };
+    assert!(why.contains("was not sent to a hosted model"), "{why}");
+    assert!(why.contains("could not be read"), "{why}");
     let options = RedactionOptions::default();
-    let refused = world.state.redact_session(&id, Vec::new(), &options);
+    let refused = world.state.redact_session(session.id(), Vec::new(), &options);
     assert!(refused.is_err());
 
     let world = World::new(Arc::new(MemorySecrets::new()), "").await;

@@ -1183,7 +1183,8 @@ mod tests {
             .filter(|name| *name != Handshake::NAME)
             .collect();
         assert!(methods.len() > 100, "{} methods", methods.len());
-        let mut connection = handshaken();
+        // As the user's own process on the local socket, which the gates by method name let in.
+        let mut connection = handshaken().with_peer(Some((std::process::id(), 0)));
         // Terminals are gated before their params are read; here the gate lets the call through.
         connection.terminal.gate = Arc::new(terminal::AdmitAll);
         for name in methods {

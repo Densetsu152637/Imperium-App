@@ -160,6 +160,9 @@ async fn a_disabled_mode_is_refused_by_create_and_control() {
     let project = tempfile::tempdir().unwrap();
     let settings = common::config::settings(
         r#"
+[models]
+default = "a:gpt-4o"
+
 [endpoints.a]
 base_url = "http://127.0.0.1:9/v1"
 
