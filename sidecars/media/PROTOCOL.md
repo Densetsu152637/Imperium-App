@@ -29,14 +29,19 @@ caller and unique among running jobs.
   `steps` (1..1000, default 4), `step_delay_ms` (0..10000, default 0; makes a job slow enough to
   cancel). Output is a deterministic mono 16-bit 16 kHz WAV.
 
-The real pipeline, `kokoro-speech` (Kokoro-82M), arrives with P9/M3 behind the same methods. There
-is no image pipeline.
+- `kokoro-speech` (Kokoro-82M, English only): `params` `text` (required, at most 10000
+  characters), `voice` (default `af_heart`; one of the American `a*` or British `b*` voices that
+  setup downloaded, anything else is `-32602`), `speed` (0.5..2, default 1). Output is a mono
+  16-bit 24 kHz WAV. It loads only files under `$IMPERIUM_MEDIA_MODELS`, with `weights_only`, and
+  never uses the network. It reports `vram_bytes` 0 on a CPU or MPS device.
+
+There is no image pipeline.
 
 ## Notifications (sidecar to daemon, no `id`)
 
 - `job.progress` `{job_id, fraction, stage}`: `fraction` in 0..1, rising, ending at 1.0 before the
   output is written.
-- `job.log` `{job_id, level, message}`: reserved for real pipelines; text is untrusted.
+- `job.log` `{job_id, level, message}`: sent by real pipelines; text is untrusted.
 
 ## Output-folder rule
 

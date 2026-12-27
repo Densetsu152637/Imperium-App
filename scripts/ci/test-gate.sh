@@ -5,7 +5,7 @@
 set -euo pipefail
 
 gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
-heavy='rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-cas harnesses presence-e2e server remote-proto-fuzz'
+heavy='rust deny script-worker limits limits-dbus confine-24 sandbox-noble web web-e2e python python-media-models python-cas harnesses presence-e2e server remote-proto-fuzz'
 
 # needs code docs_only base_green heavy-result [job=result...]: a needs object with every heavy job
 # at heavy-result, every component present, presence true, and the overrides applied.
@@ -14,7 +14,7 @@ needs() {
   shift 4
   json="$(jq -n --arg code "$code" --arg d "$docs_only" --arg b "$base_green" '{
     detect: {result: "success", outputs: {rust: "true", web: "true", python: "true",
-      python_cas: "true", harnesses: "true", presence: "true", server: "true", remote_proto: "true", code: $code, docs_only: $d,
+      python_cas: "true", python_media_models: "true", harnesses: "true", presence: "true", server: "true", remote_proto: "true", code: $code, docs_only: $d,
       base_green: $b, protocol: "false"}},
     docs: {result: "success", outputs: {}}, workflows: {result: "success", outputs: {}},
     source: {result: "success", outputs: {}}, lint: {result: "success", outputs: {}}}')"

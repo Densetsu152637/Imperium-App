@@ -194,6 +194,11 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
             ("prompt_", "prompt", true), ("width", "width", false), ("height", "height", false),
             ("name", "name", false),
         ],
+        "tools.media_video" => &[
+            ("prompt_", "prompt", true), ("image", "image", false), ("frames", "frames", false),
+            ("fps", "fps", false), ("width", "width", false), ("height", "height", false),
+            ("name", "name", false),
+        ],
         "tools.media_speak" => &[("text", "text", true), ("voice", "voice", false), ("name", "name", false)],
         "tools.media_transcribe" => &[("path", "path", true)],
         "tools.mcp_resources" => &[("cursor", "cursor", false)],
@@ -633,7 +638,7 @@ impl RatioHost {
                 let url = parse::between(text, "The preview shows ", " in the Preview panel");
                 value_of(&json!({ "url": url.unwrap_or_else(|| given("url")) }))
             }
-            "tools.media_image" | "tools.media_speak" => {
+            "tools.media_image" | "tools.media_video" | "tools.media_speak" => {
                 let path = text.strip_prefix("saved ").ok_or_else(unread)?;
                 value_of(&json!({ "path": path.trim_end() }))
             }

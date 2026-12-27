@@ -74,8 +74,10 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 130] = [
+const METHODS: [&str; 132] = [
     "voice.consent_grant",
+    "runtime.whisper_install",
+    "runtime.whisper_update",
     "voice.consent_revoke",
     "runtime.install",
     "runtime.update",

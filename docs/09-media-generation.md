@@ -17,7 +17,7 @@ only files inside the project. The same transcription service serves the app's p
 (`voice.transcribe`, or with `voice.transcription = "local"` a whisper.cpp server the daemon supervises, [07](07-desktop-ui.md#attachments-and-voice-input-implemented)). Generated files are written to the project's `media/` folder with a `.json`
 provenance file beside each (prompt or text, model, size, time), and the session reports a
 `media_created` event. Every media call asks first unless allowed for the session, since it can
-cost money or send data to a service. Not yet: the managed Python sidecar, video, editing,
+cost money or send data to a service. Not yet: editing,
 the gallery pane, and scheduling media jobs with the memory planner.
 
 ```toml
@@ -36,6 +36,26 @@ endpoint = "localai"
 model = "whisper-large-v3"
 ```
 
+## Video
+
+`media_video` is offered when `[media.video]` names a ComfyUI server and at least one
+workflow, and asks first; the request names the host, frames, rate, size, length and image.
+
+```toml
+[media.video]
+comfyui_url = "http://127.0.0.1:8188"
+workflow = "D:/ComfyUI/workflows/video_api.json"        # text to video
+image_workflow = "D:/ComfyUI/workflows/i2v_api.json"    # image to video
+timeout_minutes = 30
+```
+
+These keys are the user's alone. A workflow is API-format JSON containing `{{prompt}}`, and
+optionally `{{image}}`, `{{seed}}`, `{{width}}`, `{{height}}`, `{{frames}}` and `{{fps}}`;
+one without `{{prompt}}` leaves the tool out with a warning in the daemon's log. The image is
+a PNG, JPEG or WebP of at most 20 MiB inside the project. The first `.mp4`, `.webm`, `.webp`
+or `.gif` output (at most 512 MiB) is saved in `media/` with its provenance. A timeout or a
+stopped session removes the job from ComfyUI's queue or interrupts it, best effort.
+
 ## Backends
 
 | Modality              | Default backend                         | Alternatives                              |
@@ -47,14 +67,57 @@ model = "whisper-large-v3"
 | Music / audio         | Sidecar                                 | Hosted                                    |
 | Vision input          | llama.cpp with `mmproj`, vLLM multimodal | Hosted                                   |
 
+## Sharing the machine with the language models
+
+With local models on, speech from the sidecar and video on a loopback ComfyUI (`127.0.0.0/8`,
+`::1`, `localhost`) claim memory before they run, one job at a time. When there is not enough, the
+daemon asks before it unloads an idle model; a refusal fails the call. A model in use, queued or
+held by an agent is never unloaded: the job waits up to 10 minutes and the session says so.
+A ComfyUI on another machine is not scheduled. The memory a job needs is a fixed estimate
+(speech 1 GiB VRAM and 2 GiB RAM, video 12 GiB VRAM), and the wait and the ask are fixed until the
+settings `media.make_room`, `media.wait_minutes` and `media.video.vram_gb` exist.
+
 ## Media sidecar
 
-- A `uv` project in `sidecars/media/` (the folder exists with the `fake` pipelines only; real pipelines arrive with the models), installed into a managed environment on first use with
+- A `uv` project in `sidecars/media/` (`fake-speech` for tests and `kokoro-speech`), installed into a managed environment on first use with
   the right PyTorch build for the detected hardware (CUDA, ROCm, MPS, CPU).
-- Speaks line-delimited JSON-RPC 2.0 over stdio to the daemon; long jobs report progress events and can be cancelled. The protocol, its errors and the rule that a job writes only inside the output folder the daemon names are in `sidecars/media/PROTOCOL.md`. The default install has no PyTorch; the `torch-cpu`, `torch-cuda` and `torch-rocm` extras are declared and unused until the real pipelines land.
+- Speaks line-delimited JSON-RPC 2.0 over stdio to the daemon; long jobs report progress events and can be cancelled. The protocol, its errors and the rule that a job writes only inside the output folder the daemon names are in `sidecars/media/PROTOCOL.md`. The default install has no PyTorch; the `torch-cpu`, `torch-cuda` and `torch-rocm` extras carry Kokoro.
 - Each pipeline declares its memory footprint so the [memory planner](04-models-and-routing.md#hardware-awareness)
   can schedule it alongside text models (for example, unloading an idle LLM before a video job
   when the user allows it).
+
+### Speech through the sidecar
+
+Off by default. Turn it on with both settings (all `[media.sidecar]` keys can only be set by you):
+
+```toml
+[media.sidecar]
+enabled = true
+
+[media.speech]
+backend = "sidecar"       # default "openai", which needs `endpoint`
+model = "kokoro-speech"   # the sidecar's speech pipeline
+# voice = "af_heart"      # the default; any English voice (see below)
+```
+
+- **Setup.** `uv` must be on `PATH`. `imperium media setup` names the download size, asks, and sets
+  up into `<data>/runtimes/media/<hash>` from files built into the daemon, so no source checkout is
+  needed. `imperium media status` only reports. An agent's first speech call in a session asks you
+  with an approval of its own, which no permission rule or session mode answers. Nothing is
+  downloaded otherwise, and agent commands cannot run the setup.
+- **What setup downloads.** The PyTorch build for `media.sidecar.device` (`auto` asks the
+  hardware), Kokoro, its English G2P with the spaCy model (locked in `uv.lock`), and Kokoro-82M at a
+  pinned revision with all English voices: about 600-700 MB on CPU, 3-4 GB with CUDA, 5 GB with
+  ROCm. A later change of `device` needs the runtime folder removed and set up again.
+- **Voices.** English only: the American `a*` and British `b*` voices
+  (`sidecars/media/PROTOCOL.md`). The model chooses the voice in `media_speak`, so anything not on
+  that list, paths included, is refused.
+- **Running.** The process starts on the first call, offline (`HF_HUB_OFFLINE=1`) with a scrubbed
+  environment, writes only to a staging folder, and the daemon saves the WAV in `media/` with its
+  provenance. It stops after `idle_minutes` without a job, or earlier when a language model needs
+  its memory and no job holds it. A crash is restarted by the next call, with a wait that grows to
+  at most a minute.
+- `media.image.backend = "sidecar"` is refused: use `openai` or `comfyui`.
 
 ## ComfyUI integration
 
@@ -67,3 +130,29 @@ model = "whisper-large-v3"
 
 Generated files are session artefacts with provenance (model, seed, parameters, prompt), shown
 in a gallery pane and addressable by agents for follow-up edits.
+
+## Voice and speech model licences
+
+`crates/imperium-media/voices.toml` lists every bundled or downloadable voice and speech model with its
+source URL at a pinned revision, SPDX licence, attribution, SHA-256 and whether it may be
+redistributed and used commercially. `imperium_media::licenses::check` refuses an entry that fails the
+rules and returns the attribution; downloads and pickers call it first. An ordinary `cargo test` fails
+when a catalogue id has no entry, a licence outside the allow list or no checksum. Allowed:
+`Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `CC0-1.0`, `CC-BY-4.0`.
+
+Checked on 2026-12-27 from public file metadata, without downloading weights:
+
+- whisper.cpp ggml `tiny`, `base`, `small`, `large-v3-turbo-q5_0`: MIT
+  (<https://huggingface.co/ggerganov/whisper.cpp>, revision `5359861c739e955e79d9a303bcbc70fb988958b1`).
+- Kokoro-82M and its voices: Apache-2.0 (<https://huggingface.co/hexgrad/Kokoro-82M>, revision
+  `f3ff3571791e39611d31c381e3a41a3af07b4987`). Its `config.json` is not listed: the publisher's file
+  metadata gives no SHA-256 for it, so whatever needs it must add a verified entry first.
+
+Piper, reviewed and not in the catalogue until the open decision on copyleft engines is made:
+
+- Engine: `rhasspy/piper` is MIT and archived; its successor `OHF-Voice/piper1-gpl` is GPL-3.0
+  (<https://github.com/OHF-Voice/piper1-gpl>, checked 2026-12-27).
+- Voices: the `rhasspy/piper-voices` repository card says MIT, but each voice has its own training
+  data terms (<https://huggingface.co/rhasspy/piper-voices>, checked 2026-12-27). For example
+  `en_US-lessac` was trained on Blizzard 2013 data with its own licence, so each voice needs its own
+  review before it could be listed.

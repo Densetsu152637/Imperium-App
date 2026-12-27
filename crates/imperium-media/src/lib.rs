@@ -7,8 +7,11 @@
 
 pub mod attachments;
 pub mod image;
+pub mod licenses;
 pub mod pdf_draw;
+mod speech;
 mod tools;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +24,11 @@ pub use image::{
     ComfyUi, ImageConfig, ImageFuture, ImageGenerator, ImageGeneratorBuilder, ImageGenerators,
     OpenAiImages,
 };
-pub use tools::MediaTools;
+pub use speech::{OpenAiSpeech, Speech, SpeechFuture, SpeechGenerator};
+pub use tools::{
+    ClaimFuture, JobScheduler, MediaClaim, MediaJob, MediaTools, NoticeFn, SetupFuture, SetupHook,
+};
+pub use video::{Video, VideoRequest};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
 const COMFY_POLL: Duration = Duration::from_millis(500);
@@ -48,8 +55,9 @@ impl std::fmt::Debug for Service {
 #[derive(Debug, Clone, Default)]
 pub struct Media {
     pub image: Option<Arc<dyn ImageGenerator>>,
-    pub speech: Option<(Service, String)>,
+    pub speech: Option<Arc<dyn SpeechGenerator>>,
     pub transcription: Option<Service>,
+    pub video: Option<Video>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -105,7 +113,10 @@ fn service_error(mut error: reqwest::Error) -> MediaError {
 
 impl Media {
     pub fn is_empty(&self) -> bool {
-        self.image.is_none() && self.speech.is_none() && self.transcription.is_none()
+        self.image.is_none()
+            && self.speech.is_none()
+            && self.transcription.is_none()
+            && self.video.is_none()
     }
 
     /// Tool definitions for the configured backends.
@@ -138,7 +149,36 @@ impl Media {
                 parameters: json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
             });
         }
+        if self.video.is_some() {
+            specs.push(ToolSpec {
+                name: "media_video".into(),
+                description: "Make a short video from a text prompt, or from a project image and a prompt; it is saved in the project's media folder.".into(),
+                parameters: json!({"type": "object", "properties": {
+                    "prompt": {"type": "string"},
+                    "image": {"type": "string", "description": "PNG, JPEG or WebP in the project to start from"},
+                    "frames": {"type": "integer", "minimum": 1, "maximum": 257},
+                    "fps": {"type": "integer", "minimum": 1, "maximum": 60},
+                    "width": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "height": {"type": "integer", "minimum": 64, "maximum": 1920},
+                    "name": {"type": "string", "description": "Short file name, without extension"}
+                }, "required": ["prompt"]}),
+            });
+        }
         specs
+    }
+
+    /// Makes a video into `<root>/media/`; returns the saved path relative to `root`.
+    pub async fn video(
+        &self,
+        http: &reqwest::Client,
+        root: &Path,
+        request: VideoRequest<'_>,
+    ) -> Result<String, MediaError> {
+        self.video
+            .as_ref()
+            .ok_or(MediaError::NotConfigured("video generation"))?
+            .generate(http, root, request)
+            .await
     }
 
     /// Generates an image into `<root>/media/`; returns the saved path relative to `root`.
@@ -176,27 +216,19 @@ impl Media {
         voice: Option<&str>,
         name: Option<&str>,
     ) -> Result<String, MediaError> {
-        let (service, default_voice) = self
+        let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        let voice = voice.unwrap_or(default_voice);
-        let response = authorized(http.post(format!("{}/audio/speech", service.base_url)), service)
-            .json(&json!({"model": service.model, "input": text, "voice": voice, "response_format": "mp3"}))
-            .timeout(TIMEOUT)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(service_error)?;
-        let response = refuse_redirect(response)?;
-        let bytes = response.bytes().await.map_err(service_error)?;
+        let voice = voice.unwrap_or_else(|| generator.default_voice());
+        let spoken = generator.speak(http, text, voice).await?;
         save(
             root,
             name.unwrap_or(text),
-            "mp3",
-            &bytes,
+            spoken.extension,
+            &spoken.bytes,
             json!({
-                "kind": "speech", "text": text, "voice": voice, "model": service.model,
+                "kind": "speech", "text": text, "voice": voice, "model": generator.model(),
             }),
         )
     }
@@ -209,28 +241,11 @@ impl Media {
         voice: Option<&str>,
         speed: f64,
     ) -> Result<Vec<u8>, MediaError> {
-        let (service, default_voice) = self
+        let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        let response = authorized(
-            http.post(format!("{}/audio/speech", service.base_url)),
-            service,
-        )
-        .json(&json!({
-            "model": service.model, "input": text, "speed": speed,
-            "voice": voice.unwrap_or(default_voice), "response_format": "mp3",
-        }))
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(service_error)?;
-        let bytes = refuse_redirect(response)?
-            .bytes()
-            .await
-            .map_err(service_error)?;
-        Ok(bytes.to_vec())
+        Ok(generator.mp3(http, text, voice, speed).await?.bytes)
     }
 
     /// Transcribes an audio file inside `root`.
@@ -396,8 +411,12 @@ mod tests {
             image: Some(Arc::new(OpenAiImages {
                 service: service("sdxl"),
             })),
-            speech: Some((service("tts-1"), "alloy".into())),
+            speech: Some(Arc::new(OpenAiSpeech {
+                service: service("tts-1"),
+                voice: "alloy".into(),
+            })),
             transcription: Some(service("whisper-1")),
+            ..Media::default()
         };
         assert_eq!(media.tool_specs().len(), 3);
         let root = tempfile::tempdir().unwrap();

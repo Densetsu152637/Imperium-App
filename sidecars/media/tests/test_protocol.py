@@ -43,7 +43,7 @@ def test_hello_and_list(client):
     assert hello["protocol"] == 1
     assert hello["device"] in {"cuda", "rocm", "mps", "cpu"}
     listed = client.call("pipelines.list")["result"]["pipelines"]
-    assert [p["id"] for p in listed] == [SPEECH]
+    assert [p["id"] for p in listed] == [SPEECH, "kokoro-speech"]
     assert listed[0]["modality"] == "speech"
     assert listed[0]["vram_bytes"] >= 0 and listed[0]["ram_bytes"] > 0 and listed[0]["model"]
 

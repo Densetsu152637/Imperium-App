@@ -6,6 +6,7 @@ import type { useSettings } from "../settings/settings";
 import { Recorder, onWindowClose } from "../sessions/capture";
 import { sendWithConsent, type ConsentAsk, type ConsentChoice } from "../sessions/voiceConsent";
 import { callGated } from "../daemon/userCall";
+import { needsInstall, type NeedsInstall } from "../sessions/speechInstall";
 import type { VoiceTargetResult } from "@imperium/protocol";
 import {
   DEFAULT_VOICE_INPUT,
@@ -45,6 +46,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
   const recordInto = useRef(setDraft);
   const input = useRef(DEFAULT_VOICE_INPUT);
   const [notice, setNotice] = useState<string | null>(null);
+  const [needs, setNeeds] = useState<NeedsInstall | null>(null);
 
   // The consent card, while the daemon's refusal waits for the user's answer.
   const [consent, setConsent] = useState<{ ask: ConsentAsk; answer: (choice: ConsentChoice) => void } | null>(null);
@@ -114,6 +116,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       });
       dispatch({ type: "done" });
     } catch (error) {
+      setNeeds(needsInstall(error));
       dispatch({ type: "failed", message: transcribeError(error) });
     }
     // `dispatch` (declared below) reads only refs, so this need not change with it.
@@ -180,7 +183,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     };
   }, [sessionId]);
 
-  return { ptt, now, pttRef, dispatch, sentTo, consent, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
+  return { ptt, now, pttRef, dispatch, sentTo, consent, notice, needs, dismissNeeds: () => setNeeds(null), client, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {

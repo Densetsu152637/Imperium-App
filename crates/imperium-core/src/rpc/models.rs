@@ -1,5 +1,8 @@
 use super::*;
 use imperium_protocol::methods::{ModelCheckStep, ModelsCheck};
+use imperium_protocol::methods::{
+    RuntimeWhisperInstall, RuntimeWhisperInstallParams, RuntimeWhisperStatus, RuntimeWhisperUpdate,
+};
 
 impl Connection {
     /// The `models` methods: `None` for a method of another group.
@@ -239,6 +242,41 @@ impl Connection {
                     crate::llama_runtime::check_update(Arc::clone(&self.state), params.force)
                 },
             ),
+            RuntimeWhisperInstall::NAME => call_later::<RuntimeWhisperInstall, _>(
+                c.params.take(),
+                c.later,
+                |params: RuntimeWhisperInstallParams| {
+                    let state = Arc::clone(&self.state);
+                    let peer = self.peer;
+                    let daemon_pid = self.daemon_pid;
+                    let identity = self.identity.clone();
+                    async move {
+                        local_user(&state, identity, peer, daemon_pid, "installing whisper")
+                            .await?;
+                        crate::whisper::install(state, params, false).await
+                    }
+                },
+            ),
+            RuntimeWhisperUpdate::NAME => call_later::<RuntimeWhisperUpdate, _>(
+                c.params.take(),
+                c.later,
+                |params: RuntimeWhisperInstallParams| {
+                    let state = Arc::clone(&self.state);
+                    let peer = self.peer;
+                    let daemon_pid = self.daemon_pid;
+                    let identity = self.identity.clone();
+                    async move {
+                        local_user(&state, identity, peer, daemon_pid, "installing whisper")
+                            .await?;
+                        crate::whisper::install(state, params, true).await
+                    }
+                },
+            ),
+            RuntimeWhisperStatus::NAME => {
+                call_later::<RuntimeWhisperStatus, _>(c.params.take(), c.later, |_| {
+                    crate::whisper::status(Arc::clone(&self.state))
+                })
+            }
             RuntimeUpdate::NAME => call_later::<RuntimeUpdate, _>(
                 c.params.take(),
                 c.later,

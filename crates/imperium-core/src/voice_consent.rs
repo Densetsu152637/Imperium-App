@@ -7,7 +7,6 @@
 
 use crate::state::DaemonState;
 use crate::state::protect::VOICE_CONSENT_FILE;
-use imperium_config::VoiceTranscription;
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::{
     VoiceConsent, VoiceConsentGrantParams, VoiceConsentMode, VoiceConsentRevokeParams, VoiceKind,
@@ -274,7 +273,7 @@ pub(crate) fn target(state: &DaemonState, kind: VoiceKind) -> VoiceTargetResult 
     let media = state.media_backends();
     let found = match kind {
         VoiceKind::Audio => {
-            if settings.voice.transcription == VoiceTranscription::Local {
+            if crate::voice::runs_locally(&settings) {
                 return on_machine;
             }
             media
@@ -292,7 +291,9 @@ pub(crate) fn target(state: &DaemonState, kind: VoiceKind) -> VoiceTargetResult 
                 .as_ref()
                 .and_then(|media| media.speech.as_ref())
                 .zip(settings.media.speech.as_ref())
-                .map(|((service, _), named)| (named.endpoint.clone(), service.base_url.clone()))
+                .and_then(|(speech, named)| {
+                    Some((named.endpoint.clone(), speech.base_url()?.to_owned()))
+                })
         }
     };
     match found {

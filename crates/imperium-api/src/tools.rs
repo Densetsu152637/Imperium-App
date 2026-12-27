@@ -200,11 +200,11 @@ impl fmt::Debug for ToolImage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToolEvent {
-    /// A media file was saved in the project (`kind` is `image` or `speech`).
+    /// A media file was saved in the project (`kind` is `image`, `speech` or `video`).
     MediaCreated {
         /// The saved file's path in the project.
         path: String,
-        /// What was made: `image` or `speech`.
+        /// What was made: `image`, `speech` or `video`.
         kind: String,
         /// The prompt it was made from.
         prompt: String,
@@ -230,6 +230,11 @@ pub enum ToolEvent {
         url: Option<String>,
         /// The process serving the page, when the session started one.
         command: Option<String>,
+    },
+    /// Something to tell the session's clients while the call runs, such as what it waits for.
+    Notice {
+        /// The text to show.
+        message: String,
     },
     /// An image for the model that made the call, not for the clients. A model that reads images
     /// is shown it after the tool results; for any other it is described in the call's result.

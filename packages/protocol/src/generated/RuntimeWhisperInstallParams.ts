@@ -4,4 +4,8 @@ export type RuntimeWhisperInstallParams = {
 /**
  * False only reports the source and size; nothing is fetched.
  */
-approved: boolean, };
+approved: boolean, 
+/**
+ * A speech model of the catalogue to install instead of the server.
+ */
+model?: string, };

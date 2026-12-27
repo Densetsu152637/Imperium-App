@@ -3796,6 +3796,7 @@ pub(super) fn wire_rule(rule: PermissionRule) -> imperium_protocol::permissions:
 /// A provider's event as the session reports it; `None` for kinds it does not report.
 pub(super) fn tool_event(event: ToolEvent) -> Option<SessionEvent> {
     Some(match event {
+        ToolEvent::Notice { message } => SessionEvent::Notice { message },
         ToolEvent::MediaCreated { path, kind, prompt } => {
             SessionEvent::MediaCreated { path, kind, prompt }
         }
@@ -4086,4 +4087,19 @@ fn answer_site(
         _ => return,
     };
     provider.site_answered(pattern, answer);
+}
+}
+
+#[cfg(test)]
+mod media_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_tools_waiting_status_reaches_the_sessions_events() {
+        let message = "waiting for the local models".to_string();
+        let event = tool_event(ToolEvent::Notice {
+            message: message.clone(),
+        });
+        assert!(matches!(event, Some(SessionEvent::Notice { message: m }) if m == message));
+    }
 }

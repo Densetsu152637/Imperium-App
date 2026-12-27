@@ -96,7 +96,8 @@ pub(crate) fn set(
     }
     crate::onboarding::apply_setting(state, &params.key);
     Ok(ConfigSetResult {
-        restart: updated.def.restart,
+        // The new name of `harness.select` is applied at once, as the old one is.
+        restart: updated.def.restart && updated.def.key != "profile.select",
         overridden: updated.overridden(),
         entry: applied_entry(state, &updated),
     })

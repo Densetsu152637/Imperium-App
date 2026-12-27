@@ -173,6 +173,9 @@ pub mod codes {
     /// A speech request to another computer has no recorded consent; `data` is
     /// `{endpoint, host, kind}`.
     pub const VOICE_CONSENT_REQUIRED: i32 = -32015;
+    /// Local dictation lacks the server or a model; `data` is `{name, source, bytes, model}`
+    /// (`model` null for the server). Nothing was fetched.
+    pub const VOICE_NEEDS_INSTALL: i32 = -32017;
 }
 
 /// The `feature` of an [`codes::UNAVAILABLE_ON_SERVER`] error: what a server refuses.
