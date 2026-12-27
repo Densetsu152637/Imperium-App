@@ -161,7 +161,7 @@ export const J5: Journey = {
 
     // An approval (a push) arrives in its own panel and is answered there.
     daemon.notify("approval.requested", { id: 9, kind: "push", summary: "Push fix/parser to origin", requested_at: new Date().toISOString() });
-    const approvals = page.getByRole("region", { name: /^Approvals/ });
+    const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
     await expect(approvals.getByText("Push fix/parser to origin")).toBeVisible();
     await approvals.getByRole("button", { name: "Allow", exact: true }).click();
     await expect.poll(() => answered).toEqual([{ id: 9, approve: true }]);
