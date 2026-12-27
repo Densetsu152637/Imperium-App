@@ -7,6 +7,7 @@ mod edits;
 mod guard;
 mod hooks;
 mod launch;
+pub(crate) mod semantic;
 
 pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code, user_saved};
 
@@ -57,6 +58,8 @@ struct Running {
     held: VecDeque<HeldEdit>,
     actions: Vec<Value>,
     acted: Option<Instant>,
+    /// The names of the server's semantic tokens, when it offers them.
+    legend: Option<semantic::Legend>,
     /// The last list each server published for a file, and whether it is stale.
     problems: HashMap<PathBuf, (Vec<LangDiagnostic>, bool)>,
 }
@@ -373,7 +376,7 @@ async fn start(
     } else {
         Value::Null
     };
-    client
+    let hello = client
         .initialize_with(options)
         .await
         .map_err(|error| failed(error.to_string()))?;
@@ -391,6 +394,7 @@ async fn start(
                 held: VecDeque::new(),
                 actions: Vec::new(),
                 acted: None,
+                legend: semantic::Legend::of(&hello),
                 problems: HashMap::new(),
             },
         );
