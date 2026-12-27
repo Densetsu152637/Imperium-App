@@ -924,7 +924,8 @@ fn without_a_summary_the_request_is_fitted_and_the_stored_conversation_is_not() 
         for request in fixture.client.requests(false) {
             assert!(prompt_tokens(&request) <= WINDOW * 85 / 100, "{request}");
         }
-        assert_eq!(fixture.client.summaries(), 2);
+        // An empty reply is asked again once, within the turn's three summary calls.
+        assert_eq!(fixture.client.summaries(), if mute { 3 } else { 2 });
         let stored = fixture.stored(conv);
         assert!(stored.iter().any(|m| m.text.contains("RESULT-0 ")));
     }

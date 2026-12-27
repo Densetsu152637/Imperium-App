@@ -855,7 +855,10 @@ async fn shrink(call: &ChatCall, draft: &Draft, room: &Room) -> Result<Option<Dr
     if !turn.may_summarise() {
         return Ok(None);
     }
-    let Some(mut summary) = summarise(call, &messages[1..cut], allowance, budget).await? else {
+    // The summariser's whole window, in the estimate's units: the budget already leaves
+    // room for a reply, which the parts reserve again.
+    let window = (room.window as f64 / call.host.fits.factor(&call.entry)) as u64;
+    let Some(mut summary) = summarise(call, &messages[1..cut], allowance, window).await? else {
         turn.summary_failed();
         return Ok(None);
     };

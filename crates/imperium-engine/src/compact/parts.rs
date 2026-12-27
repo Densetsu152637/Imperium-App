@@ -59,6 +59,13 @@ pub(crate) fn summary_parts(
         return vec![transcript(older, Caps::FULL)];
     };
     let allowance = words * 4 / 3;
+    // What fits beside the reply and its overrun is asked at once: one part has no summary so
+    // far to make room for.
+    let whole = transcript(older, Caps::FULL);
+    let single = (window * 9 / 10).saturating_sub(2 * allowance + OVERHEAD_TOKENS);
+    if estimate_tokens(&whole) <= single {
+        return vec![whole];
+    }
     // The reply, a model's room to overrun it, and the summary so far.
     let room = (window * 9 / 10)
         .saturating_sub(3 * allowance + OVERHEAD_TOKENS)
