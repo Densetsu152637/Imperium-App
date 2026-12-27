@@ -122,7 +122,6 @@ fn judge(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
