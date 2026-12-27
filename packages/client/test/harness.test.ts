@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { authoredPackages, describeHarnessApproval, escapeHidden, splitSummary } from "../src/sessions/harness.ts";
+
+test("hidden and control characters are escaped, line breaks and tabs are kept", () => {
+  assert.equal(escapeHidden("a\u001b[2Jb\u202Ec\r\n\td"), "a\\u{1b}[2Jb\\u{202e}c\\u{d}\n\td");
+});
+
+test("a multi-line summary splits into a headline and the whole rest", () => {
+  assert.deepEqual(splitSummary("run it\nTools: read\n| let x = [a](b)"), { headline: "run it", body: "Tools: read\n| let x = [a](b)" });
+  assert.deepEqual(splitSummary("cargo test"), { headline: "cargo test" });
+});
+
+test("an approval says what was decided and with what authority", () => {
+  const text = describeHarnessApproval({
+    name: "tidy",
+    version: 2,
+    decision: "denied",
+    authority: { tools: ["read_file"], mode: "ask", folders: [], tokens: null, cost_usd: null },
+  });
+  assert.equal(text, "Harness tidy v2 denied (tools: read_file; mode: ask; folders: none; budget: no cap of its own)");
+});
+
+test("authored packages are listed once, at their newest version", () => {
+  const entries = [
+    { kind: "harness", name: "b", version: 1 },
+    { kind: "user" },
+    { kind: "harness", name: "a", version: 1 },
+    { kind: "harness", name: "b", version: 2 },
+  ];
+  assert.deepEqual(authoredPackages(entries), [{ name: "a", version: 1 }, { name: "b", version: 2 }]);
+  assert.deepEqual(authoredPackages([{ kind: "user" }]), []);
+});

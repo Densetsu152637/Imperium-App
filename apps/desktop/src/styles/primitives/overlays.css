@@ -223,7 +223,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   white-space: pre;
-  overflow-x: auto;
+  /* A long command or harness source scrolls here, so Allow and Deny stay in view. */
+  max-height: 40vh;
+  overflow: auto;
 }
 
 .approval-card-details > summary {

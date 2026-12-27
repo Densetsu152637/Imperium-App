@@ -22,6 +22,7 @@ import type {
 import type { AgentSnapshot, SessionSnapshot } from "@imperium/mod-sdk";
 
 import { taskTitle } from "./agentView.ts";
+import { describeHarnessApproval } from "./harness.ts";
 import { applyKnowledge, emptyKnowledge, type KnowledgeState } from "./knowledge.ts";
 import { applyBrowserView, applyPreviewEvent, type BrowserDriver, type BrowserMirror } from "./preview.ts";
 import { closeThinking, foldThinking, type ThinkingEntry } from "./thinking.ts";
@@ -77,6 +78,8 @@ type EntryBody =
   | { kind: "error"; message: string }
   /** `stopped`: it ends a turn the user stopped (a `turn_failed` that is not a failure). */
   | { kind: "notice"; message: string; stopped?: true }
+  /** A harness version a model wrote; `source` is untrusted and shown as plain text. */
+  | { kind: "harness"; name: string; version: number; description: string; source: string; diagnostics: string[] }
   | SuggestionEntry;
 
 /** One tool call, shown as a collapsed row that opens to its arguments and result. */
@@ -371,6 +374,19 @@ function applyToEntries(
       break;
     case "media_created":
       next.push({ kind: "notice", message: `Created ${event.kind} ${event.path}` });
+      break;
+    case "harness_authored":
+      next.push({
+        kind: "harness",
+        name: event.name,
+        version: event.version,
+        description: event.description,
+        source: event.source,
+        diagnostics: event.diagnostics,
+      });
+      break;
+    case "harness_approved":
+      next.push({ kind: "notice", message: describeHarnessApproval(event) });
       break;
     case "memory_used":
       next.push({ kind: "notice", message: `Recalled ${event.names.join(", ")}` });

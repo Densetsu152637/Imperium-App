@@ -24,9 +24,9 @@ use imperium_protocol::methods::{
 use imperium_protocol::permissions::PermissionRule;
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, AgentSummary, Attachment, ContextCategory, ExtensionKind,
-    KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause, PermissionDecision,
-    PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT, SESSION_EVENT,
-    SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
+    HarnessAuthority, HarnessDecision, KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause,
+    PermissionDecision, PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT,
+    SESSION_EVENT, SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
 };
 use tokio::sync::mpsc;
 
@@ -318,8 +318,8 @@ impl Chat {
                 ..
             }) => {
                 print!(
-                    "\nAllow: {summary}? {}: ",
-                    permission_choices(options, rules)
+                    "{}",
+                    permission_prompt(summary, &permission_choices(options, rules))
                 );
             }
             Some(Asking::Questions {
@@ -978,8 +978,6 @@ impl Chat {
             | SessionEvent::HarnessCallStarted { .. }
             | SessionEvent::HarnessCallCompleted { .. }
             | SessionEvent::ConversationLabelled { .. }
-            | SessionEvent::HarnessAuthored { .. }
-            | SessionEvent::HarnessApproved { .. }
             | SessionEvent::ScopeEjected { .. }
             | SessionEvent::ScopeOpened { .. }
             | SessionEvent::ScopeClosed { .. }
@@ -988,6 +986,20 @@ impl Chat {
             | SessionEvent::CompactionFallback { .. }
             | SessionEvent::ConversationDeclassified {}
             | SessionEvent::BrowserHandoff { .. } => {}
+            SessionEvent::HarnessAuthored {
+                name,
+                version,
+                description,
+                source,
+                ..
+            } => println!("\n{tag}{}", authored_block(&name, version, &description, &source)),
+            SessionEvent::HarnessApproved {
+                name,
+                version,
+                decision,
+                authority,
+                ..
+            } => println!("\n{tag}{}", approval_line(&name, version, decision, &authority)),
             SessionEvent::ContextBreakdown {
                 model,
                 context_window,
@@ -2259,6 +2271,80 @@ fn rule_name(rule: &PermissionRule) -> &str {
 /// The decision a typed answer to a permission question gives, among the `options` offered (none
 /// from a daemon that predates them). Anything that is not one of the answers denies: with the
 /// text as the comment where a comment is offered, else as a bare No.
+/// Text of a harness or a request, safe to print: line breaks and tabs stay, every other control
+/// character (terminal escapes) and each character that hides or reorders text shows as `\u{..}`.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = (c.is_control() && c != '\n' && c != '\t')
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+                    | '\u{E0000}'..='\u{E007F}'
+            );
+        if hidden {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The question for one permission request. A summary of several lines (a harness with its whole
+/// source) is printed first and the answer is asked for below it, so the choices end on screen.
+fn permission_prompt(summary: &str, choices: &str) -> String {
+    let summary = visible(summary);
+    if summary.contains('\n') {
+        format!("\nAllow: {summary}\n\nAllow the request above? {choices}: ")
+    } else {
+        format!("\nAllow: {summary}? {choices}: ")
+    }
+}
+
+fn authored_block(name: &str, version: u32, description: &str, source: &str) -> String {
+    let mut out = visible(&format!(
+        "Harness {name} v{version} written by the model: {description}"
+    ));
+    for line in visible(source).split('\n') {
+        out.push_str("\n| ");
+        out.push_str(line);
+    }
+    out
+}
+
+fn approval_line(
+    name: &str,
+    version: Option<u32>,
+    decision: HarnessDecision,
+    authority: &HarnessAuthority,
+) -> String {
+    let verdict = match decision {
+        HarnessDecision::Once => "approved once",
+        HarnessDecision::Session => "approved for this session",
+        HarnessDecision::Denied => "denied",
+    };
+    let version = version.map_or_else(String::new, |version| format!(" v{version}"));
+    let list = |items: &[String]| match items {
+        [] => "none".to_owned(),
+        items => items.join(", "),
+    };
+    visible(&format!(
+        "Harness {name}{version} {verdict} (tools: {}; mode: {}; folders: {})",
+        list(&authority.tools),
+        authority.mode,
+        list(&authority.folders),
+    ))
+}
+
 fn permission_answer(
     answer: &str,
     options: &[PermissionOption],
@@ -2305,6 +2391,20 @@ fn choose_answer(question: &Question, input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_harness_request_is_printed_whole_with_the_answer_below_it() {
+        let prompt = super::permission_prompt("run it\n| \u{1b}[2J[x](y)", "y/n");
+        assert_eq!(
+            prompt,
+            "\nAllow: run it\n| \\u{1b}[2J[x](y)\n\nAllow the request above? y/n: "
+        );
+        assert_eq!(super::permission_prompt("ls", "y/n"), "\nAllow: ls? y/n: ");
+        assert_eq!(
+            super::authored_block("t", 1, "d", "a\r\nb"),
+            "Harness t v1 written by the model: d\n| a\\u{d}\n| b"
+        );
+    }
+
     use super::*;
 
     fn created(isolation_notice: Option<&str>) -> SessionCreateResult {

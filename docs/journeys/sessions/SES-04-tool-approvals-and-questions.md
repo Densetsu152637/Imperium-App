@@ -65,3 +65,7 @@ What changed
 - UX-PROJECTS-MOVE/fix-r1: a session moved to "Unsorted" is not offered "Always allow <pattern>"; edge branch added at step 5.
 - 2026-12-22 #709: the branch "Daemon drops before the answer" says what the cards show. Not walked.
 - 2026-12-22 HL-AI/S1: step 11 added (what a profile's own tools can do, on the card; not known for a subagent's); not yet walked.
+
+## Harness approval (ratio.authored)
+
+A request to run a harness with the agent's own tools shows its first line after "Allow" and everything else (authority, folders, budget and the whole source) in a code well that scrolls by itself, so Allow and Deny stay on screen; the well takes keyboard focus for scrolling. It is plain text: no markdown, no links, and control or hidden characters show as \u{..}. The CLI prints the same text and asks for the answer below it. The transcript then has a collapsed "Harness <name> v<n> written by the model" entry and a notice for the approval or refusal, and the top of the conversation lists the authored harnesses.
