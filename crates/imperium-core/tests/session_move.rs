@@ -821,3 +821,40 @@ async fn a_linked_folder_in_the_worktree_is_refused() {
     assert!(why.contains("is a link, or leads out of it"), "{why}");
     assert_eq!(environment_of(&state, &id), Some(whole));
 }
+
+#[tokio::test]
+async fn a_session_preparing_a_turn_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // A prompt hook that takes long keeps the turn in preparation, with the session idle.
+    let slow = if cfg!(windows) {
+        "ping -n 30 127.0.0.1"
+    } else {
+        "sleep 30"
+    };
+    let state = common::config::fake_daemon_with_settings(
+        home.path(),
+        NOWHERE,
+        &format!("[[hooks]]\nevent = \"prompt.submit\"\ncommand = \"{slow}\"\n"),
+    );
+    let from = project(&state, "one", one.path());
+    let to = project(&state, "two", two.path());
+    let mut connection = user(&state).await;
+
+    let id = session_in(&state, &from);
+    let session = state.session(&id).unwrap();
+    session.send("go".into()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while session.turn_message().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the message is taken");
+    let why = refusal(&mut connection, &id, Some(&to)).await;
+    assert!(why.contains("about to start its turn"), "{why}");
+    assert_eq!(environment_of(&state, &id), Some(from));
+    session
+        .cancel_turn(imperium_protocol::session::StopCause::User)
+        .await;
+}
