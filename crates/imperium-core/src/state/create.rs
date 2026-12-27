@@ -1459,7 +1459,10 @@ impl DaemonState {
                             }),
                     };
                     // A branch's writes wait in its overlay until it is merged (MG/6).
-                    if placement.branched_from.is_some() {
+                    if placement.branched_from.is_some()
+                        && self.settings().memory.branch_writes
+                            == imperium_config::MemoryBranchWrites::Overlay
+                    {
                         let (store, environment) = imperium_memory::overlay::branch(
                             self.paths.data_dir(),
                             &id,

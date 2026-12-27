@@ -7,8 +7,10 @@ use anyhow::{Context, bail};
 use imperium_config::Paths;
 use imperium_memory::{Scope, Store};
 use imperium_protocol::methods::{
-    MemoryHistory, MemoryHistoryPurge, MemoryHistoryTarget, MemoryRestore, MemoryRestoreParams,
-    MemoryShow, MemoryShowParams,
+    MemoryConsolidate, MemoryConsolidateParams, MemoryHistory, MemoryHistoryPurge,
+    MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayDrop, MemoryOverlayList,
+    MemoryOverlayListParams, MemoryOverlayTarget, MemoryRestore, MemoryRestoreParams, MemoryShow,
+    MemoryShowParams,
 };
 
 fn store() -> anyhow::Result<Store> {
@@ -142,5 +144,63 @@ pub async fn restore(name: String, rev: String, env: Option<String>) -> anyhow::
     };
     client.call::<MemoryRestore>(params).await?;
     println!("restored");
+    Ok(())
+}
+
+/// `memory consolidate`: what it proposes waits for `memory overlay apply`.
+pub async fn consolidate() -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    let done = client
+        .call::<MemoryConsolidate>(MemoryConsolidateParams {})
+        .await?;
+    println!("model calls: {}", done.calls);
+    if done.applied.is_empty() {
+        println!("no changes proposed");
+    } else {
+        println!("changes proposed to: {}", done.applied.join(", "));
+        println!("review: imperium memory overlay list consolidation");
+    }
+    Ok(())
+}
+
+pub async fn overlay_list(session_id: String) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    let result = client
+        .call::<MemoryOverlayList>(MemoryOverlayListParams { session_id })
+        .await?;
+    if result.changes.is_empty() {
+        println!("no changes are waiting");
+    }
+    for change in result.changes {
+        println!("{}", change.id);
+        for (mark, text) in [('-', change.base), ('+', change.text)] {
+            for line in text.unwrap_or_default().lines() {
+                println!("  {mark} {line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn overlay_apply(session_id: String, id: Option<String>) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    let done = client
+        .call::<MemoryOverlayApply>(MemoryOverlayTarget { session_id, id })
+        .await?;
+    for name in done.applied {
+        println!("applied {name}");
+    }
+    for name in done.conflicts {
+        println!("kept waiting, memory changed since: {name}");
+    }
+    Ok(())
+}
+
+pub async fn overlay_drop(session_id: String, id: Option<String>) -> anyhow::Result<()> {
+    let (client, _) = crate::rpc::connect().await?;
+    client
+        .call::<MemoryOverlayDrop>(MemoryOverlayTarget { session_id, id })
+        .await?;
+    println!("dropped");
     Ok(())
 }

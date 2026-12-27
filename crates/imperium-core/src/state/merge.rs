@@ -234,6 +234,38 @@ impl DaemonState {
         Ok(result)
     }
 
+    /// The shared memory a session's waiting changes are applied to, its history kept under
+    /// `tool`.
+    pub(crate) fn shared_memory(
+        &self,
+        session: &str,
+        tool: &str,
+    ) -> (
+        imperium_memory::Store,
+        Option<imperium_memory::environment::EnvironmentMemory>,
+    ) {
+        let data = self.paths.data_dir();
+        let by = imperium_memory::change::By {
+            tool: tool.to_string(),
+            session: Some(session.to_string()),
+            agent: None,
+        };
+        let store = imperium_memory::Store::new(data)
+            .with_sink(crate::memory_history::sink(data))
+            .by(by.clone());
+        let environment = self
+            .placement(session)
+            .environment_id
+            .filter(|id| crate::workspaces::safe_id(id))
+            .and_then(|id| {
+                let file = crate::workspaces::memory_file(&self.workspaces_root(), &id).ok()?;
+                let memory = imperium_memory::environment::EnvironmentMemory::new(file)
+                    .with_sink(id, crate::memory_history::sink(data));
+                Some(memory.by(by))
+            });
+        (store, environment)
+    }
+
     /// Applies the waiting memory changes of the branch `branch` to the shared memory, as far as
     /// they do not conflict, and says so in the source. A dry run only names them. Whether
     /// anything was applied. Asking to merge is the user's approval; a change that looks like a
@@ -260,24 +292,7 @@ impl DaemonState {
             ));
             return false;
         }
-        let by = imperium_memory::change::By {
-            tool: "session.merge".to_string(),
-            session: Some(source.to_string()),
-            agent: None,
-        };
-        let store = imperium_memory::Store::new(data)
-            .with_sink(crate::memory_history::sink(data))
-            .by(by.clone());
-        let environment = self
-            .placement(source)
-            .environment_id
-            .filter(|id| crate::workspaces::safe_id(id))
-            .and_then(|id| {
-                let file = crate::workspaces::memory_file(&self.workspaces_root(), &id).ok()?;
-                let memory = imperium_memory::environment::EnvironmentMemory::new(file)
-                    .with_sink(id, crate::memory_history::sink(data));
-                Some(memory.by(by))
-            });
+        let (store, environment) = self.shared_memory(source, "session.merge");
         match overlay.apply(&store, environment.as_ref(), |_| true) {
             Ok(done) => {
                 if !done.applied.is_empty() {

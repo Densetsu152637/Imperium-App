@@ -148,4 +148,5 @@ pub use settings::{
 };
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
 
+pub use settings::MemoryBranchWrites;
 pub use settings::MemoryCloud;

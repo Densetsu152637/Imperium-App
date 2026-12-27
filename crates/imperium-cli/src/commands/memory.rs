@@ -35,7 +35,9 @@ pub(crate) enum MemoryCommand {
         #[arg(long)]
         env: Option<String>,
     },
-    /// Changes waiting over your memories.
+    /// Consolidate your memories now.
+    Consolidate,
+    /// Changes a branch has waiting over your memories.
     Overlay {
         #[command(subcommand)]
         command: OverlayCommand,
@@ -51,12 +53,15 @@ pub(crate) enum MemoryCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum OverlayCommand {
-    /// List the waiting changes.
-    List,
-    /// Apply one change to your memory.
-    Apply { id: String },
-    /// Discard one change.
-    Drop { id: String },
+    /// List the waiting changes of a branch.
+    List {
+        /// The branched session.
+        session: String,
+    },
+    /// Apply one change, or every one, to your memory.
+    Apply { session: String, id: Option<String> },
+    /// Discard one change, or every one.
+    Drop { session: String, id: Option<String> },
 }
 
 /// Runs one `imperium memory` subcommand.
@@ -71,7 +76,12 @@ pub(crate) fn run(command: MemoryCommand) -> anyhow::Result<()> {
         } => block_on(memory::show_at(name, rev)),
         MemoryCommand::History { name, env, purge } => block_on(memory::history(name, env, purge)),
         MemoryCommand::Restore { name, rev, env } => block_on(memory::restore(name, rev, env)),
-        MemoryCommand::Overlay { .. } => super::not_available("memory"),
+        MemoryCommand::Consolidate => block_on(memory::consolidate()),
+        MemoryCommand::Overlay { command } => match command {
+            OverlayCommand::List { session } => block_on(memory::overlay_list(session)),
+            OverlayCommand::Apply { session, id } => block_on(memory::overlay_apply(session, id)),
+            OverlayCommand::Drop { session, id } => block_on(memory::overlay_drop(session, id)),
+        },
         MemoryCommand::Forget { name, scope } => memory::forget(&name, scope),
     }
 }

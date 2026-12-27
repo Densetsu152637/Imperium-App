@@ -44,6 +44,7 @@ mod local;
 mod local_search;
 mod marketplaces;
 mod mcp;
+mod memory_consolidation;
 mod memory_history;
 mod merge;
 mod mod_install;

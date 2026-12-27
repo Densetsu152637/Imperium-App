@@ -3,10 +3,14 @@
 
 use imperium_memory::change::By;
 use imperium_memory::environment::{EnvironmentMemory, FILE_NAME, sections};
+use imperium_memory::overlay::{Overlay, Waiting};
 use imperium_memory::{Scope, Store};
 use imperium_protocol::methods::{
-    Accepted, MemoryHistory, MemoryHistoryPurge, MemoryHistoryResult, MemoryHistoryTarget,
-    MemoryRestore, MemoryRestoreParams, MemoryShow, MemoryShowParams, MemoryShowResult,
+    Accepted, MemoryConsolidate, MemoryHistory, MemoryHistoryPurge, MemoryHistoryResult,
+    MemoryHistoryTarget, MemoryOverlayApply, MemoryOverlayApplyResult, MemoryOverlayChange,
+    MemoryOverlayDrop, MemoryOverlayList, MemoryOverlayListParams, MemoryOverlayListResult,
+    MemoryOverlayTarget, MemoryRestore, MemoryRestoreParams, MemoryShow, MemoryShowParams,
+    MemoryShowResult,
 };
 
 use super::*;
@@ -31,6 +35,23 @@ impl Connection {
             MemoryHistoryPurge::NAME => {
                 call::<MemoryHistoryPurge>(c.params.take(), |p| purge(&state, p).map_err(invalid))
             }
+            MemoryOverlayList::NAME => call::<MemoryOverlayList>(c.params.take(), |p| {
+                overlay_list(&state, p).map_err(invalid)
+            }),
+            MemoryOverlayApply::NAME => call::<MemoryOverlayApply>(c.params.take(), |p| {
+                overlay_apply(&state, p).map_err(invalid)
+            }),
+            MemoryOverlayDrop::NAME => call::<MemoryOverlayDrop>(c.params.take(), |p| {
+                overlay_drop(&state, p).map_err(invalid)
+            }),
+            // Model calls: answered when they are done.
+            MemoryConsolidate::NAME => {
+                call_later::<MemoryConsolidate, _>(c.params.take(), c.later, |_| async move {
+                    crate::memory_consolidation::run(state, false)
+                        .await
+                        .map_err(invalid)
+                })
+            }
             _ => return None,
         })
     }
@@ -38,6 +59,81 @@ impl Connection {
 
 fn invalid(message: String) -> ErrorObject {
     ErrorObject::new(codes::INVALID_PARAMS, message)
+}
+
+/// The overlay of `session`, whose id names a folder: nothing that could leave it.
+fn overlay(state: &DaemonState, session: &str) -> Result<Overlay, String> {
+    if !crate::workspaces::safe_id(session) {
+        return Err("not a session id".to_string());
+    }
+    Ok(Overlay::new(state.paths().data_dir(), session))
+}
+
+/// How a waiting change is named to the apply and drop calls.
+fn change_id(change: &Waiting) -> String {
+    let kind = if change.section { "section" } else { "entry" };
+    format!("{kind}:{}", change.name)
+}
+
+/// The waiting changes `id` names: one, or all without an id.
+fn named(overlay: &Overlay, id: Option<&str>) -> Result<Vec<Waiting>, String> {
+    let mut waiting = overlay.list();
+    if let Some(id) = id {
+        waiting.retain(|change| change_id(change) == id);
+        if waiting.is_empty() {
+            return Err("no such waiting change".to_string());
+        }
+    }
+    Ok(waiting)
+}
+
+fn overlay_list(
+    state: &DaemonState,
+    params: MemoryOverlayListParams,
+) -> Result<MemoryOverlayListResult, String> {
+    let changes = overlay(state, &params.session_id)?
+        .list()
+        .into_iter()
+        .map(|change| MemoryOverlayChange {
+            id: change_id(&change),
+            section: change.section,
+            name: change.name,
+            base: change.base,
+            text: change.text,
+        })
+        .collect();
+    Ok(MemoryOverlayListResult { changes })
+}
+
+fn overlay_apply(
+    state: &DaemonState,
+    params: MemoryOverlayTarget,
+) -> Result<MemoryOverlayApplyResult, String> {
+    let overlay = overlay(state, &params.session_id)?;
+    let wanted: Vec<String> = named(&overlay, params.id.as_deref())?
+        .iter()
+        .map(change_id)
+        .collect();
+    let (store, environment) = state.shared_memory(&params.session_id, "memory.overlay_apply");
+    let done = overlay
+        .apply(&store, environment.as_ref(), |change| {
+            wanted.contains(&change_id(change))
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(MemoryOverlayApplyResult {
+        applied: done.applied,
+        conflicts: done.conflicts,
+    })
+}
+
+fn overlay_drop(state: &DaemonState, params: MemoryOverlayTarget) -> Result<Accepted, String> {
+    let overlay = overlay(state, &params.session_id)?;
+    for change in named(&overlay, params.id.as_deref())? {
+        overlay
+            .remove(change.section, &change.name)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(Accepted {})
 }
 
 /// The entry a target names: its repository, its file there, the file in use, and the section

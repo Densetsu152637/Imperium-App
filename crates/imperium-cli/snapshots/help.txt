@@ -1819,14 +1819,15 @@ Your global memories. (An environment's notes are its Memory.md.)
 Usage: imperium memory [OPTIONS] <COMMAND>
 
 Commands:
-  list     List your global memories
-  search   Find memories relevant to a query
-  show     Show one memory
-  history  Show the history of an entry
-  restore  Restore an entry to an earlier revision
-  overlay  Changes waiting over your memories
-  forget   Delete a memory
-  help     Print this message or the help of the given subcommand(s)
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
       --remote <REMOTE>
@@ -1926,15 +1927,27 @@ Options:
   -h, --help
           Print help
 
+===== imperium memory consolidate =====
+Consolidate your memories now
+
+Usage: imperium memory consolidate [OPTIONS]
+
+Options:
+      --remote <REMOTE>
+          Talk to a remote daemon connected with `imperium remote connect`
+
+  -h, --help
+          Print help
+
 ===== imperium memory overlay =====
-Changes waiting over your memories
+Changes a branch has waiting over your memories
 
 Usage: imperium memory overlay [OPTIONS] <COMMAND>
 
 Commands:
-  list   List the waiting changes
-  apply  Apply one change to your memory
-  drop   Discard one change
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1945,9 +1958,13 @@ Options:
           Print help
 
 ===== imperium memory overlay list =====
-List the waiting changes
+List the waiting changes of a branch
 
-Usage: imperium memory overlay list [OPTIONS]
+Usage: imperium memory overlay list [OPTIONS] <SESSION>
+
+Arguments:
+  <SESSION>
+          The branched session
 
 Options:
       --remote <REMOTE>
@@ -1957,12 +1974,15 @@ Options:
           Print help
 
 ===== imperium memory overlay apply =====
-Apply one change to your memory
+Apply one change, or every one, to your memory
 
-Usage: imperium memory overlay apply [OPTIONS] <ID>
+Usage: imperium memory overlay apply [OPTIONS] <SESSION> [ID]
 
 Arguments:
-  <ID>
+  <SESSION>
+          
+
+  [ID]
           
 
 Options:
@@ -1973,12 +1993,15 @@ Options:
           Print help
 
 ===== imperium memory overlay drop =====
-Discard one change
+Discard one change, or every one
 
-Usage: imperium memory overlay drop [OPTIONS] <ID>
+Usage: imperium memory overlay drop [OPTIONS] <SESSION> [ID]
 
 Arguments:
-  <ID>
+  <SESSION>
+          
+
+  [ID]
           
 
 Options:
@@ -1994,23 +2017,23 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium memory overlay help [COMMAND]
 
 Commands:
-  list   List the waiting changes
-  apply  Apply one change to your memory
-  drop   Discard one change
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
   help   Print this message or the help of the given subcommand(s)
 
 ===== imperium memory overlay help list =====
-List the waiting changes
+List the waiting changes of a branch
 
 Usage: imperium memory overlay help list
 
 ===== imperium memory overlay help apply =====
-Apply one change to your memory
+Apply one change, or every one, to your memory
 
 Usage: imperium memory overlay help apply
 
 ===== imperium memory overlay help drop =====
-Discard one change
+Discard one change, or every one
 
 Usage: imperium memory overlay help drop
 
@@ -2044,14 +2067,15 @@ Print this message or the help of the given subcommand(s)
 Usage: imperium memory help [COMMAND]
 
 Commands:
-  list     List your global memories
-  search   Find memories relevant to a query
-  show     Show one memory
-  history  Show the history of an entry
-  restore  Restore an entry to an earlier revision
-  overlay  Changes waiting over your memories
-  forget   Delete a memory
-  help     Print this message or the help of the given subcommand(s)
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
+  help         Print this message or the help of the given subcommand(s)
 
 ===== imperium memory help list =====
 List your global memories
@@ -2078,28 +2102,33 @@ Restore an entry to an earlier revision
 
 Usage: imperium memory help restore
 
+===== imperium memory help consolidate =====
+Consolidate your memories now
+
+Usage: imperium memory help consolidate
+
 ===== imperium memory help overlay =====
-Changes waiting over your memories
+Changes a branch has waiting over your memories
 
 Usage: imperium memory help overlay [COMMAND]
 
 Commands:
-  list   List the waiting changes
-  apply  Apply one change to your memory
-  drop   Discard one change
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
 
 ===== imperium memory help overlay list =====
-List the waiting changes
+List the waiting changes of a branch
 
 Usage: imperium memory help overlay list
 
 ===== imperium memory help overlay apply =====
-Apply one change to your memory
+Apply one change, or every one, to your memory
 
 Usage: imperium memory help overlay apply
 
 ===== imperium memory help overlay drop =====
-Discard one change
+Discard one change, or every one
 
 Usage: imperium memory help overlay drop
 
@@ -7707,13 +7736,14 @@ Your global memories. (An environment's notes are its Memory.md.)
 Usage: imperium help memory [COMMAND]
 
 Commands:
-  list     List your global memories
-  search   Find memories relevant to a query
-  show     Show one memory
-  history  Show the history of an entry
-  restore  Restore an entry to an earlier revision
-  overlay  Changes waiting over your memories
-  forget   Delete a memory
+  list         List your global memories
+  search       Find memories relevant to a query
+  show         Show one memory
+  history      Show the history of an entry
+  restore      Restore an entry to an earlier revision
+  consolidate  Consolidate your memories now
+  overlay      Changes a branch has waiting over your memories
+  forget       Delete a memory
 
 ===== imperium help memory list =====
 List your global memories
@@ -7740,28 +7770,33 @@ Restore an entry to an earlier revision
 
 Usage: imperium help memory restore
 
+===== imperium help memory consolidate =====
+Consolidate your memories now
+
+Usage: imperium help memory consolidate
+
 ===== imperium help memory overlay =====
-Changes waiting over your memories
+Changes a branch has waiting over your memories
 
 Usage: imperium help memory overlay [COMMAND]
 
 Commands:
-  list   List the waiting changes
-  apply  Apply one change to your memory
-  drop   Discard one change
+  list   List the waiting changes of a branch
+  apply  Apply one change, or every one, to your memory
+  drop   Discard one change, or every one
 
 ===== imperium help memory overlay list =====
-List the waiting changes
+List the waiting changes of a branch
 
 Usage: imperium help memory overlay list
 
 ===== imperium help memory overlay apply =====
-Apply one change to your memory
+Apply one change, or every one, to your memory
 
 Usage: imperium help memory overlay apply
 
 ===== imperium help memory overlay drop =====
-Discard one change
+Discard one change, or every one
 
 Usage: imperium help memory overlay drop
 

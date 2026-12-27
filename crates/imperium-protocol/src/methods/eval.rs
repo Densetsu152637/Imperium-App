@@ -40,6 +40,18 @@ pub struct SessionEvalCreateParams {
     #[serde(default)]
     pub project_dir: Option<String>,
     pub options: EvalOptions,
+    /// A test suite to run, by file path. This and the three fields below are declared for
+    /// suite evaluation; a daemon that does not carry it out refuses a request that sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
+    /// A report to compare the suite's with, by file path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<String>,
+    /// A folder to keep the suite's run tapes in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_tapes: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wall: bool,
 }
 
 /// `session.eval_result`: what an evaluation session's model calls, subagent answers and

@@ -731,6 +731,50 @@ async fn archiving_a_branch_keeps_its_waiting_memory_and_deleting_it_drops_it() 
 }
 
 #[tokio::test]
+async fn waiting_changes_are_listed_then_applied_or_dropped_by_the_user() {
+    let mut world = world().await;
+    let branch = world.branch.clone();
+    wait(&world, &branch);
+    let listed = call(
+        &mut world.connection,
+        "memory.overlay_list",
+        json!({"session_id": branch}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["changes"][0]["id"], "entry:shell");
+
+    let missing = json!({"session_id": branch, "id": "entry:other"});
+    for method in ["memory.overlay_apply", "memory.overlay_drop"] {
+        assert!(
+            call(&mut world.connection, method, missing.clone())
+                .await
+                .is_err()
+        );
+    }
+    let escaping = json!({"session_id": "../x"});
+    assert!(
+        call(&mut world.connection, "memory.overlay_list", escaping)
+            .await
+            .is_err()
+    );
+
+    let one = json!({"session_id": branch, "id": "entry:shell"});
+    let done = call(&mut world.connection, "memory.overlay_apply", one)
+        .await
+        .unwrap();
+    assert_eq!(done["applied"], json!(["shell"]));
+    assert_eq!(shared(&world, "shell").as_deref(), Some("the branch's\n"));
+
+    wait(&world, "consolidation");
+    let all = json!({"session_id": "consolidation"});
+    call(&mut world.connection, "memory.overlay_drop", all)
+        .await
+        .unwrap();
+    assert!(overlay(&world, "consolidation").list().is_empty());
+}
+
+#[tokio::test]
 async fn an_entrys_history_is_shown_and_an_earlier_text_restored() {
     let mut world = world().await;
     let path = shared_path(&world, "shell");

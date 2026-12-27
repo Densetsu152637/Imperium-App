@@ -1025,6 +1025,10 @@ const SHARING_VERBS: &[(&str, &[&str])] = &[
         "team",
         &["join", "accept", "push", "leave", "ignore", "bind"],
     ),
+    // Not sharing, but the user's alone for the same reason: applying or dropping a branch's
+    // memory changes (an agent would approve its own), and rewriting memory.
+    ("overlay", &["apply", "drop"]),
+    ("memory", &["consolidate"]),
 ];
 
 /// Whether `args` hold a [`SHARING_VERBS`] group with one of its verbs anywhere after it, so
@@ -2460,6 +2464,14 @@ mod tests {
 
     /// Asserts that `imperium <group> <verb>` is refused outright in every permission mode: plain,
     /// with a global option between the words, as `imperium.exe`, and behind the wrappers.
+    /// `overlay apply|drop` and `memory consolidate` are judged as the sharing verbs are.
+    #[test]
+    fn memory_overlay_decisions_and_consolidation_are_refused() {
+        assert_sharing_verb_refused("memory overlay", "apply");
+        assert_sharing_verb_refused("memory overlay", "drop");
+        assert_sharing_verb_refused("memory", "consolidate");
+    }
+
     fn assert_sharing_verb_refused(group: &str, verb: &str) {
         use crate::permissions::{
             CallKind, Caller, Decision, Permissions, Refusal, SharedRules, Target,

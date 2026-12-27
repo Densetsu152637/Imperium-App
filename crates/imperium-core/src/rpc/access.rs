@@ -153,6 +153,10 @@ pub(super) const USER_ONLY_METHODS: &[&str] = &[
     "memory.show",
     "memory.restore",
     "memory.history_purge",
+    "memory.consolidate",
+    "memory.overlay_list",
+    "memory.overlay_apply",
+    "memory.overlay_drop",
     "pool.dispatch_decide",
     "pool.audit",
     "lookup.install",
@@ -565,6 +569,25 @@ mod tests {
         }
         for method in others {
             assert_eq!(not_in_this_build(method), None);
+        }
+    }
+
+    /// Consolidating memory and deciding on a branch's waiting changes are the user's own calls,
+    /// so an agent cannot approve its own change over the token.
+    #[test]
+    fn memory_consolidation_and_overlays_are_refused_to_a_token_holder() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        let connection = Connection::new(state);
+        for method in [
+            "memory.consolidate",
+            "memory.overlay_list",
+            "memory.overlay_apply",
+            "memory.overlay_drop",
+        ] {
+            let refused = connection.method_gate(method).expect_err(method);
+            assert_eq!(refused.code, codes::FORBIDDEN, "{method}");
         }
     }
 

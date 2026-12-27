@@ -1,4 +1,4 @@
 ---
 section: Added
 ---
-- Groundwork for memory consolidation as proposals; no command or schedule runs it yet.
+- Memory consolidation (`imperium memory consolidate`, or weekly or monthly with `memory.consolidate`; off by default): a model proposes links, keywords, descriptions and stale flags, which wait until you apply them.

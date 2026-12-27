@@ -19,7 +19,7 @@ works on the folders directly. Earlier sessions are searchable too, by clients a
 ([session search](#session-search-implemented)), on retrieval primitives memory search shares
 (`imperium_memory::retrieval`: one tokenizer, the embedding interface, vector similarity, rank
 fusion, and snippets). Not yet: embeddings for memory entries, `[[links]]` traversal,
-stale-reference checks, consolidation, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
+stale-reference checks, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
 and the `memory.*` protocol methods.
 
 ## Scopes
@@ -456,7 +456,7 @@ max_index_tokens = 1500
 max_recall_tokens = 1500
 embedding_model = ""          # a model table id or <endpoint>:<model>; empty means keyword search only
 cloud = "allow"               # allow | index-only | deny
-consolidate = "off"           # off | on
+consolidate = "off"           # off | weekly | monthly
 ```
 
 ## Links, validity and keywords
@@ -547,21 +547,28 @@ uncommitted files stop the whole merge and the overlay stays. A dry run names th
 changed in the shared memory since the branch read it is left waiting, not overwritten. Deleting the
 branch drops the overlay; archiving keeps it.
 
-Not yet there: the `memory.branch_writes = shared` setting, approving or dropping an overlay on its
-own, and a separate prompt for each change under `ask` (asking to merge is the approval). Apply
-skips the duplicate check of the write rules.
+`memory.branch_writes = shared` (user only) turns overlays off: a branch then writes straight into
+memory. The user can look at what waits and decide it without merging: `imperium memory overlay
+list <session>`, then `apply <session> [id]` or `drop <session> [id]` (all changes without an id).
+A change whose shared text moved since the branch read it stays waiting. These calls
+(`memory.overlay_*`) are refused for phone and remote clients, and an agent's command line naming
+`overlay apply` or `drop` is refused.
 
 ## Consolidation as proposals (MG/8)
 
-`imperium_memory::consolidate::run` is the job: with `memory.consolidate` off (the default) it makes
-no model call. Otherwise it shows at most three batches of 20 entries to a model that has no tools,
-never private ones, and to a hosted model only what may be sent off the machine. It proposes
-`related`, `contradicts` and `supersedes` links, missing keywords, descriptions and stale flags
-(valid until today). Each proposal is put to the user; declined ones, and all of them where nobody
-can be asked, change nothing. Bodies are never rewritten and every write is in the history.
+A model reads entries and proposes links, keywords, descriptions and stale flags. It gets no tools,
+entry text is given to it as data, private entries are never shown to it, and a hosted model sees
+only what `memory.cloud` and `share: local-only` allow. Bodies are never rewritten.
 
-Not yet wired: there is no `imperium memory consolidate` command, daemon method or schedule, so
-nothing runs today.
+Nothing it proposes is written to memory. The proposals wait as an overlay named `consolidation`:
+`imperium memory overlay list consolidation`, then `apply` or `drop`. An applied proposal is
+recorded in the history, so it can be restored.
+
+`imperium memory consolidate` (`memory.consolidate`) runs it once with the default model; an agent
+may not call it. `memory.consolidate = off` (default) `| weekly | monthly` (`on` means weekly) also
+runs it on that cadence while the daemon runs. A scheduled run never loads a local model, and a
+used-up budget stops a hosted one. In the reply, `applied` names the entries with a proposal
+waiting.
 
 ## PageRank experiment (MG/7)
 
