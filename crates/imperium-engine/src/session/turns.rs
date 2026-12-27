@@ -587,8 +587,13 @@ impl Loop<'_> {
     }
 
     /// Goes on with a harness turn a daemon restart cut off, from its tape (`ratio.resume`). A
-    /// tape that cannot be used leaves the turn interrupted and says so once.
-    pub(super) async fn resume_ratio_turn(&mut self, root: &mut Agent) -> Result<(), &'static str> {
+    /// tape that cannot be used leaves the turn interrupted and says so once. With `untold` the
+    /// turn's failure has not been reported: it is when no tape is taken up.
+    pub(super) async fn resume_ratio_turn(
+        &mut self,
+        root: &mut Agent,
+        untold: bool,
+    ) -> Result<(), &'static str> {
         let shared = self.shared;
         let harness = shared
             .ratio_harness
@@ -603,7 +608,12 @@ impl Loop<'_> {
             return Ok(());
         };
         match crate::ratio::claim_resume(&path, &harness.keys.tape()) {
-            Ok(None) => Ok(()),
+            Ok(None) => {
+                if untold {
+                    super::run::fail_cut_off(shared, super::run::CUT_OFF_RUNNING);
+                }
+                Ok(())
+            }
             Ok(Some(claimed)) => {
                 let message = claimed.header.message.clone();
                 root.ratio_resume = Some(claimed);
@@ -623,6 +633,9 @@ impl Loop<'_> {
                         message: format!("The turn a restart interrupted was not resumed: {why}."),
                     },
                 );
+                if untold {
+                    super::run::fail_cut_off(shared, super::run::CUT_OFF_RUNNING);
+                }
                 Ok(())
             }
         }
