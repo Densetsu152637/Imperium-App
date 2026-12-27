@@ -417,13 +417,16 @@ async fn a_failed_pairing_leaves_nothing_behind() {
     assert!(f.credentials.load("computer-0").unwrap().is_none());
 }
 
-/// The methods the computer at `HOST` received, the handshake apart.
+/// The methods the computer at `HOST` received, the handshake and the link's own check that it
+/// still answers (sent whenever the link was quiet) apart.
 fn received(f: &Fixture) -> Arc<Mutex<Vec<String>>> {
     let methods = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&methods);
     let (_transport, listener) = f.dialer.computer(HOST);
     fake::serve_daemon(listener, PROTOCOL_VERSION, move |method, _| {
-        log.lock().unwrap().push(method.to_string());
+        if method != "system.ping" {
+            log.lock().unwrap().push(method.to_string());
+        }
         Ok(json!({}))
     });
     methods
@@ -494,6 +497,8 @@ async fn restarting_the_links_makes_their_transport_again() {
     let id = f.pair(HOST, "aa", "token").await;
     f.call(&id, "session.list").await.unwrap();
     f.bridge.restart_all();
+    // A call to a link that is still connecting is refused as offline, so wait for it.
+    f.wait_for(&id, LinkStatus::Connected).await;
     f.call(&id, "session.list").await.unwrap();
     assert_eq!(f.dialer.pins.lock().unwrap().len(), 2);
 }

@@ -57,16 +57,11 @@ const READS: [&str; 15] = [
 
 /// The agent's own tools that change something outside the conversation, or run a program: with an
 /// ask rule they are tools that would ask, which plan mode refuses.
-const CHANGES: [&str; 21] = [
+const CHANGES: [&str; 16] = [
     "run_script",
     "spawn_agent",
     "run_board",
     "write_harness",
-    "harness_knobs",
-    "propose_overlay",
-    "propose_tool",
-    "propose_patch",
-    "candidate_status",
     "run_harness",
     "steer_agent",
     "queue_agent",
@@ -85,6 +80,16 @@ const CHANGES: [&str; 21] = [
 /// offered: a board run's two, and the report a task owes (which no rule decides: it changes
 /// nothing outside the conversation).
 const OF_A_RUN: [&str; 3] = ["board_read", "board_post", "submit_report"];
+
+/// The candidate tools, offered only to an agent that can run no command and start no agent, which
+/// this session's root agent can. `ratio_authored` checks that the rules decide their calls.
+const CANDIDATES: [&str; 5] = [
+    "harness_knobs",
+    "propose_overlay",
+    "propose_tool",
+    "propose_patch",
+    "candidate_status",
+];
 
 /// The loader tools, offered with `harness.tool_loading` on.
 const LOADERS: [&str; 2] = ["tool_search", "call_tool"];
@@ -621,6 +626,7 @@ async fn every_tool_of_the_agents_own_is_listed_here() {
         .chain(CHANGES)
         .chain(LOADERS)
         .chain(OF_A_RUN)
+        .chain(CANDIDATES)
         .collect();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent")];
     let mut defined = 0;
@@ -926,18 +932,9 @@ async fn a_programs_own_mode_holds_for_a_scripts_calls() {
 /// a harness start nothing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_frame_with_a_mode_of_its_own_refuses_the_tools_that_run_other_tools() {
-    let tools = CHANGES.into_iter().filter(|tool| {
-        !tool.starts_with("memory_")
-            && *tool != "write_harness"
-            && ![
-                "harness_knobs",
-                "propose_overlay",
-                "propose_tool",
-                "propose_patch",
-                "candidate_status",
-            ]
-            .contains(tool)
-    });
+    let tools = CHANGES
+        .into_iter()
+        .filter(|tool| !tool.starts_with("memory_") && *tool != "write_harness");
     for (mode, frame) in SHARED_MODES {
         let calls = tools.clone().map(|tool| (tool, arguments())).collect();
         let mut case = Case::new(mode, calls);
@@ -1057,6 +1054,7 @@ pub harness turn(turn: Turn) -> Reply
 /// and by those that name it; plan mode refuses it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_move_is_held_by_the_rules_of_both_its_paths() {
+    // The source need not exist: a rule refuses before the files are looked at.
     let call = (
         "move_file",
         json!({"source": "kept.txt", "destination": "out.txt"}),

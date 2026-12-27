@@ -40,7 +40,7 @@ use crate::migrate::{Scope, convert_rules};
 use crate::read_only;
 use crate::rules::{
     Call, Canonical, CommandAnalysis, Dialect, PathContext, PathTool, Redirect, RedirectKind, Rule,
-    RuleKind, RuleSet, analyse, canonical_tool, normalise_path,
+    RuleKind, RuleSet, PATH_NAMED_TOOLS, analyse, canonical_tool, normalise_path,
 };
 pub use suspended::AutoAllowRules;
 
@@ -931,6 +931,10 @@ impl Permissions {
                 .original_paths(path)
                 .iter()
                 .any(|path| matches(&Call::Path { tool: *tool, path })),
+            (Some(mirror), Call::NamedPath { name, path }) if kind != RuleKind::Allow => mirror
+                .original_paths(path)
+                .iter()
+                .any(|path| matches(&Call::NamedPath { name, path })),
             _ => false,
         }
     }
@@ -959,6 +963,10 @@ impl Permissions {
                     },
                     Some(Canonical::Edit) => Call::Path {
                         tool: PathTool::Edit,
+                        path: &path,
+                    },
+                    _ if PATH_NAMED_TOOLS.contains(&tool) => Call::NamedPath {
+                        name: tool,
                         path: &path,
                     },
                     _ => Call::Tool {
@@ -3045,6 +3053,30 @@ mod repository_allow_tests {
 mod tests {
     use super::*;
     use imperium_api::PathMode;
+
+    /// A deny or ask rule naming a path tool of its own holds for its paths, in the older rules
+    /// and in the lists; an allow rule with a path still matches nothing.
+    #[test]
+    fn a_path_rule_naming_a_move_or_diagnostics_holds_for_its_paths() {
+        for tool in ["move_file", "move_text", "diagnostics"] {
+            let held = path("/home/u/project/kept.txt", Some("kept.txt"));
+            let other = path("/home/u/project/other.txt", Some("other.txt"));
+            for action in [Deny, Ask] {
+                let rules = Permissions::new(
+                    SharedRules::new(vec![rule(tool, "kept.txt", action)]),
+                    SharedRules::default(),
+                );
+                assert_eq!(rules.evaluate(tool, &held), Some(action), "{tool}");
+                assert_eq!(rules.evaluate(tool, &other), None, "{tool}");
+                assert_eq!(rules.evaluate("read_file", &held), None, "{tool}");
+            }
+            let allowed = Permissions::new(
+                SharedRules::new(vec![rule(tool, "kept.txt", Allow)]),
+                SharedRules::default(),
+            );
+            assert_eq!(allowed.evaluate(tool, &held), None, "{tool}");
+        }
+    }
 
     #[test]
     fn a_pattern_covers_every_folder_with_its_ending_and_no_other() {

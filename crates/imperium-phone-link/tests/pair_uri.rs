@@ -87,13 +87,18 @@ fn separators_upper_case_and_address_spelling_are_normalised() {
 fn other_versions_and_other_text_are_refused() {
     let query = pinned("wss://pc.example/rpc", &pin());
     let query = query.strip_prefix("imperium-pair:1").unwrap();
-    for version in ["", "0", "2", "10", "v1", "01", "1.0"] {
+    for version in ["", "0", "3", "10", "v1", "v2", "01", "02", "1.0", "2.0"] {
         assert_eq!(
             refusal(&format!("imperium-pair:{version}{query}")),
             PairUriError::UnknownVersion,
             "{version}"
         );
     }
+    // Version 2 is the Noise form, which takes none of version 1's code.
+    assert_eq!(
+        refusal(&format!("imperium-pair:2{query}")),
+        PairUriError::UnknownParameter
+    );
     for text in ["", "imperium-pair:1", "https://example.com/?u=1", "u=1"] {
         assert_eq!(refusal(text), PairUriError::NotAPairUri, "{text}");
     }

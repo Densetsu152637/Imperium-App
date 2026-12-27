@@ -163,8 +163,8 @@ async fn archiving_a_running_run_cancels_it() {
     let run = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"].clone();
     rpc(
         &mut connection,
-        "session.archive",
-        json!({"session_id": run}),
+        "session.control",
+        json!({"session_id": run, "action": "archive"}),
     )
     .await
     .unwrap();

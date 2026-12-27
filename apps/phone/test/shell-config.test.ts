@@ -33,7 +33,9 @@ test("the commands in build.rs, lib.rs and the capability are the same list", ()
   const listed = /commands\(&\[([^\]]*)\]\)/.exec(read("build.rs"));
   assert.ok(listed, "build.rs lists no commands");
   const built = [...listed[1]!.matchAll(/"(\w+)"/g)].map((m) => m[1]!).sort();
-  const handler = /generate_handler!\[([^\]]*)\]/.exec(read("src/lib.rs"));
+  // The end-to-end job's command exists only in a build with that feature, so it is in neither list.
+  const released = read("src/lib.rs").replace(/#\[cfg\(feature = "e2e"\)\]\s*e2e::e2e_pet_shown,/, "");
+  const handler = /generate_handler!\[([^\]]*)\]/.exec(released);
   assert.ok(handler, "lib.rs registers no handler");
   const registered = handler[1]!.split(",").map((s) => s.trim()).filter(Boolean).sort();
   const granted = capability.permissions.map((p) => p.replace(/^allow-/, "").replaceAll("-", "_")).sort();
@@ -65,7 +67,20 @@ test("the end-to-end entry point is behind a feature that is off and refuses a r
   assert.doesNotMatch(manifest, /^default\s*=/m);
   const lib = read("src/lib.rs");
   const uses = [...lib.matchAll(/^.*\be2e\b(?!`).*$/gm)].map((match) => match[0].trim());
-  assert.deepEqual(uses, ['#[cfg(feature = "e2e")]', "mod e2e;", '#[cfg(feature = "e2e")]', "e2e::start(app.handle().clone());"]);
+  const gate = '#[cfg(feature = "e2e")]';
+  assert.deepEqual(uses, [
+    gate,
+    "mod e2e;",
+    // The device's own lock, only without the feature.
+    '#[cfg(all(mobile, not(feature = "e2e")))]',
+    '#[cfg(all(desktop, not(feature = "e2e")))]',
+    // The authenticator that always says yes, and the entry point.
+    gate,
+    gate,
+    "e2e::start(app.handle().clone());",
+    gate,
+    "e2e::e2e_pet_shown,",
+  ]);
   assert.match(lib, /#\[cfg\(feature = "e2e"\)\]\r?\nmod e2e;/);
   assert.match(read("src/e2e.rs"), /#\[cfg\(not\(debug_assertions\)\)\]\r?\ncompile_error!/);
 });

@@ -26,6 +26,7 @@ pub mod syntax;
 
 pub use paths::{PathContext, normalise_path, normalise_path_for};
 pub use reader::{CommandAnalysis, CommandPart, Dialect, Redirect, RedirectKind, analyse};
+pub(crate) use syntax::PATH_NAMED_TOOLS;
 pub use syntax::{Canonical, Rule, RuleError, Specifier, ToolPattern, canonical_tool};
 
 /// Which list a rule belongs to. It decides how a rule matches, not only how it ranks: an allow
@@ -59,6 +60,9 @@ pub enum Call<'a> {
     /// tell them from real names. A path that names an alternate data stream (`a.txt:s`) is
     /// never matched by an allow rule, and deny and ask rules match it as the file itself.
     Path { tool: PathTool, path: &'a str },
+    /// A path judged under a tool's own name (`syntax::PATH_NAMED_TOOLS`), for the rules that
+    /// name the tool; `path` as for [`Call::Path`].
+    NamedPath { name: &'a str, path: &'a str },
     /// A fetch of a URL whose host is `host`: the URL parser's host in ASCII (punycode) form,
     /// without userinfo or port.
     Fetch { host: &'a str },
@@ -84,7 +88,7 @@ impl Call<'_> {
                 ..
             } => "Edit",
             Call::Fetch { .. } => "WebFetch",
-            Call::Tool { name, .. } => name,
+            Call::Tool { name, .. } | Call::NamedPath { name, .. } => name,
         }
     }
 }
@@ -188,7 +192,7 @@ impl Rule {
                     .iter()
                     .any(|part| pattern.matches_part(part, self.kind)),
             },
-            (Specifier::Path(pattern), Call::Path { path, .. }) => {
+            (Specifier::Path(pattern), Call::Path { path, .. } | Call::NamedPath { path, .. }) => {
                 let (file, stream) = paths::strip_streams(path);
                 !(stream && self.kind == RuleKind::Allow)
                     && (pattern.matches(&file, context, self.kind)

@@ -814,7 +814,7 @@ mod tests {
     /// The keys are in the settings table and in the user-only class, as every `limits.*` is.
     #[test]
     fn the_lookup_limits_are_registered_and_the_users_alone() {
-        use imperium_policy::settings::{agent_settable, user_only_class};
+        use imperium_policy::settings::{agent_settable, user_only};
         for key in [
             "limits.lookup.memory_mb",
             "limits.lookup.processes",
@@ -824,7 +824,7 @@ mod tests {
                 imperium_config::SETTINGS.iter().any(|def| def.key == key),
                 "{key}"
             );
-            assert!(user_only_class(key) && !agent_settable(key), "{key}");
+            assert!(user_only(key) && !agent_settable(key), "{key}");
         }
     }
 
