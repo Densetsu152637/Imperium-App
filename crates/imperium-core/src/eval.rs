@@ -11,6 +11,7 @@
 mod ratio;
 mod record;
 mod replay;
+pub mod suite;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;

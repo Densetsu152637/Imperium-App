@@ -2890,3 +2890,31 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Pinned evaluation suites
+
+A candidate change to a harness package is judged against a suite the user imports
+(`harnesses.suite_import`, the user's own call, by absolute path). The file is TOML:
+
+```toml
+package = "user:consul"      # the package the suite judges
+entry = "main"               # its entry
+# judge = "<model>"          # optional: an LLM judge, used only when named here
+# hosted = true              # allow held-out text to go to a hosted model
+
+[[case]]
+id = "sum"
+text = "What is 2 + 2?"
+split = "visible"            # or "held_out"
+grader = "exact"             # or "contains"
+expect = "4"
+# write = true               # the task writes files: throwaway sandbox only
+```
+
+A malformed file is refused with its line. Importing seals the whole file under the user's Ratio
+key (held-out and visible cases alike), so a plain search of the data folder finds no case text,
+and records the SHA-256 pins of the file, the split and Ratio's built-in canary under
+`[eval.suites."<package>"]` in the user's own configuration. Without a keychain nothing is stored.
+A file that differs from the pinned one is refused until the user removes the pin. The daemon
+never deletes the source file, which still holds the held-out text. `harnesses.suites` lists the
+suites that still match their pins.

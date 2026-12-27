@@ -592,6 +592,16 @@ fn passes_canary(candidate: &Loaded, package: &str) -> bool {
         })
 }
 
+/// The pin of Ratio's built-in canary: a suite pinned against another canary is imported again.
+#[must_use]
+pub fn builtin_canary_pin() -> String {
+    hex_of(&Sha256::digest(format!("{:?}", BuiltinCanary::digest())))
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The interpreter's values are written as JSON by a prepared program; for operations with no
 /// base, any one does.
 fn any_prepared() -> Result<Arc<Prepared>, String> {

@@ -1,8 +1,9 @@
 use super::*;
 
 use imperium_protocol::methods::{
-    HarnessesCheck, HarnessesCheckParams, HarnessesList, HarnessesListParams, HarnessesReplay,
-    HarnessesReplayParams, HarnessesSource, HarnessesSourceParams,
+    HarnessSuiteImport, HarnessSuiteImportParams, HarnessSuites, HarnessSuitesParams,
+    HarnessSuitesResult, HarnessesCheck, HarnessesCheckParams, HarnessesList, HarnessesListParams,
+    HarnessesReplay, HarnessesReplayParams, HarnessesSource, HarnessesSourceParams,
 };
 use imperium_protocol::session::{ScopePin, ScopePinParams, ScopePinResult, ScopeUnpin};
 
@@ -61,6 +62,25 @@ impl Connection {
                             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
                     },
                 )
+            }
+            HarnessSuiteImport::NAME => {
+                call::<HarnessSuiteImport>(c.params.take(), |p: HarnessSuiteImportParams| {
+                    self.user_only("import an evaluation suite")?;
+                    crate::eval_suite::import(
+                        self.state.paths(),
+                        self.state.secrets().as_ref(),
+                        std::path::Path::new(&p.path),
+                    )
+                    .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+                })
+            }
+            HarnessSuites::NAME => {
+                call::<HarnessSuites>(c.params.take(), |_: HarnessSuitesParams| {
+                    self.user_only("see the pinned evaluation suites")?;
+                    crate::eval_suite::list(self.state.paths(), self.state.secrets().as_ref())
+                        .map(|suites| HarnessSuitesResult { suites })
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+                })
             }
             ScopePin::NAME => call::<ScopePin>(c.params.take(), |p| self.pin_scope(&p, true)),
             ScopeUnpin::NAME => call::<ScopeUnpin>(c.params.take(), |p| self.pin_scope(&p, false)),

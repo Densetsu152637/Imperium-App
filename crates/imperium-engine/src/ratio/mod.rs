@@ -114,7 +114,9 @@ pub(crate) use authored::{
 };
 pub(crate) use authored::{CLOSURE_IN_QUESTION, CLOSURE_IN_REPLY, CLOSURE_IN_RESULT};
 pub(crate) use candidates::{BARRED_TOOLS, CANDIDATE_TOOLS};
-pub use candidates::{CandidateDisk, CandidateTargets, Candidates, Evidence, Record};
+pub use candidates::{
+    CandidateDisk, CandidateTargets, Candidates, Evidence, Record, builtin_canary_pin,
+};
 pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION, chain};
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{

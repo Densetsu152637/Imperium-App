@@ -178,3 +178,4 @@ pub fn run_limit_if_asked() {
         ));
     }
 }
+pub use eval::suite as eval_suite;
