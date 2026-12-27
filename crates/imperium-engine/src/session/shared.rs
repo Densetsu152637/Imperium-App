@@ -167,6 +167,28 @@ impl Drop for OpenGate {
 }
 
 impl Shared {
+    /// Counts a model call against the budget gate. Every path that emits `ModelCallCompleted`
+    /// for a call of this session passes here, once.
+    pub(crate) fn count_call(&self, event: &SessionEvent) {
+        // Counted here rather than by a listener, which may lag the next call.
+        if let SessionEvent::ModelCallCompleted {
+            usage, cost_usd, ..
+        } = event
+            && let Some(gate) = &self.budget_gate
+        {
+            gate.used(
+                usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                cost_usd.unwrap_or(0.0),
+            );
+        }
+    }
+
+    /// [`Shared::count_call`], then the event, for the callers that bypass `Agent::emit`.
+    pub(crate) fn emit_counted(&self, agent_id: &str, event: SessionEvent) {
+        self.count_call(&event);
+        self.emitter.emit(agent_id, event);
+    }
+
     /// Whether the user's "for this session" answers cover a call to `tool` on `target`. None
     /// covers a `run_command` call; a tool-wide entry for it is ignored, with a warning logged
     /// once.

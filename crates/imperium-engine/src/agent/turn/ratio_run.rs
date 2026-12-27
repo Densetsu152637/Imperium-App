@@ -351,7 +351,7 @@ impl Agent {
             model_runtime: Arc::clone(&self.shared.runtime),
             holder: self.holder(),
             priority: self.call_priority(),
-            emit: Arc::new(move |event| shared.emitter.emit(&agent_id, event)),
+            emit: Arc::new(move |event| shared.emit_counted(&agent_id, event)),
             // Set by the turn, which owns its cancellation.
             turn_over: Arc::new(|| false),
             effort: Arc::new(move || own_effort.unwrap_or_else(|| session.effort.get())),
