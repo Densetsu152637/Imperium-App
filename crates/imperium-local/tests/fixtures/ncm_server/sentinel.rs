@@ -16,6 +16,9 @@ use super::contract::SENTINEL_LIBRARY;
 const LOAD_LIBRARY_AS_DATAFILE: u32 = 0x0000_0002;
 #[cfg(windows)]
 const ERROR_MOD_NOT_FOUND: i32 = 126;
+/// What Windows Server 2025 reports instead for an absent library loaded as data.
+#[cfg(windows)]
+const ERROR_FILE_NOT_FOUND: i32 = 2;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -34,7 +37,10 @@ pub(super) fn detected_library() -> io::Result<String> {
     let module = unsafe { LoadLibraryExW(name.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE) };
     if module.is_null() {
         let error = io::Error::last_os_error();
-        return if error.raw_os_error() == Some(ERROR_MOD_NOT_FOUND) {
+        return if matches!(
+            error.raw_os_error(),
+            Some(ERROR_MOD_NOT_FOUND | ERROR_FILE_NOT_FOUND)
+        ) {
             Ok("none".into())
         } else {
             Err(error)

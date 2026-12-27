@@ -2199,7 +2199,8 @@ The priority never changes a turn's permission mode.
 On local models unattended turns run one model at a time, oldest first; turns on the loaded
 model run side by side while it has free slots. A turn keeps its place until it ends. Turns on
 hosted models do not wait.
-#### Requests of agent turns (implemented)
+
+### Requests of agent turns (implemented)
 
 What a persistent or project agent asks (a permission, or a question) is also listed in
 `approvals.list`, naming the agent. A turn that answers a message the daemon sent (a review, a
@@ -2211,7 +2212,7 @@ the list; answers are given in the session. A request with a time to expire keep
 up. A bare No to an agent's session is a denial with the comment "declined", so the turn goes on.
 Waiting cards do not survive a restart.
 
-#### Messages to a stopped or busy agent (implemented)
+### Messages to a stopped or busy agent (implemented)
 
 A schedule's run that reaches a stopped or paused agent is recorded as `held`, and one that reaches
 no running agent as `not_delivered` with the reason (`schedules.list` `last_outcome`; `imperium
@@ -2225,6 +2226,7 @@ are never refused, and ordinary sessions have no limit.
 A review or digest runs in a short session of the agent, separate from its conversation. That session carries the agent's role, notes, gathered facts, model, permission profile, budget and labels, is in plan mode with only the review's tools, is not listed with your sessions, does not count as your activity, and is archived when the review ends. The conversation keeps its mode and tools, and your messages do not wait behind a review. Pausing or deleting the agent, turning initiative off, or the review's time limit ends the review session only. A review cut off by a restart is archived and reported as failed, as is one left open by an older release. This replaces the statements above that a review runs in the agent's conversation.
 
 A review that records suggestions adds one short note (at most 1200 characters) to the conversation, delivered with your next message and without a model call: numbered titles with their ids, or ids and a count only after a review that was shown issues or pull requests. The agent reads one with `read_suggestion`.
+
 ## The agent form (implemented)
 
 Adding and editing a persistent agent use the same form, and nothing is sent until Save; leaving
@@ -2248,7 +2250,7 @@ A `[[schedules]]` entry may set `action.workflow` (`name`, `args`, `max_agents`,
 with `action.environment`, in place of a prompt, command or agent message; it runs only a `std`
 package or one of your own.
 
-#### What keeps a shared daemon up for agents (implemented)
+### What keeps a shared daemon up for agents (implemented)
 
 A persistent agent with initiative on, a queued inbox item that may run, or a waiting request with a
 time to expire keeps a shared daemon up; so does an enabled schedule with a next run. A paused agent

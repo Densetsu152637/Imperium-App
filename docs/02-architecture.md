@@ -733,7 +733,6 @@ seconds, answers the local caps with an `unavailable` row when the gateway canno
 a `gap` row when this computer's records of the month and the gateway's differ by more than 2%, and
 is refused (`-32005`) to a paired phone.
 
-
 #### Checkpoint packs
 
 `include_checkpoints` adds the session's checkpoints as thin git bundles, one a repository

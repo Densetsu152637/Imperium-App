@@ -56,6 +56,7 @@ The hosted relay has no domain yet, so only the local network works for now.
 
 - 2026-12-27 PT/4: pairing by link only; typed details removed. Not walked.
 - 2026-12-27 A session handed to a paired server shows as one entry: "Runs on <name>", opening the server's copy to read and answer. Not walked.
+
 ## Persistent agents (Agents tab)
 
 Entry: an agent on the computer with an open suggestion; a phone paired with `--qr --scopes read,approve,resume`.

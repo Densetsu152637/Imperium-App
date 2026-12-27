@@ -4,7 +4,7 @@ Consented, stoppable control of one Windows window through UI Automation. It is 
 its own Cargo workspace, not part of the product build, not wired into live sessions, not installed
 as a plugin. Daemon permission-gate and plugin integration are later work.
 
-```
+```text
 cargo run -p lictor -- "Lictor Fixture Editor"
 ```
 
@@ -38,7 +38,7 @@ apps (`fixtures/`) are ignored unless run on an interactive desktop:
 text is passed as data. `profile/tasks.json` holds 30 recorded tasks with postconditions. With a
 model already served on this machine (nothing is downloaded), after `cargo build --release`:
 
-```
+```text
 target/release/lictor-measure http://127.0.0.1:8080/v1 <model> "<machine>" 3
 ```
 
