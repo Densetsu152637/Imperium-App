@@ -38,7 +38,8 @@ pub(super) fn collect(
     let mut seen = BTreeSet::new();
     let mut named = Vec::new();
     let mut add = |path: &str, name: &str| {
-        if seen.insert(path.to_string()) {
+        // An empty path is an attachment that came from another computer: there is no file.
+        if !path.is_empty() && seen.insert(path.to_string()) {
             named.push(Named {
                 path: path.into(),
                 name: name.into(),

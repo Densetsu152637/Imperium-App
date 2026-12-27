@@ -11,7 +11,7 @@ import { pickFile } from "../daemon/connection";
 import { saveBytes } from "./exportSession";
 import { SIGNATURE_WARNING } from "./signer";
 import { bundleParams, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle, type BundleChoices } from "./sharing";
-import { BinaryList, CheckpointList, SpanList } from "./SharingLists";
+import { BinaryList, CheckpointList, SpanList, TextList } from "./SharingLists";
 
 type Call = <Result>(method: string, params: unknown) => Promise<Result>;
 
@@ -150,6 +150,7 @@ export function ShareDialog({
           ) : (
             <>
               <SpanList spans={spans} keep={choices.keep} busy={busy} onKeep={(id) => choose({ ...choices, keep: toggle(choices.keep, id) })} />
+              <TextList artefacts={artefacts} />
               <BinaryList
                 artefacts={artefacts}
                 chosen={choices.binary}

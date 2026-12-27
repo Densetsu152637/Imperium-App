@@ -25,6 +25,21 @@ export function SpanList({ spans, keep, busy, onKeep }: { spans: RedactionSpan[]
   );
 }
 
+/** Text files that go in, redacted, and whatever else is left out: the user sees each by name. */
+export function TextList({ artefacts }: { artefacts: RedactionArtefact[] }) {
+  const text = artefacts.filter((artefact) => !artefact.binary && !isCheckpointLine(artefact));
+  if (!text.length) return null;
+  return (
+    <ul aria-label="Text files">
+      {text.map((artefact) => (
+        <li key={artefact.name}>
+          <code>{artefact.name}</code>: {artefact.included ? "included, redacted" : `left out: ${artefact.reason ?? ""}`}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Files that are not text: each is left out until the user ticks it. */
 export function BinaryList({ artefacts, chosen, busy, onChoose }: { artefacts: RedactionArtefact[]; chosen: string[]; busy: boolean; onChoose: (name: string) => void }) {
   const binary = artefacts.filter((artefact) => artefact.binary && !isCheckpointLine(artefact));

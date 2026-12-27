@@ -49,8 +49,21 @@ fn kept(event: &AgentEvent) -> bool {
         )
 }
 
+/// Empties the paths of a journal line's attachments. The line was written elsewhere, so a path in
+/// it names no file of this computer's, and sharing the session must not read one by it.
+pub(crate) fn unlink_attachments(line: &mut Value) {
+    if let Some(attachments) = line["event"]
+        .get_mut("attachments")
+        .and_then(Value::as_array_mut)
+    {
+        for attachment in attachments {
+            attachment["path"] = "".into();
+        }
+    }
+}
+
 /// The kept lines of the first `events` journal lines.
-fn kept_lines(raw: &str, events: usize) -> Vec<&str> {
+fn kept_lines(raw: &str, events: usize) -> Vec<String> {
     raw.lines()
         .filter_map(|line| {
             serde_json::from_str::<AgentEvent>(line)
@@ -59,7 +72,11 @@ fn kept_lines(raw: &str, events: usize) -> Vec<&str> {
         })
         .take(events)
         .filter(|(_, event)| kept(event))
-        .map(|(line, _)| line)
+        .filter_map(|(line, _)| {
+            let mut line: Value = serde_json::from_str(line).ok()?;
+            unlink_attachments(&mut line);
+            Some(line.to_string())
+        })
         .collect()
 }
 
@@ -299,5 +316,13 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(kept_lines(&raw, 3).len(), 1);
+    }
+
+    #[test]
+    fn an_imported_attachment_names_no_file_here() {
+        let raw = r#"{"agent_id":"root","event":{"type":"turn_started","text":"x","attachments":[{"id":"a1","name":"a.txt","path":"private.txt","kind":"file","mime":"text/plain","size":1}]}}"#;
+        let lines = kept_lines(raw, 1);
+        assert_eq!(lines.len(), 1);
+        assert!(!lines[0].contains("private.txt"), "{}", lines[0]);
     }
 }
