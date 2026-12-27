@@ -2143,6 +2143,11 @@ mod tests {
             ("session.import", json!({"path": "nope.imperium-session"})),
             ("cas.setup", json!({})),
             ("cas.remove", json!({})),
+            (
+                "signing.pin",
+                json!({"fingerprint": "0".repeat(64), "name": "someone"}),
+            ),
+            ("signing.pins", json!({})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),

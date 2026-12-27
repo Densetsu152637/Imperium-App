@@ -287,3 +287,41 @@ fn a_command_naming_a_scope_store_or_the_keys_is_asked_about() {
         slash(&sessions.join("abc.results/1-grep.txt"))
     )));
 }
+
+/// The names given to other people's signing keys are the user's alone: an agent that could write
+/// them would choose whose name a bundle's signature shows.
+#[tokio::test]
+async fn no_file_tool_writes_the_signing_pins_in_any_mode() {
+    use imperium_api::PermissionMode;
+    use imperium_tools::{Invocation, Workspace};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path());
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let _state = DaemonState::new(paths.clone(), settings, None);
+    let data = paths.data_dir();
+    std::fs::create_dir_all(data).unwrap();
+    let pins = data.join("signing-pins.json");
+    std::fs::write(&pins, "{}").unwrap();
+    let workspace = Workspace::new(data).unwrap();
+    for mode in PermissionMode::ALL {
+        workspace.permissions().set_mode(mode);
+        for (tool, arguments) in [
+            (
+                "write_file",
+                serde_json::json!({"path": "signing-pins.json", "content": "{\"x\":1}"}),
+            ),
+            (
+                "edit_file",
+                serde_json::json!({"path": "signing-pins.json", "old_string": "{}", "new_string": "[]"}),
+            ),
+        ] {
+            let refused = Invocation::parse(tool, &arguments.to_string())
+                .unwrap()
+                .execute(&workspace)
+                .await;
+            assert!(refused.is_err(), "{mode:?} {tool}");
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&pins).unwrap(), "{}");
+}

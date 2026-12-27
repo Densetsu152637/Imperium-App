@@ -91,6 +91,7 @@ mod runtimes;
 mod safe_git;
 mod scheduler;
 mod server;
+mod signing;
 mod skill_records;
 mod state;
 mod suggestions;

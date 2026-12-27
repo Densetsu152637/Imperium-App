@@ -150,8 +150,8 @@ impl Dialer for RelayDialer {
     ) -> BoxFuture<'a, Result<Paired, LinkError>> {
         Box::pin(async move {
             *self.pending() = None;
-            let (Some(noise), Some(offer), Some(account)) =
-                (&request.noise, &request.relay, self.account.load(ACCOUNT))
+            let noise = &request.noise;
+            let (Some(offer), Some(account)) = (&request.relay, self.account.load(ACCOUNT))
             else {
                 return PinnedDialer.pair(request, device).await;
             };

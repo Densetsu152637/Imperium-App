@@ -22,6 +22,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::RedactionError;
+use crate::signing::SIGNING_KEY_SECRET;
 use crate::state::DaemonState;
 
 /// The shortest value searched for: a shorter one would match ordinary text.
@@ -37,7 +38,7 @@ const REMOTE_RELAY_SECRET: &str = "imperium.remote.relay";
 
 /// Every secret with a fixed name that the daemon itself uses. A test collects the workspace's
 /// `*_SECRET` constants and fails when one is missing here.
-pub(super) const FIXED_NAMES: [&str; 9] = [
+pub(super) const FIXED_NAMES: [&str; 10] = [
     CLOUD_KEY_SECRET,
     GITHUB_TOKEN_SECRET,
     REMOTE_TOKEN_SECRET,
@@ -49,6 +50,8 @@ pub(super) const FIXED_NAMES: [&str; 9] = [
     REMOTE_STATE_SECRET,
     REMOTE_RELAY_SECRET,
     POOL_WORKER_SECRET,
+    // This install's bundle signing key.
+    SIGNING_KEY_SECRET,
 ];
 
 /// Tokens the daemon may have been given in its own environment instead of its store.
@@ -115,7 +118,14 @@ impl Known {
         for (name, secret) in names(state, session, mentioned, &remotes)? {
             // The store's error is left out: it is about the store, but it is not ours to vouch for.
             match state.secrets().load(&secret) {
-                Ok(value) => known.add_stored(&name, value.as_deref()),
+                Ok(value) => {
+                    // A session might hold the signing key's bytes in another spelling.
+                    if name == SIGNING_KEY_SECRET {
+                        let hex = value.as_deref().and_then(crate::signing::seed_hex);
+                        known.add_stored(&name, hex.as_deref());
+                    }
+                    known.add_stored(&name, value.as_deref());
+                }
                 Err(_) => return Err(RedactionError::Unreadable(name)),
             }
         }

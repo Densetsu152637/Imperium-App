@@ -3355,4 +3355,6 @@ A file that is not text is listed unticked and ticking it warns that nothing in 
 memory and personal names are left out unless ticked, and every changed choice asks for a new
 preview before the bundle can be made. On a server the made bundle is fetched with
 `session.bundle_read`, saved through the same save dialog as an export and then removed there, and
-*Import session* is not offered.
+*Import session* is not offered. *Sign with my key* signs the bundle. An imported signed session
+shows its signer's fingerprint, or the name pinned to it, and says that a signature identifies who
+produced it and does not make the content safe; *Pin name* names that key.

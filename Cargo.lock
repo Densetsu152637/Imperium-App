@@ -3360,6 +3360,7 @@ dependencies = [
  "notify-rust",
  "rcgen",
  "reqwest",
+ "ring",
  "rustix",
  "rustls",
  "rustls-platform-verifier",

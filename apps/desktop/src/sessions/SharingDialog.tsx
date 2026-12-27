@@ -9,6 +9,7 @@ import { Notice } from "@imperium/ui";
 import { Dialog } from "../components/Dialog";
 import { pickFile } from "../daemon/connection";
 import { saveBytes } from "./exportSession";
+import { SIGNATURE_WARNING } from "./signer";
 import { bundleParams, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle, type BundleChoices } from "./sharing";
 import { BinaryList, CheckpointList, SpanList } from "./SharingLists";
 
@@ -52,6 +53,8 @@ export function ShareDialog({
   const [artefacts, setArtefacts] = useState<RedactionArtefact[]>([]);
   const [tooShort, setTooShort] = useState<string[]>([]);
   const [choices, setChoices] = useState(NO_CHOICES);
+  // Signing changes nothing that was previewed, so it asks for no new preview.
+  const [sign, setSign] = useState(false);
   // The choices the daemon last previewed: only those can be bundled.
   const [previewed, setPreviewed] = useState<string | null>(null);
   const [made, setMade] = useState<SessionBundleResult["file"] | null>(null);
@@ -75,7 +78,7 @@ export function ShareDialog({
   };
   const make = () =>
     run(async () => {
-      const result = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, choices, false));
+      const result = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, choices, false, sign));
       setMade(result.file ?? null);
     });
   const save = (file: NonNullable<SessionBundleResult["file"]>) =>
@@ -138,6 +141,10 @@ export function ShareDialog({
             <input type="checkbox" disabled={busy} checked={choices.checkpoints} onChange={() => choose({ ...choices, checkpoints: !choices.checkpoints })} />{" "}
             Include checkpoints
           </label>
+          <label>
+            <input type="checkbox" disabled={busy} checked={sign} onChange={() => setSign(!sign)} /> Sign with my key
+          </label>
+          {sign && <p className="muted">{SIGNATURE_WARNING}.</p>}
           {spans === null ? (
             <p className="muted">Looking through the session…</p>
           ) : (
@@ -204,7 +211,9 @@ export function ImportDialog({ call, onClose }: { call: Call; onClose: () => voi
           {done.notice && <Notice tone="warning">{done.notice}</Notice>}
         </>
       ) : (
-        <p>A bundle is someone else&apos;s content. It is stored read-only and nothing in it runs.</p>
+        <p>
+          A bundle is someone else&apos;s content. It is stored read-only and nothing in it runs. If it is signed, {SIGNATURE_WARNING}.
+        </p>
       )}
     </Dialog>
   );

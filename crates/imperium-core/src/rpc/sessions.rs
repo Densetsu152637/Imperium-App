@@ -9,6 +9,9 @@ use imperium_protocol::methods::{
 };
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
+use imperium_protocol::methods::{
+    SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
+};
 use imperium_protocol::session::{
     BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
     SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
@@ -211,12 +214,9 @@ impl Connection {
                     let state = Arc::clone(&self.state);
                     async move {
                         admitted?;
-                        blocking(move || {
-                            state
-                                .bundle_session(&params)
-                                .map_err(|error| error.to_string())
-                        })
-                        .await
+                        blocking(move || Ok(state.bundle_session(&params)))
+                            .await?
+                            .map_err(|error| errors::bundle_failure(&error))
                     }
                 },
             ),
@@ -229,6 +229,27 @@ impl Connection {
                     async move { blocking(move || state.import_session(&params)).await }
                 },
             ),
+            // Both gated by name before dispatch, like `session.import`.
+            SigningPin::NAME => {
+                call_later::<SigningPin, _>(c.params.take(), c.later, |params: SigningPinEntry| {
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        blocking(move || state.pin_signer(&params).map(|()| Accepted::default()))
+                            .await
+                    }
+                })
+            }
+            SigningPins::NAME => {
+                call_later::<SigningPins, _>(c.params.take(), c.later, |_: SigningPinsParams| {
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        blocking(move || {
+                            state.signing_pins().map(|pins| SigningPinsResult { pins })
+                        })
+                        .await
+                    }
+                })
+            }
             SessionBundleRead::NAME => call_later::<SessionBundleRead, _>(
                 c.params.take(),
                 c.later,

@@ -12,6 +12,7 @@ import { StatusBadge } from "./StatusBadge";
 import { ToolFailureCounter } from "./ToolFailureCounter";
 import { startedByNote } from "../sessions/agents";
 import { branchNote } from "../sessions/branches";
+import { SignerNote } from "../sessions/SignerNote";
 import { EntryView } from "./SessionEntries";
 import type { SessionPanelProps } from "./SessionPanel";
 
@@ -182,7 +183,9 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
       {archived && (
         <div className="archived-note" role="status">
           <span>
-            {session.summary.imported_from
+            {session.summary.imported_from?.signer ? (
+              <SignerNote signer={session.summary.imported_from.signer} />
+            ) : session.summary.imported_from
               ? "Imported, unsigned: who made this session cannot be checked. It is read-only."
               : "This session is archived: it is not running and keeps its history. Unarchive it to continue."}
           </span>

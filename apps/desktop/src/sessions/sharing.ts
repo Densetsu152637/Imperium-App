@@ -40,7 +40,7 @@ export const checkpointNumber = (name: string): number | null => {
   return found ? Number(found[1]) : null;
 };
 
-export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: boolean): SessionBundleParams => ({
+export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: boolean, sign = false): SessionBundleParams => ({
   session_id: sessionId,
   dry_run: dryRun,
   include_memory: choices.memory,
@@ -49,6 +49,7 @@ export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: 
   keep: choices.keep,
   include_checkpoints: choices.checkpoints,
   checkpoints: choices.checkpoints ? choices.binaryCheckpoints : [],
+  ...(sign ? { sign: true } : {}),
 });
 
 /** Only a finding that merely looks like a secret can be left in the bundle. */

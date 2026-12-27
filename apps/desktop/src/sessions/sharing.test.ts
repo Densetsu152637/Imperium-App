@@ -31,6 +31,7 @@ describe("sharing a session", () => {
     expect(toggle(toggle([], "b"), "b")).toEqual([]);
     expect(bundleParams("s", NO_CHOICES, true)).toMatchObject({ dry_run: true, keep: [], include_memory: false, include_personal: false, include_binary: [] });
     expect(bundleParams("s", { ...NO_CHOICES, binary: ["a.png"] }, false)).toMatchObject({ dry_run: false, include_binary: ["a.png"] });
+    expect(bundleParams("s", NO_CHOICES, false, true)).toMatchObject({ sign: true });
     expect(NO_GUARANTEE).toContain("does not mean");
   });
 
