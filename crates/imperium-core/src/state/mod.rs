@@ -57,6 +57,7 @@ mod effort;
 mod envelopes;
 mod environments;
 mod eval;
+mod evaluate;
 mod extensions;
 pub(crate) mod harness;
 mod isolation;

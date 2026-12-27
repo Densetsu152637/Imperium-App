@@ -150,3 +150,32 @@ fn built_in_and_unoffered_packages_take_no_candidates() {
         assert!(answer.is_err(), "{name}");
     }
 }
+
+#[test]
+fn a_proposed_tool_is_never_run_by_an_evaluation() {
+    let record = Record {
+        version: 1,
+        package: "user:p".into(),
+        tool: "propose_tool".into(),
+        inputs: serde_json::json!({}),
+        base_closure: None,
+        source_hash: None,
+        hypothesis: String::new(),
+        predicted_effect: String::new(),
+        session: String::new(),
+        used: 0,
+        promoted: false,
+    };
+    assert!(trial(&NoTargets, &record).is_err());
+}
+
+#[test]
+fn an_evaluation_answers_once_per_candidate_and_names_only_this_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("k");
+    let candidates = Candidates::open(dir.path().join("e"), &key, "s").unwrap();
+    assert_eq!(candidates.stored_name(1), None);
+    assert_eq!(candidates.evaluation(1), None);
+    candidates.keep_evaluation(1, "totals");
+    assert_eq!(candidates.evaluation(1).as_deref(), Some("totals"));
+}

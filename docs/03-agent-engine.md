@@ -2557,6 +2557,23 @@ evaluation session never has them, and neither does a subagent.
   `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
   `meta.harness` returns.
 
+## Reviewing candidates (implemented in part)
+
+`harnesses.candidates` lists the candidates of an environment (`imperium harness candidates`),
+and `harnesses.evidence` shows one candidate's proposal and its newest evaluation
+(`imperium harness evidence <id>`). Both are the user's own calls: what a model wrote about its
+change is untrusted plain text. A candidate's id is the name of its stored file. The evidence
+has a digest only while the suite pinned for the package is the one it was measured with.
+
+`harnesses.evaluate` (`imperium harness evaluate <id>`) starts the evaluation in the background
+and `harnesses.evaluate_cancel` stops it; one runs at a time. It needs `ratio.enabled`, a pinned
+suite and a `user:` package unchanged since the proposal. Every case is an evaluation session on
+the default model: asks are denied, a write case runs only in a throwaway sandbox, and nothing is
+registered, so no other session runs the candidate. A proposed tool is refused, since it adds an
+effect. A suite's judge is a second session without a harness that must answer exactly `PASS`.
+The model client takes no seed, so the second run is a fresh sample. A run that stops early is
+only logged and leaves no evidence; `meta.evaluate` is told why it stopped.
+
 ## Running evals through the harness (implemented)
 
 `imperium run` runs one task through the real agent loop, against any OpenAI-compatible
@@ -2890,3 +2907,54 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Pinned evaluation suites
+
+A candidate change to a harness package is judged against a suite the user imports
+(`harnesses.suite_import`, the user's own call, by absolute path). The file is TOML:
+
+```toml
+package = "user:consul"      # the package the suite judges
+entry = "main"               # its entry
+# judge = "<model>"          # optional: an LLM judge, used only when named here
+# hosted = true              # allow held-out text to go to a hosted model
+
+[[case]]
+id = "sum"
+text = "What is 2 + 2?"
+split = "visible"            # or "held_out"
+grader = "exact"             # or "contains"
+expect = "4"
+# write = true               # the task writes files: throwaway sandbox only
+```
+
+A malformed file is refused with its line. Importing seals the whole file under the user's Ratio
+key (held-out and visible cases alike), so a plain search of the data folder finds no case text,
+and records the SHA-256 pins of the file, the split and Ratio's built-in canary under
+`[eval.suites."<package>"]` in the user's own configuration. Without a keychain nothing is stored.
+A file that differs from the pinned one is refused until the user removes the pin. The daemon
+never deletes the source file, which still holds the held-out text. `harnesses.suites` lists the
+suites that still match their pins.
+
+## Evaluating a candidate
+
+The evaluator runs the baseline and the candidate over every case of the pinned suite, each case
+in a fresh eval session whose state, caches, journals and tapes are removed when the case ends
+(and at the next daemon start after a crash). It then runs the candidate again with a new seed.
+Grading is `exact` or `contains`, plus the suite's judge when it names one. The record holds
+per-case outcomes, scores with 95 % intervals, tokens, wall time, steps, the canary, the
+behavioral diff and the prediction against the outcome, and no case text or output. A proposer
+sees visible cases and only totals over held-out ones.
+
+Promotion is blocked when the built-in canary fails, a protected region is touched, a tool or an
+effect is added, or the second seed falls outside the interval; uncovered changes are shown for
+the user to decide. Suites with write tasks are refused without a throwaway sandbox, held-out
+text goes to a hosted model only when the suite says `hosted = true`, and an evaluation stops on
+cancellation or at `eval.token_ceiling`. A session nobody attends may propose and evaluate only.
+
+**`meta.evaluate(candidate)`** lets the root agent's selected harness evaluate a candidate that
+its own session proposed, named by that handle; subagents' harnesses and harnesses the model wrote
+cannot, nor can an evaluation's own sessions. It runs the same evaluation as the user's request, so
+one runs at a time and `eval.token_ceiling` bounds it, and a cancelled turn stops it. The program
+gets only the held-out totals, `improved`, the tokens and the time, once per candidate and session.
+Unattended sessions may evaluate.

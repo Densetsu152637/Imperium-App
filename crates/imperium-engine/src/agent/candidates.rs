@@ -43,6 +43,35 @@ impl Agent {
             })
     }
 
+    /// What answers `meta.evaluate` for this agent's harness.
+    pub(super) fn candidate_evaluation(&self) -> Option<crate::ratio::CandidateEvaluation> {
+        if self.fork.is_some() || self.shared.candidates.is_none() {
+            return None;
+        }
+        let shared = Arc::clone(&self.shared);
+        Some(crate::ratio::CandidateEvaluation(Arc::new(
+            move |id| -> crate::ratio::CandidateAnswer {
+                let shared = Arc::clone(&shared);
+                Box::pin(async move {
+                    let candidates = shared.candidates.as_ref().ok_or("candidates are off")?;
+                    if let Some(answer) = candidates.evaluation(id) {
+                        return Ok::<String, String>(answer);
+                    }
+                    let name = candidates
+                        .stored_name(id)
+                        .ok_or("this session proposed no candidate with that handle")?;
+                    let harnesses = shared
+                        .subagent_harnesses
+                        .as_ref()
+                        .ok_or("this session evaluates no candidate")?;
+                    let answer = harnesses.evaluate_candidate(&name).await?;
+                    candidates.keep_evaluation(id, &answer);
+                    Ok(answer)
+                })
+            },
+        )))
+    }
+
     pub(super) fn candidate(&self, tool: &str, arguments: &str) -> Result<String, String> {
         if self.labelled | self.shared.labels_of(&self.id) != 0 {
             return Err(
