@@ -490,8 +490,11 @@ impl Shared {
         let mut block = String::new();
         let mut names = Vec::new();
         // A private entry is read only when it is asked for by name.
-        let found = memory.store.search(text, 5).into_iter();
-        for entry in found.filter(|entry| !entry.private) {
+        let mut pool = memory.store.current();
+        pool.retain(|entry| !entry.private);
+        // A conversation that may read secrets is not sent to the embedding model.
+        let send = self.workspace.permissions().secrecy().is_none();
+        for entry in memory.retrieve(&pool, text, 5, send) {
             let item = format!(
                 "## {} ({})\n{}\n\n",
                 defuse_harness_tags(&entry.name),

@@ -66,6 +66,7 @@ fn start_with(
     Session::spawn(SessionConfig {
         model: Some(common::openai_model("model", url.into())),
         memory: Some(SessionMemory {
+            embedder: None,
             store: Store::new(data),
             settings: MemorySettings {
                 write: MemoryWrite {

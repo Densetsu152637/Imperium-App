@@ -68,7 +68,9 @@ pub(crate) fn memory_search_spec() -> ToolSpec {
         parameters: json!({"type": "object", "properties": {
             "query": {"type": "string"},
             "scope": {"type": "string", "enum": ["all", "global", "environment"], "description": "Where to look; all when left out"},
-            "as_of": {"type": "string", "description": "YYYY-MM-DD: what held on that day, outdated entries marked"}
+            "as_of": {"type": "string", "description": "YYYY-MM-DD: what held on that day, outdated entries marked"},
+            "since": {"type": "string", "description": "YYYY-MM-DD: saved on or after"},
+            "until": {"type": "string", "description": "YYYY-MM-DD: saved on or before"}
         }, "required": ["query"]}),
     }
 }

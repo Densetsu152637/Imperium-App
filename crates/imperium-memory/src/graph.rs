@@ -330,18 +330,6 @@ pub fn current(entries: Vec<Entry>, day: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// Those of `pool` that match `query` by its terms, best first.
-pub fn search(pool: &[Entry], query: &str, limit: usize) -> Vec<Entry> {
-    let mut scored: Vec<(f64, &Entry)> = crate::score(pool, query)
-        .into_iter()
-        .zip(pool)
-        .filter(|(score, _)| *score > 0.0)
-        .collect();
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let chosen = scored.into_iter().take(limit).map(|(_, e)| e.clone());
-    with_contradictions(chosen.collect(), pool)
-}
-
 /// Adds to `chosen` the other side of every `contradicts` pair it holds one side of, right after
 /// it, from `pool` (the entries that hold, so nothing outdated or filtered out comes back).
 pub fn with_contradictions(chosen: Vec<Entry>, pool: &[Entry]) -> Vec<Entry> {

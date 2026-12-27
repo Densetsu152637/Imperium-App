@@ -51,30 +51,46 @@ impl Agent {
             scope: Option<String>,
             #[serde(default)]
             as_of: Option<String>,
+            #[serde(default)]
+            since: Option<String>,
+            #[serde(default)]
+            until: Option<String>,
         }
         let args: Args = parse(arguments)?;
         let memory = self.memory()?;
         let (wanted, alias) = search_scopes(args.scope.as_deref())?;
         let today = imperium_memory::today();
-        let day = match args.as_of.as_deref() {
-            None | Some("") => today.clone(),
+        let dated = |name: &str, text: &Option<String>| match text.as_deref() {
+            None | Some("") => Ok(None),
             Some(text) => graph::date(text)
-                .ok_or_else(|| format!("as_of must be a date as YYYY-MM-DD: {text:?}"))?,
+                .map(Some)
+                .ok_or_else(|| format!("{name} must be a date as YYYY-MM-DD: {text:?}")),
         };
+        let day = dated("as_of", &args.as_of)?.unwrap_or_else(|| today.clone());
+        let since = dated("since", &args.since)?;
+        let until = dated("until", &args.until)?;
         let withhold = self.withholds_private();
         // Private hits are dropped before the count, so they take no public one's place.
         let limit = if withhold { usize::MAX } else { MAX_FOUND };
         // Both scopes together, since a global entry may supersede an environment's.
         let all = both_scopes(memory);
-        let pool = graph::current(all.clone(), &day);
-        let mut found = Vec::new();
-        for scope in [Scope::Environment, Scope::Global] {
-            if !wanted.contains(&scope) {
-                continue;
-            }
-            let pool: Vec<_> = pool.iter().filter(|e| e.scope == scope).cloned().collect();
-            found.extend(graph::search(&pool, &args.query, limit));
-        }
+        let mut pool = graph::current(all.clone(), &day);
+        pool.retain(|entry| {
+            // An entry with no date, as an environment's, is in every range.
+            let saved = entry
+                .meta
+                .valid_from
+                .clone()
+                .or_else(|| graph::date(&entry.created));
+            wanted.contains(&entry.scope)
+                && !(withhold && entry.private)
+                && saved.is_none_or(|saved| {
+                    since.as_ref().is_none_or(|since| saved >= *since)
+                        && until.as_ref().is_none_or(|until| saved <= *until)
+                })
+        });
+        let send = self.shared.workspace.permissions().secrecy().is_none();
+        let mut found = memory.retrieve(&pool, &args.query, limit, send);
         let outdated = graph::outdated(&all, &today);
         // What holds on `as_of` but not today is marked.
         let mark = |entry: &imperium_memory::Entry| {

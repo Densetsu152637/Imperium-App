@@ -1431,6 +1431,9 @@ impl DaemonState {
                         // outside the project, so a read-only session may write it (under the policy).
                         store: Store::new(self.paths.data_dir()),
                         settings: self.settings().memory.clone(),
+                        embedder: self.embedder().map(|embedder| {
+                            embedder as std::sync::Arc<dyn imperium_memory::retrieval::Embedder>
+                        }),
                         // Looked up on each use, so it follows the working folders when they move.
                         environment: placement
                             .environment_id

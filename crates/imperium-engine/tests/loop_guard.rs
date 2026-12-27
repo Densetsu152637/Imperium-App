@@ -310,6 +310,7 @@ async fn different_refused_memory_writes_end_the_turn_blocked_on_approval() {
                 .unwrap();
         }
         let memory = SessionMemory {
+            embedder: None,
             store,
             settings: MemorySettings {
                 write: MemoryWrite {

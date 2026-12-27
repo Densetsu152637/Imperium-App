@@ -477,3 +477,16 @@ Ratio `memory_recall` and `memory_search`; `memory_read`, `imperium memory show`
 a global one in either; a loop of `supersedes` supersedes nothing and is logged. The two sides
 of `contradicts` are returned together. `memory_remember` takes `links`, `valid_until` and
 `keywords`, shown in the permission prompt; a field left out keeps what the entry had.
+
+## Retrieval
+
+Automatic recall and `memory_search` fuse three rankings with reciprocal rank fusion: the term
+score (keywords weighted like the description), exact mentions (names, `applies-to` paths and
+globs, file paths, flags and `code` spans, rarer ones counting more) and, when
+`memory.embedding_model` is set and `memory.cloud` is `allow`, vector similarity. The best hits'
+`depends-on`, `contradicts` and `related` neighbours join them with part of their score.
+
+Private and `share: local-only` entries are never sent to the embedding model, and nothing is
+sent from a conversation that may read secrets. Without a model, or when it fails or takes more
+than three seconds, the other two rankings answer alone. Vectors are cached by content in
+`<data>/memory/vectors.json`. `memory_search` takes `as_of`, `since` and `until`.
