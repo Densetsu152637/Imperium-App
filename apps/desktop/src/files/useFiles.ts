@@ -11,6 +11,14 @@ import type { DaemonClient, SessionState } from "@imperium/client";
 import type { LangCheckResult, LangStatusResult } from "@imperium/protocol";
 import type { Check } from "../editor/lang/builtinChecks.ts";
 import { pausedFound } from "../editor/lang/pausedList.ts";
+import { placeIn } from "../editor/lang/places.ts";
+import { watchLanguage } from "../editor/lang/problemStore.ts";
+import type { Request } from "../editor/lang/extension.ts";
+import { editorDoc, setSessionTabs } from "../editor/tabStore.ts";
+import { withTab } from "../editor/tabs.ts";
+import { appBridge } from "../daemon/userCall.ts";
+import { openAt } from "./openAt.ts";
+import type { ConfigDescribeResult, ConfigEntry } from "@imperium/protocol";
 import type { FileRoot, FilesListResult, FilesBaselineResult, FileStat, FilesStatResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
 
 import {
@@ -47,6 +55,10 @@ export type FilesModel = {
   sessionId: string | null;
   /** The built-in checks of a text (66/E10a), when the daemon is there. */
   check?: Check;
+  /** The session's folders, once read. */
+  roots: FileRoot[] | null;
+  /** The settings, and the app's way to the language servers; none outside the app. */
+  lang: { entries: ConfigEntry[]; request?: Request };
   connected: boolean;
   rootsError: string | null;
   retryRoots(): void;
@@ -186,6 +198,42 @@ export function useFiles({ session, client, active }: { session: SessionState | 
       live = false;
     };
   }, [client, roots]);
+
+  const [entries, setEntries] = useState<ConfigEntry[]>([]);
+  const request = useMemo<Request | undefined>(() => {
+    const bridge = appBridge();
+    if (!bridge.inside) return undefined;
+    return (method, params) => withAttachedDaemon(bridge.invoke)("lang_request", { method, params });
+  }, []);
+  useEffect(() => {
+    let live = true;
+    setEntries([]);
+    client
+      ?.call<ConfigDescribeResult>("config.describe", {})
+      .then((result) => live && setEntries(result.entries))
+      // Unreadable settings leave the language servers off.
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [client, sessionId]);
+  const lang = useMemo(() => ({ entries, request }), [entries, request]);
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
+  useEffect(() => {
+    if (!client) return;
+    // `lang.show_document` opens a tab behind the current one; only a focus the user's own action
+    // allows brings it to the front.
+    return watchLanguage(client, (document) => {
+      const place = placeIn(rootsRef.current ?? [], document.path);
+      const session = sessionRef.current;
+      if (!place || !session) return;
+      const line = document.line == null ? undefined : document.line + 1;
+      if (document.take_focus) return openAt(place.root, place.path, line);
+      const tabs = withTab(editorDoc().sessions[session] ?? [], { ...place, ...(line ? { line } : {}) }, () => true);
+      if (tabs) setSessionTabs(session, tabs);
+    });
+  }, [client]);
 
   /** Reads the file again, showing a loading state when it is not the one already on screen. */
   const read = useCallback(
@@ -374,6 +422,8 @@ export function useFiles({ session, client, active }: { session: SessionState | 
     sessionId,
     connected,
     check,
+    roots,
+    lang,
     rootsError,
     retryRoots: () => setRootsAttempt((n) => n + 1),
     target,

@@ -24,6 +24,8 @@ export type Buffer = {
   theirs?: { text: string; disk: Disk; encoding: string };
   /** The file changed under a saved text and the editor shows the new one; `mine` is the last save. */
   outside?: { mine?: string };
+  /** How often the user saved it: what the language server is told of, never a refresh. */
+  saves?: number;
   lastSaved?: string;
   /** The file was deleted: a save creates it again. */
   gone?: boolean;

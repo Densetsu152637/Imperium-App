@@ -263,6 +263,7 @@ fn main() {
             file_write::files_write,
             file_write::projects_trust,
             file_write::lang_resume,
+            file_write::lang_request,
             file_write::lang_keep_paused,
             file_write::projects_untrust,
             mod_frames::mod_load_trusted,

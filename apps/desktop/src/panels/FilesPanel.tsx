@@ -9,7 +9,7 @@
 // shows its preview beside the source (editor/preview/, plan 66 stage E5).
 
 import { File, FileImage, FileText, FolderOpen, Search } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { SessionFile } from "@imperium/protocol";
 
@@ -20,6 +20,9 @@ import { TabStrip } from "../editor/TabStrip.tsx";
 import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
+import { ProblemsView } from "../editor/lang/ProblemsView.tsx";
+import { langSettings } from "../editor/lang/server.ts";
+import { openAt } from "../files/openAt.ts";
 import { useEditor } from "../editor/useEditor.ts";
 import { useExternal } from "../editor/useExternal.ts";
 import { useSettings } from "../settings/settings";
@@ -76,6 +79,7 @@ export function FilesPanel({ model, client, onNewSession }: { model: FilesModel;
         </Notice>
       )}
       {model.tree.rows.length > 0 && <TreeView tree={model.tree} openKey={model.openKey} onOpen={model.openFromTree} treeRef={tree} idBase={treeId} />}
+      <ProblemsView roots={model.roots ?? []} open={openAt} />
       <TabStrip model={model} />
       <div className="files-open">
         <Body model={model} preview={preview} focusSearch={() => input.current?.focus()} toTree={toTree} />
@@ -174,6 +178,15 @@ function TextContent({
     { reread: model.refresh, baseline: model.baseline },
   );
   const prefs = useEditorDoc().prefs;
+  const rootPath = file?.root.path;
+  const filePath = file?.path;
+  const { entries, request } = model.lang;
+  const server = useMemo(() => {
+    if (!model.sessionId || !request || !rootPath || !filePath) return undefined;
+    const settings = langSettings(entries, filePath);
+    if (!settings.enabled) return undefined;
+    return { sessionId: model.sessionId, path: `${rootPath.replace(/[\\/]$/, "")}/${filePath}`, request, settings };
+  }, [model.sessionId, request, rootPath, filePath, entries]);
   const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
   // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
   const autoSave = prefs.autoSave && editor.dirty && editor.auto;
@@ -196,6 +209,8 @@ function TextContent({
           key={`${model.sessionId}:${file?.root.index ?? 0}:${file?.path ?? ""}`}
           text={editor.text}
           check={model.check}
+          server={server}
+          saved={editor.saves}
           path={file?.path}
           editable={editor.reason === null}
           initial={editor.state}

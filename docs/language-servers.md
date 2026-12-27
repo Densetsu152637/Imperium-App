@@ -86,3 +86,13 @@ the built-in checks of the named file; it starts no server. Arguments: `path`, `
 `read_file` of it would run with nobody asked for the calling agent (so tool hooks on `read_file`
 also hide it). A result from a buffer with unsaved changes says `from_unsaved_buffer: true`.
 Remote sessions get built-in checks only.
+
+## In the editor
+
+With `editor.lang.enabled` the Files editor opens each file with its server through the app's
+`lang_request` command, which passes on only `lang.open`, `change`, `did_save`, `close`,
+`completion` and `hover`, from the app's own page. Changes are sent after a pause of 150, 500 or
+800 ms (by file size), or only on save when the user sets `lint_on = save`. Server problems replace
+the built-in checks and are listed under Problems; hover and documentation Markdown keep no links,
+images or attributes. Edits outside the buffer are dropped. `lang.show_document` opens a background
+tab. Outside the desktop app there are no servers.

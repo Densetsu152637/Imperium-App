@@ -54,6 +54,7 @@ export function useEditor(file: EditorFile, actions: { reread(): void; baseline(
       const result = await writeFile(params, token);
       target.saved = sent;
       target.lastSaved = sent;
+      target.saves = (target.saves ?? 0) + 1;
       target.gone = false;
       target.theirs = undefined;
       target.outside = undefined;
@@ -132,6 +133,7 @@ export function useEditor(file: EditorFile, actions: { reread(): void; baseline(
     outside: buffer.outside,
     gone: buffer.gone === true,
     hash: buffer.theirs?.disk.hash ?? buffer.disk.hash,
+    saves: buffer.saves ?? 0,
     saved: buffer.saved,
     markGone: () => {
       if (buffer.gone) return;

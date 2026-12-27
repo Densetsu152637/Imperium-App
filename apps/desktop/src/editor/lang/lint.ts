@@ -1,6 +1,6 @@
 // The lint view of a file (66/E10a): squiggles, gutter marks and the problem list.
 
-import { linter, lintGutter } from "@codemirror/lint";
+import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
@@ -23,6 +23,7 @@ const colours = EditorView.theme({
   ".cm-diagnostic-hint": { borderLeftColor: "var(--diag-hint)" },
 });
 
-export function lintView(path: string, check: Check | undefined): Extension {
-  return [linter((view) => problemsOf(view.state, path, check), { delay: DELAY_MS }), lintGutter(), problemKeys, colours];
+export function lintView(path: string, check: Check | undefined, server?: () => Diagnostic[] | null): Extension {
+  // A running server's list replaces the built-in checks.
+  return [linter((view) => server?.() ?? problemsOf(view.state, path, check), { delay: DELAY_MS }), lintGutter(), problemKeys, colours];
 }

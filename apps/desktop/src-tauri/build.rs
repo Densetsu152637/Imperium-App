@@ -50,6 +50,7 @@ fn main() {
             "projects_trust",
             "projects_untrust",
             "lang_resume",
+            "lang_request",
             "lang_keep_paused",
             "mod_load_trusted",
             "reveal_file",

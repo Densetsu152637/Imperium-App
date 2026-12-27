@@ -83,3 +83,12 @@ files. **Resume** accepts them and starts the servers again; **Keep paused** clo
 leaves them stopped. Only the desktop app can answer.
 
 After a restart of the app, opening the Files panel of a paused project shows the notice again.
+
+## Language server problems, hover and completion (66/E11)
+
+1. With language servers enabled, open a source file in a trusted project and type an error: within
+   two seconds it is underlined, and fixing it clears it.
+2. Problems below the tree lists the problems of each file; a row opens that file at its line.
+3. Hover a name for its documentation; type `.` and choose a completion.
+4. With servers paused or stopped the last problems show as stale and editing carries on.
+5. With `editor.lang.enabled` off, none of this happens and only the built-in checks show.

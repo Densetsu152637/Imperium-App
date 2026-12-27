@@ -55,7 +55,11 @@ fn app(daemon: &Handle, latch: ModLatch) -> tauri::App<MockRuntime> {
         .register_uri_scheme_protocol(crate::mod_frames::SCHEME, |context, request| {
             crate::mod_frames::serve(context.app_handle(), request)
         })
-        .invoke_handler(tauri::generate_handler![files_write, projects_trust])
+        .invoke_handler(tauri::generate_handler![
+            files_write,
+            projects_trust,
+            lang_request
+        ])
         .build(crate::context())
         .expect("the app builds with the real capability files")
 }
@@ -258,4 +262,40 @@ fn only_the_apps_own_page_trusts_a_project() {
     assert!(lock(&daemon.0.calls).is_empty());
     trust(&main, &page(&main)).unwrap();
     assert_eq!(*lock(&daemon.0.calls), ["mods.list", "projects.trust"]);
+}
+
+#[test]
+fn lang_request_refuses_other_methods_and_mod_frames() {
+    let daemon = Handle::default();
+    let app = app(&daemon, no_policy());
+    let main = window(&app, "main");
+    let send = |origin: &str, method: &str| {
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("origin", origin.parse().unwrap());
+        let request = InvokeRequest {
+            cmd: "lang_request".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(
+                json!({"daemon": TOKEN, "method": method, "params": {}}),
+            ),
+            headers,
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        tauri::test::get_ipc_response(&main, request).is_ok()
+    };
+    assert!(!send("imperium-mod://frame/index.html", "lang.open"));
+    assert!(lock(&daemon.0.calls).is_empty());
+    for method in [
+        "lang.resume",
+        "lang.approve_program",
+        "lang.run_action",
+        "files.write",
+    ] {
+        assert!(!send(&page(&main), method), "{method} was passed on");
+    }
+    assert!(lock(&daemon.0.calls).is_empty());
+    assert!(send(&page(&main), "lang.hover"));
+    assert_eq!(*lock(&daemon.0.calls), ["mods.list", "lang.hover"]);
 }

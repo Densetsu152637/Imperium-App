@@ -16,6 +16,7 @@ import { useEffect, useRef } from "react";
 
 import { PROPERTIES, type Colours } from "../editor/themes/importer.ts";
 import { clampPosition, MARKED_CHARS, markerLabel } from "./content.ts";
+import { serverView, type ServerFile } from "../editor/lang/extension.ts";
 import { lintView } from "../editor/lang/lint.ts";
 import type { Check } from "../editor/lang/builtinChecks.ts";
 
@@ -105,6 +106,8 @@ export function Viewer({
   colours,
   check,
   path,
+  server,
+  saved,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -132,6 +135,10 @@ export function Viewer({
   check?: Check;
   /** The path the check is told, so that `.vscode/` files allow comments; the name by default. */
   path?: string;
+  /** The file's language server, when the settings allow one. */
+  server?: ServerFile;
+  /** Counts the user's own saves; a refresh of the file never counts. */
+  saved?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -179,9 +186,25 @@ export function Viewer({
   }, [colours]);
 
   // Problems are shown for a file worth highlighting.
+  const served = useRef<ReturnType<typeof serverView> | null>(null);
   useEffect(() => {
-    view.current?.dispatch({ effects: lint.reconfigure(highlight ? lintView(path ?? name, check) : []) });
-  }, [name, path, highlight, check]);
+    const link = highlight && server ? serverView(server) : null;
+    served.current = link;
+    view.current?.dispatch({
+      effects: lint.reconfigure(highlight ? [lintView(path ?? name, check, link?.current), link?.extension ?? []] : []),
+    });
+    return () => {
+      // The plugin's end closes the buffer with its server.
+      view.current?.dispatch({ effects: lint.reconfigure([]) });
+    };
+  }, [name, path, highlight, check, server]);
+
+  const lastSaved = useRef(saved);
+  useEffect(() => {
+    if (saved === lastSaved.current) return;
+    lastSaved.current = saved;
+    if (view.current) served.current?.saved(view.current);
+  }, [saved]);
 
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {
