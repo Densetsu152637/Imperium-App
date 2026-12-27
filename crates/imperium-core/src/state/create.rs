@@ -46,6 +46,9 @@ fn auto_allows(
     }
 }
 
+/// What a question nobody answered is answered with.
+const NO_ANSWER: &str = "no answer; take no irreversible step";
+
 impl DaemonState {
     /// The workspace for a session in `project_dir` (plus `folders`) under `runtime`, with the
     /// path grants and permission rules of `environment_id` and the global ones. A remote
@@ -613,6 +616,8 @@ impl DaemonState {
             );
             return;
         }
+        // Read before the lock below: it takes the agents' own locks.
+        let agent = self.agent_card(session, request_id, Vec::new());
         // Held while the card is queued: archiving and deleting take the session out of this map
         // and then take its cards back, so a card is either taken back there or not queued at all.
         let live = self
@@ -627,36 +632,229 @@ impl DaemonState {
             let _ = session.respond(request_id, PermissionDecision::Deny);
             return;
         }
-        let (card, answer) = self.approvals.request_for_session(
-            self,
-            "tool",
-            session.id(),
-            agent_id,
-            format!("{tool} in session {}: {summary}", session.id()),
-        );
+        let summary = format!("{tool} in session {}: {summary}", session.id());
+        let (card, answer) = match agent {
+            Some(card) => {
+                let expires_in = card.expires_in;
+                let queued = self.approvals.request_for_agent(
+                    self,
+                    "tool",
+                    session.id(),
+                    agent_id,
+                    summary,
+                    card,
+                );
+                ((queued.0, expires_in, true), queued.1)
+            }
+            None => {
+                let queued = self.approvals.request_for_session(
+                    self,
+                    "tool",
+                    session.id(),
+                    agent_id,
+                    summary,
+                );
+                ((queued.0, None, false), queued.1)
+            }
+        };
         drop(live);
+        let (card, expires_in, of_agent) = card;
         // Subscribed before the task starts, so a withdrawal from here on is not missed; the task
         // looks for an earlier one itself.
-        let mut events = session.subscribe();
+        let (history, mut events) = session.subscribe_with_history();
+        let answered_already = history.iter().any(|event| {
+            matches!(
+                event.event,
+                SessionEvent::PermissionResolved { request_id: id } if id == request_id
+            )
+        });
         let session = Arc::clone(session);
         let daemon = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::select! {
-                reason = request_withdrawn(&session, &mut events, request_id) => {
-                    // The session no longer waits (a program's time for approvals ran out,
-                    // say): the card goes, and nothing is answered.
-                    daemon.approvals.withdraw(&daemon, card, &reason);
+            if answered_already {
+                daemon
+                    .approvals
+                    .withdraw(&daemon, card, "answered in the session");
+                return;
+            }
+            let mut answer = answer;
+            let mut may_expire = expires_in.is_some();
+            let deadline = tokio::time::sleep(expires_in.unwrap_or_default());
+            tokio::pin!(deadline);
+            let reason = request_withdrawn(&session, &mut events, request_id);
+            tokio::pin!(reason);
+            loop {
+                tokio::select! {
+                    reason = &mut reason => {
+                        // The session no longer waits (answered there, or a program's time for
+                        // approvals ran out): the card goes, and nothing is answered.
+                        daemon.approvals.withdraw(&daemon, card, &reason);
+                    }
+                    answer = &mut answer => {
+                        let comment = daemon.approvals.take_comment(card);
+                        let decision = if matches!(answer, Ok(true)) {
+                            PermissionDecision::Allow
+                        } else {
+                            PermissionDecision::deny_with(comment.unwrap_or_else(|| {
+                                if of_agent && answer.is_ok() {
+                                    "declined".into()
+                                } else {
+                                    "declined in the approvals list, or not answered".into()
+                                }
+                            }))
+                        };
+                        let _ = session.respond(request_id, decision);
+                    }
+                    () = &mut deadline, if may_expire => {
+                        may_expire = false;
+                        // The user steered the turn meanwhile: it waits as an attended one.
+                        if !daemon.approvals.expire(&daemon, card) {
+                            continue;
+                        }
+                        let _ = session
+                            .respond(request_id, PermissionDecision::deny_with("not answered"));
+                    }
                 }
-                answer = answer => {
-                    let decision = if answer.unwrap_or(false) {
-                        PermissionDecision::Allow
-                    } else {
-                        PermissionDecision::deny_with(
-                            "declined in the approvals list, or not answered",
-                        )
-                    };
-                    let _ = session.respond(request_id, decision);
+                return;
+            }
+        });
+    }
+
+    /// The card details for a request of a persistent or project agent's session; `None` for
+    /// any other session. Only a turn nobody waits for gets a time to expire at.
+    fn agent_card(
+        &self,
+        session: &Session,
+        request_id: u64,
+        questions: Vec<imperium_protocol::session::Question>,
+    ) -> Option<crate::approvals::AgentCard> {
+        let identity = self.project_agents.identity(session.id())?;
+        let agent_name = match (&identity.environment_id, &identity.agent_id) {
+            (Some(environment), Some(agent)) => self
+                .environments
+                .get(environment)
+                .and_then(|env| {
+                    env.agents
+                        .iter()
+                        .find(|candidate| &candidate.id == agent)
+                        .map(|found| found.name.clone())
+                })
+                .unwrap_or_else(|| agent.clone()),
+            _ => identity
+                .project
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "project agent".into()),
+        };
+        let review = identity
+            .agent_id
+            .as_deref()
+            .is_some_and(|agent| crate::initiative::initiative_turn(self, agent));
+        let unattended = self
+            .approvals
+            .is_unattended(session.id(), session.turn_message(), review);
+        let minutes = self.settings().initiative.request_expiry_min;
+        Some(crate::approvals::AgentCard {
+            environment_id: identity.environment_id,
+            persistent_agent_id: identity.agent_id,
+            agent_name,
+            request_id,
+            expires_in: (unattended && minutes > 0)
+                .then(|| std::time::Duration::from_secs(minutes.saturating_mul(60))),
+            questions,
+        })
+    }
+
+    /// Queues an agent's questions as a `question` card. The list can only decline it; the
+    /// answers are given in the session, which takes the card back. A session that is no agent's
+    /// gets the recommended answers.
+    pub(crate) fn bridge_questions(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        agent_id: &str,
+        request_id: u64,
+        questions: Vec<imperium_protocol::session::Question>,
+    ) {
+        let Some(card) = self.agent_card(session, request_id, questions.clone()) else {
+            answer_with_recommendations(session, request_id, &questions);
+            return;
+        };
+        let expires_in = card.expires_in;
+        // Shown as plain text by every client; the model wrote it.
+        let summary = format!(
+            "question in session {}: {}",
+            session.id(),
+            questions
+                .first()
+                .map(|question| question.question.as_str())
+                .unwrap_or_default()
+        );
+        let (card, answer) = self.approvals.request_for_agent(
+            self,
+            "question",
+            session.id(),
+            agent_id,
+            summary,
+            card,
+        );
+        let (history, mut events) = session.subscribe_with_history();
+        let answered_already = history.iter().any(|event| {
+            matches!(
+                event.event,
+                SessionEvent::QuestionsAnswered { request_id: id } if id == request_id
+            )
+        });
+        let session = Arc::clone(session);
+        let daemon = Arc::clone(self);
+        let count = questions.len();
+        tokio::spawn(async move {
+            let in_session = async {
+                loop {
+                    match events.recv().await {
+                        Ok(AgentEvent {
+                            event: SessionEvent::QuestionsAnswered { request_id: id },
+                            ..
+                        }) if id == request_id => return,
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
                 }
+            };
+            let no_answer = || {
+                let _ = session.answer(request_id, vec![NO_ANSWER.to_string(); count]);
+            };
+            if answered_already {
+                daemon
+                    .approvals
+                    .withdraw(&daemon, card, "answered in the session");
+                return;
+            }
+            let mut answer = answer;
+            let mut may_expire = expires_in.is_some();
+            let deadline = tokio::time::sleep(expires_in.unwrap_or_default());
+            tokio::pin!(deadline);
+            tokio::pin!(in_session);
+            loop {
+                tokio::select! {
+                    () = &mut in_session => {
+                        daemon.approvals.withdraw(&daemon, card, "answered in the session");
+                    }
+                    // Declined (approving a question is refused), or taken back.
+                    answer = &mut answer => {
+                        if answer.is_ok() {
+                            no_answer();
+                        }
+                    }
+                    () = &mut deadline, if may_expire => {
+                        may_expire = false;
+                        if !daemon.approvals.expire(&daemon, card) {
+                            continue;
+                        }
+                        no_answer();
+                    }
+                }
+                return;
             }
         });
     }
@@ -2059,6 +2257,10 @@ async fn request_withdrawn(
                     },
                 ..
             }) if withdrawn == request_id => return reason,
+            Ok(AgentEvent {
+                event: SessionEvent::PermissionResolved { request_id: id },
+                ..
+            }) if id == request_id => return "answered in the session".to_string(),
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 if session.request_expired(request_id) {

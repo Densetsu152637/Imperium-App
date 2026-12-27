@@ -6,7 +6,7 @@ import type { PanelSpec } from "../../layout/Columns";
 import { localEnabled } from "../../models/localModels";
 import { AgentsPanel } from "../../panels/AgentsPanel";
 import { ApprovalsPanel } from "../../panels/ApprovalsPanel";
-import { waitingApprovals } from "../../sessions/approvals";
+import { waitingItems } from "../../sessions/waiting";
 import { approvalEffects } from "../../sessions/toolEffects";
 import { BrowserPanel } from "../../panels/BrowserPanel";
 import { FilesPanel } from "../../panels/FilesPanel";
@@ -20,12 +20,19 @@ import { WorktreesPanel } from "../../panels/WorktreesPanel";
 import { TerminalPanel } from "../../terminal/TerminalPanel";
 import type { PanelCtx } from "./context";
 
-/** The approvals waiting for the user's answer. */
-export const approvalsPanel = ({ state, workspace }: PanelCtx): PanelSpec => ({
+/** Everything waiting for the user's answer, from every session. The id stays `approvals` so
+ * saved layouts still load. */
+export const approvalsPanel = ({ state, actions, workspace }: PanelCtx): PanelSpec => ({
   id: "approvals",
-  title: `Approvals (${waitingApprovals(state.data.approvals).length})`,
+  title: `Waiting on you (${waitingItems(state.store.sessions, state.data.approvals).length})`,
   body: (
     <ApprovalsPanel
+      items={waitingItems(state.store.sessions, state.data.approvals)}
+      onOpenSession={actions.selectSession}
+      onSessionRespond={actions.respond}
+      onSessionAlwaysAllow={actions.alwaysAllow}
+      onSessionAnswer={actions.answer}
+      toolEffectsOf={state.toolEffectsOf}
       approvals={state.data.approvals}
       onRespond={workspace.respondToApproval}
       onDismiss={workspace.dismissApproval}

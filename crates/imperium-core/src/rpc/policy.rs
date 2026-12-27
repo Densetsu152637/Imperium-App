@@ -1,3 +1,4 @@
+use super::sessions::queue_full_error;
 use super::*;
 use crate::approvals::RespondError;
 
@@ -83,6 +84,14 @@ impl Connection {
                 call::<ProjectMessage>(c.params.take(), |params: ProjectMessageParams| {
                     // A project agent runs on its own: telling it what to do is the user's call.
                     self.user_only_widening(false, "message a project agent")?;
+                    if self
+                        .state
+                        .project_agents()
+                        .get(std::path::Path::new(&params.project))
+                        .is_some_and(|agent| crate::state::queue_full(&agent, None))
+                    {
+                        return Err(queue_full_error());
+                    }
                     Ok(ProjectMessageResult {
                         delivered: self
                             .state
@@ -114,6 +123,28 @@ impl Connection {
                         approval.id == params.id && approval.kind == crate::cas_setup::APPROVAL_KIND
                     }) {
                         self.user_only("answer the maths tool's setup")?;
+                    }
+                    if params.approve
+                        && self
+                            .state
+                            .approvals()
+                            .list()
+                            .iter()
+                            .any(|approval| approval.id == params.id && approval.kind == "question")
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "a question cannot be approved here; answer it in its session, or \
+                             decline it",
+                        ));
+                    }
+                    // What is said with a decline reaches the model: the user's own words.
+                    if let Some(comment) = params
+                        .comment
+                        .filter(|comment| !params.approve && !comment.trim().is_empty())
+                    {
+                        self.user_only_widening(true, "comment on a declined request")?;
+                        self.state.approvals().set_comment(params.id, comment);
                     }
                     // A paired phone may approve or decline a reply, not write its text.
                     if params.text.is_some() && self.allowed.is_some() {
