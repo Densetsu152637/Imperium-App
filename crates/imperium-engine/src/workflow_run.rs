@@ -177,8 +177,9 @@ impl WorkflowGuard {
         None
     }
 
-    /// Counts one agent start, or says which cap refuses it.
-    pub fn admit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
+    /// Takes a place among the agents running at once for one that was counted when it first
+    /// started, such as a child a resumed run takes up again.
+    pub fn readmit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
         if let Some(why) = self.refusal() {
             return Err(why);
         }
@@ -188,7 +189,12 @@ impl WorkflowGuard {
                 (n < limit).then_some(n + 1)
             })
             .map_err(|_| format!("the workflow run already has {limit} agents running at once"))?;
-        let slot = WorkflowSlot(Arc::clone(self));
+        Ok(WorkflowSlot(Arc::clone(self)))
+    }
+
+    /// Counts one agent start, or says which cap refuses it.
+    pub fn admit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
+        let slot = self.readmit()?;
         let max = self.max_agents;
         self.started
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
@@ -329,5 +335,17 @@ impl std::fmt::Debug for WorkflowOffer {
         f.debug_struct("WorkflowOffer")
             .field("ask", &self.ask)
             .finish_non_exhaustive()
+    }
+
+    #[test]
+    fn a_child_taken_up_again_is_not_a_second_start() {
+        let guard = guard(2, 3, 100, 60);
+        guard.restore(0, 3);
+        let first = guard.readmit().expect("counted before the restart");
+        let _second = guard.readmit().expect("counted before the restart");
+        assert!(guard.readmit().is_err(), "the running limit still holds");
+        drop(first);
+        assert!(guard.admit().is_err(), "no new agent may start");
+        assert_eq!(guard.used().1, 3);
     }
 }
