@@ -19,11 +19,13 @@ use ::ratio::candidate::ops::{CheckedBase, OperationContext, PatchContext, dispa
 use ::ratio::candidate::{CandidateId, CandidateStore, Rationale, SessionKey};
 use ::ratio::frame::Scope;
 use ::ratio::host::{HostError, OpFamily, Operation};
-use ::ratio::suite::{BuiltinCanary, CanaryRun, InputKind, LabEntry};
+use ::ratio::overlay::{ApprovedOverlay, Overlay};
+use ::ratio::suite::{BuiltinCanary, CanaryRun, InputKind, LabEntry, LabOverlay};
 use ::ratio::{CancelToken, Labels, Loaded, Prepared, QualifiedName, Registry, StdRegistry, Value};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::Program;
 use super::lock;
 
 /// The candidate tools, as the model names them.
@@ -301,7 +303,7 @@ impl Candidates {
             let id = inputs["id"].as_i64().ok_or("`id` must be an integer")?;
             let operation = operation(tool, vec![("id", Value::int(id))]);
             let prepared = any_prepared()?;
-            let answer = run(&self.store, &operation, &prepared, None, None)?;
+            let answer = run(&self.store, &operation, &prepared, None, None, &|_| {})?;
             let path = u64::try_from(id)
                 .ok()
                 .and_then(|id| lock(&self.ids).get(&id).cloned());
@@ -314,14 +316,21 @@ impl Candidates {
         if tool == "harness_knobs" {
             let base = Base::load(targets, name)?;
             let operation = operation(tool, vec![("name", Value::text(name))]);
-            return run(&self.store, &operation, &base.prepared, Some(&base), None);
+            return run(
+                &self.store,
+                &operation,
+                &base.prepared,
+                Some(&base),
+                None,
+                &|_| {},
+            );
         }
         // Untrusted plain text: only its length and form are checked.
         let hypothesis = text(&inputs, "hypothesis")?.to_owned();
         let predicted_effect = text(&inputs, "predicted_effect")?.to_owned();
         Rationale::new(&hypothesis, &predicted_effect)
             .map_err(|_| "hypothesis and predicted_effect must be short plain text".to_owned())?;
-        let (id, checked) = propose(&self.store, tool, &inputs, targets)?;
+        let (id, checked) = propose(&self.store, tool, &inputs, targets, &|_| {})?;
         let path = self.disk.put(Record {
             version: RECORD_VERSION,
             package: checked.package,
@@ -436,6 +445,7 @@ fn propose(
     tool: &str,
     inputs: &serde_json::Value,
     targets: &dyn CandidateTargets,
+    observe: &dyn Fn(&Loaded),
 ) -> Result<(u64, Checked), String> {
     let name = text(inputs, "name")?;
     let value = |key: &'static str| text(inputs, key).map(|v| (key, Value::text(v)));
@@ -499,6 +509,7 @@ fn propose(
         &prepared,
         base.as_ref(),
         patch.as_ref().map(|(_, version)| version.as_str()),
+        observe,
     )?;
     let id: u64 = answer
         .trim()
@@ -524,10 +535,14 @@ fn run(
     prepared: &Arc<Prepared>,
     base: Option<&Base>,
     patch_version: Option<&str>,
+    observe: &dyn Fn(&Loaded),
 ) -> Result<String, String> {
     let builtin = StdRegistry::embedded();
     let allowed_models = BTreeSet::new();
-    let canary = |candidate: &Loaded| base.is_some_and(|base| passes_canary(candidate, &base.name));
+    let canary = |candidate: &Loaded| {
+        observe(candidate);
+        base.is_some_and(|base| passes_canary(candidate, &base.name, None))
+    };
     let context = OperationContext {
         prepared,
         base: base.map(|base| CheckedBase {
@@ -550,9 +565,145 @@ fn run(
     }
 }
 
+/// A stored proposal as a harness one evaluation can run, and what it changes. Nothing
+/// registers it: no harness name ever resolves to it.
+#[derive(Debug, Clone)]
+pub struct Trial {
+    pub baseline: Program,
+    pub candidate: Program,
+    pub canary_passed: bool,
+    pub behavior_diff: Vec<String>,
+    pub protected_touched: Vec<String>,
+    pub added_effects: Vec<String>,
+    pub uncovered: Vec<String>,
+}
+
+/// Builds the [`Trial`] of `record`, checked again against the package as it is now.
+///
+/// # Errors
+///
+/// A new tool (it adds an effect, so it can never pass the gate), a package that changed since
+/// the proposal, or a proposal that no longer checks.
+pub fn trial(targets: &dyn CandidateTargets, record: &Record) -> Result<Trial, String> {
+    if record.tool == "propose_tool" {
+        return Err("a new tool adds an effect, so it cannot pass the gate".into());
+    }
+    let base = Base::load(targets, &record.package)?;
+    let baseline =
+        super::compile(base.registry.as_ref(), &record.package).map_err(|e| e.to_string())?;
+    let closure = base
+        .program
+        .packages
+        .get(base.index)
+        .ok_or("the package is missing")?
+        .closure_hash_hex();
+    if record.base_closure.as_deref() != Some(closure.as_str()) {
+        return Err("the package changed since this proposal".into());
+    }
+    let mut trial = Trial {
+        candidate: baseline.clone(),
+        baseline,
+        canary_passed: false,
+        behavior_diff: Vec::new(),
+        protected_touched: Vec::new(),
+        added_effects: Vec::new(),
+        uncovered: Vec::new(),
+    };
+    if record.tool == "propose_overlay" {
+        let values = record
+            .inputs
+            .get("values")
+            .ok_or("the proposal has no values")?;
+        let document = serde_json::json!({
+            "package": record.package,
+            "base_closure_hash": closure,
+            "values": values,
+        });
+        let overlay = Overlay::load(&base.program, &document.to_string())
+            .map_err(|e| format!("the overlay no longer fits the package: {e:?}"))?;
+        let loaded = ::ratio::Loader::new(base.registry.as_ref(), &StdRegistry::embedded())
+            .load(&QualifiedName::parse(&record.package).map_err(|e| e.to_string())?);
+        trial.canary_passed = passes_canary(&loaded, &record.package, Some(&overlay));
+        trial.behavior_diff = values
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| format!("tune {name} = {value}"))
+            .collect();
+        let pin = overlay.pin();
+        // The user's request to evaluate approves the pin for the throwaway runs only.
+        let approved = ApprovedOverlay::new(overlay, pin).map_err(|e| format!("{e:?}"))?;
+        trial.candidate.overlay = Some(Arc::new(approved));
+        return Ok(trial);
+    }
+    let patched = Mutex::new(None);
+    let store = Mutex::new(CandidateStore::new(SessionKey::new([0; KEY_BYTES])));
+    let observe = |loaded: &Loaded| {
+        let Ok(program) = super::program::compile_loaded(loaded, &record.package) else {
+            return;
+        };
+        let mut checked = ::ratio::check(loaded);
+        let summary = checked.harness_check(loaded);
+        let diff = ::ratio::lower(loaded, &checked).ok().and_then(|lowered| {
+            let package = lowered
+                .packages
+                .iter()
+                .position(|p| p.name == record.package)?;
+            ::ratio::behavioral_diff::behavioral_diff(
+                base.version(),
+                Version {
+                    program: &lowered,
+                    package,
+                    summary: &summary,
+                },
+            )
+        });
+        let canary = passes_canary(loaded, &record.package, None);
+        *lock(&patched) = Some((program, diff, canary));
+    };
+    let proposed = propose(&store, &record.tool, &record.inputs, targets, &observe);
+    let Some((program, diff, canary)) = lock(&patched).take() else {
+        return Err(proposed
+            .err()
+            .unwrap_or_else(|| "the patch did not build".into()));
+    };
+    trial.canary_passed = canary && proposed.is_ok();
+    match diff {
+        Some(diff) => {
+            trial.behavior_diff = diff
+                .groups
+                .iter()
+                .map(|group| format!("{group:?}"))
+                .chain(diff.tuning.iter().map(|change| format!("{change:?}")))
+                .collect();
+            trial.uncovered = diff.uncovered.iter().map(|u| format!("{u:?}")).collect();
+            trial.protected_touched = diff
+                .lite_removed
+                .iter()
+                .map(|module| format!("lite dialect removed: {module:?}"))
+                .collect();
+        }
+        None => trial.uncovered = vec!["the behavior of this change cannot be compared".into()],
+    }
+    let names = |program: &Program| -> BTreeSet<String> {
+        program
+            .effects
+            .iter()
+            .cloned()
+            .chain(program.tools.iter().map(|t| format!("tool {}", t.name)))
+            .collect()
+    };
+    trial.added_effects = names(&program)
+        .difference(&names(&trial.baseline))
+        .cloned()
+        .collect();
+    trial.candidate = program;
+    Ok(trial)
+}
+
 /// Ratio's built-in canary on a patched package's `main.ratio::main`, which fails closed: a
 /// candidate it cannot run does not pass.
-fn passes_canary(candidate: &Loaded, package: &str) -> bool {
+fn passes_canary(candidate: &Loaded, package: &str, overlay: Option<&Overlay>) -> bool {
     let mut checked = ::ratio::check(candidate);
     let summary = checked.harness_check(candidate);
     let Ok(program) = ::ratio::lower(candidate, &checked) else {
@@ -579,7 +730,10 @@ fn passes_canary(candidate: &Loaded, package: &str) -> bool {
                 package: index,
                 summary: &summary,
             },
-            overlay: None,
+            overlay: overlay.map(|overlay| LabOverlay {
+                overlay,
+                lab_pin: overlay.pin(),
+            }),
             cancel: CancelToken::new(),
         })
         .is_some_and(|evidence| {

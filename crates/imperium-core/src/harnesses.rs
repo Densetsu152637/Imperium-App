@@ -425,6 +425,22 @@ fn shipped_registry() -> Result<MemoryRegistry, String> {
     Ok(registry)
 }
 
+/// The registry an evaluation builds a candidate from: only `user:` packages take candidates.
+pub(crate) struct UserCandidates(pub(crate) PathBuf);
+
+impl imperium_engine::ratio::CandidateTargets for UserCandidates {
+    fn registry(
+        &self,
+        name: &str,
+    ) -> Result<Box<dyn imperium_engine::ratio::lang::Registry>, String> {
+        if !name.starts_with("user:") {
+            return Err(format!("`{name}` takes no candidates"));
+        }
+        let registry = UserRegistry::new(&self.0, None, &Sources::none())?;
+        Ok(Box::new(registry))
+    }
+}
+
 /// The registry a package is compiled from: the package itself when it is a file of its own
 /// root, and every `user:` package, from `<config>/harnesses/<name>/` when the user has that
 /// folder, else the one this build ships. A user's folder replaces the shipped package of its

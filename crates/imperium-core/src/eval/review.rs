@@ -5,14 +5,11 @@
 use imperium_config::{Paths, SecretStore};
 use imperium_engine::ratio::{CandidateDisk, Record as Proposal};
 use imperium_protocol::methods::{
-    HarnessCandidate, HarnessChangeKind, HarnessEvaluateResult, HarnessEvidenceResult,
+    HarnessCandidate, HarnessChangeKind, HarnessEvidenceResult, HarnessSuite,
 };
 
 use super::evaluation::Record;
-
-/// Why `harnesses.evaluate` starts nothing.
-const NO_RUNNER: &str = "nothing was evaluated: this build cannot load a candidate into a harness \
-                         turn, so it cannot run one against its suite";
+use super::suite::Suite;
 
 fn disk(paths: &Paths, environment_id: Option<&str>) -> CandidateDisk {
     CandidateDisk::new(crate::state::protect::candidates_dir(paths, environment_id))
@@ -122,24 +119,20 @@ pub fn evidence(
     Ok(result)
 }
 
-/// The user's request to evaluate a candidate. It checks that there is something to evaluate and
-/// a suite to evaluate it against, then says that no evaluation was started.
+/// What an evaluation of the candidate `id` needs: the proposal and its package's pinned suite.
 ///
 /// # Errors
 ///
 /// No such candidate, or no usable pinned suite for its package.
-pub fn start(
+pub(crate) fn prepare(
     paths: &Paths,
     secrets: &dyn SecretStore,
     environment_id: Option<&str>,
     id: &str,
-) -> Result<HarnessEvaluateResult, String> {
+) -> Result<(Proposal, Suite, HarnessSuite), String> {
     let proposal = find(&disk(paths, environment_id), id)?;
-    super::suite::load(paths, secrets, &proposal.package)?;
-    Ok(HarnessEvaluateResult {
-        started: false,
-        message: Some(NO_RUNNER.into()),
-    })
+    let (suite, pinned) = super::suite::load(paths, secrets, &proposal.package)?;
+    Ok((proposal, suite, pinned))
 }
 
 #[cfg(test)]

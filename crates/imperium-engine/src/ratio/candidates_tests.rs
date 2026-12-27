@@ -150,3 +150,21 @@ fn built_in_and_unoffered_packages_take_no_candidates() {
         assert!(answer.is_err(), "{name}");
     }
 }
+
+#[test]
+fn a_proposed_tool_is_never_run_by_an_evaluation() {
+    let record = Record {
+        version: 1,
+        package: "user:p".into(),
+        tool: "propose_tool".into(),
+        inputs: serde_json::json!({}),
+        base_closure: None,
+        source_hash: None,
+        hypothesis: String::new(),
+        predicted_effect: String::new(),
+        session: String::new(),
+        used: 0,
+        promoted: false,
+    };
+    assert!(trial(&NoTargets, &record).is_err());
+}

@@ -2,7 +2,7 @@ use super::*;
 
 use crate::eval::review;
 use imperium_protocol::methods::{
-    HarnessCandidates, HarnessCandidatesParams, HarnessCandidatesResult, HarnessEvaluate,
+    Accepted, HarnessCandidates, HarnessCandidatesParams, HarnessCandidatesResult, HarnessEvaluate,
     HarnessEvaluateCancel, HarnessEvidence, HarnessSuiteImport, HarnessSuiteImportParams,
     HarnessSuites, HarnessSuitesParams, HarnessSuitesResult, HarnessesCheck, HarnessesCheckParams,
     HarnessesList, HarnessesListParams, HarnessesReplay, HarnessesReplayParams, HarnessesSource,
@@ -109,20 +109,16 @@ impl Connection {
             }),
             HarnessEvaluate::NAME => call::<HarnessEvaluate>(c.params.take(), |p| {
                 self.user_only("evaluate a harness candidate")?;
-                review::start(
-                    self.state.paths(),
-                    self.state.secrets().as_ref(),
-                    p.environment_id.as_deref(),
-                    &p.candidate,
-                )
-                .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+                self.state
+                    .start_evaluation(p.environment_id.as_deref(), &p.candidate)
+                    .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
             }),
-            HarnessEvaluateCancel::NAME => call::<HarnessEvaluateCancel>(c.params.take(), |_| {
+            HarnessEvaluateCancel::NAME => call::<HarnessEvaluateCancel>(c.params.take(), |p| {
                 self.user_only("cancel an evaluation")?;
-                Err(ErrorObject::new(
-                    codes::INVALID_PARAMS,
-                    "no evaluation is running",
-                ))
+                self.state
+                    .cancel_evaluation(&p.candidate)
+                    .map(|()| Accepted::default())
+                    .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
             }),
             ScopePin::NAME => call::<ScopePin>(c.params.take(), |p| self.pin_scope(&p, true)),
             ScopeUnpin::NAME => call::<ScopeUnpin>(c.params.take(), |p| self.pin_scope(&p, false)),

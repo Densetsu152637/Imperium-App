@@ -36,6 +36,8 @@ pub struct ProgramTool {
 /// A package ready to run.
 #[derive(Debug, Clone)]
 pub struct Program {
+    /// Tuned values the root turn runs with: only a candidate being evaluated has any.
+    pub overlay: Option<Arc<::ratio::overlay::ApprovedOverlay>>,
     /// The qualified name (`user:consul`).
     pub name: String,
     /// The `version` of its `meta`, when it has one.
@@ -239,6 +241,14 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
         .map_err(|e| error(name, [format!("not a package name: {e}")]))?;
     let builtin = StdRegistry::embedded();
     let loaded = ::ratio::Loader::new(registry, &builtin).load(&qualified);
+    compile_loaded(&loaded, name)
+}
+
+/// [`compile`] for a package already loaded, as a candidate patch gives one.
+pub(super) fn compile_loaded(
+    loaded: &::ratio::Loaded,
+    name: &str,
+) -> Result<Program, ProgramError> {
     if !loaded.is_clean() {
         let mut problems: Vec<String> =
             loaded.diagnostics.iter().map(ToString::to_string).collect();
@@ -250,7 +260,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
         }
         return Err(error(name, problems));
     }
-    let checked = ::ratio::check(&loaded);
+    let checked = ::ratio::check(loaded);
     if !checked.is_clean() {
         return Err(error(
             name,
@@ -261,7 +271,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
                 .map(ToString::to_string),
         ));
     }
-    let program = ::ratio::lower(&loaded, &checked).map_err(|e| error(name, [e.to_string()]))?;
+    let program = ::ratio::lower(loaded, &checked).map_err(|e| error(name, [e.to_string()]))?;
     let prepared = ::ratio::prepare(&program).map_err(|e| error(name, [e.to_string()]))?;
     let index = program.packages.iter().position(|p| p.name == name);
     let prompts = index
@@ -313,6 +323,7 @@ pub fn compile(registry: &dyn Registry, name: &str) -> Result<Program, ProgramEr
     let task = entry("task");
     let turn_problem = None;
     Ok(Program {
+        overlay: None,
         name: name.to_owned(),
         version,
         hash: package.hash_hex(),

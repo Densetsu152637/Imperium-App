@@ -234,16 +234,30 @@ pub(super) async fn run_taped(
         Some(taped) => taped.host(),
         None => Arc::clone(host) as Arc<dyn Host>,
     };
-    let mut evaluation = ::ratio::evaluate_with(
-        Arc::clone(&program.prepared),
-        entry,
-        vec![value],
-        limits,
-        cancel,
-        &session,
-        evaluated,
-    )
-    .map_err(|e| format!("{}: the turn could not start: {e}", program.name))?;
+    let prepared = Arc::clone(&program.prepared);
+    let started = match &program.overlay {
+        Some(overlay) => ::ratio::evaluate_with_overlay(
+            prepared,
+            entry,
+            vec![value],
+            limits,
+            cancel,
+            &session,
+            evaluated,
+            overlay,
+        ),
+        None => ::ratio::evaluate_with(
+            prepared,
+            entry,
+            vec![value],
+            limits,
+            cancel,
+            &session,
+            evaluated,
+        ),
+    };
+    let mut evaluation =
+        started.map_err(|e| format!("{}: the turn could not start: {e}", program.name))?;
     if let Some(store) = store {
         evaluation = evaluation.with_store(store);
     }

@@ -2565,10 +2565,14 @@ and `harnesses.evidence` shows one candidate's proposal and its newest evaluatio
 change is untrusted plain text. A candidate's id is the name of its stored file. The evidence
 has a digest only while the suite pinned for the package is the one it was measured with.
 
-`harnesses.evaluate` (`imperium harness evaluate <id>`) checks that the candidate and its pinned
-suite exist and then starts nothing: no harness turn can load a candidate yet, so no case can be
-run against it. `harnesses.evaluate_cancel` refuses, since nothing runs. `meta.evaluate` is not
-served either.
+`harnesses.evaluate` (`imperium harness evaluate <id>`) starts the evaluation in the background
+and `harnesses.evaluate_cancel` stops it; one runs at a time. It needs `ratio.enabled`, a pinned
+suite and a `user:` package unchanged since the proposal. Every case is an evaluation session on
+the default model: asks are denied, a write case runs only in a throwaway sandbox, and nothing is
+registered, so no other session runs the candidate. A proposed tool is refused, since it adds an
+effect. A suite's judge is a second session without a harness that must answer exactly `PASS`.
+The model client takes no seed, so the second run is a fresh sample. A run that stops early is
+only logged and leaves no evidence. `meta.evaluate` is not served.
 
 ## Running evals through the harness (implemented)
 
@@ -2948,5 +2952,4 @@ the user to decide. Suites with write tasks are refused without a throwaway sand
 text goes to a hosted model only when the suite says `hosted = true`, and an evaluation stops on
 cancellation or at `eval.token_ceiling`. A session nobody attends may propose and evaluate only.
 
-**Not yet connected:** Imperium cannot load a candidate overlay into a harness turn, so no
-command, panel or `meta.evaluate` call starts an evaluation in this version.
+**Not yet served:** `meta.evaluate`. Only the user starts an evaluation in this version.
