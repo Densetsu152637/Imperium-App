@@ -366,16 +366,7 @@ async fn start(
         return Err(failed("no standard streams".into()));
     };
     let (client, events) = Client::over_stream(stdout, stdin, root);
-    let code = guard::build_code(&data, root, &server.id);
-    let options = if server.id == "rust-analyzer" {
-        json!({
-            "cargo": {"buildScripts": {"enable": code}},
-            "procMacro": {"enable": code},
-            "checkOnSave": code,
-        })
-    } else {
-        Value::Null
-    };
+    let options = initialization_options(&server.id, guard::build_code(&data, root, &server.id));
     let hello = client
         .initialize_with(options)
         .await
@@ -648,6 +639,10 @@ pub(crate) fn did_save(state: &Arc<DaemonState>, file: &LangFileParams) -> Resul
         guard::accept(state.paths().data_dir(), &root, &path)?;
     }
     with_running(state, file, |running, path| {
+        tracing::debug!(
+            watchers = running.client.watching(),
+            "didSave forwarded to a language server"
+        );
         running.client.did_save(path);
         running.client.file_changed(path, 2);
     })
@@ -825,6 +820,35 @@ pub(crate) async fn run_action(
     .unwrap_or_default();
     let edit = action.get("edit").cloned();
     response(state, &params.file, Value::Null, edit, held).await
+}
+
+/// What a server is initialized with. TypeScript's automatic typing acquisition is off: it would run
+/// npm and fetch `@types` packages on its own.
+fn initialization_options(server: &str, build_code: bool) -> Value {
+    match server {
+        "rust-analyzer" => json!({
+            "cargo": {"buildScripts": {"enable": build_code}},
+            "procMacro": {"enable": build_code},
+            "checkOnSave": build_code,
+        }),
+        "typescript" => json!({"disableAutomaticTypingAcquisition": true}),
+        _ => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod initialization_tests {
+    use super::*;
+
+    #[test]
+    fn typescript_fetches_no_types_and_rust_runs_no_build_code_by_default() {
+        let options = initialization_options("typescript", false);
+        assert_eq!(options["disableAutomaticTypingAcquisition"], true);
+        let options = initialization_options("rust-analyzer", false);
+        assert_eq!(options["cargo"]["buildScripts"]["enable"], false);
+        assert_eq!(options["procMacro"]["enable"], false);
+        assert!(initialization_options("gopls", false).is_null());
+    }
 }
 
 #[cfg(test)]

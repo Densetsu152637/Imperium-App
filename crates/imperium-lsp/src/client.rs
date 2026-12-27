@@ -506,6 +506,12 @@ impl Client {
         }
     }
 
+    /// How many file watch registrations the server holds.
+    #[must_use]
+    pub fn watching(&self) -> usize {
+        self.shared.lock().watchers.len()
+    }
+
     pub fn did_save(&self, path: &Path) {
         if self.shared.lock().docs.contains_key(path) {
             self.notify(

@@ -402,10 +402,14 @@ cap unit (`scripts/limited.sh`; see [resource caps](05-tools-and-isolation.md#re
 
 ### Presence end-to-end (`presence-e2e.yml`)
 
+After the pane scenarios the Linux job installs pinned language servers and runs `editor-lint`
+([Language servers](language-servers.md#tested-end-to-end)).
+
 `ci.yml` calls it as its `presence-e2e` job when the change touches any of: in `imperium-core`,
 `app_identity/`, `plugin_records.rs`, `rpc/config.rs`, `server.rs` and `plugin_install.rs`;
 `imperium-extensions`' `plugins.rs` and `plugins/`; `imperium-ipc`; the app's `plugin_approval.rs`, `main.rs`,
-`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); `scripts/ci/presence-e2e/`,
+`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); the editor's files, `imperium-lsp` and
+`imperium-core`'s `lang/` and `rpc/lang.rs`; `scripts/ci/presence-e2e/`,
 `scripts/ci/detect.sh` and `scripts/ci/install-linux-deps.sh`; `presence-e2e.yml` and `ci.yml`; and
 `Cargo.lock`. `scripts/ci/detect.sh` compares the change with its base (the pull request's base,
 the merge group's base or the pushed-over commit) without rename detection, so moving a watched

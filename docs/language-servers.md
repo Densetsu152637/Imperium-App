@@ -134,3 +134,18 @@ when it says `semanticHighlighting`), `on` or `off`. An imported theme colours a
 The app's own colours mark parameters (`--syntax-parameter`), types, keywords, strings and
 comments; other tokens keep the grammar's colours. Themes imported before this version have no
 semantic rules until imported again.
+
+## Automatic typing acquisition
+
+The TypeScript server is started with automatic typing acquisition off: it runs no npm and fetches
+no `@types` packages. Install types in the project yourself.
+
+## Tested end to end
+
+The Linux job of the presence workflow installs rust-analyzer, TypeScript 5.9.3,
+typescript-language-server 5.1.3, vscode-langservers-extracted 4.10.0 and ruff 0.17.6 on the runner
+and runs `editor-lint` (`scripts/ci/presence-e2e/editor_lint.py`) on the release app: an untrusted
+project runs nothing; in a trusted one a type error appears, the `diagnostics` tool returns it, a
+quick fix changes only the buffer and saving formats; an agent's edit of `build.rs` pauses
+rust-analyzer until *Resume*. It records, without judging, tsserver's watch flag, the watch
+registrations and rust-analyzer's peak memory.
