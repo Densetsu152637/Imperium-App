@@ -260,3 +260,12 @@ notifications while open or via periodic background fetch where the OS allows.
   simulator (see [decisions](13-decisions.md), D35).
 - Distribution: Android via GitHub Releases (APK) and Google Play; iOS via TestFlight, then the
   App Store. Both stores need developer accounts and signing keys held as CI secrets.
+
+## Remote access through the relay
+
+`imperium phone away on|off|status` turns remote access on or off, or says which it is. It is
+off by default. Only a command of your own on this computer may call `remote.enable`,
+`remote.disable` or `remote.status`: agents, mods, loopback token holders and paired phones are
+refused, and a server refuses them too. The state is `<data>/remote/state.json`, signed with a
+key in the keychain; a missing, unreadable or badly signed file means off, and no setting or
+environment variable turns it on. This build names no relay host yet, so enabling fails.

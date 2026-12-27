@@ -8,10 +8,12 @@ use imperium_phone_link::{NoiseOffer, PairAddress, PairTrust, PairUri, SpkiPin, 
 use imperium_protocol::methods::Method;
 use imperium_protocol::methods::{
     ConfigDescribe, ConfigDescribeParams, PhoneDevices, PhoneDevicesParams, PhonePair,
-    PhonePairParams, PhonePairResult, PhoneRevoke, PhoneRevokeParams,
+    PhonePairParams, PhonePairResult, PhoneRevoke, PhoneRevokeParams, RemoteDisable, RemoteEnable,
+    RemoteParams, RemoteStatus,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
+use crate::commands::phone::AwayCommand;
 use crate::rpc::{block_on, connect};
 
 /// The setting that holds the address phones are told when `--url` is not given.
@@ -295,6 +297,26 @@ fn address(url: &str) -> Option<std::net::SocketAddr> {
 /// Whether the phone app's URL is on a loopback address.
 fn on_this_computer(url: &str) -> bool {
     address(url).is_some_and(|address| address.ip().is_loopback())
+}
+
+pub(crate) fn away(command: AwayCommand) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let status = match command {
+            AwayCommand::On => client.call::<RemoteEnable>(RemoteParams {}).await?,
+            AwayCommand::Off => client.call::<RemoteDisable>(RemoteParams {}).await?,
+            AwayCommand::Status => client.call::<RemoteStatus>(RemoteParams {}).await?,
+        };
+        if status.on {
+            println!(
+                "Remote access is on, through {}.",
+                status.relay.as_deref().unwrap_or("the relay")
+            );
+        } else {
+            println!("Remote access is off.");
+        }
+        Ok(())
+    })
 }
 
 pub fn devices() -> anyhow::Result<()> {

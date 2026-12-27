@@ -1,5 +1,6 @@
 use super::pull_requests::forbidden;
 use super::*;
+use imperium_protocol::methods::{RemoteDisable, RemoteEnable, RemoteParams, RemoteStatus};
 
 /// The settings that are ways into this machine (the phone listener and the address a pairing QR
 /// code sends a phone to, the OpenAI-compatible API): only the user changes them through `config.set` ([`Connection::user_only`]), and nobody on a
@@ -320,6 +321,21 @@ impl Connection {
             ApiToken::NAME => call::<ApiToken>(c.params.take(), |params| {
                 self.secret_write_gate(params.rotate, "read or rotate the API token")?;
                 crate::openai::token(&self.state, params)
+            }),
+            RemoteEnable::NAME => call::<RemoteEnable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access on")?;
+                crate::remote::enable(&self.state)
+            }),
+            RemoteDisable::NAME => call::<RemoteDisable>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("turn remote access off")?;
+                crate::remote::disable(&self.state)
+            }),
+            RemoteStatus::NAME => call::<RemoteStatus>(c.params.take(), |_: RemoteParams| {
+                self.refuse_on_server("remote access")?;
+                self.user_only("read the state of remote access")?;
+                Ok(crate::remote::status(&self.state))
             }),
             #[cfg(feature = "pool")]
             _ => return self.dispatch_pool(c),

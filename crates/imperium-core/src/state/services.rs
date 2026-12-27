@@ -221,6 +221,10 @@ impl DaemonState {
         Arc::clone(self.scheduler.get_or_init(|| Scheduler::start(self)))
     }
 
+    pub fn remote(&self) -> &crate::remote::Remote {
+        &self.remote
+    }
+
     pub fn devices(&self) -> &Devices {
         &self.devices
     }
