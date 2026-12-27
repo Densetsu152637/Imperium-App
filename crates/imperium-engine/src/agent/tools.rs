@@ -1558,7 +1558,9 @@ impl Agent {
                 if self.fork.is_some() {
                     return finish(false, fork::ask_refusal(&summary));
                 }
-                if decision == Decision::Run {
+                // The hook's demand is the user's to answer: no classifier, session allowance
+                // or pre-approval does it for them.
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
                     decision = Decision::Ask { sticky: false };
                 }
             }
@@ -1653,7 +1655,7 @@ impl Agent {
                             || (floored
                                 && imperium_policy::permissions::user_only_call(kind, &target)),
                         ask_site.clone().map(site_ask),
-                        gated,
+                        gated || hook_asked,
                     )
                     .await
                 && {
@@ -3284,13 +3286,15 @@ impl Agent {
             return finish(false, fork::ask_refusal(&summary));
         }
         let mut decision = decision;
+        let mut hook_asked = false;
         match self.before_tool(tool, &hook_arguments).await {
             Hooked::Run => {}
             Hooked::Ask => {
                 if self.fork.is_some() {
                     return finish(false, fork::ask_refusal(&summary));
                 }
-                if decision == Decision::Run {
+                hook_asked = true;
+                if matches!(decision, Decision::Run | Decision::Ask { .. }) {
                     decision = Decision::Ask { sticky: false };
                 }
             }
@@ -3364,8 +3368,8 @@ impl Agent {
                 return finish(false, refusal);
             }
             if gate != AutoGate::Allowed
-                && let approval = self
-                    .approve_decided(
+                && let (approval, _) = self
+                    .approve_site(
                         tool,
                         &target,
                         &gate.question(&summary),
@@ -3385,6 +3389,8 @@ impl Agent {
                             && (matches!(&target, Target::Path { absolute, .. }
                                 if imperium_policy::permissions::project_extension_file(absolute))
                                 || imperium_policy::permissions::user_only_call(kind, &target)),
+                        None,
+                        hook_asked,
                     )
                     .await
                 && !self.auto_answered(&gate, &approval)

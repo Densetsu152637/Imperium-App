@@ -137,6 +137,17 @@ fn start_with(
     options: SessionOptions,
     extensions: Extensions,
 ) -> Session {
+    start_in(PermissionMode::Full, project, journal, url, options, extensions)
+}
+
+fn start_in(
+    mode: PermissionMode,
+    project: &Path,
+    journal: &Path,
+    url: String,
+    options: SessionOptions,
+    extensions: Extensions,
+) -> Session {
     let ask = |tool: &str, pattern: &str| PermissionRule {
         tool: tool.into(),
         pattern: pattern.into(),
@@ -144,7 +155,7 @@ fn start_with(
     };
     // The second is a program's own question, which `full` mode would answer itself.
     let ask = SharedRules::new(vec![ask("write_file", ASKED), ask("ratio_approval", "")]);
-    let permissions = Permissions::new(SharedRules::default(), ask).with_mode(PermissionMode::Full);
+    let permissions = Permissions::new(SharedRules::default(), ask).with_mode(mode);
     let workspace = Workspace::new(project)
         .unwrap()
         .with_permissions(permissions);
@@ -556,4 +567,79 @@ pub harness turn(turn: Turn) -> Reply
             turn.after
         );
     }
+}
+
+/// A `tool.before` hook's "ask" is the user's to answer each time: allowing the tool for the
+/// session does not answer the hook's next question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_allowance_for_the_session_does_not_answer_a_hooks_question() {
+    let app = Router::new().route(
+        "/before",
+        post(|| async { Json(json!({ "hookSpecificOutput": { "permissionDecision": "ask" } })) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_url = format!("http://{}/before", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let (project, journal, hooks) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let config_dir = hooks.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let extensions = imperium_extensions::load(&Sources {
+        config_dir,
+        project_dir: hooks.path().to_path_buf(),
+        plugin_dirs: Vec::new(),
+        user_plugin_dirs: Vec::new(),
+        disabled_plugins: Vec::new(),
+        hooks: vec![ConfiguredHook {
+            event: "tool.before".into(),
+            matcher: "write_file".into(),
+            command: String::new(),
+            url: Some(hook_url),
+            headers: Default::default(),
+            timeout_s: Some(5),
+        }],
+        server_timeout: Duration::from_secs(5),
+        lazy: true,
+        eager: Vec::new(),
+        downloaded: Vec::new(),
+        allowed: None,
+        skill_gate: imperium_extensions::SkillGate::default(),
+    });
+    let source = r#"meta { name: "writes", version: "0.1.0", description: "hook ask test" }
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let first = tools.call_tool("write_file", json.encode({ path: "b1.txt", content: "x" }))
+  let next = tools.call_tool("write_file", json.encode({ path: "b2.txt", content: "x" }))
+  { text: "done", status: ReplyStatus.done }
+}
+"#;
+    let (url, _) = serve().await;
+    let options = SessionOptions {
+        ratio_harness: Some(Arc::new(profile(source))),
+        ..SessionOptions::default()
+    };
+    let session = start_in(
+        PermissionMode::Default,
+        project.path(),
+        journal.path(),
+        url,
+        options,
+        extensions,
+    );
+    // Both writes ask: `run_turn_answering` fails on fewer or more requests.
+    run_turn_answering(
+        &session,
+        vec![
+            Some(PermissionDecision::AllowForSession),
+            Some(PermissionDecision::Allow),
+        ],
+    )
+    .await;
+    assert_eq!(written(project.path()), ["b1.txt", "b2.txt"]);
 }
