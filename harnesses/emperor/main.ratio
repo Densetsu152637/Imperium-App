@@ -20,10 +20,10 @@ meta {
 // Tests sit with the code they test, except those that run the whole turn: they sit here.
 
 import user:consul {
-  CriticFinding, FALLBACK_WINDOW, PRINCEPS, Review, script_quiet
+  CriticFinding, Review, script_quiet
 }
 import "./checks.ratio" {
-  CHECK_ROUNDS, cites_url, due_needs, ground_answer, look_up, run_checks, setting_on, step_checks, with_checks
+  CHECK_ROUNDS, cites_url, critic_window, due_needs, ground_answer, look_up, run_checks, setting_on, step_checks, with_checks
 }
 import "./changes.ratio" as mod_changes {
   EDIT_TOOLS, read_changes
@@ -182,7 +182,7 @@ pub harness turn(turn: Turn) -> Reply
 {
   let conv = context.main()
   context.append_turn(conv, turn)
-  let window = model.window(PRINCEPS).unwrap_or(FALLBACK_WINDOW)
+  let window = critic_window()
   let max_steps = session.info().max_steps
   var steps = 0
   var failures = 0

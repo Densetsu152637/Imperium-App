@@ -5,7 +5,32 @@
 // Only the backticked command of a `Check:` line is ever run, through `tools.run_command`, so the
 // session's permission rules decide whether it runs.
 
-import user:consul { CriticMethod, Kind, PRINCEPS, Review, consul, on_local, review_budget, shown_critique }
+import user:consul {
+  CriticMethod, FALLBACK_WINDOW, Kind, PRINCEPS, Review, consul, on_local, review_budget, shown_critique
+}
+
+/// The model every Consul call of Emperor asks for: the `consul_model` setting of `user:emperor`,
+/// which only the user's own configuration can set, else Princeps. The name is a model table id,
+/// so `--model-alias` resolves it in a headless run. It is passed as a call override, and
+/// `on_local` and `model.window` are asked about the same name.
+pub fn critic_model() -> ModelRef {
+  if let s = meta.setting("consul_model") {
+    let name = text.trim(s)
+    if name != "" {
+      return ModelRef.Named { id: name }
+    }
+  }
+  PRINCEPS
+}
+
+/// The window Consul's budget is set from: the critic model's, else `FALLBACK_WINDOW`.
+pub fn critic_window() -> Int {
+  let who = critic_model()
+  if let Ok { value } = result(|| model.window(who)) {
+    return value.unwrap_or(FALLBACK_WINDOW)
+  }
+  FALLBACK_WINDOW
+}
 
 /// How many times a failing check sends the final reply back to the model.
 pub const CHECK_ROUNDS = 2
@@ -184,8 +209,9 @@ pub fn cites_url(answer: Untrusted<Str>) -> Bool { re.is_match(r"https?://[^\s)>
 /// Findings become one notice; a failed review changes nothing. Whether there were findings.
 @allow(model_guard)
 pub fn ground_answer(conv: Conversation, answer: Untrusted<Str>, goals: Untrusted<Str>, sources: Untrusted<Str>, window: Int) -> Bool {
-  let light = on_local(PRINCEPS)
-  match result(|| consul(answer, Kind.report, goals, sources: sources, only: [CriticMethod.grounding], light: light) with { budget: review_budget(window), thinking: { off: light } }) {
+  let who = critic_model()
+  let light = on_local(who)
+  match result(|| consul(answer, Kind.report, goals, sources: sources, only: [CriticMethod.grounding], light: light) with { model: who, budget: review_budget(window), thinking: { off: light } }) {
     Ok { value } => {
       if list.is_empty(value.findings) {
         false
