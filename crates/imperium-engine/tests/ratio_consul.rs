@@ -42,7 +42,7 @@ const NAMED: &str = "STAND-IN CRITIC";
 const INLINE: &str = "You are Consul, a critic";
 const BRIEF: &str = "do the job";
 const TAKEN_OVER: &str = "From here you are Consul";
-const FALLBACK: &str = "the critic setting names a harness that cannot be used";
+const FALLBACK: &str = "`user:missing` is not declared: it does not load";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -231,11 +231,15 @@ async fn run(setting: &str, script: Script) -> Seen {
     Seen { requests, events }
 }
 
+/// The root delegates and collects the report: a turn does not wait for its subagents by itself.
 fn delegate() -> Vec<(&'static str, Value)> {
-    vec![(
-        "spawn_agent",
-        json!({"brief": BRIEF, "harness": "std:consul_escalation"}),
-    )]
+    vec![
+        (
+            "spawn_agent",
+            json!({"brief": BRIEF, "harness": "std:consul_escalation"}),
+        ),
+        ("await_tasks", json!({"task_ids": ["t1"]})),
+    ]
 }
 
 impl Seen {
@@ -304,7 +308,7 @@ async fn a_lone_plan_is_critiqued_before_execution() {
         Script {
             root: vec![(
                 "update_plan",
-                json!({"plan": [{"step": "guess", "status": "pending"}]}),
+                json!({"steps": [{"title": "guess", "status": "pending"}]}),
             )],
             sub: Vec::new(),
             verdicts: vec![false],
@@ -351,6 +355,7 @@ async fn an_unusable_critic_setting_falls_back_to_the_inline_one_with_one_warnin
         },
     )
     .await;
-    assert_eq!(seen.fallbacks(), 1, "{:?}", seen.events);
+    // One warning for each run of the harness: the root's turn and the subagent's.
+    assert_eq!(seen.fallbacks(), 2, "{:?}", seen.events);
     assert!(seen.requests.iter().any(|r| r.contains(INLINE)));
 }

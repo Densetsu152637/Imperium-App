@@ -120,7 +120,10 @@ impl Agent {
         let (calls, mut jobs) = tokio::sync::mpsc::unbounded_channel();
         let (turn_cancel, forward) = turn_token(&cancel);
         let watch = Arc::new(self.ratio_watch(&model, turn_cancel.clone()));
+        let bridge = Arc::new(RatioEvents::new(Arc::clone(&self.shared), self.id.clone()));
+        let streamed = bridge.streamed();
         let mut side = self.ratio_side(
+            bridge,
             harness,
             sub,
             &text,
@@ -171,6 +174,7 @@ impl Agent {
             sub,
             (message, spans),
             run,
+            &streamed,
             (cancelled, by_stop),
             stopped,
         )
@@ -258,6 +262,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     fn ratio_side(
         &self,
+        bridge: Arc<RatioEvents>,
         harness: &crate::ratio::Harness,
         sub: Option<&SubagentRatio>,
         text: &str,
@@ -268,7 +273,6 @@ impl Agent {
         history: RatioHistory,
         preamble: crate::turn_message::TurnPreamble,
     ) -> crate::ratio::AgentSide {
-        let bridge = Arc::new(RatioEvents::new(Arc::clone(&self.shared), self.id.clone()));
         let shared = Arc::clone(&self.shared);
         let (own_effort, session) = (self.effort, Arc::clone(&self.shared));
         let agent_id = self.id.clone();
@@ -485,6 +489,7 @@ impl Agent {
         sub: Option<&SubagentRatio>,
         message: (ChatMessage, crate::breakdown::Spans),
         run: crate::ratio::HarnessRun,
+        streamed: &std::sync::Mutex<String>,
         (cancelled, by_stop): (bool, Option<StopCause>),
         stopped: Option<String>,
     ) -> TurnOutcome {
@@ -511,6 +516,13 @@ impl Agent {
         }
         match turn.reply {
             Ok(reply) => {
+                // A reply the program composed itself was never streamed. A labelled one stays
+                // unshown.
+                if reply.labels.is_empty()
+                    && let Some(text) = super::ratio_events::unshown(&lock(streamed), &reply.text)
+                {
+                    self.emit(SessionEvent::TextDelta { text });
+                }
                 self.messages.push(ChatMessage::Assistant {
                     content: Some(reply.text.clone()),
                     tool_calls: Vec::new(),

@@ -954,6 +954,8 @@ fn said(r: Result<Untrusted<ToolResult>>) -> Untrusted<Str> {
 pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {
+  let conv = context.main()
+  context.append_turn(conv, turn)
   let started = said(result(|| tools.call_tool("spawn_agent", json.parse(r"""{"brief": "count", "harness": "user:limits"}"""))))
   { text: "{started}", status: ReplyStatus.done }
 }

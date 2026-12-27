@@ -46,17 +46,45 @@ impl Agent {
 pub(super) struct RatioEvents {
     shared: Arc<Shared>,
     agent: String,
+    /// The text streamed in this turn, so the reply is not shown twice.
+    streamed: Arc<Mutex<String>>,
 }
 
 impl RatioEvents {
     /// The events of `agent`'s harness calls.
     pub(super) fn new(shared: Arc<Shared>, agent: String) -> Self {
-        Self { shared, agent }
+        Self {
+            shared,
+            agent,
+            streamed: Arc::default(),
+        }
     }
+}
+
+impl RatioEvents {
+    /// The handle on what this turn streamed.
+    pub(super) fn streamed(&self) -> Arc<Mutex<String>> {
+        Arc::clone(&self.streamed)
+    }
+}
+
+/// What of a harness's `reply` the streamed text has not shown: nothing when it ends with the
+/// reply, the rest when the reply goes on from it, else the whole reply, set apart.
+pub(super) fn unshown(streamed: &str, reply: &str) -> Option<String> {
+    let (shown, said) = (streamed.trim(), reply.trim());
+    if said.is_empty() || shown.ends_with(said) {
+        return None;
+    }
+    Some(match said.strip_prefix(shown) {
+        _ if shown.is_empty() => reply.to_owned(),
+        Some(rest) => rest.to_owned(),
+        None => format!("\n\n{said}"),
+    })
 }
 
 impl crate::ratio::TextSink for RatioEvents {
     fn delta(&self, text: &str) {
+        lock(&self.streamed).push_str(text);
         self.shared.emitter.emit(
             &self.agent,
             SessionEvent::TextDelta {
@@ -105,5 +133,19 @@ impl crate::ratio::Observer for RatioEvents {
                 labels,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unshown;
+
+    #[test]
+    fn only_what_was_not_streamed_is_shown() {
+        assert_eq!(unshown("done\n", "done"), None);
+        assert_eq!(unshown("anything", "  "), None);
+        assert_eq!(unshown("", "count is 3").as_deref(), Some("count is 3"));
+        assert_eq!(unshown("done", "done\nOpen").as_deref(), Some("\nOpen"));
+        assert_eq!(unshown("draft", "unknown").as_deref(), Some("\n\nunknown"));
     }
 }

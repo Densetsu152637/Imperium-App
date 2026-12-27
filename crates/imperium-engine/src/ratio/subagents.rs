@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use ::ratio::Value;
 use ::ratio::frame::FrameCtx;
 use ::ratio::host::{
     DeniedBy, EffectCtx, HostError, HostFuture, Labelled, Operation, ToolInvocation,
 };
+use ::ratio::{Labels, Value};
 use serde_json::{Map, Value as Json, json};
 
 use super::gate::{Begun, CallOutcome, outcome_of};
@@ -426,6 +426,11 @@ fn typed_report(task: &SubagentTask, report: &Json) -> Result<Value, HostError> 
         message: Labelled::plain(message),
         data: Value::none(),
     };
+    // Ratio decodes the report against the program's type from a `Json` value, nothing else.
+    let decodable = |value: &Json| {
+        Value::json_from_str(&value.to_string(), Labels::default())
+            .map_err(|fault| failed(format!("the report is too large to return ({fault:?})")))
+    };
     let text = report["report"].as_str().unwrap_or_default();
     if report["mismatch"] == json!(true) {
         return match task
@@ -433,7 +438,7 @@ fn typed_report(task: &SubagentTask, report: &Json) -> Result<Value, HostError> 
             .as_ref()
             .and_then(crate::agent::unmatched_report)
         {
-            Some(value) => value_of(&value),
+            Some(value) => decodable(&value),
             None => Err(failed(text.to_owned())),
         };
     }
@@ -441,15 +446,15 @@ fn typed_report(task: &SubagentTask, report: &Json) -> Result<Value, HostError> 
         return Err(failed(format!("the subagent did not finish: {text}")));
     }
     if !report["accepted"].is_null() {
-        return value_of(&report["accepted"]);
+        return decodable(&report["accepted"]);
     }
     let string = task
         .schema
         .as_ref()
         .is_some_and(|schema| schema["type"] == json!("string"));
     match serde_json::from_str::<Json>(text.trim()) {
-        Ok(value) if !string => value_of(&value),
-        _ => Ok(Value::text(text)),
+        Ok(value) if !string => decodable(&value),
+        _ => decodable(&Json::from(text)),
     }
 }
 

@@ -289,9 +289,11 @@ pub harness task(input: TaskInput) -> Report {
   {text: json.stringify(run(args)), ok: true}
 }
 
-fn check_strict(scenario: Str) {
-  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture(scenario)), because: "The strict script fixture and golden")
-  eval.script_tool("read_file", fixture.script)
+fn strict_fixture(scenario: Str) -> host.TraceFixture {
+  trust(json.decode::<host.TraceFixture>(eval.fixture(scenario)), because: "The strict script fixture and golden")
+}
+
+fn check_strict(fixture: host.TraceFixture) {
   for tier in [1, 2, 3] {
     let _ = tools.read_file("tier:{tier}")
     let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
@@ -301,11 +303,15 @@ fn check_strict(scenario: Str) {
 }
 
 test "strict research tiers match the script dispatch schemas" {
-  check_strict("strict")
+  let fixture = strict_fixture("strict")
+  eval.script_tool("read_file", fixture.script)
+  check_strict(fixture)
 }
 
 test "strict blind research tiers match the draft critic dispatch schema" {
-  check_strict("strict-blind")
+  let fixture = strict_fixture("strict-blind")
+  eval.script_tool("read_file", fixture.script)
+  check_strict(fixture)
 }
 
 test "export strict reply schemas" {
