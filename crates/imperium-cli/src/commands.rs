@@ -12,6 +12,7 @@ pub(crate) mod daemon;
 pub(crate) mod direct;
 pub(crate) mod env;
 pub(crate) mod harness;
+pub(crate) mod hooks;
 pub(crate) mod limits;
 pub(crate) mod lookup;
 pub(crate) mod mcp;

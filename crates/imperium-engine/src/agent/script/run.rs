@@ -56,7 +56,7 @@ impl Agent {
             );
         }
         let kind = CallKind::Other { asks: false };
-        let asks = match self.own_tool_rules(name, kind, "run a program") {
+        let mut asks = match self.own_tool_rules(name, kind, "run a program") {
             Ok(asks) => asks,
             Err(refusal) => return self.tool_finished(call, name, false, refusal, None),
         };
@@ -65,7 +65,9 @@ impl Agent {
         // code, which then runs through these same checks. It does not see the calls the
         // program makes; those reach hooks one by one.
         match self.before_tool(name, arguments).await {
-            Hooked::Run => {}
+            // A program's own gate takes no hook allow.
+            Hooked::Run | Hooked::Allowed(_) => {}
+            Hooked::Ask => asks = true,
             Hooked::Blocked(blocked) => {
                 return self.tool_finished(call, name, false, blocked, None);
             }

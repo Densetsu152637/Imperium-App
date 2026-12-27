@@ -18,6 +18,7 @@ mod build_profile;
 mod cloud_endpoint;
 mod endpoints;
 mod environment;
+pub mod hook_approvals;
 mod layers;
 mod limits;
 mod local_models;
