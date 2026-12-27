@@ -40,7 +40,7 @@ const ENTRIES: ConfigEntry[] = [
   entry("context.auto_compact_at", "Compact at", "number", 0.8, 0.8),
   entry("harness.hints", "Ambiguity hints", "bool", true, true, { restart: true }),
   entry("escalation.threshold", "Escalation threshold", "integer", 3, 3),
-  entry("permissions.mode", "Permission mode", "enum", "default", "default", { options: ["ask", "default", "auto", "accept_edits", "plan", "full"] }),
+  entry("permissions.mode", "Permission mode", "enum", "default", "default", { options: ["ask", "default", "auto", "accept_edits", "plan", "dont_ask", "full"] }),
   entry("permissions.accept_edits_commands", "accept_edits runs file commands", "bool", false, false),
 ];
 
@@ -180,7 +180,7 @@ test("the permission mode has the footer's names and descriptions, and a no-op s
   await mode.click();
   const list = page.getByRole("listbox", { name: "Permission mode" });
   const options = list.getByRole("option");
-  const expected = ["Plan only", "Ask every time", "Ask by rules", "Auto", "Accept edits", "Full access"];
+  const expected = ["Plan only", "Don't ask", "Ask every time", "Ask by rules", "Auto", "Accept edits", "Full access"];
   await expect(options).toHaveCount(expected.length);
   for (const [index, name] of expected.entries()) await expect(options.nth(index)).toContainText(name);
   await expect(list.getByRole("option", { name: /Ask by rules/ })).toContainText("Writes and commands ask unless a rule allows them");

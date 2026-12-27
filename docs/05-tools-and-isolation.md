@@ -1641,6 +1641,8 @@ the session summary's `permission_mode`.
 | `dont_ask` (never asks) | as `default` | refused if it would ask | refused if it would ask | refused if they would ask |
 | `full` (full access) | run | run | run | run |
 
+A mode turned off by `permissions.disable_bypass_mode` or `permissions.disable_auto_mode` is refused and not offered by the pickers. An environment file asking for `dont_ask` under the user's `ask` gives `plan`.
+
 In every mode, deny rules refuse first and ask rules ask, every time. "Ask, every call" means
 allow rules and session allowances are ignored (tools an unattended session was
 started with pre-approved still run). Plan mode refuses without asking, whatever the rules
