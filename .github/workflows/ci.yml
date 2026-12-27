@@ -142,6 +142,7 @@ jobs:
           bash scripts/ci/test-experimental-publish.sh
           bash scripts/ci/test-experimental-prepare.sh
           bash scripts/ci/test-experimental-report.sh
+          bash scripts/ci/test-publish-image.sh
 
   # Rust format and clippy fail fast before the test legs start.
   lint:
@@ -439,48 +440,10 @@ jobs:
             run --rm --no-deps imperium imperium config explain endpoints.llamacpp.base_url | tee /tmp/explain
           grep -q 'http://llamacpp:8080/v1' /tmp/explain
           docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml down --volumes --remove-orphans
-      # The image built above, started as an operator starts it, with a token made for this run.
-      - name: Start the server stack
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          set -euo pipefail
-          (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n' > secrets/imperium-remote-token)
-          echo "::add-mask::$(cat secrets/imperium-remote-token)"
-          # The daemon runs as this account, so it can read the token and owns its socket folder.
-          IMPERIUM_UID="$(id -u)"
-          IMPERIUM_GID="$(id -g)"
-          export IMPERIUM_UID IMPERIUM_GID
-          docker compose up --detach --wait --wait-timeout 180
-          container="$(docker compose ps --quiet imperium)"
-          health="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
-          if [ "$health" != healthy ]; then
-            echo "::error::the server is $health, not healthy"
-            exit 1
-          fi
-          if docker compose exec -T imperium touch /usr/x; then
-            echo "::error::/usr is writable in the running server"
-            exit 1
-          fi
-      - name: Server logs
-        if: failure()
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          # Without the token file the stack was never started.
-          if [ -f secrets/imperium-remote-token ]; then docker compose logs --tail 200; fi
-      - name: Stop the server stack
-        if: always()
-        working-directory: deploy/server
-        env:
-          IMPERIUM_IMAGE_TAG: ci
-          COMPOSE_FILE: docker-compose.yml:docker-compose.tls.yml:docker-compose.ci.yml
-        run: |
-          if [ -f secrets/imperium-remote-token ]; then docker compose down --volumes --remove-orphans; fi
+      # The image built above, started as an operator starts it: the same smoke test a release runs
+      # before it pushes (image.yml).
+      - name: Smoke test the server stack
+        run: bash scripts/ci/smoke-server.sh ci dist
 
   # Plugin approval end to end for merge-train pushes and changes touching the presence check.
   presence-e2e:

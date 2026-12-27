@@ -22,7 +22,7 @@ has() { if [ -e "$1" ]; then echo true; else echo false; fi; }
 server_exists="$(has deploy/server/Dockerfile)"
 server_paths='^('
 server_paths+='deploy/server/|crates/|Cargo\.lock|Cargo\.toml|rust-toolchain\.toml|policy/|pets/|'
-server_paths+='runtimes/llama-cpp\.env|runtimes/vllm\.env|scripts/ci/package-cli\.sh|'
+server_paths+='runtimes/llama-cpp\.env|runtimes/vllm\.env|scripts/ci/package-cli\.sh|scripts/ci/smoke-server\.sh|scripts/ci/smoke-model\.py|'
 server_paths+='scripts/ci/install-linux-deps\.sh|scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 server_paths+=')'
 
