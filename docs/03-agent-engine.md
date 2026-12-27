@@ -2800,6 +2800,23 @@ fail. `imperium run` checks the daemon's protocol in the handshake first: a daem
 exit code 4 (`sandbox_unavailable`, "restart or upgrade the daemon") before anything else is
 asked of it, and a result without a `sandbox` block fails the run (`exit_reason` `error`).
 
+### Task-scope evaluation
+
+A run that sets `--flag task_scope=...` also prints a `task_scope` object, counted by the daemon
+from the session's events: `mode`, `prompt_tokens` and `cached_tokens` (every agent),
+`compactions`, `peak_context` and `p95_context` (the root agent's prompt sizes, nearest rank),
+`recalls`, `refetches`, `culled_calls` and `fallbacks` by reason. A re-fetch is a read or search
+the root agent repeats, with the same arguments, after material left its conversation
+(compaction, an ejected scope or a cull), so it is counted the same way with scopes off.
+
+`scripts/eval/task-scope/` holds the suite (`suite.json`, written by `generate.mjs`: 120 short
+items and long sessions of 150 files) and `pair.mjs`, which runs every entry with scopes off and
+on through `imperium run` against one endpoint and prints the paired token reduction, the score
+difference in points and its noise bound (95 % half-width of the paired difference). A run under
+100 paired items, or a bound over 2 points, is `unproven`; an arm that did not run is listed as
+not run. Long sessions are judged against the on/off ratios given in `--targets`. Run one model
+at a time on an idle machine.
+
 ### Harness variants
 
 A variant is a TOML file, `<config>/harness-variants/<name>.toml` or any path, that changes what
@@ -2844,7 +2861,8 @@ saved to a file; unlike `harness.result_spill` it is off unless asked for, so ev
 comparable with earlier baselines) and
 `parallel_reads` (0 to 8, default 0 for evals: `harness.parallel_reads`, see
 [parallel reads](#parallel-reads-implemented); unlike a session's default of 4, off unless a run
-asks for it). An
+asks for it), and `task_scope` (`on`, `off`, `auto`, default `off`; `auto` is on with
+`--local`: `harness.task_scope`, see [task-scope evaluation](#task-scope-evaluation)). An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 
