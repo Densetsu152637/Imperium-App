@@ -48,7 +48,7 @@ impl Cancel {
         self.0.load(Ordering::SeqCst)
     }
 
-    fn check(&self) -> Result<(), ToolError> {
+    pub(crate) fn check(&self) -> Result<(), ToolError> {
         if self.is_set() {
             return Err(ToolError::Io("the search was stopped".into()));
         }
