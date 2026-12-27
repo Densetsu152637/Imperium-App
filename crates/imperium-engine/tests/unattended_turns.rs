@@ -9,7 +9,7 @@ use std::time::Duration;
 use imperium_api::{Load, LoadView};
 use imperium_engine::{ResolvedModel, Session, SessionConfig, TurnTicket, UnattendedTurns};
 use imperium_models::Endpoint;
-use imperium_protocol::session::{PauseCause, SendMode, SessionEvent, TurnPriority};
+use imperium_protocol::session::{AgentEvent, PauseCause, SendMode, SessionEvent, TurnPriority};
 use imperium_tools::Workspace;
 
 #[derive(Debug)]
@@ -37,11 +37,9 @@ impl UnattendedTurns for Host {
     }
 }
 
-#[tokio::test]
-async fn a_user_message_raises_a_paused_unattended_turn() {
-    let dir = tempfile::tempdir().unwrap();
+fn start(dir: &std::path::Path) -> Session {
     // Nothing answers at the endpoint: the turn waits before its first call.
-    let session = Session::spawn(SessionConfig {
+    Session::spawn(SessionConfig {
         model: Some(ResolvedModel {
             spec: "llamacpp:q".into(),
             endpoint: Endpoint {
@@ -57,11 +55,17 @@ async fn a_user_message_raises_a_paused_unattended_turn() {
         }),
         ..common::session_config(
             "unattended-1".into(),
-            Workspace::new(dir.path()).unwrap(),
-            dir.path().join(".journal.jsonl"),
+            Workspace::new(dir).unwrap(),
+            dir.join(".journal.jsonl"),
         )
     })
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_user_message_raises_a_paused_unattended_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
     session.set_unattended_turns(Arc::new(Host));
     let mut events = session.subscribe();
     session.send_unattended("review the notes".into()).unwrap();
@@ -89,4 +93,44 @@ async fn a_user_message_raises_a_paused_unattended_turn() {
         .await
         .expect("the user's message ends the wait");
     assert_eq!(session.turn_priority(), TurnPriority::User);
+}
+
+/// The first of the turn pausing for load (`true`) or failing at the dead endpoint (`false`).
+async fn pauses(events: &mut tokio::sync::broadcast::Receiver<AgentEvent>) -> bool {
+    let first = async {
+        loop {
+            match events.recv().await.unwrap().event {
+                SessionEvent::Paused {
+                    cause: PauseCause::Load,
+                    ..
+                } => break true,
+                SessionEvent::TurnFailed { .. } => break false,
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), first)
+        .await
+        .expect("the turn pauses or ends")
+}
+
+#[tokio::test]
+async fn a_user_turn_does_not_give_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    session.set_unattended_turns(Arc::new(Host));
+    let mut events = session.subscribe();
+    session.send("hello".into()).unwrap();
+    assert!(!pauses(&mut events).await);
+}
+
+#[tokio::test]
+async fn every_turn_of_a_scheduled_session_is_unattended() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = start(dir.path());
+    session.set_unattended_turns(Arc::new(Host));
+    session.set_always_unattended();
+    let mut events = session.subscribe();
+    session.send("the scheduled prompt".into()).unwrap();
+    assert!(pauses(&mut events).await);
 }
