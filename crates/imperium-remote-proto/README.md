@@ -120,6 +120,11 @@ are relay state, not part of the crate.
   `flag (1: 0x01 more, 0x00 last) || up to 65 518 bytes`, one Noise transport message each, one
   `data` frame each. Noise's implicit nonces make a flipped, dropped, reordered or replayed
   message fail; the first failure poisons the `Channel`, and the caller closes the peer.
+- Padding (optional, off by default, `Channel::set_padding`): a sender may use flag `0x02`
+  (more) or `0x03` (last), then the payload length (`u16`, big-endian), up to 65 516 bytes of
+  payload and zeros, so each transport message is a multiple of 256 bytes or 65 535. Every
+  receiver accepts both forms in one session. A length past the chunk, or any other flag, closes
+  the channel. It hides exact sizes only, not timing or counts.
 
 ## Limits
 
