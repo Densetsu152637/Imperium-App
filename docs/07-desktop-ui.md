@@ -2532,10 +2532,18 @@ name) and where it is:
   the message's notice.
 - **PDFs**: the text is extracted (the `pdf-extract` crate) and included, up to 100,000
   characters with a truncation marker; for a vision model the JPEG page images embedded in the
-  PDF (what scanned pages usually are) go along as images, up to eight. For a model without
-  vision, a PDF with no text layer has those page images described like an image. Pages that
-  are drawn rather than embedded are not rendered to images: there is no PDF renderer in the
-  build, so a scan whose pages are not embedded JPEGs is reported as unreadable.
+  PDF (what scanned pages usually are) go along as images. A page with neither extractable
+  text nor an embedded JPEG is drawn to a PNG (the `hayro` crate, no system library), so
+  scans in other encodings and drawn-only pages are seen too. Up to eight images per file,
+  JPEGs and drawn pages together, in page order. For a model without vision, a PDF with no
+  text layer has those images described like an image.
+- **Limits on drawing.** A PDF is untrusted and the renderer cannot be interrupted, so pages
+  are drawn in a child process (the `imperium` program started again) held to 768 MiB of
+  memory by a cap unit and stopped after 10 seconds for the file; pages finished by then are
+  kept. A drawn page's longest side is at most 1568 pixels (small pages are enlarged at most
+  three times) and its PNG under 5 MB; a page declaring a size no page has, or coming out
+  blank, is skipped. When drawing fails, the attachment keeps its text block and any JPEG
+  images.
 - **Text files** (UTF-8 without NUL bytes) are included up to 100 KiB, cut at a character
   boundary with a marker naming how much was left out and the path to read the rest from.
 - **Anything else** is a path the agent reads with its tools.

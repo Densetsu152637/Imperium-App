@@ -21,6 +21,7 @@ imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-client = { version = "0.2.0", path = "../imperium-client" }
 imperium-config = { version = "0.2.0", path = "../imperium-config" }
 imperium-limits = { version = "0.2.0", path = "../imperium-limits" }
+imperium-media = { version = "0.2.0", path = "../imperium-media" }
 imperium-local = { version = "0.2.0", path = "../imperium-local" }
 imperium-memory = { version = "0.2.0", path = "../imperium-memory" }
 imperium-pets = { version = "0.2.0", path = "../imperium-pets" }
