@@ -29,6 +29,7 @@ use imperium_protocol::methods::{
     SessionEvalResult, SessionEvalResultParams, SessionPromptPreview, SessionSend,
     SessionSendParams,
 };
+use imperium_protocol::methods::{LookupInstall, LookupInstallParams};
 use imperium_protocol::session::{
     AgentEvent, Plan, ROOT_AGENT, SESSION_EVENT, SessionEvent, SessionEventParams,
 };
@@ -425,10 +426,8 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
-    if args.escalation.is_some() || args.fetch_lookup_packs || args.suite.is_some() {
-        anyhow::bail!(
-            "--escalation, --fetch-lookup-packs and --suite are not available in this build"
-        );
+    if args.escalation.is_some() || args.suite.is_some() {
+        anyhow::bail!("--escalation and --suite are not available in this build");
     }
     if matches!(
         args.permission_mode,
@@ -461,6 +460,13 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         }
         None => None,
     };
+    // The only time a headless run downloads: the user asked for it with the flag.
+    if args.fetch_lookup_packs && !printing {
+        client
+            .call::<LookupInstall>(LookupInstallParams::default())
+            .await
+            .context("could not fetch the lookup packs")?;
+    }
     let params = SessionEvalCreateParams {
         environment_id: None,
         project_dir,

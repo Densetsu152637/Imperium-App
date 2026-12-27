@@ -3053,6 +3053,43 @@ environment folder and none of the launcher's environment.
   `available()` opens the profile; `launch()` returns the launcher's command line and fails
   closed. The only `unsafe` code is in `imperium-ipc`.
 
+#### The calculator's environment (implemented; not yet usable on any platform)
+
+`imperium cas setup [--yes]`, `status` and `remove` manage `<data>/runtimes/cas`. Setup first shows
+the size, the sources and the folder, and runs and downloads nothing before a yes (`--yes`, or `y`
+at a terminal). It downloads the `uv` release pinned in `runtimes/cas.env`, checks its SHA-256 and
+runs `uv sync --frozen --no-build --no-dev` with an environment built from an allow-list (proxy and
+certificate variables; on Windows also the system and temporary folders). The environment is
+`<digest>/{project,python,venv}`, the digest over the lock, the Python version, the `uv` version and
+the platform; new calculator code alone rewrites `project/` without a download. Under the base
+interpreter it writes `imperium_cas.pth` and the lock probe file `imperium-cas-probe`, on Windows
+grants the CAS AppContainer read and execute on that folder, and writes `managed.json` last. A
+failure removes the folder. `runtimes/cas.env` carries no `uv` digests yet, so setup refuses on
+every platform until they are filled in from the release's `.sha256` files.
+
+#### Consent in the app
+
+The first attended local session created over the user's own connection, with the calculator
+never set up or answered, raises one `builtin.setup` approval naming the size, source and folder.
+Phone, token, agent and server connections and headless, background, scheduled, remote and
+evaluation sessions never raise it, a session whose rules or profile remove `cas` raises none, and
+only the user answers it. A no is recorded; Remove forgets it. `cas.state`, `cas.setup` and
+`cas.remove` (the last two user only) serve Settings -> Agents. A setup waits for another process
+holding `setup.lock`; a failure or interruption is kept and shown until a retry or removal. An
+approved environment that is out of date is rebuilt in the background when such a session starts,
+with a notice.
+
+#### The `cas` tool (implemented; offered only over a set-up environment)
+
+One tool, `cas` (`function`: one of eleven, `args`), runs one calculation per call with the base
+interpreter of that environment inside the CAS confinement, always with `--outer`. It reads only, so
+it asks for no approval; deny rules and agent profiles still refuse it, and `tools.cas.enabled`
+turns it off. A session is offered it when the environment is ready, the sandbox is available and
+one `status` run inside it reports every protection; otherwise the session is told why, or, when
+nothing is set up, `imperium cas status` says so. Evaluation sessions and remote machines are not
+offered it. `crates/imperium-tools/src/cas_functions.json` is the package's own function listing,
+checked in CI.
+
 ### Programs (`run_script`): the interpreter worker (implemented in part)
 
 Code mode is **not reachable yet**: there is no
@@ -3567,3 +3604,29 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## The `lookup` confinement profile
+
+A second fixed profile beside the CAS one, for the reference lookup server. It runs one program,
+the daemon's own binary, which may read itself and the packs folder. It starts no other process
+and has no network, no home folder and none of the launcher's environment. Where the sandbox
+cannot be built the launch is refused with the reason; nothing runs unconfined.
+
+- Linux: bubblewrap as for CAS, plus a seccomp filter refusing `fork`, `vfork` and every `clone`
+  that does not make a thread (`clone3` answers `ENOSYS`).
+- macOS: the Seatbelt profile without `process-fork`, allowing `process-exec` of that binary only.
+- Windows: `imperium-core confine --profile lookup` runs it in the AppContainer
+  `Imperium.Lookup` with the inherited standard streams, no broker and no workers, in a job
+  limited to one process.
+
+## Lookup pack store
+
+The offline reference packs live on the daemon's computer in `<data>/lookup/packs/<pack>/<version>/`, each with its licence file. The lock file `packs/lookup.lock` is compiled into the daemon and is the only source of addresses, sizes and hashes. `lookup.install` and `lookup.remove` are the user's own calls (CLI: `imperium lookup`); the daemon fetches nothing by itself, and a headless run only with `--fetch-lookup-packs`.
+
+A download is HTTPS only, to the lock's host or a listed redirect host, capped at the pinned size, resumed with a range request after an interruption, and moved into place only when pack and licence have their pinned SHA-256. Pending entries and share-alike entries without `licence_cleared` are not installable. A non-core pack needs its licence accepted. A removed core pack is not fetched again unless named. The packs may use 1500 MB.
+
+The daemon records each pack's hash, size, modification time and last full hash in `<data>/lookup/state.json`; the reference server is told to check the hash when size or time differ, after an update and after seven days.
+
+### The built-in reference server
+
+`imperium_lookup` is not an `[mcp.servers]` entry. With `mcp.builtin.lookup.enabled` (off by default) the daemon adds it to a session's servers: its own program, under the lookup confinement and in a `lookup` cap unit. If no pack is installed, or confinement or a cap unit is unavailable, the session starts without it and one notice says why. Only installed core packs are served. The daemon hashes a pack itself when its size or time changed, after an update and after seven days, and leaves a changed one out. `mcp.list` shows it as built in with its state. The name is refused from user, environment and project configuration and from plugins.

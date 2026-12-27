@@ -199,6 +199,22 @@ pub fn grant_read_execute(container: &AppContainer, root: &Path) -> io::Result<(
             ),
         ));
     }
+    grant(container, root)
+}
+
+/// [`grant_read_execute`] for one file (a program a container is to run).
+pub fn grant_read_execute_file(container: &AppContainer, file: &Path) -> io::Result<()> {
+    if !file.is_absolute() || !file.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not an existing absolute file", file.display()),
+        ));
+    }
+    grant(container, file)
+}
+
+/// Adds the read and execute entry to `root`'s access list.
+fn grant(container: &AppContainer, root: &Path) -> io::Result<()> {
     let path = wide(root.as_os_str())?;
     let mut old: *mut ACL = std::ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();

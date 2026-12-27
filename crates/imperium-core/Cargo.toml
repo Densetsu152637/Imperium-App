@@ -32,6 +32,7 @@ imperium-engine = { version = "0.2.0", path = "../imperium-engine" }
 imperium-extensions = { version = "0.2.0", path = "../imperium-extensions" }
 imperium-github = { version = "0.2.0", path = "../imperium-github" }
 imperium-ipc = { version = "0.2.0", path = "../imperium-ipc" }
+imperium-lookup = { version = "0.2.0", path = "../imperium-lookup" }
 # The caps on every process the daemon starts (`limits.rs`) and the hidden `limit` subcommand.
 imperium-limits = { path = "../imperium-limits" }
 imperium-local = { version = "0.2.0", path = "../imperium-local" }
@@ -128,6 +129,7 @@ name = "terminal"
 harness = false
 
 [dev-dependencies]
+imperium-lookup = { path = "../imperium-lookup", features = ["fixtures"] }
 imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-client = { path = "../imperium-client" }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
@@ -138,5 +140,5 @@ imperium-github-fake = { path = "../imperium-github-fake" }
 imperium-tools = { path = "../imperium-tools", features = ["test-support", "test-hooks"] }
 imperium-web = { path = "../imperium-web", features = ["test-support"] }
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "test-util"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "test-util"] }
 tokio-tungstenite = "0.30.0"

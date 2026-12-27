@@ -69,6 +69,7 @@ pub use names::HostRules;
 pub use paths::{HostPaths, check_read_grant, check_workspace};
 pub use programs::{default_path_dirs, system_program_folders};
 pub use run::{Run, RunPaths, RunRoot, Swept, sweep};
+pub use seccomp::no_process_filter;
 pub use throwaway::{FinishOptions, Finished, PrepareOptions, Prepared, prepare};
 #[cfg(windows)]
 pub use windows::{AppContainer, allow_read, run_if_launcher};

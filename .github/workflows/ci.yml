@@ -235,6 +235,23 @@ jobs:
           # Hosted Windows runners have no Windows Hello, so its presence check raises no prompt.
           IMPERIUM_TEST_WINDOWS_HELLO: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: bash scripts/check-rust.sh
+      # The maths tool over a real environment inside the real confinement. Until uv's digests are
+      # in runtimes/cas.env there is nothing to set up, and the step says so.
+      - name: Cache of the CAS environment
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cas-data
+          key: cas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtimes/cas.env', 'sidecars/cas.lock.json') }}
+      - name: Maths tool under confinement
+        shell: bash
+        env:
+          IMPERIUM_CAS_DATA: ${{ runner.temp }}/cas-data
+        run: |
+          if grep -Eq '^UV_SHA256_[a-z0-9_]+=$' runtimes/cas.env; then
+            echo "::warning::runtimes/cas.env lacks uv digests; the maths tool was not tested"
+          else
+            IMPERIUM_REQUIRE_CAS=1 cargo test --locked -p imperium-core --test cas_tool -- --nocapture
+          fi
       # The headless tests read the same flag, and a headless run has no backend on Windows yet, so
       # there the suite is required on its own. It opens the runner's Python to the AppContainer.
       - name: Throwaway sandbox escape suite (AppContainer)
@@ -351,6 +368,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - shell: bash
         run: bash scripts/check-python.sh cas
+      # The tool's schema table is the pinned package's own listing.
+      - name: CAS function table matches the package
+        shell: bash
+        run: >-
+          uv run --no-project python -c "import sys; sys.path.insert(0, 'sidecars/cas/src');
+          from imperium_cas.cli import listing;
+          sys.exit(listing(True) != open('crates/imperium-tools/src/cas_functions.json', encoding='utf-8').read())"
 
   # The server image (deploy/server): each architecture builds its release binaries natively, builds
   # the image from them, checks the image and the compose files, and starts the compose stack with

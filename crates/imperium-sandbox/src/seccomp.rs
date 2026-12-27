@@ -20,6 +20,7 @@ const ARCH_AARCH64: u32 = 0xC000_00B7;
 const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
 const CLONE_NEWUSER: u32 = 0x1000_0000;
+const CLONE_THREAD: u32 = 0x0001_0000;
 const TIOCSTI: u32 = 0x5412;
 const TIOCLINUX: u32 = 0x541C;
 
@@ -51,6 +52,8 @@ struct Calls {
     unshare: u32,
     clone3: u32,
     ioctl: u32,
+    /// `fork` and `vfork`, where the architecture has them.
+    forks: &'static [u32],
     /// Failed with `EPERM` whatever their arguments.
     refused: [u32; 7],
 }
@@ -62,6 +65,7 @@ const X86_64: Calls = Calls {
     unshare: 272,
     clone3: 435,
     ioctl: 16,
+    forks: &[57, 58],
     // add_key, request_key, keyctl, bpf, perf_event_open, userfaultfd, io_uring_setup
     refused: [248, 249, 250, 321, 298, 323, 425],
 };
@@ -73,6 +77,7 @@ const AARCH64: Calls = Calls {
     unshare: 97,
     clone3: 435,
     ioctl: 29,
+    forks: &[],
     refused: [217, 218, 219, 280, 241, 282, 425],
 };
 
@@ -104,6 +109,7 @@ enum To {
 enum Label {
     Flags,
     Ioctl,
+    Thread,
     Allow,
     Enosys,
     Eperm,
@@ -144,8 +150,19 @@ fn ret(value: u32) -> Op {
     op(BPF_RET_K, To::Next, To::Next, value)
 }
 
+/// [`filter`] for a sandbox that may not start any process: `fork`, `vfork` and a `clone` that
+/// does not make a thread also fail with `EPERM` (`clone3` is `ENOSYS`, so libc's threads fall
+/// back to `clone`). `None` where the numbers are not known, and the caller must then refuse.
+pub fn no_process_filter() -> Option<Vec<u8>> {
+    native().map(|calls| build(calls, true))
+}
+
 fn program(calls: &Calls) -> Vec<u8> {
-    use Label::{Allow, Enosys, Eperm, Flags, Ioctl, Kill};
+    build(calls, false)
+}
+
+fn build(calls: &Calls, no_processes: bool) -> Vec<u8> {
+    use Label::{Allow, Enosys, Eperm, Flags, Ioctl, Kill, Thread};
     let to = To::Label;
     let mut ops = vec![
         // Refuse another architecture's calls.
@@ -159,9 +176,15 @@ fn program(calls: &Calls) -> Vec<u8> {
     for nr in calls.refused {
         ops.push(op(BPF_JEQ_K, to(Eperm), To::Next, nr));
     }
+    if no_processes {
+        for &nr in calls.forks {
+            ops.push(op(BPF_JEQ_K, to(Eperm), To::Next, nr));
+        }
+    }
+    let clone_to = if no_processes { Thread } else { Flags };
     ops.extend([
         op(BPF_JEQ_K, to(Enosys), To::Next, calls.clone3),
-        op(BPF_JEQ_K, to(Flags), To::Next, calls.clone),
+        op(BPF_JEQ_K, to(clone_to), To::Next, calls.clone),
         op(BPF_JEQ_K, to(Flags), To::Next, calls.unshare),
         op(BPF_JEQ_K, to(Ioctl), To::Next, calls.ioctl),
         ret(RET_ALLOW),
@@ -172,6 +195,15 @@ fn program(calls: &Calls) -> Vec<u8> {
         labelled(Ioctl, load(OFFSET_ARGS1)),
         op(BPF_JEQ_K, to(Eperm), To::Next, TIOCSTI),
         op(BPF_JEQ_K, to(Eperm), to(Allow), TIOCLINUX),
+    ]);
+    if no_processes {
+        ops.extend([
+            labelled(Thread, load(OFFSET_ARGS0)),
+            op(BPF_JSET_K, to(Eperm), To::Next, CLONE_NEWUSER),
+            op(BPF_JSET_K, to(Allow), to(Eperm), CLONE_THREAD),
+        ]);
+    }
+    ops.extend([
         labelled(Allow, ret(RET_ALLOW)),
         labelled(Enosys, ret(RET_ERRNO | ENOSYS)),
         labelled(Eperm, ret(RET_ERRNO | EPERM)),
@@ -261,6 +293,27 @@ mod tests {
         assert_eq!(x86(272, 0x0002_0000), RET_ALLOW);
         assert_eq!(x86(0, 0), RET_ALLOW);
         assert_eq!(x86(435, 0), ENOSYS_RET);
+    }
+
+    #[test]
+    fn the_no_process_filter_lets_threads_through_and_nothing_else() {
+        for calls in [&X86_64, &AARCH64] {
+            let filter = build(calls, true);
+            let call = |nr, arg0| run(&filter, calls.arch, nr, [arg0, 0]);
+            for &nr in calls.forks {
+                assert_eq!(call(nr, 0), EPERM_RET, "{nr}");
+            }
+            // A fork through `clone` (SIGCHLD), a vfork (CLONE_VFORK), a new user namespace.
+            assert_eq!(call(calls.clone, 0x11), EPERM_RET);
+            assert_eq!(call(calls.clone, 0x4111), EPERM_RET);
+            assert_eq!(call(calls.clone, CLONE_THREAD | CLONE_NEWUSER), EPERM_RET);
+            assert_eq!(call(calls.clone, 0x003D_0F00), RET_ALLOW);
+            assert_eq!(call(calls.clone3, 0), ENOSYS_RET);
+            assert_eq!(
+                run(&filter, calls.arch, calls.ioctl, [0, TIOCSTI]),
+                EPERM_RET
+            );
+        }
     }
 
     #[test]

@@ -151,6 +151,35 @@ impl Lookup {
         })
     }
 
+    /// Opens what it can: a pack that is missing, fails its pinned hash or is refused is left
+    /// out and returned with the reason. With none left the lookup answers with no hits.
+    pub fn open_usable(
+        paths: &[(PathBuf, OpenOptions)],
+        limits: Limits,
+    ) -> (Self, Vec<(PathBuf, Error)>) {
+        let guard = ScanGuard::new(limits.clone());
+        let mut packs = Vec::with_capacity(paths.len());
+        let mut refused = Vec::new();
+        for (path, options) in paths {
+            match Pack::open_with(path, options, Arc::clone(&guard), limits.clone()) {
+                Ok(pack) => packs.push(pack),
+                Err(error) => refused.push((path.clone(), error)),
+            }
+        }
+        packs.sort_by(|a, b| {
+            (&a.manifest().name, &a.manifest().version)
+                .cmp(&(&b.manifest().name, &b.manifest().version))
+        });
+        (
+            Self {
+                packs,
+                limits,
+                guard,
+            },
+            refused,
+        )
+    }
+
     /// The packs, in tie order.
     pub fn packs(&self) -> &[Pack] {
         &self.packs

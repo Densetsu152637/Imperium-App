@@ -9,6 +9,7 @@ pub mod calibration;
 pub mod caller;
 pub mod caps;
 pub mod card;
+pub mod cas_env;
 pub mod context;
 pub mod elastic;
 pub mod gguf;

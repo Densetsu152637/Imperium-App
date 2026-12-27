@@ -161,6 +161,7 @@ mod gate_tests;
 #[cfg(any(test, feature = "testing"))]
 pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
+mod cas;
 mod config;
 mod connectors;
 #[cfg(test)]
@@ -170,6 +171,7 @@ pub(crate) mod errors;
 mod files;
 mod harnesses;
 mod local_search;
+mod lookup;
 mod models;
 mod pets;
 mod policy;
@@ -615,6 +617,12 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_lookup(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_cas(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_environments(&mut c) {
@@ -1978,6 +1986,8 @@ mod tests {
             PoolWorkerPause, PoolWorkerStatus,
         };
         let mut calls = vec![
+            ("cas.setup", json!({})),
+            ("cas.remove", json!({})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
@@ -3631,7 +3641,7 @@ mod tests {
             .iter()
             .map(|server| server["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["remote", "slack"]);
+        assert_eq!(names, ["remote", "slack", "imperium_lookup"]);
         assert_eq!(listed["servers"][0]["config"]["enabled"], false);
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
         assert!(text.contains("enabled = false"), "{text}");
