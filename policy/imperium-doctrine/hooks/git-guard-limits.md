@@ -17,9 +17,33 @@ The git guard analyses command text by unwrapping shells and wrappers. It cannot
   Realistic commands are far below these (a typical wrapped command is 1 to 3 levels). To proceed, split the command into simple ones.
 - **`analysis-error`**: the analysis threw, including a stack overflow on pathologically nested text. The reason reads "git-guard could not analyse this command safely" plus the error name and message.
 
-What still fails open: hook input that cannot be read or is over the 8 MiB stdin cap, a hook module that fails to load (the hook then produces no decision), input that is not a Bash or PowerShell command, an unknown intake state (logged), a hook that hits the host's timeout, and every other hook (they enforce policy on agent identity or paths, have no analyser to fail, and blocking all work on a hook bug is the worse failure). Tests: `tests/hooks/git-guard-fail-closed.test.mjs` and the limit rows of `tests/hooks/git-rules-regression.test.mjs`.
+The native Claude Git guard also leaves unrelated tools and unknown intake states to the host. It logs unknown intake states. The command-analysis tests are in `tests/hooks/git-guard-fail-closed.test.mjs` and `tests/hooks/git-rules-regression.test.mjs`.
 
 Also fail open for leaf pushes: a repository with no `refs/remotes/<remote>/HEAD` and no `init.defaultBranch` (only `main`, `master`, `experimental` and `DOCTRINE_INTEGRATION_BRANCH` are protected there, so set the variable for another default or integration branch), for root, an aliased git subcommand whose alias lives in a config file or the environment, and a substituted subcommand unless its arguments force, mirror or skip hooks (a subagent runs only builtin subcommands, so no alias runs for it), a command name built entirely at run time whose words show no push (`$X origin HEAD:main`), for root, config exported into the environment (`export GIT_CONFIG_COUNT=...`, `$env:`) before a push (a subagent may not export those variables), environment set in an earlier tool call or by a script, and direct edits of `.git/config`.
+
+## Hook event input
+
+Stdin is capped at 8 MiB, separate from command limits. The total read deadline is 10 seconds, or 1 second for hooks that require input. Only the portable Git guard checks for a complete JSON object after 3 seconds of idle input. If incomplete, it keeps reading within the total deadline. On EOF it handles complete events immediately. Other hooks read as before.
+
+Portable overflow, interruption and total timeout discard the event and return a denial identifying the input failure. Empty or malformed JSON at EOF gets a generic portable denial. The native Claude Git guard leaves unreadable or malformed input to the host.
+
+## Portable wrapper lifecycle
+
+Codex registers 20 seconds. Antigravity's opt-in template uses [the host default](https://antigravity.google/docs/hooks/#timeouts-and-failure-behavior). Input, analysis and the Git queries it makes share one deadline of 12 seconds from process start; analysis takes at most 5 seconds of it. The wrapper waits for worker exit before replying. A query cut off by the deadline ends just after it, so its missing answer never allows a command.
+
+On both hosts each failure below gives one denial, exit status zero, with recovery steps. A pack fault denies every shell command, so repair the pack from a terminal outside the agent.
+
+| Failure | Reason |
+| ------- | ------ |
+| Worker file missing | `guard-missing`, plus `DOCTRINE-HOOK:missing-worker` on stderr |
+| Worker unreadable, crashing, silent or replying malformed; thread cannot start; host adapter missing | `guard-error` |
+| Deadline reached | `guard-timeout` |
+
+If the guard entry or its imports do not load, the Codex launcher denies with `guard-startup` a command that names Git or `gh`, runs an encoded PowerShell script or cannot be read, and leaves others to the host. It cannot see a name built at run time. Antigravity's template then exits nonzero without a decision.
+
+No Doctrine decision is possible without registration, Node, a loadable Antigravity entry, or time to respond before host termination.
+
+The worker shares the wrapper's lifetime. Invoker exit alone does not prove wrapper exit. Worker retirement does not prove that a Git query's own child processes ended.
 
 ## Leaf pushes and pull requests
 

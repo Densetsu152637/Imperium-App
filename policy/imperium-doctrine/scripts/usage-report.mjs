@@ -3,15 +3,32 @@
 // Reads transcripts locally and prints to stdout; nothing leaves the machine.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './plan/is-main.mjs';
 
-// Weighted units: list-price ratios relative to base input.
-export const WEIGHTS = { input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 5 };
+// Weighted units: each model's list prices divided by its own base input price.
+export const PRICE_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
+export const PRICE_DATE = '2026-12-22';
+const weights = (cacheRead) => ({ input: 1, cacheRead, cacheWrite5m: 1.25, cacheWrite1h: 2, output: 5 });
+// Only the model IDs listed here are priced. A new model stays unknown until its prices are checked.
+export const PRICES = {
+  'fable-5.1-5.2': { models: ['claude-fable-5-2', 'claude-fable-5-1', 'claude-mythos-5-2', 'claude-mythos-5-1'], weights: weights(0.025) },
+  'fable-5': { models: ['claude-fable-5', 'claude-mythos-5'], weights: weights(0.1) },
+  'opus-5.5-5.6': { models: ['claude-opus-5-6', 'claude-opus-5-5'], weights: weights(0.05) },
+  'opus-4-5': { models: ['claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-opus-4-5', 'claude-opus-4-1', 'claude-opus-4'], weights: weights(0.1) },
+  'sonnet-5.5-5.6': { models: ['claude-sonnet-5-6', 'claude-sonnet-5-5'], weights: weights(0.05) },
+  'sonnet-4-5': { models: ['claude-sonnet-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5', 'claude-sonnet-4'], weights: weights(0.1) },
+  // Haiku 5.5 charges more for prompts over 100,000 tokens, but in the same ratios.
+  haiku: { models: ['claude-haiku-5-5', 'claude-haiku-4-5'], weights: weights(0.1) },
+};
+const BY_MODEL = new Map(Object.values(PRICES).flatMap((p) => p.models.map((m) => [m, p.weights])));
+/** Weights for a model ID, with or without a release date suffix; null for a model not in the table. */
+export const weightsFor = (model) => BY_MODEL.get(model.replace(/-\d{8}$/, '')) ?? null;
+const TOKEN_KEYS = ['input', 'cacheRead', 'cacheWrite', 'cacheWrite5m', 'cacheWrite1h', 'cacheWriteUnsplit', 'output'];
 const ENTRANCE = /AGENTS\.leaf\.md|profiles[\\/]+AGENTS\.[\w-]+\.md/;
 const GATE_ID = /^(.+)\/(gate-(?:plan|impl))-r\d+$/;
 const FIX_ID = /^(.+)\/fix-r\d+$/;
 
-const HELP = `usage: node scripts/usage-report.mjs <session.jsonl> [options]
+const HELP = `usage: node tools/usage-report.mjs <session.jsonl> [options]
 
 Reports turns, context, cache read/write, output and weighted units for a root session
 transcript and every subagents/agent-*.jsonl beside it, deduplicated by message id.
@@ -24,7 +41,11 @@ transcript and every subagents/agent-*.jsonl beside it, deduplicated by message 
   --agents            also list every agent in the text report
   -h, --help          this help
 
-Units = input + 0.1 x cache read + 1.25 x cache write + 5 x output.
+Units = input + output x 5 + 5-minute cache write x 1.25 + 1-hour cache write x 2 + cache read x the model's
+read weight (0.025, 0.05 or 0.1). One unit is one base input token of the model that used it, so units of
+different models are not the same amount of money. A cache write with no recorded lifetime is weighed as a
+5-minute write and shown as unsplit. A model missing from the price table adds no units and is listed.
+Weights from ${PRICE_SOURCE}, checked ${PRICE_DATE}.
 Task IDs follow <node>/gate-<plan|impl>-r<N> (critic) and <node>/fix-r<N> (fixer).`;
 
 // ---- Parsing ------------------------------------------------------------
@@ -50,7 +71,11 @@ export function attachmentSize(a) {
   return typeof a.content === 'string' ? a.content.length : 0;
 }
 
-const units = (u) => u.input * WEIGHTS.input + u.cacheRead * WEIGHTS.cacheRead + u.cacheWrite * WEIGHTS.cacheWrite + u.output * WEIGHTS.output;
+/** Weighted units of one turn; 0 for an unpriced model, which the report lists separately. */
+function unitsOf(t) {
+  const w = weightsFor(t.model);
+  return w ? t.input * w.input + t.cacheRead * w.cacheRead + (t.cacheWrite5m + t.cacheWriteUnsplit) * w.cacheWrite5m + t.cacheWrite1h * w.cacheWrite1h + t.output * w.output : 0;
+}
 // Transcript content records; host bookkeeping records carry no timestamp and are not checked.
 const TIMED = new Set(['assistant', 'user', 'attachment', 'system']);
 const before = (r, cutoff) => !cutoff || r.timestamp < cutoff;
@@ -102,6 +127,14 @@ function noteToolUses(a, m, toolNames) {
   }
 }
 
+/** Cache writes by lifetime. Some records carry a split but a zero total, so the larger of the two is the total. */
+function cacheWrites(u, stats) {
+  const cacheWrite5m = count(u.cache_creation?.ephemeral_5m_input_tokens, stats);
+  const cacheWrite1h = count(u.cache_creation?.ephemeral_1h_input_tokens, stats);
+  const cacheWrite = Math.max(count(u.cache_creation_input_tokens, stats), cacheWrite5m + cacheWrite1h);
+  return { cacheWrite, cacheWrite5m, cacheWrite1h, cacheWriteUnsplit: cacheWrite - cacheWrite5m - cacheWrite1h };
+}
+
 /** Record one assistant message's usage under its id and count its tool calls; counts unknown shapes in `stats`. */
 function noteAssistantRecord(a, r, turns, toolNames, stats) {
   const m = r.message;
@@ -110,7 +143,7 @@ function noteAssistantRecord(a, r, turns, toolNames, stats) {
   const id = m.id || r.uuid;
   if (!m.id) stats.unknown.assistantWithoutId++;
   // Streamed blocks of one message repeat its usage; the last record carries the final count.
-  turns.set(id, { model: m.model || 'unknown', input: count(u.input_tokens, stats), cacheRead: count(u.cache_read_input_tokens, stats), cacheWrite: count(u.cache_creation_input_tokens, stats), output: count(u.output_tokens, stats) });
+  turns.set(id, { model: m.model || 'unknown', input: count(u.input_tokens, stats), cacheRead: count(u.cache_read_input_tokens, stats), ...cacheWrites(u, stats), output: count(u.output_tokens, stats) });
   noteToolUses(a, m, toolNames);
 }
 
@@ -125,12 +158,13 @@ function summariseAnalysis(a, turns) {
   const list = [...turns.values()];
   const ctx = list.map((t) => t.input + t.cacheRead + t.cacheWrite);
   a.turns = list.length;
-  a.input = sum(list, 'input'); a.cacheRead = sum(list, 'cacheRead'); a.cacheWrite = sum(list, 'cacheWrite'); a.output = sum(list, 'output');
-  a.units = units(a);
+  for (const k of TOKEN_KEYS) a[k] = sum(list, k);
+  a.units = list.reduce((n, t) => n + unitsOf(t), 0);
+  a.unpriced = list.filter((t) => !weightsFor(t.model) && TOKEN_KEYS.some((k) => t[k] > 0));
   a.firstContext = ctx[0] ?? 0; a.finalContext = ctx.at(-1) ?? 0;
   a.medianContext = median(ctx); a.maxContext = ctx.length ? Math.max(...ctx) : 0;
   a.firstCacheRead = list[0]?.cacheRead ?? 0; a.firstCacheWrite = list[0]?.cacheWrite ?? 0;
-  for (const t of list) a.models[t.model] = (a.models[t.model] || 0) + units(t);
+  for (const t of list) a.models[t.model] = (a.models[t.model] || 0) + unitsOf(t);
   a.model = Object.entries(a.models).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
   return a;
 }
@@ -169,7 +203,7 @@ export function median(xs) {
   return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
 }
 const pct = (xs, p) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
-const totals = (xs) => ({ agents: xs.length, turns: sum(xs, 'turns'), input: sum(xs, 'input'), cacheRead: sum(xs, 'cacheRead'), cacheWrite: sum(xs, 'cacheWrite'), output: sum(xs, 'output'), units: sum(xs, 'units') });
+const totals = (xs) => ({ agents: xs.length, turns: sum(xs, 'turns'), ...Object.fromEntries(TOKEN_KEYS.map((k) => [k, sum(xs, k)])), units: sum(xs, 'units') });
 const range = (xs) => ({ min: xs.length ? Math.min(...xs) : 0, median: median(xs), max: xs.length ? Math.max(...xs) : 0 });
 
 function groupBy(xs, keyOf) {
@@ -177,6 +211,10 @@ function groupBy(xs, keyOf) {
   for (const x of xs) { const k = keyOf(x); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
   return Object.fromEntries([...m].map(([k, v]) => [k, totals(v)]));
 }
+
+/** Turns and tokens of each model that the price table does not list. */
+const unknownModels = (turns) => Object.fromEntries(Object.entries(Object.groupBy(turns, (t) => t.model))
+  .map(([model, xs]) => [model, { turns: xs.length, ...Object.fromEntries(TOKEN_KEYS.map((k) => [k, sum(xs, k)])) }]));
 
 /** Roll a task ID up to its gate (`<node>/gate-impl`) or fix group (`<node>/fix`). */
 export function gateOf(taskId) {
@@ -209,8 +247,11 @@ export function report(sessionPath, { cutoff = null, subagentsDir = null } = {})
   }
   const sub = totals(agents);
   return {
-    session: basename(sessionPath), cutoff, weights: WEIGHTS,
-    root: { ...root, units: root.units },
+    session: basename(sessionPath), cutoff,
+    weights: Object.fromEntries(Object.entries(PRICES).map(([family, p]) => [family, p.weights])),
+    priceTable: { source: PRICE_SOURCE, date: PRICE_DATE, families: PRICES },
+    unknownModels: unknownModels([root, ...agents].flatMap((a) => a.unpriced)),
+    root: (({ unpriced, ...a }) => a)(root),
     subagents: sub,
     total: { units: root.units + sub.units },
     byProfile, byModel: groupBy(agents, (a) => a.model),
@@ -229,13 +270,14 @@ export function report(sessionPath, { cutoff = null, subagentsDir = null } = {})
       handbacks: { count: handbacks.length, chars: sum(handbacks), mean: handbacks.length ? sum(handbacks) / handbacks.length : 0, p90: pct(handbacks, 0.9) },
     },
     unknownShapes: { ...stats.unknown, total: Object.values(stats.unknown).reduce((n, x) => n + x, 0) },
-    agents: agents.map(({ models, ...a }) => a),
+    agents: agents.map(({ models, unpriced, ...a }) => a),
   };
 }
 
 const n = (x) => Math.round(x).toLocaleString('en-US');
 const M = (x) => `${(x / 1e6).toFixed(x >= 1e9 ? 0 : 2)}M`;
-const line = (t) => `turns ${n(t.turns)}; cache read ${M(t.cacheRead)}, write ${M(t.cacheWrite)}, output ${M(t.output)}, input ${n(t.input)}; ${M(t.units)} units`;
+const writes = (t) => `${M(t.cacheWrite)} (5m ${M(t.cacheWrite5m)}, 1h ${M(t.cacheWrite1h)}, unsplit ${M(t.cacheWriteUnsplit)})`;
+const line = (t) => `turns ${n(t.turns)}; cache read ${M(t.cacheRead)}, write ${writes(t)}, output ${M(t.output)}, input ${n(t.input)}; ${M(t.units)} units`;
 
 /** Render a report object as plain text; listAgents adds one line per agent. */
 export function formatText(r, { listAgents = false } = {}) {
@@ -246,9 +288,12 @@ export function formatText(r, { listAgents = false } = {}) {
   o.push(`Root tool results: ${Object.entries(rr.toolResultChars).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} ${rr.tools[k] ?? 0} calls ${n(v)} chars`).join('; ')}`);
   o.push(`Subagents: ${r.subagents.agents} (${r.leaves.tagged} tagged); ${line(r.subagents)}`);
   o.push(`Total: ${M(r.total.units)} units`);
+  o.push(`Weights: ${r.priceTable.source}, checked ${r.priceTable.date}`);
+  for (const [m, t] of Object.entries(r.unknownModels))
+    o.push(`Unknown model, not in the units: ${m}: ${n(t.turns)} turns; input ${n(t.input)}, cache read ${n(t.cacheRead)}, cache write ${n(t.cacheWrite)}, output ${n(t.output)}`);
   o.push('', 'By profile (untagged = no "Profile:" in the brief):');
   for (const [p, t] of Object.entries(r.byProfile).sort((a, b) => b[1].units - a[1].units))
-    o.push(`  ${p}: ${t.agents} agents, ${n(t.turns)} turns, ${M(t.units)} units (${(100 * t.units / r.total.units).toFixed(1)}%); first context median ${n(t.firstContextMedian)}, final median ${n(t.finalContextMedian)}, turns median ${n(t.turnsMedian)}`);
+    o.push(`  ${p}: ${t.agents} agents, ${n(t.turns)} turns, ${M(t.units)} units (${(100 * t.units / (r.total.units || 1)).toFixed(1)}%); first context median ${n(t.firstContextMedian)}, final median ${n(t.finalContextMedian)}, turns median ${n(t.turnsMedian)}`);
   o.push('', 'By model:');
   for (const [m, t] of Object.entries(r.byModel)) o.push(`  ${m}: ${t.agents} agents, ${M(t.units)} units`);
   const f = r.firstTurn, rg = (x) => `min ${n(x.min)}, median ${n(x.median)}, max ${n(x.max)}`;
@@ -298,4 +343,4 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) process.exitCode = main(process.argv.slice(2));
+if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));

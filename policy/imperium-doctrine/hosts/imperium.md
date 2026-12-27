@@ -6,6 +6,8 @@ Role: shared. Lane: imperium. Load when: an Imperium root or leaf needs host con
 
 IWC 1.2 serves the pack entry, the Imperium host entry and the role files in that order. Imperium budgets one quarter of the context window for required workflow text. If a role file is suggested, use `context_load` with the manifest reference before acting on work that depends on it. The manifest and workflow tools withhold Claude-lane files and sections for every role.
 
+An IWC 1.1 build also loads this pack. It ignores the `[hosts]` table, so it does not serve the Imperium entry and serves `CLAUDE.md` beside the pack entry instead.
+
 ## Dispatch
 
 Root alone uses `spawn_agent` with a Doctrine brief from the Brief contents section of the dispatch skill. Keep `Role: leaf` and `Profile: <name>` in the brief. Harness role instructions have host priority. Record conflicts with a Doctrine profile so the harness can be refined.

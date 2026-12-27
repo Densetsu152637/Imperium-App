@@ -3,6 +3,7 @@
   "entries": [
     { "path": "guides/README.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/context-output.md", "kind": "reference", "target": null, "status": "done" },
+    { "path": "guides/durable-records.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/owner-overrides.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/build-output.md", "kind": "merge", "target": "doctrine:ci-and-hardware#Build output", "status": "done" },
     { "path": "guides/coding-standards.md", "kind": "skill", "target": "doctrine:coding", "status": "done" },
@@ -21,7 +22,9 @@
     { "path": "guides/github-actions-local.md", "kind": "stub", "target": "doctrine:github-actions/local-rehearsal.md", "status": "done" },
     { "path": "guides/host-adapters.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/host-connectors.md", "kind": "reference", "target": null, "status": "done" },
+    { "path": "hosts/claude-code.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/peer-messaging.md", "kind": "reference", "target": null, "status": "done" },
+    { "path": "guides/plan-claim.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/plan-tool.md", "kind": "reference", "target": null, "status": "done" },
     { "path": "guides/subagent-coordination.md", "kind": "merge", "target": "doctrine:dispatch/coordination.md", "status": "done" },
     { "path": "guides/subagent-recovery.md", "kind": "stub", "target": "doctrine:recovery/stalls.md", "status": "done" },

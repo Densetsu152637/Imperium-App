@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing WebAssembly modules, t
 
 ## Paradigm
 
-- Data-oriented compute kernels behind a narrow interface: the source language's guide governs the code (for example [Rust](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/rust.md) or [C++](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/cpp.md)); this guide covers the module boundary, build and runtime.
+- Data-oriented compute kernels behind a narrow interface: the source language's guide governs the code (for example [Rust](rust.md) or [C++](cpp.md)); this guide covers the module boundary, build and runtime.
 
 ## Conventions
 

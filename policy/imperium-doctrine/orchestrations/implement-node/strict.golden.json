@@ -1,0 +1,14 @@
+{
+  "1": [
+    {"phase":"Implement","label":"implement:EX-NODE/1","profile":"doctrine:implementer","tier":1,"isolation":"worktree","schema":"9c4a178bac63","promptHash":"a1b12ea319855032"},
+    {"phase":"Review","label":"critic:EX-NODE/1:r1","profile":"doctrine:critic","tier":1,"isolation":null,"schema":"352f9abbb85c","promptHash":"58bdd653865ab6ea"}
+  ],
+  "2": [
+    {"phase":"Implement","label":"implement:EX-NODE/1","profile":"doctrine:implementer","tier":2,"isolation":"worktree","schema":"9c4a178bac63","promptHash":"a1b12ea319855032"},
+    {"phase":"Review","label":"critic:EX-NODE/1:r1","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"352f9abbb85c","promptHash":"58bdd653865ab6ea"}
+  ],
+  "3": [
+    {"phase":"Implement","label":"implement:EX-NODE/1","profile":"doctrine:implementer","tier":3,"isolation":"worktree","schema":"9c4a178bac63","promptHash":"a1b12ea319855032"},
+    {"phase":"Review","label":"critic:EX-NODE/1:r1","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"352f9abbb85c","promptHash":"58bdd653865ab6ea"}
+  ]
+}

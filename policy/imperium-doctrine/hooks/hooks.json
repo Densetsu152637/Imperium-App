@@ -16,7 +16,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|Monitor",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git-guard.mjs"], "timeout": 15 }
         ]
@@ -40,7 +40,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write|NotebookEdit",
+        "matcher": "^(Edit|Write|NotebookEdit|mcp__.*(filesystem|desktop-commander)__(write_file|edit_file|edit_block|move_file|write_pdf))$",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hooks/intake-gate.mjs", "--mode", "pre"], "timeout": 10 }
         ]

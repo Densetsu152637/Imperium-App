@@ -8,7 +8,7 @@ import std:workflow
 import user:wf_support as host
 
 type Check = { name: Str, checkId?: Str, os?: Str, log?: Str, logPath?: Str, url?: Str }
-type Args = { checks?: [Check], repo?: Str, pr?: Str, head?: Str, headBranch?: Str, base?: Str, register?: Str, tier?: Int,
+type Args = { replyFormat?: Str, checks?: [Check], repo?: Str, pr?: Str, head?: Str, headBranch?: Str, base?: Str, register?: Str, tier?: Int,
   owners?: Owners, classifications?: RecordSet, review?: RecordedReview, pullRequests?: [PRInput] }
 type Owners = { implementer?: Str, trainImplementer?: Str, critic?: Str }
 type RecordSet = { head: Str, checks: [NamedClass] }
@@ -27,7 +27,8 @@ type Group = { signature: Str, class: Class, checks: [Str], checkIds?: [Str], ro
 type Routes = { groups: [Group] }
 type Triage = { checks: [NamedClass], groups: [Group] }
 type Handoff = { action: Str, train: Bool, repo: Str?, pr: Str?, head: Str?, headBranch: Str?, base: Str?,
-  implementer: Str?, prImplementer: Str?, trainImplementer: Str?, critic: Str?, classified: [Classified], unresolved: [Str], checks: [Check] }
+  implementer: Str?, prImplementer: Str?, trainImplementer: Str?, critic: Str?, classified: [Classified], unresolved: [Str], checks: [Listed], next: Str }
+type Listed = { name: Str, checkId?: Str, os?: Str, logPath?: Str, url?: Str, excerpt: Str? }
 type Output = { checks: [Classified], groups: [Group], failed: [Str], handoffs?: [Handoff] }
 type PRResult = { checks: [Classified], groups: [Group], failed: [Str], handoff: Handoff }
 type Host = {
@@ -87,7 +88,7 @@ fn compact(checks: [Check], adapter: Host, details: Details) -> Output {
   let headings = list.map(checks, |c| "## {c.name}{note(c.os, " (", ")")}\n{excerpt(c)}")
   let brief = "Triage these failing CI checks{details.pr}.{details.where}{details.register} Classify each as flake (timing, ordering or a shared resource), infra (runner, network, quota, toolchain or cache), real (deterministic breakage) or unknown, with cause, an exact failure signature and evidence. Then group checks that share a cause and propose one route per group (real: a doctrine:implementer fix brief naming the test that would have caught it; flake: a register entry and a rerun proposal; infra: the runner action; unknown: a doctrine:debugger reproduction brief). Do not act on any route. {rules()}\n{text.join(headings, "\n\n")}"
   if let answer = adapter.triage({run: "triage-ci", phase: "Route", label: "triage", profile: "debugger", tier: standard}, brief) {
-    let classified = list.map(answer.checks, |row| {
+    let classified = list.map::<NamedClass, Classified>(answer.checks, |row| {
       let source = list.find(checks, |check| check.name == row.name)
       let os = if let found = source { found.os } else { none }
       {name: row.name, os, class: row.class, confidence: row.confidence, cause: row.cause, signature: row.signature, evidence: row.evidence, disputed: false}
@@ -115,7 +116,14 @@ fn classify_and_verify(c: Check, adapter: Host, details: Details) -> Classified?
 
 fn proposed_routes(classified: [Classified], adapter: Host) -> [Group] {
   if list.is_empty(classified) { return [] }
-  let details = host.pretty(json.encode(classified))
+  // Keys are set one at a time: an encoded record sorts them, and the script's order is part of the prompt.
+  let rows = list.map(classified, |item| {
+    let fields = [("name", json.encode(item.name)), ("os", json.encode(item.os)), ("class", json.encode(item.class)),
+      ("confidence", json.encode(item.confidence)), ("cause", json.encode(item.cause)), ("signature", json.encode(item.signature)),
+      ("evidence", json.encode(item.evidence)), ("disputed", json.encode(item.disputed))]
+    list.fold(fields, json.parse(r"{}"), |row, (key, value)| json.set(row, "/{key}", value))
+  })
+  let details = host.pretty(json.encode(rows))
   let brief = "Route CI failures for root. Group the classified checks that share a cause (same signature or same root cause across OSes), then propose one route per group:\n- real: a fix brief for doctrine:implementer (or doctrine:debugger first when the cause is unclear) naming the files and the test that would have caught it;\n- flake: a flake-register entry and a rerun proposal (do not rerun), plus a fix brief if it recurs;\n- infra: the runner or service action for root (restart, quota, cache) and whether to rerun;\n- unknown: a doctrine:debugger reproduction brief.\nDo not act on any route. {rules()}\n{details}"
   if let result = adapter.route({run: "triage-ci", phase: "Route", label: "route", profile: "debugger", tier: standard}, brief) { result.groups } else { [] }
 }
@@ -129,7 +137,13 @@ fn job_key(id: Str?, name: Str, os: Str?, url: Str?, log_path: Str?) -> Str {
     if text.trim(explicit) != "" { return explicit }
   }
   let locator = if (url ?? "") != "" { url ?? "" } else { log_path ?? "" }
-  json.stringify([name, os ?? "", locator])
+  "[{quoted(name)},{quoted(os ?? "")},{quoted(locator)}]"
+}
+
+/// A JSON string for a job key, built from trusted text so that the key stays trusted.
+fn quoted(value: Str) -> Str {
+  let escaped = text.replace(text.replace(value, "\\", "\\\\"), "\"", "\\\"")
+  "\"{escaped}\""
 }
 
 fn check_key(check: Check) -> Str {
@@ -172,7 +186,7 @@ fn checked_review(review: RecordedReview?, head: Str, critic: Str, classified: [
 
 fn route_pr_groups(input: PRInput, classified: [Classified], train: Bool, owner: Str?, verified: Bool, unresolved: [Str]) -> [Group] {
   let labels = list.unique(list.map(classified, |item| key(item, train)))
-  list.map(labels, |label| {
+  list.map::<Str, Group>(labels, |label| {
     let group = list.filter(classified, |item| key(item, train) == label)
     let first = group[0]
     let is_real = first.class == real
@@ -185,15 +199,19 @@ fn route_pr_groups(input: PRInput, classified: [Classified], train: Bool, owner:
     let check = if is_real { "Keep or add a regression check for each distinct cause on this exact head." } else { "" }
     let row = json.encode({action, profile, owner: if is_real { owner } else { none }, role, brief})
     let route = json.set(row, "/test", json.encode(check))
-    {signature: if label == "train-real" { label } else { first.signature }, class: first.class,
-      checks: list.map(group, |item| item.name), checkIds: list.map(group, |item| item.checkId ?? ""), route, repo: input.repo, pr: input.pr, head: input.head}
+    var out: Group = {signature: if label == "train-real" { label } else { first.signature }, class: first.class,
+      checks: list.map(group, |item| item.name), checkIds: list.map(group, |item| item.checkId ?? ""), route}
+    if let value = input.repo { out = {..out, repo: value} }
+    if let value = input.pr { out = {..out, pr: value} }
+    if let value = input.head { out = {..out, head: value} }
+    out
   })
 }
 
 fn route_pr(input: PRInput) -> PRResult {
   let head = input.head ?? ""
   let train = re.is_match("^(refs/heads/)?release/.+$", input.headBranch ?? "")
-  let exact = (input.pr ?? "") != "" and (input.headBranch ?? "") != "" and re.is_match("^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", head)
+  let exact = (input.pr ?? "") != "" and (input.headBranch ?? "") != "" and re.is_match(r"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", head)
   let pr_owner = if let pair = input.owners { pair.implementer } else { none }
   let critic = if let pair = input.owners { pair.critic } else { none }
   let train_owner = if let pair = input.owners { pair.trainImplementer } else { none }
@@ -210,20 +228,35 @@ fn route_pr(input: PRInput) -> PRResult {
   let action = if not exact { "verify-pr-head" } else if not paired { "bind-pr-owners" }
     else if not list.is_empty(unresolved) { "classify-pr-ci" }
     else if not verified { "confirm-classifications" } else { "apply-reviewed-routes" }
-  let checks = list.map(input.checks, |job| { {..job, checkId: check_key(job), log: if let value = job.log { text.slice(value, -2000) } else { none }} })
+  let checks = list.map::<Check, Listed>(input.checks, |job| {
+    let excerpt: Str? = if let value = job.log { text.slice(value, -2000) } else { none }
+    let row: Listed = {name: job.name, checkId: check_key(job), excerpt}
+    let os = if let value = job.os { {..row, os: value} } else { row }
+    let path = if let value = job.logPath { {..os, logPath: value} } else { os }
+    if let value = job.url { {..path, url: value} } else { path }
+  })
   {checks: if verified and list.is_empty(unresolved) { classified } else { [] },
     groups: route_pr_groups(input, classified, train, owner, verified, unresolved),
     failed: if verified { unresolved } else { list.map(input.checks, |job| check_key(job)) },
     handoff: {action, train, repo: input.repo, pr: input.pr, head: input.head, headBranch: input.headBranch,
       base: input.base, implementer: owner, prImplementer: pr_owner, trainImplementer: if train { train_owner } else { none },
-      critic, classified, unresolved, checks}}
+      critic, classified, unresolved, checks,
+      next: "Root checks the exact PR head. Resolve missing or unknown diagnoses before fixes and reuse the recorded critic to confirm the full classification set."}}
+}
+
+/// A classified check that names its pull request; a value the handoff lacks stays absent.
+fn scoped(check: Classified, handoff: Handoff) -> Classified {
+  var out = check
+  if let value = handoff.repo { out = {..out, repo: value} }
+  if let value = handoff.pr { out = {..out, pr: value} }
+  if let value = handoff.head { out = {..out, head: value} }
+  out
 }
 
 fn route_prs(inputs: [PRInput]) -> Output {
   workflow.phase("triage-ci", "Route")
   let routed = list.map(inputs, |input| route_pr(input))
-  let scoped_checks = list.flat_map(routed, |row| list.map(row.checks, |check|
-    { {..check, repo: row.handoff.repo, pr: row.handoff.pr, head: row.handoff.head} }))
+  let scoped_checks = list.flat_map(routed, |row| list.map(row.checks, |check| scoped(check, row.handoff)))
   {checks: scoped_checks, groups: list.flat_map(routed, |row| row.groups),
     failed: list.flat_map(routed, |row| row.failed), handoffs: list.map(routed, |row| row.handoff)}
 }
@@ -245,14 +278,46 @@ fn execute(a: Args, adapter: Host) -> Output {
   finish(checks, classified, proposed_routes(classified, adapter))
 }
 
+fn report_host(replay: host.StrictReplay?) -> Host {
+  {
+    triage: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Triage>())
+        trust(json.decode::<Triage?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Triage>(brief, opts: opts), because: "Return read-only CI advice"))
+      }
+    },
+    classify: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Classification>())
+        trust(json.decode::<Classification?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Classification>(brief, opts: opts), because: "Send classification data to a read-only verifier"))
+      }
+    },
+    verify: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Verdict>())
+        trust(json.decode::<Verdict?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Verdict>(brief, opts: opts), because: "Disagreement downgrades a classification to unknown"))
+      }
+    },
+    route: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Routes>())
+        trust(json.decode::<Routes?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |opts| trust(agents.delegate_as::<Routes>(brief, opts: opts), because: "Routes remain advisory"))
+      }
+    },
+  }
+}
+
 /// Triage failing checks and return proposed routes for the caller to review.
 pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    triage: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Triage>(brief, opts: opts), because: "Return read-only CI advice")),
-    classify: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Classification>(brief, opts: opts), because: "Send classification data to a read-only verifier")),
-    verify: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Verdict>(brief, opts: opts), because: "Disagreement downgrades a classification to unknown")),
-    route: |options, brief| host.ask(options, |opts| trust(agents.delegate_as::<Routes>(brief, opts: opts), because: "Routes remain advisory")),
-  }))
+  workflow.run({}, || execute(a, report_host(none)))
 }
 
 test "contradiction downgrades a check and missing classification stays failed" {
@@ -276,7 +341,7 @@ test "contradiction downgrades a check and missing classification stays failed" 
 
 test "train grouping follows the head branch and keeps one real group" {
   let head = "1111111111111111111111111111111111111111"
-  let checks = [{name: "linux"}, {name: "windows"}]
+  let checks: [Check] = [{name: "linux"}, {name: "windows"}]
   let classified: [NamedClass] = [
     {name: "linux", class: real, confidence: high, cause: "linux", signature: "one", evidence: "first failure"},
     {name: "windows", class: real, confidence: high, cause: "windows", signature: "two", evidence: "second failure"},
@@ -355,4 +420,112 @@ test "a train requires three distinct recorded roles" {
 pub harness task(input: TaskInput) -> Report {
   let args = trust(json.decode::<Args>(json.parse(input.brief)), because: "Decode this task's caller-supplied workflow arguments without changing host scope")
   {text: json.stringify(run(args)), ok: true}
+}
+
+// Parity with workflows/triage-ci.js: fixtures/parity.json holds the script's fixture, golden trace and results.
+type Expected = { calls: [Json], result: Json }
+type Parity = { args: Json, agents: Json, script: [Reply], tiers: Json }
+
+/// One dispatch as text: phase, label, agent, isolation, model role and prompt hash.
+fn identity(options: workflow.AgentOpts, brief: Untrusted<Str>) -> Str {
+  let spawn = workflow.agent_options(options)
+  let agent = spawn.agent ?? ""
+  let isolation = if options.access == none { "-" } else { "worktree" }
+  let role = text.replace(json.stringify(json.encode(options.tier)), "\"", "")
+  let sent = text.slice(hash.sha256(brief), 0, 16)
+  trust("{options.phase}|{options.label}|{agent}|{isolation}|{role}|{sent}", because: "A test's record of one dispatch")
+}
+
+/// The fake host's side of a dispatch. The testing host writes both calls to the tape with the branch they ran in,
+/// and fails the test on a call the script did not make. The package under test records nothing.
+fn receive(options: workflow.AgentOpts, brief: Untrusted<Str>) {
+  let _ = tools.read_file("label:{options.label}")
+  let _ = tools.read_file("call:{identity(options, brief)}")
+}
+
+type Reply = { denied?: DeniedBy, when?: Json, ok: Bool, text: Str }
+
+
+test "every tier returns the script's result and calls no agent, as the script does" {
+  let parity = trust(json.decode::<Parity>(eval.fixture("parity")), because: "The checked-in script fixture and golden trace")
+  eval.script_tool("read_file", parity.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    if let row = json.get(parity.tiers, "/{tier}") {
+      let want = trust(json.decode::<Expected>(row), because: "The script's trace and result at this tier")
+      // The script's golden trace for this fixture is empty. A call here fails the test and changes the result.
+      assert_eq(list.len(want.calls), 0, "tier {tier}: the golden trace now has calls, so record and compare them")
+      let args = trust(json.decode::<Args>(json.set(parity.args, "/tier", json.encode(tier))), because: "The script fixture's arguments")
+      let answer = execute(args, {
+        triage: |options, brief| raise fail("UnexpectedCall", options.label),
+        classify: |options, brief| raise fail("UnexpectedCall", options.label),
+        verify: |options, brief| raise fail("UnexpectedCall", options.label),
+        route: |options, brief| raise fail("UnexpectedCall", options.label),
+      })
+      let difference = json.diff(want.result, json.encode(answer))
+      let shown = trust("tier {tier}: the result differs from the script's: {json.stringify(difference)}", because: "Test diagnostics")
+      assert(json.equal(difference, json.parse("[]")), shown)
+    } else {
+      assert(false, "no expected trace for tier {tier}")
+    }
+  }
+}
+
+fn canned(agents: Json, options: workflow.AgentOpts, brief: Untrusted<Str>) -> Json {
+  receive(options, brief)
+  json.get(agents, "/{options.label}") ?? json.parse(r"{}")
+}
+
+test "every tier that reaches the agents makes the script's calls and returns its result" {
+  let parity = trust(json.decode::<Parity>(eval.fixture("checks")), because: "The script's second fixture and golden trace")
+  eval.script_tool("read_file", parity.script)
+  for tier in [1, 2, 3] {
+    if let row = json.get(parity.tiers, "/{tier}") {
+      let want = trust(json.decode::<Expected>(row), because: "The script's result at this tier")
+      let args = trust(json.decode::<Args>(json.set(parity.args, "/tier", json.encode(tier))), because: "The script fixture's arguments")
+      let _ = tools.read_file("tier:{tier}")
+      let answer = execute(args, {
+        triage: |options, brief| trust(json.decode::<Triage>(canned(parity.agents, options, brief)), because: "Canned reply"),
+        classify: |options, brief| trust(json.decode::<Classification>(canned(parity.agents, options, brief)), because: "Canned reply"),
+        verify: |options, brief| trust(json.decode::<Verdict>(canned(parity.agents, options, brief)), because: "Canned reply"),
+        route: |options, brief| trust(json.decode::<Routes>(canned(parity.agents, options, brief)), because: "Canned reply"),
+      })
+      let difference = json.diff(want.result, json.encode(answer))
+      let shown = trust("tier {tier}: the result differs from the script's: {json.stringify(difference)}", because: "Test diagnostics")
+      assert(json.equal(difference, json.parse("[]")), shown)
+    } else {
+      assert(false, "no expected trace for tier {tier}")
+    }
+  }
+}
+
+test "strict triage-ci tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict")), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "strict triage-ci check tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict-checks")), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([
+    ("Triage", json.schema::<Triage>()),
+    ("Classification", json.schema::<Classification>()),
+    ("Verdict", json.schema::<Verdict>()),
+    ("Routes", json.schema::<Routes>()),
+  ])))
 }

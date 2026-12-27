@@ -27,7 +27,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Numbered steps from a clean start. Name the platform and any setting that matters.
+      description: Numbered steps from a clean start. Name the platform and any setting that matters. For an install problem, include the install mode and scope.
       placeholder: |
         1. Run ...
         2. Open ...

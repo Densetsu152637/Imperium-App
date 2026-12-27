@@ -43,7 +43,7 @@ function readPolicies(env, data) {
   const overrides = tryCatch(() => readOwnerOverrides(stateEnv));
   if (!overrides.ok) return err('overrides unavailable');
   return ok({
-    ledger: ledger.value, questions: questions.value, repoCap: overrides.value.implementers_per_repo ?? 1,
+    ledger: ledger.value, questions: questions.value, repoCap: overrides.value.implementers_per_repo,
   });
 }
 

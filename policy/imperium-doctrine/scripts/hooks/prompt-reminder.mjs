@@ -8,7 +8,7 @@ export const MAX_CHARS = 400;
 
 /** The intake reminder text, naming the delegation file resolved from env. */
 export function reminder(env = process.env) {
-  return `Doctrine applies in every directory, added too. Before work read ${delegationPath(env)} (Delegation default) and intake owners; load skills by trigger. Host-required calls go alongside, not instead. Keep persona voice; styles set length, not voice.`;
+  return `Doctrine rules every directory, added too. Queue requests first, bar a lone one answered now. Before work: ${delegationPath(env)} (Delegation default), intake owners, skills by trigger. Host calls go alongside, not instead. Keep persona voice; styles set length, not voice.`;
 }
 
 /** UserPromptSubmit input from root: returns additionalContext with the intake reminder; null for subagents and other events. */

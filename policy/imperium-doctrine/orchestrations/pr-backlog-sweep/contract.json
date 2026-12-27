@@ -19,7 +19,8 @@
             "name": { "type": "string" },
             "slug": { "type": "string" },
             "base": { "type": "string" },
-            "path": { "type": "string" }
+            "path": { "type": "string" },
+            "mergeEvidence": { "type": "string", "enum": ["local-proof", "hosted-ci"] }
           },
           "required": ["name", "slug", "path"]
         }

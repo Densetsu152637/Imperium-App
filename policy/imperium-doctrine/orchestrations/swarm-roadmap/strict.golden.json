@@ -1,0 +1,16 @@
+{
+  "1": [
+    {"phase":"Plan","label":"plan","profile":"doctrine:explorer","tier":1,"isolation":null,"schema":"700d9118c9af","promptHash":"d3b829233e2012f7"},
+    {"phase":"Deliver","label":"workflow:implement-node","profile":null,"tier":1,"isolation":null,"schema":"c94e16dcd637","promptHash":"23d675959fa5e7bb"}
+  ],
+  "2": [
+    {"phase":"Plan","label":"plan","profile":"doctrine:explorer","tier":2,"isolation":null,"schema":"700d9118c9af","promptHash":"d3b829233e2012f7"},
+    {"phase":"Deliver","label":"workflow:implement-node","profile":null,"tier":2,"isolation":null,"schema":"c94e16dcd637","promptHash":"6d1042b9ee58f8ca"},
+    {"phase":"Deliver","label":"workflow:implement-node","profile":null,"tier":2,"isolation":null,"schema":"c94e16dcd637","promptHash":"ec80ede00ceea0f0"}
+  ],
+  "3": [
+    {"phase":"Plan","label":"plan","profile":"doctrine:explorer","tier":3,"isolation":null,"schema":"700d9118c9af","promptHash":"d3b829233e2012f7"},
+    {"phase":"Deliver","label":"workflow:implement-node","profile":null,"tier":3,"isolation":null,"schema":"c94e16dcd637","promptHash":"26f05e158c0fc73c"},
+    {"phase":"Deliver","label":"workflow:implement-node","profile":null,"tier":3,"isolation":null,"schema":"c94e16dcd637","promptHash":"a3bbb2910a8f260b"}
+  ]
+}

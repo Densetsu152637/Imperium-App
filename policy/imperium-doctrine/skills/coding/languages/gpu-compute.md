@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing GPU compute kernels or
 
 ## Paradigm
 
-- Data-parallel kernels over contiguous data, with the host orchestrating transfers and launches; host code follows the [C++](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/cpp.md) or [C](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/c.md) guide.
+- Data-parallel kernels over contiguous data, with the host orchestrating transfers and launches; host code follows the [C++](cpp.md) or [C](c.md) guide.
 
 ## Conventions
 

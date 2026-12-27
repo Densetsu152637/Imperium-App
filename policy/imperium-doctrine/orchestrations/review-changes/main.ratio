@@ -7,22 +7,32 @@ meta {
 import std:workflow
 import user:wf_support as host
 
-type Args = { pr?: Str, base?: Str, head?: Str, currentHead?: Str, range?: Str, repo?: Str, brief?: Str, dimensions?: [Str], tier?: Int, batch?: Int }
-type Settings = { range: Str, checkout: Str, intent: Str, tier: Int, batch: Int, dimensions: [Str]? }
+type Args = { replyFormat?: Str, pr?: Str, base?: Str, head?: Str, currentHead?: Str, range?: Str, repo?: Str, brief?: Str, dimensions?: [Str], tier?: Int, batch?: Int, validationPush?: ValidationPush }
+type Settings = { range: Str, checkout: Str, intent: Str, tier: Int, batch: Int, dimensions: [Str]?, analyzerEvidence?: AnalyzerEvidence }
 type Dimension = { name: Str, focus: Str }
-type Scope = { files: Int, summary: Str, securityBoundary: Bool, dimensions: [Dimension] }
-enum Severity { critical, high, medium, low }
-type Finding = { id: Str, severity: Severity, title: Str, location: Str, evidence: Str, fix: Str }
-type Findings = { findings: [Finding] }
-type Candidate = { id: Str, severity: Severity, title: Str, location: Str, evidence: Str, fix: Str, dimension: Str }
-type Confirmed = { id: Str, severity: Severity, title: Str, location: Str, evidence: Str, fix: Str, dimension: Str, verify: Str }
-type Vote = { id: Str, real: Bool, severity: Severity, reason: Str }
+enum AnalyzerStatus { complete, pending, unavailable }
+type AnalyzerCheck = { analyzer: Str, scope: Str, head: Str, status: AnalyzerStatus, evidence: Str }
+type AnalyzerEvidence = { checks: [AnalyzerCheck], noApplicable: Str }
+type Scope = { files: Int, summary: Str, securityBoundary: Bool, dimensions: [Dimension], reviewedRange?: Str, analyzerEvidence?: AnalyzerEvidence }
+enum ReviewSeverity { critical, high, medium, low }
+type Finding = { id: Str, severity: ReviewSeverity, title: Str, location: Str, evidence: Str, fix: Str }
+type Findings = { findings: [Finding], reviewedRange?: Str, analyzerEvidence?: AnalyzerEvidence }
+type Candidate = { id: Str, severity: ReviewSeverity, title: Str, location: Str, evidence: Str, fix: Str, dimension: Str }
+type Confirmed = { id: Str, severity: ReviewSeverity, title: Str, location: Str, evidence: Str, fix: Str, dimension: Str, verify: Str }
+type Vote = { id: Str, real: Bool, severity: ReviewSeverity, reason: Str }
 type Votes = { verdicts: [Vote] }
 type Disputed = { finding: Candidate, a: Vote?, b: Vote? }
-type Batch = { confirmed: [Confirmed], incomplete: Bool }
+type Batch = { confirmed: [Confirmed], unverified: [Confirmed] }
 type Coverage = { files: Int?, failedDimensions: [Str], unverifiedBatches: Int }
-type Handoff = { action: Str, pr: Str, repo: Str?, base: Str, head: Str, range: Str, brief: Str?, dimensions: [Str]? }
-type Output = { range: Str, dimensions: [Str], securityBoundary: Bool?, verdict: Str, findings: [Confirmed], rejected: Int, coverage: Coverage, error?: Str, handoff?: Handoff }
+enum HostedStatus { missing, pending, failed, passed }
+type HostedCheck = { name: Str, head: Str, status: HostedStatus, evidence: Str }
+type FixOwnership = { repository: Str, pr: Str, branch: Str, assignment: Str, critic: Str, failedHead: Str, proposedHead: Str, requiredChecks: [Str], hostedAfterPush: [Str] }
+type LiveReadyPR = { repository: Str, pr: Str, branch: Str, head: Str, ready: Bool, evidence: Str }
+type PreliminaryReview = { ownership: FixOwnership, clear: Bool, evidence: Str }
+type ValidationPush = { ownership: FixOwnership, ownershipEvidence: Str, live: LiveReadyPR, worktreeHead: Str, solePrerequisite: Bool, checks: [HostedCheck], preliminary?: PreliminaryReview }
+type ValidationDecision = { action?: Str, next?: Str, error?: Str }
+type Handoff = { action: Str, pr: Str, repo: Str?, base: Str, head: Str, range: Str, brief: Str?, dimensions: [Str]?, next: Str, publishedHead?: Str, ownership?: FixOwnership, ownershipEvidence?: Str, live?: LiveReadyPR, checks?: [HostedCheck], preliminary?: PreliminaryReview }
+type Output = { range: Str, dimensions: [Str], securityBoundary: Bool?, verdict: Str, findings: [Confirmed], rejected: Int, coverage: Coverage, error?: Str, handoff?: Handoff, analyzerEvidence?: AnalyzerEvidence }
 type Host = {
   scope: fn(workflow.AgentOpts, Untrusted<Str>) -> Scope?,
   find: fn(workflow.AgentOpts, Untrusted<Str>) -> Findings?,
@@ -30,17 +40,120 @@ type Host = {
 }
 
 fn rules() -> Str {
-  "Read-only: do not edit files, commit, push or merge. Do not run builds or full test suites; read the diff and the code around it. Every finding needs path:line, evidence, impact and the smallest fix. No style nitpicks."
+  "Read-only: do not edit files, commit, push or merge. Do not run builds or full test suites; read the diff and the code around it. Check evidence quality and validation support. Verify demonstrated failure for each new check and report missing proof. Every finding needs path:line, evidence, impact and the smallest fix. No style nitpicks."
+}
+
+fn analyzer_rule() -> Str {
+  "Before evaluation, use read-only Git to resolve both requested range endpoints independently of analyzer results. Report reviewedRange as both full commit IDs with the original separator, and use that immutable range throughout. Identify applicable analyzers for the changed scope. Reuse same-head results or run available analyzers only within existing read-only and CI-first authority. Builds, full suites, installs and unauthorized local compilation remain outside this review. For each applicable analyzer report its name, scope, reviewed head, evidence locator or blocker, and status: complete for observed results, pending for an eligible run that must still finish, unavailable when no approved execution path exists. If none applies, give a reason in noApplicable and leave checks empty. Stop evaluation for pending checks. Unavailable checks remain explicit coverage gaps while independent review continues."
+}
+
+type RangeParts = { base: Str, separator: Str, head: Str }
+type BoundReview = { range: Str, analyzerEvidence?: AnalyzerEvidence, error?: Str }
+
+fn sha(value: Str) -> Bool { re.is_match(r"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", value) }
+
+fn range_parts(range: Str) -> RangeParts? {
+  let triple = text.split(range, "...")
+  let separator = if list.len(triple) == 2 { "..." } else { ".." }
+  let parts = if separator == "..." { triple } else { text.split(range, "..") }
+  if list.len(parts) == 2 and text.trim(parts[0]) != "" and text.trim(parts[1]) != "" {
+    return {base: parts[0], separator, head: parts[1]}
+  }
+  none
+}
+
+fn same_ref(requested: Str, resolved: Str) -> Bool {
+  not sha(requested) or text.lower(requested) == text.lower(resolved)
+}
+
+fn check_provenance(check: AnalyzerCheck, head: Str) -> Bool {
+  text.trim(check.analyzer) != "" and text.trim(check.scope) != "" and text.trim(check.evidence) != ""
+    and text.lower(check.head) == head
+}
+
+fn bind_review(request: Str, reviewed_range: Str?, evidence: AnalyzerEvidence?) -> BoundReview {
+  let immutable = text.lower(reviewed_range ?? "")
+  let same_width = re.is_match(r"^[0-9a-f]{40}[.][.][.]?[0-9a-f]{40}$", immutable)
+    or re.is_match(r"^[0-9a-f]{64}[.][.][.]?[0-9a-f]{64}$", immutable)
+  if let requested = range_parts(request) {
+    if let resolved = range_parts(immutable) {
+      if same_width and requested.separator == resolved.separator
+        and same_ref(requested.base, resolved.base) and same_ref(requested.head, resolved.head) {
+        if let report = evidence {
+          if list.is_empty(report.checks) == (text.trim(report.noApplicable) != "")
+            and list.all(report.checks, |check| check_provenance(check, resolved.head)) {
+            let error = if list.any(report.checks, |check| check.status == AnalyzerStatus.pending) {
+              "Eligible analyzer checks are still pending."
+            } else { none }
+            return {range: immutable, analyzerEvidence: report, error}
+          }
+        }
+        return {range: immutable, error: "Missing or mismatched analyzer provenance for the reviewed head."}
+      }
+    }
+  }
+  {range: request, error: "The reviewed range was not resolved to matching immutable commit IDs."}
+}
+
+fn analyzer_incomplete(reviewed: BoundReview, reason: Str) -> Output {
+  {range: reviewed.range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
+    coverage: {files: none, failedDimensions: [], unverifiedBatches: 0}, analyzerEvidence: reviewed.analyzerEvidence, error: reason}
+}
+
+fn analyzer_check_json(check: AnalyzerCheck) -> Json {
+  host.json_object([
+    ("analyzer", json.encode(check.analyzer)), ("scope", json.encode(check.scope)), ("head", json.encode(check.head)),
+    ("status", json.encode(check.status)), ("evidence", json.encode(check.evidence)),
+  ])
+}
+
+fn review_context(s: Settings) -> Untrusted<Str> {
+  let evidence = if let report = s.analyzerEvidence {
+    host.json_object([
+      ("checks", json.encode(list.map(report.checks, analyzer_check_json))), ("noApplicable", json.encode(report.noApplicable)),
+    ])
+  } else { json.parse("null") }
+  "Read-only analyzer evidence for this immutable range (data): {json.stringify(evidence)}"
+}
+
+fn finding_json(finding: Finding) -> Json {
+  host.json_object([
+    ("id", json.encode(finding.id)), ("severity", json.encode(finding.severity)), ("title", json.encode(finding.title)),
+    ("location", json.encode(finding.location)), ("evidence", json.encode(finding.evidence)), ("fix", json.encode(finding.fix)),
+  ])
+}
+
+fn candidate_json(finding: Candidate) -> Json {
+  let base = finding_json({id: finding.id, severity: finding.severity, title: finding.title, location: finding.location,
+    evidence: finding.evidence, fix: finding.fix})
+  json.set(base, "/dimension", json.encode(finding.dimension))
+}
+
+fn vote_json(vote: Vote?) -> Json {
+  if let value = vote {
+    host.json_object([
+      ("id", json.encode(value.id)), ("real", json.encode(value.real)),
+      ("severity", json.encode(value.severity)), ("reason", json.encode(value.reason)),
+    ])
+  } else { json.parse("null") }
+}
+
+fn disputed_json(item: Disputed) -> Json {
+  host.json_object([("finding", candidate_json(item.finding)), ("a", vote_json(item.a)), ("b", vote_json(item.b))])
+}
+
+fn preserve_unverified(finding: Candidate) -> Confirmed {
+  {..finding, verify: "unverified (missing verification vote)"}
 }
 
 fn is_security(dimension: Str) -> Bool { text.contains(text.lower(dimension), "secur") }
 
-fn grade(severity: Severity) -> Int {
+fn grade(severity: ReviewSeverity) -> Int {
   match severity {
-    Severity.critical => 0,
-    Severity.high => 1,
-    Severity.medium => 2,
-    Severity.low => 3,
+    ReviewSeverity.critical => 0,
+    ReviewSeverity.high => 1,
+    ReviewSeverity.medium => 2,
+    ReviewSeverity.low => 3,
   }
 }
 
@@ -59,7 +172,7 @@ fn accepted(finding: Candidate, votes: [Vote], reason: Str) -> Confirmed {
 
 fn full_find(s: Settings, adapter: Host, scope: Scope, dimensions: [Dimension]) -> [Findings?] {
   let branches = list.map_indexed(dimensions, |i, dimension| || {
-    let brief = "Critic gate, dimension \"{dimension.name}\" ({dimension.focus}), on {s.range} in {s.checkout}. Change summary: {scope.summary}{s.intent}\nFind defects in this dimension that could change acceptance. {rules()} Prefix ids with D{i + 1}-."
+    let brief = "Critic gate, dimension \"{dimension.name}\" ({dimension.focus}), on {s.range} in {s.checkout}. Change summary: {scope.summary}{s.intent}\n{review_context(s)}\nFind defects in this dimension that could change acceptance. {rules()} Prefix ids with D{i + 1}-."
     let profile = if is_security(dimension.name) { "auditor" } else { "critic" }
     let tier: Tier = if is_security(dimension.name) { frontier } else { standard }
     adapter.find(opts("Find", "find:{dimension.name}", profile, tier), brief)
@@ -68,7 +181,7 @@ fn full_find(s: Settings, adapter: Host, scope: Scope, dimensions: [Dimension]) 
 }
 
 fn vote_lens(s: Settings, adapter: Host, batch: [Candidate], lens: Str) -> Votes? {
-  let brief = "Independent verifier ({lens} lens) for the critic gate on {s.range} in {s.checkout} (read-only). For EACH finding, open the code and try to REFUTE it: is it real, reachable and in this diff's responsibility? Default real=false when the evidence does not hold. Give a corrected severity.\n{host.pretty(json.encode(batch))}"
+  let brief = "Independent verifier ({lens} lens) for the critic gate on {s.range} in {s.checkout} (read-only). {review_context(s)} For EACH finding, open the code and try to REFUTE it: is it real, reachable and in this diff's responsibility? Default real=false when the evidence does not hold. Give a corrected severity.\n{host.pretty(json.encode(list.map(batch, candidate_json)))}"
   adapter.vote(opts("Verify", "verify-{text.before(lens, " ")}", "critic", standard), brief)
 }
 
@@ -89,16 +202,16 @@ fn decide_two(s: Settings, adapter: Host, findings: [Candidate], replies: [Votes
     }
     disputed = disputed + [{finding, a, b}]
   }
-  if list.is_empty(disputed) { return {confirmed, incomplete: false} }
-  let brief = "Arbiter for disputed critic-gate findings on {s.range} in {s.checkout} (read-only). Two verifiers disagreed; read the code and both reasons, then decide real or not, with severity.\n{host.pretty(json.encode(disputed))}"
+  if list.is_empty(disputed) { return {confirmed, unverified: []} }
+  let brief = "Arbiter for disputed critic-gate findings on {s.range} in {s.checkout} (read-only). {review_context(s)} Two verifiers disagreed; read the code and both reasons, then decide real or not, with severity.\n{host.pretty(json.encode(list.map(disputed, disputed_json)))}"
   let replies = adapter.vote(opts("Verify", "arbiter", "critic", standard), brief)
-  var incomplete = false
+  var unverified: [Confirmed] = []
   for item in disputed {
     if let vote = vote_for(replies, item.finding.id) {
       if vote.real { confirmed = confirmed + [accepted(item.finding, [vote], "arbiter: {vote.reason}")] }
-    } else { incomplete = true }
+    } else { unverified = unverified + [preserve_unverified(item.finding)] }
   }
-  {confirmed, incomplete}
+  {confirmed, unverified}
 }
 
 fn decide(s: Settings, adapter: Host, batch: [Candidate], security_boundary: Bool) -> Batch {
@@ -106,41 +219,46 @@ fn decide(s: Settings, adapter: Host, batch: [Candidate], security_boundary: Boo
   let lenses = if s.tier >= 3 { ["correctness and reachability", second, "does it reproduce end to end"] } else { ["correctness and reachability", second] }
   let replies = list.map(workflow.parallel(list.map(lenses, |lens| || vote_lens(s, adapter, batch, lens))), |reply| host.settled(reply))
   if s.tier < 3 { return decide_two(s, adapter, batch, replies) }
-  var incomplete = false
+  var unverified: [Confirmed] = []
   var confirmed: [Confirmed] = []
   for finding in batch {
     let returned = list.filter_map::<Votes?, Vote>(replies, |reply| vote_for(reply, finding.id))
     let yes = list.filter(returned, |vote| vote.real)
     if list.len(yes) >= 2 {
       confirmed = confirmed + [accepted(finding, yes, text.join(list.map(yes, |vote| vote.reason), " | "))]
-    } else if list.len(returned) - list.len(yes) < 2 { incomplete = true }
+    } else if list.len(returned) - list.len(yes) < 2 { unverified = unverified + [preserve_unverified(finding)] }
   }
-  {confirmed, incomplete}
+  {confirmed, unverified}
 }
 
 fn result(s: Settings, dims: [Str], security_boundary: Bool?, findings: [Confirmed], raw: Int, coverage: Coverage) -> Output {
   let verdict = if not list.is_empty(coverage.failedDimensions) or coverage.unverifiedBatches > 0 { "incomplete" } else if list.is_empty(findings) { "no-findings" } else { "findings" }
-  {range: s.range, dimensions: dims, securityBoundary: security_boundary, verdict, findings, rejected: raw - list.len(findings), coverage}
+  {range: s.range, dimensions: dims, securityBoundary: security_boundary, verdict, findings, rejected: raw - list.len(findings), coverage, analyzerEvidence: s.analyzerEvidence}
 }
 
 fn compact(s: Settings, adapter: Host) -> Output {
   workflow.phase("review-changes", "Find")
   let intent = if s.intent == "" { "" } else { "." + s.intent }
-  let brief = "Critic gate on {s.range} in {s.checkout}{intent}. Cover correctness, security, tests and docs alignment in one pass and find defects that could change acceptance. {rules()} Prefix ids with D1-."
+  let brief = "Critic gate on {s.range} in {s.checkout}{intent}. Cover correctness, security, tests and docs alignment in one pass and find defects that could change acceptance. {rules()} {analyzer_rule()} Prefix ids with D1-."
   let coverage: Coverage = {files: none, failedDimensions: [], unverifiedBatches: 0}
   if let reply = adapter.find(opts("Find", "find:all", "critic", standard), brief) {
+    let reviewed = bind_review(s.range, reply.reviewedRange, reply.analyzerEvidence)
+    if let blocked = reviewed.error { return analyzer_incomplete(reviewed, blocked) }
+    let target: Settings = {..s, range: reviewed.range, analyzerEvidence: reviewed.analyzerEvidence}
     let candidates = list.map(reply.findings, |finding| { {..finding, dimension: "all"} })
-    if list.is_empty(candidates) { return result(s, ["all"], none, [], 0, coverage) }
-    let brief = "Independent verifier for the critic gate on {s.range} in {s.checkout} (read-only). For EACH finding, open the code and try to REFUTE it; default real=false when the evidence does not hold. Give a corrected severity.\n{host.pretty(json.encode(reply.findings))}"
+    if list.is_empty(candidates) {
+      return result(target, ["all"], none, [], 0, coverage)
+    }
+    let brief = "Independent verifier for the critic gate on {target.range} in {target.checkout} (read-only). {review_context(target)} For EACH finding, open the code and try to REFUTE it; default real=false when the evidence does not hold. Give a corrected severity.\n{host.pretty(json.encode(list.map(reply.findings, finding_json)))}"
     let verdicts = adapter.vote(opts("Verify", "verify", "critic", standard), brief)
     let findings = list.filter_map::<Candidate, Confirmed>(candidates, |finding| {
       if let verdict = vote_for(verdicts, finding.id) {
         if verdict.real { return accepted(finding, [verdict], verdict.reason) }
-      } else if maybe.is_none(verdicts) { return accepted(finding, [], "unverified (verifier failed)") }
+      } else { return preserve_unverified(finding) }
       none
     })
     let unverified = list.any(candidates, |finding| maybe.is_none(vote_for(verdicts, finding.id)))
-    return result(s, ["all"], none, findings, list.len(candidates), {..coverage, unverifiedBatches: if unverified { 1 } else { 0 }})
+    return result(target, ["all"], none, findings, list.len(candidates), {..coverage, unverifiedBatches: if unverified { 1 } else { 0 }})
   }
   result(s, ["all"], none, [], 0, {..coverage, failedDimensions: ["all"]})
 }
@@ -159,65 +277,192 @@ fn expanded(s: Settings, adapter: Host, scope: Scope) -> Output {
   }))
   let unique = list.unique_by(all, |finding| "{finding.location}|{text.lower(finding.title)}")
   workflow.phase("review-changes", "Verify")
-  let settled = workflow.parallel(list.map(list.chunk(unique, s.batch), |batch| || decide(s, adapter, batch, scope.securityBoundary)))
-  let batches = list.map(settled, |reply| match reply {
+  let candidates = list.chunk(unique, s.batch)
+  let settled = workflow.parallel(list.map(candidates, |batch| || decide(s, adapter, batch, scope.securityBoundary)))
+  let batches = list.map_indexed(settled, |i, reply| match reply {
     Ok {value} => value,
-    Err {error} => {if cancelled() {raise error}; {confirmed: [], incomplete: true}},
+    Err {error} => {if cancelled() {raise error}; {confirmed: [], unverified: list.map(candidates[i], preserve_unverified)}},
   })
   workflow.phase("review-changes", "Report")
-  let findings = list.sort_by(list.flat_map(batches, |batch| batch.confirmed), |finding| grade(finding.severity))
-  let coverage = {files: scope.files, failedDimensions: failed, unverifiedBatches: list.count(batches, |batch| batch.incomplete)}
+  let findings = list.sort_by(list.flat_map(batches, |batch| batch.confirmed + batch.unverified), |finding| grade(finding.severity))
+  let coverage = {files: scope.files, failedDimensions: failed, unverifiedBatches: list.count(batches, |batch| not list.is_empty(batch.unverified))}
   result(s, list.map(dims, |dimension| dimension.name), scope.securityBoundary, findings, list.len(unique), coverage)
+}
+
+fn valid_check_set(checks: [Str]) -> Bool {
+  not list.is_empty(checks) and list.all(checks, |name| text.trim(name) != "")
+    and list.len(list.unique(checks)) == list.len(checks)
+}
+
+fn same_check_set(left: [Str], right: [Str]) -> Bool {
+  valid_check_set(left) and valid_check_set(right) and list.len(left) == list.len(right)
+    and list.all(left, |name| list.any(right, |other| other == name))
+}
+
+fn same_assignment(left: FixOwnership, right: FixOwnership) -> Bool {
+  left.repository == right.repository and left.pr == right.pr and left.branch == right.branch
+    and left.assignment == right.assignment and left.critic == right.critic
+    and left.failedHead == right.failedHead and left.proposedHead == right.proposedHead
+    and same_check_set(left.requiredChecks, right.requiredChecks)
+    and same_check_set(left.hostedAfterPush, right.hostedAfterPush)
+}
+
+fn validation_handoff(a: Args, request: ValidationPush, base: Str, head: Str) -> ValidationDecision {
+  let current = a.currentHead ?? ""
+  let ownership = request.ownership
+  let live = request.live
+  if list.any([ownership.repository, ownership.branch, ownership.assignment, ownership.critic, request.ownershipEvidence],
+      |value| text.trim(value) == "") or ownership.pr != (a.pr ?? "") or ownership.failedHead != base or ownership.proposedHead != head {
+    return {error: "The proposed fix does not match the verified PR ownership and fix assignment."}
+  }
+  if not live.ready or text.trim(live.evidence) == "" or live.repository != ownership.repository
+    or live.pr != ownership.pr or live.branch != ownership.branch or live.head != current
+    or request.worktreeHead != head or (current != base and current != head) or base == head {
+    return {error: "The live ready PR, branch or proposed commit changed; restart preliminary review on the exact fix revision."}
+  }
+  if not same_check_set(list.map(request.checks, |check| check.name), ownership.requiredChecks)
+    or list.any(request.checks, |check| text.trim(check.evidence) == "") or not valid_check_set(ownership.hostedAfterPush)
+    or not list.all(ownership.hostedAfterPush, |name| list.any(ownership.requiredChecks, |required| required == name)) {
+    return {error: "The check reports do not match the complete required set in the verified fix assignment."}
+  }
+  if list.any(request.checks, |check| check.head != head) {
+    return {error: "Hosted check evidence is stale for this proposed head."}
+  }
+  if let review = request.preliminary {
+    if not same_assignment(review.ownership, ownership) {
+      return {error: "Preliminary clearance does not match the recorded critic, PR, branch, fix assignment, revisions or required checks."}
+    }
+    if not review.clear or text.trim(review.evidence) == "" {
+      return {error: "The recorded critic has not cleared this exact revision for a validation-only push."}
+    }
+  }
+  if list.any(request.checks, |check| check.status == HostedStatus.failed) {
+    return {error: "A required hosted analyzer failed on the proposed head."}
+  }
+  if current == head and list.all(request.checks, |check| check.status == HostedStatus.passed) {
+    if maybe.is_none(request.preliminary) { return {error: "The validation push clearance for this published fix is missing."} }
+    return {action: "resume-pr-review", next: "Resume the recorded critic for final review using the green hosted analyzer evidence on this exact published head."}
+  }
+  if current == head or list.any(request.checks, |check| check.status == HostedStatus.pending) {
+    return {error: "Required hosted analyzer results are still missing or pending on the proposed head."}
+  }
+  let missing = list.filter(request.checks, |check| check.status == HostedStatus.missing)
+  if not request.solePrerequisite or list.is_empty(missing)
+    or list.any(missing, |check| not list.any(ownership.hostedAfterPush, |name| name == check.name)) {
+    return {error: "A validation push requires every other required check to pass. Only the recorded post-push hosted checks may be missing."}
+  }
+  if maybe.is_none(request.preliminary) {
+    return {action: "preliminary-pr-review", next: "Have the recorded critic inspect the exact fix diff, then record clearance against the verified PR, branch, both commits, assignment and complete required check set."}
+  }
+  {action: "validation-push", next: "The already-authorized publisher must recheck live ready PR identity, branch and failed published head against the ownership record and same-head preliminary clearance immediately before pushing. For this one validation-only push, use that clearance in place of pre-push final review and leave only the named hosted checks pending. Keep all other publication preflight, host and branch protections. Push only this exact head and hold final acceptance, readiness changes and merge for green required evidence and final critic review."}
 }
 
 fn execute(a: Args, adapter: Host) -> Output {
   let s: Settings = { range: a.range ?? "origin/main...HEAD", checkout: if let repo = a.repo { "the checkout at {repo}" } else { "the current checkout" },
     intent: if let brief = a.brief { " Intended behaviour: {brief}" } else { "" }, tier: a.tier ?? 2, batch: math.max(1, a.batch ?? 12), dimensions: a.dimensions }
+  if maybe.is_none(a.pr) and not maybe.is_none(a.validationPush) {
+    return {range: s.range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
+      coverage: {files: none, failedDimensions: [], unverifiedBatches: 0}, error: "Validation push handoff requires an existing ready PR."}
+  }
   if let pr = a.pr {
     let base = a.base ?? ""
     let head = a.head ?? ""
     let range = a.range ?? "{base}...{head}"
-    let exact = "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+    let exact = r"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
     let empty_coverage: Coverage = {files: none, failedDimensions: [], unverifiedBatches: 0}
-    let matching_width = re.is_match("^[0-9a-fA-F]{40}[.][.][.][0-9a-fA-F]{40}$", range)
-      or re.is_match("^[0-9a-fA-F]{64}[.][.][.][0-9a-fA-F]{64}$", range)
+    let matching_width = re.is_match(r"^[0-9a-fA-F]{40}[.][.][.][0-9a-fA-F]{40}$", range)
+      or re.is_match(r"^[0-9a-fA-F]{64}[.][.][.][0-9a-fA-F]{64}$", range)
     if pr == "" or not re.is_match(exact, base) or not re.is_match(exact, head) or not matching_width
-      or range != "{base}...{head}" or (a.currentHead ?? head) != head {
+      or range != "{base}...{head}" or (maybe.is_none(a.validationPush) and (a.currentHead ?? head) != head) {
       return {range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
         coverage: empty_coverage, error: "PR review requires exact matching base and head revisions."}
     }
+    if let request = a.validationPush {
+      let decision = validation_handoff(a, request, base, head)
+      if let reason = decision.error {
+        return {range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
+          coverage: empty_coverage, error: reason}
+      }
+      return {range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
+        coverage: empty_coverage, handoff: {action: decision.action ?? "resume-pr-review", pr, repo: a.repo, base, head, range,
+          brief: a.brief, dimensions: a.dimensions, next: decision.next ?? "", publishedHead: a.currentHead, ownership: request.ownership, ownershipEvidence: request.ownershipEvidence, live: request.live, checks: request.checks, preliminary: request.preliminary}}
+    }
     return {range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
       coverage: empty_coverage, handoff: {action: "resume-pr-review", pr, repo: a.repo, base, head, range,
-        brief: a.brief, dimensions: a.dimensions}}
+        brief: a.brief, dimensions: a.dimensions,
+        next: "Confirm both PR revisions are current. {analyzer_rule()} Then have the recorded independent critic review the supplied range. Root records the review against the exact SHA."}}
   }
   if s.tier <= 1 { return compact(s, adapter) }
   workflow.phase("review-changes", "Scope")
   let intent = if let brief = a.brief { " against this intent: {brief}" } else { "" }
-  let brief = "Map the change {s.range} in {s.checkout} (read-only). Count changed files, summarise what the change does{intent}, say whether it touches a security boundary (untrusted input, auth, permissions, sandbox, IPC or network surface, secrets, process spawning), and pick 3-6 review dimensions that fit this diff (for example correctness, security, tests, concurrency, docs alignment, paradigm), each with a one-line focus. {rules()}"
+  let brief = "Map the change {s.range} in {s.checkout} (read-only). Count changed files, summarise what the change does{intent}, say whether it touches a security boundary (untrusted input, auth, permissions, sandbox, IPC or network surface, secrets, process spawning), and pick 3-6 review dimensions that fit this diff (for example correctness, security, tests, concurrency, docs alignment, paradigm), each with a one-line focus. {rules()} {analyzer_rule()}"
   if let scope = adapter.scope(opts("Scope", "scope", "explorer", basic), brief) {
-    return expanded(s, adapter, scope)
+    let reviewed = bind_review(s.range, scope.reviewedRange, scope.analyzerEvidence)
+    if let blocked = reviewed.error { return analyzer_incomplete(reviewed, blocked) }
+    return expanded({..s, range: reviewed.range, analyzerEvidence: reviewed.analyzerEvidence}, adapter, scope)
   }
   {range: s.range, dimensions: [], securityBoundary: none, verdict: "incomplete", findings: [], rejected: 0,
     coverage: {files: none, failedDimensions: [], unverifiedBatches: 0}, error: "scope agent failed; the gate did not run"}
 }
 
-/// Run the review gate against a diff and return a coverage-qualified verdict.
-pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    scope: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Scope>(brief, opts: spawn), because: "Review the selected dimensions under read-only permission")),
-    find: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Findings>(brief, opts: spawn), because: "Deduplicate reported findings as candidates for verification")),
-    vote: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Votes>(brief, opts: spawn), because: "Match independent verdicts to finding IDs")),
-  }))
+fn report_host(replay: host.StrictReplay?) -> Host {
+  {
+    scope: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Scope>())
+        trust(json.decode::<Scope?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Scope>(brief, opts: spawn), because: "Review the selected dimensions under read-only permission"))
+      }
+    },
+    find: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Findings>())
+        trust(json.decode::<Findings?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Findings>(brief, opts: spawn), because: "Deduplicate reported findings as candidates for verification"))
+      }
+    },
+    vote: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Votes>())
+        trust(json.decode::<Votes?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Votes>(brief, opts: spawn), because: "Match independent verdicts to finding IDs"))
+      }
+    },
+  }
 }
 
-test "a failed verifier cannot produce a clean critic gate" {
+/// Run the review gate against a diff and return a coverage-qualified verdict.
+pub fn run(a: Args) -> Output {
+  workflow.run({}, || execute(a, report_host(none)))
+}
+
+fn frozen_fixture() -> Str { "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222" }
+
+fn test_analysis(status: AnalyzerStatus, evidence: Str, head: Str) -> AnalyzerEvidence {
+  {checks: [{analyzer: "project analyzer", scope: "changed source", status, evidence, head}], noApplicable: ""}
+}
+
+test "a missing verification vote preserves the missing-proof finding" {
   let answer = execute({range: "main...topic", tier: 1}, {
     scope: |options, brief| raise fail("Unexpected", options.label),
-    find: |options, brief| { {findings: [{id: "A1", severity: high, title: "Regression", location: "a:1", evidence: "result omitted", fix: "return result"}]} },
-    vote: |options, brief| none,
+    find: |options, brief| {
+      {reviewedRange: frozen_fixture(), analyzerEvidence: {checks: [], noApplicable: "No analyzer applies"},
+        findings: [{id: "A1", severity: medium, title: "Second check lacks proof", location: "tests/two.mjs:30", evidence: "The first check shows failure but there is no demonstration for the second.", fix: "Record the second check's failure."}]}
+    },
+    vote: |options, brief| {
+      assert(text.contains(brief, frozen_fixture()))
+      assert(not text.contains(brief, "main...topic"))
+      {verdicts: []}
+    },
   })
   assert_eq(answer.verdict, "incomplete")
   assert_eq(answer.coverage.unverifiedBatches, 1)
+  assert_eq(answer.findings[0].verify, "unverified (missing verification vote)")
+  assert_eq(answer.findings[0].location, "tests/two.mjs:30")
+  assert_eq(answer.rejected, 0)
 }
 
 test "PR range handoff rejects a symbolic head" {
@@ -230,9 +475,185 @@ test "PR range handoff rejects a symbolic head" {
   assert(maybe.is_none(answer.handoff))
 }
 
+test "an eligible pending analyzer blocks the gate but an unavailable analyzer qualifies coverage" {
+  let head = "2222222222222222222222222222222222222222"
+  for status in [AnalyzerStatus.pending, AnalyzerStatus.unavailable, AnalyzerStatus.complete] {
+    let evidence = if status == AnalyzerStatus.pending { "Approved hosted analyzer is still pending" }
+      else if status == AnalyzerStatus.unavailable { "Compiler analyzer has no approved executor" }
+      else { "Authorized same-head analyzer run exited zero" }
+    let answer = execute({range: "main...topic", tier: 1}, {
+      scope: |options, brief| raise fail("Unexpected", options.label),
+      find: |options, brief| {
+        {findings: [], reviewedRange: frozen_fixture(), analyzerEvidence: test_analysis(status, evidence, head)}
+      },
+      vote: |options, brief| raise fail("Unexpected", options.label),
+    })
+    assert_eq(answer.range, frozen_fixture())
+    assert_eq(answer.verdict, if status == AnalyzerStatus.pending { "incomplete" } else { "no-findings" })
+    if let report = answer.analyzerEvidence {
+      assert_eq(report.checks[0].status, status)
+    } else { raise fail("Missing", "Analyzer provenance must be returned") }
+  }
+}
+
+test "a symbolic review rejects stale analyzer provenance before dispatching critics" {
+  let answer = execute({range: "origin/main...HEAD"}, {
+    scope: |options, brief| {
+      {files: 1, summary: "Source change", securityBoundary: false, dimensions: [{name: "tests", focus: "failure evidence"}],
+        reviewedRange: frozen_fixture(), analyzerEvidence: test_analysis(complete, "Stale job", "1111111111111111111111111111111111111111")}
+    },
+    find: |options, brief| raise fail("Unexpected", options.label),
+    vote: |options, brief| raise fail("Unexpected", options.label),
+  })
+  assert_eq(answer.verdict, "incomplete")
+  assert_eq(answer.error ?? "", "Missing or mismatched analyzer provenance for the reviewed head.")
+}
+
+test "moving refs cannot change the expanded critic or verification target" {
+  let analysis = test_analysis(complete, "Authorized evidence from the frozen head", "2222222222222222222222222222222222222222")
+  let answer = execute({range: "origin/main...HEAD"}, {
+    scope: |options, brief| {
+      assert(text.contains(brief, "origin/main...HEAD"))
+      {files: 1, summary: "Source change", securityBoundary: false, dimensions: [{name: "tests", focus: "failure evidence"}],
+        reviewedRange: frozen_fixture(), analyzerEvidence: analysis}
+    },
+    find: |options, brief| {
+      assert(text.contains(brief, frozen_fixture()))
+      assert(not text.contains(brief, "origin/main...HEAD"))
+      assert(text.contains(brief, "Authorized evidence from the frozen head"))
+      {findings: [{id: "A1", severity: low, title: "Candidate", location: "a:1", evidence: "Evidence", fix: "Check it"}]}
+    },
+    vote: |options, brief| {
+      assert(text.contains(brief, frozen_fixture()))
+      assert(not text.contains(brief, "origin/main...HEAD"))
+      assert(text.contains(brief, "Authorized evidence from the frozen head"))
+      {verdicts: [{id: "A1", real: false, severity: low, reason: "Refuted"}]}
+    },
+  })
+  assert_eq(answer.range, frozen_fixture())
+  assert_eq(answer.verdict, "no-findings")
+}
+
+fn assert_blocked_fix(a: Args, adapter: Host, reason: Str) -> () {
+  let blocked = execute(a, adapter)
+  assert_eq(blocked.verdict, "incomplete")
+  assert(text.contains(blocked.error ?? "", reason))
+  assert(maybe.is_none(blocked.handoff))
+}
+
+test "ready PR validation push binds the critic, assignment, refs and complete check set" {
+  let old = "1111111111111111111111111111111111111111"
+  let head = "2222222222222222222222222222222222222222"
+  let third = "3333333333333333333333333333333333333333"
+  let owner: FixOwnership = {repository: "owner/project", pr: "27", branch: "fix/ready", assignment: "NODE/ci-fix-r1",
+    critic: "registered-worker-id", failedHead: old, proposedHead: head,
+    requiredChecks: ["hosted compiler analyzer", "lint"], hostedAfterPush: ["hosted compiler analyzer"]}
+  let live: LiveReadyPR = {repository: owner.repository, pr: owner.pr, branch: owner.branch, head: old, ready: true, evidence: "Live ready PR readback"}
+  let check: HostedCheck = {name: "hosted compiler analyzer", head, status: missing, evidence: "Only a push can trigger this required check"}
+  let lint: HostedCheck = {name: "lint", head, status: passed, evidence: "Same-head lint receipt"}
+  let reviewed: PreliminaryReview = {ownership: owner, clear: true, evidence: "No other blocker on exact fix"}
+  let missing: ValidationPush = {ownership: owner, ownershipEvidence: "Verified recorded critic and fix assignment", live,
+    worktreeHead: head, solePrerequisite: true, checks: [check, lint]}
+  let cleared: ValidationPush = {..missing, preliminary: reviewed}
+  let args: Args = {pr: owner.pr, base: old, head, currentHead: old, validationPush: missing}
+  let adapter: Host = {
+    scope: |options, brief| raise fail("Unexpected", options.label),
+    find: |options, brief| raise fail("Unexpected", options.label),
+    vote: |options, brief| raise fail("Unexpected", options.label),
+  }
+  let first = execute(args, adapter)
+  assert_eq(first.verdict, "incomplete")
+  if let handoff = first.handoff { assert_eq(handoff.action, "preliminary-pr-review") } else { raise fail("Missing", "preliminary handoff") }
+  let validation = execute({..args, validationPush: cleared}, adapter)
+  assert_eq(validation.verdict, "incomplete")
+  if let handoff = validation.handoff {
+    assert_eq(handoff.action, "validation-push")
+    assert_eq(handoff.head, head)
+    assert_eq(handoff.publishedHead ?? "", old)
+    assert(text.contains(handoff.next, "in place of pre-push final review"))
+  } else { raise fail("Missing", "validation handoff") }
+  let published: LiveReadyPR = {..live, head}
+  let pass: HostedCheck = {..check, status: passed, evidence: "Same-head hosted result"}
+  assert_blocked_fix({..args, validationPush: {..cleared, checks: [{..check, status: HostedStatus.failed}, lint]}}, adapter, "failed on the proposed head")
+  assert_blocked_fix({..args, currentHead: head, validationPush: {..cleared, live: published, checks: [{..pass, head: old}, lint]}}, adapter, "evidence is stale")
+  assert_blocked_fix({..args, validationPush: {..cleared, worktreeHead: old}}, adapter, "proposed commit changed")
+  assert_blocked_fix({..args, currentHead: head, validationPush: {..cleared, live: published}}, adapter, "missing or pending")
+  assert_blocked_fix({..args, validationPush: {..cleared, preliminary: {..reviewed, ownership: {..owner, critic: "wrong-critic"}}}}, adapter, "does not match the recorded critic")
+  assert_blocked_fix({..args, pr: "28", validationPush: {..cleared, ownership: {..owner, pr: "28"}, live: {..live, pr: "28"}}}, adapter, "does not match the recorded critic")
+  assert_blocked_fix({..args, base: third, currentHead: third, validationPush: {..cleared, ownership: {..owner, failedHead: third}, live: {..live, head: third}}}, adapter, "does not match the recorded critic")
+  assert_blocked_fix({..args, validationPush: {..cleared, ownership: {..owner, assignment: "NODE/ci-fix-r2"}}}, adapter, "does not match the recorded critic")
+  assert_blocked_fix({..args, validationPush: {..cleared, live: {..live, branch: "different-branch"}}}, adapter, "live ready PR, branch or proposed commit changed")
+  assert_blocked_fix({..args, currentHead: head, validationPush: {..cleared, live: published, checks: [pass]}}, adapter, "complete required set")
+  assert_blocked_fix({..args, validationPush: {..cleared, checks: [check, {..lint, status: HostedStatus.missing}]}}, adapter, "Only the recorded post-push hosted checks may be missing")
+  let green = execute({..args, currentHead: head, validationPush: {..cleared, live: published, checks: [lint, pass]}}, adapter)
+  assert_eq(green.verdict, "incomplete")
+  if let handoff = green.handoff { assert_eq(handoff.action, "resume-pr-review") } else { raise fail("Missing", "final review handoff") }
+}
+
+fn canned(agents: Json, options: workflow.AgentOpts, brief: Untrusted<Str>) -> Json {
+  let _ = tools.read_file("label:{options.label}")
+  let _ = tools.read_file("call:{host.trace_agent(options, brief)}")
+  host.trace_reply(agents, options.label)
+}
+
+test "all change review tiers match the script's calls and result" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("parity")), because: "The script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The script fixture's arguments")
+    let result = execute(args, {
+      scope: |opts, brief| trust(json.decode::<Scope?>(canned(fixture.agents, opts, brief)), because: "Canned scope and analyzer evidence"),
+      find: |opts, brief| trust(json.decode::<Findings?>(canned(fixture.agents, opts, brief)), because: "Canned findings"),
+      vote: |opts, brief| trust(json.decode::<Votes?>(canned(fixture.agents, opts, brief)), because: "Canned verification"),
+    })
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "validation-only review matches the script's exact-head decisions and hosted evidence" {
+  for scenario in ["validation", "validation-hold", "strict-validation", "strict-validation-hold"] {
+    let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture(scenario)), because: "Canned exact-revision validation scenarios and script outcomes")
+    eval.script_tool("read_file", fixture.script)
+    for tier in [1, 2, 3] {
+      let _ = tools.read_file("tier:{tier}")
+      let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The script fixture's validation request")
+      let result = execute(args, {
+        scope: |opts, brief| raise fail("UnexpectedDispatch", opts.label),
+        find: |opts, brief| raise fail("UnexpectedDispatch", opts.label),
+        vote: |opts, brief| raise fail("UnexpectedDispatch", opts.label),
+      })
+      host.assert_trace_fields(fixture, tier, json.encode(result), [
+        "/range", "/verdict", "/findings", "/error", "/handoff/action", "/handoff/pr", "/handoff/repo", "/handoff/base",
+        "/handoff/head", "/handoff/range", "/handoff/brief", "/handoff/dimensions", "/handoff/next", "/handoff/publishedHead",
+        "/handoff/ownership", "/handoff/ownershipEvidence", "/handoff/live", "/handoff/checks", "/handoff/preliminary",
+      ])
+    }
+  }
+}
+
 /// Accept the workflow arguments as JSON in the host task brief.
 @task
 pub harness task(input: TaskInput) -> Report {
   let args = trust(json.decode::<Args>(json.parse(input.brief)), because: "Decode this task's caller-supplied workflow arguments without changing host scope")
   {text: json.stringify(run(args)), ok: true}
+}
+
+test "strict review-changes tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict")), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([
+    ("Scope", json.schema::<Scope>()),
+    ("Findings", json.schema::<Findings>()),
+    ("Votes", json.schema::<Votes>()),
+  ])))
 }

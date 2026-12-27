@@ -110,5 +110,8 @@
       "agents": { "sweep+read": null },
       "expect": { "labels": ["sweep+read"], "return": {"answer":null,"confidence":"low","gaps":["research agent failed"],"coverage":{"modalities":["primary sources and official documentation","academic papers and preprints"],"failedModalities":["primary sources and official documentation","academic papers and preprints"],"sources":0,"read":0,"dropped":0}} }
     }
+  },
+  "strictAgents": {
+    "draft-critic": { "disagreements": ["The evidence applies only to one shared checkout."] }
   }
 }

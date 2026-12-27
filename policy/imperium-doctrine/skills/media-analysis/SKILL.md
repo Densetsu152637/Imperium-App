@@ -5,7 +5,9 @@ description: "Use when a task inspects actual images, rendered pages or screens,
 
 # Media Analysis
 
-Role: shared. Lane: core. Load when: inspecting actual images, rendered screens, audio or video.
+Role: shared. Lane: core. Load when: inspecting actual images, rendered screens, audio or video, or reviewing a supplied video edit or caption manifest or a supplied video timebase record.
+
+For bounded review of a supplied video edit or caption manifest or a supplied video timebase record, load [Video](video.md#prepare-the-editable-timeline) for the timeline checks and use the relevant capture or export section for supplied records. Keep the general capability ceiling. Apply the inspection workflow only when inspecting actual media; a transcript-only summary uses the general ceiling and supplies no direct media coverage.
 
 Pick the file that matches the media under inspection and load only that one. Each file keeps its own capability ceiling (root only; leaves skip) and repair allowance.
 

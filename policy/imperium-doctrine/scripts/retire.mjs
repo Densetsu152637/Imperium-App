@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain } from './hooks/lib/hook-io.mjs';
+import { isMain, withoutGitLocation } from './hooks/lib/hook-io.mjs';
 import { retire } from './retire/retire.mjs';
 
 const OPTIONS = {
@@ -21,7 +21,7 @@ const OPTIONS = {
 /** Run a command; { ok, out } with stdout, or the error text. Never throws. */
 export function runCommand(cmd, args, opts = {}) {
   try {
-    const out = execFileSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const out = execFileSync(cmd, args, { cwd: opts.cwd, env: withoutGitLocation(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     return { ok: true, out: out.trim() };
   } catch (e) {
     return { ok: false, out: String(e.stderr || e.stdout || e.message).trim() };

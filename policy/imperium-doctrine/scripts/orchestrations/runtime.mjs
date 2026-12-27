@@ -14,22 +14,25 @@
 // a non-literal before any script runs.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { valueProblems } from './schema.mjs'
+import { isStrictReply, replyProblems } from './schema.mjs'
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-const HOST = ['agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'args', 'budget', 'tiers']
+const HOST = ['agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'args', 'budget', 'tiers', 'observeChildReply']
 
 /** The event fields, in the order every golden file writes them. */
 export const EVENT_FIELDS = ['phase', 'label', 'profile', 'tier', 'isolation', 'schema', 'promptHash']
 
+/** Format a SHA-256 prefix for a prompt, schema, or child input. */
 export const hash = (text, length = 16) => createHash('sha256').update(String(text)).digest('hex').slice(0, length)
+/** Clone a fixture or script value without losing undefined. */
 const clone = (value) => (value === undefined ? undefined : structuredClone(value))
-const errorText = (error) => (error instanceof Error ? error.message : String(error))
 const byText = (a, b) => {
   const x = JSON.stringify(a)
   const y = JSON.stringify(b)
   return x < y ? -1 : x > y ? 1 : 0
 }
+
+const errorText = (error) => (error instanceof Error ? error.message : String(error))
 
 /** Run a synchronous call that may throw at the edge, and return its value or its problem as a Result. */
 export function tryResult(fn) {
@@ -55,26 +58,16 @@ export function bodyOf(source) {
   return { ok: true, value: source.replace(/^export const meta = /m, 'const meta = ') }
 }
 
-/**
- * Run one trusted script with optional tier bindings, call observer and dispatch callbacks (default fixture replay). Returns `result` (the script's return value, or null), `trace` (events in
- * order), `logs`, `missing` (each agent label or child workflow the script asked for that the fixture does not hold),
- * `children` (each child workflow call: its name, its input and whether it returned a value), `childEvents` (a
- * WeakSet of the trace events that are child-workflow calls) and `error` (null, or the problem that stopped the
- * script). The labels seen before a stop are kept, so a failure still names them.
- */
-export async function runWorkflow({ source, args, tier, fixture = {}, tiers, dispatch, childWorkflow, observe }) {
+/** Record effects in order, preserving the path through every nested concurrency barrier. */
+function createTraceRecorder() {
   const trace = []
-  const logs = []
-  const missing = []
-  const children = []
-  // The events that are child-workflow calls, by identity. Classification is structural, never by label: an agent
-  // call whose label merely starts with `workflow:` is still an agent.
-  const childEvents = new WeakSet()
   const scope = new AsyncLocalStorage()
-  const state = { phase: null }
-  const agents = fixture.agents ?? {}
-  const workflows = fixture.workflows ?? {}
   const sink = () => scope.getStore() ?? trace
+
+  // The outer barrier still orders the flattened golden trace. Preserve all of the nested paths for tape parity.
+  const concurrent = new WeakMap()
+  const branchPaths = new WeakMap()
+  let barriers = 0
 
   // Each branch of a barrier records into its own sequence, so its calls keep their order (a verifier before its
   // arbiter). The branches run concurrently, so the barrier appends the sequences sorted by content. A branch that
@@ -85,43 +78,36 @@ export async function runWorkflow({ source, args, tier, fixture = {}, tiers, dis
   const barrier = async (thunks) => {
     const branches = thunks.map(() => [])
     const settled = await Promise.allSettled(thunks.map((thunk, i) => scope.run(branches[i], async () => thunk())))
+    const id = ++barriers
+    branches.forEach((events, i) => events.forEach((event) => {
+      concurrent.set(event, [id, i])
+      branchPaths.set(event, [[id, i], ...(branchPaths.get(event) ?? [])])
+    }))
     const ordered = branches.map((events) => ({ key: JSON.stringify(events), events })).sort((a, b) => byText(a.key, b.key))
     sink().push(...ordered.flatMap((branch) => branch.events))
     const failure = settled.find((outcome) => outcome.status === 'rejected')
     if (failure) throw failure.reason
     return settled.map((outcome) => outcome.value)
   }
+  const record = (event) => sink().push(event)
+  return { trace, concurrent, branchPaths, record, barrier }
+}
 
-  const agent = async (prompt, options = {}) => {
-    const label = options.label ?? null
-    sink().push({
-      phase: options.phase ?? state.phase ?? null,
-      label,
-      profile: options.agentType ?? null,
-      tier,
-      isolation: options.isolation ?? null,
-      schema: options.schema === undefined ? null : hash(JSON.stringify(options.schema), 12),
-      promptHash: hash(prompt),
-    })
-    observe?.(options)
-    if (dispatch) return dispatch(prompt, options)
-    if (!Object.hasOwn(agents, label)) {
-      missing.push(`agent ${label}`)
-      return null
-    }
-    // A null entry is an agent that returned no result (it failed): the script gets null and no schema applies.
-    const value = clone(agents[label])
-    if (value !== null && options.schema !== undefined) {
-      const problems = valueProblems(options.schema, value)
-      if (problems.length) throw new Error(`fixture for ${label} breaks its schema: ${problems.join('; ')}`)
-    }
-    return value
-  }
+/** Replay child workflows and record each actual launch and settlement, including rejected lookups. */
+function createChildReplay({ fixture, tier, currentPhase, record, missing, childWorkflow }) {
+  const children = []
+  // Classify by event identity so an agent label beginning with workflow: stays an agent.
+  const childEvents = new WeakSet()
+  const childSpans = new WeakMap()
+  const workflows = fixture.workflows ?? {}
+  const workflowReplies = fixture.workflowReplies ?? {}
+  let childClock = 0
 
-  const workflow = async (name, input) => {
+  const pending = new WeakMap()
+  const workflow = (name, input) => {
     const key = typeof name === 'string' ? name : JSON.stringify(name)
     const event = {
-      phase: state.phase,
+      phase: currentPhase(),
       label: `workflow:${key}`,
       profile: null,
       tier,
@@ -130,22 +116,107 @@ export async function runWorkflow({ source, args, tier, fixture = {}, tiers, dis
       promptHash: hash(JSON.stringify(input ?? null)),
     }
     childEvents.add(event)
-    sink().push(event)
+    record(event)
     const child = { name: key, input: clone(input ?? null), resolved: false }
     children.push(child)
-    if (childWorkflow) {
-      const value = await childWorkflow(key, child.input)
+    const span = { start: ++childClock, end: null }
+    childSpans.set(event, span)
+    const reply = resolveChild(key, child, span)
+    pending.set(reply, event)
+    return reply
+  }
+
+  const resolveChild = async (key, child, span) => {
+    try {
+      const value = await childResponse(key, child.input)
       child.resolved = true
       return value
+    } finally {
+      span.end = ++childClock
     }
-    if (!Object.hasOwn(workflows, key)) {
-      missing.push(`workflow ${key}`)
-      throw new Error(`workflow ${key} is not registered`)
+  }
+
+  const observeChildReply = (reply, schema) => {
+    const event = pending.get(reply)
+    if (!event) throw new Error('Cannot bind reply schema to an unknown child invocation')
+    event.schema = hash(JSON.stringify(schema), 12)
+  }
+
+  // Even an in-memory reply settles asynchronously, so the recorded lifetimes include overlapping starts.
+  const childResponse = async (key, input) => {
+    if (childWorkflow) return childWorkflow(key, input)
+    if (Object.hasOwn(workflowReplies, key)) {
+      const replies = workflowReplies[key]
+      if (replies && typeof input?.id === 'string' && Object.hasOwn(replies, input.id)) return clone(replies[input.id])
+      missing.push(`workflow ${key} reply for ${input?.id ?? '(missing id)'}`)
+      throw new Error(`fixture has no reply for ${key} with this input id`)
     }
+    if (!Object.hasOwn(workflows, key)) missing.push(`workflow ${key}`)
     // A null entry is a name the host does not register: the call throws, as a live host would.
-    if (workflows[key] === null) throw new Error(`workflow ${key} is not registered`)
-    child.resolved = true
+    if (!Object.hasOwn(workflows, key) || workflows[key] === null) throw new Error(`workflow ${key} is not registered`)
     return clone(workflows[key])
+  }
+  return { workflow, children, childEvents, childSpans, observeChildReply }
+}
+
+/** Apply label-specific v1 replies without changing any caller's default fixture. */
+export function fixtureReplies(fixture, args) {
+  const agents = fixture.agents ?? {}
+  return args?.replyFormat === 'ratio-strict-v1' ? { ...agents, ...fixture.strictAgents } : agents
+}
+
+function validateReply(value, options, origin) {
+  if (value === null || options.schema === undefined) return
+  const problems = replyProblems(options.schema, value)
+  if (problems.length) throw new Error(`${origin} for ${options.label} breaks its schema: ${problems.join('; ')}`)
+}
+
+/**
+ * Run one trusted script with optional tier bindings, call observer and dispatch callbacks (default fixture replay). Returns `result` (the script's return value, or null), `trace` (events in
+ * order), `logs`, `missing` (each agent label or child workflow the script asked for that the fixture does not hold),
+ * `children` (each child workflow call: its name, its input and whether it returned a value), `childEvents` (a
+ * WeakSet of the trace events that are child-workflow calls), `childSpans` (child start and settlement order),
+ * `branchPaths` (each event's enclosing barriers and
+ * branches, outermost first), and `error` (null, or the problem that stopped the script). The labels seen before a
+ * stop are kept, so a failure still names them.
+ */
+export async function runWorkflow({ source, args, tier, fixture = {}, tiers, dispatch, childWorkflow, observe, budget }) {
+  const logs = []
+  const missing = []
+  const state = { phase: null }
+  const agents = fixtureReplies(fixture, args)
+  const { trace, concurrent, branchPaths, record, barrier } = createTraceRecorder()
+  const { workflow, children, childEvents, childSpans, observeChildReply } = createChildReplay({
+    fixture, tier, currentPhase: () => state.phase, record, missing, childWorkflow,
+  })
+
+  const agent = async (prompt, options = {}) => {
+    const label = options.label ?? null
+    const event = {
+      phase: options.phase ?? state.phase ?? null,
+      label,
+      profile: options.agentType ?? null,
+      tier,
+      isolation: options.isolation ?? null,
+      schema: options.schema === undefined ? null : hash(JSON.stringify(options.schema), 12),
+      promptHash: hash(prompt),
+    }
+    record(event)
+    observe?.(options, event)
+    if (dispatch && !isStrictReply(options.schema)) return dispatch(prompt, options)
+    if (dispatch) {
+      const reply = await dispatch(prompt, options)
+      validateReply(reply, options, 'dispatch')
+      return reply
+    }
+    if (!Object.hasOwn(agents, label)) {
+      missing.push(`agent ${label}`)
+      return null
+    }
+    // A null entry is an agent that returned no result (it failed): the script gets null and no schema applies.
+    const value = clone(agents[label])
+    validateReply(value, options, 'fixture')
+    return value
   }
 
   const parallel = (items) => barrier(items.map((item) => (typeof item === 'function' ? item : async () => item)))
@@ -167,8 +238,8 @@ export async function runWorkflow({ source, args, tier, fixture = {}, tiers, dis
   // and the labels it reached are kept), not a throw out of runWorkflow.
   const outcome = await settle(async () => {
     const fn = new AsyncFunction(...HOST, body.value)
-    return clone(await fn(agent, parallel, pipeline, phase, log, workflow, clone(args), clone(fixture.budget ?? null), tiers))
+    return clone(await fn(agent, parallel, pipeline, phase, log, workflow, clone(args), budget ?? clone(fixture.budget ?? null), tiers, observeChildReply))
   })
   if (!outcome.ok) return { result: null, trace, logs, missing, children, childEvents, error: outcome.problem }
-  return { result: outcome.value, trace, logs, missing, children, childEvents, error: null }
+  return { result: outcome.value, trace, logs, missing, children, childEvents, childSpans, concurrent, branchPaths, error: null }
 }

@@ -4,13 +4,13 @@ Role: shared. Lane: core. Load when: writing or reviewing Rust code.
 
 ## Paradigm
 
-- FP where possible on a data-oriented, ownership-first base, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
-- Apply the [functional rules for Rust](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md#rust) and the [data-oriented rules for Rust](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/data-oriented.md#rust): enums with exhaustive `match`, `Result` with `?`, iterator chains, immutable bindings, side effects at the edges.
+- FP where possible on a data-oriented, ownership-first base, per the [language defaults](../conventions.md#language-defaults).
+- Apply the [functional rules for Rust](../patterns/functional.md#rust) and the [data-oriented rules for Rust](../patterns/data-oriented.md#rust): enums with exhaustive `match`, `Result` with `?`, iterator chains, immutable bindings, side effects at the edges.
 
 ## Conventions
 
 - Naming per the Rust API Guidelines: `snake_case` functions, modules and variables; `PascalCase` types and traits; `SCREAMING_SNAKE_CASE` constants; conversion names `as_`, `to_`, `into_`.
-- Format with rustfmt; lint with Clippy, denying warnings in CI; enable `clippy::pedantic` selectively for libraries.
+- Format with rustfmt. You must run `cargo fmt` before every commit in a Rust change, including intermediate and checkpoint commits. Use the owning Cargo manifest and the project's workspace settings. Review the formatting diff and stage the formatted owned changes. Lint with Clippy, denying warnings in CI. Enable `clippy::pedantic` selectively for libraries.
 - Errors: `Result<T, E>` with a typed error enum (thiserror) in libraries and a context-carrying error (anyhow or eyre) in binaries; no `unwrap` or `expect` outside tests or documented invariants; no panics for expected failure.
 - Modules: small modules with `pub(crate)` by default; public API documented with `///` and examples that run as doctests.
 - Typing: newtypes for domain values, `#[must_use]` on results that must not be ignored, `#[non_exhaustive]` on public enums that may grow.

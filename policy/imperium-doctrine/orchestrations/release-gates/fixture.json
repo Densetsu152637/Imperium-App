@@ -243,6 +243,136 @@
           ]
         }
       }
+    },
+    "evidence-packet-missing": {
+      "tier": 2,
+      "args": {
+        "mode": "evidence",
+        "packages": []
+      },
+      "agents": {},
+      "expect": {
+        "labels": [],
+        "return": {
+          "mode": "evidence",
+          "status": "hold",
+          "reasons": [
+            {
+              "code": "invalid-candidate"
+            }
+          ],
+          "verified": false,
+          "authorized": false,
+          "published": false,
+          "pushed": false
+        }
+      }
+    },
+    "evidence-read-back-missing": {
+      "tier": 2,
+      "args": {
+        "mode": "evidence",
+        "packages": [],
+        "packet": {
+          "candidate": {
+            "destination": "fixture/preview",
+            "version": "1.4.0",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifactDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "url": "https://example.test/preview",
+            "copy": "Fixture release notes.",
+            "minObservedAt": "2026-01-01T12:00:00.000Z"
+          },
+          "approvals": [
+            {
+              "destination": "fixture/preview",
+              "version": "1.4.0",
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "artifactDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "url": "https://example.test/preview",
+              "copy": "Fixture release notes.",
+              "decision": "approved"
+            }
+          ],
+          "readbacks": []
+        }
+      },
+      "agents": {},
+      "expect": {
+        "labels": [],
+        "return": {
+          "mode": "evidence",
+          "status": "hold",
+          "reasons": [
+            {
+              "code": "missing-evidence",
+              "source": "readback"
+            }
+          ],
+          "verified": false,
+          "authorized": false,
+          "published": false,
+          "pushed": false
+        }
+      }
+    },
+    "evidence-read-back-malformed": {
+      "tier": 2,
+      "args": {
+        "mode": "evidence",
+        "packages": [],
+        "packet": {
+          "candidate": {
+            "destination": "fixture/preview",
+            "version": "1.4.0",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifactDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "url": "https://example.test/preview",
+            "copy": "Fixture release notes.",
+            "minObservedAt": "2026-01-01T12:00:00.000Z"
+          },
+          "approvals": [
+            {
+              "destination": "fixture/preview",
+              "version": "1.4.0",
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "artifactDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "url": "https://example.test/preview",
+              "copy": "Fixture release notes.",
+              "decision": "approved"
+            }
+          ],
+          "readbacks": [
+            {
+              "destination": "fixture/preview",
+              "version": "1.4.0",
+              "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "artifactDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "url": "invalid locator",
+              "copy": "Fixture release notes.",
+              "observedAt": "2026-01-01T12:03:00.000Z"
+            }
+          ]
+        }
+      },
+      "agents": {},
+      "expect": {
+        "labels": [],
+        "return": {
+          "mode": "evidence",
+          "status": "hold",
+          "reasons": [
+            {
+              "code": "invalid-evidence",
+              "source": "readback"
+            }
+          ],
+          "verified": false,
+          "authorized": false,
+          "published": false,
+          "pushed": false
+        }
+      }
     }
   }
 }

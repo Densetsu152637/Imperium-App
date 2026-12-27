@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { metaOf, listOrchestrations, loadOrchestration } from '../orchestrations/contracts.mjs'
-import { settle, runWorkflow } from '../orchestrations/runtime.mjs'
+import { fixtureReplies, settle, runWorkflow } from '../orchestrations/runtime.mjs'
 import { command, invoke } from './backend.mjs'
 import { request } from './profiles.mjs'
 import { openTree, inspectTree, finishTree } from './isolation.mjs'
@@ -28,7 +28,7 @@ async function dispatch(state, context, brief, options) {
   Object.assign(record, { tier: call.tier, model: call.model, effort: call.effort })
   if (state.mode !== 'live') {
     if (state.mode === 'plan') record.argv = command(state.backend, call)
-    return context.fixture.agents?.[options.label] ?? null
+    return context.agents[options.label] ?? null
   }
   if (options.isolation && options.isolation !== 'worktree') throw new Error('Unsupported isolation')
   if (context.busy.has(slot)) throw new Error('Partition writer still active')
@@ -89,7 +89,10 @@ async function runOne(state, name, input, ancestors = []) {
   const fixture = state.mode !== 'live' && listOrchestrations(root).includes(name)
     ? loadOrchestration(root, name).fixture : {}
   const args = input ?? fixture.args ?? {}
-  const context = { name, args, fixture, trees: new Map(), busy: new Set() }
+  if (args.replyFormat === 'ratio-strict-v1' && !['fake', 'antigravity'].includes(state.backend)) {
+    throw new Error(state.backend + ' cannot forward strict reply schemas')
+  }
+  const context = { name, args, agents: fixtureReplies(fixture, args), trees: new Map(), busy: new Set() }
   const childWorkflow = (child, data) => protect(state, async () => {
     const run = await runOne(state, child.replace(/^doctrine:/, ''), data, [...ancestors, name])
     if (run.error) throw new Error(run.error)

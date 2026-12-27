@@ -305,6 +305,31 @@ pub(crate) fn root_file(text: &str) -> bool {
     false
 }
 
+/// Whether a file declares itself for every role: a `Role: shared` line before its first section.
+pub(crate) fn shared_file(text: &str) -> bool {
+    let (_, body) = imperium_api::markdown::front_matter(text);
+    let mut fences = Fences::default();
+    for line in body.lines().map(str::trim) {
+        if fences.code(line) {
+            continue;
+        }
+        let level = line.bytes().take_while(|&b| b == b'#').count();
+        if level >= 2 && line.as_bytes().get(level) == Some(&b' ') {
+            break;
+        }
+        let low = line.trim_start_matches(['>', ' ']).replace(['*', '_'], "");
+        if low
+            .trim()
+            .to_lowercase()
+            .strip_prefix("role: shared")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ',', ';', ' ']))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether a section (its text, heading first) is marked for the root agent only: its heading
 /// says `(root only)`, or its first line of content starts with `Root only`.
 pub(crate) fn root_section(section: &Section) -> bool {

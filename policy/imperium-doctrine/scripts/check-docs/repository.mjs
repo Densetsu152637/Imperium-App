@@ -3,6 +3,7 @@
 // without its input is vacuous.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { LOCK, checkCopy } from '../tools-sync.mjs';
 import { checkAgents } from './agents.mjs';
 import { checkStartupBudgets } from './budgets.mjs';
 import { CONFIG } from './config.mjs';
@@ -19,9 +20,16 @@ import { checkWorkflowScripts } from './workflow-scripts.mjs';
 /** A plugin checkout must carry the inputs of the mapping, rules and root budget rules, so none turns off silently. */
 function checkPluginInputs(repo) {
   if (!repo.has('.claude-plugin/plugin.json')) return;
-  for (const f of [CONFIG.docMap, CONFIG.rulesBaseline, CONFIG.lanes.baseline, CONFIG.sessionStartHook, CONFIG.evalsReadme]) {
+  for (const f of [CONFIG.docMap, CONFIG.rulesBaseline, CONFIG.sessionStartHook, CONFIG.evalsReadme]) {
     if (!repo.has(f)) repo.add('error', f, 1, 'missing: a plugin checkout needs this file for the docs checker\'s repository rules');
   }
+}
+
+/** The copied tools match their lock. Deleting the lock does not turn this off while the plan tool is here. */
+function checkToolsCopy(repo) {
+  if (!repo.has(LOCK) && !repo.has('scripts/plan.mjs')) return;
+  const result = checkCopy(repo.root);
+  if (!result.ok) result.error.forEach((message) => repo.add('error', LOCK, 1, message));
 }
 
 /** The shared context of the repository rules: file presence, Role lookup and the skill table. */
@@ -44,6 +52,7 @@ function makeRepoContext(base) {
 export async function checkRepository(base) {
   const repo = makeRepoContext(base);
   checkPluginInputs(repo);
+  checkToolsCopy(repo);
   const entries = checkDocMap(repo);
   // Skills with a planned doc-map entry on their SKILL.md are mid-migration: the Role cross-checks and the
   // "Root only." pairing skip them; the description length and "Use when" rules still apply.

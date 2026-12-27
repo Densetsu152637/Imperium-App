@@ -4,9 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const STATES = ['queued', 'running', 'blocked', 'in-review', 'ci', 'merged', 'dropped'];
-export const CLOSED = ['merged', 'dropped'];
-export const KINDS = ['node', 'pr-fix', 'gate', 'review', 'chore'];
+export const STATES = ['queued', 'running', 'blocked', 'in-review', 'ci', 'merged', 'done', 'dropped'];
+export const CLOSED = ['merged', 'done', 'dropped'];
+// `request` marks something the owner asked for; every view lists it first.
+export const REQUEST = 'request';
+export const KINDS = [REQUEST, 'node', 'pr-fix', 'gate', 'review', 'chore'];
 export const OWNERS = ['root', 'user', 'agent'];
 export const FIELDS = ['repo', 'kind', 'title', 'state', 'owner', 'next', 'branch', 'worktree', 'pr', 'agents', 'reports', 'blockers'];
 export const LIST_FIELDS = ['agents', 'reports', 'blockers'];
@@ -127,23 +129,32 @@ export function fold(events) {
   return items;
 }
 
+/** Clearing the blockers means the awaited event landed: hand the item back to root as workable, unless the update says otherwise. */
+function unblock(item, fields) {
+  if (!Array.isArray(fields?.blockers) || fields.blockers.length > 0) return;
+  if (!fields.state && item.state === 'blocked') item.state = 'queued';
+  if (!fields.owner && item.owner === 'agent') item.owner = 'root';
+}
+
 function foldOne(items, e) {
   {
-    const base = { updatedAt: e.ts, session: e.session ?? '' };
+    const base = { updatedAt: e.ts };
     if (e.ev === 'create') {
       const item = {
         id: e.id, repo: '', kind: 'chore', title: '', state: 'queued', owner: 'root', next: '', branch: '', worktree: '', pr: '',
         agents: [], reports: [], blockers: [], notes: [], createdAt: e.ts, closedAt: '', outcome: '',
       };
       applyFields(item, e.fields);
-      items.set(e.id, Object.assign(item, base));
+      items.set(e.id, Object.assign(item, base, { session: e.session ?? '' }));
       return;
     }
     const item = items.get(e.id);
     if (!item) return;
     if (e.ev === 'update') {
       applyFields(item, e.fields);
-      Object.assign(item, base);
+      unblock(item, e.fields);
+      // The session that added an item keeps it: other sessions may set, note or close it, and only a claim moves it.
+      Object.assign(item, base, e.claim === true ? { session: e.session ?? '' } : {});
     } else if (e.ev === 'note') {
       item.notes = [...item.notes, { ts: e.ts, session: e.session ?? '', text: String(e.text ?? '') }].slice(-NOTES_KEPT);
       Object.assign(item, base);

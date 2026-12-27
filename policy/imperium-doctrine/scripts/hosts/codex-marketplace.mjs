@@ -1,11 +1,11 @@
 // Local marketplace preparation is independent of user setup. Codex alone owns registration and its plugin cache.
 import { cpSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { safeSegments } from './lib/install.mjs';
 import { LOCK_NAME, verifyLock } from './lib/pack.mjs';
 import { migrate, rollback, checkPath } from './lib/codex-home.mjs';
+import { isMain } from '../hooks/lib/hook-io.mjs';
 
 const catalog = {
   name: 'imperium-local',
@@ -100,7 +100,7 @@ export async function run(args) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { code, out } = await run(process.argv.slice(2));
   process.stdout.write(out);
   process.exitCode = code;

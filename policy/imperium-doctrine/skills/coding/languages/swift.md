@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Swift code.
 
 ## Paradigm
 
-- Object-oriented plus functional, value-oriented design with idiomatic framework conventions, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
+- Object-oriented plus functional, value-oriented design with idiomatic framework conventions, per the [language defaults](../conventions.md#language-defaults).
 - Prefer `struct` and `enum` with associated values over classes; use classes (or actors) for identity, shared mutable state or framework lifecycles; protocols with extensions for abstraction.
 
 ## Conventions
@@ -13,7 +13,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Swift code.
 - Format with swift-format or SwiftFormat; lint with SwiftLint using a checked-in `.swiftlint.yml`.
 - Errors: `throws` with typed error enums for recoverable failures; `Result` for stored outcomes; `fatalError` and `precondition` only for programmer errors; avoid `try!` outside tests.
 - Optionals: `guard let` and `if let` over force-unwrapping (`!`); no implicitly unwrapped optionals except framework outlets.
-- Concurrency: `async`/`await`, actors for shared mutable state, `Sendable` conformance, and Swift 6 strict concurrency checking where the project enables it.
+- Concurrency: use `async`/`await`, actors for shared mutable state, and `Sendable` conformance. Swift 6 strict concurrency checking is the default in the project's selected Swift 6 language mode. Keep the project's selected language mode and verify concurrency with its supported settings. A Swift 5 target can use complete concurrency checking within that mode.
 - Access control: `private` and `internal` by default; `final` on classes not designed for subclassing.
 
 ## Safety

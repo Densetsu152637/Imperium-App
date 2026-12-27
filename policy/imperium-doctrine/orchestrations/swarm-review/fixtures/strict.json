@@ -1,0 +1,1707 @@
+{
+ "args": {
+  "repos": [
+   {
+    "name": "alpha",
+    "root": "/example/alpha"
+   },
+   {
+    "name": "beta",
+    "root": "/example/beta"
+   }
+  ],
+  "known": [
+   "the cache is not invalidated on branch switch"
+  ],
+  "noBuilds": true,
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "review:alpha-01": {
+   "coverage": "read src/lock fully (4200 lines)",
+   "findings": [
+    {
+     "id": "alpha-01-1",
+     "severity": "high",
+     "category": "correctness",
+     "title": "Lock is released before the write completes",
+     "location": "src/lock/release.mjs:31",
+     "evidence": "The release call precedes the awaited write.",
+     "impact": "A second writer can enter while the first is still writing.",
+     "fix": "Await the write before releasing."
+    }
+   ]
+  },
+  "review:beta-01": {
+   "coverage": "read src fully (2500 lines)",
+   "findings": []
+  },
+  "review:alpha-02": {
+   "coverage": "read src/auth fully (3100 lines)",
+   "findings": [
+    {
+     "id": "alpha-02-1",
+     "severity": "critical",
+     "category": "security",
+     "title": "Token comparison is not constant time",
+     "location": "src/auth/token.mjs:18",
+     "evidence": "The comparison uses ===, which leaks timing.",
+     "impact": "A remote peer can guess a token byte by byte.",
+     "fix": "Compare with a constant-time function."
+    }
+   ]
+  },
+  "audit:alpha-02": {
+   "coverage": "security pass over src/auth (3100 lines)",
+   "findings": [
+    {
+     "id": "alpha-02-S1",
+     "severity": "high",
+     "category": "security",
+     "title": "Session path accepts parent segments",
+     "location": "src/auth/session.mjs:44",
+     "evidence": "The path is joined without normalising the segments.",
+     "impact": "A crafted session id reads files outside the store.",
+     "fix": "Reject segments that are not plain names."
+    }
+   ]
+  },
+  "verify-correctness:alpha-01": {
+   "verdicts": [
+    {
+     "id": "alpha-01-1",
+     "real": true,
+     "severity": "high",
+     "reason": "The release is awaited after the write in the cited path."
+    }
+   ]
+  },
+  "verify-impact:alpha-01": {
+   "verdicts": [
+    {
+     "id": "alpha-01-1",
+     "real": true,
+     "severity": "high",
+     "reason": "Concurrent writers reach the store in this path."
+    }
+   ]
+  },
+  "verify-correctness:alpha-02": {
+   "verdicts": [
+    {
+     "id": "alpha-02-1",
+     "real": true,
+     "severity": "critical",
+     "reason": "The comparison is reached by the public endpoint."
+    },
+    {
+     "id": "alpha-02-S1",
+     "real": true,
+     "severity": "high",
+     "reason": "The join is reached with untrusted input."
+    }
+   ]
+  },
+  "verify-security:alpha-02": {
+   "verdicts": [
+    {
+     "id": "alpha-02-1",
+     "real": true,
+     "severity": "critical",
+     "reason": "A remote peer can time the comparison."
+    },
+    {
+     "id": "alpha-02-S1",
+     "real": false,
+     "severity": "high",
+     "reason": "The segment is checked before the join in this build."
+    }
+   ]
+  },
+  "arbiter:alpha-02": {
+   "verdicts": [
+    {
+     "id": "alpha-02-S1",
+     "real": true,
+     "severity": "high",
+     "reason": "The check is in a different function from the join."
+    }
+   ]
+  },
+  "verify-correctness:alpha-X1": {
+   "verdicts": [
+    {
+     "id": "alpha-X1-1",
+     "real": true,
+     "severity": "medium",
+     "reason": "The protocol and the client disagree on the timeout."
+    }
+   ]
+  },
+  "verify-security:alpha-X1": {
+   "verdicts": [
+    {
+     "id": "alpha-X1-1",
+     "real": true,
+     "severity": "medium",
+     "reason": "A stale timeout can keep a session open."
+    }
+   ]
+  },
+  "verify-does:alpha-01": {
+   "verdicts": [
+    {
+     "id": "alpha-01-1",
+     "real": true,
+     "severity": "high",
+     "reason": "The race reproduces from the release path."
+    }
+   ]
+  },
+  "verify-does:alpha-02": {
+   "verdicts": [
+    {
+     "id": "alpha-02-1",
+     "real": true,
+     "severity": "critical",
+     "reason": "The endpoint reaches the comparison end to end."
+    },
+    {
+     "id": "alpha-02-S1",
+     "real": true,
+     "severity": "high",
+     "reason": "The crafted id reaches the join end to end."
+    }
+   ]
+  },
+  "verify-does:alpha-X1": {
+   "verdicts": [
+    {
+     "id": "alpha-X1-1",
+     "real": true,
+     "severity": "medium",
+     "reason": "The mismatch reproduces across the two modules."
+    }
+   ]
+  },
+  "scout:alpha": {
+   "partitions": [
+    {
+     "id": "alpha-01",
+     "scope": "src/lock",
+     "sec": false,
+     "lines": 4200
+    },
+    {
+     "id": "alpha-02",
+     "scope": "src/auth",
+     "sec": true,
+     "lines": 3100
+    }
+   ],
+   "skipped": [
+    "vendor/ (vendored code)"
+   ]
+  },
+  "scout:beta": {
+   "partitions": [
+    {
+     "id": "beta-01",
+     "scope": "src",
+     "sec": false,
+     "lines": 2500
+    }
+   ],
+   "skipped": []
+  },
+  "complete:alpha:1": {
+   "coverage": "cross-module pass over the protocol and the client",
+   "findings": [
+    {
+     "id": "alpha-X1-1",
+     "severity": "medium",
+     "category": "correctness",
+     "title": "Protocol and client disagree on the timeout",
+     "location": "src/lock/protocol.mjs:12",
+     "evidence": "The client waits longer than the protocol allows.",
+     "impact": "A stale session can hold the lock.",
+     "fix": "Share one timeout constant."
+    }
+   ]
+  },
+  "complete:alpha:2": {
+   "coverage": "cross-module pass, nothing new",
+   "findings": []
+  },
+  "complete:beta:1": {
+   "coverage": "cross-module pass, nothing found",
+   "findings": []
+  },
+  "synthesize": {
+   "summary": "Three confirmed defects across two repos; the security defects come first.",
+   "nodes": [
+    {
+     "id": "NODE-ALPHA-SEC-1",
+     "title": "Constant-time token comparison and safe session paths",
+     "repo": "alpha",
+     "severity": "critical",
+     "security": true,
+     "findings": [
+      "alpha-02-1",
+      "alpha-02-S1"
+     ],
+     "acceptance": [
+      "the token comparison is constant time",
+      "session ids with parent segments are rejected"
+     ]
+    },
+    {
+     "id": "NODE-ALPHA-LOCK-1",
+     "title": "Await the write before releasing the lock",
+     "repo": "alpha",
+     "severity": "high",
+     "security": false,
+     "findings": [
+      "alpha-01-1"
+     ],
+     "acceptance": [
+      "the release follows the awaited write"
+     ]
+    }
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:1"
+  },
+  {
+   "when": {
+    "path": "label:review:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:alpha-01|doctrine:critic|-|standard|17647e855770c7d4|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:alpha-01|doctrine:critic|-|standard|17647e855770c7d4|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:review:beta-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:beta-01|doctrine:critic|-|standard|5eb0cbb67c5ae129|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:beta-01|doctrine:critic|-|standard|5eb0cbb67c5ae129|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:architect|-|standard|9631936f2475fb45|1f6cae5badd5"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:architect|-|standard|9631936f2475fb45|1f6cae5badd5"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:2"
+  },
+  {
+   "when": {
+    "path": "label:scout:alpha"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df"
+   },
+   "ok": true,
+   "text": "PARITY:Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df"
+  },
+  {
+   "when": {
+    "path": "label:audit:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:review:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:arbiter:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|arbiter:alpha-02|doctrine:critic|-|standard|dfa0e797dd03bdb7|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|arbiter:alpha-02|doctrine:critic|-|standard|dfa0e797dd03bdb7|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:review:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-impact:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:complete:alpha:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-X1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security:alpha-X1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:scout:beta"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df"
+   },
+   "ok": true,
+   "text": "PARITY:Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df"
+  },
+  {
+   "when": {
+    "path": "label:review:beta-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:complete:beta:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:architect|-|standard|be1de12aaee4bd1a|1f6cae5badd5"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:architect|-|standard|be1de12aaee4bd1a|1f6cae5badd5"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:3"
+  },
+  {
+   "when": {
+    "path": "label:scout:alpha"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df"
+   },
+   "ok": true,
+   "text": "PARITY:Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df"
+  },
+  {
+   "when": {
+    "path": "label:audit:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:review:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-does:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-does:alpha-02|doctrine:critic|-|standard|ff55da21eb8b3792|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-does:alpha-02|doctrine:critic|-|standard|ff55da21eb8b3792|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security:alpha-02"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:review:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-does:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-does:alpha-01|doctrine:critic|-|standard|4d383886ddc6dd17|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-does:alpha-01|doctrine:critic|-|standard|4d383886ddc6dd17|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-impact:alpha-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:complete:alpha:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness:alpha-X1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-does:alpha-X1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-does:alpha-X1|doctrine:critic|-|standard|4f58c43ff8f44395|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-does:alpha-X1|doctrine:critic|-|standard|4f58c43ff8f44395|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security:alpha-X1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:complete:alpha:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Complete|complete:alpha:2|doctrine:critic|-|standard|9934a2712fd82dfa|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Complete|complete:alpha:2|doctrine:critic|-|standard|9934a2712fd82dfa|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:scout:beta"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df"
+   },
+   "ok": true,
+   "text": "PARITY:Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df"
+  },
+  {
+   "when": {
+    "path": "label:review:beta-01"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:complete:beta:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee"
+   },
+   "ok": true,
+   "text": "PARITY:Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:architect|-|standard|a229baadcf13f8d7|1f6cae5badd5"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:architect|-|standard|a229baadcf13f8d7|1f6cae5badd5"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Review|review:alpha-01|doctrine:critic|-|standard|17647e855770c7d4|8fa571ca04ee",
+     "label": "review:alpha-01",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Review|review:beta-01|doctrine:critic|-|standard|5eb0cbb67c5ae129|8fa571ca04ee",
+     "label": "review:beta-01",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:architect|-|standard|9631936f2475fb45|1f6cae5badd5",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "coverage": {
+     "partitions": 2,
+     "reviewed": 2,
+     "failed": [],
+     "skipped": []
+    },
+    "perPartition": [
+     {
+      "id": "alpha-01",
+      "repo": "alpha",
+      "coverage": "read src/lock fully (4200 lines)",
+      "raw": 1,
+      "confirmed": 1
+     },
+     {
+      "id": "beta-01",
+      "repo": "beta",
+      "coverage": "read src fully (2500 lines)",
+      "raw": 0,
+      "confirmed": 0
+     }
+    ],
+    "completeness": [],
+    "findings": [
+     {
+      "id": "alpha-01-1",
+      "severity": "high",
+      "category": "correctness",
+      "title": "Lock is released before the write completes",
+      "location": "src/lock/release.mjs:31",
+      "evidence": "The release call precedes the awaited write.",
+      "impact": "A second writer can enter while the first is still writing.",
+      "fix": "Await the write before releasing.",
+      "verify": "unverified (tier 1)",
+      "repo": "alpha"
+     }
+    ],
+    "synthesis": {
+     "summary": "Three confirmed defects across two repos; the security defects come first.",
+     "nodes": [
+      {
+       "id": "NODE-ALPHA-SEC-1",
+       "title": "Constant-time token comparison and safe session paths",
+       "repo": "alpha",
+       "severity": "critical",
+       "security": true,
+       "findings": [
+        "alpha-02-1",
+        "alpha-02-S1"
+       ],
+       "acceptance": [
+        "the token comparison is constant time",
+        "session ids with parent segments are rejected"
+       ]
+      },
+      {
+       "id": "NODE-ALPHA-LOCK-1",
+       "title": "Await the write before releasing the lock",
+       "repo": "alpha",
+       "severity": "high",
+       "security": false,
+       "findings": [
+        "alpha-01-1"
+       ],
+       "acceptance": [
+        "the release follows the awaited write"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df",
+     "label": "scout:alpha",
+     "barrier": 9,
+     "branch": 0
+    },
+    {
+     "id": "Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee",
+     "label": "audit:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       2,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee",
+     "label": "review:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be",
+     "label": "verify-correctness:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be",
+     "label": "verify-security:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       5,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Verify|arbiter:alpha-02|doctrine:critic|-|standard|dfa0e797dd03bdb7|096a5174d3be",
+     "label": "arbiter:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee",
+     "label": "review:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be",
+     "label": "verify-correctness:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be",
+     "label": "verify-impact:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       4,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee",
+     "label": "complete:alpha:1",
+     "barrier": 9,
+     "branch": 0
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be",
+     "label": "verify-correctness:alpha-X1",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be",
+     "label": "verify-security:alpha-X1",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       8,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df",
+     "label": "scout:beta",
+     "barrier": 9,
+     "branch": 1
+    },
+    {
+     "id": "Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee",
+     "label": "review:beta-01",
+     "barrier": 9,
+     "branch": 1,
+     "path": [
+      [
+       9,
+       1
+      ],
+      [
+       6,
+       0
+      ],
+      [
+       3,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee",
+     "label": "complete:beta:1",
+     "barrier": 9,
+     "branch": 1
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:architect|-|standard|be1de12aaee4bd1a|1f6cae5badd5",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "coverage": {
+     "partitions": 3,
+     "reviewed": 3,
+     "failed": [],
+     "skipped": [
+      "alpha: vendor/ (vendored code)"
+     ]
+    },
+    "perPartition": [
+     {
+      "id": "alpha-01",
+      "repo": "alpha",
+      "coverage": "read src/lock fully (4200 lines)",
+      "raw": 1,
+      "confirmed": 1
+     },
+     {
+      "id": "alpha-02",
+      "repo": "alpha",
+      "coverage": "read src/auth fully (3100 lines)",
+      "raw": 2,
+      "confirmed": 2
+     },
+     {
+      "id": "beta-01",
+      "repo": "beta",
+      "coverage": "read src fully (2500 lines)",
+      "raw": 0,
+      "confirmed": 0
+     }
+    ],
+    "completeness": [
+     {
+      "repo": "alpha",
+      "confirmed": 1
+     },
+     {
+      "repo": "beta",
+      "confirmed": 0
+     }
+    ],
+    "findings": [
+     {
+      "id": "alpha-01-1",
+      "severity": "high",
+      "category": "correctness",
+      "title": "Lock is released before the write completes",
+      "location": "src/lock/release.mjs:31",
+      "evidence": "The release call precedes the awaited write.",
+      "impact": "A second writer can enter while the first is still writing.",
+      "fix": "Await the write before releasing.",
+      "verify": "The release is awaited after the write in the cited path. | Concurrent writers reach the store in this path.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-02-1",
+      "severity": "critical",
+      "category": "security",
+      "title": "Token comparison is not constant time",
+      "location": "src/auth/token.mjs:18",
+      "evidence": "The comparison uses ===, which leaks timing.",
+      "impact": "A remote peer can guess a token byte by byte.",
+      "fix": "Compare with a constant-time function.",
+      "verify": "The comparison is reached by the public endpoint. | A remote peer can time the comparison.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-02-S1",
+      "severity": "high",
+      "category": "security",
+      "title": "Session path accepts parent segments",
+      "location": "src/auth/session.mjs:44",
+      "evidence": "The path is joined without normalising the segments.",
+      "impact": "A crafted session id reads files outside the store.",
+      "fix": "Reject segments that are not plain names.",
+      "verify": "arbiter: The check is in a different function from the join.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-X1-1",
+      "severity": "medium",
+      "category": "correctness",
+      "title": "Protocol and client disagree on the timeout",
+      "location": "src/lock/protocol.mjs:12",
+      "evidence": "The client waits longer than the protocol allows.",
+      "impact": "A stale session can hold the lock.",
+      "fix": "Share one timeout constant.",
+      "verify": "The protocol and the client disagree on the timeout. | A stale timeout can keep a session open.",
+      "repo": "alpha"
+     }
+    ],
+    "synthesis": {
+     "summary": "Three confirmed defects across two repos; the security defects come first.",
+     "nodes": [
+      {
+       "id": "NODE-ALPHA-SEC-1",
+       "title": "Constant-time token comparison and safe session paths",
+       "repo": "alpha",
+       "severity": "critical",
+       "security": true,
+       "findings": [
+        "alpha-02-1",
+        "alpha-02-S1"
+       ],
+       "acceptance": [
+        "the token comparison is constant time",
+        "session ids with parent segments are rejected"
+       ]
+      },
+      {
+       "id": "NODE-ALPHA-LOCK-1",
+       "title": "Await the write before releasing the lock",
+       "repo": "alpha",
+       "severity": "high",
+       "security": false,
+       "findings": [
+        "alpha-01-1"
+       ],
+       "acceptance": [
+        "the release follows the awaited write"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Scout|scout:alpha|doctrine:explorer|-|basic|20a8a58ba18ff36e|3ae48f6475df",
+     "label": "scout:alpha",
+     "barrier": 9,
+     "branch": 0
+    },
+    {
+     "id": "Review|audit:alpha-02|doctrine:auditor|-|frontier|ead5583349ec8ff8|8fa571ca04ee",
+     "label": "audit:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       2,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Review|review:alpha-02|doctrine:critic|-|standard|466ab60e45de8b09|8fa571ca04ee",
+     "label": "review:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-02|doctrine:critic|-|standard|97c7df6486527d2d|096a5174d3be",
+     "label": "verify-correctness:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       5,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-does:alpha-02|doctrine:critic|-|standard|ff55da21eb8b3792|096a5174d3be",
+     "label": "verify-does:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       5,
+       2
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security:alpha-02|doctrine:critic|-|standard|abef2fb8de627489|096a5174d3be",
+     "label": "verify-security:alpha-02",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       1
+      ],
+      [
+       5,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Review|review:alpha-01|doctrine:critic|-|standard|2c5ed01578c571b0|8fa571ca04ee",
+     "label": "review:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-01|doctrine:critic|-|standard|142548dfe8d789c2|096a5174d3be",
+     "label": "verify-correctness:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-does:alpha-01|doctrine:critic|-|standard|4d383886ddc6dd17|096a5174d3be",
+     "label": "verify-does:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       4,
+       2
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-impact:alpha-01|doctrine:critic|-|standard|b119eac081710ced|096a5174d3be",
+     "label": "verify-impact:alpha-01",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       7,
+       0
+      ],
+      [
+       4,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Complete|complete:alpha:1|doctrine:critic|-|standard|74d6e613ea15ca03|8fa571ca04ee",
+     "label": "complete:alpha:1",
+     "barrier": 9,
+     "branch": 0
+    },
+    {
+     "id": "Verify|verify-correctness:alpha-X1|doctrine:critic|-|standard|433ea4e307909407|096a5174d3be",
+     "label": "verify-correctness:alpha-X1",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-does:alpha-X1|doctrine:critic|-|standard|4f58c43ff8f44395|096a5174d3be",
+     "label": "verify-does:alpha-X1",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       8,
+       2
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security:alpha-X1|doctrine:critic|-|standard|eeb12124054fcdbf|096a5174d3be",
+     "label": "verify-security:alpha-X1",
+     "barrier": 9,
+     "branch": 0,
+     "path": [
+      [
+       9,
+       0
+      ],
+      [
+       8,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Complete|complete:alpha:2|doctrine:critic|-|standard|9934a2712fd82dfa|8fa571ca04ee",
+     "label": "complete:alpha:2",
+     "barrier": 9,
+     "branch": 0
+    },
+    {
+     "id": "Scout|scout:beta|doctrine:explorer|-|basic|12fe7fcea5ecb5e8|3ae48f6475df",
+     "label": "scout:beta",
+     "barrier": 9,
+     "branch": 1
+    },
+    {
+     "id": "Review|review:beta-01|doctrine:critic|-|standard|22ef3bcca10ccd36|8fa571ca04ee",
+     "label": "review:beta-01",
+     "barrier": 9,
+     "branch": 1,
+     "path": [
+      [
+       9,
+       1
+      ],
+      [
+       6,
+       0
+      ],
+      [
+       3,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Complete|complete:beta:1|doctrine:critic|-|standard|4ad66737b8705118|8fa571ca04ee",
+     "label": "complete:beta:1",
+     "barrier": 9,
+     "branch": 1
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:architect|-|standard|a229baadcf13f8d7|1f6cae5badd5",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "coverage": {
+     "partitions": 3,
+     "reviewed": 3,
+     "failed": [],
+     "skipped": [
+      "alpha: vendor/ (vendored code)"
+     ]
+    },
+    "perPartition": [
+     {
+      "id": "alpha-01",
+      "repo": "alpha",
+      "coverage": "read src/lock fully (4200 lines)",
+      "raw": 1,
+      "confirmed": 1
+     },
+     {
+      "id": "alpha-02",
+      "repo": "alpha",
+      "coverage": "read src/auth fully (3100 lines)",
+      "raw": 2,
+      "confirmed": 2
+     },
+     {
+      "id": "beta-01",
+      "repo": "beta",
+      "coverage": "read src fully (2500 lines)",
+      "raw": 0,
+      "confirmed": 0
+     }
+    ],
+    "completeness": [
+     {
+      "repo": "alpha",
+      "confirmed": 1
+     },
+     {
+      "repo": "beta",
+      "confirmed": 0
+     }
+    ],
+    "findings": [
+     {
+      "id": "alpha-01-1",
+      "severity": "high",
+      "category": "correctness",
+      "title": "Lock is released before the write completes",
+      "location": "src/lock/release.mjs:31",
+      "evidence": "The release call precedes the awaited write.",
+      "impact": "A second writer can enter while the first is still writing.",
+      "fix": "Await the write before releasing.",
+      "verify": "The release is awaited after the write in the cited path. | Concurrent writers reach the store in this path. | The race reproduces from the release path.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-02-1",
+      "severity": "critical",
+      "category": "security",
+      "title": "Token comparison is not constant time",
+      "location": "src/auth/token.mjs:18",
+      "evidence": "The comparison uses ===, which leaks timing.",
+      "impact": "A remote peer can guess a token byte by byte.",
+      "fix": "Compare with a constant-time function.",
+      "verify": "The comparison is reached by the public endpoint. | A remote peer can time the comparison. | The endpoint reaches the comparison end to end.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-02-S1",
+      "severity": "high",
+      "category": "security",
+      "title": "Session path accepts parent segments",
+      "location": "src/auth/session.mjs:44",
+      "evidence": "The path is joined without normalising the segments.",
+      "impact": "A crafted session id reads files outside the store.",
+      "fix": "Reject segments that are not plain names.",
+      "verify": "The join is reached with untrusted input. | The crafted id reaches the join end to end.",
+      "repo": "alpha"
+     },
+     {
+      "id": "alpha-X1-1",
+      "severity": "medium",
+      "category": "correctness",
+      "title": "Protocol and client disagree on the timeout",
+      "location": "src/lock/protocol.mjs:12",
+      "evidence": "The client waits longer than the protocol allows.",
+      "impact": "A stale session can hold the lock.",
+      "fix": "Share one timeout constant.",
+      "verify": "The protocol and the client disagree on the timeout. | A stale timeout can keep a session open. | The mismatch reproduces across the two modules.",
+      "repo": "alpha"
+     }
+    ],
+    "synthesis": {
+     "summary": "Three confirmed defects across two repos; the security defects come first.",
+     "nodes": [
+      {
+       "id": "NODE-ALPHA-SEC-1",
+       "title": "Constant-time token comparison and safe session paths",
+       "repo": "alpha",
+       "severity": "critical",
+       "security": true,
+       "findings": [
+        "alpha-02-1",
+        "alpha-02-S1"
+       ],
+       "acceptance": [
+        "the token comparison is constant time",
+        "session ids with parent segments are rejected"
+       ]
+      },
+      {
+       "id": "NODE-ALPHA-LOCK-1",
+       "title": "Await the write before releasing the lock",
+       "repo": "alpha",
+       "severity": "high",
+       "security": false,
+       "findings": [
+        "alpha-01-1"
+       ],
+       "acceptance": [
+        "the release follows the awaited write"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ }
+}

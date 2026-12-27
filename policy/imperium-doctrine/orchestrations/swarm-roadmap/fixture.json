@@ -1,8 +1,14 @@
 {
   "args": {
     "plan": "/example/plan.md",
-    "repos": { "example": "/example/checkout" },
-    "noBuilds": true
+    "repos": {
+      "example": "/example/checkout"
+    },
+    "noBuilds": true,
+    "repoKeys": {
+      "example": "example/project"
+    },
+    "implementNode": "implement-node"
   },
   "agents": {
     "plan": {
@@ -15,7 +21,9 @@
           "deps": [],
           "gated": false,
           "gate": "",
-          "acceptance": ["the first check passes"],
+          "acceptance": [
+            "the first check passes"
+          ],
           "brief": "Do the first thing."
         },
         {
@@ -23,10 +31,14 @@
           "title": "Second node",
           "repo": "example",
           "status": "pending",
-          "deps": ["EX/1"],
+          "deps": [
+            "EX/1"
+          ],
           "gated": false,
           "gate": "",
-          "acceptance": ["the second check passes"],
+          "acceptance": [
+            "the second check passes"
+          ],
           "brief": "Do the second thing after the first."
         },
         {
@@ -37,7 +49,9 @@
           "deps": [],
           "gated": true,
           "gate": "owner decision on the format",
-          "acceptance": ["the gated check passes"],
+          "acceptance": [
+            "the gated check passes"
+          ],
           "brief": "Wait for the decision."
         },
         {
@@ -48,7 +62,9 @@
           "deps": [],
           "gated": false,
           "gate": "",
-          "acceptance": ["the third check passes"],
+          "acceptance": [
+            "the third check passes"
+          ],
           "brief": "Do the third thing."
         },
         {
@@ -65,26 +81,63 @@
       ]
     }
   },
-  "workflows": {
-    "doctrine:implement-node": null,
+  "workflows": {},
+  "workflowReplies": {
     "implement-node": {
-      "id": "EX/1",
-      "status": "converged",
-      "branch": "node/ex-1",
-      "worktree": "/example/worktrees/ex-1",
-      "commit": "eeeeeee",
-      "acceptance": [{ "check": "the first check passes", "pass": true }],
-      "rounds": [],
-      "open": [],
-      "fixedUnreviewed": false,
-      "pushed": false
+      "EX/1": {
+        "id": "EX/1",
+        "status": "converged",
+        "branch": "node/ex-1",
+        "worktree": "/example/worktrees/ex-1",
+        "commit": "eeeeeee",
+        "acceptance": [
+          {
+            "check": "the first check passes",
+            "pass": true
+          }
+        ],
+        "rounds": [],
+        "open": [],
+        "fixedUnreviewed": false,
+        "pushed": false
+      },
+      "EX/4": {
+        "id": "EX/4",
+        "status": "converged",
+        "branch": "node/ex-4",
+        "worktree": "/example/worktrees/ex-4",
+        "commit": "fffffff",
+        "acceptance": [
+          {
+            "check": "the third check passes",
+            "pass": true
+          }
+        ],
+        "rounds": [],
+        "open": [],
+        "fixedUnreviewed": false,
+        "pushed": false
+      }
     }
   },
   "failures": {
     "plan-failed": {
       "tier": 1,
-      "agents": { "plan": null },
-      "expect": { "labels": ["plan"], "return": { "error": "plan read failed", "failed": [], "readyAfterMerge": [], "blocked": [], "skippedByCap": [] } }
+      "agents": {
+        "plan": null
+      },
+      "expect": {
+        "labels": [
+          "plan"
+        ],
+        "return": {
+          "error": "plan read failed",
+          "failed": [],
+          "readyAfterMerge": [],
+          "blocked": [],
+          "skippedByCap": []
+        }
+      }
     }
   }
 }

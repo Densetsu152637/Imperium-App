@@ -47,7 +47,7 @@ when the ledger permits releasing a worker that waits solely on CI.
   "pool": {
     "host": "host-id",
     "cap": 1,
-    "writerCap": 1,
+    "writerCap": null,
     "claudeUsagePct": null,
     "eligible": [
       {
@@ -123,9 +123,9 @@ when the ledger permits releasing a worker that waits solely on CI.
   reusable, with an authoritative role binding to an open PR. Record `poolSlot: false`,
   `wait: null` and `writes: []`. The open PR continues to reserve its write paths. Silence,
   missing observations and CI waits do not establish an idle binding.
-- Supply the effective total **cap** and **writerCap**, including zero when the current limits
-  permit no new work. Reconcile current usage, budget and host limits under the
-  [agent pool rules](../dispatch/pool.md) before setting them. For each eligible tuple, set
+- Supply **cap** and **writerCap** from applicable host or explicit owner task limits. Use zero
+  when the corresponding limit prevents new work and `null` when that limit does not apply.
+  Follow [task admission](../dispatch/pool.md). For each eligible tuple, set
   `available: true` only after verifying the exact host, profile, model, capability, permissions
   and remaining capacity for the exact node assignment. Use the same `slot` ID for assignments
   competing for the same capacity. Each available slot can yield one dispatch suggestion.
@@ -134,7 +134,7 @@ when the ledger permits releasing a worker that waits solely on CI.
   percentage in `claudeUsagePct`. Use `other` for other providers. For local assignments provide
   `local: {"environment":"environment-id","locks":["gpu","vram"]}` with confirmed environment and
   leases. Use `local: null` for a hosted assignment.
-- The facts file is capped at 128 KiB, with at most 50 records per list. Supply a bounded plan
+- The facts file is capped at 128 KiB. Supply a bounded plan
   directory. The plan loader accepts at most 2,048 directory entries, 128 KiB per plan file, and
   16 MiB total. The plan directory and JSON files must be regular local directory entries.
 
@@ -179,8 +179,7 @@ For example, these are typed policy fields on an owner entry, using the example'
 }
 ```
 
-The per-repository writer cap comes from `implementers_per_repo` in the owner overrides, with a
-default of one. Work is offered across distinct eligible reservations. For catch-up on a component
+A per-repository writer cap applies when the owner sets `implementers_per_repo` in the owner overrides. Work is offered across distinct eligible reservations. For catch-up on a component
 pull request, the report identifies its joined author. For train-wide catch-up, it identifies the
 separate fixer joined to the train pull request. If there is no observed implementer, or several
 open pull requests with no selected one, root checks existing ownership before appointing anyone.

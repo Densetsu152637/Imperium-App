@@ -11,6 +11,8 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const usage = `node scripts/workflows/run.mjs <name> --host <id> --args <json> [--budget N] [--print-plan]
 Backends: codex, antigravity, gemini-cli (Antigravity tiers), procedure, fake.
 Use --backend fake --all to check goldens and load every trusted script offline.
+Set "replyFormat":"ratio-strict-v1" in --args for a mirrored workflow.
+Strict replies are available with --backend fake or --backend antigravity.
 Use --print-plan to preview argv along the fixture path without launching children.
 Live runs use host credentials and may spend money. No resume or progress UI.
 DOCTRINE_TIERS overrides ~/.config/doctrine/tiers.json. Isolation needs DOCTRINE_WORKTREE_ROOT.`
@@ -21,7 +23,7 @@ async function checkAll(options) {
   for (const file of await readdir(new URL('../../workflows/', import.meta.url))) {
     if (!file.endsWith('.js')) continue
     const name = file.slice(0, -3)
-    await script(root, name)
+    const source = await script(root, name)
     if (!contracts.includes(name)) {
       checked.push({ name, loaded: true })
       continue
@@ -30,8 +32,13 @@ async function checkAll(options) {
     if (problems.length) throw new Error(name + ' ' + problems.join(', '))
     const { contract, fixture } = loadOrchestration(root, name)
     for (const tier of contract.tiers) {
-      const run = await runPortable(name, { ...fixture.args, tier }, options)
+      const args = { ...fixture.args, tier }
+      const run = await runPortable(name, args, options)
       if (run.error) throw new Error(name + ' ' + run.error)
+      if (source.includes('// doctrine:reply-schemas:begin')) {
+        const strict = await runPortable(name, { ...args, replyFormat: 'ratio-strict-v1' }, options)
+        if (strict.error) throw new Error(name + ' strict replies: ' + strict.error)
+      }
     }
     checked.push({ name, golden: true })
   }

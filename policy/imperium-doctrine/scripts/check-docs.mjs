@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Docs checker for Imperium Doctrine. No dependencies. See --help.
 //
-// Per-file rules (scoped by --paths): links and anchors, Role lines, byte budgets, SKILL.md frontmatter.
+// Per-file rules (scoped by --paths): links and anchors, Role lines, byte budgets, SKILL.md frontmatter, and home
+// paths in README.md and the public startup entries. Use placeholder account names in example paths.
 // Repository rules (whole tree, skipped when --paths is given). In a plugin checkout (.claude-plugin/plugin.json)
 // the doc-map, the rules baseline and the SessionStart script must exist; elsewhere a rule without its input is
 // vacuous.
@@ -15,16 +16,16 @@
 //                 leaf-facing file (Role shared or leaf, or a file of a skill that is not Role root) links no
 //                 `Role: root` file outside a "Never" row
 //   agents        agents/*.md: name equals the file stem, kebab-case; one-line description of at most 200
-//                 characters starting "Doctrine leaf:"; keys name, description, skills; body `Role: leaf.`
+//                 characters starting "Doctrine leaf:"; unique allowed top-level keys; body `Role: leaf.`
 //   budgets       root and leaf startup Doctrine text, skill and agent description totals
 //   rules         each normative sentence in tests/rules-baseline.json occurs, as a whole normalised sentence, as
 //                 many times as the baseline lists it in the rule files reachable from CLAUDE.md and AGENTS.md
 //                 (links, `@` imports, skill and agent names); rule files are the entrances, skill and agent
 //                 bodies and any file with a Role line
 //   lanes         core text (Role line `Lane: core.`, or a core directory) names no host token, links no host-lane file and
-//                 links no host-lane section outside a `(Claude lane)` or `(Imperium lane)` section; tests/lanes-baseline.json
-//                 lists the existing violations and may only shrink (rule 14). Floor markers of IMPERIUM.md hold the
-//                 current hash of their owner section (rule 15, inactive until the Lane B entry exists)
+//                 links no host-lane section outside a `(Claude lane)` or `(Imperium lane)` section; every such
+//                 violation is an error (rule 14). Floor markers of IMPERIUM.md hold the
+//                 current hash of their owner section (rule 15)
 //   evals         every skills/<name> has an evals/<name>-skill case or a row, with a reason, in the exemption table of
 //                 evals/README.md; an exemption for an unknown or covered skill fails
 //   privacy       learning/failure-catalog.md holds no email address, token-like secret or real home path; placeholder
@@ -34,6 +35,8 @@
 //                 file stem, with a one-line description and whenToUse; meta.phases equals the phase() titles; every
 //                 agentType is doctrine:<agent> with an agents/ file; the body compiles and uses no import, require or
 //                 clock/random call; plugin.json `workflows` lists exactly these scripts
+//   commands      explicit /doctrine:<name> invocations in command bodies resolve to a command, skill or workflow;
+//                 fenced examples are skipped and Markdown link targets follow the link rules
 //
 // The rules live in scripts/check-docs/: config, files, markdown (helpers), file-rules (per-file rules), docmap,
 // skills, agents, budgets, rules, evals, privacy, workflow-scripts; repository.mjs runs the repository rules in report order.
@@ -47,10 +50,10 @@ import {
   collectAnchors, descriptionHash, normalizeRule, normativeSentences, parseFrontmatter, roleOf, ruleUnits, slugify,
   stripCode,
 } from './check-docs/markdown.mjs';
-import { privacyFinding } from './check-docs/privacy.mjs';
+import { privacyFinding, publicDiagnosticMessage } from './check-docs/privacy.mjs';
 import { checkRepository } from './check-docs/repository.mjs';
-import { buildLaneBaseline } from './check-docs/lanes.mjs';
 import { buildRulesBaseline } from './check-docs/rules.mjs';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 // The public API of the checker; tests and tools import these names from this file.
 export {
@@ -84,7 +87,7 @@ function makeContext(root, files, add) {
  */
 export async function check({ root, paths = [], release = false }) {
   const problems = [];
-  const add = (level, file, line, msg) => problems.push({ level, file, line, msg });
+  const add = (level, file, line, msg) => problems.push({ level, file, line, msg: publicDiagnosticMessage(file, msg) });
   const inScope = makeScope(paths, root);
   const files = listFiles(root).map(toPosix);
   const ctx = makeContext(root, files, add);
@@ -97,11 +100,10 @@ export async function check({ root, paths = [], release = false }) {
 }
 
 const HELP = [
-  'Usage: node scripts/check-docs.mjs [--root <dir>] [--paths <glob|dir|file>...] [--release] [--write-rules-baseline] [--write-lanes-baseline]',
+  'Usage: node scripts/check-docs.mjs [--root <dir>] [--paths <glob|dir|file>...] [--release] [--write-rules-baseline]',
   '  --paths                 check only these files (repository rules are skipped)',
   '  --release               also fail on doc-map entries still `planned`',
   '  --write-rules-baseline  regenerate tests/rules-baseline.json from the tree, then check',
-  '  --write-lanes-baseline  regenerate tests/lanes-baseline.json from the tree (refuses to raise an entry), then check',
 ].join('\n');
 
 /** Command-line options: `{ exit }` for --help or a bad argument, else `{ root, paths, release, writeBaseline }`. */
@@ -114,7 +116,6 @@ function parseArgs(argv) {
     else if (a === '--paths') { while (argv[i + 1] && !argv[i + 1].startsWith('--')) opts.paths.push(argv[++i]); }
     else if (a === '--release') opts.release = true;
     else if (a === '--write-rules-baseline') opts.writeBaseline = true;
-    else if (a === '--write-lanes-baseline') opts.writeLanes = true;
     else { console.error(`unknown argument: ${a}`); return { exit: 2 }; }
   }
   return opts;
@@ -128,26 +129,11 @@ function writeRulesBaseline(root) {
   console.log(`check-docs: wrote ${b.rules.length} rules to ${CONFIG.rulesBaseline}`);
 }
 
-/** Regenerate the lane baseline from the tree; it refuses to raise an entry of the existing baseline. */
-function writeLanesBaseline(root) {
-  const files = listFiles(root).map(toPosix);
-  const ctx = makeContext(root, files, () => {});
-  const has = (f) => ctx.fileSet.has(f) || existsSync(join(root, f));
-  const b = buildLaneBaseline({ ...ctx, has });
-  mkdirSync(dirname(join(root, CONFIG.lanes.baseline)), { recursive: true });
-  writeFileSync(join(root, CONFIG.lanes.baseline), `${JSON.stringify(b, null, 2)}
-`);
-  console.log(`check-docs: wrote ${b.entries.length} lane entries to ${CONFIG.lanes.baseline}`);
-}
-
 /** CLI entry point; returns the process exit code. */
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if ('exit' in opts) return opts.exit;
   if (opts.writeBaseline) writeRulesBaseline(opts.root);
-  if (opts.writeLanes) {
-    try { writeLanesBaseline(opts.root); } catch (e) { console.error(`check-docs: ${e.message}`); return 1; }
-  }
   const problems = await check(opts);
   for (const p of problems) console.log(`${p.file}:${p.line}: ${p.level === 'warning' ? 'warning: ' : ''}${p.msg}`);
   const errors = problems.filter((p) => p.level === 'error').length;
@@ -155,4 +141,4 @@ async function main() {
   return errors ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
+if (isMain(import.meta.url)) process.exitCode = await main();

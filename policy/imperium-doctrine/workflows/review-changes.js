@@ -14,17 +14,28 @@ export const meta = {
 const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","specialist":"sonnet","frontier":"opus"}
 // doctrine:tiers:end
 
+// doctrine:reply-schemas:begin
+const STRICT_REPLIES = {
+  Scope: {"type":"object","properties":{"analyzerEvidence":{"type":"object","properties":{"checks":{"type":"array","items":{"type":"object","properties":{"analyzer":{"type":"string"},"evidence":{"type":"string"},"head":{"type":"string"},"scope":{"type":"string"},"status":{"type":"string","enum":["complete","pending","unavailable"]}},"required":["analyzer","evidence","head","scope","status"],"additionalProperties":false}},"noApplicable":{"type":"string"}},"required":["checks","noApplicable"],"additionalProperties":false},"dimensions":{"type":"array","items":{"type":"object","properties":{"focus":{"type":"string"},"name":{"type":"string"}},"required":["focus","name"],"additionalProperties":false}},"files":{"type":"integer"},"reviewedRange":{"type":"string"},"securityBoundary":{"type":"boolean"},"summary":{"type":"string"}},"required":["dimensions","files","securityBoundary","summary"],"additionalProperties":false},
+  Findings: {"type":"object","properties":{"analyzerEvidence":{"type":"object","properties":{"checks":{"type":"array","items":{"type":"object","properties":{"analyzer":{"type":"string"},"evidence":{"type":"string"},"head":{"type":"string"},"scope":{"type":"string"},"status":{"type":"string","enum":["complete","pending","unavailable"]}},"required":["analyzer","evidence","head","scope","status"],"additionalProperties":false}},"noApplicable":{"type":"string"}},"required":["checks","noApplicable"],"additionalProperties":false},"findings":{"type":"array","items":{"type":"object","properties":{"evidence":{"type":"string"},"fix":{"type":"string"},"id":{"type":"string"},"location":{"type":"string"},"severity":{"type":"string","enum":["critical","high","medium","low"]},"title":{"type":"string"}},"required":["evidence","fix","id","location","severity","title"],"additionalProperties":false}},"reviewedRange":{"type":"string"}},"required":["findings"],"additionalProperties":false},
+  Votes: {"type":"object","properties":{"verdicts":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"real":{"type":"boolean"},"reason":{"type":"string"},"severity":{"type":"string","enum":["critical","high","medium","low"]}},"required":["id","real","reason","severity"],"additionalProperties":false}}},"required":["verdicts"],"additionalProperties":false},
+}
+// doctrine:reply-schemas:end
+const strictReplies = args?.replyFormat === 'ratio-strict-v1'
+const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] : legacy
+
 /*
  * Imperium Doctrine built-in workflow: review-changes. Read-only; never edits, pushes or merges.
  * Class: procedure (the implementation gate). Nesting: none (no child workflows).
  *
  * args (object; a string is read as the range in the current checkout):
  *   repo        string     absolute checkout path (default: the session's working directory)
- *   range       string     git range, e.g. "origin/main...HEAD" (default)
+ *   range       string     two-endpoint Git revision range, e.g. "origin/main...HEAD" (default)
  *   pr          string     optional PR number or URL; routes to root’s recorded critic without dispatching
  *   base        string     optional exact PR base SHA, required for a PR handoff
  *   head        string     optional exact PR head SHA, required for a PR handoff
- *   currentHead string     optional fresh remote head SHA, checked against head
+ *   currentHead string     optional fresh remote head SHA; mandatory for a validationPush handoff
+ *   validationPush {}      ready-PR CI fix only: verified ownership and live PR records, worktreeHead, solePrerequisite, the complete checks, and optional preliminary clearance with its own ownership snapshot
  *   brief       string     optional: what the change is meant to do (the acceptance the critics judge against)
  *   dimensions  [string]   optional: override the scout's dimensions
  *   batch       number     optional: findings per verifier batch (default 12)
@@ -45,7 +56,8 @@ const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","spe
  *   findings: [{ id, dimension, severity, title, location, evidence, fix, verify }],
  *   rejected: number, coverage: { files: number, failedDimensions: [string], unverifiedBatches: number },
  *   handoff: review evidence and next action when pr is set,
- *   error: string (set only on the early return when the scope agent failed and the gate did not run),
+ *   analyzerEvidence: { checks: [{ analyzer, scope, head, status, evidence }], noApplicable } (reported analyzer provenance and gaps),
+ *   error: string (a prerequisite or scope blocked the review),
  *   gate: 'critic' | 'self-check' (set only with smallDiff), mergeGate: boolean (set only on the self-check path, always false), note: string (self-check path only),
  *   diffLines: number or null (set when the diff was counted),
  *   improvements: [{ rank, title, benefit, cost, risk, change, location }], outOfScope: [string], skipped: string (set only with improve: why the pass did not run),
@@ -63,21 +75,87 @@ const stageOf = (name) => (/secur/i.test(name) ? FRONT : SPEC)
 const input = typeof args === 'string' ? { range: args } : (args || {})
 const where = input.repo ? `the checkout at ${input.repo}` : 'the current checkout'
 const range = input.range || (input.pr !== undefined ? `${input.base || ''}...${input.head || ''}` : 'origin/main...HEAD')
+const sha = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)
+const ANALYZER_RULE = 'Before evaluation, use read-only Git to resolve both requested range endpoints independently of analyzer results. Report reviewedRange as both full commit IDs with the original separator, and use that immutable range throughout. Identify applicable analyzers for the changed scope. Reuse same-head results or run available analyzers only within existing read-only and CI-first authority. Builds, full suites, installs and unauthorized local compilation remain outside this review. For each applicable analyzer report its name, scope, reviewed head, evidence locator or blocker, and status: complete for observed results, pending for an eligible run that must still finish, unavailable when no approved execution path exists. If none applies, give a reason in noApplicable and leave checks empty. Stop evaluation for pending checks. Unavailable checks remain explicit coverage gaps while independent review continues.'
+const textPresent = (value) => typeof value === 'string' && Boolean(value.trim())
+const fixIdentity = ['repository', 'pr', 'branch', 'assignment', 'critic', 'failedHead', 'proposedHead']
+const validCheckSet = (checks) => Array.isArray(checks) && checks.length > 0
+  && checks.every(textPresent) && new Set(checks).size === checks.length
+const sameCheckSet = (left, right) => validCheckSet(left) && validCheckSet(right)
+  && left.length === right.length && left.every((name) => right.includes(name))
+const sameAssignment = (left, right) => fixIdentity.every((key) => left?.[key] === right[key])
+  && sameCheckSet(left?.requiredChecks, right.requiredChecks) && sameCheckSet(left?.hostedAfterPush, right.hostedAfterPush)
+
+const validationHandoff = (pr) => {
+  const request = pr.validationPush
+  const ownership = request?.ownership
+  const live = request?.live
+  if (!fixIdentity.every((key) => textPresent(ownership?.[key])) || !textPresent(request?.ownershipEvidence)
+    || ownership.pr !== pr.pr || ownership.failedHead !== pr.base || ownership.proposedHead !== pr.head) {
+    return { error: 'The proposed fix does not match the verified PR ownership and fix assignment.' }
+  }
+  if (live?.ready !== true || !textPresent(live.evidence) || live.repository !== ownership.repository
+    || live.pr !== ownership.pr || live.branch !== ownership.branch || live.head !== pr.currentHead
+    || request.worktreeHead !== pr.head || ![pr.base, pr.head].includes(pr.currentHead) || pr.base === pr.head) {
+    return { error: 'The live ready PR, branch or proposed commit changed; restart preliminary review on the exact fix revision.' }
+  }
+  const checks = request.checks
+  if (!Array.isArray(checks) || !checks.every((check) =>
+    textPresent(check?.name) && textPresent(check.evidence) && ['missing', 'pending', 'failed', 'passed'].includes(check.status))
+    || !sameCheckSet(checks.map((check) => check.name), ownership.requiredChecks)
+    || !validCheckSet(ownership.hostedAfterPush) || !ownership.hostedAfterPush.every((name) => ownership.requiredChecks.includes(name))) {
+    return { error: 'The check reports do not match the complete required set in the verified fix assignment.' }
+  }
+  const preliminary = request.preliminary
+  if (checks.some((check) => check.head !== pr.head)) {
+    return { error: 'Hosted check evidence is stale for this proposed head.' }
+  }
+  if (preliminary && !sameAssignment(preliminary.ownership, ownership)) {
+    return { error: 'Preliminary clearance does not match the recorded critic, PR, branch, fix assignment, revisions or required checks.' }
+  }
+  if (preliminary && (preliminary.clear !== true || !textPresent(preliminary.evidence))) {
+    return { error: 'The recorded critic has not cleared this exact revision for a validation-only push.' }
+  }
+  if (checks.some((check) => check.status === 'failed')) return { error: 'A required hosted analyzer failed on the proposed head.' }
+  if (checks.every((check) => check.status === 'passed') && pr.currentHead === pr.head) {
+    if (!preliminary) return { error: 'The validation push clearance for this published fix is missing.' }
+    return { action: 'resume-pr-review', checks, preliminary, next: 'Resume the recorded critic for final review using the green hosted analyzer evidence on this exact published head.' }
+  }
+  if (pr.currentHead === pr.head || checks.some((check) => check.status === 'pending')) {
+    return { error: 'Required hosted analyzer results are still missing or pending on the proposed head.' }
+  }
+  const missing = checks.filter((check) => check.status === 'missing')
+  if (request.solePrerequisite !== true || !missing.length || missing.some((check) => !ownership.hostedAfterPush.includes(check.name))) {
+    return { error: 'A validation push requires every other required check to pass. Only the recorded post-push hosted checks may be missing.' }
+  }
+  if (!preliminary) {
+    return { action: 'preliminary-pr-review', checks, next: 'Have the recorded critic inspect the exact fix diff, then record clearance against the verified PR, branch, both commits, assignment and complete required check set.' }
+  }
+  return {
+    action: 'validation-push', checks, preliminary,
+    next: 'The already-authorized publisher must recheck live ready PR identity, branch and failed published head against the ownership record and same-head preliminary clearance immediately before pushing. For this one validation-only push, use that clearance in place of pre-push final review and leave only the named hosted checks pending. Keep all other publication preflight, host and branch protections. Push only this exact head and hold final acceptance, readiness changes and merge for green required evidence and final critic review.',
+  }
+}
+
+if (input.validationPush !== undefined && input.pr === undefined) {
+  return { range, verdict: 'incomplete', findings: [], error: 'Validation push handoff requires an existing ready PR.' }
+}
 if (input.pr !== undefined) {
-  const sha = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)
   const invalid = !input.pr || !sha(input.base) || !sha(input.head) || input.base.length !== input.head.length
     || range !== `${input.base}...${input.head}`
-    || (input.currentHead !== undefined && input.currentHead !== input.head)
+    || (input.validationPush === undefined && input.currentHead !== undefined && input.currentHead !== input.head)
   if (invalid) {
     return { range, verdict: 'incomplete', findings: [],
       error: 'PR review requires a matching range between exact base and head SHAs and a current head that has not moved.' }
   }
+  const validation = input.validationPush === undefined ? null : validationHandoff(input)
+  if (validation?.error) return { range, verdict: 'incomplete', findings: [], error: validation.error }
   return {
     range,
     verdict: 'incomplete',
     findings: [],
     handoff: {
-      action: 'resume-pr-review',
+      action: validation?.action ?? 'resume-pr-review',
       pr: input.pr,
       repo: input.repo || null,
       base: input.base,
@@ -88,14 +166,61 @@ if (input.pr !== undefined) {
       improve: input.improve ?? false,
       combined: Boolean(input.combined),
       diffKind: input.diffKind || 'implementation',
-      next: 'Confirm both PR revisions are current, then have the recorded independent critic review the supplied range. Root refutes or accepts findings and records the review against the exact SHA.',
+      ...(validation ? { publishedHead: input.currentHead, ownership: input.validationPush.ownership, ownershipEvidence: input.validationPush.ownershipEvidence, live: input.validationPush.live, checks: validation.checks, ...(validation.preliminary ? { preliminary: validation.preliminary } : {}) } : {}),
+      next: validation?.next ?? `Confirm both PR revisions are current. ${ANALYZER_RULE} Then have the recorded independent critic review the supplied range. Root refutes or accepts findings and records the review against the exact SHA.`,
     },
   }
 }
 const TIER = input.tier || 2
 const BATCH = input.batch || 12
-const RULES = 'Read-only: do not edit files, commit, push or merge. Do not run builds or full test suites; read the diff and the code around it. Every finding needs path:line, evidence, impact and the smallest fix. No style nitpicks.'
+const RULES = 'Read-only: do not edit files, commit, push or merge. Do not run builds or full test suites; read the diff and the code around it. Check evidence quality and validation support. Verify demonstrated failure for each new check and report missing proof. Every finding needs path:line, evidence, impact and the smallest fix. No style nitpicks.'
 const SEV = ['critical', 'high', 'medium', 'low']
+
+const ANALYZER_EVIDENCE = {
+  type: 'object',
+  properties: {
+    checks: { type: 'array', items: {
+      type: 'object',
+      properties: {
+        analyzer: { type: 'string' }, scope: { type: 'string' }, head: { type: 'string' },
+        status: { type: 'string', enum: ['complete', 'pending', 'unavailable'] }, evidence: { type: 'string' },
+      },
+      required: ['analyzer', 'scope', 'head', 'status', 'evidence'],
+    } },
+    noApplicable: { type: 'string' },
+  },
+  required: ['checks', 'noApplicable'],
+}
+const withAnalyzerEvidence = (schema) => ({
+  ...schema,
+  properties: { ...schema.properties, reviewedRange: { type: 'string' }, analyzerEvidence: ANALYZER_EVIDENCE },
+  required: [...schema.required, 'reviewedRange', 'analyzerEvidence'],
+})
+const boundary = (candidate) => typeof candidate === 'string' ? /^(.+?)(\.{2,3})(.+)$/.exec(candidate) : null
+const sameRef = (requested, resolved) => !sha(requested) || requested.toLowerCase() === resolved.toLowerCase()
+const reviewEvidence = (reply) => {
+  const requested = boundary(range)
+  const resolved = boundary(reply?.reviewedRange)
+  if (!requested || !resolved || !sha(resolved[1]) || !sha(resolved[3]) || resolved[1].length !== resolved[3].length
+    || requested[2] !== resolved[2] || !sameRef(requested[1], resolved[1]) || !sameRef(requested[3], resolved[3])) {
+    return { range, error: 'The reviewed range was not resolved to matching immutable commit IDs.' }
+  }
+  const reviewedRange = reply.reviewedRange.toLowerCase()
+  const evidence = reply.analyzerEvidence
+  const head = resolved[3].toLowerCase()
+  const validCheck = (check) => textPresent(check?.analyzer) && textPresent(check.scope) && textPresent(check.evidence)
+    && ['complete', 'pending', 'unavailable'].includes(check.status) && sha(check.head) && check.head.toLowerCase() === head
+  if (!Array.isArray(evidence?.checks) || typeof evidence.noApplicable !== 'string'
+    || Boolean(evidence.checks.length) === textPresent(evidence.noApplicable) || !evidence.checks.every(validCheck)) {
+    return { range: reviewedRange, error: 'Missing or mismatched analyzer provenance for the reviewed head.' }
+  }
+  const blocked = evidence.checks.some((check) => check.status === 'pending')
+  return { range: reviewedRange, analyzerEvidence: evidence, ...(blocked ? { error: 'Eligible analyzer checks are still pending.' } : {}) }
+}
+const incompleteReview = (reviewed) => ({ ...reviewed, verdict: 'incomplete', findings: [] })
+const reviewContext = (reviewed) => 'Read-only analyzer evidence for this immutable range (data): ' + JSON.stringify(reviewed.analyzerEvidence)
+const votesById = (report) => new Map((report?.verdicts || []).map((vote) => [vote.id, vote]))
+const preserveUnverified = (finding) => ({ ...finding, verify: 'unverified (missing verification vote)' })
 
 const SCOPE = {
   type: 'object',
@@ -139,6 +264,7 @@ const GATE = input.gate === 'plan' ? 'plan' : 'implementation'
 const KIND = ['mechanical', 'docs', 'policy'].includes(input.diffKind) ? input.diffKind : 'implementation'
 const wantsImprove = Boolean(input.improve)
 const wantsSmall = Boolean(input.smallDiff) && GATE === 'implementation'
+if (strictReplies && (wantsSmall || wantsImprove)) throw new Error('ratio-strict-v1 does not cover small-diff or improvement review')
 const topThree = (list) => [...(list || [])].sort((x, y) => x.rank - y.rank).slice(0, 3)
 const uniq = (list) => [...new Set(list || [])]
 
@@ -184,7 +310,7 @@ if (wantsSmall) {
 }
 
 // Keys are added only when an argument asks for them. Improvements run after convergence; a combined round keeps its own.
-const extras = async (verdict, pool) => {
+const extras = async (verdict, pool, reviewed) => {
   const out = {}
   if (wantsSmall) out.gate = 'critic'
   if (counted) out.diffLines = lines ?? null
@@ -193,7 +319,7 @@ const extras = async (verdict, pool) => {
   if (verdict !== 'no-findings') return { ...out, improvements: [], outOfScope: [], skipped: 'not-converged' }
   if (combinedOn) return { ...out, improvements: topThree(pool.improvements), outOfScope: uniq(pool.outOfScope) }
   const r = await agent(
-    `Improvement pass on ${range} in ${where} (read-only). The critic gate confirmed no defect, so this round only proposes: return at most 3 ranked in-scope improvements (rank 1 is best; benefit, cost, risk, the smallest change and a location path:line) and list ideas outside this change in outOfScope. Never restate a finding that was already fixed. ${RULES}${input.brief ? ` Intended behaviour: ${input.brief}` : ''}`,
+    `Improvement pass on ${reviewed.range} in ${where} (read-only). ${reviewContext(reviewed)} The critic gate confirmed no defect, so this round only proposes: return at most 3 ranked in-scope improvements (rank 1 is best; benefit, cost, risk, the smallest change and a location path:line) and list ideas outside this change in outOfScope. Never restate a finding that was already fixed. ${RULES}${input.brief ? ` Intended behaviour: ${input.brief}` : ''}`,
     { label: 'improve', phase: 'Report', schema: IMPROVE, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
   )
   return r ? { ...out, improvements: topThree(r.improvements), outOfScope: r.outOfScope || [] } : { ...out, improvements: [], outOfScope: [], skipped: 'improve-failed' }
@@ -204,39 +330,49 @@ if (TIER <= 1) {
   log('tier 1: 1 critic over all dimensions + 1 verifier (no scout, no arbiter)')
   phase('Find')
   const one = await agent(
-    `Critic gate on ${range} in ${where}${input.brief ? `. Intended behaviour: ${input.brief}` : ''}. Cover correctness, security, tests and docs alignment in one pass and find defects that could change acceptance. ${RULES} Prefix ids with D1-.${combinedOn ? ASK_IMPROVE : ''}`,
-    { label: 'find:all', phase: 'Find', schema: combinedOn ? FINDINGS_IMPROVE : FINDINGS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+    `Critic gate on ${range} in ${where}${input.brief ? `. Intended behaviour: ${input.brief}` : ''}. Cover correctness, security, tests and docs alignment in one pass and find defects that could change acceptance. ${RULES} ${ANALYZER_RULE} Prefix ids with D1-.${combinedOn ? ASK_IMPROVE : ''}`,
+    { label: 'find:all', phase: 'Find', schema: replySchema(withAnalyzerEvidence(combinedOn ? FINDINGS_IMPROVE : FINDINGS), 'Findings'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
   )
   if (!one) return { range, dimensions: ['all'], securityBoundary: null, verdict: 'incomplete', findings: [], rejected: 0, coverage: { files: null, failedDimensions: ['all'], unverifiedBatches: 0 } }
+  const reviewed = reviewEvidence(one)
+  if (reviewed.error) return incompleteReview(reviewed)
   phase('Verify')
   const v = one.findings.length ? await agent(
-    `Independent verifier for the critic gate on ${range} in ${where} (read-only). For EACH finding, open the code and try to REFUTE it; default real=false when the evidence does not hold. Give a corrected severity.
+    `Independent verifier for the critic gate on ${reviewed.range} in ${where} (read-only). ${reviewContext(reviewed)} For EACH finding, open the code and try to REFUTE it; default real=false when the evidence does not hold. Give a corrected severity.
 ${JSON.stringify(one.findings, null, 1)}`,
-    { label: 'verify', phase: 'Verify', schema: VERDICTS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+    { label: 'verify', phase: 'Verify', schema: replySchema(VERDICTS, 'Votes'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
   ) : null
-  const vm = Object.fromEntries((v?.verdicts || []).map((x) => [x.id, x]))
+  const vm = votesById(v)
   phase('Report')
-  const findings = one.findings.filter((f) => !v || vm[f.id]?.real).map((f) => ({ ...f, dimension: 'all', severity: vm[f.id]?.severity || f.severity, verify: vm[f.id]?.reason || 'unverified (verifier failed)' }))
-  const failed = one.findings.length && !v ? 1 : 0
+  const findings = one.findings.flatMap((finding) => {
+    const vote = vm.get(finding.id)
+    const candidate = { ...finding, dimension: 'all' }
+    if (!vote) return [preserveUnverified(candidate)]
+    return vote.real ? [{ ...candidate, severity: vote.severity, verify: vote.reason }] : []
+  })
+  const failed = one.findings.some((finding) => !vm.get(finding.id)) ? 1 : 0
   const verdict = failed ? 'incomplete' : findings.length ? 'findings' : 'no-findings'
-  return { range, dimensions: ['all'], securityBoundary: null, verdict, findings, rejected: one.findings.length - findings.length, coverage: { files: null, failedDimensions: [], unverifiedBatches: failed }, ...(await extras(verdict, { improvements: one.improvements, outOfScope: one.outOfScope })) }
+  return { ...reviewed, dimensions: ['all'], securityBoundary: null, verdict, findings, rejected: one.findings.length - findings.length, coverage: { files: null, failedDimensions: [], unverifiedBatches: failed }, ...(await extras(verdict, { improvements: one.improvements, outOfScope: one.outOfScope }, reviewed)) }
 }
 
 phase('Scope')
 const scope = await agent(
-  `Map the change ${range} in ${where} (read-only). Count changed files, summarise what the change does${input.brief ? ` against this intent: ${input.brief}` : ''}, say whether it touches a security boundary (untrusted input, auth, permissions, sandbox, IPC or network surface, secrets, process spawning), and pick 3-6 review dimensions that fit this diff (for example correctness, security, tests, concurrency, docs alignment, paradigm), each with a one-line focus. ${RULES}`,
-  { label: 'scope', phase: 'Scope', schema: SCOPE, model: ECON.model, effort: ECON.effort, agentType: 'doctrine:explorer' }
+  `Map the change ${range} in ${where} (read-only). Count changed files, summarise what the change does${input.brief ? ` against this intent: ${input.brief}` : ''}, say whether it touches a security boundary (untrusted input, auth, permissions, sandbox, IPC or network surface, secrets, process spawning), and pick 3-6 review dimensions that fit this diff (for example correctness, security, tests, concurrency, docs alignment, paradigm), each with a one-line focus. ${RULES} ${ANALYZER_RULE}`,
+  { label: 'scope', phase: 'Scope', schema: replySchema(withAnalyzerEvidence(SCOPE), 'Scope'), model: ECON.model, effort: ECON.effort, agentType: 'doctrine:explorer' }
 )
 if (!scope) return { range, verdict: 'incomplete', findings: [], error: 'scope agent failed; the gate did not run' }
+const reviewed = reviewEvidence(scope)
+if (reviewed.error) return incompleteReview(reviewed)
 const dims = (input.dimensions ? input.dimensions.map((name) => ({ name, focus: name })) : scope.dimensions).slice(0, 6)
 if (scope.securityBoundary && !dims.some((d) => /secur/i.test(d.name))) dims.push({ name: 'security', focus: 'the security boundary this diff touches' })
 log(`${scope.files} changed files -> ${dims.length} dimension critics${scope.securityBoundary ? ' (security by an auditor)' : ''}`)
 
 phase('Find')
 const found = await parallel(dims.map((d, i) => () => agent(
-  `Critic gate, dimension "${d.name}" (${d.focus}), on ${range} in ${where}. Change summary: ${scope.summary}${input.brief ? ` Intended behaviour: ${input.brief}` : ''}
+  `Critic gate, dimension "${d.name}" (${d.focus}), on ${reviewed.range} in ${where}. Change summary: ${scope.summary}${input.brief ? ` Intended behaviour: ${input.brief}` : ''}
+${reviewContext(reviewed)}
 Find defects in this dimension that could change acceptance. ${RULES} Prefix ids with D${i + 1}-.${combinedOn ? ASK_IMPROVE : ''}`,
-  { label: `find:${d.name}`, phase: 'Find', schema: combinedOn ? FINDINGS_IMPROVE : FINDINGS, model: stageOf(d.name).model, effort: stageOf(d.name).effort, agentType: /secur/i.test(d.name) ? 'doctrine:auditor' : 'doctrine:critic' }
+  { label: `find:${d.name}`, phase: 'Find', schema: replySchema(combinedOn ? FINDINGS_IMPROVE : FINDINGS, 'Findings'), model: stageOf(d.name).model, effort: stageOf(d.name).effort, agentType: /secur/i.test(d.name) ? 'doctrine:auditor' : 'doctrine:critic' }
 )))
 const pool = { improvements: found.flatMap((r) => r?.improvements || []), outOfScope: found.flatMap((r) => r?.outOfScope || []) }
 const failedDimensions = dims.filter((d, i) => !found[i]).map((d) => d.name)
@@ -254,57 +390,73 @@ phase('Verify')
 const batches = []
 for (let i = 0; i < all.length; i += BATCH) batches.push(all.slice(i, i + BATCH))
 const lens = (b, l) => agent(
-  `Independent verifier (${l} lens) for the critic gate on ${range} in ${where} (read-only). For EACH finding, open the code and try to REFUTE it: is it real, reachable and in this diff's responsibility? Default real=false when the evidence does not hold. Give a corrected severity.
+  `Independent verifier (${l} lens) for the critic gate on ${reviewed.range} in ${where} (read-only). ${reviewContext(reviewed)} For EACH finding, open the code and try to REFUTE it: is it real, reachable and in this diff's responsibility? Default real=false when the evidence does not hold. Give a corrected severity.
 ${JSON.stringify(b, null, 1)}`,
-  { label: `verify-${l.split(' ')[0]}`, phase: 'Verify', schema: VERDICTS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+  { label: `verify-${l.split(' ')[0]}`, phase: 'Verify', schema: replySchema(VERDICTS, 'Votes'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
 )
 const judged = await pipeline(batches, async (b) => {
   const names = ['correctness and reachability', scope.securityBoundary ? 'security and exploitability' : 'impact and severity', 'does it reproduce end to end'].slice(0, TIER >= 3 ? 3 : 2)
   const votes = await parallel(names.map((l) => () => lens(b, l)))
-  if (votes.length !== 2) {
-    const maps = votes.map((v) => Object.fromEntries((v?.verdicts || []).map((z) => [z.id, z])))
-    const need = Math.floor(votes.length / 2) + 1
-    return b.flatMap((f) => {
-      const yes = maps.map((m) => m[f.id]).filter((z) => z && z.real)
-      return yes.length >= need ? [{ ...f, severity: SEV[Math.min(...yes.map((z) => SEV.indexOf(z.severity)))], verify: yes.map((z) => z.reason).join(' | ') }] : []
-    })
+  if (TIER >= 3) {
+    const maps = votes.map(votesById)
+    const need = 2
+    const confirmed = []
+    const unverified = []
+    for (const finding of b) {
+      const received = maps.map((map) => map.get(finding.id)).filter(Boolean)
+      const yes = received.filter((vote) => vote.real)
+      if (yes.length >= need) {
+        confirmed.push({ ...finding, severity: SEV[Math.min(...yes.map((vote) => SEV.indexOf(vote.severity)))], verify: yes.map((vote) => vote.reason).join(' | ') })
+      } else if (received.length - yes.length < need) {
+        unverified.push(preserveUnverified(finding))
+      }
+    }
+    return { confirmed, unverified }
   }
   const [x, y] = votes
-  const vx = Object.fromEntries((x?.verdicts || []).map((v) => [v.id, v]))
-  const vy = Object.fromEntries((y?.verdicts || []).map((v) => [v.id, v]))
+  const vx = votesById(x)
+  const vy = votesById(y)
   const ok = []
+  const unverified = []
   const disputed = []
   for (const f of b) {
-    const p = vx[f.id]
-    const q = vy[f.id]
+    const p = vx.get(f.id)
+    const q = vy.get(f.id)
     if (p && q && p.real && q.real) ok.push({ ...f, severity: SEV[Math.min(SEV.indexOf(p.severity), SEV.indexOf(q.severity))], verify: `${p.reason} | ${q.reason}` })
     else if (!(p && q && !p.real && !q.real)) disputed.push({ finding: f, a: p || null, b: q || null })
   }
   if (disputed.length) {
     const arb = await agent(
-      `Arbiter for disputed critic-gate findings on ${range} in ${where} (read-only). Two verifiers disagreed; read the code and both reasons, then decide real or not, with severity.
+      `Arbiter for disputed critic-gate findings on ${reviewed.range} in ${where} (read-only). ${reviewContext(reviewed)} Two verifiers disagreed; read the code and both reasons, then decide real or not, with severity.
 ${JSON.stringify(disputed, null, 1)}`,
-      { label: 'arbiter', phase: 'Verify', schema: VERDICTS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+      { label: 'arbiter', phase: 'Verify', schema: replySchema(VERDICTS, 'Votes'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
     )
-    const vz = Object.fromEntries((arb?.verdicts || []).map((v) => [v.id, v]))
-    for (const d of disputed) if (vz[d.finding.id]?.real) ok.push({ ...d.finding, severity: vz[d.finding.id].severity, verify: `arbiter: ${vz[d.finding.id].reason}` })
+    const vz = votesById(arb)
+    for (const d of disputed) {
+      const vote = vz.get(d.finding.id)
+      if (!vote) unverified.push(preserveUnverified(d.finding))
+      else if (vote.real) ok.push({ ...d.finding, severity: vote.severity, verify: `arbiter: ${vote.reason}` })
+    }
   }
-  return ok
+  return { confirmed: ok, unverified }
 })
 
 phase('Report')
-const findings = judged.filter(Boolean).flat().sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity))
-const lostBatches = judged.filter((j) => !j).length
-if (lostBatches) log(`${lostBatches} verification batch(es) failed; their findings are unverified and not reported as confirmed`)
-log(`${all.length} raw findings -> ${findings.length} confirmed`)
+const unverified = judged.flatMap((batch, index) => batch?.unverified ?? batches[index].map(preserveUnverified))
+const confirmed = judged.flatMap((batch) => batch?.confirmed ?? [])
+const findings = [...confirmed, ...unverified].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity))
+const lostBatches = judged.filter((batch) => !batch || batch.unverified.length).length
+if (lostBatches) log(`${lostBatches} verification batch(es) have unverified findings`)
+log(`${all.length} raw findings -> ${confirmed.length} confirmed`)
 const verdict = failedDimensions.length || lostBatches ? 'incomplete' : findings.length ? 'findings' : 'no-findings'
 return {
-  range,
+  ...reviewed,
   dimensions: dims.map((d) => d.name),
   securityBoundary: scope.securityBoundary,
   verdict,
   findings,
   rejected: all.length - findings.length,
+
   coverage: { files: scope.files, failedDimensions, unverifiedBatches: lostBatches },
-  ...(await extras(verdict, pool)),
+  ...(await extras(verdict, pool, reviewed)),
 }

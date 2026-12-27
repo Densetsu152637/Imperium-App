@@ -5,10 +5,13 @@ export const CONFIG = {
   entryFiles: ['IMPERIUM.md', 'AGENTS.md', 'CLAUDE.md', 'workflows/AGENTS.root.md', 'workflows/AGENTS.leaf.md'],
   entryBudgetBytes: 10000,
   // The root workflow is injected whole by the SessionStart loader (9,500-char cap minus its directive).
-  fileBudgets: { 'workflows/AGENTS.root.md': 8800 },
+  // The plan README is part of the pinned tools: its budget is its present size, so each update of the pin raises it here.
+  fileBudgets: { 'workflows/AGENTS.root.md': 8800, 'scripts/plan/README.md': 38843 },
   otherBudgetBytes: 16000,
-  // Plan documents are transient (deleted at completion), so they have no byte budget.
-  budgetExemptDirs: ['docs/plans'],
+  // Plan documents are transient (deleted at completion), and scripts/plan is a pinned copy whose code is sized at its
+  // source. Its README has its own entry above, so growth is seen when the copy moves
+  // (it equals the size on purpose: each pin update raises it).
+  budgetExemptDirs: ['docs/plans', 'scripts/plan'],
   skillMaxLines: 500,
   descriptionMax: 1536,
   descriptionWarn: 400,
@@ -79,7 +82,11 @@ export const CONFIG = {
   // 2026-12-22 (0.17.1, DCT-RULE/2026-12-22, issue #137): one sentence in the leaf entrance's commit step on the channel and
   // read-back of PR and commit text; leafStartup 17,700 to 17,770 (measured 17,763) and imperiumLeafStartup 17,650 to 17,720
   // (measured 17,713), the planned after-state.
-  budgets: { rootStartup: 25450, leafStartup: 17770, imperiumLeafStartup: 17720, imperiumFloor: 5900, hostEntry: 1700, skillDescriptionsTotal: 3600, agentDescriptionsTotal: 2000 },
+  // Lane B (Imperium) budgets follow the measurement of the 0.19.0 train: floor (AGENTS.md plus IMPERIUM.md) 5,858, set
+  // to 5,860; leaf startup 17,706, within the 17,720 set above.
+  // 2026-12-27 (0.19.0, DCT-QUEUE/1): the request queue section of the root workflow, after trimming about 600 characters
+  // elsewhere in that file; rootStartup 25,450 to 26,050, root measured 26,049.
+  budgets: { rootStartup: 26050, leafStartup: 17770, imperiumLeafStartup: 17720, imperiumFloor: 5860, hostEntry: 1700, skillDescriptionsTotal: 3600, agentDescriptionsTotal: 2000 },
   sessionStartHook: 'scripts/hooks/session-start.mjs',
   personalitiesDir: 'personalities',
   // Plugin data directory used for the measurement (the persona part names a path in it); a typical install path.
@@ -110,11 +117,9 @@ export const CONFIG = {
     hostTokens: [
       { text: 'subagent_type' }, { text: 'SendMessage' }, { text: 'SubagentHandback' }, { text: 'TaskStop' }, { text: 'mcp__' },
       { text: 'hardware_lock' }, { text: '/hwlock' }, { text: 'Skill tool', ignoreCase: true }, { text: 'plugin hook', ignoreCase: true },
-      // A5 retains the pack-root placeholder until both hosts have verified relative-link resolution.
       { text: 'spawn_agent' }, { text: 'context_load' }, { text: 'respond_permission' }, { text: 'wait_for_turn' },
     ],
     sectionSuffix: /\((?:Claude|Imperium) lane\)\s*$/,
-    baseline: 'tests/lanes-baseline.json',
     // Rule 15 verifies the Imperium entry against the owners of the leaf floor.
     floorMarkersActive: true,
     floorEntry: 'IMPERIUM.md',

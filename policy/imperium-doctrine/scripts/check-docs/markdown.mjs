@@ -7,20 +7,107 @@ import { toPosix } from './files.mjs';
 export const PLUGIN_ROOT_PREFIX = '${CLAUDE_PLUGIN_ROOT}/';
 export const LINK_RE = /!?\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 
-/** Blank fenced code blocks and inline code, preserving line structure. */
-export function stripCode(text) {
-  const lines = text.split('\n');
+// Block continuations are needed only to measure the indentation at which a fence begins.
+const QUOTE_PREFIX = /^ {0,3}> ?/;
+const LIST_PREFIX = /^( {0,3}(?:[-+*]|([0-9]{1,9})[.)]))( +|$)/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$/;
+const HEADING_MARKER = /^ {0,3}#{1,6}(?: |$)/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+) *$/;
+const FENCE_MARKER = /^ {0,3}(`{3,}|~{3,})/;
+
+function expandTabs(line) {
+  let addedSpaces = 0;
+  return line.replace(/\t/g, (_, index) => {
+    const width = 4 - (index + addedSpaces) % 4;
+    addedSpaces += width - 1;
+    return ' '.repeat(width);
+  });
+}
+
+function continueContainers(line, containers) {
+  const active = [];
+  let content = line;
+  for (const container of containers) {
+    const prefix = container.type === 'quote'
+      ? QUOTE_PREFIX.exec(content)?.[0]
+      : ' '.repeat(container.indent);
+    if (container.type === 'list' && !content.trim()) {
+      active.push(container);
+    } else if (prefix && content.startsWith(prefix)) {
+      content = content.slice(prefix.length);
+      active.push(container);
+    } else {
+      break;
+    }
+  }
+  return { active, content };
+}
+
+function openContainers(line, active, precedingParagraph, previousListMarker) {
+  const containers = [...active];
+  let content = line;
+  let inParagraph = precedingParagraph;
+  for (;;) {
+    const quote = QUOTE_PREFIX.exec(content);
+    if (quote) {
+      containers.push({ type: 'quote' });
+      content = content.slice(quote[0].length);
+      inParagraph = false;
+      continue;
+    }
+    const list = LIST_PREFIX.exec(content);
+    if (!list || THEMATIC_BREAK.test(content)) return { containers, content, inParagraph };
+    const [, marker, startNumber, spaces] = list;
+    const delimiter = marker.at(-1);
+    const sibling = delimiter === previousListMarker;
+    // Only a fresh list must satisfy the paragraph-interruption rules.
+    if (inParagraph && !sibling && ((startNumber && Number(startNumber) !== 1) || !content.slice(list[0].length).trim())) {
+      return { containers, content, inParagraph };
+    }
+    const padding = spaces.length > 4 ? 1 : Math.max(1, spaces.length);
+    const indent = marker.length + padding;
+    containers.push({ type: 'list', indent, delimiter });
+    content = content.slice(indent);
+    inParagraph = false;
+  }
+}
+
+/** Blank fenced code blocks while preserving line structure and inline code. */
+export function stripFencedCode(text) {
+  let containers = [];
   let fence = null;
-  const out = lines.map((line) => {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && /^\s*$/.test(line.slice(m[0].length))) fence = null;
+  let paragraph = false;
+  return text.split('\n').map((line) => {
+    const continued = continueContainers(expandTabs(line), containers);
+    if (fence && continued.active.length === containers.length) {
+      const closing = FENCE_MARKER.exec(continued.content);
+      if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length
+        && /^\s*$/.test(continued.content.slice(closing[0].length))) fence = null;
       return '';
     }
-    if (m) { fence = m[1]; return ''; }
-    return line.replace(/(`+)[^`\n]*?\1/g, (s) => ' '.repeat(s.length));
+    // Leaving a list item or block quote implicitly closes its unclosed fence.
+    fence = null;
+    const previousListMarker = containers[continued.active.length]?.delimiter;
+    const opened = openContainers(continued.content, continued.active, paragraph, previousListMarker);
+    const { content, inParagraph } = opened;
+    const marker = FENCE_MARKER.exec(content);
+    if (!marker || (marker[1][0] === '`' && content.slice(marker[0].length).includes('`'))) {
+      paragraph = Boolean(content.trim() && !HEADING_MARKER.test(content) && !THEMATIC_BREAK.test(content)
+        && (inParagraph ? !SETEXT_UNDERLINE.test(content) : !content.startsWith('    ')));
+      // An unmarked continuation of a paragraph retains its list-item or quote context.
+      if (!(paragraph && inParagraph)) containers = opened.containers;
+      return line;
+    }
+    containers = opened.containers;
+    paragraph = false;
+    fence = marker[1];
+    return '';
   });
-  return out;
+}
+
+/** Blank fenced code blocks and inline code, preserving line structure. */
+export function stripCode(text) {
+  return stripFencedCode(text).map((line) => line.replace(/(`+)[^`\n]*?\1/g, (s) => ' '.repeat(s.length)));
 }
 
 /** GitHub-style anchor slug of a heading's text. */
@@ -53,6 +140,9 @@ export function collectAnchors(text) {
   return anchors;
 }
 
+// The supported top-level key syntax excludes indented continuations.
+export const FRONTMATTER_FIELD = /^([A-Za-z0-9_-]+):\s*(.*)$/;
+
 /** YAML frontmatter as a flat key to string map (folded values joined), or null when there is none. */
 export function parseFrontmatter(text) {
   const lines = text.split(/\r?\n/);
@@ -62,8 +152,8 @@ export function parseFrontmatter(text) {
   const data = {};
   let key = null;
   for (let i = 1; i < end; i++) {
-    const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[i]);
-    if (m && !/^\s/.test(lines[i])) {
+    const m = FRONTMATTER_FIELD.exec(lines[i]);
+    if (m) {
       key = m[1];
       let v = m[2].trim();
       if (/^[>|][+-]?$/.test(v)) v = '';

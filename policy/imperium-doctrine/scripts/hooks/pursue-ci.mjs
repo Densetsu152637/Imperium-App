@@ -12,7 +12,7 @@ import path from 'node:path';
 import { filterResponse } from '../pursue/ci-filter.mjs';
 import { pursueDir, tryCatch } from '../pursue/result.mjs';
 import { isMain, runHook, safeSegment, trace } from './lib/hook-io.mjs';
-import { trimResponse } from './output-trim.mjs';
+import { trimHookOutput, trimResponse } from './output-trim.mjs';
 
 /** Save the unfiltered output; a Result of its path. */
 function saveOriginal(input, env) {
@@ -50,8 +50,7 @@ export function handle(input, env = process.env, deps = {}) {
   if (!saved.ok) {
     // Output-trim has deferred to this hook, so show the raw output trimmed rather than untrimmed.
     trace('pursue-ci', input, { skipped: `cannot save the unfiltered output: ${saved.error}` }, env);
-    const raw = trimResponse(input, input.tool_response, env);
-    return raw ? toOutput(raw) : null;
+    return trimHookOutput(input, env);
   }
   const marked = { ...found.resp, stdout: `${found.resp.stdout ?? ''}\n${markerLine(found, saved.value)}` };
   return toOutput(trimResponse(input, marked, env) ?? marked);

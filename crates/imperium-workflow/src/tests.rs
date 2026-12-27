@@ -1428,6 +1428,53 @@ fn a_manifest_naming_a_missing_path_is_refused_with_its_version() {
     assert_eq!(Pack::load(root).unwrap().version.as_deref(), Some("1.2.3"));
 }
 
+/// DG6 (DSA/I2): the bundled Doctrine's root skills are refused to every other role, whole, while
+/// the shared files inside them and the shared skills are served.
+#[test]
+fn the_bundled_doctrine_keeps_root_skills_from_leaves_and_serves_the_shared_ones() {
+    let project = tempfile::tempdir().unwrap();
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine");
+    let index = ContextIndex::new(vec![Pack::load(&bundled).unwrap()], project.path());
+    for role in ["leaf", "critic"] {
+        for skill in [
+            "implementation-planning",
+            "review-gates",
+            "recovery",
+            "git-publication",
+            "dispatch",
+        ] {
+            let reference = format!("skill:doctrine:{skill}");
+            let served = index.load_as(role, &reference);
+            assert!(
+                matches!(served, Err(LoadError::RootOnly(..))),
+                "{role} {reference}: {served:?}"
+            );
+        }
+        for reference in [
+            "skill:doctrine:recovery/stalls.md",
+            "skill:doctrine:review-gates/critic-rounds.md",
+            "skill:doctrine:debugging",
+        ] {
+            index
+                .load_as(role, reference)
+                .unwrap_or_else(|error| panic!("{role} {reference}: {error}"));
+        }
+    }
+    for skill in [
+        "implementation-planning",
+        "review-gates",
+        "recovery",
+        "git-publication",
+        "dispatch",
+        "debugging",
+    ] {
+        let reference = format!("skill:doctrine:{skill}");
+        index
+            .load_as("root", &reference)
+            .unwrap_or_else(|error| panic!("root {reference}: {error}"));
+    }
+}
+
 /// Loading refuses a manifest that names a missing file and lists each one, so a re-pin that
 /// moves files fails here.
 #[test]

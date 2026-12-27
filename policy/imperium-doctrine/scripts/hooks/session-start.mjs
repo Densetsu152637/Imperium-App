@@ -23,11 +23,13 @@ import {
 import { clearIntake } from './lib/intake-state.mjs';
 import { inboxDir, slashed } from './lib/report-inbox.mjs';
 import { buildLedgerPart } from './lib/ledger-part.mjs';
+import { mergeEvidenceLine } from './lib/merge-evidence.mjs';
+import { currentPersonality } from './lib/personality-aliases.mjs';
 import { buildSkillsPart } from './lib/skills-index.mjs';
 import { buildInstructionsPart, buildWorkflowPart, SOURCES } from './lib/workflow-loader.mjs';
 
 export const MAX_CHARS = 9500;
-// Precautionary combined size for the four parts. The host caps each entry at 10,000 characters and has no
+// Precautionary combined size for the five parts. The host caps each entry at 10,000 characters and has no
 // confirmed total cap. (Entries missing on resume were the host skipping text identical to an entry already in the
 // resumed transcript, not a size cap.)
 // 20,100 (Unreleased, DCT-GUIDE2WF/1): the owner-index row and the two saved-workflow lines add about 260 characters
@@ -38,7 +40,9 @@ export const MAX_CHARS = 9500;
 // merged release/0.17.1 text measured 20,716 to 20,956 in CI and up to 21,020 locally at the 120-character install path;
 // the total rises from 20,300 to 21,100, the next hundred above the largest measured total. Still precautionary,
 // the host has no confirmed total cap.
-export const TOTAL_BUDGET = 21100;
+// 21,700 (0.19.0, DCT-QUEUE/1, 2026-12-27): the request queue section adds 623 characters to the root workflow. Still
+// precautionary, the host has no confirmed total cap.
+export const TOTAL_BUDGET = 21700;
 const NOT_PERSONALITY = new Set(['catalogue.md', 'voice.md']);
 const PARTS = ['persona', 'ledger', 'workflow', 'instructions', 'skills'];
 
@@ -54,6 +58,7 @@ export function selectPersonality(env = process.env) {
     }
   }
   if (!raw) return null;
+  raw = currentPersonality(raw);
   if (!/^[a-z0-9_]+\.md$/.test(raw) || NOT_PERSONALITY.has(raw)) return { invalid: raw };
   const file = path.join(pluginRoot(env), 'personalities', raw);
   try {
@@ -72,8 +77,22 @@ function readText(file) {
   }
 }
 
+/** Above this many untriaged lessons the candidates line asks for triage. */
+const TRIAGE_DUE_OVER = 20;
+
+/** How many lessons wait in the candidates file (triage deletes its lines); empty when it cannot be read. */
+function waitingNote(env) {
+  try {
+    const count = fs.readFileSync(candidatesPath(env), 'utf8').split('\n').filter((l) => l.trim()).length;
+    return count ? ` (${count} waiting${count > TRIAGE_DUE_OVER ? ', triage due' : ''})` : '';
+  } catch {
+    return '';
+  }
+}
+
 function candidatesNote(env, sessionId = '') {
-  const note = `Doctrine lesson candidates file (written by hooks): ${candidatesPath(env)}`;
+  const note = `${mergeEvidenceLine(env)}
+lesson candidates file: ${candidatesPath(env)}${waitingNote(env)}`;
   if (!str(sessionId)) return note;
   const script = slashed(path.join(pluginRoot(env), 'scripts', 'inbox.mjs'));
   return `${note}

@@ -1,0 +1,470 @@
+{
+ "args": {
+  "transform": "Rename readItem to loadItem in the two packages",
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "inventory": {
+   "sets": [
+    [
+     "a.js",
+     "a.test.js"
+    ],
+    [
+     "b.js"
+    ]
+   ],
+   "report": "Two independent packages."
+  },
+  "write:1": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  },
+  "write:2": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  },
+  "validate:1": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  },
+  "validate:2": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  },
+  "residue": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  },
+  "integration": {
+   "passed": true,
+   "report": "Checked local revision and parity."
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:1"
+  },
+  {
+   "when": {
+    "path": "label:inventory"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+   },
+   "ok": true,
+   "text": "PARITY:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+  },
+  {
+   "when": {
+    "path": "label:write:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:integration"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Integration|integration|doctrine:critic|-|standard|e092a0139cff5f35|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Integration|integration|doctrine:critic|-|standard|e092a0139cff5f35|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:2"
+  },
+  {
+   "when": {
+    "path": "label:inventory"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+   },
+   "ok": true,
+   "text": "PARITY:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+  },
+  {
+   "when": {
+    "path": "label:write:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:write:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:validate:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:validate:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:integration"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Integration|integration|doctrine:critic|-|standard|1eb1c851bae09722|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Integration|integration|doctrine:critic|-|standard|1eb1c851bae09722|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:3"
+  },
+  {
+   "when": {
+    "path": "label:inventory"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+   },
+   "ok": true,
+   "text": "PARITY:Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf"
+  },
+  {
+   "when": {
+    "path": "label:write:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:write:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:validate:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:validate:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:residue"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Validate|residue|doctrine:explorer|-|basic|b87b40c21bf53dd3|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Validate|residue|doctrine:explorer|-|basic|b87b40c21bf53dd3|7ee00c575a48"
+  },
+  {
+   "when": {
+    "path": "label:integration"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Integration|integration|doctrine:critic|-|standard|04f56033e7c494b5|7ee00c575a48"
+   },
+   "ok": true,
+   "text": "PARITY:Integration|integration|doctrine:critic|-|standard|04f56033e7c494b5|7ee00c575a48"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf",
+     "label": "inventory",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48",
+     "label": "write:1",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Integration|integration|doctrine:critic|-|standard|e092a0139cff5f35|7ee00c575a48",
+     "label": "integration",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "partitions": [
+     {
+      "files": [
+       "a.js",
+       "a.test.js"
+      ],
+      "report": "Checked local revision and parity.",
+      "validation": ""
+     }
+    ],
+    "remaining": [
+     [
+      "b.js"
+     ]
+    ],
+    "integration": "Checked local revision and parity.",
+    "verified": false,
+    "pushed": false,
+    "problem": "Incomplete migration or failed checks"
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf",
+     "label": "inventory",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48",
+     "label": "write:1",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48",
+     "label": "write:2",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48",
+     "label": "validate:1",
+     "barrier": 2,
+     "branch": 0
+    },
+    {
+     "id": "Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48",
+     "label": "validate:2",
+     "barrier": 2,
+     "branch": 1
+    },
+    {
+     "id": "Integration|integration|doctrine:critic|-|standard|1eb1c851bae09722|7ee00c575a48",
+     "label": "integration",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "partitions": [
+     {
+      "files": [
+       "a.js",
+       "a.test.js"
+      ],
+      "report": "Checked local revision and parity.",
+      "validation": "Checked local revision and parity."
+     },
+     {
+      "files": [
+       "b.js"
+      ],
+      "report": "Checked local revision and parity.",
+      "validation": "Checked local revision and parity."
+     }
+    ],
+    "remaining": [],
+    "integration": "Checked local revision and parity.",
+    "verified": true,
+    "pushed": false,
+    "problem": ""
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Inventory|inventory|doctrine:explorer|-|basic|969e7d85cb98e683|d7fbf96bafaf",
+     "label": "inventory",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Transform|write:1|doctrine:implementer|worktree|standard|c6a24c4ea3dd08b4|7ee00c575a48",
+     "label": "write:1",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Transform|write:2|doctrine:implementer|worktree|standard|352c69d841d587e8|7ee00c575a48",
+     "label": "write:2",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Validate|validate:1|doctrine:validator|-|basic|ae12f1724b4e6716|7ee00c575a48",
+     "label": "validate:1",
+     "barrier": 2,
+     "branch": 0
+    },
+    {
+     "id": "Validate|validate:2|doctrine:validator|-|basic|aa6f86ce871cb02e|7ee00c575a48",
+     "label": "validate:2",
+     "barrier": 2,
+     "branch": 1
+    },
+    {
+     "id": "Validate|residue|doctrine:explorer|-|basic|b87b40c21bf53dd3|7ee00c575a48",
+     "label": "residue",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Integration|integration|doctrine:critic|-|standard|04f56033e7c494b5|7ee00c575a48",
+     "label": "integration",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "partitions": [
+     {
+      "files": [
+       "a.js",
+       "a.test.js"
+      ],
+      "report": "Checked local revision and parity.",
+      "validation": "Checked local revision and parity."
+     },
+     {
+      "files": [
+       "b.js"
+      ],
+      "report": "Checked local revision and parity.",
+      "validation": "Checked local revision and parity."
+     }
+    ],
+    "remaining": [],
+    "integration": "Checked local revision and parity.",
+    "verified": true,
+    "pushed": false,
+    "problem": ""
+   }
+  }
+ }
+}

@@ -14,6 +14,19 @@ export const meta = {
 const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","specialist":"sonnet","frontier":"opus"}
 // doctrine:tiers:end
 
+// doctrine:reply-schemas:begin
+const STRICT_REPLIES = {
+  Sources: {"type":"object","properties":{"sources":{"type":"array","items":{"type":"object","properties":{"relevance":{"type":"number"},"title":{"type":"string"},"url":{"type":"string"},"why":{"type":"string"}},"required":["relevance","title","url","why"],"additionalProperties":false}}},"required":["sources"],"additionalProperties":false},
+  Ledger: {"type":"object","properties":{"sources":{"type":"array","items":{"type":"object","properties":{"claims":{"type":"array","items":{"type":"object","properties":{"claim":{"type":"string"},"quote":{"type":"string"},"strength":{"type":"string","enum":["strong","moderate","weak"]}},"required":["claim","quote","strength"],"additionalProperties":false}},"date":{"type":"string"},"url":{"type":"string"}},"required":["claims","date","url"],"additionalProperties":false}}},"required":["sources"],"additionalProperties":false},
+  Reading: {"type":"object","properties":{"claims":{"type":"array","items":{"type":"object","properties":{"claim":{"type":"string"},"quote":{"type":"string"},"strength":{"type":"string","enum":["strong","moderate","weak"]}},"required":["claim","quote","strength"],"additionalProperties":false}},"date":{"type":"string"}},"required":["claims","date"],"additionalProperties":false},
+  Gaps: {"type":"object","properties":{"gaps":{"type":"array","items":{"type":"object","properties":{"gap":{"type":"string"},"search":{"type":"string"}},"required":["gap","search"],"additionalProperties":false}}},"required":["gaps"],"additionalProperties":false},
+  Summary: {"type":"object","properties":{"answer":{"type":"string"},"claims":{"type":"array","items":{"type":"object","properties":{"claim":{"type":"string"},"sources":{"type":"array","items":{"type":"string"}},"strength":{"type":"string"}},"required":["claim","sources","strength"],"additionalProperties":false}},"confidence":{"type":"string","enum":["high","medium","low"]},"gaps":{"type":"array","items":{"type":"string"}}},"required":["answer","claims","confidence","gaps"],"additionalProperties":false},
+  Disagreements: {"type":"object","properties":{"disagreements":{"type":"array","items":{"type":"string"}}},"required":["disagreements"],"additionalProperties":false},
+}
+// doctrine:reply-schemas:end
+const strictReplies = args?.replyFormat === 'ratio-strict-v1'
+const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] : legacy
+
 /*
  * Imperium Doctrine built-in workflow: research. Read-only toward code; writes only the optional report file.
  * Class: feature swarm (needs its trigger word). Nesting: none (no child workflows).
@@ -105,13 +118,13 @@ const FINAL = {
 const sweep = (m, label) => agent(
   `Research sweep. Question: ${question}${ctx}
 Search only by this angle: ${m}. Return the most relevant sources you found (URL, title, why it matters, relevance 0-1). Do not deep-read yet. ${RULES}`,
-  { label, phase: 'Sweep', schema: SOURCES, model: ECON.model, effort: ECON.effort, agentType: 'doctrine:researcher' }
+  { label, phase: 'Sweep', schema: replySchema(SOURCES, 'Sources'), model: ECON.model, effort: ECON.effort, agentType: 'doctrine:researcher' }
 )
 const read = (s) => agent(
   `Deep-read this source for the question "${question}"${ctx}
 Source: ${s.title} <${s.url}>
 Extract the claims that bear on the question, each with a short supporting quote (under 15 words) and its strength; give the source date. ${RULES}`,
-  { label: `read:${s.title.slice(0, 40)}`, phase: 'Read', schema: CLAIMS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
+  { label: `read:${s.title.slice(0, 40)}`, phase: 'Read', schema: replySchema(CLAIMS, 'Reading'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
 )
 
 // Tier 1 ("cook"): 2 agents in total. One researcher sweeps the first two modalities and deep-reads its best sources
@@ -127,7 +140,7 @@ if (TIER <= 1) {
   const swept1 = await agent(
     `Research question: ${question}${ctx}
 Search by these angles: ${MODALITIES.join('; ')}. Deep-read the ${DEPTH} most relevant sources and, for each, extract the claims that bear on the question with a short supporting quote (under 15 words), a strength and the source date. ${RULES}`,
-    { label: 'sweep+read', phase: 'Read', schema: LEDGER, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
+    { label: 'sweep+read', phase: 'Read', schema: replySchema(LEDGER, 'Ledger'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
   )
   const ledger1 = swept1?.sources || []
   phase('Synthesize')
@@ -136,7 +149,7 @@ Search by these angles: ${MODALITIES.join('; ')}. Deep-read the ${DEPTH} most re
 Build a cited answer: each claim with its source URLs and strength, an overall confidence, and the gaps that remain (no completeness check ran). Distinguish evidence from inference.${a.report ? ` Also write the full report as Markdown to ${a.report}; write nothing else.` : ' Write no files.'}
 Ledger:
 ${JSON.stringify(ledger1, null, 1)}`,
-    { label: 'synthesize', phase: 'Synthesize', schema: FINAL, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
+    { label: 'synthesize', phase: 'Synthesize', schema: replySchema(FINAL, 'Summary'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
   ) : null
   return {
     question,
@@ -176,7 +189,7 @@ Modalities run: ${MODALITIES.join('; ')}${failedModalities.length ? ` (failed: $
 List what is missing: an unrun search angle, a claim with a single weak source, a contradiction left unresolved, an obvious source not read. Give one concrete search for each gap; return none if coverage is adequate.
 Ledger:
 ${JSON.stringify(ledger(), null, 1)}`,
-    { label: `completeness:${round}`, phase: 'Check', schema: GAPS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+    { label: `completeness:${round}`, phase: 'Check', schema: replySchema(GAPS, 'Gaps'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
   )
   gaps = check?.gaps || []
   if (!gaps.length) break
@@ -198,7 +211,7 @@ const final = await agent(
 Build a cited answer: each claim with its source URLs and strength, an overall confidence, and the gaps that remain${gaps.length ? ` (the completeness critic named: ${gaps.map((g) => g.gap).join('; ')})` : ''}. Distinguish evidence from inference.${a.report ? ` Also write the full report as Markdown to ${a.report}; write nothing else.` : ' Write no files.'}
 Ledger:
 ${JSON.stringify(ledger(), null, 1)}`,
-  { label: 'synthesize', phase: 'Synthesize', schema: FINAL, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
+  { label: 'synthesize', phase: 'Synthesize', schema: replySchema(FINAL, 'Summary'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:researcher' }
 )
 
 const out = final || { answer: null, confidence: 'low', claims: [], gaps: ['synthesis agent failed'] }
@@ -212,7 +225,7 @@ Answer:
 ${JSON.stringify(final, null, 1)}
 Ledger:
 ${JSON.stringify(ledger(), null, 1)}`,
-    { label: 'draft-critic', phase: 'Check', schema: DISAGREE, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+    { label: 'draft-critic', phase: 'Check', schema: replySchema(DISAGREE, 'Disagreements'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
   )
   draftGaps = draft ? (draft.disagreements ?? []).map((d) => `draft critic disagreement: ${d}`) : ['draft critic failed; the answer was not checked against the ledger']
 }

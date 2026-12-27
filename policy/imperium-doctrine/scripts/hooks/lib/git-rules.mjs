@@ -32,7 +32,7 @@ function analyzeString(src, ctx, shell, depth) {
   // so `git \<newline>push`, `git "push"` and `git pu\sh` in data count too; prose on separate lines does not.
   const unquoted = (t) => t.replace(/[\\`]\r?\n/g, ' ').replace(/["'\\`]/g, '');
   const hidden = data.some((d) => !d.analysed && HIDDEN_GIT.test(unquoted(d.text)));
-  return hidden ? [...findings, limitDeny('a heredoc, here-string or arithmetic text that the guard treats as data contains a git push or --no-verify (data backstop). For messages that mention a push, pass them through a file (-F / --body-file)')] : findings;
+  return hidden ? [...findings, limitDeny('a heredoc, here-string or arithmetic text that the guard treats as data contains a git push or --no-verify (data backstop). For messages that mention a push, write them to a file with the file tool, not a heredoc, then git commit -F <file> or gh pr create --draft --body-file <file>')] : findings;
 }
 
 /**

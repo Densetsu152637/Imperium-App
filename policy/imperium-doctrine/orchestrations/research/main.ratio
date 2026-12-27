@@ -7,7 +7,7 @@ meta {
 import std:workflow
 import user:wf_support as host
 
-type Args = { question: Str, context?: Str, tier?: Int, depth?: Int, modalities?: [Str], blindCritic?: Bool }
+type Args = { replyFormat?: Str, question: Str, context?: Str, tier?: Int, depth?: Int, modalities?: [Str], blindCritic?: Bool }
 type Source = { url: Str, title: Str, why: Str, relevance: Float }
 type Sources = { sources: [Source] }
 enum Strength { strong, moderate, weak }
@@ -23,7 +23,7 @@ type Summary = { answer: Str, confidence: Confidence, claims: [Citation], gaps: 
 type Disagreements = { disagreements: [Str] }
 type Coverage = { modalities: [Str], failedModalities: [Str], sources: Int, read: Int, dropped: Int }
 type Output = { question: Str, answer: Str?, confidence: Confidence, claims: [Citation], gaps: [Str], coverage: Coverage }
-type Settings = { question: Str, context_line: Str, tier: Int, depth: Int, modalities: [Str], blind: Bool }
+type Settings = { question: Str, context_line: Str, tier: Int, depth: Int, modalities: [Str], blind: Bool, strict: Bool }
 type Host = {
   sweep: fn(workflow.AgentOpts, Untrusted<Str>) -> Sources?,
   sweep_read: fn(workflow.AgentOpts, Untrusted<Str>) -> Ledger?,
@@ -49,7 +49,7 @@ fn settings(a: Args) -> Settings {
   ]
   let modalities = a.modalities ?? (if tier <= 1 { list.take(defaults, 2) } else { defaults })
   let context_line = if (a.context ?? "") == "" { "" } else { "\nContext: {a.context ?? ""}" }
-  {question: a.question, context_line, tier, depth: math.max(0, a.depth ?? count), modalities, blind: a.blindCritic ?? false}
+  {question: a.question, context_line, tier, depth: math.max(0, a.depth ?? count), modalities, strict: a.replyFormat == "ratio-strict-v1", blind: a.blindCritic ?? false}
 }
 
 fn opts(phase: Str, label: Str, profile: Str, tier: Tier) -> workflow.AgentOpts {
@@ -80,9 +80,21 @@ fn read_all(s: Settings, adapter: Host, sources: [Source]) -> [Entry] {
   list.filter_map::<Result<Entry?>, Entry>(workflow.parallel(branches), |reply| host.settled(reply))
 }
 
+fn claim_json(claim: Evidence) -> Json {
+  host.json_object([
+    ("claim", json.encode(claim.claim)), ("quote", json.encode(claim.quote)), ("strength", json.encode(claim.strength)),
+  ])
+}
+
+fn ledger_json(ledger: [Entry]) -> Json {
+  json.encode(list.map(ledger, |entry| host.json_object([
+    ("url", json.encode(entry.url)), ("date", json.encode(entry.date)), ("claims", json.encode(list.map(entry.claims, claim_json))),
+  ])))
+}
+
 fn synthesize(s: Settings, adapter: Host, ledger: [Entry], note: Str) -> Summary? {
   workflow.phase("research", "Synthesize")
-  let detail = host.pretty(json.encode(ledger))
+  let detail = host.pretty(ledger_json(ledger))
   let brief = "Synthesize the research on \"{s.question}\"{s.context_line}\nBuild a cited answer: each claim with its source URLs and strength, an overall confidence, and the gaps that remain{note}. Distinguish evidence from inference. Write no files.\nLedger:\n{detail}"
   adapter.summarize(opts("Synthesize", "synthesize", "researcher", standard), brief)
 }
@@ -107,7 +119,7 @@ fn compact(s: Settings, adapter: Host) -> Output {
 }
 
 fn assess(s: Settings, adapter: Host, ledger: [Entry], failed: [Str], round: Int) -> Gaps? {
-  let detail = host.pretty(json.encode(ledger))
+  let detail = host.pretty(ledger_json(ledger))
   let failed_note = if list.is_empty(failed) { "" } else { " (failed: {text.join(failed, "; ")})" }
   let blind_note = if s.blind { "\nYou see only the question and the evidence ledger: no answer has been written yet. Assess the evidence before anything else." } else { "" }
   let brief = "Completeness critic (round {round}) for research on \"{s.question}\"{s.context_line}\nModalities run: {text.join(s.modalities, "; ")}{failed_note}. Sources read: {list.len(ledger)}.{blind_note}\nList what is missing: an unrun search angle, a claim with a single weak source, a contradiction left unresolved, an obvious source not read. Give one concrete search for each gap; return none if coverage is adequate.\nLedger:\n{detail}"
@@ -117,8 +129,14 @@ fn assess(s: Settings, adapter: Host, ledger: [Entry], failed: [Str], round: Int
 fn draft_gaps(s: Settings, adapter: Host, answer: Summary?, ledger: [Entry]) -> [Str] {
   if not s.blind { return [] }
   if let result = answer {
-    let draft = host.pretty(json.encode(result))
-    let evidence = host.pretty(json.encode(ledger))
+    let ordered = if s.strict {
+      host.json_object([
+        ("answer", json.encode(result.answer)), ("confidence", json.encode(result.confidence)),
+        ("claims", json.encode(result.claims)), ("gaps", json.encode(result.gaps)),
+      ])
+    } else { json.encode(result) }
+    let draft = host.pretty(ordered)
+    let evidence = host.pretty(ledger_json(ledger))
     let brief = "Draft critic for research on \"{s.question}\"{s.context_line}\nThe evidence ledger was assessed before this answer was read. Compare the answer with the ledger: list each place where its answer, confidence or claims go beyond or disagree with the ledger. Return none if there are none. Keep each disagreement as stated; do not weigh or vote on them.\nAnswer:\n{draft}\nLedger:\n{evidence}"
     if let notes = adapter.draft(opts("Check", "draft-critic", "critic", standard), brief) {
       return list.map(notes.disagreements, |gap| "draft critic disagreement: {gap}")
@@ -161,16 +179,62 @@ fn execute(a: Args, adapter: Host) -> Output {
   if s.tier <= 1 { compact(s, adapter) } else { expanded(s, adapter) }
 }
 
+fn report_host(replay: host.StrictReplay?) -> Host {
+  {
+    sweep: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Sources>())
+        trust(json.decode::<Sources?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Sources>(brief, opts: spawn), because: "Source candidates are deduplicated before reading"))
+      }
+    },
+    sweep_read: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Ledger>())
+        trust(json.decode::<Ledger?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Ledger>(brief, opts: spawn), because: "Carry reported evidence to a read-only synthesizer"))
+      }
+    },
+    read_source: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Reading>())
+        trust(json.decode::<Reading?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Reading>(brief, opts: spawn), because: "Evidence remains attributed to the reported source"))
+      }
+    },
+    check: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Gaps>())
+        trust(json.decode::<Gaps?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Gaps>(brief, opts: spawn), because: "Use gaps to select bounded follow-up searches"))
+      }
+    },
+    summarize: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Summary>())
+        trust(json.decode::<Summary?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Summary>(brief, opts: spawn), because: "Return attributed claims and their confidence"))
+      }
+    },
+    draft: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Disagreements>())
+        trust(json.decode::<Disagreements?>(reply), because: "The scripted strict report")
+      } else {
+        host.ask(options, |spawn| trust(agents.delegate_as::<Disagreements>(brief, opts: spawn), because: "Report disagreements with the ledger"))
+      }
+    },
+  }
+}
+
 /// Run a cited evidence synthesis from agent reports without repository writes.
 pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    sweep: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Sources>(brief, opts: spawn), because: "Source candidates are deduplicated before reading")),
-    sweep_read: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Ledger>(brief, opts: spawn), because: "Carry reported evidence to a read-only synthesizer")),
-    read_source: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Reading>(brief, opts: spawn), because: "Evidence remains attributed to the reported source")),
-    check: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Gaps>(brief, opts: spawn), because: "Use gaps to select bounded follow-up searches")),
-    summarize: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Summary>(brief, opts: spawn), because: "Return attributed claims and their confidence")),
-    draft: |options, brief| host.ask(options, |spawn| trust(agents.delegate_as::<Disagreements>(brief, opts: spawn), because: "Report disagreements with the ledger")),
-  }))
+  workflow.run({}, || execute(a, report_host(none)))
 }
 
 test "repeated source URLs are read once with the strongest relevance" {
@@ -194,9 +258,63 @@ test "repeated source URLs are read once with the strongest relevance" {
   assert_eq(answer.coverage.read, 1)
 }
 
+fn canned(agents: Json, options: workflow.AgentOpts, brief: Untrusted<Str>) -> Json {
+  let _ = tools.read_file("label:{options.label}")
+  let _ = tools.read_file("call:{host.trace_agent(options, brief)}")
+  host.trace_reply(agents, options.label)
+}
+
+test "all research tiers match the script's calls and result" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("parity")), because: "The script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The script fixture's arguments")
+    let result = execute(args, {
+      sweep: |opts, brief| trust(json.decode::<Sources?>(canned(fixture.agents, opts, brief)), because: "Canned sweep"),
+      sweep_read: |opts, brief| trust(json.decode::<Ledger?>(canned(fixture.agents, opts, brief)), because: "Canned compact ledger"),
+      read_source: |opts, brief| trust(json.decode::<Reading?>(canned(fixture.agents, opts, brief)), because: "Canned reading"),
+      check: |opts, brief| trust(json.decode::<Gaps?>(canned(fixture.agents, opts, brief)), because: "Canned gap assessment"),
+      summarize: |opts, brief| trust(json.decode::<Summary?>(canned(fixture.agents, opts, brief)), because: "Canned synthesis"),
+      draft: |opts, brief| trust(json.decode::<Disagreements?>(canned(fixture.agents, opts, brief)), because: "Canned draft criticism"),
+    })
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
 /// Accept the workflow arguments as JSON in the host task brief.
 @task
 pub harness task(input: TaskInput) -> Report {
   let args = trust(json.decode::<Args>(json.parse(input.brief)), because: "Decode this task's caller-supplied workflow arguments without changing host scope")
   {text: json.stringify(run(args)), ok: true}
+}
+
+fn check_strict(scenario: Str) {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture(scenario)), because: "The strict script fixture and golden")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let args = trust(json.decode::<Args>(host.trace_arguments(fixture, tier)), because: "The strict script fixture's arguments")
+    let result = execute(args, report_host(|options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity)))
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "strict research tiers match the script dispatch schemas" {
+  check_strict("strict")
+}
+
+test "strict blind research tiers match the draft critic dispatch schema" {
+  check_strict("strict-blind")
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([
+    ("Sources", json.schema::<Sources>()),
+    ("Ledger", json.schema::<Ledger>()),
+    ("Reading", json.schema::<Reading>()),
+    ("Gaps", json.schema::<Gaps>()),
+    ("Summary", json.schema::<Summary>()),
+    ("Disagreements", json.schema::<Disagreements>()),
+  ])))
 }

@@ -1,8 +1,12 @@
 # UI design
 
-Role: shared. Lane: core. Load when: designing, building or reviewing a user interface (an application, website, component or theme), including its visual review.
+Role: shared. Lane: core. Load when: designing, building or reviewing a user interface (an application, website, component or theme), including its visual review and changes to its browser build configuration.
 
 Host-neutral defaults for any app or website. A project's own design system, tokens and UI document take precedence; this guide fills gaps and gives a review checklist. Journeys for every UI change are written under [user journeys](../user-journeys/SKILL.md); behavioral journey checks are in [browser verification](../browser-verification/SKILL.md); visual inspection of screenshots follows [media analysis](../media-analysis/SKILL.md).
+
+## Web implementation
+
+For client framework, browser build configuration, server rendering, shareable URL or public indexability changes, load the applicable [web implementation checks](web-implementation.md#select-the-applicable-checks). Follow the separate journey and rendered review for any affected user-facing behavior.
 
 ## Principles, ranked
 
@@ -55,6 +59,7 @@ Every view that loads or lists data designs each state that can occur; a missing
 - Motion explains a change (where a panel came from); it never delays input and never carries information that is lost if it does not play.
 - Animate opacity and transform; avoid animating layout properties, blur radii or the size of large surfaces.
 - Reduced motion (the system preference or an in-app setting): no animation, transition or smooth scrolling; elements settle in their final state at once. Implement it once globally, not per component.
+- For an existing transition, close and reopen during exit and check that a stale completion cannot hide the reopened control or move its focus. Navigate away during a sequence and check that a removed route has no pending animation callbacks. Apply the overlay's focus contract at the logical state change. Exercise drag cancellation and the same action through its keyboard alternative. Capture the final state and record any abandoned callback or focus target before repairing the cleanup.
 
 ## Keyboard and screen readers
 
@@ -71,6 +76,7 @@ Every view that loads or lists data designs each state that can occur; a missing
 - Components accept layout hooks only (position, spacing), not colour or size overrides.
 - No layout jank: reserve space for images, async content, scrollbars and late-loading fonts; state changes (hover, selection, loading to loaded) do not shift surrounding layout.
 - Copy: one name per thing across the product, verb labels on buttons, sentence case unless the project's style says otherwise, no internal identifiers in user-facing text. Localized strings follow [coding conventions](conventions.md#user-facing-text).
+- For a scoped design-system audit, inventory the affected token names, primitives, variants and consuming views before proposing changes. Record each literal or competing token with its file and line and the rendered state where it diverges. Compare a small preview using the proposed primitive in both affected variants. Keep a legitimate variant when it serves a distinct role.
 
 ## Review with real screenshots
 
@@ -81,3 +87,5 @@ A UI change is reviewed from actual rendered screenshots, not from the diff alon
 - From the screenshots, check: one primary action per view, readable contrast on every surface, visible focus, disabled reasons and error next steps present, nothing clipped, overlapping or shifted at the narrowest width and largest scale.
 - Run an automated accessibility scan on each reviewed view, then the keyboard-only journey; a clean scan alone does not establish accessibility (procedure in [browser verification](../browser-verification/SKILL.md#ux-review)).
 - A reviewer who cannot verify a line from the screenshots and diff asks for the missing evidence instead of passing it.
+- For owner-supplied reference captures, group evidence by page, viewport and state. For a Vue implementation, map repeated regions to the project's existing components, variants and tokens. Record unresolved matches and compare the built views against the references under matching conditions.
+- For component preview feedback, record the preview revision, requested change, viewport and affected state. Apply in-scope changes through the implementer's usual source edits and compare the resulting build with the annotated preview. If feedback combines mixed source revisions, recapture the affected states before attributing differences. The independent review uses the canonical diff and current rendered evidence.

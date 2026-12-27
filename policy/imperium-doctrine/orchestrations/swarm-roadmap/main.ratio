@@ -1,26 +1,38 @@
 meta {
   name: "user:swarm-roadmap",
   version: "1.0.0",
-  description: "Dispatch only ready roadmap nodes under repository and writer caps",
+  description: "Dispatch independent ready roadmap nodes within actual task capacity",
 }
 
 import std:workflow
+import user:wf_support as host
 
 obligation before(agents.merge) requires critic_converged(verdicts)
 
-type Node = { id: Str, title: Str, repo: Str, root?: Str, status: Str, deps: [Str], gated: Bool, gate?: Str, acceptance: [Str], brief: Str }
+type Node = { id: Str, title: Str, repo: Str, root?: Str, status: Str, deps: [Str], paths?: [Str], gated: Bool, gate?: Str, acceptance: [Str], brief: Str }
 type Nodes = { nodes: [Node] }
 type Assignment = { owners?: Json, completion?: Json }
-type Args = { handoffOnly?: Bool, assignments?: Map<Str, Assignment>, plan?: Str, nodes?: [Node], repos?: Map<Str, Str>, writers?: Map<Str, Int>, maxWriters?: Int, tier?: Int, only?: [Str], stack?: Bool, base?: Str }
-type ChildArgs = { handoffOnly?: Bool, owners?: Json, completion?: Json, id: Str, brief: Str, acceptance: [Str], repo: Str?, repoKey: Str, base: Str, branch: Str, tier: Int, agentBudget: Int? }
+type Args = { replyFormat?: Str, handoffOnly?: Bool, assignments?: Map<Str, Assignment>, plan?: Str, nodes?: [Node], repos?: Map<Str, Str>, repoKeys?: Map<Str, Str>, noBuilds?: Bool, writers?: Map<Str, Int>, maxWriters?: Int, tier?: Int, only?: [Str], stack?: Bool, base?: Str }
+type ChildArgs = { replyFormat?: Str, deliveryReceipt?: Bool, handoffOnly?: Bool, owners?: Json, completion?: Json, id: Str, brief: Str, acceptance: [Str], repo: Str?, repoKey: Str, base: Str, branch: Str, tier: Int, noBuilds: Bool, agentBudget: Int? }
 type Acceptance = { check: Str, pass: Bool }
-type Child = { id: Str, status: Str, branch: Str?, commit: Str?, fixedUnreviewed: Bool, acceptance: [Acceptance], handoff?: Json }
+type Child = {
+  id: Str, status: Str, branch: Str?, commit: Str?, fixedUnreviewed: Bool, acceptance: [Acceptance], pr?: Str, handoff?: Json,
+  worktree?: Str, rounds?: [Json], open?: [Json], pushed?: Bool,
+}
+type ChildReport = {
+  id?: Str, status: Str, branch: Str?, commit: Str?, fixedUnreviewed: Bool, acceptance: [Acceptance], pr?: Str, handoff?: Json,
+  worktree?: Str, rounds?: [Json], open?: [Json], pushed?: Bool,
+}
+type ChildRequest = { name: Str, package: Str, input: ChildArgs, brief: Untrusted<Str> }
 type Dispatch = { node: Node, from: Str }
 type Blocked = { id: Str, reason: Str }
 type Size = { ready: Int, dispatched: Int, cap: Int }
 type Output = { size: Size, delivered: [Child], failed: [Str], readyAfterMerge: [Str], blocked: [Blocked], skippedByCap: [Str], error?: Str }
-type Host = { discover: fn(Untrusted<Str>) -> Nodes?, child: fn(ChildArgs) -> Child? }
+type Host = { discover: fn(workflow.AgentOpts, Untrusted<Str>) -> Nodes?, child: fn(ChildRequest) -> ChildReport? }
 type Graph = { statuses: Map<Str, Str>, branches: Map<Str, Str> }
+type Admission = { branchConflicts: [Str], ambiguousRepos: [Str] }
+type Repository = { name: Str, key: Str, roots: [Str] }
+type RepoGroups = Map<Str, [Str]>
 
 fn critic_converged(verdicts: Child) -> Bool {
   verdicts.status == "converged" and not verdicts.fixedUnreviewed and
@@ -28,16 +40,30 @@ fn critic_converged(verdicts: Child) -> Bool {
     list.all(verdicts.acceptance, |criterion| criterion.pass)
 }
 
-fn blocked(node: Node, graph: Graph) -> Str? {
+fn strict_critic_converged(verdicts: Child, node: Node) -> Bool {
+  critic_converged(verdicts) and text.trim(verdicts.commit ?? "") != "" and verdicts.branch == branch_for(node) and
+    list.is_empty(verdicts.open ?? []) and
+    list.all(node.acceptance, |check| list.any(verdicts.acceptance, |item| item.check == check and item.pass))
+}
+
+fn has_handoff(report: ChildReport, strict: Bool) -> Bool {
+  if let handoff = report.handoff { not strict or not json.equal(handoff, json.parse("null")) } else { false }
+}
+
+fn blocked(node: Node, graph: Graph, admission: Admission) -> Str? {
   if node.gated { return "gated: {node.gate ?? "decision pending"}" }
   if list.is_empty(node.acceptance) { return "no acceptance checks written" }
+  if list.contains(admission.branchConflicts, node.id) { return "branch name conflicts with another node" }
   let missing = list.filter(node.deps, |dep| not map.has(graph.statuses, dep))
   if not list.is_empty(missing) { return "unknown deps {text.join(missing, ", ")}" }
+  if list.contains(admission.ambiguousRepos, text.lower(node.repo)) {
+    return "repo \"{node.repo}\" names more than one checkout; use owner/name"
+  }
   none
 }
 
-fn ready_base(a: Args, node: Node, graph: Graph) -> Str? {
-  if (map.get(graph.statuses, node.id) ?? "") != "pending" or maybe.is_some(blocked(node, graph)) { return none }
+fn ready_base(a: Args, node: Node, graph: Graph, admission: Admission) -> Str? {
+  if (map.get(graph.statuses, node.id) ?? "") != "pending" or maybe.is_some(blocked(node, graph, admission)) { return none }
   if let only = a.only {
     if not list.contains(only, node.id) { return none }
   }
@@ -49,25 +75,123 @@ fn ready_base(a: Args, node: Node, graph: Graph) -> Str? {
   none
 }
 
-fn candidates(a: Args, nodes: [Node], graph: Graph) -> [Dispatch] {
+fn candidates(a: Args, nodes: [Node], graph: Graph, admission: Admission) -> [Dispatch] {
   list.filter_map::<Node, Dispatch>(nodes, |node| {
-    if let from = ready_base(a, node, graph) { {node, from} } else { none }
+    if let from = ready_base(a, node, graph, admission) { {node, from} } else { none }
   })
 }
 
-fn pick_wave(a: Args, ready: [Dispatch], width: Int) -> [Dispatch] {
+fn scopes(node: Node) -> [Str] {
+  let paths = node.paths ?? []
+  if list.is_empty(paths) or list.any(paths, |path| {
+    not list.all(text.split(path, "/"), |part| {
+      re.is_match("^[a-zA-Z0-9._-]+$", part) and part != "." and part != ".." and not text.ends_with(part, ".")
+    })
+  }) { return ["."] }
+  list.map(paths, |path| text.lower(path))
+}
+
+fn bindings(entries: Map<Str, Str>?, name: Str) -> [Str] {
+  let values = entries ?? map.from::<Str, Str>([])
+  list.filter_map::<Str, Str>(map.keys(values), |key| {
+    if text.lower(key) == text.lower(name) { map.get(values, key) } else { none }
+  })
+}
+
+fn binding(entries: Map<Str, Str>?, name: Str) -> Str? {
+  let unique = list.unique(bindings(entries, name))
+  if list.len(unique) == 1 { unique[0] } else { none }
+}
+
+fn checkout(path: Str) -> Str {
+  if path == "" { return "" }
+  let slashed = text.replace(path, "\\", "/")
+  let windows = re.is_match("^[a-zA-Z]:/", slashed) or text.starts_with(slashed, "//")
+  let normalized = re.replace_all("/+$", if windows { text.lower(slashed) } else { path }, "")
+  if normalized == "" { "/" } else { normalized }
+}
+
+fn ambiguous_repos(a: Args, nodes: [Node]) -> [Str] {
+  let by_repo = list.group_by(nodes, |node| text.lower(node.repo))
+  list.filter(map.keys(by_repo), |name| {
+    let roots = list.filter_map::<Node, Str>(map.get(by_repo, name) ?? [], |node| {
+      if let root = node.root {
+        if root == "" { none } else { checkout(root) }
+      } else { none }
+    })
+    let mapped = list.unique(list.map(bindings(a.repos, name), checkout))
+    list.len(list.unique(roots)) > 1 or list.len(mapped) > 1 or list.contains(mapped, "")
+  })
+}
+
+fn checkout_paths(a: Args, name: Str, root: Str?) -> [Str] {
+  let mapped = bindings(a.repos, name)
+  if not list.is_empty(mapped) { return mapped }
+  if let known = root { [known] } else { [] }
+}
+
+fn repository_root(a: Args, node: Node) -> Str? {
+  let paths = checkout_paths(a, node.repo, node.root)
+  if list.len(list.unique(list.map(paths, checkout))) == 1 { paths[0] } else { none }
+}
+
+fn repository(a: Args, name: Str, root: Str?) -> Repository {
+  { name: text.lower(name), key: text.lower(binding(a.repoKeys, name) ?? name),
+    roots: list.filter(list.map(checkout_paths(a, name, root), checkout), |path| path != "") }
+}
+
+fn shares_identity(left: Repository, right: Repository) -> Bool {
+  left.name == right.name or left.key == right.key or list.any(left.roots, |root| list.contains(right.roots, root))
+}
+
+fn repository_groups(a: Args, nodes: [Node]) -> RepoGroups {
+  let aliases = list.unique(map.keys(a.repos ?? map.from::<Str, Str>([])) + map.keys(a.repoKeys ?? map.from::<Str, Str>([])))
+  let rows = list.map(nodes, |node| repository(a, node.repo, node.root)) + list.map(aliases, |name| repository(a, name, none))
+  var groups: [[Repository]] = []
+  for row in rows {
+    let joined = list.filter(groups, |group| list.any(group, |other| shares_identity(row, other)))
+    let separate = list.filter(groups, |group| not list.any(group, |other| shares_identity(row, other)))
+    groups = separate + [[row] + list.flatten(joined)]
+  }
+  let names = list.map(groups, |group| list.unique(list.map(group, |row| row.name)))
+  map.from(list.flatten(list.map(names, |group| list.map(group, |name| (name, group)))))
+}
+
+fn same_repo(groups: RepoGroups, left: Node, right: Node) -> Bool {
+  list.contains(map.get(groups, text.lower(left.repo)) ?? [], text.lower(right.repo))
+}
+
+fn branch_for(node: Node) -> Str {
+  "node/{re.replace_all("[^a-z0-9]+", text.lower(node.id), "-")}"
+}
+
+fn overlaps(groups: RepoGroups, left: Node, right: Node) -> Bool {
+  same_repo(groups, left, right) and list.any(scopes(left), |path| {
+    list.any(scopes(right), |other| {
+      path == "." or other == "." or path == other or
+        text.starts_with(path, other + "/") or text.starts_with(other, path + "/")
+    })
+  })
+}
+
+fn repo_limit(writers: Map<Str, Int>, groups: RepoGroups, node: Node, width: Int) -> Int {
+  let aliases = map.get(groups, text.lower(node.repo)) ?? []
+  let limits = list.filter_map::<Str, Int>(map.keys(writers), |name| {
+    if list.contains(aliases, text.lower(name)) { map.get(writers, name) } else { none }
+  })
+  list.min(limits) ?? map.get(writers, "default") ?? width
+}
+
+fn pick_wave(a: Args, groups: RepoGroups, ready: [Dispatch], reserved: [Node], width: Int) -> [Dispatch] {
   let writers = a.writers ?? map.from::<Str, Int>([])
-  let default_writers = map.get(writers, "default") ?? 1
-  var slots = map.from::<Str, Int>([])
   var selected: [Dispatch] = []
   for candidate in ready {
     if list.len(selected) == width { break }
-    let repository = candidate.node.repo
-    let cap = map.get(writers, repository) ?? default_writers
-    let used = map.get(slots, repository) ?? 0
-    if used < cap {
+    let cap = repo_limit(writers, groups, candidate.node, width)
+    let occupied = list.len(list.filter(selected, |item| same_repo(groups, candidate.node, item.node)))
+    if occupied < cap and not list.any(reserved, |node| overlaps(groups, node, candidate.node)) and
+        not list.any(selected, |item| overlaps(groups, item.node, candidate.node)) {
       selected = selected + [candidate]
-      slots = map.set(slots, repository, used + 1)
     }
   }
   selected
@@ -75,52 +199,109 @@ fn pick_wave(a: Args, ready: [Dispatch], width: Int) -> [Dispatch] {
 
 fn child_args(a: Args, tier: Int, choice: Dispatch, used_plan_agent: Bool) -> ChildArgs {
   let node = choice.node
-  let repo = map.get(a.repos ?? map.from::<Str, Str>([]), node.repo) ?? node.root
-  let branch = "node/{re.replace_all("[^a-z0-9]+", text.lower(node.id), "-")}"
+  let repo = repository_root(a, node)
+  let paths = scopes(node)
+  let brief = if paths == ["."] { node.brief } else {
+    node.brief + "\nOwned write paths: {text.join(node.paths ?? [], ", ")}. Return to root before writing outside them."
+  }
+  let branch = branch_for(node)
   let agent_budget: Int? = if tier <= 1 { if used_plan_agent { 2 } else { 3 } } else { none }
   let assignment = map.get(a.assignments ?? map.from::<Str, Assignment>([]), node.id)
   let owners = if let entry = assignment { entry.owners } else { none }
   let completion = if let entry = assignment { entry.completion } else { none }
-  {handoffOnly: a.handoffOnly, owners, completion, id: node.id, brief: node.brief, acceptance: node.acceptance, repo, repoKey: node.repo, branch, base: choice.from, tier, agentBudget: agent_budget}
+  let version = if a.replyFormat == "ratio-strict-v1" { "ratio-strict-v1" } else { none }
+  let receipt = if maybe.is_some(version) { true } else { none }
+  {replyFormat: version, deliveryReceipt: receipt, handoffOnly: a.handoffOnly, owners, completion, id: node.id, brief, acceptance: node.acceptance, repo, repoKey: binding(a.repoKeys, node.repo) ?? node.repo, branch, base: choice.from, tier,
+    noBuilds: a.noBuilds ?? false, agentBudget: agent_budget}
+}
+
+fn child_request(input: ChildArgs) -> ChildRequest {
+  let start = [
+    ("id", json.encode(input.id)), ("brief", json.encode(input.brief)), ("acceptance", json.encode(input.acceptance)),
+    ("base", json.encode(input.base)),
+  ]
+  let flags = present_field("handoffOnly", json.encode(input.handoffOnly)) +
+    present_field("owners", input.owners) + present_field("completion", input.completion)
+  let destination = [("branch", json.encode(input.branch)), ("repoKey", json.encode(input.repoKey))] +
+    present_field("repo", json.encode(input.repo))
+  let limits = [("noBuilds", json.encode(input.noBuilds)), ("tier", json.encode(input.tier))] +
+    present_field("agentBudget", json.encode(input.agentBudget))
+  let version = present_field("replyFormat", json.encode(input.replyFormat)) +
+    present_field("deliveryReceipt", json.encode(input.deliveryReceipt))
+  let brief = json.stringify(host.json_object(start + flags + destination + limits + version))
+  { name: "implement-node", package: "user:implement-node", input, brief }
+}
+
+fn present_field(key: Str, value: Json?) -> [(Str, Json)] {
+  if let field = value {
+    if not json.equal(field, json.parse("null")) { return [(key, field)] }
+  }
+  []
 }
 
 fn deliver(a: Args, adapter: Host, nodes: [Node]) -> Output {
   phase("Deliver")
   let tier = a.tier ?? 2
-  let width = if tier <= 1 { 1 } else { math.max(1, a.maxWriters ?? 4) }
+  let strict = a.replyFormat == "ratio-strict-v1"
+  let configured_width = math.max(0, a.maxWriters ?? list.len(nodes))
+  let width = if tier <= 1 { math.min(1, configured_width) } else { configured_width }
   var graph: Graph = { statuses: map.from(list.map(nodes, |node| (node.id, node.status))), branches: map.from::<Str, Str>([]) }
-  let initial = candidates(a, nodes, graph)
-  let initial_cap = list.len(pick_wave(a, initial, width))
+  let groups = repository_groups(a, nodes)
+  let branch_conflicts = list.map(list.filter(nodes, |node| {
+    let equivalents = list.filter(nodes, |other| same_repo(groups, node, other) and branch_for(node) == branch_for(other))
+    list.len(equivalents) > 1
+  }), |node| node.id)
+  let admission = {branchConflicts: branch_conflicts, ambiguousRepos: ambiguous_repos(a, nodes)}
+  let initial = candidates(a, nodes, graph, admission)
+  var reserved = list.filter(nodes, |node| node.status == "in-progress")
+  let initial_cap = list.len(pick_wave(a, groups, initial, reserved, width))
   var dispatched = 0
   var delivered: [Child] = []
   var failed: [Str] = []
   var skipped: [Str] = []
   loop {
-    let ready = candidates(a, nodes, graph)
+    let ready = candidates(a, nodes, graph, admission)
     if tier <= 1 and dispatched != 0 {
       skipped = list.map(ready, |item| item.node.id)
       break
     }
-    let wave = pick_wave(a, ready, width)
-    if list.is_empty(wave) { break }
+    let wave = pick_wave(a, groups, ready, reserved, width)
+    if list.is_empty(wave) {
+      skipped = list.map(list.filter(ready, |item| not list.any(reserved, |node| overlaps(groups, node, item.node))), |item| item.node.id)
+      break
+    }
     dispatched += list.len(wave)
-    let answers = workflow.parallel(list.map(wave, |item| || adapter.child(child_args(a, tier, item, maybe.is_none(a.nodes)))), limit: width)
+    let answers = workflow.parallel(list.map(wave, |item| || {
+      let input = child_args(a, tier, item, maybe.is_none(a.nodes))
+      adapter.child(child_request(input))
+    }), limit: list.len(wave))
     for index in 0..list.len(wave) {
       let node = wave[index].node
       let answer = answers[index]
       if let response = unwrap(answer) {
+        // An open receipt retains the launched scope even when its reported node ID is absent or wrong.
+        let handoff = has_handoff(response, strict)
+        let open = if strict { (response.pushed ?? false) or text.trim(response.pr ?? "") != "" }
+          else { maybe.is_some(response.pr) }
+        if open or handoff { reserved = reserved + [node] }
         if response.id == node.id {
-          delivered = delivered + [response]
-          if response.status != "converged" and not maybe.is_none(response.handoff) {
-            graph.statuses = map.set(graph.statuses, node.id, response.status)
+          let bound: Child = {..response, id: node.id}
+          delivered = delivered + [bound]
+          if response.status != "converged" and handoff {
+            let status = if strict { "handoff" } else { response.status }
+            graph.statuses = map.set(graph.statuses, node.id, status)
             continue
           }
-          if critic_converged(response) {
+          let converged = if strict { strict_critic_converged(bound, node) } else { critic_converged(bound) }
+          if converged {
             graph.statuses = map.set(graph.statuses, node.id, "converged")
             graph.branches = map.set(graph.branches, node.id, response.branch ?? "")
             continue
           }
         }
+      } else if strict {
+        // A rejected receipt does not establish that the child left no open writer.
+        reserved = reserved + [node]
       }
       graph.statuses = map.set(graph.statuses, node.id, "failed")
       failed = failed + [node.id]
@@ -128,17 +309,22 @@ fn deliver(a: Args, adapter: Host, nodes: [Node]) -> Output {
   }
   let blocked_nodes = list.filter_map::<Node, Blocked>(nodes, |node| {
     if node.status != "pending" { return none }
-    if let reason = blocked(node, graph) { {id: node.id, reason} } else { none }
+    if let reason = blocked(node, graph, admission) { return {id: node.id, reason} }
+    if maybe.is_some(ready_base(a, node, graph, admission)) and list.any(reserved, |other| overlaps(groups, other, node)) {
+      return {id: node.id, reason: "overlapping write reservation"}
+    }
+    none
   })
   let waiting = list.filter(nodes, |node| {
-    (map.get(graph.statuses, node.id) ?? "") == "pending" and maybe.is_none(blocked(node, graph)) and
+    (map.get(graph.statuses, node.id) ?? "") == "pending" and
+      not list.any(blocked_nodes, |item| item.id == node.id) and not list.contains(skipped, node.id) and
       list.all(node.deps, |dep| list.contains(["done", "converged"], map.get(graph.statuses, dep) ?? ""))
   })
   { size: {ready: list.len(initial), dispatched, cap: initial_cap}, delivered, failed,
     readyAfterMerge: list.map(waiting, |node| node.id), blocked: blocked_nodes, skippedByCap: skipped }
 }
 
-fn unwrap(answer: Result<Child?>) -> Child? {
+fn unwrap(answer: Result<ChildReport?>) -> ChildReport? {
   match answer {
     Ok { value } => value,
     Err { error } => { if cancelled() { raise error }; none },
@@ -155,31 +341,41 @@ fn execute(a: Args, adapter: Host) -> Output {
     return deliver(a, adapter, nodes)
   }
   if let plan = a.plan {
-    let brief = "Read the plan document {plan} (read-only; edit, commit and push nothing) and return every node of its node table: id, title, repo, status (done = merged; in-progress = has an owner, branch or open PR; pending = not started; blocked = marked blocked), its dependency ids, whether it is gated (needs an owner decision, review or external event first) with the gate, its boolean acceptance checks exactly as written (empty if none are written), and a brief: goal, scope and owned paths from the node's row and body."
-    if let result = adapter.discover(brief) {
+    let brief = "Read the plan document {plan} (read-only; edit, commit and push nothing) and return every node of its node table: id, title, repo, status (done = merged; in-progress = has an owner, branch or open PR; pending = not started; blocked = marked blocked), its dependency ids, whether it is gated (needs an owner decision, review or external event first) with the gate, its boolean acceptance checks exactly as written (empty if none are written), exact repository-relative owned paths (empty if unspecified or broad), and a brief with the goal and scope."
+    let options: workflow.AgentOpts = {run: "swarm-roadmap", phase: "Plan", label: "plan", profile: "explorer", tier: basic}
+    if let result = adapter.discover(options, brief) {
       return deliver(a, adapter, result.nodes)
     }
   }
   {size: {ready: 0, dispatched: 0, cap: 0}, delivered: [], failed: [], readyAfterMerge: [], blocked: [], skippedByCap: [], error: "plan read failed"}
 }
 
+fn report_host(replay: host.StrictReplay?, delegate: fn(ChildRequest) -> ChildReport?) -> Host {
+  {
+    discover: |options, brief| {
+      if let record = replay {
+        let reply = host.strict_reply(record, options, brief, json.schema::<Nodes>())
+        return trust(json.decode::<Nodes?>(reply), because: "The scripted strict roadmap")
+      }
+      let spawn = workflow.agent_options(options)
+      try {
+        trust(agents.delegate_as::<Nodes>(brief, opts: spawn), because: "Validate roadmap dependencies and bounds before scheduling")
+      } catch error { if cancelled() { raise error }; none }
+    },
+    child: delegate,
+  }
+}
+
+fn delegate_child(request: ChildRequest) -> ChildReport? {
+  try {
+    trust(agents.delegate_as::<ChildReport>(request.brief, package: request.package, opts: {access: write, title: request.input.id}),
+      because: "Record delivery status and stack only a single converged prerequisite")
+  } catch error { if cancelled() { raise error }; none }
+}
+
 /// Schedule ready nodes and return their local delivery reports without integrating them.
 pub fn run(a: Args) -> Output {
-  workflow.run({}, || execute(a, {
-    discover: |brief| {
-      let options = workflow.agent_options({run: "swarm-roadmap", phase: "Plan", label: "plan", profile: "explorer", tier: basic})
-      try {
-        trust(agents.delegate_as::<Nodes>(brief, opts: options), because: "Validate roadmap dependencies and bounds before scheduling")
-      } catch error { if cancelled() { raise error }; none }
-    },
-    child: |node| {
-      let brief = json.stringify(node)
-      try {
-        trust(agents.delegate_as::<Child>(brief, package: "user:implement-node", opts: {access: write, title: node.id}),
-          because: "Record delivery status and stack only a single converged prerequisite")
-      } catch error { if cancelled() { raise error }; none }
-    },
-  }))
+  workflow.run({}, || execute(a, report_host(none, delegate_child)))
 }
 
 test "only the root can make a reported dependency done" {
@@ -188,8 +384,9 @@ test "only the root can make a reported dependency done" {
     {id: "B", title: "Follow-up", repo: "app", status: "pending", deps: ["A"], gated: false, acceptance: ["check"], brief: "Follow-up changes"},
     {id: "C", title: "Missing input", repo: "app", status: "pending", deps: ["X"], gated: false, acceptance: ["check"], brief: "Blocked changes"},
   ]}, {
-    discover: |brief| raise fail("UnexpectedPlanRead", brief),
-    child: |child| {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| {
+      let child = request.input
       assert_eq(child.id, "A")
       {id: child.id, status: "converged", branch: child.branch, commit: "example", fixedUnreviewed: false, acceptance: [{check: "check", pass: true}]}
     },
@@ -199,9 +396,245 @@ test "only the root can make a reported dependency done" {
   assert_eq(answer.blocked, [{id: "C", reason: "unknown deps X"}])
 }
 
+test "repository aliases share limits and open write reservations" {
+  let first: Node = {id: "FIRST", title: "First", repo: "one", status: "pending", deps: [], paths: ["src/first"], gated: false, acceptance: ["check"], brief: "First"}
+  let other: Node = {id: "OTHER", title: "Other", repo: "two", status: "pending", deps: [], paths: ["src/other"], gated: false, acceptance: ["check"], brief: "Other"}
+  let overlap: Node = {id: "OVERLAP", title: "Overlap", repo: "two", status: "pending", deps: [], paths: ["src/first/file"], gated: false, acceptance: ["check"], brief: "Overlap"}
+  let answer = execute({nodes: [first, other, overlap],
+    repos: map.from([("one", "/work/one"), ("two", "/work/two")]),
+    repoKeys: map.from([("one", "owner/app"), ("two", "OWNER/APP")]),
+    writers: map.from([("one", 1)]), noBuilds: true}, {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| {
+      let child = request.input
+      assert_eq(child.noBuilds, true)
+      assert_eq(text.lower(child.repoKey), "owner/app")
+      assert_eq(child.id == "FIRST" or child.id == "OTHER", true)
+      {id: child.id, status: "handoff", branch: child.branch, commit: "example",
+        fixedUnreviewed: false, acceptance: [{check: "check", pass: true}], handoff: json.encode("review")}
+    },
+  })
+  assert_eq(answer.size.cap, 1)
+  assert_eq(answer.size.dispatched, 2)
+  assert_eq(answer.blocked, [{id: "OVERLAP", reason: "overlapping write reservation"}])
+}
+
+test "equivalent checkouts cannot share a branch and zero width stays skipped" {
+  let first: Node = {id: "ABC.1", title: "First", repo: "one", status: "pending", deps: [], paths: ["src/first"], gated: false, acceptance: ["check"], brief: "First"}
+  let other: Node = {id: "ABC-1", title: "Other", repo: "two", status: "pending", deps: [], paths: ["src/other"], gated: false, acceptance: ["check"], brief: "Other"}
+  let adapter: Host = {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| raise fail("UnexpectedChild", request.input.id),
+  }
+  let colliding = execute({nodes: [first, other], repos: map.from([("one", "F:/work/app"), ("two", "f:\\work\\app\\")])}, adapter)
+  assert_eq(colliding.size.dispatched, 0)
+  assert_eq(colliding.blocked, [
+    {id: "ABC.1", reason: "branch name conflicts with another node"},
+    {id: "ABC-1", reason: "branch name conflicts with another node"},
+  ])
+  let capped = execute({nodes: [first], maxWriters: 0}, adapter)
+  assert_eq(capped.skippedByCap, ["ABC.1"])
+  assert_eq(capped.readyAfterMerge, [])
+}
+
+test "one repository alias requires an unambiguous checkout" {
+  let first: Node = {id: "FIRST", title: "First", repo: "app", root: "F:/work/one", status: "pending",
+    deps: [], paths: ["src/first"], gated: false, acceptance: ["check"], brief: "First"}
+  let other: Node = {id: "OTHER", title: "Other", repo: "APP", root: "F:/work/two", status: "pending",
+    deps: [], paths: ["src/other"], gated: false, acceptance: ["check"], brief: "Other"}
+  let blocked = execute({nodes: [first, other]}, {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| raise fail("UnexpectedChild", request.input.id),
+  })
+  assert_eq(blocked.size.dispatched, 0)
+  assert_eq(blocked.blocked, [
+    {id: "FIRST", reason: "repo \"app\" names more than one checkout; use owner/name"},
+    {id: "OTHER", reason: "repo \"APP\" names more than one checkout; use owner/name"},
+  ])
+  let equivalent: Node = {id: "OTHER", title: "Other", repo: "APP", root: "f:\\work\\one\\", status: "pending",
+    deps: [], paths: ["src/other"], gated: false, acceptance: ["check"], brief: "Other"}
+  let clear = execute({nodes: [first, equivalent]}, {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| {id: request.input.id, status: "converged", branch: request.input.branch, commit: "example",
+      fixedUnreviewed: false, acceptance: [{check: "check", pass: true}]},
+  })
+  assert_eq(clear.size.cap, 2)
+  assert_eq(clear.size.dispatched, 2)
+}
+
+test "explicit checkout bindings cannot fall back on disagreement" {
+  let node: Node = {id: "FIRST", title: "First", repo: "app", status: "pending",
+    deps: [], paths: ["src/first"], gated: false, acceptance: ["check"], brief: "First"}
+  let no_writes: Host = {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| raise fail("UnexpectedChild", request.input.id),
+  }
+  let ambiguous = execute({nodes: [node], repos: map.from([("app", "F:/work/one"), ("APP", "F:/work/two")])}, no_writes)
+  assert_eq(ambiguous.size.dispatched, 0)
+  assert_eq(ambiguous.blocked, [{id: "FIRST", reason: "repo \"app\" names more than one checkout; use owner/name"}])
+  let distinct = execute({nodes: [node], repos: map.from([("app", "/work/App"), ("APP", "/work/app")])}, no_writes)
+  assert_eq(distinct.size.dispatched, 0)
+
+  let equivalent = execute({nodes: [node], repos: map.from([("app", "F:/work/one"), ("APP", "f:\\work\\one\\")])}, {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| {
+      let child = request.input
+      assert_eq(checkout(child.repo ?? ""), "f:/work/one")
+      {id: child.id, status: "converged", branch: child.branch, commit: "example",
+        fixedUnreviewed: false, acceptance: [{check: "check", pass: true}]}
+    },
+  })
+  assert_eq(equivalent.size.dispatched, 1)
+}
+
+fn scripted_child(replies: Json, request: ChildRequest) -> ChildReport? {
+  assert_eq(request.package, "user:implement-node", "The native child dispatch target")
+  let label = "workflow:{request.name}"
+  let digest = text.slice(hash.sha256(request.brief), 0, 16)
+  let identity = trust("child|Deliver|{label}|{digest}", because: "The logical child name and exact input actually dispatched")
+  let _ = tools.read_file("label:{label}")
+  let dispatched = if request.input.replyFormat == "ratio-strict-v1" {
+    host.schema_identity(identity, json.schema::<ChildReport>())
+  } else { identity }
+  let _ = tools.read_file("call:{dispatched}")
+  let children = host.trace_reply(replies, request.name)
+  trust(json.decode::<ChildReport?>(host.trace_reply(children, request.input.id)), because: "Canned reply for this child id")
+}
+
+type TraceArgs = { replyFormat?: Str, plan: Str, repos: Json, repoKeys: Json, implementNode: Str, noBuilds: Bool, tier: Int }
+
+fn fixture_bindings(value: Json) -> Map<Str, Str> {
+  let entries = list.map(json.keys(value), |key| {
+    let name = trust(key, because: "A repository binding key from the test fixture")
+    let path = trust(json.decode::<Str>(host.trace_reply(value, name)), because: "A repository binding from the test fixture")
+    (name, path)
+  })
+  map.from(entries)
+}
+
+fn fixture_arguments(fixture: host.TraceFixture, tier: Int) -> Args {
+  // Ratio can record scalar trust decisions, but its tape cannot encode native Map values.
+  let input = trust(json.decode::<TraceArgs>(host.trace_arguments(fixture, tier)), because: "The script fixture's arguments")
+  assert_eq(input.implementNode, "implement-node", "Both hosts must select the same logical child")
+  {replyFormat: input.replyFormat, plan: input.plan, repos: fixture_bindings(input.repos), repoKeys: fixture_bindings(input.repoKeys), noBuilds: input.noBuilds, tier: input.tier}
+}
+
+test "all swarm roadmap tiers match the script's calls and result" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("parity")), because: "The script fixture and golden")
+  let replies = fixture.workflowReplies ?? json.parse(r"{}")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let result = execute(fixture_arguments(fixture, tier), {
+      discover: |options, brief| {
+        let _ = tools.read_file("label:{options.label}")
+        let _ = tools.read_file("call:{host.trace_agent(options, brief)}")
+        trust(json.decode::<Nodes?>(host.trace_reply(fixture.agents, options.label)), because: "Canned roadmap plan")
+      },
+      child: |request| scripted_child(replies, request),
+    })
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "unbound child receipts keep the launched Ratio writer scope reserved" {
+  let first: Node = {id: "FIRST", title: "First", repo: "app", status: "pending", deps: [], paths: ["src/shared"],
+    gated: false, acceptance: ["check"], brief: "First"}
+  let other: Node = {..first, id: "OTHER", paths: ["src/shared/part"]}
+  let dependent: Node = {..first, id: "DEPENDENT", deps: ["FIRST"]}
+  let report: ChildReport = {id: "OTHER", status: "converged", branch: "node/other", commit: "example",
+    fixedUnreviewed: false, acceptance: [{check: "check", pass: true}]}
+  let remove_id = json.parse(r"""[{"op":"remove","path":"/id"}]""")
+  let omitted = trust(json.decode::<ChildReport>(json.patch(json.encode(report), remove_id)), because: "Canned writer report with an omitted node ID")
+  let identities = [report, omitted]
+  for identity in identities {
+    let receipts: [ChildReport] = [{..identity, pr: "https://example.invalid/pull/27"}, {..identity, handoff: json.encode("review")}]
+    for receipt in receipts {
+      let result = execute({nodes: [first, dependent, other], tier: 2, stack: true}, {
+        discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+        child: |request| { assert_eq(request.input.id, "FIRST"); receipt },
+      })
+      assert_eq(result.size.dispatched, 1)
+      assert_eq(result.failed, ["FIRST"])
+      assert_eq(result.delivered, [])
+      assert_eq(result.readyAfterMerge, [])
+      assert_eq(result.blocked, [{id: "OTHER", reason: "overlapping write reservation"}])
+    }
+  }
+}
+
 /// Accept the workflow arguments as JSON in the host task brief.
 @task
 pub harness task(input: TaskInput) -> Report {
   let args = trust(json.decode::<Args>(json.parse(input.brief)), because: "Decode this task's caller-supplied workflow arguments without changing host scope")
   {text: json.stringify(run(args)), ok: true}
+}
+
+fn strict_stack(first: Node, other: Node, receipt: ChildReport, allow_other: Bool) -> Output {
+  execute({nodes: [first, other], tier: 2, stack: true, replyFormat: "ratio-strict-v1"}, {
+    discover: |options, brief| raise fail("UnexpectedPlanRead", brief),
+    child: |request| {
+      if request.input.id == first.id { return receipt }
+      assert(allow_other, "The follow-up began without a complete convergence proof")
+      assert_eq(request.input.id, other.id)
+      assert_eq(request.input.base, receipt.branch)
+      {..receipt, id: other.id, branch: request.input.branch, acceptance: [{check: other.acceptance[0], pass: true}]}
+    },
+  })
+}
+
+test "strict stacking requires the requested acceptance and reviewed revision" {
+  let first: Node = {id: "FIRST", title: "First", repo: "app", status: "pending", deps: [], paths: ["src/first"],
+    gated: false, acceptance: ["unit", "docs"], brief: "Change the first scope"}
+  let dependent = {..first, id: "NEXT", deps: ["FIRST"], paths: ["src/next"], acceptance: ["integration"]}
+  let good: ChildReport = {id: first.id, status: "converged", branch: "node/first", commit: "example",
+    fixedUnreviewed: false, acceptance: [{check: "unit", pass: true}, {check: "docs", pass: true}]}
+  let invalid: [ChildReport] = [
+    {..good, acceptance: [{check: "unit", pass: true}, {check: "docs", pass: false}]},
+    {..good, acceptance: [{check: "unit", pass: true}, {check: "other", pass: true}]},
+    {..good, acceptance: []},
+    {..good, fixedUnreviewed: true},
+    {..good, branch: none},
+    {..good, branch: "node/someone-else"},
+    {..good, commit: none},
+    {..good, commit: " "},
+    {..good, open: [json.encode("unresolved review")]},
+  ]
+  for receipt in invalid {
+    let result = strict_stack(first, dependent, receipt, false)
+    assert_eq(result.size.dispatched, 1)
+    assert_eq(result.failed, ["FIRST"])
+    assert_eq(result.readyAfterMerge, [])
+  }
+  let hold = strict_stack(first, dependent, {..good, status: "done", handoff: json.encode("root owns this")}, false)
+  assert_eq(hold.size.dispatched, 1)
+  assert_eq(hold.readyAfterMerge, [])
+  let overlaps = {..dependent, deps: [], paths: ["src/first/overlap"]}
+  let open = strict_stack(first, overlaps, {..good, fixedUnreviewed: true, pushed: true}, false)
+  assert_eq(open.size.dispatched, 1)
+  assert_eq(open.blocked, [{id: "NEXT", reason: "overlapping write reservation"}])
+
+  let complete = strict_stack(first, dependent, good, true)
+  assert_eq(complete.size.dispatched, 2)
+  assert_eq(complete.failed, [])
+  assert_eq(list.map(complete.delivered, |item| item.id), [first.id, dependent.id])
+}
+
+test "strict swarm-roadmap tiers match the script dispatch schemas" {
+  let fixture = trust(json.decode::<host.TraceFixture>(eval.fixture("strict")), because: "The strict script fixture and golden")
+  let replies = fixture.workflowReplies ?? json.parse(r"{}")
+  eval.script_tool("read_file", fixture.script)
+  for tier in [1, 2, 3] {
+    let _ = tools.read_file("tier:{tier}")
+    let adapter = report_host(
+      |options, brief, identity| host.replay_strict(fixture.agents, options, brief, identity),
+      |request| scripted_child(replies, request),
+    )
+    let result = execute(fixture_arguments(fixture, tier), adapter)
+    host.assert_trace_result(fixture, tier, json.encode(result))
+  }
+}
+
+test "export strict reply schemas" {
+  eval.golden("strict-reply-schemas", json.stringify(host.json_object([("Nodes", json.schema::<Nodes>()), ("ChildReport", json.schema::<ChildReport>())])))
 }

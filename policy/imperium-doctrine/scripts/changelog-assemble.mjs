@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Assemble the per-node changelog fragments into the release changelog (skills/operations/release.md#changelog-fragments).
-//   node scripts/changelog-assemble.mjs --version <x.y.z> [--root <repo>] [--dry-run]
+// Assemble the per-node changelog fragments into the release changelog (format: changelog-assemble/README.md).
+//   node tools/changelog-assemble.mjs --version <x.y.z> [--root <repo>] [--dry-run]
+// --root is the project to assemble, by default the current folder.
 // Reads changelog.d/<node-id-slug>.md, groups the entries by section (Added, Changed, Fixed, Removed, Security, Docs, in
 // that order, then by file name), appends one block under the version heading of CHANGELOG-<x.y>.md and deletes the
 // fragments it consumed. A bad fragment stops the run before anything is written. Re-running with no fragments is a no-op.
@@ -183,7 +184,7 @@ function removeQuietly(p) {
 }
 
 /** Run the CLI; returns { code, out }. */
-export function main(argv, defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) {
+export function main(argv, defaultRoot = process.cwd()) {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: {

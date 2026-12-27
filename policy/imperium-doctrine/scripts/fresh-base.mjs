@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain } from './hooks/lib/hook-io.mjs';
+import { isMain, withoutGitLocation } from './hooks/lib/hook-io.mjs';
 import { admit, check } from './fresh-base/base.mjs';
 
 const OPTIONS = {
@@ -23,7 +23,7 @@ const OPTIONS = {
  */
 export function runGit(cmd, args) {
   try {
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+    const env = { ...withoutGitLocation(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
     const out = execFileSync(cmd, args, { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
     return { ok: true, status: 0, out: out.trim() };
   } catch (e) {

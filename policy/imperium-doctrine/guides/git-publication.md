@@ -25,3 +25,7 @@ Moved to skill `doctrine:git-publication`.
 <a id="release-trains"></a>
 
 Moved to skill `doctrine:git-publication`.
+
+<a id="merge-evidence"></a>
+
+Moved to skill `doctrine:git-publication`.

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { localPath } from './pursue/check-in/files.mjs';
 import { runSeed } from './pursue/ledger-seed.mjs';
 import { tryCatch } from './pursue/result.mjs';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 const USAGE = 'node scripts/pursue-ledger.mjs seed --data-dir <absolute local path> --file <absolute local path>';
 const OPTIONS = { 'data-dir': { type: 'string' }, file: { type: 'string' } };
@@ -26,7 +26,7 @@ export function main(argv) {
   return runSeed(file, { DOCTRINE_DATA_DIR: data });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { code, out } = main(process.argv.slice(2));
   (code === 0 ? process.stdout : process.stderr).write(out + '\n');
   process.exitCode = code;

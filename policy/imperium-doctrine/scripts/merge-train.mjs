@@ -7,11 +7,11 @@
 // combined run is the freshness check, so PR branches are never updated.
 //
 // The parts live in scripts/merge-train/: args, classify, merger, io and train.
-import { fileURLToPath } from 'node:url';
 import { HELP, parseArgs } from './merge-train/args.mjs';
 import { INFRA, classify, halves, provenance } from './merge-train/classify.mjs';
 import { makeMerger } from './merge-train/merger.mjs';
 import { run } from './merge-train/train.mjs';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 // The public API of the script; tests import these names from this file.
 export { INFRA, classify, halves, makeMerger, parseArgs, provenance, run };
@@ -40,4 +40,4 @@ async function main() {
   process.exit(summary.culprits.length || summary.stopped || summary.error ? 1 : 0);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isMain(import.meta.url)) main();
