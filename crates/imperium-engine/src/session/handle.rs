@@ -204,6 +204,11 @@ impl Session {
         &self.id
     }
 
+    /// How many events the session has recorded.
+    pub fn recorded_events(&self) -> usize {
+        self.emitter.event_count()
+    }
+
     /// The root agent's model spec, or `None` while the session waits for one.
     pub fn model(&self) -> Option<String> {
         lock(&self.model).clone()

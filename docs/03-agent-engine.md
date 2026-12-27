@@ -1686,6 +1686,17 @@ summaries, titles, the permission classifier and MCP sampling alike.
 - Each send is recorded beside the session's journal (provider, model, first and last time, event
   range). The record survives a restart, a branch inherits it, and it is deleted with the session.
 
+### Picking a hosted model for a local session
+
+`set_model` with `dry_run` answers with what would leave: provider and model, the conversation's
+size, file reads, command outputs and images, that private and local-only memory is left out, how
+many places are masked and how many passages only look like secrets and are sent. The real call
+must carry that answer's token, which holds for this session, model and number of recorded events.
+No token is needed for a session already on a hosted model or one without a message from the user.
+`session.compare` cannot carry a token, so it refuses a hosted model for a local session. The CLI
+prints the preview and `/model <id> --confirm <token>`; the desktop asks "Use <model>" or "Stay
+local". Phones and older clients get an error naming the desktop or the CLI.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they

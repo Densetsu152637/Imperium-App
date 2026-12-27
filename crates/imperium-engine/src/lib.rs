@@ -75,7 +75,8 @@ pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
 pub use hosted::{
-    HostedSecrets, SecretSpans, hosted_client, inherit_sent, sent_file, sent_records,
+    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, sent_file,
+    sent_records, switch_preview,
 };
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};

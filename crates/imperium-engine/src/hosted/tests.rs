@@ -147,3 +147,19 @@ fn times_are_written_in_utc() {
     assert_eq!(utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(utc(1_709_210_096), "2024-02-29T12:34:56Z");
 }
+
+#[test]
+fn the_preview_counts_what_the_filter_masks() {
+    let messages = vec![ChatMessage::User {
+        content: format!("{SECRET} and {SECRET}"),
+        images: Vec::new(),
+    }];
+    let preview = preview_of(&messages, &*Planted.spans().unwrap());
+    assert!(preview.has_user_message);
+    assert!(
+        preview
+            .lines
+            .contains(&"Known secrets and credentials are masked in 2 places.".into())
+    );
+    assert!(!preview_of(&[], &*Planted.spans().unwrap()).has_user_message);
+}

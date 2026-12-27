@@ -273,6 +273,119 @@ pub fn sent_file(journal: &Path) -> PathBuf {
     sent_path(journal)
 }
 
+/// What switching a session to a hosted model would send it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SwitchPreview {
+    /// Whether the conversation holds a message from the user; without one there is nothing to
+    /// ask about.
+    pub has_user_message: bool,
+    /// What would leave, one sentence each.
+    pub lines: Vec<String>,
+}
+
+/// The preview of the conversation stored beside `journal`, counted by running the same filter
+/// a request goes through.
+pub fn switch_preview(
+    journal: &Path,
+    secrets: &dyn HostedSecrets,
+) -> Result<SwitchPreview, String> {
+    let known = secrets.spans()?;
+    let stored = match std::fs::read(crate::journal::messages_path(journal)) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .map_err(|error| format!("the conversation cannot be read: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(error) => return Err(format!("the conversation cannot be read: {error}")),
+    };
+    let list = stored.as_array().or_else(|| stored["messages"].as_array());
+    let messages: Vec<ChatMessage> = list
+        .into_iter()
+        .flatten()
+        .filter_map(|message| serde_json::from_value(message.clone()).ok())
+        .collect();
+    Ok(preview_of(&messages, &*known))
+}
+
+fn preview_of(
+    messages: &[ChatMessage],
+    known: &dyn Fn(&str) -> Vec<Range<usize>>,
+) -> SwitchPreview {
+    let sent = hosted_messages(messages, known);
+    let texts = |messages: &[ChatMessage]| {
+        let mut texts = Vec::new();
+        for message in messages {
+            match message {
+                ChatMessage::System { content }
+                | ChatMessage::User { content, .. }
+                | ChatMessage::Tool { content, .. } => texts.push(content.clone()),
+                ChatMessage::Assistant {
+                    content,
+                    tool_calls,
+                } => {
+                    texts.extend(content.clone());
+                    texts.extend(
+                        tool_calls
+                            .iter()
+                            .map(|call| call.function.arguments.clone()),
+                    );
+                }
+            }
+        }
+        texts
+    };
+    let (mut files, mut commands, mut images) = (0, 0, 0);
+    for message in messages {
+        match message {
+            ChatMessage::User { images: shown, .. } => images += shown.len(),
+            ChatMessage::Assistant { tool_calls, .. } => {
+                for call in tool_calls {
+                    match call.function.name.as_str() {
+                        "read_file" => files += 1,
+                        "run_command" => commands += 1,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let count = |texts: &[String]| {
+        texts
+            .iter()
+            .map(|text| text.matches(imperium_api::secrets::HOSTED_MASK).count())
+            .sum::<usize>()
+    };
+    let out = texts(&sent);
+    let masked = count(&out).saturating_sub(count(&texts(messages)));
+    let lookalikes: usize = out
+        .iter()
+        .map(|text| {
+            imperium_api::secrets::find(text)
+                .iter()
+                .filter(|finding| finding.certainty == imperium_api::secrets::Certainty::Heuristic)
+                .count()
+        })
+        .sum();
+    let characters: usize = out.iter().map(String::len).sum();
+    SwitchPreview {
+        has_user_message: messages
+            .iter()
+            .any(|message| matches!(message, ChatMessage::User { .. })),
+        lines: vec![
+            format!(
+                "The conversation: {} messages, about {characters} characters.",
+                messages.len()
+            ),
+            format!(
+                "It contains {files} file reads, {commands} command outputs and {images} images."
+            ),
+            "Memories marked private or local-only are left out.".into(),
+            format!("Known secrets and credentials are masked in {masked} places."),
+            format!("{lookalikes} passages look like secrets and are sent as they are."),
+            "Other secrets may be in the text unnoticed.".into(),
+        ],
+    }
+}
+
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// Notes that `spec` is being sent the conversation as far as it now goes.

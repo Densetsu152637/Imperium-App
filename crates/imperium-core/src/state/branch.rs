@@ -389,6 +389,19 @@ impl DaemonState {
                 .map_err(|error| format!("{spec}: {error}"))?;
             resolved.push(model);
         }
+        // A branch cannot carry a preview's token, so no comparison takes a local conversation
+        // to a hosted model: the user picks that model in the session first.
+        if let Some(session) = self.session(&params.session_id) {
+            for model in &resolved {
+                if self.hosted_pick(&session, model)?.is_some() {
+                    return Err(format!(
+                        "{} is hosted and this session is local: switch the session to it \
+                         first, which shows what would be sent",
+                        model.spec
+                    ));
+                }
+            }
+        }
         let comparison_id = imperium_engine::new_session_id().map_err(|error| error.to_string())?;
         let source_title = self
             .session(&params.session_id)
