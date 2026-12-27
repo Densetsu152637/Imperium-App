@@ -234,6 +234,8 @@ fn derived_keys(text: &str) -> Vec<String> {
         {
             keys.push(stem.to_lowercase());
         }
+        // A file's extension is no part of its symbol.
+        let name = name.split('.').next().unwrap_or(name);
         let mut start = 0;
         let mut lower = false;
         for (at, c) in name.char_indices() {

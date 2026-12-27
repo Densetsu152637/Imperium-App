@@ -512,3 +512,5 @@ session's folders are looked at, links are never followed, and symbols are not r
 
 Session search also indexes the file names and `camelCase` parts of each chunk, and those of the
 user's message with the replies to it. The index rebuilds itself from the journals once.
+
+`search_sessions` takes `since`, `until` and `as_of` too; a bad date is an error.

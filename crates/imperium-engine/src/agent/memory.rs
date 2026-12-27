@@ -239,7 +239,7 @@ impl Agent {
             source: String::new(),
             body: args.body.clone(),
             private: false,
-            share: Default::default(),
+            share: imperium_memory::Share::Default,
             confidence: Confidence::Inferred,
             meta: args.meta()?,
             path: Default::default(),
