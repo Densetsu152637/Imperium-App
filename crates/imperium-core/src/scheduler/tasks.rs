@@ -1,5 +1,6 @@
 //! Starting stored tasks: their triggers, what was missed, and the session a run is.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -343,6 +344,10 @@ impl Scheduler {
             ..SessionOptions::default()
         };
         let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));
+        let spent_by = SpendingEntry {
+            spending: &self.spending,
+            session: std::sync::Mutex::new(None),
+        };
         // An `auto` run's gate, which every call of every agent of the session passes.
         let gate = auto.then(|| {
             Arc::new(ScheduledRun::new(
@@ -365,7 +370,8 @@ impl Scheduler {
             }
             let session_id = session.id().to_string();
             lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
-            lock(&self.spending).insert(session_id, Arc::clone(&budget));
+            lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
+            *lock(&spent_by.session) = Some(session_id);
             crate::budgets::check(daemon, session.id(), false)
                 .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
         };
@@ -512,6 +518,21 @@ impl Scheduler {
         outcome.tokens = tokens;
         outcome.cost = cost;
         outcome
+    }
+}
+
+/// Takes a run's budget off its session when the run is over, also when its future is dropped:
+/// what the user does in the session afterwards is not the run's.
+struct SpendingEntry<'a> {
+    spending: &'a std::sync::Mutex<HashMap<String, Arc<RunBudget>>>,
+    session: std::sync::Mutex<Option<String>>,
+}
+
+impl Drop for SpendingEntry<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = lock(&self.session).take() {
+            lock(self.spending).remove(&session);
+        }
     }
 }
 

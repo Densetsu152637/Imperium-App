@@ -792,6 +792,7 @@ impl DaemonState {
         };
         drop(live);
         let (card, expires_in, of_agent) = card;
+        let expired_note = format!("permission to use {tool} was not answered and was denied");
         // Subscribed before the task starts, so a withdrawal from here on is not missed; the task
         // looks for an earlier one itself.
         let (history, mut events) = session.subscribe_with_history();
@@ -843,6 +844,13 @@ impl DaemonState {
                         // The user steered the turn meanwhile: it waits as an attended one.
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                &expired_note,
+                            );
                         }
                         let _ = session
                             .respond(request_id, PermissionDecision::deny_with("not answered"));
@@ -991,6 +999,13 @@ impl DaemonState {
                         may_expire = false;
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                "a question was not answered in time",
+                            );
                         }
                         no_answer();
                     }

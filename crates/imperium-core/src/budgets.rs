@@ -1320,13 +1320,15 @@ impl imperium_engine::BudgetGate for CallGate {
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);
         let spec = (!spec.is_empty()).then(|| resolve_spec(&state, spec));
+        let (agent, unattended) = bound(&state, &self.session_id);
         state.budgets().remaining_cost_usd(
             state.budget_today(),
             Origin {
                 environment: environment.as_deref(),
                 spec: spec.as_deref(),
                 source: None,
-                ..Default::default()
+                agent: agent.as_deref(),
+                unattended,
             },
         )
     }
