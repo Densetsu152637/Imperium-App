@@ -82,7 +82,7 @@ impl Lease {
         Lease::new(root_from_env(), identity, now_ms)
     }
 
-    fn new(
+    pub(super) fn new(
         root: Option<PathBuf>,
         identify: fn(u32) -> Option<(String, u64)>,
         now: fn() -> u64,
