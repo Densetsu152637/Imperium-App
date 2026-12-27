@@ -404,4 +404,40 @@ mod tests {
         assert!(guard::paused(&data(&state), &root).unwrap().is_some());
         hook.background_ended(&root);
     }
+
+    /// Overlapping commands: a change is looked for when the last one ends, not before; and an
+    /// outside change is found by the sweep before anything is forwarded.
+    #[test]
+    fn the_last_command_to_end_and_a_sweep_find_a_changed_build_file() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let hook = Hook(Arc::downgrade(&state));
+        for (name, file) in [("commanded", "build.rs"), ("swept", "eslint.config.js")] {
+            let root = home.path().join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            guard::start_baseline(&data(&state), &root).unwrap();
+            state
+                .lang
+                .lock()
+                .parked
+                .entry((root.clone(), "typescript".to_owned()))
+                .or_default();
+            if name == "swept" {
+                std::fs::write(root.join(file), "x").unwrap();
+                sweep(&state, &root);
+            } else {
+                hook.command_started(&root);
+                hook.command_started(&root);
+                std::fs::write(root.join(file), "x").unwrap();
+                hook.command_ended(&root);
+                assert!(commanding(&state, &root));
+                assert!(guard::paused(&data(&state), &root).unwrap().is_none());
+                hook.command_ended(&root);
+            }
+            assert!(guard::paused(&data(&state), &root).unwrap().is_some());
+        }
+    }
 }
