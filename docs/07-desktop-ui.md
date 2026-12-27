@@ -2614,9 +2614,10 @@ name) and where it is:
   scans in other encodings and drawn-only pages are seen too. Up to eight images per file,
   JPEGs and drawn pages together, in page order. For a model without vision, a PDF with no
   text layer has those images described like an image.
-- **Limits on drawing.** A PDF is untrusted and the renderer cannot be interrupted, so pages
-  are drawn in a child process (the `imperium` program started again) held to 768 MiB of
-  memory by a cap unit and stopped after 10 seconds for the file; pages finished by then are
+- **Limits on reading.** A PDF is untrusted and its parser and renderer cannot be
+  interrupted, so its text is extracted, its JPEGs are taken out and its other pages are drawn
+  in a child process (the `imperium` program started again) held to 768 MiB of memory by a cap
+  unit and stopped after 10 seconds for each of these steps; what was finished by then is
   kept. A drawn page's longest side is at most 1568 pixels (small pages are enlarged at most
   three times) and its PNG under 5 MB; a page declaring a size no page has, or coming out
   blank, is skipped. When drawing fails, the attachment keeps its text block and any JPEG
