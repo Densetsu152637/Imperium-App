@@ -385,6 +385,11 @@ impl DaemonState {
         meta["pull_request_url"] = summary.pull_request_url.clone().into();
         write_meta(&path, &meta.to_string())?;
         drop(meta_guard);
+        // An archived workflow run is cancelled, not only stopped.
+        self.end_workflow(
+            &session,
+            imperium_protocol::methods::WorkflowStatus::Stopped,
+        );
         // Work that is still going on is stopped first: dropping the handle alone would let an
         // open turn, or a subagent that outlived its turn, make its next calls. A session the
         // user had already stopped stays recorded as stopped.
