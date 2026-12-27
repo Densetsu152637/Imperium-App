@@ -80,6 +80,26 @@ function fakeWindows(native: NativeCommands): { labels: string[] } {
   return open;
 }
 
+/** The page a detached panel's window would run, as the main window hears it: it notes a request to close and reports the dock. */
+async function standInPanelWindow(page: Page, id: string): Promise<{ askedToClose: () => Promise<boolean>; dock: () => Promise<void> }> {
+  type Internals = { transformCallback: (handler: (event: { payload: { kind: string; id?: string } }) => void) => number; invoke: (command: string, args: object) => Promise<unknown> };
+  type Stand = { __TAURI_INTERNALS__: Internals; __askedToClose?: boolean };
+  await page.evaluate(async (id) => {
+    const stand = window as unknown as Stand;
+    const handler = stand.__TAURI_INTERNALS__.transformCallback(({ payload }) => {
+      if (payload.kind === "close" && payload.id === id) stand.__askedToClose = true;
+    });
+    await stand.__TAURI_INTERNALS__.invoke("plugin:event|listen", { event: "imperium://panel-window", handler });
+  }, id);
+  return {
+    askedToClose: () => page.evaluate(() => (window as unknown as Stand).__askedToClose === true),
+    dock: () =>
+      page.evaluate(async (id) => {
+        await (window as unknown as Stand).__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "imperium://panel-window", payload: { kind: "dock", id } });
+      }, id),
+  };
+}
+
 /** The left edge of a panel, to tell which column it is in. */
 const left = async (region: Locator): Promise<number> => (await region.boundingBox())?.x ?? Number.NaN;
 
@@ -130,9 +150,15 @@ export const J13: Journey = {
     await expect(panel(page, "Models")).toHaveCount(0);
     await expect.poll(() => windows.labels.length).toBe(1);
 
-    // Dock: its chip in the editor's Windows strip brings it back.
+    // Dock: its chip in the editor's Windows strip asks the window to close; the panel comes back
+    // only once the window, which may hold unsaved text, says it has docked.
+    const panelWindow = await standInPanelWindow(page, "models");
     await editLayout.click();
     await page.getByRole("group", { name: "Windows" }).getByRole("button", { name: "Models" }).click();
+    await expect.poll(panelWindow.askedToClose).toBe(true);
+    await expect(panel(page, "Models")).toHaveCount(0);
+    windows.labels.length = 0;
+    await panelWindow.dock();
     await expect(panel(page, "Models")).toBeVisible();
     await editor.getByRole("button", { name: "Done", exact: true }).click();
 
