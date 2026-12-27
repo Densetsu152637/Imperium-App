@@ -17,6 +17,8 @@ pub mod bridge;
 mod budget_gate;
 mod checkpoints;
 mod compact;
+#[allow(dead_code, reason = "the apply stage is the classifier's caller")]
+mod cull;
 mod durable;
 pub mod escalation;
 mod harness;
