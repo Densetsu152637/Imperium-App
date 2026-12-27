@@ -28,7 +28,7 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, TEAM_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
@@ -42,6 +42,7 @@ import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
+import { TeamSection } from "./TeamSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
@@ -164,7 +165,7 @@ export function SettingsWindow(props: Props) {
       .filter(([id]) => present.has(`config:${id}`) || !config)
       .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
   }, [config]);
-  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, TEAM_SECTION, ...TAIL_SECTIONS];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -369,6 +370,8 @@ export function SettingsWindow(props: Props) {
         return <EmptyState title="Connect to imperium-core to manage budgets." />;
       case "api":
         return <EmptyState title="Connect to imperium-core to manage the API." />;
+      case "team":
+        return client ? <TeamSection client={client} settings={settings} onChange={onChange} /> : <EmptyState title="Connect to imperium-core to use a team." />;
       case "agent-changes":
         return client ? (
           <AgentChangesSection client={client} onChanged={props.onModelsChanged} />
