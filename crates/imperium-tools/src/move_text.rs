@@ -372,4 +372,37 @@ mod tests {
         assert!(run("one\ntwo é\n", "z\nz\n", true, false).is_err());
         assert!(run("one\none\ntwo é\n", "z\n", true, false).is_err());
     }
+
+    #[tokio::test]
+    async fn a_file_changed_or_never_read_is_not_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.path().join("b"), "z\n").unwrap();
+        let workspace = Workspace::new(dir.path()).unwrap();
+        let call = Invocation::parse(
+            "move_text",
+            r#"{"source":"a","first_line":"two","last_line":"two","target":"b","anchor_line":"z","position":"after"}"#,
+        )
+        .unwrap();
+        let (source, target) = (text_digest(b"one\ntwo\n"), text_digest(b"z\n"));
+        let unread = move_text(&workspace, &call, None, Some(target)).await;
+        assert!(unread.is_err());
+        let stale = move_text(&workspace, &call, Some(source), Some(source)).await;
+        assert!(stale.is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("b")).unwrap(),
+            "z\n"
+        );
+        move_text(&workspace, &call, Some(source), Some(target))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "one\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("b")).unwrap(),
+            "z\ntwo\n"
+        );
+    }
 }
