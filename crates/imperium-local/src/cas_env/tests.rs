@@ -368,9 +368,27 @@ fn the_lock_holds_two_runtime_packages_and_uv_is_pinned_at_the_floor_or_above() 
         .split('.')
         .map(|n| n.parse::<u32>().unwrap());
     assert!((version.next().unwrap(), version.next().unwrap()) >= (0, 14));
-    assert!(
-        pins.uv_sha256.is_empty()
-            || (pins.uv_sha256.len() == 64
-                && pins.uv_sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-    );
+}
+
+/// Setup refuses a platform without a digest, so a release with one missing ships a calculator
+/// nobody there can set up.
+#[test]
+fn every_platform_has_a_well_formed_uv_digest() {
+    for target in [
+        "x86_64_pc_windows_msvc",
+        "aarch64_pc_windows_msvc",
+        "x86_64_apple_darwin",
+        "aarch64_apple_darwin",
+        "x86_64_unknown_linux_gnu",
+        "aarch64_unknown_linux_gnu",
+    ] {
+        let digest = pinned(&format!("UV_SHA256_{target}"));
+        assert!(
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "runtimes/cas.env: UV_SHA256_{target} is {digest:?}"
+        );
+    }
 }

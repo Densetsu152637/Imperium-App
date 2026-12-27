@@ -3170,7 +3170,7 @@ environment folder and none of the launcher's environment.
   `available()` opens the profile; `launch()` returns the launcher's command line and fails
   closed. The only `unsafe` code is in `imperium-ipc`.
 
-#### The calculator's environment (implemented; not yet usable on any platform)
+#### The calculator's environment (implemented)
 
 `imperium cas setup [--yes]`, `status` and `remove` manage `<data>/runtimes/cas`. Setup first shows
 the size, the sources and the folder, and runs and downloads nothing before a yes (`--yes`, or `y`
@@ -3181,8 +3181,8 @@ certificate variables; on Windows also the system and temporary folders). The en
 the platform; new calculator code alone rewrites `project/` without a download. Under the base
 interpreter it writes `imperium_cas.pth` and the lock probe file `imperium-cas-probe`, on Windows
 grants the CAS AppContainer read and execute on that folder, and writes `managed.json` last. A
-failure removes the folder. `runtimes/cas.env` carries no `uv` digests yet, so setup refuses on
-every platform until they are filled in from the release's `.sha256` files.
+failure removes the folder. A platform whose `uv` digest is missing from `runtimes/cas.env` is
+refused; a test keeps all six filled.
 
 #### Consent in the app
 
