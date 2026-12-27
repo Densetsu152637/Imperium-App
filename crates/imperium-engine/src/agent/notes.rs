@@ -68,7 +68,9 @@ impl Agent {
         if self.id != ROOT_AGENT {
             return;
         }
-        let tainted = round.iter().any(|call| call.function.name == "run_script")
+        let tainted = round
+            .iter()
+            .any(|call| effective_call(call).function.name == "run_script")
             || self.shared.emitter.with_history(|history| {
                 history.iter().any(|event| {
                     matches!(&event.event, SessionEvent::ToolStarted { tool, .. }

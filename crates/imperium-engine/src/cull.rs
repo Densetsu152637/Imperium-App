@@ -386,12 +386,20 @@ pub(crate) fn classify(
             }
         }
 
+        // What `done_with` covers: the newest calls and the `keep` paths stay, the working
+        // set does not.
+        let declared = context.declared.is_some_and(|declared| {
+            call.assistant >= declared.from
+                && call.assistant < declared.since
+                && !declared.keep.contains(&call.id)
+                && !declared.keep.contains(&call.key)
+        });
         let tokens = estimate_tokens(content);
         if tokens < budgets.min_item
             || (context.kept)(*message)
             || own.denied
             || own.running
-            || working.contains(&at)
+            || (working.contains(&at) && !declared)
             || LOADERS.contains(&call.tool.as_str())
             || book.holds(&call.id, Class::Drop)
         {
@@ -450,12 +458,6 @@ pub(crate) fn classify(
                 matches!(next.tool.as_str(), "read_file" | "web_fetch")
                     && own.hits.iter().any(|hit| normalise(hit) == next.key)
             });
-        let declared = context.declared.is_some_and(|declared| {
-            call.assistant >= declared.from
-                && call.assistant < declared.since
-                && !declared.keep.contains(&call.id)
-                && !declared.keep.contains(&call.key)
-        });
 
         let found = if call.tool == "recall_scope" && followed_by_reply {
             Some((Class::Drop, Signal::S7))

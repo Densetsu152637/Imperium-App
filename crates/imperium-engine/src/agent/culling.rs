@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::catalog::{sent_arguments, set_sent_arguments};
 use super::*;
 use crate::breakdown::{Category, estimate_tokens};
 use crate::cull::point::{self, Cache, Point, Pressure, Sizes};
@@ -347,7 +348,7 @@ impl Agent {
             match (candidate.class, self.messages.get_mut(candidate.message)) {
                 (Class::Elide, Some(ChatMessage::Assistant { tool_calls, .. })) => {
                     if let Some(call) = tool_calls.get_mut(candidate.part) {
-                        call.function.arguments = text;
+                        set_sent_arguments(call, text);
                     }
                 }
                 (Class::Drop | Class::Index, Some(ChatMessage::Tool { content, .. })) => {
@@ -489,7 +490,7 @@ impl Agent {
             role: "assistant".into(),
             tool_name: Some(candidate.tool.clone()),
             arguments: None,
-            content: tool_calls.get(candidate.part)?.function.arguments.clone(),
+            content: sent_arguments(tool_calls.get(candidate.part)?).to_string(),
             category: "tool_calls".into(),
             label: Label::WorkspaceFile,
             untrusted: true,
@@ -511,7 +512,7 @@ impl Agent {
             ChatMessage::Assistant { tool_calls, .. } => tool_calls.iter().any(|call| {
                 call.id == micro.call_id
                     && effective_call(call).function.name == micro.tool
-                    && call.function.arguments.contains(&body_stub)
+                    && sent_arguments(call).contains(&body_stub)
             }),
             _ => false,
         })
@@ -556,7 +557,7 @@ fn culled_text(message: &ChatMessage) -> Option<String> {
         ChatMessage::Assistant { tool_calls, .. } => Some(
             tool_calls
                 .iter()
-                .map(|call| call.function.arguments.as_str())
+                .map(sent_arguments)
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),

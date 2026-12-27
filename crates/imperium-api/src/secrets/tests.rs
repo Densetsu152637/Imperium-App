@@ -113,7 +113,21 @@ fn cases() -> Vec<(&'static str, &'static str, String, &'static str, Certainty)>
             "",
             Heuristic,
         ),
-        ("loose ghp", "", join(&["ghp_", LOWER, "."]), "", Heuristic),
+        ("loose ghp", "", join(&["ghp_", LOWER, "!"]), "", Heuristic),
+        (
+            "ghp at a sentence's end",
+            "",
+            join(&["ghp_", LOWER]),
+            ".",
+            Certain,
+        ),
+        (
+            "ghp as a file's name",
+            "",
+            join(&["ghp_", LOWER]),
+            ".txt",
+            Certain,
+        ),
         ("loose slack", "", join(&["xox", "-", LOWER]), "", Heuristic),
         ("loose aws", "", join(&["AKIA", "_", LOWER]), "", Heuristic),
         (

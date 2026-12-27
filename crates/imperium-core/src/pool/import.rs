@@ -85,5 +85,4 @@ fn replay(returned: &Returned<'_>, bundle: &Path) -> Result<Replayed, String> {
 }
 
 #[cfg(test)]
-#[path = "import/tests.rs"]
 mod tests;

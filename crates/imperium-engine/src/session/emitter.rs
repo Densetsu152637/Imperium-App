@@ -255,6 +255,21 @@ pub(crate) struct PermissionBroker {
     /// Requests the program that started the session answers, not the user
     /// ([`PermissionBroker::note_program`]).
     pub(super) by_program: Mutex<std::collections::HashSet<u64>>,
+    /// Calls `dont_ask` refused instead of asking about, until [`super::Session::take_unasked`]
+    /// reads them; the latest [`UNASKED_KEPT`].
+    pub(super) unasked: Mutex<std::collections::VecDeque<UnaskedCall>>,
+}
+
+/// How many refused calls are kept for a reader that may never come.
+const UNASKED_KEPT: usize = 512;
+
+/// A call that would have asked, refused because the session never asks (`dont_ask`): no
+/// permission request was made for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnaskedCall {
+    pub agent: String,
+    pub tool: String,
+    pub summary: String,
 }
 
 /// How many withdrawn requests the broker remembers, to refuse a late answer as expired. An
@@ -312,6 +327,19 @@ impl PermissionBroker {
     /// Notes that the answer about to come for a pending request is a program's. Called before the
     /// answer is sent, so it is never taken for the user's; one of theirs that is on its way at
     /// that moment counts as the program's.
+    /// Records a call `dont_ask` refused.
+    pub(crate) fn note_unasked(&self, agent: &str, tool: &str, summary: &str) {
+        let mut unasked = lock(&self.unasked);
+        if unasked.len() == UNASKED_KEPT {
+            unasked.pop_front();
+        }
+        unasked.push_back(UnaskedCall {
+            agent: agent.to_string(),
+            tool: tool.to_string(),
+            summary: summary.to_string(),
+        });
+    }
+
     pub(super) fn note_program(&self, id: u64) {
         if self.is_pending(id) {
             lock(&self.by_program).insert(id);

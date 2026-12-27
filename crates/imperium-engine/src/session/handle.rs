@@ -1336,6 +1336,14 @@ impl Session {
             .map_err(|_| SessionClosed)
     }
 
+    /// The calls `dont_ask` has refused without asking since this was last read, oldest first.
+    /// Each is here before its `ToolFinished` event is sent.
+    pub fn take_unasked(&self) -> Vec<super::UnaskedCall> {
+        self.shared.0.get().map_or_else(Vec::new, |shared| {
+            std::mem::take(&mut *super::lock(&shared.broker.unasked)).into()
+        })
+    }
+
     /// [`Session::respond`] for the program that started the session, which answers in the user's
     /// place: an allowed call runs all the same, but it is no approval of its text by the user.
     pub fn respond_for_program(

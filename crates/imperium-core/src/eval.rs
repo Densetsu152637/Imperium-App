@@ -1249,6 +1249,19 @@ async fn answer(session: &Arc<Session>, run: &Arc<EvalRun>, event: AgentEvent) {
     }
     run.observe(&event);
     let mut asks = run.asks.lock().unwrap_or_else(PoisonError::into_inner);
+    // `dont_ask` refuses without a request: recorded as the denied requests they stand for.
+    // Each is kept before its `ToolFinished` is sent, so none is left when the run ends.
+    asks.permissions.extend(
+        session
+            .take_unasked()
+            .into_iter()
+            .map(|call| EvalPermission {
+                agent: call.agent,
+                tool: call.tool,
+                summary: call.summary,
+                decision: "denied".into(),
+            }),
+    );
     match event.event {
         SessionEvent::PermissionRequested {
             request_id,

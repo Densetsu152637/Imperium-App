@@ -259,7 +259,10 @@ const LOOSE_PREFIXES: &[(&str, &str)] = &[
 fn in_word(start: usize, word: &str) -> Option<Finding> {
     let whole = start..start + word.len();
     for &(prefix, what, shortest, shape, exact) in PREFIXES {
+        // No format holds a `.`, so one ends the token: the end of a sentence or a file's
+        // extension must not hide it.
         if let Some(body) = word.strip_prefix(prefix)
+            && let Some(body) = body.split('.').next()
             && body.len() >= shortest
             && exact.is_none_or(|len| body.len() == len)
             && body.bytes().all(|b| match shape {
@@ -268,7 +271,7 @@ fn in_word(start: usize, word: &str) -> Option<Finding> {
                 Body::Upper => b.is_ascii_uppercase() || b.is_ascii_digit(),
             })
         {
-            return Some(certain_at(whole, what));
+            return Some(certain_at(start..start + prefix.len() + body.len(), what));
         }
     }
     // A JWT: three base64url parts, the first a JSON header ("eyJ").

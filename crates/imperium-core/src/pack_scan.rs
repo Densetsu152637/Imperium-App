@@ -201,10 +201,9 @@ pub fn scan_bundle(
     }
     let scratch = Scratch::new(scratch)?;
     let repo = unbundled(source, bundle, &scratch)?;
-    let range = |command: &mut std::process::Command| {
-        command.args(header.heads.iter().map(|(id, _)| id));
-        command.args(header.prerequisites.iter().map(|id| format!("^{id}")));
-    };
+    let heads = header.heads.iter().map(|(id, _)| id.clone());
+    let had = header.prerequisites.iter().map(|id| format!("^{id}"));
+    let range: Vec<String> = heads.chain(had).collect();
     for (_, name) in &header.heads {
         if certain_in(name.as_bytes(), known).is_some() {
             return Err("the final scan found a secret in a ref name".into());
@@ -212,7 +211,7 @@ pub fn scan_bundle(
     }
     let mut commits = command(&repo);
     commits.arg("rev-list");
-    range(&mut commits);
+    commits.args(&range);
     let commits = text(&run(&mut commits)?);
     let mut paths = std::collections::HashMap::new();
     for commit in commits.lines() {
@@ -232,7 +231,7 @@ pub fn scan_bundle(
     }
     let mut objects = command(&repo);
     objects.args(["rev-list", "--objects"]);
-    range(&mut objects);
+    objects.args(&range);
     let ids: Vec<String> = text(&run(&mut objects)?)
         .lines()
         .filter_map(|line| line.split(' ').next())

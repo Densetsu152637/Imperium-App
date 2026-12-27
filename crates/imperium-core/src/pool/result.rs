@@ -310,5 +310,4 @@ async fn read_changed(
 }
 
 #[cfg(test)]
-#[path = "result/tests.rs"]
 mod tests;

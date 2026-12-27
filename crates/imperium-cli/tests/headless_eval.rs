@@ -881,7 +881,7 @@ async fn a_wider_permission_mode_is_lowered_so_a_call_that_would_ask_is_denied()
         assert!(!workspace.path().join("notes.txt").exists());
         let warnings = out["variant"]["warnings"].to_string();
         assert!(
-            warnings.contains(&format!("{mode} was lowered to default")),
+            warnings.contains(&format!("{mode} was lowered to dont_ask")),
             "{warnings}"
         );
     }
@@ -3368,7 +3368,11 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
         assert!(!result.contains("exit code 0"), "{result}");
     }
     assert!(server.accept().is_err(), "the sandbox reached the network");
-    assert!(command_result(&seen, 3).contains("exit code 0"));
+    assert!(
+        command_result(&seen, 3).contains("exit code 0"),
+        "{}",
+        command_result(&seen, 3)
+    );
     assert_eq!(out["sandbox"]["network"], false);
     assert_eq!(
         changed(out),
