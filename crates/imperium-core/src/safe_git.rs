@@ -405,27 +405,26 @@ fn args_of(command: &Command) -> Vec<String> {
 /// Runs `command` with `input` on its standard input.
 pub(crate) fn run_with_input(command: &mut Command, input: Vec<u8>) -> Result<Vec<u8>, String> {
     let args = args_of(command);
+    finish(&args, output_with_input(command, input))
+}
+
+/// [`output`] with `input` on the standard input, for a caller that reads the exit status itself.
+pub(crate) fn output_with_input(
+    command: &mut Command,
+    input: Vec<u8>,
+) -> std::io::Result<std::process::Output> {
     if let Some(result) = unit(command, Some(&input), None) {
-        return finish(&args, result);
+        return result;
     }
-    let mut child = command
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("could not run git: {error}"))?;
+    let mut child = command.stdin(Stdio::piped()).spawn()?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     // Written on its own thread, so a full output pipe cannot block the write.
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("could not run git: {error}"))?;
+    let output = child.wait_with_output();
     let _ = writer.join();
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(failure(&args, &output.stderr))
-    }
+    output
 }
 
 /// The result of a git run in a unit, as the plain runs report it.
