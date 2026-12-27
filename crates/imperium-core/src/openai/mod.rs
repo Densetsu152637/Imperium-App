@@ -10,7 +10,7 @@
 
 mod chat;
 mod error;
-mod models;
+pub(crate) mod models;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -13,7 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use imperium_protocol::session::{AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent};
+use imperium_protocol::session::{
+    AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent, TurnPriority,
+};
 
 use tokio::sync::watch;
 
@@ -359,11 +361,17 @@ impl Inboxes {
             count: Default::default(),
         };
         self.get(agent_id)?.push(message.clone())?;
+        // A message the user sends to a subagent raises the running turn.
+        self.emitter.controls.set_turn_priority(TurnPriority::User);
         Ok(message)
     }
 
     /// Adds a message to the root agent's queue (it is busy).
     pub(crate) fn queue_for_root(&self, message: QueuedMessage) {
+        // A user waiting behind an unattended turn makes that turn the user's.
+        if message.priority.is_user() {
+            self.emitter.controls.set_turn_priority(TurnPriority::User);
+        }
         // The root's inbox never closes.
         let _ = self.open(ROOT_AGENT).push(message);
     }

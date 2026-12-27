@@ -15,6 +15,7 @@ mod branch;
 mod breakdown;
 pub mod bridge;
 mod budget_gate;
+mod capped;
 mod checkpoints;
 mod compact;
 mod durable;
@@ -69,7 +70,7 @@ mod turn_message;
 pub use agent::FLAGGED_CLASSIFIER_REQUEST;
 pub use agents::agents_dir;
 pub use branch::{BranchPlan, mark_turn, plan_branch, plan_branch_at_end, turns_path};
-pub use budget_gate::{BudgetGate, BudgetVerdict};
+pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
@@ -88,7 +89,7 @@ pub use model::{
 };
 pub use permission_envelope::validate_permission_envelope;
 pub use queue::{QueueError, turn_capped_id};
-pub use quiet::{Background, RunNow, Waited, wait_for_quiet};
+pub use quiet::{Background, RunNow, TurnTicket, UnattendedTurns, Waited, wait_for_quiet};
 #[cfg(feature = "testing")]
 pub use read_gate::ReadGate;
 pub use replay::{ReplayAnswer, ReplayRequest, ReplayRole, SubagentReplay};

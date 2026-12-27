@@ -2007,3 +2007,16 @@ comment_replies_per_hour = 6        # per pull request; more are held
   looping.
 - Authentication uses the `gh` CLI's login (`gh auth token`, read by the daemon); a fine-grained
   token stored in the keychain, scoped to the watched repositories, is not built.
+
+## Unattended turns
+
+A turn nobody is waiting for is **unattended**: the turns of a session a schedule started, an
+agent's turn on the report of a session it started, and an initiative review. Every
+`session.send` is the user's. An unattended turn ranks below the user's calls to a local model,
+waits at its step boundaries while the machine is not quiet, and does not count as user
+activity. A message the user sends to the agent meanwhile makes the running turn the user's.
+The priority never changes a turn's permission mode.
+
+On local models unattended turns run one model at a time, oldest first; turns on the loaded
+model run side by side while it has free slots. A turn keeps its place until it ends. Turns on
+hosted models do not wait.

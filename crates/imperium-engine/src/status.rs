@@ -101,7 +101,10 @@ pub(crate) struct Controls {
     abandoned: watch::Sender<HashSet<String>>,
     /// Who the session's turns are for. Only the daemon sets it; it never changes the
     /// permission mode.
-    turn_priority: Mutex<TurnPriority>,
+    turn_priority: watch::Sender<TurnPriority>,
+    /// Every turn of this session is unattended (a schedule's session).
+    always_unattended: std::sync::atomic::AtomicBool,
+    unattended_turns: std::sync::OnceLock<std::sync::Arc<dyn crate::UnattendedTurns>>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
@@ -143,7 +146,9 @@ impl Controls {
             stops: Mutex::default(),
             over: watch::Sender::new(false),
             abandoned: watch::Sender::default(),
-            turn_priority: Mutex::default(),
+            turn_priority: Default::default(),
+            always_unattended: Default::default(),
+            unattended_turns: Default::default(),
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
@@ -318,11 +323,36 @@ impl Controls {
     }
 
     pub(crate) fn turn_priority(&self) -> TurnPriority {
-        *lock(&self.turn_priority)
+        *self.turn_priority.borrow()
     }
 
     pub(crate) fn set_turn_priority(&self, priority: TurnPriority) {
-        *lock(&self.turn_priority) = priority;
+        self.turn_priority.send_replace(priority);
+    }
+
+    /// Returns once the running turn is the user's.
+    pub(crate) async fn raised(&self) {
+        let mut priority = self.turn_priority.subscribe();
+        // The sender lives as long as `self`, so the wait cannot fail.
+        let _ = priority.wait_for(TurnPriority::is_user).await;
+    }
+
+    pub(crate) fn always_unattended(&self) -> bool {
+        self.always_unattended
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_always_unattended(&self) {
+        self.always_unattended
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn unattended_turns(&self) -> Option<&std::sync::Arc<dyn crate::UnattendedTurns>> {
+        self.unattended_turns.get()
+    }
+
+    pub(crate) fn set_unattended_turns(&self, host: std::sync::Arc<dyn crate::UnattendedTurns>) {
+        let _ = self.unattended_turns.set(host);
     }
 
     pub(crate) fn run_now(&self) -> &RunNow {

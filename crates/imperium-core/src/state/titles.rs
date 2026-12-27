@@ -379,10 +379,27 @@ async fn generate(
             thinking_off: model.local,
             ..imperium_models::RequestSeam::default()
         };
+        // A title on an Imperium Cloud model is held against the caps like any other call.
+        let held = crate::cloud::caps::reserve(
+            state,
+            session_id,
+            &model.spec,
+            serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
+            request.max_tokens,
+        )
+        .map_err(|stop| tracing::info!(session = %session_id, %stop, "no generated title"))
+        .ok()?;
         let completion = client
             .stream_seam(request, &seam, &mut |_| {})
             .await
             .map(|sent| sent.completion);
+        if let Some(hold) = held.hold {
+            let charged = match &completion {
+                Ok(done) => done.usage.and_then(|usage| usage.charged),
+                Err(error) => error.charged(),
+            };
+            crate::cloud::caps::release(state, hold, charged.map(|charged| charged.micro));
+        }
         drop(lease);
         // A title on an Imperium Cloud model is a charged call: it is booked like the
         // session's own calls, and a used-up budget stops it before it is made (above).

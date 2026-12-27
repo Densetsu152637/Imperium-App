@@ -46,6 +46,7 @@ async fn accepted(call: &Call, response: reqwest::Response) -> Result<reqwest::R
         return Ok(response);
     }
     call.abandon();
+    call.refused(status);
     Err(Refusal {
         status,
         text: response.text().await.unwrap_or_default(),

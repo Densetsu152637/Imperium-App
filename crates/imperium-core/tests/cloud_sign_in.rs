@@ -269,6 +269,11 @@ async fn loopback_sign_in_opens_the_system_browser_and_stores_only_after_confirm
     assert_eq!(done["state"], "signed_in", "{done}");
     let key = daemon.stored_key().expect("the key is in the keychain");
     assert!(key.starts_with("imk_test_"));
+    // Confirming wrote signed default caps: 1 a session, 5 a day, 25 a month.
+    let status = ok(&mut app, "cloud.status", json!({})).await;
+    assert_eq!(status["limits"]["per_session_micro"], 1_000_000);
+    assert_eq!(status["limits"]["daily_micro"], 5_000_000);
+    assert_eq!(status["limits"]["monthly_micro"], 25_000_000);
     // The general store refuses the name; only the cloud handle reads it.
     assert!(daemon.secrets.load(&CloudSecret::Key.name()).is_err());
     let config = daemon.config();

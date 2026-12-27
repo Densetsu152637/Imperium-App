@@ -116,11 +116,21 @@ impl Agent {
     /// Where this agent's calls rank in a local model's queue. A session a person ran now, or
     /// that waited out its deferral, ranks as the user's.
     pub(in crate::agent) fn call_priority(&self) -> Priority {
-        if self.shared.background.is_some() && !self.shared.controls.run_now().released() {
+        let gives_way =
+            self.shared.background.is_some() || !self.shared.controls.turn_priority().is_user();
+        if gives_way && !self.shared.controls.run_now().released() {
             Priority::Background
         } else {
             Priority::Interactive
         }
+    }
+
+    /// This agent's model and its slot count, when it is a local one.
+    pub(crate) fn local_slots(&self) -> Option<(String, u32)> {
+        let local = self.local_models()?;
+        let model = self.model.model.clone();
+        let slots = local.slots(&model).unwrap_or(1);
+        Some((model, slots))
     }
 
     /// Why the next call to this agent's model must not happen.

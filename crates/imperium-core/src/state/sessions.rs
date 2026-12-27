@@ -19,7 +19,8 @@ impl DaemonState {
         let mut counts = (0, 0);
         for session in sessions.values() {
             if session.status().0 == SessionStatus::Working {
-                if session.is_background() {
+                // An unattended turn is not the user's work.
+                if session.is_background() || !session.turn_priority().is_user() {
                     counts.1 += 1;
                 } else {
                     counts.0 += 1;

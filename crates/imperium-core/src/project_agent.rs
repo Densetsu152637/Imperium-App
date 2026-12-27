@@ -1212,10 +1212,10 @@ fn dispatch(
                 Some(agent_id) if daemon.initiative().is_initiative_session(&id) => {
                     let message_id = agent.reserve_message_id();
                     daemon.initiative().register_report(agent_id, &message_id);
-                    let _ = agent.send_as(message_id, message);
+                    let _ = agent.send_unattended_as(message_id, message);
                 }
                 _ => {
-                    let _ = agent.send(message);
+                    let _ = agent.send_unattended(message);
                 }
             }
         }

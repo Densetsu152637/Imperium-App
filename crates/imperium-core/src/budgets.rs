@@ -1063,6 +1063,24 @@ impl imperium_engine::BudgetGate for CallGate {
         }
     }
 
+    fn reserve(
+        &self,
+        spec: &str,
+        prompt_tokens: u64,
+        max_tokens: Option<u32>,
+    ) -> Result<imperium_engine::Reservation, String> {
+        let Some(state) = self.state.upgrade() else {
+            return Err("the daemon is stopping".to_string());
+        };
+        crate::cloud::caps::reserve(&state, &self.session_id, spec, prompt_tokens, max_tokens)
+    }
+
+    fn release(&self, hold: u64, charged_micro: Option<i64>) {
+        if let Some(state) = self.state.upgrade() {
+            crate::cloud::caps::release(&state, hold, charged_micro);
+        }
+    }
+
     fn record_charge(&self, spec: &str, cost: Option<f64>, currency: Option<&str>) -> bool {
         let Some(state) = self.state.upgrade() else {
             return false;
