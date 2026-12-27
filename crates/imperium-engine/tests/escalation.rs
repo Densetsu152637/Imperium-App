@@ -155,6 +155,8 @@ struct Scenario {
     access: &'static str,
     /// The weak model is a local one, served by a fake runtime.
     weak_local: bool,
+    /// The weak model is a local one placed on a paired worker: its row says `local = false`.
+    weak_pooled: bool,
     gate: Gate,
     /// The session runs an initiative turn.
     initiative: bool,
@@ -189,6 +191,9 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
     let row = |id: &str, spec: &str, endpoint: &Endpoint, tier, local: bool| {
         let mut model = model(spec, endpoint);
         model.local = local;
+        if scenario.weak_pooled && id == "weak" {
+            model.kind = "pool-local".into();
+        }
         CatalogModel {
             id: id.into(),
             model,
@@ -350,6 +355,24 @@ async fn an_unsure_local_model_is_never_retried_on_a_hosted_one() {
         attempts: 1,
         access: "read",
         weak_local: true,
+        ..Scenario::default()
+    })
+    .await;
+    assert_eq!((weak, strong), (1, 0), "{notices:?}");
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("is hosted, so it is not retried")),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unsure_model_placed_on_a_worker_is_never_retried_on_a_hosted_one() {
+    let (weak, strong, notices) = run(Scenario {
+        attempts: 1,
+        access: "read",
+        weak_pooled: true,
         ..Scenario::default()
     })
     .await;

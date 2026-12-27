@@ -199,10 +199,8 @@ impl ToolProvider for InitiativeTools {
                         .ok_or_else(|| "no such suggestion".to_string())?;
                     // Text other people wrote on a forge does not reach a later turn that can
                     // still start work. A review that was shown it starts nothing anyway.
-                    if book.suggested_from_forge(&self.agent_id, &id)
-                        && !book.forge_shown(&self.agent_id)
-                        && crate::initiative::initiative_turn(&daemon, &self.agent_id)
-                    {
+                    let initiative = crate::initiative::initiative_turn(&daemon, &self.agent_id);
+                    if book.withheld_from(&self.agent_id, &id, initiative) {
                         return Err(
                             "this suggestion was written from issues or pull requests, so it is \
                              not read in an initiative turn: the user starts it"
