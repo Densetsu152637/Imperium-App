@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applyLabelled, authoredPackages, describeHarnessApproval, escapeHidden, splitSummary } from "../src/sessions/harness.ts";
+import { applyLabelled, authoredPackages, describeHarnessApproval, escapeHidden, replayNotes, splitSummary } from "../src/sessions/harness.ts";
 
 test("hidden and control characters are escaped, line breaks and tabs are kept", () => {
   assert.equal(escapeHidden("a\u001b[2Jb\u202Ec\r\n\td"), "a\\u{1b}[2Jb\\u{202e}c\\u{d}\n\td");
@@ -40,4 +40,9 @@ test("a labelled main conversation is remembered with where to fork, until decla
   assert.equal(applyLabelled(labelled, { type: "conversation_labelled", conversation: 1 }, []), labelled);
   assert.equal(applyLabelled(null, { type: "conversation_labelled", conversation: 7 }, entries), null);
   assert.equal(applyLabelled(labelled, { type: "conversation_declassified" }, entries), null);
+});
+
+test("a replay says whether it diverged and how much was redacted", () => {
+  const notes = replayNotes({ ok: false, diverged: ["model", "2"], redacted: 3, error: null, events_omitted: 0 });
+  assert.deepEqual(notes, ["The turn did not replay as recorded.", "Diverged at model / 2.", "Redacted bodies: 3."]);
 });

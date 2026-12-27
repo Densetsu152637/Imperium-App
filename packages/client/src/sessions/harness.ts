@@ -68,3 +68,19 @@ export function applyLabelled(
   if (rootEvent.type !== "conversation_labelled" || rootEvent.conversation !== MAIN_CONVERSATION || labelled) return labelled;
   return { before: entries.findLast((entry) => entry.kind === "user")?.event ?? null };
 }
+
+/** What a replayed turn says went differently or was withheld, one line each. */
+export function replayNotes(result: {
+  ok: boolean;
+  diverged: string[];
+  redacted: number;
+  error: string | null;
+  events_omitted: number;
+}): string[] {
+  const notes = [result.ok ? "The turn went as it was recorded." : "The turn did not replay as recorded."];
+  if (result.diverged.length > 0) notes.push(`Diverged at ${escapeHidden(result.diverged.join(" / "))}.`);
+  if (result.error) notes.push(escapeHidden(result.error));
+  notes.push(`Redacted bodies: ${result.redacted}.`);
+  if (result.events_omitted > 0) notes.push(`${result.events_omitted} later events are not shown.`);
+  return notes;
+}

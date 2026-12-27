@@ -73,3 +73,7 @@ A request to run a harness with the agent's own tools shows its first line after
 ## Labelled conversation
 
 After a turn read secret data the session shows a warning banner above the transcript naming three ways on: a local model, "Declassify…" (installed desktop app only; a native dialog, Cancel or closing it keeps the labels) and "Fork before the first labelled message". After declassifying, the banner goes and stays gone after a restart.
+
+## Harness source and tape replay
+
+A session that runs a Ratio harness has a "Harness source and replay" button. Its dialog lists the package's files as plain text; "Recorded turn" plus "Replay" shows whether the turn went as recorded, where it diverged, the redacted count, and the events one at a time with Previous and Next. An older daemon or a turn with no tape shows a line of text in the dialog, never an error dialog. There is no live position in the source.
