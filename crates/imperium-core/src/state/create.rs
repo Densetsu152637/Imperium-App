@@ -528,6 +528,8 @@ impl DaemonState {
             );
             return;
         }
+        // Read before the lock below: it takes the agents' own locks.
+        let agent = self.agent_card(session, request_id, Vec::new());
         // Held while the card is queued: archiving and deleting take the session out of this map
         // and then take its cards back, so a card is either taken back there or not queued at all.
         let live = self
@@ -543,7 +545,7 @@ impl DaemonState {
             return;
         }
         let summary = format!("{tool} in session {}: {summary}", session.id());
-        let (card, answer) = match self.agent_card(session, request_id, Vec::new()) {
+        let (card, answer) = match agent {
             Some(card) => {
                 let expires_in = card.expires_in;
                 let queued = self.approvals.request_for_agent(

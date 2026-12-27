@@ -132,7 +132,10 @@ impl Connection {
                         ));
                     }
                     // What is said with a decline reaches the model: the user's own words.
-                    if let Some(comment) = params.comment.filter(|_| !params.approve) {
+                    if let Some(comment) = params
+                        .comment
+                        .filter(|comment| !params.approve && !comment.trim().is_empty())
+                    {
                         self.user_only_widening(true, "comment on a declined request")?;
                         self.state.approvals().set_comment(params.id, comment);
                     }
