@@ -15,7 +15,7 @@ import { RpcFailure } from "./fake-daemon.ts";
 import { expect, test } from "./fixtures.ts";
 import { choose, openApp } from "./journeys/journey.ts";
 import { TOUR_STEPS } from "../src/tour/tourSteps.ts";
-import { CONFIG_SECTIONS, SECTION_PANES, SETTINGS_PAGES, SETTINGS_SECTIONS, paneOf } from "../src/settings/sections.ts";
+import { CONFIG_SECTIONS, SECTION_PANES, SETTINGS_PAGES, paneOf } from "../src/settings/sections.ts";
 
 test.use({ viewport: { width: 1440, height: 900 }, store: { layout: { environment: "env-demo", session: "s1" } } });
 

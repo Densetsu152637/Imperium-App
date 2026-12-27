@@ -13,7 +13,7 @@ import type {
 } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { attachedToken, callGated } from "../daemon/userCall";
-import { candidateState } from "./harnessCandidates";
+import { candidateState } from "./harnessScores.ts";
 import { HarnessPromotions } from "./HarnessPromotions";
 import { HarnessReview } from "./HarnessReview";
 

@@ -84,7 +84,7 @@ test("pair, pair back, pause and revoke one direction", async ({ page, daemon })
   await page.getByRole("button", { name: "Stop taking work", exact: true }).click();
   await expect(tower.getByRole("button", { name: "Stop taking work from it" })).toHaveCount(0);
   await expect(tower.getByRole("button", { name: "Stop sending work to it" })).toBeVisible();
-  await expectAccessible(page);
+  await expectAccessible(page, "the machine pool");
 });
 
 test("a daemon without the pool gets the reason and no controls", async ({ page }) => {

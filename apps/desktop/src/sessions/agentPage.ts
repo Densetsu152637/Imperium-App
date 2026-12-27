@@ -34,7 +34,7 @@ type Caller = { call<Result>(method: string, params?: unknown): Promise<Result> 
 export type AgentRef = { environment_id: string; agent_id: string };
 
 export const pauseAgent = (caller: Caller, agent: AgentRef): Promise<string[]> =>
-  caller.call<AgentPauseResult>("environments.agent_pause", agent).then((result) => result.stopped);
+  caller.call<AgentPauseResult>("environments.agent_pause", agent).then((result) => result.stopped ?? []);
 
 export const resumeAgent = (caller: Caller, agent: AgentRef) => caller.call("environments.agent_resume", agent);
 

@@ -3,7 +3,7 @@
 
 import { RecordingIndicator } from "../../components/RecordingIndicator";
 import { PoolBadge } from "../../pool/PoolBadge";
-import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
+import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
 

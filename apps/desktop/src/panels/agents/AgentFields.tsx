@@ -5,7 +5,7 @@
 import type { Initiative, ToolAccess } from "@imperium/protocol";
 import { Field, Notice, Select, type SelectOption } from "@imperium/ui";
 
-import { DONT_ASK_MODE, PERMISSION_MODES, permissionModeLabel } from "../../settings/permissionModes.ts";
+import { PERMISSION_MODES, permissionModeLabel } from "../../settings/permissionModes.ts";
 import { INITIATIVE_OPTIONS } from "../../sessions/agents.ts";
 import { type AgentDraft, MAX_EXPIRY_MINUTES, folderWarning, pickerRows, togglePicked } from "../../sessions/agentForm.ts";
 
@@ -25,11 +25,10 @@ const follow = (inForce: string | undefined): SelectOption => ({
   description: "Changes with the setting, from the agent's next start",
 });
 
-export function modeOptions(global: string | null, value: string): SelectOption[] {
+export function modeOptions(global: string | null): SelectOption[] {
   return [
     follow(global ? permissionModeLabel(global) : undefined),
     ...PERMISSION_MODES.map((mode) => ({ ...mode })),
-    ...(value === DONT_ASK_MODE.value ? [{ ...DONT_ASK_MODE }] : []),
   ];
 }
 
@@ -57,7 +56,7 @@ export function RunSettingsFields({
         />
       </Field>
       <Field label="Permission mode" hint="The environment's own rules and safety checks still apply.">
-        <Select value={draft.mode} options={modeOptions(global.mode, draft.mode)} onChange={(mode) => onDraft({ ...draft, mode })} />
+        <Select value={draft.mode} options={modeOptions(global.mode)} onChange={(mode) => onDraft({ ...draft, mode })} />
       </Field>
       <Field label="Effort" hint="How hard a model that can reason thinks before answering.">
         <Select value={draft.effort} options={effortOptions(global.effort)} onChange={(effort) => onDraft({ ...draft, effort })} />

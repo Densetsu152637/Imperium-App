@@ -5,7 +5,7 @@
 // thought's text values are React text children, never Markdown, links or HTML.
 
 import type { HarnessEvidenceResult } from "@imperium/protocol";
-import { scoreText } from "./harnessCandidates";
+import { scoreText } from "./harnessScores.ts";
 
 export function HarnessReview({ evidence, onPromote }: { evidence: HarnessEvidenceResult; onPromote: () => void }) {
   const changes = evidence.behavior_diff ?? [];

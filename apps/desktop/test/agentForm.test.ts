@@ -33,7 +33,7 @@ test("initiative, mode, effort and a first task are set while creating", () => {
 });
 
 test("mode and effort offer to follow the global setting and name the value in force", () => {
-  assert.equal(modeOptions("default", "")[0]?.label, "Follow the global setting (Ask by rules)");
+  assert.equal(modeOptions("default")[0]?.label, "Follow the global setting (Ask by rules)");
   assert.equal(effortOptions("medium")[0]?.label, "Follow the global setting (Medium effort)");
   const draft = { ...agentDraftOf({ ...saved, permission_mode: "plan", effort: "low" }), mode: "", effort: "" };
   const { params } = agentSaveCall(draft, { ...saved, permission_mode: "plan", effort: "low" });
