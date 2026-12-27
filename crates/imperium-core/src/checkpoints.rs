@@ -1424,6 +1424,9 @@ pub(crate) fn rewind(
             params.checkpoint
         ));
     }
+    if conversation && let Some(why) = state.handover_rewind_refusal(id, record.journal_offset) {
+        return Err(why.into());
+    }
     let mut result = SessionRewindResult::default();
     if files {
         let (undo, restored, removed) = checkpoints.rewind_files(&record)?;

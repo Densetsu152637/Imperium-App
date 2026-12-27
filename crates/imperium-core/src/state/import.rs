@@ -67,25 +67,7 @@ impl DaemonState {
         let sessions = self.data_dir().join("sessions");
         std::fs::create_dir_all(&sessions)?;
         let journal = self.journal_path(id);
-        for (name, content) in &bundle.files {
-            let path = match name.split_once('/') {
-                Some(("agents", file)) => imperium_engine::agents_dir(&journal).join(file),
-                Some(("artefacts", file)) => {
-                    crate::attachments::store_dir(self.data_dir(), id).join(file)
-                }
-                _ => match name.as_str() {
-                    "journal.jsonl" => journal.clone(),
-                    "conversation.json" => imperium_engine::messages_path(&journal),
-                    "turns.jsonl" => imperium_engine::turns_path(&journal),
-                    // Nothing else has a place here.
-                    _ => continue,
-                },
-            };
-            if let Some(folder) = path.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            std::fs::write(path, content)?;
-        }
+        self.write_bundle_files(id, bundle)?;
         let title: String = bundle
             .manifest
             .title
@@ -113,6 +95,31 @@ impl DaemonState {
         self.remember_archived(id, &meta, &journal);
         if let Some(summary) = self.archived_map().get(id).cloned() {
             self.announce(SESSION_UPDATED, &summary);
+        }
+        Ok(())
+    }
+
+    /// Writes a checked bundle's files where session `id` keeps them.
+    pub(super) fn write_bundle_files(&self, id: &str, bundle: &Checked) -> std::io::Result<()> {
+        let journal = self.journal_path(id);
+        for (name, content) in &bundle.files {
+            let path = match name.split_once('/') {
+                Some(("agents", file)) => imperium_engine::agents_dir(&journal).join(file),
+                Some(("artefacts", file)) => {
+                    crate::attachments::store_dir(self.data_dir(), id).join(file)
+                }
+                _ => match name.as_str() {
+                    "journal.jsonl" => journal.clone(),
+                    "conversation.json" => imperium_engine::messages_path(&journal),
+                    "turns.jsonl" => imperium_engine::turns_path(&journal),
+                    // Nothing else has a place here.
+                    _ => continue,
+                },
+            };
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::write(path, content)?;
         }
         Ok(())
     }

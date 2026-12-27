@@ -226,7 +226,10 @@ impl Connection {
     /// [`REMOTE_USER_METHODS`]), applied before its params are read. Other methods pass.
     pub(super) fn method_gate(&self, method: &str) -> Result<(), ErrorObject> {
         let what = format!("call {method}");
-        if USER_ONLY_METHODS.contains(&method) {
+        // Nobody is "the user" on a server: its operator settles hand-overs from its own shell.
+        if method == "handover.decide" && self.on_server() {
+            self.operator_gate()
+        } else if USER_ONLY_METHODS.contains(&method) {
             self.user_only(&what)
         } else if WIDENING_METHODS.contains(&method) {
             self.user_only_widening(false, &what)
@@ -234,6 +237,23 @@ impl Connection {
             self.bundle_gate(&what)
         } else {
             Ok(())
+        }
+    }
+
+    /// `handover.decide` on a server: the operator's local or SSH shell, never a remote token, a
+    /// phone, a forwarded socket or a process an agent ran.
+    fn operator_gate(&self) -> Result<(), ErrorObject> {
+        let operator = self.allowed.is_none()
+            && !self.remote_tls
+            && self
+                .peer
+                .is_some_and(|(pid, at)| crate::peer::may_operate(pid, at));
+        if operator {
+            Ok(())
+        } else {
+            Err(forbidden(
+                "only this server's operator, in the server's own shell, may settle a hand-over",
+            ))
         }
     }
 

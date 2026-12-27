@@ -1,7 +1,7 @@
 //! `imperium session`: manage sessions and prepare approvals.
 
 use clap::Subcommand;
-use imperium_protocol::methods::SessionBundleParams;
+use imperium_protocol::methods::{HandoverParams, SessionBundleParams};
 
 use std::path::PathBuf;
 
@@ -189,9 +189,29 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             session_id,
             environment,
         } => session::fork(session_id, &environment),
-        SessionCommand::ContinueOn { .. } | SessionCommand::BringBack { .. } => {
-            super::not_available("session")
+        SessionCommand::ContinueOn {
+            target,
+            session_id,
+            env,
+            model,
+            no_files,
+            yes,
+        } => {
+            // Project files are not sent yet, with or without the flag.
+            let _ = no_files;
+            session::handover::continue_on(
+                HandoverParams {
+                    session_id,
+                    remote: Some(target),
+                    environment_id: env,
+                    model,
+                    token: None,
+                    files: false,
+                },
+                yes,
+            )
         }
+        SessionCommand::BringBack { session_id } => session::handover::bring_back(session_id),
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

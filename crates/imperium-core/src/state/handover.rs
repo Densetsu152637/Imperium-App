@@ -12,6 +12,13 @@ use super::branch::BranchRequest;
 use super::protect::HANDOVER_DIR;
 use crate::handover::{Ended, Far, Loaded, Marker, Record, State, load, restored, save};
 
+/// The calls another computer makes about a session it hands to this one.
+#[cfg(feature = "handover")]
+mod far;
+/// What this daemon does to hand one of its own sessions over and back.
+#[cfg(feature = "handover")]
+mod home;
+
 const MARKER: &str = "marker.json";
 /// The sessions frozen by a detected restore, until the user decided about each.
 const RESTORED: &str = "restored.json";
@@ -42,6 +49,31 @@ impl DaemonState {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(_) => Vec::new(),
         }
+    }
+
+    /// Why the conversation of `id` cannot be rewound to the point `journal_bytes` into its
+    /// journal, if a hand-over is the reason.
+    pub(crate) fn handover_rewind_refusal(
+        &self,
+        id: &str,
+        journal_bytes: u64,
+    ) -> Option<&'static str> {
+        if !plain(id) {
+            return None;
+        }
+        let Loaded::Record(record) = load(&self.record_path(id)) else {
+            return None;
+        };
+        let far = matches!(record.state, State::Far(_));
+        let path = self
+            .paths
+            .data_dir()
+            .join("sessions")
+            .join(format!("{id}.jsonl"));
+        let Ok((journal, _)) = imperium_engine::journal_bytes(&path) else {
+            return Some("the journal cannot be read, so the point cannot be checked");
+        };
+        rewind_refusal(far, record.events, &journal, journal_bytes)
     }
 
     /// Why nothing may be added to session `id` here, if so.
@@ -192,7 +224,15 @@ impl DaemonState {
     /// Continues a session that runs elsewhere as a branch with a new id, owned here. On the far
     /// side the copy gets the tombstone `kept`; at home the record stays as it is.
     pub(crate) fn keep_handed_over(&self, id: &str) -> Result<String, String> {
-        if self.handover_refusal(id).is_none() {
+        // A session handed to this computer is kept while it runs too: its home may be gone.
+        let handed_here = matches!(
+            load(&self.record_path(id)),
+            Loaded::Record(Record {
+                state: State::Far(Far::Active | Far::Frozen),
+                ..
+            })
+        );
+        if !handed_here && self.handover_refusal(id).is_none() {
             return Err("this session runs here; there is nothing to keep".into());
         }
         let Loaded::Record(mut record) = load(&self.record_path(id)) else {
@@ -243,7 +283,6 @@ impl DaemonState {
     /// Starts handing session `id` to `peer`: it freezes. Refused for a scheduled or workflow
     /// run, and where the marker cannot be kept twice.
     #[cfg(any(test, feature = "handover"))]
-    #[cfg_attr(not(test), expect(dead_code, reason = "the transport calls it"))]
     pub(crate) fn begin_handover(&self, id: &str, peer: &str) -> Result<(), String> {
         use crate::handover::{Epoch, Home, VERSION};
 
@@ -301,9 +340,46 @@ fn write_flushed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&partial, path)
 }
 
+/// On the computer the session was handed to, nothing at or below the hand-over point can be
+/// rewound to. At home, no turn that ran elsewhere can.
+fn rewind_refusal(
+    far: bool,
+    handed_events: u64,
+    journal: &[u8],
+    journal_bytes: u64,
+) -> Option<&'static str> {
+    let at = usize::try_from(journal_bytes)
+        .unwrap_or(usize::MAX)
+        .min(journal.len());
+    let (before, after) = journal.split_at(at);
+    if far {
+        let lines = before.iter().filter(|byte| **byte == b'\n').count() as u64;
+        return (lines <= handed_events).then_some(
+            "this point is at or before the hand-over: rewind it on the computer it came from",
+        );
+    }
+    let next = after
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    serde_json::from_slice::<serde_json::Value>(next)
+        .is_ok_and(|line| !line["handover"].is_null())
+        .then_some("that turn ran on another computer, and its files are not here to rewind with")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewind_across_a_hand_over_is_refused() {
+        let journal = b"{}\n{}\n{\"handover\":{\"epoch\":1}}\n";
+        assert!(rewind_refusal(true, 2, journal, 3).is_some());
+        assert!(rewind_refusal(true, 2, journal, 6).is_some());
+        assert!(rewind_refusal(true, 2, journal, journal.len() as u64).is_none());
+        assert!(rewind_refusal(false, 2, journal, 6).is_some());
+        assert!(rewind_refusal(false, 2, journal, 3).is_none());
+    }
     use crate::handover::{Epoch, Home, VERSION};
 
     fn daemon(home: &Path) -> std::sync::Arc<DaemonState> {

@@ -118,6 +118,8 @@ pub struct ModelRuntime {
     gate: Option<Arc<dyn crate::BudgetGate>>,
     clients: ChatClients,
     http: reqwest::Client,
+    /// How calls to models not on this computer are filtered and recorded.
+    hosted: Arc<crate::hosted::Hosted>,
     local: Option<Arc<dyn LocalModels>>,
     /// The session's cap on one model's concurrent Ratio calls, made when a turn first uses
     /// the model.
@@ -137,6 +139,13 @@ impl ModelRuntime {
         self
     }
 
+    /// Filters and records the calls to hosted models with `hosted`.
+    #[must_use]
+    pub(crate) fn hosted(mut self, hosted: Arc<crate::hosted::Hosted>) -> Self {
+        self.hosted = hosted;
+        self
+    }
+
     /// A runtime that builds clients with `clients` over `http`, and runs local models on
     /// `local` (none: a local model's call fails).
     pub fn new(
@@ -146,6 +155,7 @@ impl ModelRuntime {
     ) -> Self {
         ModelRuntime {
             gate: None,
+            hosted: Arc::default(),
             clients,
             http,
             local,
@@ -171,7 +181,9 @@ impl ModelRuntime {
                 &model.kind,
                 model.endpoint.clone(),
             )?;
-            // Every call of a session gets its client here, so none can skip the hold.
+            // Every call of a session gets its client here, so none can skip the filter or
+            // the hold.
+            let client = crate::hosted::filtered(client, &model.spec, Arc::clone(&self.hosted));
             let client = crate::capped::capped(client, self.gate.as_ref(), &model.spec);
             return Ok(CallTicket {
                 client,
@@ -354,16 +366,7 @@ impl ModelRuntime {
         if model.local {
             return None;
         }
-        if is_vllm(model) {
-            return imperium_models::vllm_token_count(&model.endpoint, &model.model, text).await;
-        }
-        let client = endpoint::client(
-            &self.clients,
-            &self.http,
-            &model.kind,
-            model.endpoint.clone(),
-        )
-        .ok()?;
+        let client = self.endpoint_client(model).ok()?;
         client.tokenizer()?.count_tokens(text).await.ok()
     }
 
@@ -390,12 +393,17 @@ impl ModelRuntime {
         &self,
         model: &ResolvedModel,
     ) -> Result<Arc<dyn ChatClient>, CallError> {
-        endpoint::client(
+        let client = endpoint::client(
             &self.clients,
             &self.http,
             &model.kind,
             model.endpoint.clone(),
-        )
+        )?;
+        if model.local {
+            return Ok(client);
+        }
+        let hosted = Arc::clone(&self.hosted);
+        Ok(crate::hosted::filtered(client, &model.spec, hosted))
     }
 
     /// The most tokens one reply of a local `model` may generate; `None` for an endpoint and for

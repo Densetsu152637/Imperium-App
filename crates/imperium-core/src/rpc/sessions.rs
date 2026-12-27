@@ -1500,6 +1500,30 @@ impl Connection {
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
                     let spec = model.spec.clone();
+                    // A hosted model picked for a session that is local now is first shown
+                    // what would leave, and the pick carries that preview's token.
+                    let preview = state
+                        .hosted_pick(&session, &model)
+                        .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error))?;
+                    if params.dry_run {
+                        return Ok(SessionControlResult {
+                            hosted_preview: preview,
+                            sent: state.hosted_sent(session.id()),
+                            ..SessionControlResult::default()
+                        });
+                    }
+                    if let Some(preview) = preview
+                        && params.preview_token.as_deref() != Some(preview.token.as_str())
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!(
+                                "switching this local session to the hosted model {spec} needs \
+                                 its preview first (again, if the conversation changed since): \
+                                 pick it in the desktop app or with /model in the CLI"
+                            ),
+                        ));
+                    }
                     let switched = if params.summarize_with_previous {
                         session.set_model_summarizing(model).await
                     } else {
@@ -1635,6 +1659,7 @@ impl Connection {
                     effort_sent: state.effort_sent(&session),
                     model: session.model(),
                     context: Some(context),
+                    sent: state.hosted_sent(session.id()),
                     ..SessionControlResult::default()
                 },
                 None => SessionControlResult::default(),

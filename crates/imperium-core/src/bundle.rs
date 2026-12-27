@@ -47,6 +47,16 @@ const BINARY: &str = "binary";
 
 const MANIFEST: &str = "manifest.json";
 
+/// The entry that makes a bundle of the `since` form: it holds only the events after the first
+/// `events` of the bundle whose hash is `base_sha256`.
+pub(crate) const SINCE: &str = "since.json";
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Since {
+    pub(crate) events: u64,
+    pub(crate) base_sha256: String,
+}
+
 /// What a bundle and the folder of bundles may hold.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
@@ -171,6 +181,21 @@ impl DaemonState {
         bundle(self, params, LIMITS)
     }
 
+    /// The `since` form of a bundle: what came after `base`. No preview is needed: the caller
+    /// sends it back to the computer the base came from.
+    pub(crate) fn bundle_since(&self, id: &str, base: &Since) -> Result<BundleFile, BundleError> {
+        let options = RedactionOptions::default();
+        let since = usize::try_from(base.events).unwrap_or(usize::MAX);
+        let artefacts = artefacts::collect(self, id, &[], LIMITS.bundle_bytes)?;
+        let (session, scan) = redaction::redact_since(self, id, artefacts, &options, false, since)?;
+        let stem = crate::export::slug(&session.title, id);
+        let created_at = redaction::summary_of(self, id).and_then(|summary| summary.created_at);
+        let extra = Entry::new(SINCE, TEXT, serde_json::to_vec(base)?);
+        let (_, entries) = entries(id, created_at, session, Some(extra))?;
+        let _changing = self.bundles.folder();
+        publish(&self.exports(LIMITS), &scan, &stem, &entries)
+    }
+
     /// `session.bundle_read`.
     pub(crate) fn read_bundle(
         &self,
@@ -243,7 +268,7 @@ fn bundle(
     let report = session.report.clone();
     let stem = crate::export::slug(&session.title, id);
     let created_at = redaction::summary_of(state, id).and_then(|summary| summary.created_at);
-    let (manifest, entries) = entries(id, created_at, session)?;
+    let (manifest, entries) = entries(id, created_at, session, None)?;
     let _changing = state.bundles.folder();
     let file = publish(&state.exports(limits), &scan, &stem, &entries)?;
     Ok(SessionBundleResult {
@@ -258,6 +283,7 @@ fn entries(
     id: &str,
     created_at: Option<u64>,
     session: RedactedSession,
+    extra: Option<Entry>,
 ) -> Result<(BundleManifest, Vec<Entry>), BundleError> {
     let binary: BTreeSet<&str> = session
         .report
@@ -302,6 +328,8 @@ fn entries(
         };
         entries.push(Entry::new(format!("artefacts/{name}"), kind, bytes));
     }
+
+    entries.extend(extra);
 
     let mut redaction = session.report;
     // For the user's eyes only: they name the user's own secrets and quote the session.

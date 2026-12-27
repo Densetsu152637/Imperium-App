@@ -6,7 +6,9 @@
 // all usage) has passed an alert threshold.
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { useConfirm } from "@imperium/ui";
 import type {
+  HostedPreview,
   BudgetStatus,
   LocalModelRow,
   ModelRow,
@@ -82,7 +84,7 @@ export type SessionPanelProps = {
   /** Opens the model dialog's Local models page. */
   onOpenLocalModels?: () => void;
   /** Switches the session's model; resolves with the daemon's answer, rejects with its reason. */
-  onSetModel: (model: string) => Promise<SessionControlResult>;
+  onSetModel: (model: string, ask?: (preview: HostedPreview) => Promise<boolean>) => Promise<SessionControlResult>;
   /** Sets the session's reasoning effort; rejects with the daemon's reason. */
   onSetEffort?: (effort: Effort) => Promise<SessionControlResult>;
   /** Switches the session between chat and code; rejects with the daemon's reason. */
@@ -184,8 +186,20 @@ export function SessionPanel(props: SessionPanelProps) {
   const wait = stopped ? null : described;
   useSessionStopShortcut(settings.shortcuts, { stopped, stoppable, archived, onStop });
 
+  const [hostedDialog, confirm] = useConfirm();
+  // Provider and model names are text in the dialog, never markup.
+  const askHosted = (preview: HostedPreview) =>
+    confirm({
+      title: `Hosted: ${preview.provider}`,
+      message: preview.lines.join("\n"),
+      confirmLabel: `Use ${preview.model}`,
+      cancelLabel: "Stay local",
+    });
+  const picking = { ...props, onSetModel: (model: string) => props.onSetModel(model, askHosted) };
+
   return (
     <div className="session">
+      {hostedDialog}
       <SessionHeader {...props} {...{ stoppable, stopped, stopKeys }} />
 
       <SessionNotes {...props} archived={archived} />
@@ -217,7 +231,7 @@ export function SessionPanel(props: SessionPanelProps) {
         client={client}
       />
 
-      <SessionTranscript {...props} {...{ items, conversation, rendered, archived, wait, stoppable }} />
+      <SessionTranscript {...picking} {...{ items, conversation, rendered, archived, wait, stoppable }} />
       <JumpToLatest follow={follow} />
       <CommentLayer sessionId={sessionId} container={conversation} />
 
@@ -241,7 +255,7 @@ export function SessionPanel(props: SessionPanelProps) {
         offline={offline}
       />
 
-      <SessionFooter {...props} {...{ archived, drawer, drawerId, toggle, sum, onCommand }} />
+      <SessionFooter {...picking} {...{ archived, drawer, drawerId, toggle, sum, onCommand }} />
     </div>
   );
 }
