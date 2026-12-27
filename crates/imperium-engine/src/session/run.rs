@@ -96,6 +96,7 @@ pub(super) async fn run(
         return session_ended(&shared, &settings.id, "closed");
     };
     let messages_path = crate::journal::messages_path(&settings.journal_path);
+    let end_cut_off = restart.end_cut_off;
     // A turn a stop halted before the restart goes on once the session is resumed, and one the
     // restart cut off as it ran goes on at once, from the last round it kept.
     let mut held = settings.resume
@@ -122,6 +123,7 @@ pub(super) async fn run(
     held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     if settings.resume
         && !held
+        && !end_cut_off
         && let Err(reason) = idle.resume_ratio_turn(&mut root).await
     {
         return session_ended(&shared, &settings.id, reason);
@@ -445,6 +447,7 @@ fn restore_root(
         running,
         conversation,
         fallback,
+        end_cut_off,
     } = restart;
     if let Some(message) = fallback {
         shared
@@ -489,6 +492,7 @@ fn restore_root(
             .with_history(super::recover::continued_so_far);
         program = shared.emitter.with_history(super::recover::ran_program);
         if cut_off == CutOff::Running
+            && !end_cut_off
             && !answered
             && !program
             && before < super::recover::MAX_CONTINUES
@@ -515,7 +519,7 @@ fn restore_root(
             }
         } else {
             // The turn ended (or is not taken up again): its rounds are the conversation now.
-            again = cut_off == CutOff::Running && !answered;
+            again = cut_off == CutOff::Running && !answered && !end_cut_off;
             unsaved = true;
             shared.controls.set_turn_message(None);
         }

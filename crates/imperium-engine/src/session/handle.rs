@@ -142,6 +142,10 @@ impl Session {
         } else {
             Restart::default()
         };
+        let restart = Restart {
+            end_cut_off: options.end_cut_off,
+            ..restart
+        };
         let inboxes = Arc::new(Inboxes::new(
             Arc::clone(&emitter),
             &history.lock(),

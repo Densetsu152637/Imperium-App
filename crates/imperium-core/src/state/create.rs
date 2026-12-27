@@ -2210,6 +2210,8 @@ impl DaemonState {
                 },
             },
             imperium_engine::SessionOptions {
+                // A scheduled run's session opened again: its run, budget and time limit are over.
+                end_cut_off: !scheduled && placement.marks.schedule.is_some(),
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
                 queue_store: options.queue_store,
