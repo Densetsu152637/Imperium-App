@@ -4143,3 +4143,45 @@ async fn code_mode_off_changes_nothing_and_on_shows_the_tool() {
     let prompt = on["system_prompt"].as_str().unwrap();
     assert!(prompt.contains("write a run_script program"), "{prompt}");
 }
+/// The two arms of an escalation comparison over three tasks differ only by `--escalation`, and
+/// the user's own `[escalation]` config binds neither of them.
+#[tokio::test]
+async fn escalation_arms_differ_only_by_the_flag_and_config_never_binds() {
+    let daemon = Daemon::start("[escalation]\nprofile = \"consul\"\n").await;
+    for task in [
+        "Find the failing test.",
+        "Read the parser.",
+        "Name the bug.",
+    ] {
+        let mut arms = Vec::new();
+        for package in ["std:default", "std:consul_escalation"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let (url, _seen) = endpoint(vec![text_body("Done.")]).await;
+            let outcome = daemon
+                .run(&run_args(
+                    task,
+                    workspace.path(),
+                    &url,
+                    &[
+                        "--json",
+                        "--context-tokens",
+                        "32768",
+                        "--escalation",
+                        package,
+                    ],
+                ))
+                .await;
+            assert_eq!(outcome.code, 0, "{:#}", outcome.json);
+            arms.push(outcome.json);
+        }
+        for arm in &arms {
+            // A run naming no environment is chat: nothing escalates, and the object says so.
+            assert_eq!(arm["escalation"]["enabled"], false, "{arm:#}");
+        }
+        for key in ["prompt_hash", "tools", "final_reply", "exit_reason"] {
+            assert_eq!(arms[0][key], arms[1][key], "{key}");
+        }
+        let told = |arm: &Value| arm["notices"].to_string().matches("work mode only").count();
+        assert_eq!((told(&arms[0]), told(&arms[1])), (0, 1));
+    }
+}

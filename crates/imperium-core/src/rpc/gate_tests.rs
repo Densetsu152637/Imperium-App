@@ -828,6 +828,23 @@ async fn a_person_over_ssh_from_another_machine_gives_an_evaluation_its_options(
     assert_refused(&refused, "a protected folder over SSH");
 }
 
+/// `--escalation` is the user's own call, as binding it in the config is.
+#[tokio::test]
+async fn only_the_users_own_process_lets_an_evaluation_escalate() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut params = eval_params(&folder.path().display().to_string(), None);
+    params["escalation"] = json!(true);
+    {
+        let _machine = pretend(FakeMachine::over_ssh(Some(&["127.0.0.1"])));
+        let refused = call(&mut command(&daemon), "session.eval_create", params.clone()).await;
+        assert_refused(&refused, "escalation from a loopback session");
+    }
+    let _machine = pretend(FakeMachine::over_ssh(REMOTE));
+    let created = call(&mut command(&daemon), "session.eval_create", params).await;
+    assert!(created.is_ok(), "{created:?}");
+}
+
 #[tokio::test]
 async fn an_evaluations_options_are_refused_to_every_other_ssh_session() {
     let daemon = daemon();

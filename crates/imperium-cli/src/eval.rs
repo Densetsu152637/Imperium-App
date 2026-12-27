@@ -16,10 +16,14 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::ValueEnum;
 use imperium_api::{Effort, PermissionMode};
-use imperium_client::Client;
+use imperium_client::{Client, ClientError};
 use imperium_config::Paths;
 use imperium_protocol::PROTOCOL_VERSION;
+use imperium_protocol::escalation::EscalationReport;
 use imperium_protocol::jsonrpc::ErrorObject;
+use imperium_protocol::methods::{
+    ESCALATION_FLAG_PROTOCOL, Method, SessionCreateResult, SessionMode,
+};
 use imperium_protocol::methods::{
     EVAL_COMPLETE_PROTOCOL, EVAL_HARNESS_PROTOCOL, EVAL_PLUGIN_DIRS_PROTOCOL,
     EVAL_SANDBOX_PROTOCOL, EVAL_TAPE_PROTOCOL, EVAL_WORKFLOW_PACK_PROTOCOL, EvalModel,
@@ -425,10 +429,8 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
-    if args.escalation.is_some() || args.fetch_lookup_packs || args.suite.is_some() {
-        anyhow::bail!(
-            "--escalation, --fetch-lookup-packs and --suite are not available in this build"
-        );
+    if args.fetch_lookup_packs || args.suite.is_some() {
+        anyhow::bail!("--fetch-lookup-packs and --suite are not available in this build");
     }
     if matches!(
         args.permission_mode,
@@ -442,6 +444,14 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
     }
     let setup = Setup::new(&args)?;
     let protocol = client.daemon().protocol;
+    // `std:default` is unbound; either value needs a daemon that reads the flag.
+    if args.escalation.is_some() && !reads_escalation_flag(protocol) {
+        bail!(
+            "the daemon speaks protocol {protocol}, but --escalation needs \
+             {ESCALATION_FLAG_PROTOCOL} or later: restart or upgrade the daemon"
+        );
+    }
+    let escalation = args.escalation.as_deref() == Some(CONSUL_ESCALATION);
     if setup.options.workflow_pack_dir.is_some()
         && !imperium_protocol::methods::reads_eval_workflow_pack_dir(protocol)
     {
@@ -595,7 +605,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
             EVAL_HARNESS_PROTOCOL.minor
         );
     }
-    let created = match client.call::<SessionEvalCreate>(params).await {
+    let created = match create(client, params, escalation).await {
         Ok(created) => created,
         Err(imperium_client::ClientError::Rpc(error)) if sandbox_unavailable(&error) => {
             let sandbox = error
@@ -752,9 +762,56 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         "notices": log.notices,
         "endpoint_errors": result.errors,
         "sandbox": result.sandbox,
+        "escalation": escalation_json(escalation, result.harness.is_some(), &log.events),
     });
     let code = if exit_reason == "completed" { 0 } else { 3 };
     Ok(Outcome { json, code })
+}
+
+/// The `--escalation` value that binds the takeover; `std:default` binds nothing.
+const CONSUL_ESCALATION: &str = "std:consul_escalation";
+
+/// Whether the daemon reads `--escalation`; an older one would silently ignore it.
+fn reads_escalation_flag(protocol: imperium_protocol::ProtocolVersion) -> bool {
+    (protocol.major, protocol.minor)
+        >= (
+            ESCALATION_FLAG_PROTOCOL.major,
+            ESCALATION_FLAG_PROTOCOL.minor,
+        )
+}
+
+/// `session.eval_create`, with `escalation` beside the typed params (`EvalOptions` has no field
+/// for it).
+async fn create(
+    client: &mut Client,
+    params: SessionEvalCreateParams,
+    escalation: bool,
+) -> Result<SessionCreateResult, ClientError> {
+    if !escalation {
+        return client.call::<SessionEvalCreate>(params).await;
+    }
+    let mut params =
+        serde_json::to_value(params).map_err(|error| ClientError::Protocol(error.to_string()))?;
+    params["escalation"] = Value::Bool(true);
+    let value = client
+        .call_value(<SessionEvalCreate as Method>::NAME, params)
+        .await?;
+    serde_json::from_value(value).map_err(|error| ClientError::Protocol(error.to_string()))
+}
+
+/// The run's `escalation` object, there whether or not anything was bound. A run with a harness
+/// is in work mode; chat never escalates, so it reports `enabled: false`.
+fn escalation_json(asked: bool, work: bool, events: &[AgentEvent]) -> Value {
+    let mode = if work {
+        SessionMode::Code
+    } else {
+        SessionMode::Chat
+    };
+    json!(EscalationReport::from_events(
+        asked && work,
+        Some(mode),
+        events
+    ))
 }
 
 /// Whether the run asks for something only a daemon with the complete harness evaluation options
@@ -1484,6 +1541,26 @@ fn engine_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_older_than_the_flag_is_refused() {
+        let older = imperium_protocol::ProtocolVersion {
+            major: 0,
+            minor: ESCALATION_FLAG_PROTOCOL.minor - 1,
+        };
+        assert!(!reads_escalation_flag(older));
+        assert!(reads_escalation_flag(PROTOCOL_VERSION));
+    }
+
+    #[test]
+    fn the_escalation_object_is_present_when_nothing_is_bound() {
+        let unbound = escalation_json(false, true, &[]);
+        assert_eq!(unbound["enabled"], false);
+        assert_eq!(unbound["mode"], json!(SessionMode::Code));
+        // Asked for in chat mode: nothing escalates.
+        assert_eq!(escalation_json(true, false, &[])["enabled"], false);
+        assert_eq!(escalation_json(true, true, &[])["enabled"], true);
+    }
 
     #[test]
     fn a_runs_mode_and_harness_must_agree() {

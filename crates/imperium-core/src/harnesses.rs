@@ -840,6 +840,31 @@ pub fn escalation(
     })
 }
 
+/// What `--escalation std:consul_escalation` binds for a headless run: the built-in Consul
+/// profile, all three rejection kinds and a threshold of 2. Nothing of the user's configuration
+/// or agent files counts, so two runs differ only by their flags.
+pub(crate) fn flag_escalation(
+    config_dir: &Path,
+) -> Option<imperium_engine::escalation::EscalationConfig> {
+    use imperium_protocol::session::RejectionKind;
+    let fixed = imperium_config::EscalationSettings {
+        profile: "consul".into(),
+        kinds: [
+            RejectionKind::ApprovalDeclined,
+            RejectionKind::ToolFailed,
+            RejectionKind::CriticRejected,
+        ]
+        .map(|kind| kind.as_str().to_string())
+        .into(),
+        threshold: 2,
+    };
+    let mut config = escalation(&fixed, config_dir)?;
+    // A user's own agent file may not stand in for the built-in one here.
+    let (builtin, _) = profiles(&config_dir.join("no-user-agents"), &[]);
+    config.profiles = builtin;
+    Some(config)
+}
+
 /// What a profile carries that applies only when a session starts (its `model`, its `tools`
 /// and its body), named for the refusal of a mid-session selection; `None` when it has none.
 pub fn start_only(agent: &AgentDef) -> Option<&'static str> {
@@ -1843,6 +1868,29 @@ Take care.
                 .values()
                 .all(|origin| *origin == "user" || *origin == imperium_extensions::BUILTIN_ORIGIN),
             "{origins:?}"
+        );
+    }
+
+    /// `--escalation` binds the built-in Consul whatever the user's own files say.
+    #[test]
+    fn the_escalation_flag_binds_the_built_in_consul_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let agents = home.path().join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("consul.md"),
+            "---\nname: consul\ndescription: mine\nharness: native\n---\nOther.\n",
+        )
+        .unwrap();
+        let config = flag_escalation(home.path()).expect("bound");
+        assert_eq!(config.binding.profile, "consul");
+        assert_eq!(config.binding.kinds.len(), 3);
+        assert_eq!(config.binding.threshold, 2);
+        assert!(
+            config
+                .profiles
+                .iter()
+                .all(|profile| profile.origin == imperium_extensions::BUILTIN_ORIGIN)
         );
     }
 

@@ -62,15 +62,24 @@ impl Connection {
             }
             SessionCreate::NAME => self.dispatch_create_session(c),
             SessionPrepareEnvelope::NAME => self.dispatch_prepare_envelope(c),
-            SessionEvalCreate::NAME => call::<SessionEvalCreate>(c.params.take(), |params| {
-                let (result, events) = self.create_eval_session(params)?;
-                self.eval_sessions.add(&self.state, &result.session_id);
-                *c.subscription = Some(Subscription {
-                    session_id: result.session_id.clone(),
-                    events,
-                });
-                Ok(result)
-            }),
+            SessionEvalCreate::NAME => {
+                // `--escalation` travels beside the typed params (`EvalOptions` has no field).
+                let escalation = c
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("escalation"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                call::<SessionEvalCreate>(c.params.take(), |params| {
+                    let (result, events) = self.create_eval_session(params, escalation)?;
+                    self.eval_sessions.add(&self.state, &result.session_id);
+                    *c.subscription = Some(Subscription {
+                        session_id: result.session_id.clone(),
+                        events,
+                    });
+                    Ok(result)
+                })
+            }
             SessionEvalResult::NAME => {
                 // Refusals answer at once; only the read-back below waits.
                 let found = decode::<SessionEvalResult>(c.params.take()).and_then(|params| {
@@ -1091,9 +1100,14 @@ impl Connection {
     pub(super) fn create_eval_session(
         &self,
         params: SessionEvalCreateParams,
+        escalation: bool,
     ) -> Result<(SessionCreateResult, broadcast::Receiver<AgentEvent>), ErrorObject> {
         self.eval_forbidden()?;
         self.eval_gate(&params)?;
+        // As binding it in the config: the user's own process, never an agent's or a harness's.
+        if escalation && !self.eval_is_the_users() {
+            self.user_only_setting_gate("let a run escalate to Consul")?;
+        }
         // `--sandbox require` with no throwaway sandbox: refused before a session (and so a
         // model call) exists.
         if let Some(refusal) =
@@ -1101,8 +1115,9 @@ impl Connection {
         {
             return Err(refusal);
         }
-        let prepared = crate::eval::Prepared::new(&params.options, false)
+        let mut prepared = crate::eval::Prepared::new(&params.options, false)
             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+        prepared.escalation = escalation;
         let (session, events) = self
             .state
             .create_eval(

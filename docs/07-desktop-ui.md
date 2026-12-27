@@ -3169,3 +3169,9 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## Consul escalation
+
+Settings, Agents has a "Consul escalation" switch that asks before turning on and writes the
+user's own `escalation.*` keys. A takeover's question and hand-back show in the conversation as
+plain-text notices (the takeover and a skip have the daemon's own notices).

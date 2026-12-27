@@ -14,6 +14,13 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
 | 5 | Persist | Restart the daemon (Restart now) and reload the app | Values and sources persist; no row falls back silently |
 
+The "Consul escalation" switch (above the rows, not yet walked)
+
+| # | Intent | Action | Expected visible result |
+| C1 | Turn it on | Tick "Consul escalation" | A confirmation names what a takeover may spend and do, in every permission mode. Cancel writes nothing; "Turn on" sets profile consul, all three kinds and threshold 2 |
+| C2 | See it work | After restarting imperium-core, let a work-mode subagent task be rejected twice | A takeover notice, any question as plain text, and "Consul handed <task> back: <status>"; the task's cancel control stops it. A chat session says once that it does not escalate |
+| C3 | Turn it off | Untick | The profile is unset without a question |
+
 Effects to confirm
 
 - `agents.max_steps` = 3: a turn that needs more stops after 3 model calls with a clear notice; 0 means no cap.
