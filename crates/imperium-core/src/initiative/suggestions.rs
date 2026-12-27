@@ -149,6 +149,12 @@ pub(super) fn prune(suggestions: &mut Vec<WorkSuggestion>, now: u64) {
 
 impl InitiativeBook {
     /// Whether suggestion `id` was written by a review that was shown text from a forge.
+    /// Whether suggestion `id` is kept from a turn of the agent: one written from forge text,
+    /// in an initiative turn that is not the review that read that text.
+    pub(crate) fn withheld_from(&self, agent_id: &str, id: &str, initiative_turn: bool) -> bool {
+        self.suggested_from_forge(agent_id, id) && !self.forge_shown(agent_id) && initiative_turn
+    }
+
     pub(crate) fn suggested_from_forge(&self, agent_id: &str, id: &str) -> bool {
         self.snapshot(agent_id)
             .from_forge

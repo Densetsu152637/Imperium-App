@@ -596,3 +596,34 @@ async fn a_queued_runs_wall_time_is_counted_from_its_turn() {
     .unwrap();
     assert!(header()["started_ms"].as_u64().unwrap() > 1000);
 }
+
+/// What a session wrote into a run's arguments stays on that session's model.
+#[tokio::test]
+async fn a_run_started_from_a_session_takes_its_model() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), true);
+    let mut connection = connect(&state);
+    let parent = rpc(
+        &mut connection,
+        "session.create",
+        json!({"project_dir": project.path(), "model": "fake:other"}),
+    )
+    .await
+    .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let listed = rpc(&mut connection, "workflows.list", json!({}))
+        .await
+        .unwrap();
+    let start = json!({"workflow": listed["workflows"][0]["name"], "session_id": parent});
+    let run = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        summary(&mut connection, &run).await["model"],
+        summary(&mut connection, &parent).await["model"]
+    );
+}

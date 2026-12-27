@@ -93,10 +93,12 @@ fn resolve_program(program: &str, cwd: &Path) -> Option<PathBuf> {
 }
 
 /// Script runners, build tools and wrappers: what they run is named in files nothing covers.
-const RUNNERS: [&str; 34] = [
+const RUNNERS: [&str; 45] = [
     "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "make", "gmake", "nmake", "cmake",
     "ninja", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "mvnw", "rake", "bundle",
     "poetry", "uv", "uvx", "pipx", "pipenv", "nox", "tox", "dotnet", "composer", "env", "xargs",
+    "timeout", "nohup", "nice", "ionice", "time", "sudo", "doas", "setsid", "stdbuf", "busybox",
+    "watch",
 ];
 
 /// A program's name without folder, case or a program ending.
@@ -118,7 +120,21 @@ fn interpreter(stem: &str) -> bool {
     let unversioned = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     matches!(
         unversioned,
-        "python" | "py" | "pythonw" | "node" | "nodejs" | "ruby" | "perl" | "php" | "lua" | "java"
+        "python"
+            | "py"
+            | "pythonw"
+            | "pypy"
+            | "node"
+            | "nodejs"
+            | "tsx"
+            | "ts-node"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "lua"
+            | "java"
+            | "rscript"
+            | "julia"
     ) || shell(stem)
 }
 
@@ -152,6 +168,17 @@ fn runs_inline(stem: &str, arg: &str) -> bool {
     };
     if shell(stem) {
         return cluster.contains('c');
+    }
+    // Python takes `-m` and `-c` anywhere in a run of flags (`-um`); `-W` and `-X` take the rest.
+    let python = ["py", "python", "pythonw", "pypy"]
+        .contains(&stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'));
+    if python
+        && cluster
+            .split(['W', 'X'])
+            .next()
+            .is_some_and(|flags| flags.contains(['m', 'c']))
+    {
+        return true;
     }
     ["m", "c", "e", "p", "r"]
         .iter()
@@ -366,6 +393,10 @@ mod tests {
             "python -c pass check.py",
             "node tools",
             "python",
+            "timeout 10 npm run guard",
+            "nohup python3 -m guard",
+            "pypy3 -m guard",
+            "python3 -um guard check.py",
         ] {
             assert!(definition(command, None, here).is_none(), "{command}");
         }

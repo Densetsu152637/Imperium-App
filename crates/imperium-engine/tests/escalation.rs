@@ -155,7 +155,11 @@ struct Scenario {
     access: &'static str,
     /// The weak model is a local one, served by a fake runtime.
     weak_local: bool,
+<<<<<<< ours
     /// The weak model's calls were placed on a pool worker that does not count as local.
+=======
+    /// The weak model is a local one placed on a paired worker: its row says `local = false`.
+>>>>>>> theirs
     weak_pooled: bool,
     gate: Gate,
     /// The session runs an initiative turn.
@@ -192,7 +196,11 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
         let mut model = model(spec, endpoint);
         model.local = local;
         if scenario.weak_pooled && id == "weak" {
+<<<<<<< ours
             model.kind = "pool".into();
+=======
+            model.kind = "pool-local".into();
+>>>>>>> theirs
         }
         CatalogModel {
             id: id.into(),
@@ -224,9 +232,11 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
         .then(|| Arc::new(Initiative) as Arc<dyn SessionLauncher>);
     let dir = tempfile::tempdir().unwrap();
     let mut clients = ChatClients::default();
-    clients.register("pool", |http, endpoint| {
-        Arc::new(OpenAiCompatible::new(http.clone(), endpoint))
-    });
+    for kind in ["pool", "pool-local"] {
+        clients.register(kind, |http, endpoint| {
+            Arc::new(OpenAiCompatible::new(http.clone(), endpoint))
+        });
+    }
     let session = Session::spawn(SessionConfig {
         clients,
         model: Some(model("fake:model", &root)),
@@ -360,6 +370,24 @@ async fn an_unsure_local_model_is_never_retried_on_a_hosted_one() {
         attempts: 1,
         access: "read",
         weak_local: true,
+        ..Scenario::default()
+    })
+    .await;
+    assert_eq!((weak, strong), (1, 0), "{notices:?}");
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("is hosted, so it is not retried")),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unsure_model_placed_on_a_worker_is_never_retried_on_a_hosted_one() {
+    let (weak, strong, notices) = run(Scenario {
+        attempts: 1,
+        access: "read",
+        weak_pool_local: true,
         ..Scenario::default()
     })
     .await;

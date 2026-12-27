@@ -587,7 +587,9 @@ session.
 
 - **Authority.** A run started from a session takes its environment, permission mode and
   read-only state. It is refused when it would reach other folders, when the starter has a
-  permission envelope, or when the starter is itself a run. Options only narrow.
+  permission envelope, or when the starter is itself a run. Options only narrow. It also takes
+  the starter's model and, from a scheduled run, its restriction to the task's allow rules; a
+  conversation holding labelled data starts no run through `run_workflow`.
 - **Caps**, enforced by the daemon for every agent of the run: 8 agents at once, 64 agent
   starts, 2,000,000 tokens, 4 hours. A request may lower them. Reaching the token or time cap
   ends the run as `budget_exceeded`.

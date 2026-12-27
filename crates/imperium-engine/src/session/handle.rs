@@ -820,6 +820,13 @@ impl Session {
         self.workspace.permissions().restrict_allows(allow);
     }
 
+    /// Restricts this session's allow rules as `starter`'s are, when it started this one.
+    pub fn restrict_allows_as(&self, starter: &Session) {
+        self.workspace
+            .permissions()
+            .restrict_allows_as(starter.workspace.permissions());
+    }
+
     /// Denies the permission requests waiting for an answer now (the calls fail as denied).
     /// Requests made later are asked as usual. For a wake the daemon gave up on: nobody is
     /// there to answer, and a late "allow" must not run a call in a session already reported

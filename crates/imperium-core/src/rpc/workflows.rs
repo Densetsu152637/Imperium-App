@@ -83,7 +83,7 @@ impl Connection {
                 Ok(WorkflowsGetResult { run })
             }),
             WorkflowsStop::NAME => call::<WorkflowsStop>(c.params.take(), |params| {
-                self.steering_gate(&params.session_id, "stop this workflow run")?;
+                // Not gated: stopping only narrows what a run does.
                 let stopped = self
                     .state
                     .session(&params.session_id)
@@ -154,6 +154,14 @@ impl Connection {
                 false,
                 "start a run in an environment whose own permissions allow more",
             )?;
+        }
+        // With no starting session, the run takes the default mode with the caller's own
+        // words: one that runs calls without asking is the user's to start, as sending a
+        // message to such a session is.
+        if parent.is_none()
+            && let Err(error) = self.unasked_run_gate(params.environment_id.as_deref())
+        {
+            return self.settle_environment(made, Err(error));
         }
         let started = self.state.start_workflow(params, parent);
         let id = self.settle_environment(made, started)?;
@@ -255,6 +263,31 @@ impl Connection {
         }
         params.environment_id = Some(env.id.clone());
         Ok(made.then_some(env.id))
+    }
+
+    fn unasked_run_gate(&self, environment_id: Option<&str>) -> Result<(), ErrorObject> {
+        use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
+        let mode = self
+            .state
+            .environment_settings(environment_id)
+            .settings
+            .permissions
+            .mode;
+        if matches!(
+            self.state.settings().permissions.allowed_mode(mode),
+            AcceptEdits | Auto | Full
+        ) {
+            // A paired phone that may send is the user, as for a message in that mode.
+            let phone_may = self
+                .allowed
+                .as_ref()
+                .is_some_and(|methods| methods.contains(&SessionSend::NAME));
+            self.user_only_widening(
+                phone_may,
+                "start a run in a permission mode that runs calls without asking",
+            )?;
+        }
+        Ok(())
     }
 
     /// A temporary environment made for a run that did not start is not left.
@@ -443,6 +476,13 @@ impl DaemonState {
             Some((options, model, hold)) => (Some(options), model, Some(hold)),
             None => (None, None, None),
         };
+        // A run started from a session stays on its model: a local one starts a local run or
+        // none, so what it wrote into the run's arguments does not leave the machine.
+        let model = match &parent {
+            Some((session, _)) => session.model(),
+            None => model,
+        };
+        let from_schedule = parent.is_some() && schedule.is_some();
         let enveloped = envelope.is_some();
         let journalled = scheduled.is_none() && !enveloped;
         let mut options = SessionOptions {
@@ -493,6 +533,15 @@ impl DaemonState {
                 ));
             }
             session.set_permission_mode(parent.permission_mode());
+            // Nor wider in what it may do unasked: a scheduled run's allow rules go along,
+            // and its run has no gate that would judge `auto`.
+            session.restrict_allows_as(parent);
+            if from_schedule {
+                session.restrict_allows(&[]);
+                if session.permission_mode() == imperium_api::PermissionMode::Auto {
+                    session.set_permission_mode(imperium_api::PermissionMode::Default);
+                }
+            }
         }
         if let Some(hold) = hold
             && let Err(why) = hold(&session)

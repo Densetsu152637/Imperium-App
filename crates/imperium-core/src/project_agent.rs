@@ -1615,20 +1615,11 @@ impl Launcher {
             let options = SessionOptions {
                 background: true,
                 // An agent fixed to a stricter mode keeps it in what it starts.
-                permission_mode: Some(launch_mode(
-                    match environment_id {
-                        Some(id) => {
-                            daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings)
-                        }
-                        None => imperium_api::PermissionMode::Default,
-                    },
-                    self.agent_id
-                        .as_deref()
-                        .and_then(|id| daemon.environments().find_agent_anywhere(id))
-                        .map(|(_, agent)| fixed_settings(&agent))
-                        .transpose()?
-                        .and_then(|(mode, _)| mode),
-                )),
+                permission_mode: Some(launched_mode(
+                    &daemon,
+                    environment_id,
+                    self.agent_id.as_deref(),
+                )?),
                 started_by,
                 agent_id: self.agent_id.clone(),
                 ..SessionOptions::default()
@@ -1923,6 +1914,24 @@ mod report_tests {
 
 /// The mode and effort the agent is fixed to; `None` follows the global setting. A saved value
 /// this daemon does not know keeps the agent from starting rather than loosening it.
+/// [`launch_mode`] for a session agent `agent_id` starts in `environment_id`.
+pub(crate) fn launched_mode(
+    daemon: &DaemonState,
+    environment_id: Option<&str>,
+    agent_id: Option<&str>,
+) -> Result<imperium_api::PermissionMode, String> {
+    let unattended = match environment_id {
+        Some(id) => daemon.unattended_mode(&daemon.environment_settings(Some(id)).settings),
+        None => imperium_api::PermissionMode::Default,
+    };
+    let fixed = agent_id
+        .and_then(|id| daemon.environments().find_agent_anywhere(id))
+        .map(|(_, agent)| fixed_settings(&agent))
+        .transpose()?
+        .and_then(|(mode, _)| mode);
+    Ok(launch_mode(unattended, fixed))
+}
+
 /// The mode of a session an agent starts: the unattended one, or the agent's fixed mode where
 /// that is stricter.
 fn launch_mode(

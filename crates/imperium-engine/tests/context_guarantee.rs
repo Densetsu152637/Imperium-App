@@ -873,3 +873,40 @@ async fn a_turn_blocked_after_the_history_was_trimmed_is_still_held() {
         "{after:?}"
     );
 }
+
+/// A scheduled message's turn asks before anything but a read, and that limit ends with it: the
+/// turn the window blocked is not continued later without it.
+#[tokio::test]
+async fn a_blocked_scheduled_turn_is_not_continued_without_its_limit() {
+    let fixed = fixed_tokens().await;
+    let (window, _) = window_for(fixed + 60);
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|messages: &[Value], _: usize| {
+        if messages.last().is_some_and(|m| m["role"] == "user") {
+            Reply::Read(vec!["f0.txt".into()])
+        } else {
+            Reply::Text("finished")
+        }
+    });
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), window, None, 300);
+    let mut events = session.subscribe();
+    session
+        .send_from(
+            "d1".into(),
+            RESTRICTION.into(),
+            format!("{}t1", imperium_engine::AGENT_SCHEDULE_SENDER),
+        )
+        .unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+    let requests = fake.turns().len();
+
+    session
+        .set_model(model("b:model", &url, 1_000_000))
+        .await
+        .unwrap();
+    let after = drain(&mut events).await;
+
+    assert_eq!(fake.turns().len(), requests, "{after:?}");
+}

@@ -713,6 +713,15 @@ impl Agent {
                 "no run was started: a workflow runs only when your user asks for one in their \
                  own message",
             )?;
+        // The run's conversations start unlabelled and may route to a hosted model, so what
+        // this one holds cannot be handed to it in the arguments.
+        if self.labelled | self.shared.labels_of(&self.id) != 0 {
+            return Err(
+                "no run was started: this conversation holds labelled (secret) data, which a \
+                 workflow run cannot keep on local models"
+                    .to_owned(),
+            );
+        }
         let args: Args = parse(arguments)?;
         let id = starter(args.workflow, args.args).await?;
         Ok(format!(

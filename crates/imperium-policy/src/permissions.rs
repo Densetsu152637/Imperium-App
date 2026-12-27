@@ -233,6 +233,8 @@ pub struct SharedMode(
     /// The plan review gate (`plan.approval = "review"`): [`GATE_OFF`], [`GATE_HELD`] or
     /// [`GATE_APPROVED`].
     Arc<AtomicU8>,
+    /// The mode a turn's cap set aside and puts back when the turn ends.
+    Arc<RwLock<Option<PermissionMode>>>,
 );
 
 const GATE_OFF: u8 = 0;
@@ -246,6 +248,7 @@ impl SharedMode {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            Arc::default(),
         )
     }
 
@@ -253,6 +256,16 @@ impl SharedMode {
     /// its whole life.
     pub fn is_capped(&self) -> bool {
         self.1.load(Ordering::SeqCst) > 0 || self.2.load(Ordering::SeqCst)
+    }
+
+    /// The mode a running cap will give back, if a cap changed the session's mode. What is
+    /// queued behind the capped turn runs in it.
+    pub fn mode_after_cap(&self) -> Option<PermissionMode> {
+        *self.4.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_mode_after_cap(&self, mode: Option<PermissionMode>) {
+        *self.4.write().unwrap_or_else(PoisonError::into_inner) = mode;
     }
 
     /// Caps the session for its whole life: nothing lifts it.
@@ -650,6 +663,14 @@ impl Permissions {
             .filter_map(|text| Rule::parse(text, RuleKind::Allow).ok())
             .collect();
         let _ = self.only_allows.set(Arc::new(RuleSet::new(rules)));
+    }
+
+    /// Restricts these permissions as `starter`'s are (a scheduled run), for a session started
+    /// from it: what starts another never leaves it more allow rules than it had itself.
+    pub fn restrict_allows_as(&self, starter: &Self) {
+        if let Some(rules) = starter.only_allows.get() {
+            let _ = self.only_allows.set(Arc::clone(rules));
+        }
     }
 
     /// Reads the repository's `allow` rules again (a turn start, after a command).
@@ -1401,6 +1422,14 @@ impl Permissions {
 
     pub fn uncap(&self) {
         self.mode.uncap();
+    }
+
+    pub fn mode_after_cap(&self) -> Option<PermissionMode> {
+        self.mode.mode_after_cap()
+    }
+
+    pub fn set_mode_after_cap(&self, mode: Option<PermissionMode>) {
+        self.mode.set_mode_after_cap(mode);
     }
 
     /// Like [`Self::cap`], but only when no cap is held; whether it was taken.
@@ -2985,6 +3014,30 @@ mod repository_allow_tests {
         assert_eq!(says("cargo test -p x"), None);
         assert_eq!(says("git status"), Some(RuleAction::Allow));
         assert_eq!(says("git push origin main"), Some(RuleAction::Deny));
+    }
+
+    #[test]
+    fn what_a_restricted_session_starts_is_restricted_as_it_is() {
+        let saved = || {
+            Permissions::default()
+                .with_repository_allows(RepositoryAllows::new(
+                    || {
+                        let saved = ["Bash(cargo test *)".to_string()];
+                        (parse_lists(&saved, &[], &[]).0, Some("h".to_string()))
+                    },
+                    |_| true,
+                ))
+                .with_working_dir("/work/app", true)
+        };
+        let line = Target::Command("cargo test -p x".to_string());
+        let starter = saved();
+        let free = saved();
+        free.restrict_allows_as(&starter);
+        assert_eq!(free.evaluate(COMMAND_TOOL, &line), Some(RuleAction::Allow));
+        starter.restrict_allows(&[]);
+        let started = saved();
+        started.restrict_allows_as(&starter);
+        assert_eq!(started.evaluate(COMMAND_TOOL, &line), None);
     }
 }
 

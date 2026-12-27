@@ -9,7 +9,7 @@ use imperium_protocol::methods::EnvironmentInfo;
 use imperium_protocol::session::{ROOT_AGENT, StopCause};
 
 use crate::DaemonState;
-use crate::agent_store::inbox::{Limit, Origin};
+use crate::agent_store::inbox::{Item, Limit, Origin};
 use crate::agent_store::{self, AgentStore, Tombstone};
 
 /// How long a deleted agent can be restored.
@@ -109,6 +109,24 @@ pub(crate) fn resume_agent(
 const INTERRUPTED: &str = "Go on with this work, which restarts interrupted. What was already \
      done is in this conversation: check before repeating a call.";
 
+/// As whom a waiting item's work is sent again.
+#[derive(Debug, PartialEq)]
+enum Again {
+    /// As the sender it had, which carries the turn's limit (a schedule's asks before
+    /// anything but a read).
+    From(String),
+    User,
+    Report,
+}
+
+fn again_as(item: &Item) -> Again {
+    match &item.message.sender {
+        Some(sender) => Again::From(sender.clone()),
+        None if item.limit == Some(Limit::Nothing) && item.origin == Origin::User => Again::User,
+        None => Again::Report,
+    }
+}
+
 /// Sends a waiting item's work to the agent again, under the limit it had.
 pub(crate) fn continue_item(
     daemon: &Arc<DaemonState>,
@@ -131,21 +149,28 @@ pub(crate) fn continue_item(
     // Work the daemon wrote stays marked as its own when it is taken up again.
     let daemons = imperium_engine::is_daemon_turn(&item.message.id);
     let reserved = session.reserve_message_id();
-    let users = item.limit == Some(Limit::Nothing) && item.origin == Origin::User;
-    let id = if users && !daemons {
+    let again = again_as(&item);
+    let id = if matches!(again, Again::User) && !daemons {
         reserved
     } else {
         imperium_engine::daemon_turn_id(&reserved)
     };
-    if users {
-        session
+    match again {
+        Again::From(sender) => {
+            daemon.approvals().mark_unattended(session.id(), &id);
+            session
+                .send_from(id, text, sender)
+                .map_err(|error| error.to_string())?;
+        }
+        Again::User => session
             .send_as(id, text)
-            .map_err(|error| error.to_string())?;
-    } else {
-        daemon.initiative().register_report(agent_id, &id);
-        session
-            .send_unattended_as(id, text)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?,
+        Again::Report => {
+            daemon.initiative().register_report(agent_id, &id);
+            session
+                .send_unattended_as(id, text)
+                .map_err(|error| error.to_string())?;
+        }
     }
     inbox.with(|inbox| inbox.take_waiting(item_id))?;
     agent_store::status::publish(daemon, agent_id);
@@ -358,5 +383,23 @@ pub(crate) fn delivery_note(
         note
     } else {
         format!("{note}; held by {held} paused agent(s) until resumed")
+    }
+}
+
+#[cfg(test)]
+mod again_tests {
+    use super::*;
+
+    #[test]
+    fn work_that_had_a_sender_goes_on_as_that_sender() {
+        let mut item: Item = serde_json::from_value(serde_json::json!({
+            "message": {"id": "q1", "text": "go", "steer": false, "sender": "agent-schedule:t1"},
+            "origin": serde_json::to_value(Origin::User).unwrap(),
+            "limit": serde_json::to_value(Some(Limit::Nothing)).unwrap(),
+        }))
+        .unwrap();
+        assert_eq!(again_as(&item), Again::From("agent-schedule:t1".into()));
+        item.message.sender = None;
+        assert_eq!(again_as(&item), Again::User);
     }
 }

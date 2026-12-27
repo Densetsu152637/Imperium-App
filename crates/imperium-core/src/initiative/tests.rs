@@ -407,3 +407,20 @@ fn reading_back_a_forge_suggestion_counts_as_reading_the_forge_text() {
     review(&book, 2);
     assert!(!book.forge_shown("e"));
 }
+
+#[test]
+fn a_suggestion_written_from_forge_text_stays_withheld_after_its_review() {
+    let book = book();
+    review(&book, 2);
+    let own = suggest(&book, "From a file").unwrap();
+    book.set_forge_refs("e", Default::default());
+    let theirs = suggest(&book, "From an issue").unwrap();
+    assert!(!book.withheld_from("e", &theirs.id, true), "its own review");
+    book.take_review("e");
+    assert!(book.withheld_from("e", &theirs.id, true));
+    assert!(
+        !book.withheld_from("e", &theirs.id, false),
+        "the user's turn"
+    );
+    assert!(!book.withheld_from("e", &own.id, true));
+}

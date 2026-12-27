@@ -438,6 +438,10 @@ impl Loop<'_> {
             Fit::Skip => return Ok(()),
             Fit::Stop => return Err("stopped"),
         }
+        // A cap held for this turn alone is gone when it ends, so such a turn is never
+        // continued later, and a message only that cap made safe is not queued again.
+        let permissions = shared.workspace.permissions();
+        let capped_turn = permissions.is_capped() && !permissions.is_standing();
         // From here the turn is journalled: the message is no longer one that waits.
         if shared.inboxes.open(ROOT_AGENT).taken() {
             self.drop_withdrawn();
@@ -459,7 +463,9 @@ impl Loop<'_> {
                     reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
                 },
             );
-            shared.inboxes.open(ROOT_AGENT).push_front(waiting);
+            if !crate::queue::is_turn_capped(&waiting.id) {
+                shared.inboxes.open(ROOT_AGENT).push_front(waiting);
+            }
             shared.controls.set_turn_message(None);
             self.set_latch(Some(Latch::of(shared, root, false)));
             return Ok(());
@@ -467,7 +473,7 @@ impl Loop<'_> {
         let began = shared.emitter.event_count();
         self.run_turn(root, text, attachments, &mut handles_open)
             .await?;
-        self.latch_if_blocked(root, began);
+        self.latch_if_blocked(root, began, !capped_turn);
         if !handles_open {
             return Err("closed");
         }
@@ -476,9 +482,9 @@ impl Loop<'_> {
 
     /// A turn that ended because the window cannot take it keeps its rounds and is held: it
     /// goes on from them once the latch clears, without its message being sent again.
-    fn latch_if_blocked(&mut self, root: &Agent, began: usize) {
+    fn latch_if_blocked(&mut self, root: &Agent, began: usize, go_on: bool) {
         if super::latch::blocked_since(self.shared, began) {
-            self.set_latch(Some(Latch::of(self.shared, root, true)));
+            self.set_latch(Some(Latch::of(self.shared, root, go_on)));
         }
     }
 
@@ -636,7 +642,7 @@ impl Loop<'_> {
         }
         let checkpoints = self.settings.checkpoints.clone();
         self.end_turn(root, checkpoints, None).await;
-        self.latch_if_blocked(root, began);
+        self.latch_if_blocked(root, began, true);
         if !handles_open {
             return Err("closed");
         }
