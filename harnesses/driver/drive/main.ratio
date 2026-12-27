@@ -163,13 +163,45 @@ import user:apparitor as ap
 import user:quaestor { holds, final_number, wrong }
 import user:quaestor as q
 
-/// The worker harnesses' decisions, without a conversation: each case's result, in order.
-pub fn worker_cases() -> [Bool] {
+/// Aedile's decisions. Apart from `worker_cases`: they reach its evolvable tunes, which Ratio
+/// refuses (`C0067`) in a function that also reaches a refusal path or a trust site.
+pub fn aedile_cases() -> [Bool] {
   let code_brief = """
     Fix the failing test in parser.rs.
     Check: `cargo test parser` passes.
     """
   let general_brief = "Write a summary of the meeting notes in notes.md for the team."
+  [
+    // Aedile
+    craft_of(code_brief, none) is code,
+    craft_of(general_brief, none) is general,
+    craft_of(general_brief, "aedile-code") is code,
+    named_check(code_brief) == "cargo test parser",
+    named_check(general_brief) == none,
+    report_complete("Done: fixed it.\nVerified: cargo test passes.\nNot done: nothing."),
+    not report_complete("Done: fixed it. All good."),
+    // Aedile: asking up, the harness's own check line and the status
+    ae.asked("QUESTION: which file?") == "which file?",
+    ae.asked("Done: fixed it.") == none,
+    ae.check_line("cargo test parser", ae.CheckState.passed, 0, true) == "Harness check: `cargo test parser` passed.",
+    text.contains(ae.check_line("cargo test parser", ae.CheckState.failed, 4, true), "still fails after 4 fix rounds"),
+    text.contains(ae.check_line(none, ae.CheckState.not_run, 0, true), "not verified"),
+    text.is_empty(ae.check_line(none, ae.CheckState.not_run, 0, false)),
+    text.starts_with(ae.finished(true, "", "Done: x\nVerified: y\nNot done: nothing", false), "Status: ready\nDone: x"),
+    text.contains(ae.finished(false, "Harness check: c", "Done: x", true), "Status: partial\nDone: x\nNot done: stopped at the step limit.\nHarness check: c"),
+    // Aedile: a check that fails before any fix round says so
+    ae.check_line("cargo test parser", ae.CheckState.failed, 0, true) == "Harness check: `cargo test parser` fails, and no fix round ran.",
+    // Aedile: one fix round, then at most three candidates
+    ae.next_step(false, true, false, 0) is fix,
+    ae.next_step(false, true, false, 1) is candidate,
+    ae.next_step(false, true, false, 3) is candidate,
+    ae.next_step(false, true, false, 4) is done,
+    ae.next_step(false, false, false, 1) is done,
+  ]
+}
+
+/// The worker harnesses' decisions, without a conversation: each case's result, in order.
+pub fn worker_cases() -> [Bool] {
   let orders = orders_of("""
     Tools: read_file, run_command
     Output: json
@@ -182,15 +214,7 @@ pub fn worker_cases() -> [Bool] {
   let big_off: q.Step = { left: 2000000.0, op: q.Op.add, right: 1000.0, result: 2000000.0, result_text: "2,000,000" }
   let cents: q.Step = { left: 100.0, op: q.Op.div, right: 3.0, result: 33.33, result_text: "33.33" }
   [
-    // Aedile 0-6
-    craft_of(code_brief, none) is code,
-    craft_of(general_brief, none) is general,
-    craft_of(general_brief, "aedile-code") is code,
-    named_check(code_brief) == "cargo test parser",
-    named_check(general_brief) == none,
-    report_complete("Done: fixed it.\nVerified: cargo test passes.\nNot done: nothing."),
-    not report_complete("Done: fixed it. All good."),
-    // Apparitor 7-14
+    // Apparitor
     orders.tools == ["read_file", "run_command"],
     orders.format is json,
     orders.steps == 2,
@@ -199,38 +223,29 @@ pub fn worker_cases() -> [Bool] {
     allowed("read_file", orders.tools),
     not allowed("write_file", orders.tools),
     orders_of("1. Do it.").tools == [],
-    // Quaestor 15-20
+    // Quaestor
     holds(good),
     not holds(bad),
     list.len(wrong([good, bad])) == 1,
     final_number("Total is 1,234.50.\nFinal answer: 1,234.50") == 1234.5,
     final_number("**Final answer:** 42") == 42.0,
     final_number("no answer here") == none,
-    // Quaestor tolerance and computed answers 21-26
+    // Quaestor tolerance and computed answers
     holds(third),
     not holds(big_off),
     holds(cents),
     q.answer_computed(400.0, [bad, good]),
     not q.answer_computed(401.0, [good]),
     not q.answer_computed(400.0, []),
-    // Apparitor: trailing prose after JSON fails a json contract 27
+    // Apparitor: trailing prose after JSON fails a json contract
     not output_ok(orders.format, r"""{"ok": true} and that is all"""),
     not output_ok(orders.format, r"""{"a": 1} prose {"b": 2}"""),
-    // Aedile: asking up, the harness's own check line and the status 29-36
-    ae.asked("QUESTION: which file?") == "which file?",
-    ae.asked("Done: fixed it.") == none,
-    ae.check_line("cargo test parser", ae.CheckState.passed, 0, true) == "Harness check: `cargo test parser` passed.",
-    text.contains(ae.check_line("cargo test parser", ae.CheckState.failed, 4, true), "still fails after 4 fix rounds"),
-    text.contains(ae.check_line(none, ae.CheckState.not_run, 0, true), "not verified"),
-    text.is_empty(ae.check_line(none, ae.CheckState.not_run, 0, false)),
-    text.starts_with(ae.finished(true, "", "Done: x\nVerified: y\nNot done: nothing", false), "Status: ready\nDone: x"),
-    text.contains(ae.finished(false, "Harness check: c", "Done: x", true), "Status: partial\nDone: x\nNot done: stopped at the step limit.\nHarness check: c"),
-    // Apparitor: a step it cannot do is reported blocked, an unfinished run says what was not done 37-40
+    // Apparitor: a step it cannot do is reported blocked, an unfinished run says what was not done
     ap.blocked_reason("BLOCKED: step 2, config.toml is missing") == "step 2, config.toml is missing",
     ap.blocked_reason("fine") == none,
     ap.failure_text("step 2 failed", "", true) == "Status: blocked\nNot done: step 2 failed",
     ap.failure_text("bad format", "prose", false) == "Status: partial\nNot done: bad format\nLast reply: prose",
-    // Quaestor: asking up, and notes that are empty exactly when the run is ok 41-48
+    // Quaestor: asking up, and notes that are empty exactly when the run is ok
     q.asked("QUESTION: which year?") == "which year?",
     q.asked("Final answer: 4") == none,
     list.is_empty(q.notes([], true, false)),
@@ -239,14 +254,6 @@ pub fn worker_cases() -> [Bool] {
     list.len(q.notes([], true, true)) == 1,
     text.starts_with(q.report_text("Final answer: 4", "Spent: 1 tokens.", []), "Status: ready\nFinal answer: 4"),
     text.contains(q.report_text("Final answer: 4", "Spent: 1 tokens.", ["Not done: x"]), "Status: partial"),
-    // Aedile: a check that fails before any fix round says so 49
-    ae.check_line("cargo test parser", ae.CheckState.failed, 0, true) == "Harness check: `cargo test parser` fails, and no fix round ran.",
-    // Aedile: one fix round, then at most three candidates 50-54
-    ae.next_step(false, true, false, 0) is fix,
-    ae.next_step(false, true, false, 1) is candidate,
-    ae.next_step(false, true, false, 3) is candidate,
-    ae.next_step(false, true, false, 4) is done,
-    ae.next_step(false, false, false, 1) is done,
   ]
 }
 

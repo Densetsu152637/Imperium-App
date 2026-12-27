@@ -164,7 +164,7 @@ Untested here: a host whose embedding fails when the pool is built (Ratio's scri
 
 ## Harness-language status and engine delegation
 
-The worker and critic profiles offer no tool of their own (the engine's and MCP tools stay named), state no `obligation`, and are not Lite files: Lite cuts a frame to the read tools and forbids tool declarations. `driver/tests/profiles.rs` checks this.
+The worker and critic profiles offer no tool of their own (the engine's and MCP tools stay named) and are not Lite files. Only Apparitor states an `obligation`: a tool call is dispatched only past the gate for its brief's `Tools:` line. Lite files are ruled out because Lite cuts a frame to the read tools and forbids tool declarations. `driver/tests/profiles.rs` checks this.
 
 Aedile is subagent-only by the owner's choice: it has no `@turn` entry, and `start_session` refuses it as a root.
 

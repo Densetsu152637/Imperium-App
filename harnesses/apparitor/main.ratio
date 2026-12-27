@@ -2,10 +2,12 @@ meta {
   name: "apparitor",
   version: "0.2.0",
   description: "Apparitor, Imperium's strict executor subagent: runs exactly the steps of its brief with the tools it names, refuses anything else, and returns output in the declared format",
+  canary: "apparitor",
 }
 
 // Harness language: the package offers no tool of its own (the engine's and MCP tools stay
-// named), states no `obligation`, and is not a Lite file. It has no `@turn` entry.
+// named) and is not a Lite file. It has no `@turn` entry. It states one `obligation`: a tool call
+// is dispatched only past `may_run`, so a source that drops that gate does not check.
 //
 // Apparitor merges the user's Apparitor (executes orders without independent decisions) and Lictor (enforces
 // rules and commands) roles. The engine and Ratio's attenuation already enforce permissions; what
@@ -90,12 +92,20 @@ pub fn allowed(name: Untrusted<Str>, named: [Untrusted<Str>]) -> Bool {
   list.any(named, _ == name)
 }
 
+/// Every dispatch needs the gate below: the checker refuses one that `may_run` does not dominate.
+obligation before(tools.dispatch(call: c)) requires may_run(c, o.tools)
+
+/// Whether the brief's `Tools:` line lets this call run.
+@invariant fn may_run(c: ToolCall, named: [Untrusted<Str>]) -> Bool {
+  allowed(c.name, named)
+}
+
 /// Calls are dispatched only when the brief names their tool; every other call is refused, so
 /// the model's choice never widens what the brief allowed. (`model.chat` still offers the frame's
 /// tools: narrowing the offer needs trusted tool names, and the brief's are untrusted, so the
 /// refusal is the enforcement.) Keeping to the brief's steps is the model's, checked by Consul's
 /// review of the report; `orders.steps` is recorded as a metric.
-@task @allow(model_guard)
+@task @allow(model_guard, obligation_guard)
 pub harness task(task: TaskInput) -> Report
   with { context: main, system_append: prompt { system ROLE } }
 {
@@ -134,7 +144,7 @@ pub harness task(task: TaskInput) -> Report
       continue
     }
     for c in reply.tool_calls {
-      if allowed(c.name, o.tools) {
+      if may_run(c, o.tools) {
         tools.dispatch(conv, c)
       } else {
         refused += 1
