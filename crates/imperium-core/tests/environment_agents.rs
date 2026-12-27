@@ -1761,6 +1761,32 @@ async fn a_runtime_change_during_a_turn_leaves_one_session_and_one_writer() {
 }
 
 #[tokio::test]
+async fn messages_waiting_at_a_runtime_change_are_the_new_sessions_to_run() {
+    let mut busy = busy_agent().await;
+    let old = busy.state.session(&busy.session).unwrap();
+    old.send("waits one".into()).unwrap();
+    old.send("waits two".into()).unwrap();
+    until(|| old.queue(None).is_ok_and(|queued| queued.len() == 2)).await;
+    change_runtime(&mut busy);
+    let (state, agent) = (Arc::clone(&busy.state), busy.agent.clone());
+    until(|| state.project_agents().agent(&agent).is_some()).await;
+    busy.gate.send(true).unwrap();
+    let journal = busy.journal.clone();
+    until(|| {
+        std::fs::read_to_string(&journal)
+            .is_ok_and(|text| text.contains("waits one") && text.contains("waits two"))
+    })
+    .await;
+    assert!(
+        !state
+            .project_agents()
+            .agent(&busy.agent)
+            .unwrap()
+            .is_stopped()
+    );
+}
+
+#[tokio::test]
 async fn a_turn_that_outlasts_the_limit_leaves_the_agent_stopped_with_a_reason() {
     let mut busy = busy_agent().await;
     busy.state.project_agents().set_restart_wait(Duration::ZERO);

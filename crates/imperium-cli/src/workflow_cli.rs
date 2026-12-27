@@ -2,10 +2,12 @@
 //! is printed as it goes, and its permission requests and questions are asked on a terminal;
 //! without one they are refused, so a run never waits for someone who is not there.
 
+use std::collections::VecDeque;
 use std::io::IsTerminal as _;
 
 use anyhow::{Context as _, bail};
-use imperium_cli::client::Client;
+use imperium_cli::client::{Client, ClientError};
+use imperium_protocol::jsonrpc::codes;
 use imperium_protocol::methods::{
     EnvironmentList, EnvironmentListParams, SessionAnswer, SessionAnswerParams, SessionRespond,
     SessionRespondParams, SessionSubscribe, SessionSubscribeParams, WORKFLOW_EVENT, WorkflowEvent,
@@ -13,7 +15,7 @@ use imperium_protocol::methods::{
     WorkflowsList, WorkflowsListParams, WorkflowsRun, WorkflowsRunParams, WorkflowsStop,
 };
 use imperium_protocol::session::{
-    PermissionDecision, SESSION_EVENT, SessionEvent, SessionEventParams,
+    AgentEvent, PermissionDecision, ROOT_AGENT, SESSION_EVENT, SessionEvent, SessionEventParams,
 };
 use serde_json::{Map, Value};
 
@@ -182,6 +184,67 @@ enum Asking {
     Questions(SessionEvent),
 }
 
+impl Asking {
+    fn id(&self) -> Option<u64> {
+        match self {
+            Asking::Permission(SessionEvent::PermissionRequested { request_id, .. })
+            | Asking::Questions(SessionEvent::QuestionsAsked { request_id, .. }) => {
+                Some(*request_id)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Takes one event of the run's session into what waits for an answer. A request answered,
+/// withdrawn or expired elsewhere leaves the list, as do all of them when a new turn of the run
+/// begins. Returns whether another request is now first and is to be asked.
+fn note(waiting: &mut VecDeque<Asking>, answers: &mut Vec<String>, event: AgentEvent) -> bool {
+    let root = event.agent_id == ROOT_AGENT;
+    let gone = match event.event {
+        event @ SessionEvent::PermissionRequested { .. } => {
+            waiting.push_back(Asking::Permission(event));
+            return waiting.len() == 1;
+        }
+        event @ SessionEvent::QuestionsAsked { .. } => {
+            waiting.push_back(Asking::Questions(event));
+            return waiting.len() == 1;
+        }
+        SessionEvent::PermissionResolved { request_id }
+        | SessionEvent::PermissionWithdrawn { request_id, .. }
+        | SessionEvent::QuestionsAnswered { request_id } => request_id,
+        SessionEvent::TurnStarted { .. } | SessionEvent::WorkStopped {} if root => {
+            waiting.clear();
+            answers.clear();
+            return false;
+        }
+        _ => return false,
+    };
+    let Some(at) = waiting.iter().position(|asking| asking.id() == Some(gone)) else {
+        return false;
+    };
+    waiting.remove(at);
+    if at > 0 {
+        return false;
+    }
+    answers.clear();
+    !waiting.is_empty()
+}
+
+/// An answer the daemon no longer takes came too late: the run goes on, and so does this.
+fn too_late<T>(answered: Result<T, ClientError>) -> anyhow::Result<()> {
+    match answered {
+        Err(ClientError::Rpc(error)) if error.code == codes::INVALID_PARAMS => {
+            println!("too late: {}", visible(&error.message));
+            Ok(())
+        }
+        other => {
+            other?;
+            Ok(())
+        }
+    }
+}
+
 /// Asks the first thing waiting.
 fn ask(asking: &Asking, answered: usize) {
     match asking {
@@ -225,7 +288,7 @@ async fn reply(
             let decision = typed.map_or(PermissionDecision::Deny, |line| {
                 permission_answer(line, options, suggested_rules)
             });
-            client
+            let answered = client
                 .call::<SessionRespond>(SessionRespondParams {
                     session_id: id.to_owned(),
                     request_id: *request_id,
@@ -233,7 +296,8 @@ async fn reply(
                     caller_key: None,
                     site_choice: None,
                 })
-                .await?;
+                .await;
+            too_late(answered)?;
         }
         Asking::Questions(SessionEvent::QuestionsAsked {
             request_id,
@@ -250,13 +314,14 @@ async fn reply(
                 }
                 None => *answers = vec![NOBODY.to_owned(); questions.len()],
             }
-            client
+            let answered = client
                 .call::<SessionAnswer>(SessionAnswerParams {
                     session_id: id.to_owned(),
                     request_id: *request_id,
                     answers: std::mem::take(answers),
                 })
-                .await?;
+                .await;
+            too_late(answered)?;
         }
         _ => {}
     }
@@ -265,7 +330,7 @@ async fn reply(
 
 /// Prints run `id` until it ends. Ctrl-C stops it, which leaves it resumable.
 async fn follow(client: &mut Client, id: &str) -> anyhow::Result<()> {
-    client
+    let subscribed = client
         .call::<SessionSubscribe>(SessionSubscribeParams {
             session_id: id.to_owned(),
             after: None,
@@ -279,8 +344,22 @@ async fn follow(client: &mut Client, id: &str) -> anyhow::Result<()> {
     }
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let mut lines = terminal.then(read_lines);
-    let mut waiting = std::collections::VecDeque::<Asking>::new();
+    let mut waiting = VecDeque::<Asking>::new();
     let mut answers = Vec::new();
+    // What the run asked before this client listened.
+    for event in subscribed.history {
+        note(&mut waiting, &mut answers, event);
+    }
+    if lines.is_some() {
+        if let Some(first) = waiting.front() {
+            ask(first, 0);
+        }
+    } else {
+        for asking in waiting.drain(..) {
+            eprintln!("refused: the run asked something and no terminal can answer");
+            reply(client, id, &asking, None, &mut answers).await?;
+        }
+    }
     loop {
         tokio::select! {
             signal = tokio::signal::ctrl_c() => {
@@ -336,17 +415,12 @@ async fn follow(client: &mut Client, id: &str) -> anyhow::Result<()> {
                 if params.session_id != id {
                     continue;
                 }
-                let asked = match params.agent_event.event {
-                    event @ SessionEvent::PermissionRequested { .. } => Asking::Permission(event),
-                    event @ SessionEvent::QuestionsAsked { .. } => Asking::Questions(event),
-                    _ => continue,
-                };
+                let next = note(&mut waiting, &mut answers, params.agent_event);
                 if lines.is_some() {
-                    waiting.push_back(asked);
-                    if waiting.len() == 1 {
+                    if next {
                         ask(&waiting[0], answers.len());
                     }
-                } else {
+                } else if let Some(asked) = waiting.pop_front() {
                     eprintln!("refused: the run asked something and no terminal can answer");
                     reply(client, id, &asked, None, &mut answers).await?;
                 }
@@ -529,5 +603,30 @@ mod tests {
         assert!(outcome(WorkflowStatus::Completed).is_ok());
         assert!(outcome(WorkflowStatus::Failed).is_err());
         assert!(outcome(WorkflowStatus::Stopped).is_err());
+    }
+
+    #[test]
+    fn a_request_settled_elsewhere_makes_way_for_the_next() {
+        let at = |event| AgentEvent {
+            agent_id: ROOT_AGENT.into(),
+            event,
+        };
+        let asked = |request_id| {
+            at(SessionEvent::QuestionsAsked {
+                request_id,
+                questions: Vec::new(),
+            })
+        };
+        let mut waiting = VecDeque::new();
+        let mut answers = Vec::new();
+        assert!(note(&mut waiting, &mut answers, asked(1)));
+        assert!(!note(&mut waiting, &mut answers, asked(2)));
+        let withdrawn = at(SessionEvent::PermissionWithdrawn {
+            request_id: 1,
+            reason: "expired".into(),
+        });
+        assert!(note(&mut waiting, &mut answers, withdrawn));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id(), Some(2));
     }
 }

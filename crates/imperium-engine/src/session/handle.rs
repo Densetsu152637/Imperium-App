@@ -553,7 +553,9 @@ impl Session {
             run.halt();
         }
         self.stop_for(StopCause::User);
-        self.abandon_subagents("Cancelled: the workflow run was stopped.");
+        let cut = self.abandon_subagents("Cancelled: the workflow run was stopped.");
+        // A stopped run can be resumed, which takes these up again.
+        self.agents.mark_interrupted(&cut);
     }
 
     /// Ends what a completed workflow run left running: no agent starts after this and every
@@ -565,9 +567,10 @@ impl Session {
         self.abandon_subagents("Cancelled: the workflow run ended.");
     }
 
-    fn abandon_subagents(&self, report: &str) {
+    fn abandon_subagents(&self, report: &str) -> Vec<String> {
+        let mut cut = Vec::new();
         let Some(shared) = self.shared.0.get() else {
-            return;
+            return cut;
         };
         for agent in self.agents.list() {
             if agent.agent_id == imperium_protocol::session::ROOT_AGENT
@@ -588,7 +591,9 @@ impl Session {
                 },
             );
             shared.controls.abandon(&agent.agent_id);
+            cut.push(agent.agent_id);
         }
+        cut
     }
 
     /// Released when a person says to run the session now, whatever the load.
@@ -830,6 +835,15 @@ impl Session {
         if let Some(shared) = self.shared.0.get() {
             shared.observe_in(&shared.workspace, HookEvent::GithubPrReview, None, payload);
         }
+    }
+
+    /// Keeps every waiting and later message in the queue from here on, for a session that is
+    /// being replaced: ending its turn must not start the next one. Unlike [`Self::stop`] this
+    /// is not recorded, so the session that takes the conversation over is not stopped by it.
+    pub fn hold_queue(&self) {
+        self.controls
+            .queue_held
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Resumes a stopped session: every agent goes on from where it halted.
@@ -1191,7 +1205,7 @@ impl Session {
             .get()
             .ok_or("the session is still starting; try again in a moment")?;
         let slot = match shared.controls.workflow.get() {
-            Some(run) => Some(run.admit()?),
+            Some(run) => Some(run.readmit()?),
             None => None,
         };
         let (handle, _) =

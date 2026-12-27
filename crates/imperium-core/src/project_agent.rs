@@ -383,6 +383,19 @@ impl ProjectAgents {
             .collect()
     }
 
+    /// The sessions of every running agent, of a project or of an environment.
+    pub(crate) fn all_agent_sessions(&self) -> Vec<Arc<Session>> {
+        let mut sessions = self.environment_agent_sessions();
+        sessions.extend(
+            self.agents
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .cloned(),
+        );
+        sessions
+    }
+
     /// The running agents of one environment: agent id and session, by agent id.
     pub fn agents_of(&self, environment_id: &str) -> Vec<(String, Arc<Session>)> {
         let mut agents: Vec<_> = self
@@ -867,10 +880,12 @@ async fn replace_after_turn(
     session: Arc<Session>,
 ) {
     let wait = daemon.project_agents().restart_wait();
+    // The waiting messages are the new session's to run, not this one's.
+    session.hold_queue();
     // The future that borrows the session ends with this block.
     let in_time = {
         let ended = async {
-            // Again while a waiting message starts another turn in the old session.
+            // Again for a turn that was just beginning when the queue was held.
             while session.turn_message().is_some() {
                 if session.cancel_turn(StopCause::Other).await.is_err() {
                     break;

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { ScheduleRow, ScheduleRunRecord, ScheduleTask } from "@imperium/protocol";
 
 import { callGated, GATED_METHODS } from "../src/daemon/userCall.ts";
-import { draftOf, fieldsOf, grantLines, needingYou, panelState, PERMISSIONS, statusText, taskFields } from "../src/schedules/model.ts";
+import { draftOf, fieldsOf, formGrant, grantLines, needingYou, panelState, PERMISSIONS, savable, savedFields, statusText, taskFields } from "../src/schedules/model.ts";
 
 const row = (extra: Partial<ScheduleRow> = {}): ScheduleRow => ({
   id: "t1",
@@ -93,4 +93,15 @@ test("an emptied folder box and a default mode are sent, so the stored ones do n
 
 test("a hosted strong model is named in the grant", () => {
   assert.match(grantLines({ workflow: { name: "std:x", hosted_strong: true } }).join("\n"), /hosted model/);
+});
+
+test("the form keeps a workflow task's workflow and says an agent task's grant", () => {
+  const draft = { ...draftOf(undefined, "e"), name: "Nightly", prompt: "" };
+  const workflow = { workflow: { name: "std:sweep" } };
+  assert.ok(savable(draft, workflow));
+  assert.ok(!savable(draft));
+  assert.ok(!("prompt" in savedFields(draft, workflow)));
+  const agent = grantLines(formGrant(draft, { to_agent: "planner" }));
+  assert.equal(agent.length, 1);
+  assert.match(agent[0], /No new session: agent planner/);
 });

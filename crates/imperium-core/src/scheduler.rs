@@ -28,6 +28,7 @@ use imperium_protocol::methods::{
     ScheduleOutcome, ScheduleRow, ScheduleRunRecord, ScheduleRunRef, ScheduleTask,
     ScheduleTaskFields, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
+use imperium_protocol::session::SessionEvent;
 use tokio::sync::Notify;
 
 use crate::{DaemonState, SessionOptions};
@@ -497,15 +498,15 @@ impl Scheduler {
         Ok(task)
     }
 
-    /// Takes back every message a stored task sent an agent that has not been answered yet:
-    /// those of the tasks `of` picks.
+    /// Takes back every message a schedule sent an agent that has not been answered yet: those
+    /// of the schedules `of` picks, stored tasks and `[[schedules]]` entries alike.
     pub(crate) fn withdraw_messages(&self, daemon: &DaemonState, of: impl Fn(&str) -> bool) {
-        for session in daemon.project_agents().environment_agent_sessions() {
+        for session in daemon.project_agents().all_agent_sessions() {
             for message in session.queue(None).unwrap_or_default() {
-                let task = message
-                    .sender
-                    .as_deref()
-                    .and_then(|s| s.strip_prefix(imperium_engine::AGENT_SCHEDULE_SENDER));
+                let task = message.sender.as_deref().and_then(|s| {
+                    s.strip_prefix(imperium_engine::AGENT_SCHEDULE_SENDER)
+                        .or_else(|| s.strip_prefix(CONFIG_SCHEDULE_SENDER))
+                });
                 if task.is_some_and(&of) {
                     session.withdraw_message(&message.id);
                 }
@@ -1161,7 +1162,7 @@ async fn act(
     let project = action.project.display().to_string();
     if let Some(message) = &action.agent {
         let text = format!("Schedule {} fired: {message}", settings.id);
-        let sender = format!("schedule:{}", settings.id);
+        let sender = format!("{CONFIG_SCHEDULE_SENDER}{}", settings.id);
         if let Some(env) = &environment {
             let told = daemon.tell_environment_agents_from(
                 &env.id,
@@ -1308,7 +1309,20 @@ async fn act(
             _ => return (false, "the run did not start".into(), None),
         };
         let session_id = Some(session.id().to_string());
-        return match daemon.wait_for_turn(&session, events, timeout).await {
+        // The entry's time counts from the run's start, not from when it began to wait for a
+        // place; the run's own wall limit bounds it from there.
+        let status = || {
+            daemon
+                .workflow_runs
+                .run(session.id(), None)
+                .map(|run| run.status)
+        };
+        while status() == Some(WorkflowStatus::Queued) && !session.is_stopped() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let ended = daemon.wait_for_turn(&session, events, timeout).await;
+        run_over(daemon, &session, false);
+        return match ended {
             Ok(reply) => (true, truncate(&reply), session_id),
             Err(message) => {
                 daemon.end_workflow(&session, WorkflowStatus::Stopped);
@@ -1346,14 +1360,38 @@ async fn act(
         let summary = "the session closed before it started".into();
         return (false, summary, session_id);
     }
-    match daemon.wait_for_turn(&session, events, timeout).await {
+    let mut failed = false;
+    let ended = daemon
+        .wait_for_turn_watched(&session, events, timeout, true, |root, event| {
+            failed |= root && matches!(event, SessionEvent::TurnFailed { .. });
+        })
+        .await;
+    let result = match ended {
         Ok(reply) => (true, truncate(&reply), session_id),
         Err(message) => {
-            // The run is over: nothing of it goes on, least of all where no stop reaches it.
-            session.stop();
+            // A turn that failed is over already. Anything else leaves it going, and nothing of
+            // a run that is over goes on, least of all where no stop reaches it.
+            if !failed {
+                session.stop();
+            }
             (false, truncate(&message), session_id)
         }
+    };
+    run_over(daemon, &session, true);
+    result
+}
+
+/// The sender prefix of a `[[schedules]]` entry's message to a persistent agent.
+const CONFIG_SCHEDULE_SENDER: &str = "schedule:";
+
+/// Notes that a scheduled run is over: its budget and stop ended with it, so what the user does
+/// in the session afterwards is kept across restarts like any other turn. `keep` turns keeping
+/// back on, which a workflow's session never has.
+fn run_over(daemon: &DaemonState, session: &Session, keep: bool) {
+    if keep {
+        session.keep_turns(true);
     }
+    daemon.update_session_marks(session.id(), |marks| marks.schedule_over = Some(true));
 }
 
 async fn run_command(
@@ -1689,5 +1727,29 @@ overlap = \"allow\"",
         minutes(1).await;
         assert_eq!(row(&scheduler).deferred, None);
         assert_ne!(scheduler.history(Some("report"), 1)[0].status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn a_held_run_does_not_hide_another_run_of_its_schedule() {
+        let load = ManualLoad::new(Load::Quiet);
+        let (daemon, _home) = start_daemon("overlap = \"allow\"", &load);
+        let scheduler = Scheduler::start(&daemon);
+        for run in ["report-1", "report-2"] {
+            let active = Active {
+                id: "report".into(),
+                stop: Arc::default(),
+            };
+            lock(&scheduler.active).insert(run.into(), active);
+        }
+        let held = Deferred {
+            id: "report".into(),
+            reason: admit::DND.into(),
+            run_now: Arc::default(),
+        };
+        lock(&scheduler.deferred).insert("report-2".into(), held);
+        assert!(scheduler.run_going(), "run 1 works while run 2 waits");
+        lock(&scheduler.active).remove("report-1");
+        assert!(!scheduler.run_going(), "a held run is not going");
+        assert_eq!(row(&scheduler).deferred.as_deref(), Some(admit::DND));
     }
 }

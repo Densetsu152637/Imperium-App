@@ -89,6 +89,8 @@ pub(crate) struct Controls {
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
     /// Set while the running turn answers a scheduled task's message.
     pub(crate) agent_schedule: std::sync::atomic::AtomicBool,
+    /// Set for good on a session another one is about to replace: no waiting message starts.
+    pub(crate) queue_held: std::sync::atomic::AtomicBool,
     tracker: Mutex<Tracker>,
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
@@ -159,6 +161,7 @@ impl Controls {
             slots: Default::default(),
             hosted: Default::default(),
             agent_schedule: Default::default(),
+            queue_held: std::sync::atomic::AtomicBool::new(false),
             tracker: Mutex::new(Tracker::default()),
             default_policy,
             policy: Mutex::new(None),

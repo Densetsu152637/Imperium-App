@@ -87,7 +87,12 @@ impl Loop<'_> {
         {
             self.set_latch(None);
         }
-        let blocked = self.latch.is_some();
+        let blocked = self.latch.is_some()
+            || self
+                .shared
+                .controls
+                .queue_held
+                .load(std::sync::atomic::Ordering::SeqCst);
         // It goes before every waiting message.
         if held && !stopped && !blocked {
             return Next::Held;
