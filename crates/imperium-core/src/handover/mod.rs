@@ -323,7 +323,8 @@ impl Marker {
     #[must_use]
     pub fn secret_name(data_dir: &Path) -> String {
         let hash = Sha256::digest(data_dir.as_os_str().as_encoded_bytes());
-        format!("imperium.handover.{}", hex(&hash))
+        // A secret name holds at most 64 characters: 20 bytes of the hash fit.
+        format!("imperium.handover.{}", hex(&hash[..20]))
     }
 }
 

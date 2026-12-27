@@ -58,6 +58,7 @@ mod envelopes;
 mod environments;
 mod eval;
 mod extensions;
+mod handover;
 pub(crate) mod harness;
 mod isolation;
 pub(crate) use extensions::plugin_switch;

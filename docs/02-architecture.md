@@ -706,5 +706,9 @@ Checkpoints are not part of a bundle, and a bundle cannot be imported yet.
 `imperium-core::handover` holds the ownership record of a session moved to another computer: the states
 of both sides, the epoch that refuses older messages, tombstones, and the marker that tells a restored
 data folder. A record that cannot be read freezes the session. A record is written and flushed before
-the message that depends on it. Nothing calls it yet: the freeze on session calls, the outside copy of
-the marker, start-up recovery and the floor verbs are still to be built.
+the message that depends on it. While a session is not `here`, the daemon refuses every call that
+adds to it, changes it or removes it (`handover.*` excepted), pull request wake-ups and the idle
+archive. The marker's second copy is in the secret store, else in `handover.marker_file`. When the
+two copies differ at start, each session with a record waits until `handover.decide` `keep` (or
+`all`) continues it as a branch. Starting a hand-over needs the cargo feature `handover`; the
+transport between the computers is not built.

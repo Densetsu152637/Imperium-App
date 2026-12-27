@@ -168,6 +168,7 @@ mod envelope_tests;
 mod environments;
 pub(crate) mod errors;
 mod files;
+mod handover;
 mod harnesses;
 mod local_search;
 mod models;
@@ -601,6 +602,10 @@ impl Connection {
     fn dispatch(&mut self, mut c: Dispatch<'_>) -> Result<Value, ErrorObject> {
         // First: every method naming terminals is gated before its params are read.
         self.method_gate(c.method)?;
+        self.handover_gate(c.method, c.params.as_ref())?;
+        if let Some(outcome) = self.dispatch_handover(&mut c) {
+            return outcome;
+        }
         if let Some(outcome) = self.dispatch_terminal(&mut c) {
             return outcome;
         }
