@@ -8,7 +8,8 @@ import type { RedactionStrength } from "./RedactionStrength";
 export type RedactionSpan = { 
 /**
  * Names the finding in `keep`: the same for the same text anywhere in the session, and only
- * while the session is as it was.
+ * while the session is as it was. Empty from a daemon that does not name findings, and such
+ * a finding cannot be kept.
  */
 id: string, 
 /**
