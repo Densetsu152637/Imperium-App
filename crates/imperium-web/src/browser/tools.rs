@@ -26,8 +26,8 @@ use serde::Deserialize;
 use serde_json::json;
 use url::Url;
 
-use super::fetch_guard::Judge;
 use super::diagnostics::CODE_CHARS;
+use super::fetch_guard::Judge;
 use super::find::{FIND_TIMEOUT, FindModel};
 use super::guards;
 use super::input::{Action, InputArgs};
@@ -1040,6 +1040,12 @@ impl BrowserTools {
         }
     }
 
+    /// The site the call would act on now, and what the grants say of it.
+    async fn live_site(&self, name: &str, arguments: &str, write: bool) -> Option<SiteCheck> {
+        let (tab, url) = self.call_target(name, arguments).await?;
+        self.judge_site(tab.as_deref(), &url, write)
+    }
+
     /// Judges an input on the live page before the user is asked: a refusal, or true when the
     /// call must be asked about afresh.
     async fn judge_input(
@@ -1317,10 +1323,7 @@ impl ToolProvider for BrowserTools {
             }
             let input: InputArgs = parse_arguments(arguments)?;
             let write = is_input(name) && Action::parse(name, &input)?.asks();
-            let site = match self.call_target(name, arguments).await {
-                Some((tab, url)) => self.judge_site(tab.as_deref(), &url, write),
-                None => None,
-            };
+            let site = self.live_site(name, arguments, write).await;
             // The grants replace the allowed domains: what is left to ask is a write (as
             // before), a download, and a navigation whose destination is unknown.
             let args: BrowserArgs = parse_arguments(arguments)?;
@@ -1331,6 +1334,23 @@ impl ToolProvider for BrowserTools {
                 );
             check.ask = fresh || write || unknown || name == "browser_download";
             Ok(LiveCheck { check, site, fresh })
+        })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move {
+            // Only the judgement that leads to the question may record what was approved, so
+            // the element is not judged here.
+            if !self.site_gated(name) || name == "browser_batch" {
+                return Ok(None);
+            }
+            let input: InputArgs = parse_arguments(arguments)?;
+            let write = is_input(name) && Action::parse(name, &input)?.asks();
+            Ok(self.live_site(name, arguments, write).await)
         })
     }
 

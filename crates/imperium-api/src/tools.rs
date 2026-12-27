@@ -407,6 +407,17 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
         Box::pin(async move { check })
     }
 
+    /// The site [`check_live`](Self::check_live) would judge the call on, looked at again after
+    /// an approval. It records nothing as approved: a provider whose `check_live` does must
+    /// override this.
+    fn check_site<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        Box::pin(async move { Ok(self.check_live(name, arguments).await?.site) })
+    }
+
     /// Whether sites without a grant load unasked now (full mode): a provider that judges
     /// requests by itself, while no call asks, needs to know. Refused sites stay refused.
     fn site_unasked(&self, _unasked: bool) {}

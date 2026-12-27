@@ -1752,7 +1752,7 @@ impl Agent {
         arguments: &str,
         judged: Option<&SiteCheck>,
     ) -> Result<(), String> {
-        let now = provider.check_live(name, arguments).await?.site;
+        let now = provider.check_site(name, arguments).await?;
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         match (judged, now) {
             (
