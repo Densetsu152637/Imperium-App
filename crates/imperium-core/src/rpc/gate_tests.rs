@@ -1191,3 +1191,61 @@ async fn a_paired_phone_that_may_send_keeps_sending_in_a_mode_that_does_not_ask(
         assert_refused(&refused, &format!("a token holder in {mode}"));
     }
 }
+
+// runs and messages that would go on in a mode that asks nobody
+
+/// Without a starting session a run takes the default mode with the caller's own words, so in a
+/// mode that runs calls unasked only the user starts one. Stopping a run stays open.
+#[tokio::test]
+async fn a_run_without_a_starter_in_an_unasked_mode_is_the_users() {
+    let daemon =
+        daemon_with(|settings| settings.permissions.mode = imperium_api::PermissionMode::Full);
+    let project = tempfile::tempdir().unwrap();
+    let params = json!({"workflow": "none", "project_dir": project.path()});
+    let refused = call(&mut other(&daemon), "workflows.run", params.clone()).await;
+    assert_refused(&refused, "a run in full mode");
+    assert!(
+        daemon.state.environments().list().is_empty(),
+        "the folder's temporary environment is not left"
+    );
+    let admitted = call(&mut user(&daemon), "workflows.run", params).await;
+    assert_admitted(&admitted, "the user's own run");
+    let stopped = call(
+        &mut other(&daemon),
+        "workflows.stop",
+        json!({"session_id": "none"}),
+    )
+    .await;
+    assert_admitted(&stopped, "stopping only narrows");
+}
+
+/// A turn's cap sets the mode to `ask` and gives it back when the turn ends: what is queued
+/// meanwhile runs in the mode given back, so the gate goes on judging that one.
+#[tokio::test]
+async fn a_capped_turn_does_not_open_a_full_mode_session() {
+    let daemon = daemon();
+    let project = tempfile::tempdir().unwrap();
+    let created = call(
+        &mut user(&daemon),
+        "session.create",
+        json!({"project_dir": project.path()}),
+    )
+    .await
+    .unwrap();
+    let id = created["session_id"].as_str().unwrap().to_owned();
+    let session = daemon.state.session(&id).unwrap();
+    session.set_permission_mode(imperium_api::PermissionMode::Full);
+    let cap = crate::permissions::TurnCap::apply(&session).unwrap();
+    assert_eq!(session.permission_mode(), imperium_api::PermissionMode::Ask);
+    assert!(daemon.state.session_reaches_further(&id));
+    let refused = call(
+        &mut other(&daemon),
+        "session.send",
+        json!({"session_id": id, "text": "go", "mode": "queue"}),
+    )
+    .await;
+    assert_refused(&refused, "a message queued behind a capped turn");
+    drop(cap);
+    session.set_permission_mode(imperium_api::PermissionMode::Default);
+    assert!(!daemon.state.session_reaches_further(&id));
+}
