@@ -1020,10 +1020,7 @@ impl DaemonState {
             let answer = ask::<HandoverStateCall>(&mut client, about(&id, side.epoch)).await?;
             // `returned` and `closed` are stored before the erasing: after a failed close the
             // copy may still be there, and the far side takes a repeated close.
-            if !matches!(
-                answer.state,
-                HandoverState::None | HandoverState::Cancelled
-            ) {
+            if !matches!(answer.state, HandoverState::None | HandoverState::Cancelled) {
                 return Err(format!("the other computer: {error}"));
             }
         }

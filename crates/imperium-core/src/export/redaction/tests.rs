@@ -6,8 +6,8 @@ use imperium_config::{Config, Layer, MemorySecrets, Paths, SecretStore};
 use serde_json::json;
 
 use super::known::FIXED_NAMES;
-use imperium_config::CLOUD_KEY_SECRET;
 use super::*;
+use imperium_config::CLOUD_KEY_SECRET;
 
 /// What the passes of these tests look for: a folder and names that are nobody's, and `secret`
 /// stored under `github.token`.

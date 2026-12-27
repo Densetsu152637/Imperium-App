@@ -772,7 +772,12 @@ mod tests {
             std::fs::write(folder.path().join(index.to_string()), b"").unwrap();
         }
         let mut lines = Vec::new();
-        assert!(!list_folder(folder.path(), folder.path(), false, &mut lines));
+        assert!(!list_folder(
+            folder.path(),
+            folder.path(),
+            false,
+            &mut lines
+        ));
         assert_eq!(lines.len(), MOST_LISTED);
     }
 
@@ -792,8 +797,41 @@ mod tests {
         state.put_handover("s2", &record, "activated").unwrap();
         std::fs::create_dir_all(state.data_dir().join("sessions")).unwrap();
         std::fs::write(state.meta_path("s2"), r#"{"title":"t"}"#).unwrap();
-        std::fs::write(state.journal_path("s2"), "").unwrap();
-        state.far_erase("s2").unwrap();
-        assert!(!state.meta_path("s2").exists());
+        // Once with the meta record, once as an erasing that was cut off after it.
+        for round in 0..2 {
+            let sessions = state.data_dir().join("sessions");
+            let journal = state.journal_path("s2");
+            std::fs::write(&journal, "text").unwrap();
+            std::fs::write(sessions.join("s2.turns.jsonl"), "text").unwrap();
+            std::fs::create_dir_all(imperium_engine::segments_dir(&journal)).unwrap();
+            for path in imperium_engine::conversation_files(&journal) {
+                std::fs::write(path, "text").unwrap();
+            }
+            std::fs::create_dir_all(state.files_dir("s2")).unwrap();
+            state.far_erase("s2").unwrap();
+            assert!(!state.has_session_files("s2"), "round {round}");
+            assert!(!state.files_dir("s2").exists(), "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_cancel_and_the_sweep_drop_the_project_files_too() {
+        let home = tempfile::tempdir().unwrap();
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Staged), "staged")
+            .unwrap();
+        for dir in [state.stage_dir("s1"), state.files_dir("s1")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        state.far_request("s1", Request::Cancel(Epoch(2))).unwrap();
+        assert!(!state.stage_dir("s1").exists());
+        assert!(!state.files_dir("s1").exists());
+        std::fs::create_dir_all(state.files_dir("s1")).unwrap();
+        state.sweep_handovers();
+        assert!(
+            !state.files_dir("s1").exists(),
+            "an ended hand-over keeps nothing"
+        );
     }
 }

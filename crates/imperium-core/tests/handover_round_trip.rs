@@ -294,6 +294,11 @@ async fn hand_over_and_back(tls: bool) {
     .unwrap();
     assert_eq!(closed["state"], "closed", "{closed}");
     assert!(far_state.session(&id).is_none(), "the far copy is erased");
+    assert_eq!(
+        holding(there.path(), "far-only words"),
+        Vec::<PathBuf>::new(),
+        "the erased copy left its text behind"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
