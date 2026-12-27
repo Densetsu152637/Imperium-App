@@ -15,7 +15,7 @@ import { Tooltip } from "../components/Tooltip";
 import { insideTauri } from "../daemon/connection";
 import type { AppSettings, UpdateInterval } from "../settings/settings";
 import { noReleaseMessage, switchMessage } from "./updateSwitch";
-import { requestEditorLeave } from "../editor/leave.ts";
+import { requestEditorQuit } from "../editor/leave.ts";
 
 export type Channel = "main" | "experimental";
 
@@ -137,17 +137,18 @@ export function useUpdates(): Updates | null {
       void run(invoke<UpdateStatus>("update_set_schedule", { intervalDays, atLogin }).then(setStatus)),
     check: () => void run(invoke("update_check")),
     installNow: () =>
-      requestEditorLeave(() => {
+      requestEditorQuit(() => {
         setInstalling(true);
         // On success the app restarts; otherwise the status says why nothing was installed.
         void run(invoke<UpdateStatus>("update_install_now").then(setStatus)).finally(() => setInstalling(false));
       }),
-    restart: () => requestEditorLeave(() => void run(invoke("update_restart"))),
-    switchInstall: () => {
-      setInstalling(true);
-      // On success the app restarts; otherwise the error says why it did not.
-      void run(invoke("update_switch_install")).finally(() => setInstalling(false));
-    },
+    restart: () => requestEditorQuit(() => void run(invoke("update_restart"))),
+    switchInstall: () =>
+      requestEditorQuit(() => {
+        setInstalling(true);
+        // On success the app restarts; otherwise the error says why it did not.
+        void run(invoke("update_switch_install")).finally(() => setInstalling(false));
+      }),
   };
 }
 

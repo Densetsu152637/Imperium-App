@@ -16,7 +16,23 @@ export function registerLeaveAsker(asker: LeaveAsker): () => void {
   };
 }
 
-/** Runs `then` (a session switch, a restart) once the unsaved files have been dealt with. */
+const quitting = cell<LeaveAsker | null>(null);
+
+export function registerQuitAsker(asker: LeaveAsker): () => void {
+  quitting.set(asker);
+  return () => {
+    if (quitting.get() === asker) quitting.set(null);
+  };
+}
+
+/** Runs `then` (an app restart, which ends every window) once no window would lose unsaved text. */
+export function requestEditorQuit(then: () => void): void {
+  const asker = quitting.get();
+  if (asker) asker(then);
+  else requestEditorLeave(then);
+}
+
+/** Runs `then` (a session switch) once the unsaved files have been dealt with. */
 export function requestEditorLeave(then: () => void): void {
   const asker = registered.get();
   if (asker && dirtyFiles().length > 0) asker(then);

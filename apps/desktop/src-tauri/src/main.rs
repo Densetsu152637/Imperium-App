@@ -171,13 +171,9 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
     // Closing the main window quits the app, taking any detached panel windows with it
     // (they are not docked, so they reopen at the next start). Exiting here runs the
-    // `RunEvent::Exit` handling below.
-    if window.label() == "main"
-        && matches!(
-            event,
-            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
-        )
-    {
+    // `RunEvent::Exit` handling below. It waits for the window to be destroyed: on a close
+    // request the page first asks about unsaved files.
+    if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
         window.app_handle().exit(0);
     }
 }

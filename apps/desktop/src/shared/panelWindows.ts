@@ -19,6 +19,9 @@ export type PanelWindowEvent =
   | { kind: "pinned"; id: string; pinned: boolean }
   | { kind: "bounds"; id: string; bounds: NonNullable<DetachedPanel["bounds"]> }
   | { kind: "dock"; id: string }
+  /** From the main window, before it closes: say how many files are unsaved. */
+  | { kind: "unsaved-ask" }
+  | { kind: "unsaved"; label: string; count: number }
   /** From the main window: close this panel's window. */
   | { kind: "close"; id: string }
   /** From a panel window's command palette: the main window runs the command with this id. */
