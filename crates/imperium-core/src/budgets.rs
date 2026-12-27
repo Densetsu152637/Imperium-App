@@ -1005,6 +1005,29 @@ pub(crate) fn set(
             settings.limits[index].id = new_id(&settings.limits);
         }
     }
+    // The draft a client sends back holds the team's limits too; those are not the user's.
+    let own = imperium_config::load(state.paths(), None, std::env::vars())
+        .and_then(|config| config.settings())
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut under_team = own.clone();
+    let team: Vec<Budget> =
+        imperium_config::apply_team_file(state.paths().config_dir(), &mut under_team)
+            .map(|(_, outcome)| {
+                under_team
+                    .budgets
+                    .limits
+                    .iter()
+                    .filter(|limit| {
+                        outcome
+                            .applied
+                            .iter()
+                            .any(|(unit, id)| *unit == "budgets.limits" && *id == limit.id)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+    drop_team_limits(&mut settings.limits, &own.budgets.limits, &team);
     let saved = imperium_config::save_budgets(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
     // What the files now hold, under the team layer.
@@ -1016,6 +1039,21 @@ pub(crate) fn set(
     let result = result(state);
     state.announce(wire::BUDGETS_CHANGED, result.clone());
     Ok(result)
+}
+
+/// Takes each limit that is the team's out of `limits`: the user's own limit of that id takes
+/// its place, if there is one. A limit the user changed is theirs.
+fn drop_team_limits(limits: &mut Vec<Budget>, own: &[Budget], team: &[Budget]) {
+    *limits = std::mem::take(limits)
+        .into_iter()
+        .filter_map(|limit| {
+            if team.contains(&limit) {
+                own.iter().find(|mine| mine.id == limit.id).cloned()
+            } else {
+                Some(limit)
+            }
+        })
+        .collect();
 }
 
 fn new_id(limits: &[Budget]) -> String {
@@ -2101,5 +2139,18 @@ mod tests {
         .unwrap();
         assert!(row.origin().agent.is_none() && !row.origin().unattended);
         assert_eq!(row.origin().environment, Some("env"));
+    }
+
+    #[test]
+    fn saving_the_draft_back_does_not_make_the_teams_limits_the_users() {
+        let limit = |id: &str, tokens: u64| Budget {
+            id: id.into(),
+            tokens: Some(tokens),
+            ..Budget::default()
+        };
+        let mut draft = vec![limit("day", 10), limit("team", 5), limit("new", 7)];
+        let team = [limit("day", 10), limit("team", 5)];
+        drop_team_limits(&mut draft, &[limit("day", 1000)], &team);
+        assert_eq!(draft, [limit("day", 1000), limit("new", 7)]);
     }
 }
