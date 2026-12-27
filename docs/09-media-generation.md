@@ -17,7 +17,7 @@ only files inside the project. The same transcription service serves the app's p
 (`voice.transcribe`, or with `voice.transcription = "local"` a whisper.cpp server the daemon supervises, [07](07-desktop-ui.md#attachments-and-voice-input-implemented)). Generated files are written to the project's `media/` folder with a `.json`
 provenance file beside each (prompt or text, model, size, time), and the session reports a
 `media_created` event. Every media call asks first unless allowed for the session, since it can
-cost money or send data to a service. Not yet: the managed Python sidecar, editing,
+cost money or send data to a service. Not yet: editing,
 the gallery pane, and scheduling media jobs with the memory planner.
 
 ```toml
@@ -75,6 +75,31 @@ stopped session removes the job from ComfyUI's queue or interrupts it, best effo
 - Each pipeline declares its memory footprint so the [memory planner](04-models-and-routing.md#hardware-awareness)
   can schedule it alongside text models (for example, unloading an idle LLM before a video job
   when the user allows it).
+
+### Speech through the sidecar
+
+Off by default. Turn it on with both settings (all `[media.sidecar]` keys can only be set by you):
+
+```toml
+[media.sidecar]
+enabled = true
+
+[media.speech]
+backend = "sidecar"       # default "openai", which needs `endpoint`
+model = "fake-speech"     # a sidecar pipeline
+```
+
+- **Setup.** `uv` must be on `PATH`. `imperium media setup` names the download size, asks, and sets
+  up into `<data>/runtimes/media/<hash>` from files built into the daemon, so no source checkout is
+  needed. `imperium media status` only reports. An agent's first speech call in a session asks you
+  with an approval of its own, which no permission rule or session mode answers. Nothing is
+  downloaded otherwise, and agent commands cannot run the setup.
+- **Running.** The process starts on the first call, offline (`HF_HUB_OFFLINE=1`) with a scrubbed
+  environment, writes only to a staging folder, and the daemon saves the WAV in `media/` with its
+  provenance. It stops after `idle_minutes` without a job, or earlier when a language model needs
+  its memory and no job holds it. A crash is restarted by the next call, with a wait that grows to
+  at most a minute.
+- `media.image.backend = "sidecar"` is refused: use `openai` or `comfyui`.
 
 ## ComfyUI integration
 

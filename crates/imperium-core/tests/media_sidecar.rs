@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use imperium_config::{Config, Layer, Source};
-use imperium_local::media_sidecar::{DOCS_PAGE, is_ready, launch_env, setup_with};
+use imperium_local::media_sidecar::{DOCS_PAGE, is_ready, launch_env, runtime_dir, setup_with};
 use imperium_local::searxng_env::Runner;
 use imperium_local::vllm_env::RunResult;
 
@@ -60,4 +60,42 @@ fn the_sidecar_is_offline_and_inherits_no_secret() {
     );
     assert!(get("PATH").is_some());
     assert!(get("OPENAI_API_KEY").is_none() && get("HTTPS_PROXY").is_none());
+}
+
+#[test]
+fn speech_settings_without_a_backend_stay_openai() {
+    let table = "[media.speech]\nendpoint = \"tts\"\nmodel = \"tts-1\"\n"
+        .parse()
+        .unwrap();
+    let layer = Layer::new(Source::User("config.toml".into()), table);
+    let settings = Config::from_layers([Layer::defaults(), layer])
+        .settings()
+        .unwrap();
+    assert_eq!(settings.media.speech.unwrap().backend, "openai");
+}
+
+struct Succeeds;
+
+impl Runner for Succeeds {
+    fn run(
+        &self,
+        _program: &str,
+        _args: &[String],
+        _env: &[(String, String)],
+        _dir: &Path,
+        _on_line: &mut dyn FnMut(&str),
+    ) -> RunResult {
+        RunResult::Ok
+    }
+}
+
+#[test]
+fn setup_needs_no_source_checkout() {
+    let data = tempfile::tempdir().unwrap();
+    setup_with(data.path(), &Succeeds, Vec::new()).unwrap();
+    let dir = runtime_dir(data.path());
+    for name in ["pyproject.toml", "uv.lock", "src/imperium_media/server.py"] {
+        assert!(dir.join(name).is_file(), "{name}");
+    }
+    assert!(is_ready(data.path()));
 }
