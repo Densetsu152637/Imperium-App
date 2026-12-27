@@ -116,12 +116,21 @@ async fn complete(
         .as_ref()
         .and_then(|lease| lease.max_tokens)
         .map_or(REPLY_TOKENS, |cap| cap.min(REPLY_TOKENS));
+    // Held against the Imperium Cloud caps like any other call, which also blocks it when the
+    // limits cannot be read.
+    let held = crate::cloud::caps::reserve(
+        state,
+        PROPOSALS,
+        &model.spec,
+        serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
+        Some(max_tokens),
+    )?;
     let request = ChatRequest {
         model: &model.model,
         messages: &messages,
         tools: &[],
         slot: lease.as_ref().and_then(|lease| lease.slot),
-        max_tokens: Some(max_tokens),
+        max_tokens: held.max_tokens.or(Some(max_tokens)),
         effort: None,
     };
     let seam = imperium_models::RequestSeam {
@@ -132,6 +141,13 @@ async fn complete(
         .stream_seam(request, &seam, &mut |_| {})
         .await
         .map(|sent| sent.completion);
+    if let Some(hold) = held.hold {
+        let charged = match &completion {
+            Ok(done) => done.usage.and_then(|usage| usage.charged),
+            Err(error) => error.charged(),
+        };
+        crate::cloud::caps::release(state, hold, charged.map(|charged| charged.micro));
+    }
     drop(lease);
     if !model.local {
         let (usage, unknown) = match &completion {
@@ -154,7 +170,7 @@ async fn complete(
                     agent_id: None,
                     unattended: true,
                     tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
-                    cost_usd: usage.cost(None),
+                    cost_usd: usage.cost(model.pricing.as_ref()),
                     currency: usage.charged.map(|c| c.currency.code().to_string()),
                 },
                 None,
