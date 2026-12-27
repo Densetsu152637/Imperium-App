@@ -187,11 +187,14 @@ fn build_shared(
         controls: Arc::clone(&emitter.controls),
         emitter,
         broker: PermissionBroker::starting_after(started.requests_before),
-        runtime: Arc::new(crate::runtime::ModelRuntime::new(
-            config.clients,
-            reqwest::Client::new(),
-            config.local.clone(),
-        )),
+        runtime: Arc::new(
+            crate::runtime::ModelRuntime::new(
+                config.clients,
+                reqwest::Client::new(),
+                config.local.clone(),
+            )
+            .gated(config.budget_gate.clone()),
+        ),
         workspace: config.workspace,
         spill_dir,
         scopes_dir: crate::scope_store::scopes_dir(&config.journal_path),

@@ -45,6 +45,7 @@ use tokio::task::JoinHandle;
 
 use crate::DaemonState;
 
+pub(crate) mod caps;
 mod catalogue;
 mod log;
 mod money;
@@ -185,6 +186,8 @@ pub struct Cloud {
     usage: Mutex<Option<(std::time::Instant, CloudUsageParams, CloudUsageResult)>>,
     /// Serialises what stores or deletes the key (a confirmed sign-in, a sign-out).
     keys: tokio::sync::Mutex<()>,
+    /// Serialises the caps' spend ledger, so parallel calls cannot each see the same room.
+    spend: Mutex<()>,
     /// Serialises catalogue fetches, so two callers opening the picker together make one request.
     /// Holds the last attempt (when it began and the error it ended in, if any), so a fetch that
     /// failed is not retried inside the gap either.
@@ -204,6 +207,7 @@ impl Cloud {
             timing: Mutex::default(),
             usage: Mutex::default(),
             keys: tokio::sync::Mutex::new(()),
+            spend: Mutex::default(),
             catalogue: tokio::sync::Mutex::new(None),
         }
     }
@@ -466,9 +470,16 @@ pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
     }
 }
 
-/// The local caps recorded in `<data>/cloud/limits.json` (none when there is no file).
+/// The local caps recorded in `<data>/cloud/limits.json` (none when there is no file that
+/// carries this computer's signature).
 pub(crate) fn limits(state: &DaemonState) -> CloudLimits {
-    read_json(&limits_file(state)).unwrap_or_default()
+    caps::read(state).unwrap_or_default()
+}
+
+/// Whether the caps cannot be trusted while a key is stored: setting them then is a reset, which
+/// takes the same gate as raising one.
+pub(crate) fn needs_reset(state: &DaemonState) -> bool {
+    stored_key(state).is_some() && caps::read(state).is_err()
 }
 
 /// Whether `next` raises any cap of `current`: a larger amount, a cap removed, or the local API
@@ -485,8 +496,7 @@ pub(crate) fn raises(current: &CloudLimits, next: &CloudLimits) -> bool {
         || (!current.allow_local_api && next.allow_local_api)
 }
 
-/// `cloud.set_limits`, after its gate: records `next`. Enforcing the caps (and signing the file)
-/// is not built yet.
+/// `cloud.set_limits`, after its gate: records `next`, signed.
 pub(crate) fn set_limits(state: &DaemonState, next: &CloudLimits) -> Result<(), ErrorObject> {
     for amount in [next.per_session_micro, next.daily_micro, next.monthly_micro]
         .into_iter()
@@ -496,7 +506,7 @@ pub(crate) fn set_limits(state: &DaemonState, next: &CloudLimits) -> Result<(), 
             return Err(invalid("a cap is an amount of zero or more"));
         }
     }
-    write_json(&limits_file(state), next).map_err(internal)
+    caps::write(state, next).map_err(internal)
 }
 
 /// `cloud.open_top_up`: the portal's page in the system browser.
@@ -755,6 +765,7 @@ async fn confirm(
         },
     )
     .map_err(undo)?;
+    caps::write(state, &caps::defaults()).map_err(undo)?;
     crate::onboarding::apply_saved(state, |next, fresh| {
         next.endpoints.clone_from(&fresh.endpoints);
     })
@@ -806,6 +817,7 @@ pub(crate) async fn sign_out(state: Arc<DaemonState>) -> Result<CloudSignOutResu
     imperium_config::remove_imperium_endpoint(state.paths(), std::env::vars())
         .map_err(|error| internal(error.to_string()))?;
     let _ = std::fs::remove_file(account_file(&state));
+    caps::forget(&state).map_err(internal)?;
     *state.cloud().catalogue.lock().await = None;
     crate::onboarding::apply_saved(&state, |next, fresh| {
         next.endpoints.clone_from(&fresh.endpoints);

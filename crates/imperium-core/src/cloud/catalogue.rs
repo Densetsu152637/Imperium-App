@@ -72,6 +72,12 @@ fn catalogue_file(state: &DaemonState) -> PathBuf {
     cloud_dir(state.paths()).join("catalogue.json")
 }
 
+/// The cached catalogue's entry for the gateway model `id`, however old the cache is.
+pub(super) fn cached_entry(state: &DaemonState, id: &str) -> Option<ModelEntry> {
+    let file: CatalogueFile = super::read_json(&catalogue_file(state))?;
+    file.models.into_iter().find(|entry| entry.id == id)
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
