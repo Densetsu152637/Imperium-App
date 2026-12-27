@@ -104,8 +104,9 @@ impl Agent {
             let _slot = slot;
             run.await
         });
+        // Not among the pausable: a steering message leaves the worker at work and its report
+        // is collected; only a stop or a cancel ends it.
         self.tasks.insert(task_id.to_string(), handle);
-        self.pausable_tasks.insert(task_id.to_string());
     }
 
     /// Whether one request of the worker may run.
@@ -307,7 +308,7 @@ impl Agent {
 
     /// Why a task on a worker is to be given up now, if it is.
     fn halt_of_remote(&self, cancel: &::ratio::CancelToken) -> Option<Ended> {
-        if self.shared.controls.is_stopped() || self.pause_requested() {
+        if self.shared.controls.is_stopped() {
             Some(Ended::Paused)
         } else {
             cancel.is_cancelled().then_some(Ended::Cancelled)
@@ -317,7 +318,7 @@ impl Agent {
 
 /// How a task on a worker ended.
 enum Ended {
-    /// The user stopped or steered: it waits, with its checkpoint, to be resumed.
+    /// The user stopped: it waits, with its checkpoint, to be resumed.
     Paused,
     Cancelled,
     Done(String),

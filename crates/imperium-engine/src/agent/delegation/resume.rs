@@ -85,21 +85,9 @@ pub(crate) fn resume_subagent(
     resume_subagent_as(shared, agent_id, text, frame, caller, None)
 }
 
-/// [`resume_subagent`] for a workflow run's agent, which keeps `slot` of the run's `limit`
-/// while it works.
+/// [`resume_subagent`], with `held` kept until the resumed run ends: a workflow run's place
+/// among its agents at once, say.
 pub(crate) fn resume_subagent_held(
-    shared: &Arc<Shared>,
-    agent_id: &str,
-    text: String,
-    frame: Option<crate::ratio::RunFrame>,
-    caller: Option<&::ratio::frame::Scope>,
-    slot: Option<crate::workflow_run::WorkflowSlot>,
-) -> Result<(JoinHandle<TaskReport>, String), String> {
-    resume_held(shared, agent_id, text, frame, caller, None, slot)
-}
-
-/// [`resume_subagent`], with `held` kept until the resumed run ends.
-pub(super) fn resume_subagent_holding(
     shared: &Arc<Shared>,
     agent_id: &str,
     text: String,
