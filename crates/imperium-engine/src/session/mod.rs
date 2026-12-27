@@ -1,6 +1,7 @@
 mod effort;
 mod emitter;
 mod handle;
+mod latch;
 mod pins;
 mod recover;
 mod run;
@@ -14,6 +15,7 @@ pub(crate) use effort::SessionEffort;
 use emitter::*;
 pub use emitter::{ConversationFault, Recovery, conversation_fault, recover_conversation};
 pub(crate) use emitter::{Emitter, PermissionBroker, QuestionBroker, Reply, Resolved, lock};
+use latch::Latch;
 pub use run::cut_off_by_restart;
 use run::*;
 pub(crate) use shared::Shared;

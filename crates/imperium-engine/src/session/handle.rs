@@ -612,6 +612,8 @@ impl Session {
 
     /// Resumes a stopped session: every agent goes on from where it halted.
     pub fn resume_work(&self) {
+        // Also tries a queue again that the window had blocked.
+        self.controls.retry();
         if self.controls.is_stopped() {
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkResumed {});
         }

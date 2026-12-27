@@ -59,6 +59,8 @@ pub(super) struct Loop<'a> {
     pub(super) model: &'a Mutex<Option<String>>,
     pub(super) settings: &'a LoopSettings,
     pub(super) messages_path: PathBuf,
+    /// Set while the queue is held because the window cannot take the conversation.
+    pub(super) latch: Option<Latch>,
 }
 
 impl Loop<'_> {
@@ -76,11 +78,25 @@ impl Loop<'_> {
         let stopped = *stop.borrow_and_update();
         // Before any turn starts: a steady queue must not put a changed model off.
         self.apply_next_model(root);
+        // Seen before the look, so a resume or pin that comes after it wakes the wait below.
+        let mut retry = self.shared.controls.retry_signal();
+        if self
+            .latch
+            .as_ref()
+            .is_some_and(|latch| !latch.holds(self.shared, root))
+        {
+            self.set_latch(None);
+        }
+        let blocked = self.latch.is_some();
         // It goes before every waiting message.
-        if held && !stopped {
+        if held && !stopped && !blocked {
             return Next::Held;
         }
-        let next = if stopped { None } else { queue.pop() };
+        let next = if stopped || blocked {
+            None
+        } else {
+            queue.pop()
+        };
         if let Some(message) = next {
             return Next::Message(message);
         }
@@ -88,12 +104,13 @@ impl Loop<'_> {
             // Stopped or resumed while waiting here: look again, so a message that arrives
             // after a stop waits for the resume instead of starting a turn.
             _ = stop.changed() => return Next::Again,
+            _ = retry.changed() => return Next::Again,
             command = self.commands.recv() => command,
         };
         match command {
             // `stopped` was read before the wait: a stop that came in during it (and
             // raced this message in the select) counts too.
-            Some(Command::Message(message)) if stopped || *stop.borrow() => {
+            Some(Command::Message(message)) if blocked || stopped || *stop.borrow() => {
                 self.shared.inboxes.queue_for_root(message);
                 Next::Again
             }
@@ -197,6 +214,12 @@ impl Loop<'_> {
         Next::Again
     }
 
+    /// Holds or releases the queue, and keeps that for a restart.
+    pub(super) fn set_latch(&mut self, latch: Option<Latch>) {
+        Latch::store(self.shared, latch.as_ref());
+        self.latch = latch;
+    }
+
     /// Saves the root's conversation.
     pub(super) fn save(&self, root: &Agent, compacted: bool) {
         save_messages(
@@ -216,6 +239,8 @@ impl Loop<'_> {
         message: QueuedMessage,
     ) -> Result<(), &'static str> {
         let shared = self.shared;
+        // Kept whole, to put back if the window cannot take it.
+        let waiting = message.clone();
         let (message_id, text, attachments, user_typed) = (
             message.id,
             message.text,
@@ -303,12 +328,43 @@ impl Loop<'_> {
             Fit::Skip => return Ok(()),
             Fit::Stop => return Err("stopped"),
         }
+        if let Err(blocked) = root.could_take(&text) {
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::TurnStarted {
+                    text,
+                    attachments: attachments.clone(),
+                },
+            );
+            shared.emitter.emit(
+                ROOT_AGENT,
+                SessionEvent::TurnFailed {
+                    message: blocked.to_string(),
+                    stopped: None,
+                    reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
+                },
+            );
+            shared.controls.set_turn_message(None);
+            shared.inboxes.open(ROOT_AGENT).push_front(waiting);
+            self.set_latch(Some(Latch::of(shared, root, false)));
+            return Ok(());
+        }
+        let began = shared.emitter.event_count();
         self.run_turn(root, text, attachments, &mut handles_open)
             .await?;
+        self.latch_if_blocked(root, began);
         if !handles_open {
             return Err("closed");
         }
         Ok(())
+    }
+
+    /// A turn that ended because the window cannot take it keeps its rounds and is held: it
+    /// goes on from them once the latch clears, without its message being sent again.
+    fn latch_if_blocked(&mut self, root: &Agent, began: usize) {
+        if super::latch::blocked_since(self.shared, began) {
+            self.set_latch(Some(Latch::of(self.shared, root, true)));
+        }
     }
 
     /// Fits the conversation to the model before the turn's message is added: the first turn on
@@ -336,28 +392,18 @@ impl Loop<'_> {
             match settled {
                 Ok(Some(fit)) if fit.compaction.is_some() => self.save(root, true),
                 Ok(_) => {}
+                // The steps that need no model, which the turn takes before its first request,
+                // may still fit it; the check before the message is added says if they cannot.
                 Err(error) => {
                     let spec = root.model().spec.clone();
                     shared.emitter.emit(
                         ROOT_AGENT,
-                        SessionEvent::TurnStarted {
-                            text: text.to_owned(),
-                            attachments: attachments.to_vec(),
-                        },
-                    );
-                    shared.emitter.emit(
-                        ROOT_AGENT,
-                        SessionEvent::TurnFailed {
+                        SessionEvent::Notice {
                             message: format!(
-                                "{spec} could not take this message: {error}. Send it again, \
-                                 or pick another model."
+                                "The conversation could not be measured for {spec}: {error}"
                             ),
-                            stopped: None,
-                            reason: None,
                         },
                     );
-                    shared.controls.set_turn_message(None);
-                    return Fit::Skip;
                 }
             }
         } else if self.settings.auto_compact {
@@ -424,6 +470,7 @@ impl Loop<'_> {
         }
         let checkpoints = self.settings.checkpoints.clone();
         self.end_turn(root, checkpoints, None).await;
+        self.latch_if_blocked(root, began);
         if !handles_open {
             return Err("closed");
         }

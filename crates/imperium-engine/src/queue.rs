@@ -115,6 +115,13 @@ impl Inbox {
         Ok(())
     }
 
+    /// Puts a popped message back before the others: it could not be taken yet.
+    pub(crate) fn push_front(&self, message: QueuedMessage) {
+        let mut state = lock(&self.state);
+        state.messages.push_front(message);
+        self.changed(&state);
+    }
+
     /// Takes the next message to run as a turn: a steering message that missed the turn it
     /// was meant for comes first, then the oldest; the others keep their order.
     pub(crate) fn pop(&self) -> Option<QueuedMessage> {
