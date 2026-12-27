@@ -3,6 +3,7 @@ import type { SendMode } from "@imperium/protocol";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
 import { SlashPicker, slashOptionId } from "../components/SlashPicker";
 import { IconButton } from "../components/IconButton";
+import { Select } from "../components/Select";
 import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
@@ -20,6 +21,7 @@ type Settings = ReturnType<typeof useSettings>;
 
 export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, needs, dismissNeeds, client, dismissNotice, mode, provisional, announced }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
+  const consentId = useId();
   return (
     <>
       <span className="visually-hidden" role="status">
@@ -31,15 +33,15 @@ export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notic
         </div>
       )}
       {(ptt.phase !== "idle" || live) && (
-        <div className={`ptt-status ${ptt.phase}`} role="status">
+        <div className={`ptt-status ${ptt.phase}`} role={ptt.phase === "error" ? "alert" : "status"}>
           {(ptt.phase === "recording" || live) && (
             <>
               <Mic aria-hidden="true" size={14} /> <span className="ptt-dot" aria-hidden="true" /> Recording
               {ptt.phase === "recording" && (
                 <>
-                  {" "}
-                  {formatElapsed(now - ptt.since)} · {mode() === "toggle" ? "press again" : "release"} to transcribe,
-                  Esc to cancel
+                  {/* The clock ticks: hidden, so the status is not read out again every second. */}
+                  <span aria-hidden="true"> {formatElapsed(now - ptt.since)}</span> ·{" "}
+                  {mode() === "toggle" ? "press again" : "release"} to transcribe, Esc to cancel
                 </>
               )}
             </>
@@ -54,15 +56,27 @@ export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notic
         </div>
       )}
       {consent && (
-        <div className="ptt-status consent" role="alertdialog" aria-label="Send speech to a hosted service">
-          <span>{consentText(consent.ask)}</span>
+        <div
+          className="ptt-status consent"
+          role="alertdialog"
+          aria-label="Send speech to a hosted service"
+          aria-describedby={consentId}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            consent.answer(null);
+          }}
+        >
+          <span id={consentId}>{consentText(consent.ask)}</span>
           <button type="button" onClick={() => consent.answer("once")}>
             Allow once
           </button>
           <button type="button" onClick={() => consent.answer("always")}>
             Always for this endpoint
           </button>
-          <button type="button" onClick={() => consent.answer(null)}>
+          {/* Focus starts on the answer that sends nothing. */}
+          <button type="button" autoFocus onClick={() => consent.answer(null)}>
             Cancel
           </button>
         </div>
@@ -294,19 +308,14 @@ export function ComposerForm({ picker, choose, voice, settings, busy, ready, off
       />
       <ComposerMessageField {...fieldProps} sendKey={settings.sendKey} />
       {voice.status && (
-        <select
+        <Select
           className="composer-tool dictation-language"
+          size="small"
           aria-label="Dictation language"
-          title="Dictation language"
           value={voice.status.language}
-          onChange={(event) => voice.setLanguage(event.target.value)}
-        >
-          {languageOptions(voice.status.language).map(([tag, name]) => (
-            <option key={tag} value={tag}>
-              {name}
-            </option>
-          ))}
-        </select>
+          options={languageOptions(voice.status.language).map(([value, label]) => ({ value, label }))}
+          onChange={voice.setLanguage}
+        />
       )}
       <ComposerMic {...voice} shortcut={settings.pushToTalkKey} />
       <IconButton

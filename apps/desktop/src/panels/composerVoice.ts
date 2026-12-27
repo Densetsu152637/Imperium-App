@@ -59,11 +59,13 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
           ask,
           answer: (choice) => {
             setConsent(null);
+            // The card goes away with the focus in it.
+            field.current?.focus();
             resolve(choice);
           },
         });
       }),
-    [],
+    [field],
   );
 
   // Where the recording in flight is being transcribed, for the status line.

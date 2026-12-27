@@ -59,6 +59,7 @@ What changed
 
 - 2026-12-27 APP-UPLOAD-SERVER: attaching and dropping work in server windows, with progress and cancel; not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-27 VOICE/A11Y.s: "Reading aloud" is announced once per start; the recording clock is silent and a failure is an alert; the consent card takes focus on Cancel (Esc cancels, focus returns to the message); Tab goes message, dictation language, mic; not yet walked.
 - 2026-12-27 VOICE/T-PLAY: speaker button, stop keys and auto-read (steps 10-12); not yet walked.
 - 2026-12-27 VOICE/CAP: WAV capture, toggle mode and the recording indicator; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.

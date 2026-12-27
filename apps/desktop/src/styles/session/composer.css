@@ -192,5 +192,5 @@
 /* Live dictation text: italic, labelled and dashed, so it is not marked by colour alone. */
 .ptt-provisional {
   border: 1px dashed currentColor;
-  padding: 2px 8px;
+  padding: var(--sp-1) var(--sp-2);
 }

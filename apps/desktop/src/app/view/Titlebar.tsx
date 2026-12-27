@@ -2,6 +2,7 @@
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
 import { RecordingIndicator } from "../../components/RecordingIndicator";
+import { SpeakingAnnouncer } from "../../components/SpeakingAnnouncer";
 import { PoolBadge } from "../../pool/PoolBadge";
 import { Cpu, PackageSearch, PanelLeft, PanelRight, Puzzle, Settings } from "lucide-react";
 
@@ -128,6 +129,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
       )}
       <strong className="brand">Imperium</strong>
       <RecordingIndicator />
+      <SpeakingAnnouncer />
       {layout.projectLayout && (
         <Badge tone="accent" title={`${environmentName ?? "This environment"} uses its own layout; Settings → Panels switches back to the global one`}>
           Project layout
