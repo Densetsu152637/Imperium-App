@@ -2,7 +2,8 @@
 
 use clap::Subcommand;
 use imperium_protocol::methods::{
-    TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamStatus, TeamStatusParams, TeamStatusResult,
+    TeamBind, TeamBindParams, TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamStatus,
+    TeamStatusParams, TeamStatusResult,
 };
 
 use crate::rpc::{block_on, connect};
@@ -41,10 +42,7 @@ pub(crate) enum TeamCommand {
 
 /// Runs one `imperium team` subcommand.
 pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
-    if matches!(
-        command,
-        TeamCommand::Accept | TeamCommand::Bind { .. } | TeamCommand::Push { .. }
-    ) {
+    if matches!(command, TeamCommand::Accept | TeamCommand::Push { .. }) {
         return super::not_available("team");
     }
     block_on(async {
@@ -57,6 +55,23 @@ pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
             }
             TeamCommand::Pull => show(&client.call::<TeamPull>(none).await?, false),
             TeamCommand::Status { json } => show(&client.call::<TeamStatus>(none).await?, json),
+            TeamCommand::Bind { template, folders } => {
+                let folders = folders
+                    .iter()
+                    .map(|given| {
+                        let (name, path) = given
+                            .split_once('=')
+                            .ok_or_else(|| anyhow::anyhow!("--folder takes NAME=PATH"))?;
+                        let path = std::path::absolute(path)?;
+                        Ok((name.to_string(), path.display().to_string()))
+                    })
+                    .collect::<anyhow::Result<_>>()?;
+                let made = client
+                    .call::<TeamBind>(TeamBindParams { template, folders })
+                    .await?;
+                println!("Made environment {}.", made.environment_id);
+                Ok(())
+            }
             _ => {
                 client.call::<TeamLeave>(none).await?;
                 println!("Left the team.");

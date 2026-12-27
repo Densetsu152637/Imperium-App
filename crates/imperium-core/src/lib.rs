@@ -82,6 +82,7 @@ mod state;
 mod suggestions;
 mod sync;
 mod team;
+mod team_content;
 pub mod terminal;
 pub mod tls_listener;
 mod token;

@@ -78,6 +78,9 @@ pub(crate) struct TeamFile {
     pub extensions: String,
     #[serde(default)]
     pub environments: String,
+    /// The environment templates the user accepted.
+    #[serde(default)]
+    pub templates: Vec<crate::team_content::ApprovedTemplate>,
     /// What the user accepted of the repository's proposals.
     #[serde(default)]
     pub accepted: Vec<TeamAccepted>,
@@ -148,11 +151,26 @@ pub(crate) fn refresh(state: &DaemonState) -> Result<(), String> {
         None => (String::new(), Vec::new()),
     };
     crate::sync::record_team(state, &source, waiting)?;
+    if let Some(team) = &team {
+        crate::team_content::refresh(state, &source, team)?;
+    }
     apply_live(state)
 }
 
-fn source_of(team: &TeamFile) -> String {
+pub(crate) fn source_of(team: &TeamFile) -> String {
     format!("team:{}@{}", team.name, team.commit)
+}
+
+/// Changes the joined team's file under its lock.
+pub(crate) fn update_file(
+    state: &DaemonState,
+    change: impl FnOnce(&mut TeamFile),
+) -> Result<(), String> {
+    let folders = folders(state);
+    let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut team = read(&folders)?.ok_or("not in a team")?;
+    change(&mut team);
+    write(&folders, &team)
 }
 
 /// Records the user's acceptance of one proposal in the team file, if the repository still holds
@@ -247,7 +265,7 @@ fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
 
 /// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
 /// git would read as an option or as a transport helper.
-fn check_url(url: &str) -> Result<(), String> {
+pub(crate) fn check_url(url: &str) -> Result<(), String> {
     let refused = |why: &str| {
         Err(format!(
             "this is not a repository URL the app will use: {why}"
@@ -383,6 +401,7 @@ fn fetch(git: Git<'_>, folders: &Folders, url: &str) -> Result<TeamFile, String>
         settings,
         extensions,
         environments,
+        templates: Vec::new(),
         accepted: Vec::new(),
     })
 }
@@ -437,6 +456,7 @@ pub(crate) fn pull(git: Git<'_>, folders: &Folders) -> Result<TeamStatusResult, 
         Ok(fetched) => {
             team = TeamFile {
                 accepted: std::mem::take(&mut team.accepted),
+                templates: std::mem::take(&mut team.templates),
                 ..fetched
             };
         }

@@ -175,6 +175,19 @@ pub(crate) async fn install(
     ))
 }
 
+/// An accepted entry of the team's lock list: installed as downloaded team content, never over
+/// an install of the same name, and recorded so undo removes it.
+pub(crate) async fn install_for_team(
+    state: &DaemonState,
+    request: InstallRequest,
+    team: &str,
+) -> Result<(), String> {
+    let mut installed = extension_install::install(state, request).await?;
+    extension_install::mark_team(state, &mut installed, team)?;
+    record_install(state, None, installed, None);
+    Ok(())
+}
+
 /// `install_extension` of a marketplace plugin (`name@marketplace`): installs it with
 /// `origin = agent` and records the install.
 pub(crate) async fn install_from_marketplace(

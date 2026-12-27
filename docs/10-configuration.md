@@ -858,3 +858,19 @@ accept <id>` records it in `<config>/team.toml`, and it applies while the reposi
 value. Removing a key from the repository, or leaving, takes its effect away. `pets.*`, the
 personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
 names the team and commit of a value the team set.
+
+## Team extensions and environment templates
+
+A team repository may hold `extensions.toml`, a lock list of `[[extension]]` entries with `kind`
+(`skill`, `plugin` or `mod`), `url`, `commit` (all 40 characters) and an optional `subdir`, and
+`environments.toml`, with `[[template]]` entries: `name`, `icon`, `color`, `runtime`
+(`{ kind = "local" }` or `{ kind = "docker", image = "..." }`), `worktrees`, `pet`, `slots` (folder
+names) and `rules`. No path, host or mount is read.
+
+Each new entry waits as a proposal (`imperium config accept`); an extension's proposal names the
+host it installs from. An accepted extension is installed like any download: skills and plugins stay
+withheld until approved, a mod stays off until confirmed, an existing install of the same name is
+not overwritten, and undo removes it. An accepted template becomes an environment only through
+`imperium team bind <template> --folder <slot>=<path>`. Later template changes that can only take
+rights away apply to the environments made from it; anything else is proposed again. Leaving the
+team keeps what was installed or made.

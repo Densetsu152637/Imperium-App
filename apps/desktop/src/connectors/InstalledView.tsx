@@ -10,7 +10,7 @@ import { IconButton } from "../components/IconButton";
 import { LoadingState, Spinner } from "../components/LoadingState";
 import { Menu } from "../components/Menu";
 import { Switch } from "../components/Switch";
-import { installedByAgent, sourceLabel } from "../settings/configChanges";
+import { installedLabel, sourceLabel } from "../settings/configChanges";
 import { ConnectorIcon } from "./connectorIcons";
 import { ConnectorsOnServer } from "./ConnectorsOnServer";
 import { openExternal } from "../shared/openExternal";
@@ -332,7 +332,7 @@ export function InstalledView({
                   </code>
                   {plugin.installed_from && (
                     <span className="connector-row-source" title={plugin.installed_from.location}>
-                      {installedByAgent(plugin) ? "Installed by an agent from " : "Installed from "}
+                      {installedLabel(plugin)}
                       {sourceLabel(plugin.installed_from)}
                     </span>
                   )}
@@ -369,7 +369,7 @@ export function InstalledView({
                   )}
                   {skill.installed_from && (
                     <p className="connector-row-source" title={skill.installed_from.location}>
-                      {installedByAgent(skill) ? "Installed by an agent from " : "Installed from "}
+                      {installedLabel(skill)}
                       {sourceLabel(skill.installed_from)}
                     </p>
                   )}
