@@ -60,7 +60,7 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
         />
       );
     case "sessions":
-      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} onRefresh={() => phone.refresh(id)} />;
+      return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} />;
     case "activity":
       return <Activity activity={computer.activity} sessions={computer.sessions} client={client} />;
     case "settings":

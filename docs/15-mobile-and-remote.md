@@ -83,6 +83,14 @@ longer visible on the wire, but anyone on the network can still try the code, so
 after a few wrong tries stays. The staged fix continues with a PAKE-authenticated Noise channel
 for the native app.
 
+`imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents. The
+default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
+link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or
+reference expansion), `session.answer`, `session.control` with `stop` or `resume`, and
+`session.create` with `environment_id` alone, never for an environment whose own permissions allow
+more. A session that reaches further than a plain one stays read-only, and `interact` approves no
+tool call. With the app lock on, each of these waits for the phone to be unlocked.
+
 `imperium phone pair --qr` shows a QR code for the phone app, with the address, the key to pin and the
 one-time code. `--url` gives another address; `phone.public_url` saves one. Behind `tailscale serve`,
 add `--trust system`: the phone then checks the publicly trusted certificate instead of pinning a key.
