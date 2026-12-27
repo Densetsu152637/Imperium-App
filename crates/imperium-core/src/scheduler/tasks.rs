@@ -663,3 +663,60 @@ async fn deliver_to_agent(
         ..Outcome::new("completed", "delivered to the agent".into())
     }
 }
+
+#[cfg(test)]
+mod agent_turn_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn giving_up_a_run_cancels_the_turn_its_message_started() {
+        // Connections wait in the backlog unanswered, so the turn goes on until cancelled.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            format!(
+                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\n\
+                 base_url = \"http://{}/v1\"\n[memory]\nenabled = false\n",
+                silent.local_addr().unwrap()
+            ),
+        )
+        .unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let secrets = Arc::new(imperium_config::MemorySecrets::new());
+        let daemon = DaemonState::with_secrets(paths, settings, None, secrets);
+        let (session, _events) = daemon
+            .create_session(&project.path().to_string_lossy(), None)
+            .unwrap();
+        session
+            .send_from("m".into(), "tick".into(), "schedule".into())
+            .unwrap();
+        let turn = AgentTurn {
+            session: Arc::clone(&session),
+            message_id: "m".into(),
+        };
+        let wait = |running: bool| {
+            let session = Arc::clone(&session);
+            async move {
+                let done = async {
+                    while (session.turn_message().as_deref() == Some("m")) != running {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(20), done)
+                    .await
+                    .expect("within 20 s");
+            }
+        };
+        wait(true).await;
+        drop(turn);
+        wait(false).await;
+        assert!(!session.message_pending("m"));
+    }
+}
