@@ -226,6 +226,14 @@ fn task_in(environment: &str) -> Value {
     })
 }
 
+/// The hash an approval stands for, as a row or a task gives it: a SHA-256 in hex.
+fn hash_of(value: &Value) -> String {
+    let hash = value.as_str().unwrap_or_else(|| panic!("no hash: {value}"));
+    assert_eq!(hash.len(), 64, "{hash}");
+    assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()), "{hash}");
+    hash.to_string()
+}
+
 /// `base` with the fields of `changes` in place of its own.
 fn with(mut base: Value, changes: &Value) -> Value {
     for (key, value) in changes.as_object().unwrap() {
@@ -270,8 +278,11 @@ async fn a_task_with_every_field_round_trips_and_survives_a_restart() {
     });
     let created = call(&mut app, "schedules.create", json!({"task": given})).unwrap();
     let id = created["task"]["id"].as_str().unwrap().to_string();
-    // Every field comes back as given, with what the daemon sets beside them.
-    let expected = with(given, &json!({"id": id, "origin": "user"}));
+    // Every field comes back as given, with what the daemon sets beside them: the user's own
+    // task is approved as it is made.
+    let approved = hash_of(&created["task"]["approved_hash"]);
+    let set = json!({"id": id, "origin": "user", "approved_hash": approved});
+    let expected = with(given, &set);
     assert_eq!(created["task"], expected);
 
     // A change touches the fields it names; an empty text clears one.
@@ -295,6 +306,8 @@ async fn a_task_with_every_field_round_trips_and_survives_a_restart() {
     let row = before.iter().find(|row| row["id"] == id.as_str()).unwrap();
     assert_eq!(row["task"], expected);
     assert_eq!(row["name"], "Weekly audit");
+    assert_eq!(row["approved"], true, "{row}");
+    assert_eq!(row["hash"], approved.as_str(), "{row}");
     assert_eq!(
         row["trigger"],
         "cron 0 3 * * * (Europe/Paris); every 2h; at 2099-01-01 08:00; on daemon start"
@@ -310,7 +323,20 @@ async fn a_task_with_every_field_round_trips_and_survives_a_restart() {
             .map(|row| with(row, &json!({"last_run": null, "last_ok": null})))
             .collect()
     };
-    assert_eq!(unrun(rows(&mut app)), unrun(before));
+    // The task is approved and on, so that run starts with the daemon: wait for it to end.
+    let settled = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let after = rows(&mut app);
+            let row = after.iter().find(|row| row["id"] == id.as_str()).unwrap();
+            if row["running"] == false && !row["last_run"].is_null() {
+                return after;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the run at the daemon start is recorded");
+    assert_eq!(unrun(settled), unrun(before));
     call(&mut app, "schedules.delete", json!({"id": id})).unwrap();
     assert_eq!(rows(&mut app).len(), 1, "only the configuration's entry");
     let again = call(&mut app, "schedules.delete", json!({"id": id}));
@@ -340,7 +366,14 @@ async fn a_task_that_names_no_permission_stores_auto_and_the_first_folder() {
     assert_eq!(task["budget"], json!({"seconds": 3600}));
     assert_eq!(task["missed"], "run_once_on_wake");
     assert_eq!(task["catchup_max"], 3);
-    assert!(task["approved_hash"].is_null());
+    // The user's own task is approved as it is made, for exactly what is stored.
+    let approved = hash_of(&task["approved_hash"]);
+    let row = rows(&mut app)
+        .into_iter()
+        .find(|row| row["id"] == task["id"]);
+    let row = row.unwrap();
+    assert_eq!(row["approved"], true, "{row}");
+    assert_eq!(row["hash"], approved.as_str(), "{row}");
 
     // An update that names no permission leaves a stricter one as it is.
     let id = &task["id"];
@@ -432,6 +465,8 @@ async fn a_configured_schedule_keeps_its_row_and_is_changed_only_in_its_file() {
     let folder = home.path().display().to_string().replace('\\', "/");
     let next_run = before[0]["next_run"].as_str().unwrap();
     assert!(next_run.starts_with("2099-01-01T00:00:00"), "{next_run}");
+    // An entry that was there at the first start is recorded as approved.
+    let hash = hash_of(&before[0]["hash"]);
     assert_eq!(
         before[0],
         json!({
@@ -448,6 +483,8 @@ async fn a_configured_schedule_keeps_its_row_and_is_changed_only_in_its_file() {
             "deferred": null,
             "problem": null,
             "origin": "config",
+            "approved": true,
+            "hash": hash,
         })
     );
     let file = daemon.paths().user_config_file().display().to_string();

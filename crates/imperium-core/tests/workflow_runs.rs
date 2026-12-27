@@ -364,6 +364,22 @@ async fn run_status(connection: &mut Connection, run: &str, wanted: &str) {
     assert!(ended.is_ok(), "the run is not {wanted}: {last}");
 }
 
+/// Resumes a run that is shown as stopped. Its cancelled turn may still be ending, and then the
+/// daemon refuses with exactly that reason and the resume is asked for again.
+async fn resume_stopped(connection: &mut Connection, resume: Value) {
+    let resumed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match rpc(connection, "workflows.run", resume.clone()).await {
+                Ok(_) => return,
+                Err(why) => assert_eq!(why, "the run is still stopping; try again in a moment"),
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(resumed.is_ok(), "the run never finished stopping");
+}
+
 const QUICK: &str = r#"meta { name: "quick", version: "0.1.0", description: "Reports at once" }
 
 @task
@@ -443,7 +459,7 @@ async fn a_run_stopped_as_a_session_resumes_its_open_model_call() {
     state.session(&run).unwrap().stop();
     run_status(&mut connection, &run, "stopped").await;
     let resume = json!({"workflow": workflow, "resume": run});
-    rpc(&mut connection, "workflows.run", resume).await.unwrap();
+    resume_stopped(&mut connection, resume).await;
     // The cancelled call is not replayed as the run's outcome: it is made again.
     run_status(&mut connection, &run, "completed").await;
     assert_eq!(asked.load(Ordering::SeqCst), 2);
@@ -472,7 +488,7 @@ async fn a_resumed_run_joins_the_child_it_had_started() {
     .unwrap();
     run_status(&mut connection, &run, "stopped").await;
     let resume = json!({"workflow": workflow, "resume": run});
-    rpc(&mut connection, "workflows.run", resume).await.unwrap();
+    resume_stopped(&mut connection, resume).await;
     run_status(&mut connection, &run, "completed").await;
     let history = state.session(&run).unwrap().subscribe_with_history().0;
     let spawned = history

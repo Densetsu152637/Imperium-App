@@ -466,7 +466,7 @@ mod tests {
         let now = Local::now();
         let mut log = RunLog::load(path.clone(), &history, now);
         log.add(run(1, now - Duration::hours(2), "completed"));
-        let mut open = run(2, now - Duration::hours(1), "running");
+        let mut open = run(2, now - Duration::hours(1), "started");
         open.start = Some(now);
         open.end = None;
         log.add(open);
