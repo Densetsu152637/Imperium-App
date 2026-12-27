@@ -1160,3 +1160,64 @@ async fn a_key_never_leaves_a_session_unmasked() {
     assert!(hides_body(&error.message), "{}", error.message);
     let _ = state.delete_session(&session_id, false);
 }
+
+/// The display text of the account view's row `name`.
+fn account_text(view: &Value, name: &str) -> Option<String> {
+    view["rows"].as_array()?.iter().find_map(|row| {
+        let (row_name, text) = row["group"].as_str()?.split_once('\t')?;
+        (row_name == name).then(|| text.to_string())
+    })
+}
+
+/// `cloud.usage` with `group_by: "account"` shows the fake's balance in its currency, never a
+/// bare `$`; a paired phone is refused it; an unreachable gateway still answers the local caps.
+#[tokio::test]
+async fn the_account_view_shows_the_balance_and_caps_but_not_to_a_phone() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let fake = start_fake().await;
+    let daemon = daemon(false);
+    let mut app = daemon.app();
+    let (id, _) = loopback_until_confirmation(&daemon, &mut app).await;
+    ok(
+        &mut app,
+        "cloud.sign_in_poll",
+        json!({"sign_in_id": id, "confirm": true}),
+    )
+    .await;
+    ok(
+        &mut app,
+        "cloud.set_limits",
+        json!({"daily_micro": 2_000_000}),
+    )
+    .await;
+    let account = json!({"group_by": "account"});
+    let view = ok(&mut app, "cloud.usage", account.clone()).await;
+    assert_eq!(account_text(&view, "balance").as_deref(), Some("US$50.00"));
+    assert_eq!(
+        account_text(&view, "local_daily").as_deref(),
+        Some("US$2.00")
+    );
+    for row in view["rows"].as_array().unwrap() {
+        let text = row["group"].as_str().unwrap().replace("US$", "");
+        assert!(!text.contains('$'), "{text}");
+    }
+    let allowed = vec!["system.handshake", "cloud.usage"];
+    let mut phone = handshaken(Connection::restricted(Arc::clone(&daemon.state), allowed));
+    let refused = call(&mut phone, "cloud.usage", account.clone()).await;
+    assert_eq!(refused.unwrap_err().code, codes::FORBIDDEN);
+    // A cap change drops the cached view, so the next one asks a gateway that is gone.
+    drop(fake);
+    ok(
+        &mut app,
+        "cloud.set_limits",
+        json!({"daily_micro": 1_000_000}),
+    )
+    .await;
+    let view = ok(&mut app, "cloud.usage", account).await;
+    assert!(account_text(&view, "balance").is_none());
+    assert!(account_text(&view, "unavailable").is_some());
+    assert_eq!(
+        account_text(&view, "local_daily").as_deref(),
+        Some("US$1.00")
+    );
+}
