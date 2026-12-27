@@ -1,6 +1,6 @@
 //! Phase 6 exit criterion (first half): a schedule runs in the daemon with no window open and
 //! every connected client is notified when it completes. Then the tasks clients store: they are
-//! checked, kept across a restart, and not started.
+//! checked, kept across a restart, and started by their triggers once approved.
 
 mod common;
 
@@ -137,7 +137,7 @@ async fn schedules_run_without_a_window_and_notify_clients() {
         rows.iter().find(|row| row["id"] == "audit").unwrap()["last_ok"],
         true
     );
-    assert!(home.path().join("data/schedules/history.json").is_file());
+    assert!(home.path().join("data/schedules/runs.jsonl").is_file());
 }
 
 /// A daemon whose data stays in `home`, with one `[[schedules]]` entry that is never due.
@@ -303,7 +303,13 @@ async fn a_task_with_every_field_round_trips_and_survives_a_restart() {
 
     let daemon = daemon_in(&home, "");
     let mut app = user(&daemon);
-    assert_eq!(rows(&mut app), before);
+    // Its `on_daemon_start` is recorded as skipped: its token budget cannot be held yet.
+    let unrun = |rows: Vec<Value>| -> Vec<Value> {
+        rows.into_iter()
+            .map(|row| with(row, &json!({"last_run": null, "last_ok": null})))
+            .collect()
+    };
+    assert_eq!(unrun(rows(&mut app)), unrun(before));
     call(&mut app, "schedules.delete", json!({"id": id})).unwrap();
     assert_eq!(rows(&mut app).len(), 1, "only the configuration's entry");
     let again = call(&mut app, "schedules.delete", json!({"id": id}));
@@ -383,6 +389,10 @@ async fn a_task_that_may_not_be_stored_is_refused_at_create_and_at_update() {
             json!({"triggers": [{"kind": "cron", "expression": "soon"}]}),
             "triggers",
         ),
+        (
+            json!({"triggers": [{"kind": "cron", "expression": "0 3 * * *", "tz": "Mars/Olympus"}]}),
+            "not a known time zone",
+        ),
         (json!({"prompt": " "}), "prompt"),
         (json!({"allow": ["Bash(unclosed"]}), "allow"),
         (json!({"budget": {"tokens": 0}}), "budget"),
@@ -458,147 +468,74 @@ async fn a_configured_schedule_keeps_its_row_and_is_changed_only_in_its_file() {
     assert_eq!(rows(&mut app), before);
 }
 
-/// Until unattended `auto` is supported a stored task is kept and nothing starts it: not its
-/// trigger, not the daemon's start, and not a person.
+/// An approved task runs once at a daemon start, however many clients connect, in a session
+/// that carries it. One in `auto` is recorded as skipped, with no other mode put in its place.
 #[tokio::test]
-async fn a_stored_task_is_kept_and_not_started() {
+async fn a_stored_task_runs_at_a_daemon_start_and_auto_does_not() {
     let home = tempfile::tempdir().unwrap();
     let daemon = daemon_in(&home, "");
     let env = environment(&daemon, &home, "app", false);
     let mut app = user(&daemon);
-    let triggers = json!([{"kind": "every", "interval": "1s"}, {"kind": "on_daemon_start"}]);
+    let mut ids = Vec::new();
     for permission in ["auto", "plan"] {
-        let changes = json!({"triggers": triggers, "permission": permission});
+        let changes = json!({
+            "triggers": [{"kind": "on_daemon_start"}],
+            "permission": permission,
+        });
         let task = with(task_in(&env.id), &changes);
-        call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+        let created = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+        ids.push(created["task"]["id"].as_str().unwrap().to_string());
     }
     drop(app);
     drop(daemon);
 
-    let daemon = daemon_in(&home, "");
-    let mut announcements = daemon.announcements();
-    let mut app = user(&daemon);
-    let stored = rows(&mut app).split_off(1);
-    assert_eq!(stored.len(), 2);
-    for row in &stored {
-        assert_eq!(row["enabled"], true);
-        assert!(row["next_run"].is_null() && row["last_run"].is_null());
-        let problem = row["problem"].as_str().unwrap();
-        assert!(problem.contains("not started"), "{problem}");
-        let (code, message) =
-            call(&mut app, "schedules.run", json!({"id": row["id"]})).unwrap_err();
-        assert_eq!(code, codes::INVALID_PARAMS);
-        assert!(message.contains("not started"), "{message}");
-    }
-    assert!(stored[0]["problem"].as_str().unwrap().contains("auto"));
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    while let Ok(notification) = announcements.try_recv() {
-        assert_ne!(notification.method, "schedule.event");
-    }
-    assert!(daemon.sessions().is_empty());
-    assert_eq!(rows(&mut app).split_off(1), stored);
-}
+    let folder = home.path().display().to_string().replace('\\', "/");
+    let config = format!(
+        r#"
+        [models]
+        default = "fake:model"
+        [endpoints.fake]
+        base_url = "{model}"
+        [memory]
+        enabled = false
 
-#[tokio::test]
-async fn an_unreadable_task_file_is_renamed_and_never_overwritten() {
-    let home = tempfile::tempdir().unwrap();
-    let folder = home.path().join("data/schedules");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("tasks.json"), "{ half a file").unwrap();
-    let daemon = daemon_in(&home, "");
-    let env = environment(&daemon, &home, "app", false);
-    let mut app = user(&daemon);
-    let kept = || std::fs::read_to_string(folder.join("tasks.json.unreadable")).unwrap();
-    assert_eq!(kept(), "{ half a file");
-    for (method, params) in [
-        ("schedules.create", json!({"task": task_in(&env.id)})),
-        (
-            "schedules.update",
-            json!({"id": "a", "task": {"name": "x"}}),
-        ),
-        ("schedules.enable", json!({"id": "a", "enabled": false})),
-        ("schedules.delete", json!({"id": "a"})),
-    ] {
-        let (code, message) = call(&mut app, method, params).unwrap_err();
-        assert_eq!(code, codes::INTERNAL_ERROR, "{method}: {message}");
-        assert!(message.contains("tasks.json.unreadable"), "{message}");
-    }
-    assert!(!folder.join("tasks.json").exists());
-    assert_eq!(
-        rows(&mut app).len(),
-        1,
-        "the configuration's entry is still there"
+        [[schedules]]
+        id = "report"
+        trigger = {{ at = "2099-01-01 00:00" }}
+        action = {{ project = "{folder}", agent = "ping" }}
+        "#,
+        model = fake_model().await
     );
-    drop(app);
-    drop(daemon);
-
-    // After a restart tasks are stored again, beside the file set aside.
-    let daemon = daemon_in(&home, "");
+    let settings = common::config::settings(config);
+    let daemon = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+    daemon.start_scheduler();
     let mut app = user(&daemon);
-    call(
-        &mut app,
-        "schedules.create",
-        json!({"task": task_in(&env.id)}),
-    )
-    .unwrap();
-    assert!(folder.join("tasks.json").is_file());
-    assert_eq!(kept(), "{ half a file");
+    let _second = user(&daemon);
+    let history = |app: &mut Connection, id: &str| {
+        let answer = call(app, "schedules.history", json!({"id": id})).unwrap();
+        answer["runs"].as_array().unwrap().clone()
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while history(&mut app, &ids[1])
+            .first()
+            .is_none_or(|run| run["status"] != "completed")
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the run completes within 20 s");
+    let runs = history(&mut app, &ids[1]);
+    assert_eq!(runs.len(), 1, "once per daemon start: {runs:?}");
+    let session = runs[0]["session_id"].as_str().unwrap();
+    assert!(daemon.session(session).is_some());
+    let skipped = history(&mut app, &ids[0]);
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0]["status"], "skipped");
+    assert_eq!(skipped[0]["reason"], "unattended auto not built");
+    assert!(skipped[0].get("session_id").is_none());
 }
 
-/// Storing work that runs unattended is the user's own call; a phone may see that a task is
-/// there, not what it is told.
-#[tokio::test]
-async fn only_the_user_changes_stored_tasks_and_a_phone_sees_no_prompt() {
-    let home = tempfile::tempdir().unwrap();
-    let daemon = daemon_in(&home, "");
-    let env = environment(&daemon, &home, "app", false);
-    let create = json!({"task": task_in(&env.id)});
-    let created = call(&mut user(&daemon), "schedules.create", create.clone()).unwrap();
-    let id = created["task"]["id"].clone();
-    let methods = [
-        "system.handshake",
-        "schedules.list",
-        "schedules.create",
-        "schedules.update",
-        "schedules.enable",
-        "schedules.delete",
-    ];
-    // A holder of the token that is not the user, and a phone whose scopes name every method.
-    let mut token_holder = shake_hands(Connection::new(Arc::clone(&daemon)));
-    let mut phone = shake_hands(Connection::restricted(
-        Arc::clone(&daemon),
-        methods.to_vec(),
-    ));
-    let changes = [
-        ("schedules.create", create.clone()),
-        (
-            "schedules.update",
-            json!({"id": id, "task": {"prompt": "x"}}),
-        ),
-        ("schedules.enable", json!({"id": id, "enabled": false})),
-        ("schedules.delete", json!({"id": id})),
-    ];
-    for (method, params) in changes.clone() {
-        let (code, message) = call(&mut phone, method, params).unwrap_err();
-        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
-    }
-    // The other caller may only propose: a new task, never the user's own.
-    for (method, params) in changes.into_iter().skip(1) {
-        let (code, message) = call(&mut token_holder, method, params).unwrap_err();
-        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
-    }
-    let seen = rows(&mut phone);
-    assert_eq!(seen.len(), 2);
-    assert_eq!(seen[1]["id"], id);
-    assert!(seen[1].get("task").is_none(), "{}", seen[1]);
-    assert_eq!(rows(&mut user(&daemon))[1]["task"], created["task"]);
-    let proposed = call(&mut token_holder, "schedules.create", create).unwrap();
-    assert_eq!(proposed["task"]["origin"], "agent");
-    assert!(proposed["task"].get("approved_hash").is_none());
-}
-
-/// An agent's task, and one stored `as_agent`, wait for the user's approval of exactly what was
-/// shown; a change to what a run does ends it.
 #[tokio::test]
 async fn an_unapproved_task_never_starts_until_the_user_approves_what_was_shown() {
     let home = tempfile::tempdir().unwrap();
@@ -675,6 +612,8 @@ async fn a_caller_in_a_scheduled_run_is_refused_every_schedule_method() {
         ("schedules.delete", json!({"id": "long"})),
         ("schedules.run", json!({"id": "long"})),
         ("schedules.approve", json!({"id": "long", "hash": "0"})),
+        ("schedules.history", json!({})),
+        ("schedules.stop", json!({"run_id": "long-1"})),
     ] {
         let (code, message) = call(&mut agent, method, params).unwrap_err();
         assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");

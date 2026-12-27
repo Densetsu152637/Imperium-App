@@ -1,0 +1,30 @@
+{
+  "v": 2,
+  "leaseId": "lease-reservation",
+  "sessionId": "session-demo",
+  "agentId": "agent-demo",
+  "hardware": "compile",
+  "reason": "build",
+  "class": "cargo",
+  "amounts": {
+    "cpu": 4,
+    "ram": 4096
+  },
+  "exclusive": [],
+  "kind": "reservation",
+  "reservedUntil": 1700000120000,
+  "shared": false,
+  "acquiredAt": 1700000000000,
+  "expectedEndAt": 1700000900000,
+  "heartbeatAt": 1700000090000,
+  "token": "fixture-token",
+  "agentName": "build worker",
+  "jobs": 4,
+  "baselines": {
+    "ram": 10240
+  },
+  "priors": {
+    "cpu": 8,
+    "ram": 4096
+  }
+}

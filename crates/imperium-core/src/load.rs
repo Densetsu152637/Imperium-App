@@ -194,6 +194,8 @@ pub(crate) fn start_sampling(daemon: &Arc<DaemonState>) {
                     (model.model_id, model.slots, placement)
                 })
                 .collect();
+            let (budget, estimates) = daemon.local_room(&monitor.unattended.asked());
+            monitor.unattended.room(budget, estimates);
             monitor
                 .unattended
                 .observe(daemon.load_view(), loaded, activity.interactive_in_use);
