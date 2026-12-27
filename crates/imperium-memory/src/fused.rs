@@ -113,7 +113,7 @@ fn exact_keys(entry: &Entry) -> HashSet<String> {
             let dotted = word
                 .rsplit_once('.')
                 .is_some_and(|(stem, ext)| stem.len() > 1 && (1..=4).contains(&ext.len()));
-            if word.len() >= 3
+            if (3..=MAX_WORD).contains(&word.len())
                 && (word.contains(['/', '\\', '_']) || word.starts_with("--") || dotted)
             {
                 keys.insert(word.to_lowercase());
@@ -131,6 +131,9 @@ fn mentions(text: &str, key: &str) -> bool {
             && !text[at + key.len()..].chars().next().is_some_and(part)
     })
 }
+
+/// Longer than any path: matching a word against a glob costs up to the square of its length.
+const MAX_WORD: usize = 1024;
 
 /// `*` within one path segment, `**` across them; a glob with no `/` matches a file name.
 fn glob_matches(glob: &str, path: &str) -> bool {
@@ -173,6 +176,7 @@ fn mention_scores(pool: &[Entry], query: &Query<'_>) -> Vec<f64> {
             word.trim_matches(|c: char| "`\"'(),;:!?.".contains(c))
                 .to_string()
         })
+        .filter(|word| word.len() <= MAX_WORD)
         .collect();
     keys.iter()
         .map(|keys| {
