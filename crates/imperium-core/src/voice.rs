@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_config::{
-    Effective, HarnessMode, LocalWhisperSettings, VoiceSettings, VoiceTranscription,
-};
+use imperium_config::{HarnessMode, LocalWhisperSettings, VoiceSettings, VoiceTranscription};
 use imperium_local::speech::{
     ProcessSpeechLauncher, SpeechConfig, SpeechError, SpeechServer, WATCH, find_binary,
 };
