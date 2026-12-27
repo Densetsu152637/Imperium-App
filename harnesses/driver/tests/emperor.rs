@@ -7,18 +7,10 @@ use harness_driver::{Ran, run, run_when};
 /// Runs a scenario that returns a list of booleans and names every case that came out wrong.
 fn cases(func: &str, names: &[&str]) -> Ran {
     let ran = run(func, &[]);
-    let text = ran
-        .outcome
-        .as_ref()
-        .unwrap_or_else(|e| panic!("raised: {e}"));
+    let text = ran.outcome.as_ref().unwrap_or_else(|e| panic!("raised: {e}"));
     let got: Vec<bool> = serde_json::from_str(text).expect("a list of booleans");
     assert_eq!(got.len(), names.len());
-    let wrong: Vec<&str> = names
-        .iter()
-        .zip(&got)
-        .filter(|(_, ok)| !**ok)
-        .map(|(n, _)| *n)
-        .collect();
+    let wrong: Vec<&str> = names.iter().zip(&got).filter(|(_, ok)| !**ok).map(|(n, _)| *n).collect();
     assert!(wrong.is_empty(), "wrong: {wrong:?}");
     ran
 }
@@ -41,10 +33,7 @@ fn the_plan_gate_decides_as_designed() {
         "at the round budget nothing is held",
     ];
     let ran = cases("gate_cases", &names);
-    assert!(
-        ran.systems.is_empty(),
-        "the gate's decisions make no model call"
-    );
+    assert!(ran.systems.is_empty(), "the gate's decisions make no model call");
 }
 
 #[test]
@@ -92,10 +81,7 @@ fn the_gates_stop_as_the_workflow_does() {
         "near-equal words at another place are progress",
     ];
     let ran = cases("stop_cases", &names);
-    assert!(
-        ran.systems.is_empty(),
-        "the gate's stops make no model call"
-    );
+    assert!(ran.systems.is_empty(), "the gate's stops make no model call");
 }
 
 #[test]
@@ -140,10 +126,7 @@ fn the_final_diff_gate_decides_as_designed() {
         "end of turn: a stopped gate with new edits notifies the risks",
     ];
     let ran = cases("diff_cases", &names);
-    assert!(
-        ran.systems.is_empty(),
-        "the diff gate's decisions make no model call"
-    );
+    assert!(ran.systems.is_empty(), "the diff gate's decisions make no model call");
 }
 
 #[test]
@@ -186,10 +169,7 @@ fn the_final_diff_gate_reads_the_hosts_change_list() {
         "a stopped gate still lists the files",
     ];
     let ran = cases("changes_cases", &names);
-    assert!(
-        ran.systems.is_empty(),
-        "reading the change list makes no model call"
-    );
+    assert!(ran.systems.is_empty(), "reading the change list makes no model call");
 }
 
 /// The method each call belongs to, from a phrase of its frozen system prompt (the diff methods
@@ -201,10 +181,7 @@ fn method_of(system: &str) -> &'static str {
         ("Copy out each claim", "grounding"),
         ("given your earlier critique", "delta"),
     ];
-    table
-        .iter()
-        .find(|(phrase, _)| system.contains(phrase))
-        .map_or("?", |(_, m)| m)
+    table.iter().find(|(phrase, _)| system.contains(phrase)).map_or("?", |(_, m)| m)
 }
 
 const EMPTY: &str = r#"{"findings": []}"#;
@@ -231,23 +208,12 @@ fn the_final_diff_gate_sends_a_revise_back_then_accepts_the_fix() {
         ],
     );
     let order: Vec<&str> = ran.systems.iter().map(|s| method_of(s)).collect();
-    assert_eq!(
-        order.iter().filter(|m| **m == "delta").count(),
-        1,
-        "{order:?}"
-    );
-    assert_eq!(
-        order.iter().filter(|m| **m == "?").count(),
-        1,
-        "one verify call: {order:?}"
-    );
+    assert_eq!(order.iter().filter(|m| **m == "delta").count(), 1, "{order:?}");
+    assert_eq!(order.iter().filter(|m| **m == "?").count(), 1, "one verify call: {order:?}");
     let r = ran.json();
     assert_eq!(r["first"]["verdict"], "revise");
     assert_eq!(r["first"]["findings"][0]["id"], "f1");
-    assert_eq!(
-        r["sent_back"], true,
-        "the first review's finding goes back to the model"
-    );
+    assert_eq!(r["sent_back"], true, "the first review's finding goes back to the model");
     assert_eq!(r["second"]["resolved"], serde_json::json!(["f1"]));
     assert_eq!(r["second"]["verdict"], "accept");
     assert_eq!(r["converged"], true);
@@ -275,10 +241,7 @@ fn a_change_is_small_by_its_files_and_changed_lines() {
         "only a local model's review is narrowed",
     ];
     let ran = cases("small_cases", &names);
-    assert!(
-        ran.systems.is_empty(),
-        "the size is read without a model call"
-    );
+    assert!(ran.systems.is_empty(), "the size is read without a model call");
 }
 
 #[test]
@@ -289,28 +252,14 @@ fn a_review_narrowed_to_one_method_makes_one_call() {
     let c = ran.json();
     assert_eq!(c["verdict"], "accept");
     assert_eq!(c["failed"], serde_json::json!([]));
-    assert_eq!(
-        c["methods"].as_array().unwrap().len(),
-        1,
-        "the critique says what ran: {c}"
-    );
+    assert_eq!(c["methods"].as_array().unwrap().len(), 1, "the critique says what ran: {c}");
 }
 
 #[test]
 fn a_review_is_never_narrowed_to_no_method() {
-    let ran = run_when(
-        "no_such_method",
-        &[
-            ("in what concrete situation", EMPTY),
-            ("what defeats", EMPTY),
-        ],
-    );
+    let ran = run_when("no_such_method", &[("in what concrete situation", EMPTY), ("what defeats", EMPTY)]);
     let mut order: Vec<&str> = ran.systems.iter().map(|s| method_of(s)).collect();
     order.sort_unstable();
-    assert_eq!(
-        order,
-        ["counter_model", "defeaters"],
-        "the change cites no URL, so grounding asks nothing"
-    );
+    assert_eq!(order, ["counter_model", "defeaters"], "the change cites no URL, so grounding asks nothing");
     assert_eq!(ran.json()["verdict"], "accept");
 }
