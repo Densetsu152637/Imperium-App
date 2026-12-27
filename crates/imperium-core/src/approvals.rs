@@ -220,6 +220,7 @@ impl Approvals {
                     .map(|wait| (Local::now() + wait).to_rfc3339())
             }),
             questions: card.questions,
+            computer_only: false,
         };
         // The pet is told the request's id, or the session it stands for, and nothing it says.
         let pet = daemon

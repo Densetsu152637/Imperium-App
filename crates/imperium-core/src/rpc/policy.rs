@@ -144,9 +144,16 @@ impl Connection {
                 })
             }
             ApprovalList::NAME => call::<ApprovalList>(c.params.take(), |_: ApprovalListParams| {
-                Ok(ApprovalListResult {
-                    approvals: self.state.approvals().list(),
-                })
+                let mut approvals = self.state.approvals().list();
+                for card in &mut approvals {
+                    // What `approvals.respond` below refuses a phone whatever it answers.
+                    card.computer_only = card.kind == crate::cas_setup::APPROVAL_KIND
+                        || card
+                            .session_id
+                            .as_deref()
+                            .is_some_and(|id| self.state.is_scheduled_session(id));
+                }
+                Ok(ApprovalListResult { approvals })
             }),
             ApprovalRespond::NAME => {
                 call::<ApprovalRespond>(c.params.take(), |params: ApprovalRespondParams| {

@@ -219,6 +219,7 @@ impl ApprovalDesk {
                     id,
                     kind: kind.to_owned(),
                     summary,
+                    computer_only: false,
                 },
                 reply,
             },

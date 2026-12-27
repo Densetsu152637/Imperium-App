@@ -104,3 +104,16 @@ test("the agent list shows each status with its reason, as plain text", () => {
     assert.doesNotMatch(html, />Resume</);
   }
 });
+
+test("a request the phone may not allow has no Allow button", () => {
+  const show = (kind: string) =>
+    buttons(
+      renderToStaticMarkup(
+        createElement(Approvals, { approvals: [{ id: 1, kind, summary: "x", requested_at: "2026-01-01T00:00:00Z" }], connected: true, onRespond: async () => undefined, onDismiss: () => undefined }),
+      ),
+    );
+  assert.equal(show("question").length, 1);
+  assert.equal(show("schedule").length, 1);
+  assert.deepEqual(show("builtin.setup"), []);
+  assert.equal(show("push").length, 2);
+});
