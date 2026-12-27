@@ -122,7 +122,7 @@ export function AgentNotesSection({ client, environmentId, agentId }: { client: 
     let live = true;
     const ref = { environment_id: environmentId, agent_id: agentId };
     const failed = (failure: unknown) => live && setError(`Could not load the notes: ${message(failure)}`);
-    void readNotes(client, ref).then((read) => live && setNotes(read.entries), failed);
+    void readNotes(wideningCaller(client), ref).then((read) => live && setNotes(read.entries), failed);
     void readProposals(client, ref).then((read) => live && setProposals(read), failed);
     const stop = client.onNotification((notification) => {
       if (notification.method !== "initiative.changed") return;
