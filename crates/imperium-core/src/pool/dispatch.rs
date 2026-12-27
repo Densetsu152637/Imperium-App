@@ -163,6 +163,8 @@ impl RemoteOffer for Offer {
                 grants: Vec::new(),
                 transcript: None,
             });
+            // Stopped while the worker prepares, it must still hear of it.
+            let mut abandoned = Cancel(Some((self.requester.clone(), task_id.clone())));
             let mut replies = self.requester.send(&start).await?;
             let first = replies
                 .next()
@@ -188,6 +190,7 @@ impl RemoteOffer for Offer {
                     Instant::now(),
                 );
             }
+            abandoned.0 = None;
             let task: Box<dyn RemoteTask> = Box::new(Running {
                 pool: self.pool.clone(),
                 peer: self.peer.clone(),
@@ -337,18 +340,29 @@ impl RemoteTask for Running {
 /// The worker ends the task and removes its folder; without this its lease does.
 impl Drop for Running {
     fn drop(&mut self) {
-        let requester = self.requester.clone();
-        let cancel = PoolRequest::SessionCancel(PoolTaskRef {
-            task_id: self.task_id.clone(),
-            epoch: 0,
-        });
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if let Ok(mut reply) = requester.send(&cancel).await {
-                    let _ = reply.next().await;
-                }
-            });
+        cancel(self.requester.clone(), self.task_id.clone());
+    }
+}
+
+/// Cancels a task that was asked for and never handed out.
+struct Cancel(Option<(Requester, String)>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        if let Some((requester, task_id)) = self.0.take() {
+            cancel(requester, task_id);
         }
+    }
+}
+
+fn cancel(requester: Requester, task_id: String) {
+    let cancel = PoolRequest::SessionCancel(PoolTaskRef { task_id, epoch: 0 });
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            if let Ok(mut reply) = requester.send(&cancel).await {
+                let _ = reply.next().await;
+            }
+        });
     }
 }
 
