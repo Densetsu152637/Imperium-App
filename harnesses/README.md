@@ -170,3 +170,8 @@ node scripts/eval/harness-live.mjs --endpoint 'http://127.0.0.1:8080/v1#model-id
 ```
 
 Hold the machine's GPU lease for the run. The report names the build commit, the model, each profile's outcome and prompt hash, and what was not verified: Aedile's `Check:` command runs only in the Linux sandbox. The build commit defaults to the checkout's; pass `--build-commit` if the binary was built from another. Its own tests need no model: `node --test scripts/eval/harness-live.test.mjs`.
+
+## Shipped-package check
+
+`crates/imperium-core/tests/shipped_harness_parity.rs` runs every package here on Ratio's scripted host
+with one fixed task per entry kind. A new package is covered without changing the test.
