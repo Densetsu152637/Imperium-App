@@ -45,6 +45,7 @@ mod session;
 mod settings;
 mod thinking;
 mod vllm;
+mod whisper;
 mod workflow;
 mod workspaces;
 
