@@ -86,7 +86,7 @@ export function grantLines(grant: Grant, environmentName?: string): string[] {
       environmentName || grant.environment ? ` in ${environmentName ?? grant.environment}` : ""
     }${grant.worktree?.enabled ? ", in a git worktree for each run" : ""}.`,
     `Each run stops at ${limits.join(" or ")}.`,
-    ...(grant.workflow?.hosted_strong ? ["Its workflow may send work to hosted models."] : []),
+    ...(grant.workflow?.hosted_strong ? ["Its workflow may call a hosted model: data leaves this computer, and calls may cost money."] : []),
   ];
 }
 
@@ -125,11 +125,15 @@ export function taskFields(task: ScheduleTask): [string, string][] {
     ["Notify", task.notify.join(", ") || "none"],
     ["Quiet machine", task.prefer_quiet ? `preferred, at most ${task.max_defer || "the default"}` : "not waited for"],
     ["Workflow", task.workflow?.name ?? "none"],
-    ["Workflow arguments", task.workflow?.args === undefined ? "none" : JSON.stringify(task.workflow.args, null, 2)],
-    ["Hosted models", task.workflow?.hosted_strong ? "yes" : "no"],
-    ["Max agents", task.workflow?.max_agents?.toString() ?? "default"],
-    ["Package hash", task.workflow?.package_hash ?? "none"],
-    ["Target agent", task.to_agent ?? "none"],
+    ...(task.workflow
+      ? ([
+          ["Workflow arguments", task.workflow.args === undefined ? "none" : JSON.stringify(task.workflow.args, null, 2)],
+          ["Most agents", `${task.workflow.max_agents ?? "default"}`],
+          ["Hosted strong model", task.workflow.hosted_strong ? "yes" : "no"],
+          ["Package hash", task.workflow.package_hash ?? "none"],
+        ] as [string, string][])
+      : []),
+    ["Delivered to agent", task.to_agent || "none"],
   ];
 }
 
@@ -227,10 +231,11 @@ export function fieldsOf(draft: Draft): ScheduleTaskFields {
     ),
     jitter: draft.jitter.trim(),
     environment: draft.environment,
-    ...(folders.length ? { folders } : {}),
+    // Sent even when empty: an omitted field would keep the folders already stored.
+    folders,
     profile: draft.profile.trim(),
     model: draft.model.trim(),
-    ...(draft.mode ? { mode: draft.mode } : {}),
+    ...(draft.mode ? { mode: draft.mode } : { clear_mode: true }),
     permission: draft.permission,
     allow: lines(draft.allow),
     worktree: { enabled: draft.worktree, ...(draft.worktreeName.trim() ? { name: draft.worktreeName.trim() } : {}) },

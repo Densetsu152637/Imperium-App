@@ -48,7 +48,9 @@ export function WindowFooter({ w, onCancel, onSave }: { w: WindowState; onCancel
         ? "Give the environment a name."
         : footerSaveBlocked(agentForm.dirty)
           ? "Save or cancel the agent you are editing first (Agents section)."
-          : null;
+          : footerSaveBlocked(Object.values(w.drafts).some(Boolean))
+            ? "Save or clear the note or scheduled work you are writing first (Agents section)."
+            : null;
   return (
     <>
       {blocked && <span className="muted">{blocked}</span>}

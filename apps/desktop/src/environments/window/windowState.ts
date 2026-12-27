@@ -2,7 +2,7 @@
 // and what is derived from them. Its calls are in windowActions.ts, its sections in window/*.tsx.
 
 import type { SessionState } from "@imperium/client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type {
   EnvironmentInfo,
@@ -80,6 +80,9 @@ export function useWindowState({ environment, client, confirmDelete = false, sec
   const [initialChoice, setInitialChoice] = useState(choice);
   const [discarding, setDiscarding] = useState(false);
   const [agentForm, setAgentForm] = useState({ open: false, dirty: false });
+  // Small drafts inside the agent page (see drafts.ts).
+  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
+  const reportDraft = useCallback((key: string, dirty: boolean) => setDrafts((now) => (!!now[key] === dirty ? now : { ...now, [key]: dirty })), []);
   const agentsRef = useRef<EnvironmentAgentsHandle>(null);
   const [deleting, setDeleting] = useState(confirmDelete);
   const [busy, setBusy] = useState(false);
@@ -92,7 +95,7 @@ export function useWindowState({ environment, client, confirmDelete = false, sec
     newFolders, setNewFolders, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir,
     inheritedWorktreePath, setInheritedWorktreePath, typedFolder, setTypedFolder, pet, setPet, installedPets,
     setInstalledPets, permissions, setPermissions, permissionsChanged, runtimeChanged, presets, setPresets, working,
-    setWorking, section, setSection, discarding, setDiscarding, agentForm, setAgentForm, agentsRef, deleting,
+    setWorking, section, setSection, discarding, setDiscarding, agentForm, setAgentForm, agentsRef, drafts, reportDraft, deleting,
     setDeleting, busy, setBusy, error, setError, nameInput, folders, icons, disabled: busy || !client,
   };
 }

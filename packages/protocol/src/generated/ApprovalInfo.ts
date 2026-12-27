@@ -44,4 +44,9 @@ expires_at?: string,
 /**
  * For a `question` request, the questions asked.
  */
-questions?: Array<Question>, };
+questions?: Array<Question>, 
+/**
+ * Only the computer may answer this request: a paired phone is refused either way. Set by
+ * `approvals.list`.
+ */
+computer_only?: boolean, };

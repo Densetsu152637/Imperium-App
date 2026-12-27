@@ -396,6 +396,7 @@ impl Connection {
             computer,
             unreturned: Vec::new(),
             question,
+            start_unavailable: !cfg!(feature = "handover"),
         }
     }
 }

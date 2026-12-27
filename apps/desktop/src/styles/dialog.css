@@ -514,3 +514,10 @@
     transform: translateY(var(--sp-4));
   }
 }
+
+/* The unsaved-changes question before a window closes: over whatever is open. */
+.close-guard {
+  position: fixed;
+  inset: auto var(--sp-3) var(--sp-3);
+  z-index: var(--z-tour);
+}

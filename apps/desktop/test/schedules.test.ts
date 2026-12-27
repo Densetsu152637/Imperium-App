@@ -84,3 +84,13 @@ test("the review shows every workflow and agent field an approval covers", () =>
   for (const value of ['"goal": "X"', "yes", "5", "abc123", "a1"]) assert.ok(shown.includes(value), value);
   assert.ok(grantLines(task).some((line) => line.includes("a1")));
 });
+
+test("an emptied folder box and a default mode are sent, so the stored ones do not stay", () => {
+  const fields = fieldsOf({ ...draftOf(undefined, "e"), folders: "", mode: "" });
+  assert.deepEqual(fields.folders, []);
+  assert.equal(fields.clear_mode, true);
+});
+
+test("a hosted strong model is named in the grant", () => {
+  assert.match(grantLines({ workflow: { name: "std:x", hosted_strong: true } }).join("\n"), /hosted model/);
+});
