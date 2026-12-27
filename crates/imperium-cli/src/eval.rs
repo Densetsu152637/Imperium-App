@@ -445,12 +445,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
     let setup = Setup::new(&args)?;
     let protocol = client.daemon().protocol;
     // `std:default` is unbound; either value needs a daemon that reads the flag.
-    let reads_flag = (protocol.major, protocol.minor)
-        >= (
-            ESCALATION_FLAG_PROTOCOL.major,
-            ESCALATION_FLAG_PROTOCOL.minor,
-        );
-    if args.escalation.is_some() && !reads_flag {
+    if args.escalation.is_some() && !reads_escalation_flag(protocol) {
         bail!(
             "the daemon speaks protocol {protocol}, but --escalation needs \
              {ESCALATION_FLAG_PROTOCOL} or later: restart or upgrade the daemon"
@@ -775,6 +770,15 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
 
 /// The `--escalation` value that binds the takeover; `std:default` binds nothing.
 const CONSUL_ESCALATION: &str = "std:consul_escalation";
+
+/// Whether the daemon reads `--escalation`; an older one would silently ignore it.
+fn reads_escalation_flag(protocol: imperium_protocol::ProtocolVersion) -> bool {
+    (protocol.major, protocol.minor)
+        >= (
+            ESCALATION_FLAG_PROTOCOL.major,
+            ESCALATION_FLAG_PROTOCOL.minor,
+        )
+}
 
 /// `session.eval_create`, with `escalation` beside the typed params (`EvalOptions` has no field
 /// for it).
@@ -1537,6 +1541,16 @@ fn engine_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_older_than_the_flag_is_refused() {
+        let older = imperium_protocol::ProtocolVersion {
+            major: 0,
+            minor: ESCALATION_FLAG_PROTOCOL.minor - 1,
+        };
+        assert!(!reads_escalation_flag(older));
+        assert!(reads_escalation_flag(PROTOCOL_VERSION));
+    }
 
     #[test]
     fn the_escalation_object_is_present_when_nothing_is_bound() {

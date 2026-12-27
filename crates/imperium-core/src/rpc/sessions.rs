@@ -1030,7 +1030,7 @@ impl Connection {
         self.eval_forbidden()?;
         self.eval_gate(&params)?;
         // As binding it in the config: the user's own process, never an agent's or a harness's.
-        if escalation {
+        if escalation && !self.eval_is_the_users() {
             self.user_only_setting_gate("let a run escalate to Consul")?;
         }
         // `--sandbox require` with no throwaway sandbox: refused before a session (and so a
