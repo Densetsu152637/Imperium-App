@@ -1605,6 +1605,13 @@ when the session's model cannot reason. The desktop has a model picker, and an e
 beside it for models that can reason, in the session footer
 ([07](07-desktop-ui.md#environments-and-sessions-implemented)).
 
+Switching from a hosted model to a local one asks the hosted model nothing, unless the call sets
+`summarize_with_previous` (`/model <id> --summarize-with-previous`): then it is asked once, before
+`model_changed`. A local model whose window cannot hold the older messages summarises them in parts,
+split between messages and never between a tool call and its result, and folds the summaries. The
+switch is refused while a subagent the user picked no model for still runs on a hosted one; a paused
+one continues on the session's local model.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they
