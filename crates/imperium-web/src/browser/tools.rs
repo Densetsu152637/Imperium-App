@@ -696,7 +696,13 @@ impl BrowserTools {
                     Some((None, url.to_string()))
                 }
             }
-            "browser_tabs" | "browser_close" | "browser_batch" | "browser_download" => None,
+            "browser_tabs" | "browser_close" | "browser_batch" => None,
+            // The file is fetched from its own address (a blob from its page's origin), so
+            // that is the site the grants are asked about.
+            "browser_download" => {
+                let url = download_url(&args.url).ok()?;
+                Some((None, blob_origin(&url).unwrap_or(url)))
+            }
             _ => {
                 let (tab, url) = self.target_page(&args.tab).await?;
                 Some((Some(tab), url))
@@ -1157,7 +1163,16 @@ impl BrowserTools {
             .filter(|name| !name.is_empty())
             .or(hint.filter(|hint| !hint.trim().is_empty()));
         let origin = Url::parse(&url).ok().map(|url| url.origin());
-        let follow = |target: &Url| self.may_follow(origin.as_ref(), target);
+        let follow = |target: &Url| {
+            // A redirect to a site the user blocked or said Never to is not followed.
+            let refused = self.setup.sites.as_ref().is_some_and(|sites| {
+                matches!(
+                    sites.judge(target.as_str(), false, &self.setup.blocked_sites),
+                    Verdict::Refuse(_)
+                )
+            });
+            !refused && self.may_follow(origin.as_ref(), target)
+        };
         let floor = |path: &std::path::Path| {
             let shown = plain_path(path);
             if let Some(workspace) = &downloads.workspace
