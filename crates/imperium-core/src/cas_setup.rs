@@ -173,7 +173,7 @@ impl DaemonState {
 
     pub(crate) fn cas_view(&self) -> CasView {
         view(
-            self.paths.data_dir(),
+            self.data_dir(),
             self.cas_enabled(),
             Pins::current().as_ref(),
         )
@@ -187,7 +187,7 @@ impl DaemonState {
         let pins = Pins::current();
         let pins = available(pins.as_ref())?.clone();
         let handle = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
-        let data_dir = self.paths.data_dir().to_path_buf();
+        let data_dir = self.data_dir().to_path_buf();
         let card = runs().get_mut(&data_dir).and_then(|run| run.card.take());
         if let Some(card) = card {
             self.approvals()
@@ -198,7 +198,7 @@ impl DaemonState {
 
     /// Removes the environment, the recorded answer and the last failure.
     pub(crate) fn remove_cas(&self) -> Result<(), String> {
-        let data_dir = self.paths.data_dir();
+        let data_dir = self.data_dir();
         if runs().get(data_dir).is_some_and(|run| run.running) {
             return Err("it is being set up; remove it when that has finished".into());
         }
@@ -220,7 +220,7 @@ impl DaemonState {
     /// environment the user approved earlier that is now out of date is rebuilt here; the
     /// returned notice says so.
     pub(crate) fn note_cas_session(&self, id: &str) -> Option<String> {
-        let data_dir = self.paths.data_dir();
+        let data_dir = self.data_dir();
         runs()
             .entry(data_dir.to_path_buf())
             .or_default()
@@ -242,7 +242,7 @@ impl DaemonState {
     /// Raises the one setup question for session `id`, if [`Self::note_cas_session`] noted it
     /// and nothing was answered, tried or asked before.
     pub(crate) fn offer_cas_setup(self: &Arc<Self>, id: &str) {
-        let data_dir = self.paths.data_dir().to_path_buf();
+        let data_dir = self.data_dir().to_path_buf();
         let noted = runs()
             .get_mut(&data_dir)
             .is_some_and(|run| run.candidates.remove(id));
@@ -365,7 +365,7 @@ mod tests {
     async fn one_question_downloads_nothing_and_a_no_is_remembered() {
         let home = tempfile::tempdir().unwrap();
         let state = daemon(&home);
-        let data = state.paths.data_dir().to_path_buf();
+        let data = state.data_dir().to_path_buf();
         if available(Pins::current().as_ref()).is_err() {
             return;
         }
