@@ -688,3 +688,27 @@ fn every_reserved_secret_is_loaded_from_a_store_that_cannot_list() {
         assert!(known.is_in(&value(index)), "{name} is not searched for");
     }
 }
+
+#[test]
+fn the_token_of_a_server_saved_in_the_desktop_app_is_known() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, pin) = (
+        "wss://server.example/rpc",
+        "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    );
+    let name = imperium_config::desktop_server_secret("box", url, pin).unwrap();
+    let secrets = MemorySecrets::new();
+    secrets.store(&name, "lanternquietferry").unwrap();
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let state =
+        DaemonState::with_secrets(Paths::under(home.path()), settings, None, Arc::new(secrets));
+    let folder = state.config_dir().join("desktop").join("servers");
+    std::fs::create_dir_all(&folder).unwrap();
+    let profile = serde_json::json!({
+        "name": "box",
+        "target": { "kind": "tls", "url": url, "pin": pin },
+    });
+    std::fs::write(folder.join("server-box.json"), profile.to_string()).unwrap();
+    let known = Known::collect(&state, "s1", &BTreeSet::new()).unwrap();
+    assert!(known.is_in("the token is lanternquietferry here"));
+}
