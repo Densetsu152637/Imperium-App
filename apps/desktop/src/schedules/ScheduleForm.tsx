@@ -5,7 +5,7 @@ import type { EnvironmentInfo, ScheduleTask, ScheduleTaskFields } from "@imperiu
 import { Field, Notice } from "@imperium/ui";
 
 import { Dialog } from "../components/Dialog";
-import { draftOf, fieldsOf, grantLines, permissionWords, PERMISSIONS, type Draft, type TriggerDraft } from "./model";
+import { draftOf, formGrant, grantLines, permissionWords, savable, savedFields, PERMISSIONS, type Draft, type TriggerDraft } from "./model";
 
 export function ScheduleForm({
   task,
@@ -53,6 +53,8 @@ export function ScheduleForm({
       </select>
     </Field>
   );
+  // The agent works with its own settings: the daemon refuses a task that sets them.
+  const own = !task?.to_agent;
   const title = task ? "Edit schedule" : "New schedule";
   return (
     <Dialog
@@ -65,7 +67,7 @@ export function ScheduleForm({
           <button type="button" className="ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="primary" disabled={busy || !draft.name.trim() || !draft.prompt.trim() || !draft.environment} onClick={() => onSave(fieldsOf(draft))}>
+          <button type="button" className="primary" disabled={busy || !savable(draft, task)} onClick={() => onSave(savedFields(draft, task))}>
             {task ? "Save" : "Create"}
           </button>
         </>
@@ -73,24 +75,28 @@ export function ScheduleForm({
     >
       <fieldset>
         <legend>What a run may do</legend>
-        {select("Permission", draft.permission, PERMISSIONS.map((permission) => [permission, permission] as const), (permission) => set({ permission }))}
-        <p>{permissionWords(draft.permission)}</p>
-        {area("Allowed tools", draft.allow, (allow) => set({ allow }), "One rule a line. These run without asking.")}
+        {own && select("Permission", draft.permission, PERMISSIONS.map((permission) => [permission, permission] as const), (permission) => set({ permission }))}
+        {own && <p>{permissionWords(draft.permission)}</p>}
+        {own && area("Allowed tools", draft.allow, (allow) => set({ allow }), "One rule a line. These run without asking.")}
         {select("Environment", draft.environment, environments.map((env) => [env.id, env.name] as const), (environment) => set({ environment }))}
-        {area("Folders", draft.folders, (folders) => set({ folders }), "One folder a line, inside the environment's. Empty: its first folder.")}
-        {text("Time budget in seconds", draft.seconds, (seconds) => set({ seconds }))}
-        {text("Token budget", draft.tokens, (tokens) => set({ tokens }), "Empty: no limit.")}
-        {text("Cost budget in USD", draft.cost, (cost) => set({ cost }), "Empty: no limit.")}
+        {own && area("Folders", draft.folders, (folders) => set({ folders }), "One folder a line, inside the environment's. Empty: its first folder.")}
+        {own && text("Time budget in seconds", draft.seconds, (seconds) => set({ seconds }))}
+        {own && text("Token budget", draft.tokens, (tokens) => set({ tokens }), "Empty: no limit.")}
+        {own && text("Cost budget in USD", draft.cost, (cost) => set({ cost }), "Empty: no limit.")}
         <section aria-label="Effective grant">
           <ul>
-            {grantLines(fieldsOf(draft), environmentName).map((line) => (
+            {grantLines(formGrant(draft, task), environmentName).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
         </section>
       </fieldset>
       {text("Name", draft.name, (name) => set({ name }))}
-      {area("Prompt", draft.prompt, (prompt) => set({ prompt }), "What the run is told.")}
+      {task?.workflow ? (
+        <p>Runs the workflow {task.workflow.name}.</p>
+      ) : (
+        area("Prompt", draft.prompt, (prompt) => set({ prompt }), "What the run is told.")
+      )}
       {check("Enabled", draft.enabled, (enabled) => set({ enabled }))}
       <fieldset>
         <legend>Triggers</legend>
@@ -116,11 +122,11 @@ export function ScheduleForm({
         </button>
         {text("Jitter", draft.jitter, (jitter) => set({ jitter }), "Such as 5m.")}
       </fieldset>
-      {text("Profile", draft.profile, (profile) => set({ profile }), "Empty: the usual one.")}
-      {text("Model", draft.model, (model) => set({ model }), "endpoint:model. Empty: the usual one.")}
-      {select("Mode", draft.mode, [["", "Default"], ["chat", "Chat"], ["code", "Code"]], (mode) => set({ mode }))}
-      {check("A git worktree for each run", draft.worktree, (worktree) => set({ worktree }))}
-      {draft.worktree && text("Worktree branch name", draft.worktreeName, (worktreeName) => set({ worktreeName }), "{run} stands for the run number.")}
+      {own && text("Profile", draft.profile, (profile) => set({ profile }), "Empty: the usual one.")}
+      {own && text("Model", draft.model, (model) => set({ model }), "endpoint:model. Empty: the usual one.")}
+      {own && select("Mode", draft.mode, [["", "Default"], ["chat", "Chat"], ["code", "Code"]], (mode) => set({ mode }))}
+      {own && check("A git worktree for each run", draft.worktree, (worktree) => set({ worktree }))}
+      {own && draft.worktree && text("Worktree branch name", draft.worktreeName, (worktreeName) => set({ worktreeName }), "{run} stands for the run number.")}
       {select("Missed runs", draft.missed, [["skip", "Skip"], ["run_once_on_wake", "Run once on wake"], ["run_all", "Run all"]], (missed) => set({ missed }))}
       {draft.missed === "run_all" && text("Most runs to catch up", draft.catchupMax, (catchupMax) => set({ catchupMax }))}
       {select("Overlap", draft.overlap, [["skip", "Skip"], ["allow", "Allow"]], (overlap) => set({ overlap }))}

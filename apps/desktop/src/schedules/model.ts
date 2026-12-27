@@ -252,3 +252,20 @@ export function fieldsOf(draft: Draft): ScheduleTaskFields {
     max_defer: draft.maxDefer.trim(),
   };
 }
+
+/** What a form is editing besides its own fields: what the task runs, which the form keeps. */
+type Kept = Pick<ScheduleTask, "workflow" | "to_agent">;
+
+/** What Save sends. A workflow task has no prompt, and sending one would replace its workflow. */
+export function savedFields(draft: Draft, task?: Kept): ScheduleTaskFields {
+  const fields = fieldsOf(draft);
+  if (task?.workflow) delete fields.prompt;
+  return fields;
+}
+
+/** What the form's grant is said of: its fields, and what the task runs. */
+export const formGrant = (draft: Draft, task?: Kept): Grant => ({ ...fieldsOf(draft), workflow: task?.workflow, to_agent: task?.to_agent });
+
+/** Whether the form holds enough to be saved. */
+export const savable = (draft: Draft, task?: Kept): boolean =>
+  Boolean(draft.name.trim() && draft.environment && (task?.workflow || draft.prompt.trim()));
