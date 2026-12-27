@@ -3,14 +3,12 @@ use crate::attachments::uploads::{
     UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
 };
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke};
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::methods::{
-    BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
-};
 use imperium_protocol::session::{
-    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify, SessionDeclassifyChallenge,
-    SessionDeclassifyChallengeResult, SessionEvent,
+    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
+    SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
 };
 
 use super::pull_requests::forbidden;
@@ -390,6 +388,9 @@ impl Connection {
             VoiceTarget::NAME => call::<VoiceTarget>(c.params.take(), |params| {
                 Ok(crate::voice_consent::target(&self.state, params.kind))
             }),
+            VoiceStatus::NAME => {
+                call::<VoiceStatus>(c.params.take(), |_| Ok(crate::voice::status(&self.state)))
+            }
             VoiceConsentList::NAME => call::<VoiceConsentList>(c.params.take(), |_| {
                 Ok(VoiceConsentListResult {
                     consents: crate::voice_consent::list(self.state.data_dir()),

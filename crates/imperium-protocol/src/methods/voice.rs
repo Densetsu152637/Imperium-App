@@ -66,6 +66,34 @@ pub struct VoiceTargetResult {
     pub consented: bool,
 }
 
+/// `voice.status`: what dictation will use, so a client can refuse before opening the
+/// microphone. Read only.
+#[derive(Debug)]
+pub struct VoiceStatus;
+
+impl Method for VoiceStatus {
+    const NAME: &'static str = "voice.status";
+    type Params = VoiceStatusParams;
+    type Result = VoiceStatusResult;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceStatusParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceStatusResult {
+    /// `voice.language`: a language tag, or `auto`.
+    pub language: String,
+    /// The model that transcribes (a file name for local transcription).
+    pub model: String,
+    /// The local model only knows English; never true for a hosted service.
+    pub english_only: bool,
+    /// Whether provisional text is asked for while recording.
+    pub partials: bool,
+}
+
 /// `voice.consent_grant`: the user's own call: allow one endpoint to be sent speech data.
 #[derive(Debug)]
 pub struct VoiceConsentGrant;
