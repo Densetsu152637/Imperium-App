@@ -68,6 +68,8 @@ jobs:
           bash scripts/ci/test-failed-jobs.sh
           bash scripts/ci/test-build-matrix.sh
           bash scripts/ci/test-check-protocol.sh
+          bash scripts/ci/test-check-cloud-hosts.sh
+          python3 scripts/ci/check-cloud-hosts.py
       - id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}

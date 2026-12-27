@@ -811,3 +811,8 @@ between your own machines. Paths, secrets, isolation, resource limits, hooks, MC
 phone, API, daemon and remote settings never sync. A change that arrives applies by itself only
 when it narrows, such as a new deny rule or a lower budget; every other change waits for your
 approval.
+
+## Imperium Cloud host
+
+The built-in host is defined once (`crates/imperium-api/src/cloud_host.rs`); CI
+(`scripts/ci/check-cloud-hosts.py`) fails on the host named in other shipped code.

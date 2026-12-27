@@ -2853,3 +2853,7 @@ set it. An allowed call is numbered with `Imperium-Request-Id`, held at its wors
 caps (each request counts as its own session for the per-session cap) and under the `api` source
 budgets, sent with `max_tokens`, never retried, and booked at the gateway's charge. A stream that
 ends, or a client that disconnects, with no usage keeps the worst case.
+
+The desktop signs in and out from Settings, Imperium Cloud: it shows the same disclosure as
+`imperium cloud login` and sends `accepted_disclosure` only after the user accepts it. A session on
+an `imperium:` model is marked **Cloud** in its header.
