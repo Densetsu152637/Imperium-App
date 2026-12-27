@@ -675,7 +675,7 @@ async fn a_small_context_requires_only_the_core_rules_and_names_the_rest_once() 
     assert!(first.contains(head) && !second.contains(head), "{second}");
 
     // A window under four times the core still requires all of it.
-    let [small, _] = two_manifests(12_000, default).await;
+    let [small, _] = two_manifests(16_000, default).await;
     assert_eq!(required(&small), required(&first));
 
     // The user's text cannot stand for the list: only what the session was given counts.

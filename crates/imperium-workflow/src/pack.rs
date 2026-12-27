@@ -571,9 +571,16 @@ impl Pack {
         let skill = base
             .strip_prefix("skill:")
             .map(|rest| format!("skill:{}", rest.split('/').next().unwrap_or_default()));
+        // A skill's other file that declares itself shared is not the root's with its skill.
+        let shared_file = skill.as_deref().is_some_and(|skill| skill != base)
+            && text.is_some_and(text::shared_file);
         let parts = std::iter::once(reference.as_str())
             .chain((base != reference).then_some(base))
-            .chain(skill.as_deref().filter(|skill| *skill != base));
+            .chain(
+                skill
+                    .as_deref()
+                    .filter(|skill| *skill != base && !shared_file),
+            );
         for (at, part) in parts.enumerate() {
             if holds(&self.root_refs, part) && (at == 0 || !holds(&self.shared, part)) {
                 return Some("only the root agent's index lists it");

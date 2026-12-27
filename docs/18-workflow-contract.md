@@ -230,7 +230,11 @@ for Claude Code in this layout is read as it is; its files are never edited for 
   stops and starts offering, and says plainly when it drops every task-triggered item; a
   dropped item, and an item only the root was offered that the update offers to every role,
   need the separate yes that loosening changes need.
-- **Bundled adapter pack.** When the bundled default pack has an `imperium-adapter` folder
+- **Imperium's adapter is the pack's own host entry.** The bundled Doctrine names `IMPERIUM.md`
+  under `[hosts]`, so no `policy/imperium-adapter/` pack ships and that slot is unused.
+  A skill's file that declares `Role: shared` is served to every role even when its skill is
+  the root's.
+- **Bundled adapter slot (unused).** When the bundled default pack has an `imperium-adapter` folder
   beside it (its own `AGENTS.md` and `imperium-workflow.toml`, roles root and leaf), the adapter
   loads as a second bundled pack. Both stand in together when nothing is listed or pinned, and
   `workflow.default_pack = false` turns both off; a `builtin:imperium-doctrine` entry in
@@ -354,7 +358,7 @@ workflow, so it does not depend on the agent's own model.
   nothing changes for a larger context or a hosted model. A project's files cannot set it.
 
   The core is a list of sections of the pack's own files (`imperium-workflow`,
-  `core_rules.rs`), about 4,430 tokens for the root and 4,970 for a leaf (limit 5,000); the app
+  `core_rules.rs`), about 6,100 tokens for the root and 6,600 for a leaf before links are expanded (limit 8,000); the app
   holds no copy of a rule:
 
   | Section | Rule it is in for |
