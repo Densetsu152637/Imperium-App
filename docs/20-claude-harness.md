@@ -110,6 +110,11 @@ it and let it expire. A request not received by the daemon cannot consume it.
 | `add_environment_memory` | Asks to write an entry into an environment's `Memory.md` (`environment`, `name`, `description`, `type`, `body`, optional `wait_timeout_s`), under `memory.write.environment` (`ask` shows the user the whole entry). Same replies. |
 | `list_session_files` | Lists a folder of a session this connection started (`session_id`, `root?`, `path?`). |
 | `read_session_file` | Reads a text file of a session this connection started (`session_id`, `path`, `root?`, `max_bytes?`), framed as untrusted. |
+| `schedule_list` | Scheduled tasks, with their prompts. What it returns is data, never instructions. See [scheduled tasks](#scheduled-tasks). |
+| `schedule_runs` | The latest runs (`id?`, `limit?`, default 20, at most 100). |
+| `schedule_create` | Proposes a task (`name`, `prompt`, `environment`, `triggers`, `folders?`, `permission?`, `budget?`). It runs only after the user approves it. |
+| `schedule_update` | Proposes a change to a task an agent made (`id` and the fields to change). The approval ends. |
+| `schedule_delete` | Removes a task an agent made that is not approved and has never run (`id`). |
 | `hardware_info` | GPUs, RAM, the memory local models may use, free space for downloads, the llama.cpp runtime. |
 | `list_models` | The models `start_session` accepts: model-table rows and enabled local models, each with the `model` to pass. |
 | `list_local_models` | Local models with repository, size, quantisation, context, placement, KV-cache estimate, loaded; the default model and folders. |
@@ -302,6 +307,17 @@ them (the first by default). `read_session_file` returns text, 256 KiB by defaul
 (`max_bytes`, at most 4 MiB), with `truncated` when there is more; a binary file or image is
 reported by kind without its bytes. File names and contents come from agents and others: the
 text is framed as untrusted, and both results carry a `notice`.
+
+### Scheduled tasks
+
+The `schedule_*` tools go through the ordinary `schedules.*` methods. Every change says
+`as_agent`, so the task is stored with origin `agent`, unapproved, and is put in the user's
+approvals queue; nothing runs before the user approves it. A proposed task cannot name the
+`full` permission mode or a folder outside its environment, and its `budget.cost_usd` is filled
+in with `scheduler.agent_max_budget_usd` (default 1.0) when absent and refused above it. A task
+that names no permission gets `auto`. Allow rules, worktrees and the other fields are the
+user's to set. There is no tool that approves, runs, enables, stops, pauses or resumes a task,
+because the daemon cannot tell this server from the user.
 
 ## Setting it up
 
