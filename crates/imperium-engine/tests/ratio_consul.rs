@@ -304,7 +304,7 @@ async fn a_lone_plan_is_critiqued_before_execution() {
         Script {
             root: vec![(
                 "update_plan",
-                json!({"plan": [{"step": "guess", "status": "pending"}]}),
+                json!({"steps": [{"title": "guess", "status": "pending"}]}),
             )],
             sub: Vec::new(),
             verdicts: vec![false],
