@@ -873,6 +873,12 @@ impl Browser {
         self.conn.closed()
     }
 
+    /// The active tab's label and the URL it shows now.
+    pub async fn active_page(&mut self) -> Result<(String, String), String> {
+        let (url, _) = self.target_info().await?;
+        Ok((self.active.to_string(), url))
+    }
+
     /// The last URL the browser listed for tab `id`, if that tab is known.
     pub fn tab_url(&self, id: &str) -> Option<String> {
         let label = id.trim().parse::<u32>().ok()?;

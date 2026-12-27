@@ -37,8 +37,10 @@ mod session;
 mod shot;
 #[cfg(test)]
 mod shot_tests;
+mod sites;
 #[cfg(test)]
 mod testing;
+pub use sites::{FILE_NAME as SITES_FILE_NAME, SiteStore, Verdict as SiteVerdictOnFile};
 mod tools;
 
 pub use find::{FindFuture, FindModel, FindRequest};
