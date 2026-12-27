@@ -78,6 +78,25 @@ impl InitiativeBook {
     }
 
     /// Adds what the agent says in the review's own turn to the review's reply.
+    /// The message the agent's latest review was asked with, to find its turn in the history.
+    pub(super) fn set_review_sent(&self, agent_id: &str, message: &str) {
+        lock(&self.inner.live)
+            .sent
+            .insert(agent_id.to_string(), message.to_string());
+    }
+
+    pub(super) fn review_sent(&self, agent_id: &str) -> Option<String> {
+        lock(&self.inner.live).sent.get(agent_id).cloned()
+    }
+
+    /// Replaces the review's reply with the one read back from the history.
+    pub(super) fn set_review_text(&self, agent_id: &str, text: String) {
+        if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id) {
+            review.reply.clear();
+        }
+        self.push_review_text(agent_id, &text);
+    }
+
     pub(super) fn push_review_text(&self, agent_id: &str, text: &str) {
         if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id)
             && review.started

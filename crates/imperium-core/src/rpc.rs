@@ -89,9 +89,10 @@ use imperium_protocol::methods::{
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentCreate, EnvironmentCreateParams,
-    EnvironmentDelete, EnvironmentDeleteParams, EnvironmentFolderParams, EnvironmentList,
-    EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder, EnvironmentRequestFolder,
-    EnvironmentRequestMemory, EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams,
+    EnvironmentDelete, EnvironmentDeleteParams, EnvironmentDeletePreview, EnvironmentFolderParams,
+    EnvironmentList, EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder,
+    EnvironmentRequestFolder, EnvironmentRequestMemory, EnvironmentTestRuntime, EnvironmentUpdate,
+    EnvironmentUpdateParams,
 };
 use imperium_protocol::methods::{
     HfCard, HfFiles, HfSearch, ModelDownload, ModelDownloadCancel, ModelDownloadCancelParams,

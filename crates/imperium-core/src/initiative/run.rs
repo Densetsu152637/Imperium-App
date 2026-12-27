@@ -29,6 +29,7 @@ pub(crate) async fn run_review(
     agent_id: &str,
     trigger: Trigger,
 ) -> Result<Outcome, String> {
+    let began = unix_ms();
     let (env, agent, session) = admit(daemon, agent_id, trigger)?;
     let settings = daemon.settings();
     let tasks = tasks_for(daemon, &agent.id, trigger)?;
@@ -40,6 +41,13 @@ pub(crate) async fn run_review(
     } else {
         None
     };
+    // The facts took a while: look again, right before the review begins.
+    let session = gate(daemon, &env, &agent, trigger)?;
+    let waiting = session.queue(None).is_ok_and(|queued| !queued.is_empty());
+    let since = unix_ms().saturating_sub(began).saturating_add(1);
+    if waiting || book.chatted_within(&agent.id, since) {
+        return Err("you are talking to the agent; the review waits".into());
+    }
     let (done, finished) = oneshot::channel();
     let message_id = session.reserve_message_id();
     let review = Review {
@@ -146,6 +154,7 @@ fn send_review(
     // off by a restart, never kept on disk and continued in the user's mode.
     session.keep_turns(false);
     set_review_mode(daemon, session, imperium_api::PermissionMode::Plan);
+    daemon.initiative().set_review_sent(agent_id, &message);
     if session.send_unattended_as(message_id, message).is_err() {
         conclude(daemon, agent_id, Err("the agent's session closed".into()));
         return Err("the agent's session closed".into());

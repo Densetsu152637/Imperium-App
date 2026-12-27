@@ -155,6 +155,7 @@ export const GATED_METHODS = [
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",
+  "environments.delete_preview",
   "environments.agent_delete",
   "plugins.set_enabled",
   "plugins.update",

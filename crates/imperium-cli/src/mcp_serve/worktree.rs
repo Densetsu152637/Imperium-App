@@ -11,6 +11,55 @@ use serde_json::{Map, Value, json};
 
 use super::Hub;
 
+/// `create_worktree`, a tool of its own: `None` for any other name.
+pub(super) async fn run(hub: &Hub, name: &str, args: &Value) -> Option<Result<Value, String>> {
+    match name {
+        "create_worktree" => Some(create(hub, args).await),
+        _ => None,
+    }
+}
+
+/// The daemon derives the folder, so a path is refused. A session picks its environment and
+/// must be one this server started.
+async fn create(hub: &Hub, args: &Value) -> Result<Value, String> {
+    if args.get("path").is_some() {
+        return Err("create_worktree takes no path: the daemon derives the folder".into());
+    }
+    let mut params = Map::new();
+    for key in ["repository", "branch"] {
+        params.insert(key.into(), json!(super::required(args, key)?));
+    }
+    if let Some(base) = super::text_arg(args, "base") {
+        params.insert("base".into(), json!(base));
+    }
+    if let Some(session) = super::text_arg(args, "session_id") {
+        super::own_session(hub, session)?;
+        params.insert("session_id".into(), json!(session));
+    }
+    if let Some(environment) = super::text_arg(args, "environment") {
+        let id = super::resolve_environment(hub, environment).await?;
+        params.insert("id".into(), json!(id));
+    }
+    hub.call("environments.create_worktree", Value::Object(params))
+        .await
+}
+
+pub(super) fn tools() -> Vec<Value> {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    vec![super::tool(
+        "create_worktree",
+        "Make a git worktree of a repository an environment already holds, and add it to that environment as a folder it owns (removed with the environment; you cannot delete it). The daemon derives the folder from the user's worktree settings. An existing branch is checked out, a new one is created; a branch checked out elsewhere is refused. Refused when worktrees are off or no worktree folder was chosen. Sessions started afterwards see the folder.",
+        json!({
+            "repository": text("Absolute path of the repository; it must be in the environment."),
+            "branch": text("The branch to check out, or to create."),
+            "base": text("What a new branch starts from; left out: the worktrees.base setting."),
+            "environment": text("The environment's name or id. Left out: the session's, else the only one holding the repository."),
+            "session_id": text("A session this server started, to pick its environment."),
+        }),
+        &["repository", "branch"],
+    )]
+}
+
 /// Asks `session.create` for a worktree, or nothing at all.
 pub(super) fn request(params: &mut Map<String, Value>) {
     params.insert("worktree".into(), json!(true));

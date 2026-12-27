@@ -129,6 +129,14 @@ impl DaemonState {
         if !is_temporary() {
             return false;
         }
+        // Git runs before the lock: a session start must not wait for it.
+        let removable = self
+            .environments
+            .get(environment_id)
+            .is_some_and(|env| env.agents.is_empty() && !env.builtin);
+        if removable && !self.environment_has_live_session(environment_id) {
+            self.clean_owned(environment_id);
+        }
         let _guard = self
             .temporary_lock
             .lock()
