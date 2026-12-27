@@ -139,6 +139,8 @@ export function useShipActions(
   chosenRepo: string | null,
   state: ReviewState,
   run: Run,
+  /** Added to a pull request's body; empty leaves it out. */
+  evidence = "",
 ) {
   const { review, commitMessage, setPending, setEdited, setNotice, setCommand, load } = state;
   const commit = (confirmed: boolean) =>
@@ -176,7 +178,7 @@ export function useShipActions(
         session_id: sessionId,
         repo: chosenRepo,
         title: title ?? "",
-        body: body.join("\n").trim(),
+        body: [body.join("\n").trim(), evidence].filter(Boolean).join("\n\n"),
         base: null,
         confirmed,
       });
