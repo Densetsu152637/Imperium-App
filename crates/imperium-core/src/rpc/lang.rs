@@ -7,6 +7,7 @@ use imperium_protocol::methods::*;
 use serde_json::Value;
 
 use super::{Connection, Dispatch, call_later};
+use crate::lang::semantic::LangSemanticTokens;
 
 macro_rules! lang {
     ($self:ident, $c:ident, $method:ty, $params:ty, $run:expr) => {
@@ -30,6 +31,13 @@ impl Connection {
     ) -> Option<Result<Value, ErrorObject>> {
         use crate::DaemonState;
         Some(match c.method {
+            LangCheck::NAME => lang!(
+                self,
+                c,
+                LangCheck,
+                LangCheckParams,
+                |_: Arc<DaemonState>, p| async move { crate::lang::check(p).await }
+            ),
             LangOpen::NAME => lang!(
                 self,
                 c,
@@ -107,12 +115,64 @@ impl Connection {
                     crate::lang::ask(&s, "textDocument/formatting", p).await
                 }
             ),
+            LangSemanticTokens::NAME => lang!(
+                self,
+                c,
+                LangSemanticTokens,
+                LangFileParams,
+                |s: Arc<DaemonState>, p| async move { crate::lang::semantic::tokens(&s, p).await }
+            ),
             LangRunAction::NAME => lang!(
                 self,
                 c,
                 LangRunAction,
                 LangRunActionParams,
                 |s: Arc<DaemonState>, p| async move { crate::lang::run_action(&s, p).await }
+            ),
+            LangResume::NAME => lang!(
+                self,
+                c,
+                LangResume,
+                LangProjectParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::resume(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangKeepPaused::NAME => lang!(
+                self,
+                c,
+                LangKeepPaused,
+                LangProjectParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::keep_paused(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangSetBuildCode::NAME => lang!(
+                self,
+                c,
+                LangSetBuildCode,
+                LangSetBuildCodeParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::set_build_code(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangConsent::NAME => lang!(
+                self,
+                c,
+                LangConsent,
+                LangConsentParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::consent(&s, &p).map(|()| Accepted::default())
+                }
+            ),
+            LangApproveProgram::NAME => lang!(
+                self,
+                c,
+                LangApproveProgram,
+                LangApproveProgramParams,
+                |s: Arc<DaemonState>, p| async move {
+                    crate::lang::approve_program(&s, &p).map(|()| Accepted::default())
+                }
             ),
             _ => return None,
         })

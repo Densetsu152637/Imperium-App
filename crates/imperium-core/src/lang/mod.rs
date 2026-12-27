@@ -2,9 +2,15 @@
 //! capped as class `lsp`, at the strictest tier of the project's sessions. What a server says is
 //! untrusted: its edits are held for review and never written.
 
+pub(crate) mod diagnostics;
 mod edits;
+mod guard;
+mod hooks;
 mod launch;
 pub(crate) mod query;
+pub(crate) mod semantic;
+
+pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code, user_saved};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -53,6 +59,10 @@ struct Running {
     held: VecDeque<HeldEdit>,
     actions: Vec<Value>,
     acted: Option<Instant>,
+    /// The names of the server's semantic tokens, when it offers them.
+    legend: Option<semantic::Legend>,
+    /// The last list each server published for a file, and whether it is stale.
+    problems: HashMap<PathBuf, (Vec<LangDiagnostic>, bool)>,
 }
 
 #[derive(Default)]
@@ -62,6 +72,15 @@ struct Inner {
     crashes: HashMap<Key, (Vec<Instant>, String)>,
     failures: HashMap<Key, (LangServerState, String)>,
     ticking: bool,
+    /// The buffers of stopped servers, kept for their next start.
+    parked: HashMap<Key, HashMap<PathBuf, Doc>>,
+    /// The folders of agent commands that are running.
+    commands: Vec<PathBuf>,
+    /// The folders of background commands that are running, one entry a command.
+    background: Vec<PathBuf>,
+    hooked: bool,
+    /// The diagnostics tool can read this daemon's servers.
+    diagnosable: bool,
 }
 
 #[derive(Default)]
@@ -117,6 +136,23 @@ fn gate(
         return Err((
             LangServerState::Untrusted,
             "trust this project to start language servers".into(),
+        ));
+    }
+    let data = state.paths().data_dir();
+    let why = |why: String| (LangServerState::Unsupported, why);
+    if guard::denied(data, root, server).map_err(why)? {
+        return Err((
+            LangServerState::Disabled,
+            "you turned this server off for the project".into(),
+        ));
+    }
+    if let Some(paused) = guard::paused(data, root).map_err(why)? {
+        return Err((LangServerState::Paused, paused.reason));
+    }
+    if hooks::commanding(state, root) && hooks::runs_project_code(data, root, server) {
+        return Err((
+            LangServerState::Stopped,
+            "waiting for an agent's command to end".into(),
         ));
     }
     let runtime = state
@@ -210,15 +246,18 @@ fn restart(state: Weak<DaemonState>, key: Key, docs: HashMap<PathBuf, Doc>, dela
         let Some(server) = discover::catalog().into_iter().find(|s| s.id == key.1) else {
             return;
         };
-        if start(&state, &key.0, &server).await.is_ok()
-            && let Some(running) = state.lang.lock().running.get_mut(&key)
-        {
-            for (path, doc) in docs {
-                for _ in 0..doc.tabs {
-                    running.client.open(&path, &doc.language, &doc.text);
+        let started = start(&state, &key.0, &server).await.is_ok();
+        let mut inner = state.lang.lock();
+        match inner.running.get_mut(&key) {
+            Some(running) if started => {
+                for (path, doc) in docs {
+                    for _ in 0..doc.tabs {
+                        running.client.open(&path, &doc.language, &doc.text);
+                    }
+                    running.docs.insert(path, doc);
                 }
-                running.docs.insert(path, doc);
             }
+            _ => inner.parked.entry(key).or_default().extend(docs),
         }
     });
 }
@@ -244,6 +283,7 @@ async fn start(
 ) -> Result<(), (LangServerState, String)> {
     let _one = state.lang.starting.lock().await;
     let key = (root.to_path_buf(), server.id.clone());
+    hooks::sweep(state, root);
     let (tier, sandbox) = gate(state, root, &server.id)?;
     if state.lang.lock().running.contains_key(&key) {
         return Ok(());
@@ -257,9 +297,28 @@ async fn start(
     let configured = own.and_then(|own| own.command.as_deref()).map(Path::new);
     let data = state.paths().data_dir().to_path_buf();
     let failed = |why: String| (LangServerState::NotInstalled, why);
-    let (argv, program_folder) = launch::argv(&server, configured, &data.join("lsp-work"), root)
-        .await
-        .map_err(failed)?;
+    // A program inside the project runs only as the bytes the user approved.
+    if let Some(program) = configured
+        && !discover::runnable(program, root)
+        && !guard::approved(&data, root, program)
+    {
+        return Err((
+            LangServerState::NeedsApproval,
+            format!(
+                "approve {} (sha256 {})",
+                program.display(),
+                guard::program_hash(&root.join(program))
+            ),
+        ));
+    }
+    let approved = configured.is_some_and(|program| guard::approved(&data, root, program));
+    // What the server is started over; a later difference pauses it.
+    guard::start_baseline(&data, root).map_err(failed)?;
+    hooks::register(state);
+    let (argv, program_folder) =
+        launch::argv(&server, configured, approved, &data.join("lsp-work"), root)
+            .await
+            .map_err(failed)?;
     let cache = data.join("lsp-cache").join(&server.id);
     std::fs::create_dir_all(&cache).map_err(|_| failed("no cache folder".into()))?;
     let mut command = if tier == 0 {
@@ -308,8 +367,9 @@ async fn start(
         return Err(failed("no standard streams".into()));
     };
     let (client, events) = Client::over_stream(stdout, stdin, root);
-    client
-        .initialize()
+    let options = initialization_options(&server.id, guard::build_code(&data, root, &server.id));
+    let hello = client
+        .initialize_with(options)
         .await
         .map_err(|error| failed(error.to_string()))?;
     {
@@ -326,9 +386,13 @@ async fn start(
                 held: VecDeque::new(),
                 actions: Vec::new(),
                 acted: None,
+                legend: semantic::Legend::of(&hello),
+                problems: HashMap::new(),
             },
         );
     }
+    // A command that began while the server was starting did not see it.
+    hooks::hold_new(state, &key);
     listen(Arc::downgrade(state), key, events);
     tick(state);
     Ok(())
@@ -384,6 +448,8 @@ fn listen(state: Weak<DaemonState>, key: Key, mut events: UnboundedReceiver<Even
                         stale,
                         dropped,
                     };
+                    let kept = (event.diagnostics.clone(), stale);
+                    running.problems.insert(path, kept);
                     notify(LANG_DIAGNOSTICS, &event);
                 }
                 Event::ApplyEdit(edit) => {
@@ -431,6 +497,7 @@ fn target(
         return Err("the file is outside the project folder".into());
     }
     let server = discover::server_for(&path);
+    hooks::sweep(state, &root);
     Ok((root, path, server))
 }
 
@@ -460,7 +527,7 @@ fn server_status(state: &DaemonState, root: &Path, server: &Server) -> LangServe
         .running
         .get(&key)
         .map(|running| u64::from(running.tier));
-    let (status, detail) = match (tier, allowed) {
+    let (status, mut detail) = match (tier, allowed) {
         (Some(_), _) => (LangServerState::Running, None),
         (None, Err((status, why))) => (status, Some(why)),
         (None, Ok(_)) => inner
@@ -470,6 +537,11 @@ fn server_status(state: &DaemonState, root: &Path, server: &Server) -> LangServe
                 (*status, Some(why.clone()))
             }),
     };
+    if status == LangServerState::NotInstalled
+        && let Some(install) = &server.install
+    {
+        detail = Some(format!("not installed; to install it, run: {install}"));
+    }
     LangServerStatus {
         server: server.id.clone(),
         language: server.language.clone(),
@@ -490,7 +562,7 @@ pub(crate) fn status(
             .iter()
             .map(|server| server_status(state, root, server))
             .collect(),
-        paused: None,
+        paused: hooks::paused(state, root),
     })
 }
 
@@ -505,7 +577,22 @@ pub(crate) async fn open(
     };
     let key = (root.clone(), server.id.clone());
     if let Err(refused) = start(state, &root, &server).await {
-        state.lang.lock().failures.insert(key, refused);
+        let deferred = matches!(
+            refused.0,
+            LangServerState::Paused | LangServerState::Stopped
+        );
+        let mut inner = state.lang.lock();
+        if deferred {
+            let doc = Doc {
+                language: server.language.clone(),
+                text: params.text,
+                version: params.version,
+                tabs: 1,
+            };
+            inner.parked.entry(key).or_default().insert(path, doc);
+        } else {
+            inner.failures.insert(key, refused);
+        }
     } else if let Some(running) = state.lang.lock().running.get_mut(&key) {
         running.used = Instant::now();
         running.client.open(&path, &server.language, &params.text);
@@ -521,7 +608,7 @@ pub(crate) async fn open(
     }
     Ok(LangStatusResult {
         servers: vec![server_status(state, &root, &server)],
-        paused: None,
+        paused: hooks::paused(state, &root),
     })
 }
 
@@ -543,7 +630,20 @@ pub(crate) fn change(state: &Arc<DaemonState>, params: LangOpenParams) -> Result
 }
 
 pub(crate) fn did_save(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(), String> {
+    let root = state.lang_root(
+        file.session_id.as_deref(),
+        file.environment_id.as_deref(),
+        Path::new(&file.path),
+    )?;
+    let path = root.join(&file.path);
+    if imperium_lsp::inside(&root, &path) {
+        guard::accept(state.paths().data_dir(), &root, &path)?;
+    }
     with_running(state, file, |running, path| {
+        tracing::debug!(
+            watchers = running.client.watching(),
+            "didSave forwarded to a language server"
+        );
         running.client.did_save(path);
         running.client.file_changed(path, 2);
     })
@@ -563,29 +663,76 @@ pub(crate) fn close(state: &Arc<DaemonState>, file: &LangFileParams) -> Result<(
     .map(|_| ())
 }
 
-/// The held edits of the file's server, and those of `edit`, as texts to review.
-fn response(
+/// `held` and `edit` as texts to review.
+async fn response(
     state: &Arc<DaemonState>,
     file: &LangFileParams,
     result: Value,
     edit: Option<Value>,
+    held: Vec<Value>,
 ) -> Result<LangResponse, String> {
     let (root, ..) = target(state, file)?;
-    let mut waiting: Vec<Value> = with_running(state, file, |running, _| {
-        running.held.drain(..).map(|held| held.edit).collect()
+    let buffer = with_running(state, file, |running, path| {
+        running
+            .docs
+            .get(path)
+            .map(|doc| (path.to_path_buf(), doc.text.clone()))
     })?
-    .unwrap_or_default();
+    .flatten();
+    let mut waiting = held;
     waiting.extend(edit);
     let mut response = LangResponse {
         result,
         ..LangResponse::default()
     };
     for edit in waiting {
-        let (files, refused) = edits::workspace_edit(&root, &edit);
+        let (files, refused) = edits::workspace_edit(
+            &root,
+            &edit,
+            buffer
+                .as_ref()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        );
         response.held_edits.extend(files);
         response.refused.extend(refused);
     }
+    if let Some(session) = &file.session_id {
+        classify(state, session, &mut response.held_edits).await;
+    }
     Ok(response)
+}
+
+/// Gives each edit the hash of the file it was made from, and marks the files `files.write` guards.
+/// A file it cannot judge is marked too.
+async fn classify(state: &Arc<DaemonState>, session: &str, edits: &mut [LangFileEdit]) {
+    let Some(roots) = state.session(session).map(|session| {
+        let roots = session.workspace().roots();
+        roots
+            .iter()
+            .map(|root| root.to_path_buf())
+            .collect::<Vec<_>>()
+    }) else {
+        return;
+    };
+    for edit in edits {
+        let path = Path::new(&edit.path);
+        let found = roots.iter().enumerate().find_map(|(index, root)| {
+            let relative = path.strip_prefix(root).ok()?;
+            let index = u32::try_from(index).ok()?;
+            Some((index, relative.to_string_lossy().replace('\\', "/")))
+        });
+        let judged = match found {
+            Some((index, relative)) => state.files_needs(session, index, relative).await.ok(),
+            None => None,
+        };
+        match judged {
+            Some((guarded, hash)) => {
+                edit.harness_or_secret |= guarded;
+                edit.base_hash = hash;
+            }
+            None => edit.harness_or_secret = true,
+        }
+    }
 }
 
 pub(crate) async fn ask(
@@ -624,12 +771,17 @@ pub(crate) async fn ask(
         let offered: Vec<Value> = actions
             .iter()
             .enumerate()
-            .map(|(id, action)| json!({"id": id.to_string(), "title": action["title"]}))
+            .map(|(id, action)| {
+                json!({"id": id.to_string(), "title": action["title"],
+                    "preferred": action["isPreferred"] == true})
+            })
             .collect();
         with_running(state, &params.file, |running, _| running.actions = actions)?;
         result = Value::Array(offered);
     }
-    response(state, &params.file, result, edit)
+    // What a server asked to apply on its own opens nothing.
+    with_running(state, &params.file, |running, _| running.held.clear())?;
+    response(state, &params.file, result, edit, Vec::new()).await
 }
 
 pub(crate) async fn run_action(
@@ -638,6 +790,8 @@ pub(crate) async fn run_action(
 ) -> Result<LangResponse, String> {
     let (client, action) = with_running(state, &params.file, |running, _| {
         running.acted = Some(Instant::now());
+        // Only what arrives during this command belongs to it.
+        running.held.clear();
         let action = params.action.parse::<usize>().ok();
         let action = action.and_then(|id| running.actions.get(id).cloned());
         (running.client.clone(), action)
@@ -659,8 +813,43 @@ pub(crate) async fn run_action(
             .await
             .map_err(|error| error.to_string())?;
     }
+    // The server's applyEdit reaches the listening task just before the command's answer.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let held = with_running(state, &params.file, |running, _| {
+        running.held.drain(..).map(|held| held.edit).collect()
+    })?
+    .unwrap_or_default();
     let edit = action.get("edit").cloned();
-    response(state, &params.file, Value::Null, edit)
+    response(state, &params.file, Value::Null, edit, held).await
+}
+
+/// What a server is initialized with. TypeScript's automatic typing acquisition is off: it would run
+/// npm and fetch `@types` packages on its own.
+fn initialization_options(server: &str, build_code: bool) -> Value {
+    match server {
+        "rust-analyzer" => json!({
+            "cargo": {"buildScripts": {"enable": build_code}},
+            "procMacro": {"enable": build_code},
+            "checkOnSave": build_code,
+        }),
+        "typescript" => json!({"disableAutomaticTypingAcquisition": true}),
+        _ => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod initialization_tests {
+    use super::*;
+
+    #[test]
+    fn typescript_fetches_no_types_and_rust_runs_no_build_code_by_default() {
+        let options = initialization_options("typescript", false);
+        assert_eq!(options["disableAutomaticTypingAcquisition"], true);
+        let options = initialization_options("rust-analyzer", false);
+        assert_eq!(options["cargo"]["buildScripts"]["enable"], false);
+        assert_eq!(options["procMacro"]["enable"], false);
+        assert!(initialization_options("gopls", false).is_null());
+    }
 }
 
 #[cfg(test)]
@@ -682,4 +871,32 @@ mod tests {
         assert!(backoff(1).is_some() && backoff(2).is_some());
         assert_eq!(backoff(3), None);
     }
+}
+
+/// `lang.check` (66/E10a): the built-in checks of a text. Starts nothing and reads nothing, so it
+/// needs no trusted project.
+pub(crate) async fn check(
+    params: imperium_protocol::methods::LangCheckParams,
+) -> Result<imperium_protocol::methods::LangCheckResult, String> {
+    use imperium_protocol::methods::{LangCheckResult, LangDiagnostic, LangSeverity};
+    let found =
+        tokio::task::spawn_blocking(move || imperium_lsp::check::check(&params.path, &params.text))
+            .await
+            .map_err(|_| "the check did not finish".to_string())?
+            .map_err(|_| "the file is larger than 4 MiB, so it is not checked".to_string())?;
+    Ok(LangCheckResult {
+        diagnostics: found
+            .into_iter()
+            .map(|f| LangDiagnostic {
+                line: f.line,
+                column: f.column,
+                end_line: f.end_line,
+                end_column: f.end_column,
+                severity: LangSeverity::Error,
+                message: f.message,
+                source: Some(f.source.to_string()),
+                code: None,
+            })
+            .collect(),
+    })
 }

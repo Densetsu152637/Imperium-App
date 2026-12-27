@@ -391,6 +391,14 @@ impl Client {
     /// # Errors
     /// When the server does not answer.
     pub async fn initialize(&self) -> Result<Value, LspError> {
+        self.initialize_with(Value::Null).await
+    }
+
+    /// As [`Self::initialize`], with the server's `initializationOptions`.
+    ///
+    /// # Errors
+    /// When the server does not answer.
+    pub async fn initialize_with(&self, options: Value) -> Result<Value, LspError> {
         let uri = to_uri(&self.shared.root);
         let name = self.shared.root.file_name().map_or_else(
             || "project".to_owned(),
@@ -401,6 +409,7 @@ impl Client {
                 "initialize",
                 json!({
                     "processId": std::process::id(),
+                    "initializationOptions": options,
                     "rootUri": uri,
                     "workspaceFolders": [{"uri": uri, "name": name}],
                     "capabilities": {
@@ -422,6 +431,15 @@ impl Client {
                             "references": {},
                             "implementation": {},
                             "callHierarchy": {},
+                            "semanticTokens": {"requests": {"full": true}, "formats": ["relative"],
+                                "tokenTypes": ["namespace", "type", "class", "enum", "interface",
+                                    "struct", "typeParameter", "parameter", "variable", "property",
+                                    "enumMember", "event", "function", "method", "macro", "keyword",
+                                    "modifier", "comment", "string", "number", "regexp", "operator",
+                                    "decorator"],
+                                "tokenModifiers": ["declaration", "definition", "readonly",
+                                    "static", "deprecated", "abstract", "async", "modification",
+                                    "documentation", "defaultLibrary"]},
                         },
                     },
                 }),
@@ -560,6 +578,12 @@ impl Client {
         if self.shared.lock().watchers.is_empty() {
             self.sync(path, None);
         }
+    }
+
+    /// How many file watch registrations the server holds.
+    #[must_use]
+    pub fn watching(&self) -> usize {
+        self.shared.lock().watchers.len()
     }
 
     pub fn did_save(&self, path: &Path) {

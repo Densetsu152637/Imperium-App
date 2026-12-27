@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use imperium_client::{Client, ClientError};
 use imperium_protocol::methods::{
-    FilesWrite, FilesWriteParams, FilesWriteResult, Method, ModList, ModListParams,
+    FilesWrite, FilesWriteParams, FilesWriteResult, LangActions, LangChange, LangClose,
+    LangCompletion, LangDidSave, LangFormat, LangHover, LangKeepPaused, LangOpen,
+    LangProjectParams, LangResume, LangRunAction, Method, ModList, ModListParams,
     ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
 };
 use serde::Serialize;
@@ -30,6 +32,23 @@ use crate::terminal::{inspector_variable, own_page};
 const MODS_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long it may take to save.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The only methods `lang_request` passes on: what the editor needs for a buffer. Nothing that
+/// approves, resumes or changes settings is here. An action the user picked may be run; its edits
+/// come back for review and nothing is written.
+const LANG_METHODS: [&str; 10] = [
+    LangOpen::NAME,
+    LangChange::NAME,
+    LangDidSave::NAME,
+    LangClose::NAME,
+    LangCompletion::NAME,
+    LangHover::NAME,
+    LangActions::NAME,
+    LangRunAction::NAME,
+    LangFormat::NAME,
+    // Declared by the daemon, not the protocol crate.
+    "lang.semantic_tokens",
+];
 
 /// Why a save was not made. The daemon's errors keep their code and data (`FILE_CONFLICT` with the
 /// file as it is now, `FILE_BUSY`, `-32005` with what needs confirming); the app's own refusals
@@ -170,15 +189,33 @@ impl FileRelay {
         ask::<FilesWrite>(session.as_mut(), params, WRITE_TIMEOUT).await
     }
 
+    /// Passes one allowed language call on.
+    async fn language(&self, method: &str, params: Value) -> Result<Value, Refusal> {
+        let Some(method) = LANG_METHODS.into_iter().find(|known| *known == method) else {
+            return Err("that language call is not allowed".to_string().into());
+        };
+        let mut session = self.daemon.connect().await?;
+        let mods = ask::<ModList>(session.as_mut(), ModListParams {}, MODS_TIMEOUT).await?;
+        self.latch.judge(&mods)?;
+        tokio::time::timeout(WRITE_TIMEOUT, session.call(method, params))
+            .await
+            .map_err(|_| format!("{method} did not answer in time"))?
+    }
+
     /// Sends `projects.trust` or `projects.untrust` for `path`.
     async fn project<M: Method<Params = ProjectTrustParams>>(
         &self,
         path: String,
     ) -> Result<(), Refusal> {
+        self.user_call::<M>(ProjectTrustParams { path }).await
+    }
+
+    /// Sends one of the user's own project calls, past the same mod check.
+    async fn user_call<M: Method>(&self, params: M::Params) -> Result<(), Refusal> {
         let mut session = self.daemon.connect().await?;
         let mods = ask::<ModList>(session.as_mut(), ModListParams {}, MODS_TIMEOUT).await?;
         self.latch.judge(&mods)?;
-        ask::<M>(session.as_mut(), ProjectTrustParams { path }, WRITE_TIMEOUT).await?;
+        ask::<M>(session.as_mut(), params, WRITE_TIMEOUT).await?;
         Ok(())
     }
 }
@@ -224,6 +261,53 @@ pub async fn projects_untrust<R: Runtime>(
 ) -> Result<(), Refusal> {
     relay.gate(&window, request.headers(), &guard, &daemon)?;
     relay.project::<ProjectsUntrust>(path).await
+}
+
+/// The editor's language calls for its buffers, on the app's own connection.
+#[tauri::command]
+pub async fn lang_request<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    method: String,
+    params: Value,
+) -> Result<Value, Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay.language(&method, params).await
+}
+
+/// The user accepts a paused project's changed files: its language servers may start again.
+#[tauri::command]
+pub async fn lang_resume<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay
+        .user_call::<LangResume>(LangProjectParams { path })
+        .await
+}
+
+/// The user leaves a project's language servers paused.
+#[tauri::command]
+pub async fn lang_keep_paused<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay
+        .user_call::<LangKeepPaused>(LangProjectParams { path })
+        .await
 }
 
 #[cfg(test)]

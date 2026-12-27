@@ -56,6 +56,12 @@ pub(crate) struct LoopFlags {
     /// user's extensions, so it is off unless the run asks; `mcp.builtin.lookup.enabled` must
     /// be on as well.
     pub lookup: bool,
+    /// Whether the `diagnostics` tool is offered (`harness.diagnostics_tool`). Off unless a
+    /// run asks for it, so baselines stay comparable.
+    pub diagnostics_tool: bool,
+    /// Whether a write over a file changed since it was read is refused
+    /// (`harness.stale_write_check`). Off unless a run asks for it.
+    pub stale_write_check: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
@@ -79,6 +85,8 @@ const FLAG_NAMES: [&str; 17] = [
     "script_output_chars",
     "task_scope",
     "lookup",
+    "diagnostics_tool",
+    "stale_write_check",
 ];
 
 impl LoopFlags {
@@ -104,6 +112,8 @@ impl LoopFlags {
             script_exec_secs: defaults.script_exec_secs,
             script_output_chars: defaults.script_output_chars,
             lookup: false,
+            diagnostics_tool: false,
+            stale_write_check: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -166,6 +176,12 @@ impl LoopFlags {
                         "auto" => HarnessMode::Auto,
                         _ => return Err(bad("on, off or auto")),
                     };
+                }
+                "stale_write_check" => {
+                    parsed.stale_write_check = value.parse().map_err(|_| bad("true or false"))?;
+                }
+                "diagnostics_tool" => {
+                    parsed.diagnostics_tool = value.parse().map_err(|_| bad("true or false"))?;
                 }
                 "result_spill" => {
                     parsed.result_spill = value.parse().map_err(|_| bad("true or false"))?;
@@ -518,5 +534,18 @@ mod lookup_flag_tests {
         assert!(LoopFlags::parse(&flags).unwrap().lookup);
         flags.insert("lookup".to_owned(), "yes".to_owned());
         assert!(LoopFlags::parse(&flags).is_err());
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_flag_tests {
+    use super::*;
+
+    #[test]
+    fn a_variant_without_the_flag_does_not_offer_the_diagnostics_tool() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().diagnostics_tool);
+        flags.insert("diagnostics_tool".into(), "true".into());
+        assert!(LoopFlags::parse(&flags).unwrap().diagnostics_tool);
     }
 }

@@ -27,7 +27,8 @@ export type ShortcutId =
   | "panel.worktrees.toggle"
   | "panel.schedules.toggle"
   | "panel.preview.toggle"
-  | "panel.browser.toggle";
+  | "panel.browser.toggle"
+  | "editor.save";
 
 /**
  * The panel each panel shortcut is for, by the panel's id: every built-in panel has one. Each
@@ -81,6 +82,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   { id: "panel.preview.toggle", label: "Preview panel", description: "Show or hide the Preview panel.", default: "Mod+Shift+Y" },
   { id: "panel.browser.toggle", label: "Browser panel", description: "Show or hide the Browser panel.", default: "Mod+Shift+B" },
   { id: "voice.stopSpeaking", label: "Stop reading aloud", description: "Stop the reply being read aloud. Esc does the same while one plays.", default: "Mod+Shift+." },
+  { id: "editor.save", label: "Save file", description: "In the Files panel editor, save the open file.", default: "Mod+S" },
 ];
 
 /** What the user changed, by action; an action without an entry uses its default. */

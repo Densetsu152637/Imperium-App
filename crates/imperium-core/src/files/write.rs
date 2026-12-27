@@ -125,6 +125,29 @@ impl DaemonState {
         Err(FilesError::Busy)
     }
 
+    /// What `files.write` would ask before saving `path` of root `root`, and the hash of what it
+    /// holds now. An edit a language server proposes is classified the same way a save is.
+    pub(crate) async fn files_needs(
+        &self,
+        session_id: &str,
+        root: u32,
+        path: String,
+    ) -> Result<(bool, Option<String>), FilesError> {
+        let files = self.session_files(session_id)?;
+        self.in_root(&files, root, move |dir, context| {
+            let names = names::components(&path)?;
+            let mut opened = judge::open(dir, context.root, &names)?;
+            let verdict = judge::judge(&opened, context);
+            let guarded = verdict.needs.is_some() || verdict.refusal.is_some();
+            let hash = match opened.file.as_mut() {
+                Some(file) => super::read::hash_of(file)?,
+                None => None,
+            };
+            Ok((guarded, hash))
+        })
+        .await
+    }
+
     /// Runs `work` on a blocking thread with root `index` of the session and what the judgement
     /// needs.
     async fn in_root<T: Send + 'static>(

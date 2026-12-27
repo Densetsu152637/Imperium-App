@@ -493,6 +493,11 @@ impl Loop<'_> {
         let recalled = shared.recall(&text);
         let began = shared.emitter.event_count();
         let shown = text.clone();
+        // The files the user saved since the last turn, by name, ahead of the message.
+        let text = match shared.workspace.take_user_note() {
+            Some(note) => format!("{note}\n\n{text}"),
+            None => text,
+        };
         let turn = root.run_turn_with(text, attachments, recalled);
         if self.drive(turn, handles_open).await? {
             root.end_abandoned_turn(began, Some(shown));

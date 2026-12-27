@@ -25,6 +25,9 @@ pub struct Server {
     pub npm: Option<NpmPackage>,
     #[serde(default)]
     pub args: Vec<String>,
+    /// The command a user runs to install it: shown, never run here.
+    #[serde(default)]
+    pub install: Option<String>,
 }
 
 /// The built-in servers.

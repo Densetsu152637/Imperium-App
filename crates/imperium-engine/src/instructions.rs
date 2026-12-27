@@ -212,6 +212,7 @@ pub(crate) fn touched_dir(workspace: &Workspace, name: &str, arguments: &str) ->
                 .is_ok_and(|resolved| !resolved.is_file());
             (scope.path, is_dir)
         }
+        Invocation::Diagnostics { query } => (query.path?, false),
         Invocation::ReadFile { path, .. }
         | Invocation::WriteFile { path, .. }
         | Invocation::EditFile { path, .. } => (path, false),

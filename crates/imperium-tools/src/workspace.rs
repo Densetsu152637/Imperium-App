@@ -1,3 +1,4 @@
+use crate::last_read::LastRead;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,8 @@ pub struct Workspace {
     cap_scope: CapScope,
     /// No tool may start a process on this machine ([`Workspace::without_host_processes`]).
     no_host_processes: bool,
+    /// The stale-write check of the agent this handle runs, when it is on.
+    last_read: Option<LastRead>,
 }
 
 /// Why a workspace without host processes refuses a command: no throwaway sandbox exists yet.
@@ -179,6 +182,7 @@ impl Workspace {
             owner: None,
             cap_scope: CapScope::default(),
             no_host_processes: false,
+            last_read: None,
         })
     }
 
@@ -235,6 +239,7 @@ impl Workspace {
             owner: None,
             cap_scope: CapScope::default(),
             no_host_processes: false,
+            last_read: None,
         })
     }
 
@@ -604,8 +609,36 @@ impl Workspace {
     pub fn with_owner(&self, owner: &str) -> Self {
         Workspace {
             owner: Some(owner.to_string()),
+            // A new agent has read nothing.
+            last_read: self.last_read.as_ref().map(LastRead::fresh),
             ..self.clone()
         }
+    }
+
+    /// The same workspace refusing a write over a file that changed since this agent read it, and
+    /// saying so when `saves` shows the user made the change.
+    pub fn with_edit_tracking(self, check: bool, notes: bool) -> Self {
+        Workspace {
+            last_read: Some(LastRead::new(check, notes)),
+            ..self
+        }
+    }
+
+    /// The user saved `path` in the editor; it is read back to know what it now holds.
+    pub fn record_user_save(&self, path: &Path) {
+        if let (Some(record), Ok(bytes)) = (&self.last_read, std::fs::read(path)) {
+            record.saves.record(path, &bytes);
+        }
+    }
+
+    /// Which files the user saved since the last call, for the next turn.
+    pub fn take_user_note(&self) -> Option<String> {
+        let record = self.last_read.as_ref().filter(|record| record.notes)?;
+        record.saves.take_note(&self.root)
+    }
+
+    pub(crate) fn last_read(&self) -> Option<&LastRead> {
+        self.last_read.as_ref()
     }
 
     /// The same workspace with the session and environment its commands' resource caps count

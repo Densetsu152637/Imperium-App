@@ -1,10 +1,11 @@
-// The read-only text view of the Files panel: CodeMirror 6 with line numbers, search, go to
-// line, selection, and a language loaded on demand from `@codemirror/language-data` (D13). The
+// The text view of the Files panel: CodeMirror 6 with line numbers, search and replace, go to
+// line, editing with undo when the file is writable, and a language loaded on demand from `@codemirror/language-data` (D13). The
 // text is only ever handed to the editor as a document, which draws it as text nodes, so a file
 // that holds markup or script shows as source and runs nothing. Bidirectional controls,
 // zero-width and control characters are drawn as visible markers (content.ts decides which).
 // Colours come from the tokens in styles/panels.css; the editor's own theme is not used.
 
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, highlightSpecialChars, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
@@ -13,7 +14,12 @@ import { gotoLine, openSearchPanel, search, searchKeymap } from "@codemirror/sea
 import { classHighlighter } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 
+import { PROPERTIES, type Colours } from "../editor/themes/importer.ts";
 import { clampPosition, MARKED_CHARS, markerLabel } from "./content.ts";
+import { serverView, type ServerFile } from "../editor/lang/extension.ts";
+import { lintView } from "../editor/lang/lint.ts";
+import { semanticStyleOf, semanticTokens, setTokens, type SemanticStyle } from "../editor/lang/semantic.ts";
+import type { Check } from "../editor/lang/builtinChecks.ts";
 
 /** What the panel's menu asks of the editor. */
 export type ViewerApi = { find(): void; goToLine(): void; focus(): void };
@@ -46,22 +52,44 @@ function marker(code: number): HTMLElement {
   return span;
 }
 
-/** The extensions that do not depend on the file. */
-function baseExtensions(label: string, language: Compartment, escape: () => boolean): Extension[] {
-  return [
-    EditorState.readOnly.of(true),
-    EditorView.editable.of(false),
+// Shared by every editor, so a state kept while its file was off screen can be reconfigured.
+const language = new Compartment();
+const mode = new Compartment();
+const layout = new Compartment();
+const layoutExtensions = (wrap: boolean, tabSize: number): Extension[] => [EditorState.tabSize.of(tabSize), wrap ? EditorView.lineWrapping : []];
+
+/** What depends on whether the file may be edited. */
+function modeExtensions(editable: boolean, label: string, leave: () => boolean): Extension[] {
+  const attributes = EditorView.contentAttributes.of({ tabindex: "0", "aria-readonly": String(!editable), "aria-label": label });
+  if (!editable) {
     // A read-only view is not focusable by default; the keyboard reaches it, scrolls it and searches it from here.
-    EditorView.contentAttributes.of({ tabindex: "0", "aria-readonly": "true", "aria-label": label }),
+    return [EditorState.readOnly.of(true), EditorView.editable.of(false), attributes, keymap.of(searchKeymap), keymap.of([{ key: "Escape", run: leave }])];
+  }
+  // Tab indents; Esc then Tab leaves the editor (CodeMirror's own rule), and F6 leaves it at once.
+  return [attributes, keymap.of([{ key: "F6", run: leave }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
+}
+
+const lint = new Compartment();
+const semanticLook = new Compartment();
+
+/** The extensions of one editor. */
+function extensions(editable: boolean, label: string, leave: () => boolean, changed: (text: string) => void): Extension[] {
+  return [
+    lint.of([]),
+    history(),
+    mode.of(modeExtensions(editable, label, leave)),
+    layout.of(layoutExtensions(false, 4)),
     lineNumbers(),
     highlightSpecialChars({ specialChars: new RegExp(MARKED_CHARS.source, "gu"), render: (code) => marker(code) }),
     syntaxHighlighting(classHighlighter),
+    semanticTokens(),
+    semanticLook.of([]),
     search({ top: true }),
-    keymap.of(searchKeymap),
-    // After the search keymap, so Escape closes an open search first; then it leaves the editor.
-    keymap.of([{ key: "Escape", run: escape }]),
     targetLine,
     language.of([]),
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) changed(update.state.doc.toString());
+    }),
   ];
 }
 
@@ -73,6 +101,18 @@ export function Viewer({
   target,
   onReady,
   onEscape,
+  editable = false,
+  initial,
+  onChange,
+  onState,
+  wrap = false,
+  tabSize = 4,
+  colours,
+  check,
+  path,
+  server,
+  semantic = null,
+  saved,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -86,11 +126,34 @@ export function Viewer({
   onReady?: (api: ViewerApi | null) => void;
   /** Escape in the text (no search open): true when it moved the keyboard elsewhere. */
   onEscape?: () => boolean;
+  editable?: boolean;
+  /** The state kept from the last time this file was on screen, with its undo history. */
+  initial?: EditorState;
+  onChange?: (text: string) => void;
+  /** Called with the state when the editor goes. */
+  onState?: (state: EditorState) => void;
+  wrap?: boolean;
+  tabSize?: number;
+  /** The chosen editor theme's colours; none follows the app. */
+  colours?: Colours;
+  /** Checks the text for the built-in problems. */
+  check?: Check;
+  /** The path the check is told, so that `.vscode/` files allow comments; the name by default. */
+  path?: string;
+  /** The file's language server, when the settings allow one. */
+  server?: ServerFile;
+  /** How the server's semantic tokens are coloured; null draws none. */
+  semantic?: SemanticStyle;
+  /** Counts the user's own saves; a refresh of the file never counts. */
+  saved?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const language = useRef(new Compartment());
-  const first = useRef({ text, label, target });
+  const first = useRef({ text, label, editable, initial });
+  const changed = useRef(onChange);
+  changed.current = onChange;
+  const kept = useRef(onState);
+  kept.current = onState;
   const ready = useRef(onReady);
   ready.current = onReady;
   const escape = useRef(onEscape);
@@ -99,22 +162,77 @@ export function Viewer({
   // The editor lives as long as the file does: the panel keys this component by path.
   useEffect(() => {
     if (!host.current) return;
-    const created = new EditorView({ parent: host.current, state: EditorState.create({ doc: first.current.text, extensions: baseExtensions(first.current.label, language.current, () => escape.current?.() ?? false) }) });
+    const start = first.current;
+    const config = extensions(start.editable, start.label, () => escape.current?.() ?? false, (next) => changed.current?.(next));
+    const state = start.initial
+      ? start.initial.update({ effects: StateEffect.reconfigure.of(config) }).state
+      : EditorState.create({ doc: start.text, extensions: config });
+    const created = new EditorView({ parent: host.current, state });
     view.current = created;
     ready.current?.({ find: () => void openSearchPanel(created), goToLine: () => void gotoLine(created), focus: () => created.focus() });
     return () => {
       ready.current?.(null);
+      kept.current?.(created.state);
       created.destroy();
       view.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    view.current?.dispatch({ effects: layout.reconfigure(layoutExtensions(wrap, tabSize)) });
+  }, [wrap, tabSize]);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    for (const property of PROPERTIES) {
+      const colour = colours?.[property];
+      if (colour) element.style.setProperty(property, colour);
+      else element.style.removeProperty(property);
+    }
+  }, [colours]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: semanticLook.reconfigure(semanticStyleOf.of(semantic)) });
+  }, [semantic]);
+
+  // Problems are shown for a file worth highlighting.
+  const served = useRef<ReturnType<typeof serverView> | null>(null);
+  useEffect(() => {
+    const link = highlight && server ? serverView(server) : null;
+    served.current = link;
+    view.current?.dispatch({
+      effects: lint.reconfigure(highlight ? [lintView(path ?? name, check, link?.current), link?.extension ?? []] : []),
+    });
+    return () => {
+      // The plugin's end closes the buffer with its server.
+      view.current?.dispatch({ effects: [lint.reconfigure([]), setTokens.of([])] });
+    };
+  }, [name, path, highlight, check, server]);
+
+  const lastSaved = useRef(saved);
+  useEffect(() => {
+    if (saved === lastSaved.current) return;
+    lastSaved.current = saved;
+    if (view.current) served.current?.saved(view.current);
+  }, [saved]);
+
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {
     const current = view.current;
     if (!current || current.state.doc.toString() === text) return;
-    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: text } });
+    // Only the part that differs is replaced, so a cursor outside it stays on its text.
+    const old = current.state.doc.toString();
+    let from = 0;
+    while (from < old.length && from < text.length && old[from] === text[from]) from += 1;
+    let end = 0;
+    while (end < old.length - from && end < text.length - from && old[old.length - 1 - end] === text[text.length - 1 - end]) end += 1;
+    current.dispatch({ changes: { from, to: old.length - end, insert: text.slice(from, text.length - end) } });
   }, [text]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: mode.reconfigure(modeExtensions(editable, label, () => escape.current?.() ?? false)) });
+  }, [editable, label]);
 
   // The language is loaded when the file has one, and only for a file worth highlighting.
   useEffect(() => {
@@ -123,13 +241,13 @@ export function Viewer({
     let live = true;
     const description = highlight ? LanguageDescription.matchFilename(languages, name) : null;
     if (!description) {
-      current.dispatch({ effects: language.current.reconfigure([]) });
+      current.dispatch({ effects: language.reconfigure([]) });
       return;
     }
     description
       .load()
       .then((support) => {
-        if (live && view.current === current) current.dispatch({ effects: language.current.reconfigure(support) });
+        if (live && view.current === current) current.dispatch({ effects: language.reconfigure(support) });
       })
       // A language that fails to load leaves the text plain.
       .catch(() => undefined);

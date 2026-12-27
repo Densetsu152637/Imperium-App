@@ -136,6 +136,20 @@ for watched in file_write webview2_policy; do
   git commit -qm "$watched"
   expect "an edit of $watched.rs" true "$(presence "$(git rev-parse HEAD~1)")"
 done
+for watched in editor/save.ts files/bridge.ts panels/FilesPanel.tsx; do
+  mkdir -p "apps/desktop/src/$(dirname "$watched")"
+  printf 'x\n' > "apps/desktop/src/$watched"
+  git add apps
+  git commit -qm "$watched"
+  expect "an edit of $watched" true "$(presence "$(git rev-parse HEAD~1)")"
+done
+for watched in imperium-lsp/src/client.rs imperium-core/src/lang/mod.rs imperium-core/src/rpc/lang.rs; do
+  mkdir -p "crates/$(dirname "$watched")"
+  printf 'x\n' > "crates/$watched"
+  git add crates
+  git commit -qm "$watched"
+  expect "an edit of $watched" true "$(presence "$(git rev-parse HEAD~1)")"
+done
 expect "an unreadable base" true "$(presence deadbeefdeadbeefdeadbeefdeadbeefdeadbeef)"
 expect "no base" true "$(presence "")"
 

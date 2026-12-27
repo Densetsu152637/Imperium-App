@@ -43,6 +43,9 @@ pub enum Access {
 /// A parsed, validated tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invocation {
+    Diagnostics {
+        query: crate::diagnostics::Query,
+    },
     ReadFile {
         path: String,
         offset: Option<usize>,
@@ -421,6 +424,25 @@ impl Invocation {
                     pattern: args.pattern,
                 }
             }
+            "diagnostics" => {
+                #[derive(serde::Deserialize)]
+                struct DiagnosticsArgs {
+                    #[serde(default)]
+                    path: Option<String>,
+                    #[serde(default)]
+                    disk_only: Option<bool>,
+                    #[serde(default)]
+                    limit: Option<usize>,
+                }
+                let args: DiagnosticsArgs = parse(arguments)?;
+                Invocation::Diagnostics {
+                    query: crate::diagnostics::Query {
+                        path: args.path.filter(|path| !path.trim().is_empty()),
+                        disk_only: args.disk_only.unwrap_or(false),
+                        limit: args.limit,
+                    },
+                }
+            }
             "grep" => {
                 let args: SearchArgs = parse(arguments)?;
                 Invocation::Grep {
@@ -465,7 +487,8 @@ impl Invocation {
             | Invocation::Glob { .. }
             | Invocation::Grep { .. }
             | Invocation::CommandOutput { .. }
-            | Invocation::CommandStop { .. } => Access::Read,
+            | Invocation::CommandStop { .. }
+            | Invocation::Diagnostics { .. } => Access::Read,
             Invocation::WriteFile { .. }
             | Invocation::EditFile { .. }
             | Invocation::MoveFile { .. }
@@ -478,9 +501,8 @@ impl Invocation {
     /// The same answer as [`Invocation::access`] for a call to it.
     pub fn access_of(name: &str) -> Option<Access> {
         match name {
-            "read_file" | "list_dir" | "glob" | "grep" | "command_output" | "command_stop" => {
-                Some(Access::Read)
-            }
+            "read_file" | "list_dir" | "glob" | "grep" | "command_output" | "command_stop"
+            | "diagnostics" => Some(Access::Read),
             "write_file" | "edit_file" | "move_file" | "move_text" => Some(Access::Write),
             "run_command" => Some(Access::Execute),
             _ => None,
@@ -536,6 +558,7 @@ impl Invocation {
             Invocation::MoveFile { destination, .. } => Some(destination),
             Invocation::MoveText { target, .. } => Some(target),
             Invocation::Glob { scope, .. } | Invocation::Grep { scope, .. } => Some(&scope.path),
+            Invocation::Diagnostics { query } => query.path.as_deref(),
             Invocation::RunCommand { .. }
             | Invocation::CommandOutput { .. }
             | Invocation::CommandStop { .. } => None,
@@ -552,6 +575,7 @@ impl Invocation {
             Invocation::ListDir { .. } => "list_dir",
             Invocation::Glob { .. } => "glob",
             Invocation::Grep { .. } => "grep",
+            Invocation::Diagnostics { .. } => "diagnostics",
             Invocation::RunCommand { .. } => "run_command",
             Invocation::CommandOutput { .. } => "command_output",
             Invocation::CommandStop { .. } => "command_stop",
@@ -561,6 +585,10 @@ impl Invocation {
     /// One line describing the call, for permission prompts and logs.
     pub fn summary(&self) -> String {
         match self {
+            Invocation::Diagnostics { query } => format!(
+                "diagnostics of {}",
+                query.path.as_deref().unwrap_or("the open files")
+            ),
             Invocation::ReadFile { path, .. } => format!("read {path}"),
             Invocation::WriteFile { path, content } => {
                 format!("write {path} ({} bytes)", content.len())
@@ -619,6 +647,11 @@ impl Invocation {
             ));
         }
         match self {
+            // The engine runs this itself, with the calling agent's read rules; any other
+            // caller has none, so no file is shown to it.
+            Invocation::Diagnostics { query } => {
+                crate::diagnostics::run(workspace, query, &|_| false).await
+            }
             Invocation::ReadFile {
                 path,
                 offset,
@@ -781,6 +814,15 @@ pub fn specs() -> Vec<ToolSpec> {
                 "offset": {"type": "integer", "description": "Results to skip, for paging"},
                 "include_ignored": {"type": "boolean", "description": "Also search files .gitignore ignores"}
             }, "required": ["pattern"]}),
+        },
+        ToolSpec {
+            name: "diagnostics".into(),
+            description: "Problems the running language servers and built-in parsers report, for one file or every open file. Reads only; starts no server.".into(),
+            parameters: json!({"type": "object", "properties": {
+                "path": {"type": "string", "description": "A file; default every file open in a server"},
+                "disk_only": {"type": "boolean", "description": "Ignore unsaved editor buffers and check the file on disk"},
+                "limit": {"type": "integer", "description": "Most problems, default 100, at most 200"}
+            }}),
         },
         ToolSpec {
             name: "grep".into(),

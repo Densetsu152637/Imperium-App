@@ -43,7 +43,7 @@
 //!   `kill_switch`, so that what it makes and approves is the user's own);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
 //! - the file pane's reads (`files.roots`, `files.read`, `files.list`, and `files.locate` and
-//!   `files.stat`, which also place the links of a transcript), which the daemon answers only to
+//!   `files.stat`, which also place the links of a transcript, and `files.baseline`, the earlier text shown before a guarded save), which the daemon answers only to
 //!   the user's own process, never to the window's loopback connection. Saving (`files.write`) is
 //!   not one of them;
 //! - the model dialog's other saved model settings (its Local models page included)
@@ -76,7 +76,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 141] = [
+const METHODS: [&str; 142] = [
     "voice.consent_grant",
     "runtime.whisper_install",
     "runtime.whisper_update",
@@ -161,6 +161,7 @@ const METHODS: [&str; 141] = [
     "files.list",
     "files.locate",
     "files.stat",
+    "files.baseline",
     "workspaces.move",
     "models.use",
     "models.add_folder",
@@ -695,7 +696,6 @@ mod tests {
             "mods.inspect",
             "mods.load_trusted",
             "files.write",
-            "files.baseline",
             "",
         ] {
             assert!(!allowed(method, &serde_json::json!({})), "{method}");

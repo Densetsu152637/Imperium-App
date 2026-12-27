@@ -402,10 +402,14 @@ cap unit (`scripts/limited.sh`; see [resource caps](05-tools-and-isolation.md#re
 
 ### Presence end-to-end (`presence-e2e.yml`)
 
+After the pane scenarios the Linux job installs pinned language servers and runs `editor-lint`
+([Language servers](language-servers.md#tested-end-to-end)).
+
 `ci.yml` calls it as its `presence-e2e` job when the change touches any of: in `imperium-core`,
 `app_identity/`, `plugin_records.rs`, `rpc/config.rs`, `server.rs` and `plugin_install.rs`;
 `imperium-extensions`' `plugins.rs` and `plugins/`; `imperium-ipc`; the app's `plugin_approval.rs`, `main.rs`,
-`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); `scripts/ci/presence-e2e/`,
+`capabilities/`, `tauri.conf.json` and `linux/` (the polkit action); the editor's files, `imperium-lsp` and
+`imperium-core`'s `lang/` and `rpc/lang.rs`; `scripts/ci/presence-e2e/`,
 `scripts/ci/detect.sh` and `scripts/ci/install-linux-deps.sh`; `presence-e2e.yml` and `ci.yml`; and
 `Cargo.lock`. `scripts/ci/detect.sh` compares the change with its base (the pull request's base,
 the merge group's base or the pushed-over commit) without rename detection, so moving a watched
@@ -447,7 +451,14 @@ its Linux job builds the release daemon, CLI and desktop app.
   then starts the app without a driver, reads its window through the accessibility bus and gives it
   real clicks and keys: a terminal opened through the real relay answers a typed command, and a mod
   frame and a Preview page each try `terminal_open` through Tauri's bridge and by a direct request
-  to its IPC address. None may be accepted, and the daemon must run no second terminal. tauri-driver
+  to its IPC address. None may be accepted, and the daemon must run no second terminal. The frame
+  and the page try `files_write` the same three ways, with the daemon's own token, and no file may
+  appear. Under WebDriver the save relay must refuse too.
+  `editor.py` then starts the app without a driver once more: real keys type into a file in the
+  Files panel and save it, the file on disk must hold what was typed, and a `files.write` from a
+  process carrying the daemon's spawn mark (`marked_write.py`) must be refused. This runs on Linux
+  only: Windows is a gap, because the app gate refuses unsigned builds there, so no CI build could
+  save. tauri-driver
   only creates and ends the WebDriver session; the other calls go straight to WebKitWebDriver, and
   a lost one fails the job and says whether the app runs. A failed run on a `train/` branch keeps
   its logs too.

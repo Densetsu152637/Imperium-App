@@ -6,6 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { SessionCreateParams, SessionCreateResult, SessionSendParams, SessionSubscribeResult, SessionSummary, WorktreeInfo } from "@imperium/protocol";
 import { DEFAULT_RESUME_POLICY, newSession } from "@imperium/client";
 import { viewTransition } from "@imperium/ui";
+import { requestEditorLeave } from "../../editor/leave.ts";
 
 import { callAsUser, isAttachedDaemon, userCaller, widensRules, withAttachedDaemon } from "../../daemon/userCall";
 import { createWithProfile } from "../../sessions/createWithProfile";
@@ -145,7 +146,9 @@ export const exportSessionTranscript = (ctx: SessionCtx) => (sessionId: string, 
  * Opens a session; new sessions then start in its environment. `then` runs with the same update
  * (a search hit to scroll to). The session column cross-fades (docs/22, Motion).
  */
-export const selectSession = (ctx: SessionCtx) => (sessionId: string, then?: () => void) => {
+export const selectSession = (ctx: SessionCtx) => (sessionId: string, then?: () => void) => requestEditorLeave(() => switchTo(ctx, sessionId, then));
+
+const switchTo = (ctx: SessionCtx, sessionId: string, then?: () => void) => {
   viewTransition(() => {
     ctx.setSearchFocus(null);
     ctx.setCompareView(null);

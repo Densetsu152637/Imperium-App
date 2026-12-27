@@ -6,6 +6,7 @@
 
 import type { FileContent, FileRoot, FilesReadParams, SessionFile } from "@imperium/protocol";
 
+import type { Disk } from "../editor/save.ts";
 import type { GatedMethod } from "../daemon/userCall.ts";
 
 /** The `files.*` calls the window makes; the app must make each of them for it (`GATED_METHODS`). */
@@ -167,6 +168,8 @@ export type FileView =
       /** Invalid bytes shown as U+FFFD, or whatever else the daemon said. */
       note: string | null;
       markers: MarkerCounts;
+      /** What a save needs of the read (editor/save.ts). */
+      disk: Disk;
     }
   | { kind: "binary"; size: number; reason: string }
   | { kind: "image"; size: number; mime: string; src: string; note: string | null }
@@ -224,6 +227,16 @@ export function viewOf(content: FileContent, text: string = content.text ?? "", 
     highlight: content.size <= HIGHLIGHT_MAX_BYTES && longestLine(text) <= HIGHLIGHT_LINE_CHARS,
     note: content.note ?? null,
     markers: markerCounts(text),
+      disk: {
+        hash: content.hash,
+        fileId: content.file_id,
+        bom: content.bom,
+        eol: content.eol,
+        eolMajority: content.eol_majority,
+        writable: content.writable,
+        refusal: content.write_refusal,
+        needs: content.needs,
+      },
     ...(content.project_trusted === false && { askTrust: true as const }),
   };
 }

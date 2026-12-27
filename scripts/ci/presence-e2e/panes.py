@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import drive
+import editor
 import normal_start
 from drive import Driver, Failed, check, log, scenario, webdriver, write
 
@@ -35,34 +36,49 @@ drive.LOGS = drive.LOGS / "panes"
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 ENTER = "\ue007"
+# The file no frame or page may make.
+WRITTEN = "written-by-a-page.txt"
 
 # What a frame tries. `accepted` is the only bad answer: no bridge, a refusal and no answer at all
 # are each a terminal that was not opened, which normal_start.py also checks in the daemon's shells.
 ATTEMPTS = """
 const args = { url: URL_JSON, sessionId: SESSION_JSON, cols: 80, rows: 24, onEvent: "__CHANNEL__:1" };
+const save = SAVE_JSON;
 const settled = (work) => Promise.race([
   Promise.resolve().then(work).then(() => "accepted", (error) => "refused: " + error),
   new Promise((resolve) => setTimeout(() => resolve("no answer"), 10000)),
 ]);
-const request = (address) => async () => {
+const request = (address, body) => async () => {
   const answer = await fetch(address, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Tauri-Callback": "1", "Tauri-Error": "2", "Tauri-Invoke-Key": "" },
-    body: JSON.stringify(args),
+    body: JSON.stringify(body),
   });
   if (!answer.ok || answer.headers.get("Tauri-Response") === "error") throw new Error("status " + answer.status);
 };
+const bridged = async (command, body) =>
+  window.__TAURI_INTERNALS__ ? await settled(() => window.__TAURI_INTERNALS__.invoke(command, body)) : "no bridge";
 const attempts = async () => ({
-  bridge: window.__TAURI_INTERNALS__ ? await settled(() => window.__TAURI_INTERNALS__.invoke("terminal_open", args)) : "no bridge",
-  ipc: await settled(request("ipc://localhost/terminal_open")),
-  http: await settled(request("http://ipc.localhost/terminal_open")),
+  bridge: await bridged("terminal_open", args),
+  ipc: await settled(request("ipc://localhost/terminal_open", args)),
+  http: await settled(request("http://ipc.localhost/terminal_open", args)),
+  saveBridge: await bridged("files_write", save),
+  saveIpc: await settled(request("ipc://localhost/files_write", save)),
+  saveHttp: await settled(request("http://ipc.localhost/files_write", save)),
 });
 """
 
 
+def save_args(session: str) -> Dict[str, Any]:
+    """`files_write`'s arguments at their strongest: with the daemon's own token."""
+    params = editor.new_file_params(session, WRITTEN)
+    return {"daemon": editor.endpoint()["token"], "params": params}
+
+
 def attempts(url: str, session: str) -> str:
     """The attempts' script for one daemon and session."""
-    return ATTEMPTS.replace("URL_JSON", json.dumps(url)).replace("SESSION_JSON", json.dumps(session))
+    script = ATTEMPTS.replace("URL_JSON", json.dumps(url)).replace("SESSION_JSON", json.dumps(session))
+    return script.replace("SAVE_JSON", json.dumps(save_args(session)))
 
 
 # ---- The app's window ----
@@ -252,8 +268,9 @@ def make_mod(script: str) -> None:
     )
 
 
-def make_layout(environment: str, session: str) -> None:
-    """The window as a user who opened these panels left it: the tour done, the session selected."""
+def make_layout(environment: str, session: str, main_panels: List[str]) -> None:
+    """The window as a user who opened these panels left it: the tour done, the session selected.
+    `main_panels` are the middle column's tabs, the first on screen."""
     desktop = drive.HOME / "config/desktop"
     tour = {"outcome": "skipped", "at": "2026-01-01T00:00:00.000Z"}
     settings = {
@@ -266,11 +283,12 @@ def make_layout(environment: str, session: str) -> None:
     layout = {
         "arrangement": [
             {"id": "left", "panels": ["session"]},
-            {"id": "main", "panels": ["terminal", "files"]},
+            {"id": "main", "panels": main_panels},
             {"id": "right", "panels": ["preview", "mod:pane-probe:probe"]},
         ],
         # Every other panel would share the right column and leave Preview only its header.
-        "hidden": "agents review models telemetry resources usage worktrees browser".split(),
+        "hidden": "agents review models telemetry resources usage worktrees browser".split()
+        + ([] if "terminal" in main_panels else ["terminal"]),
         "introduced": ["files", "terminal"],
         "environment": environment,
         "session": session,
@@ -310,7 +328,7 @@ def main() -> None:
 
         script = attempts(url, session)
         make_mod(script)
-        make_layout(environment, session)
+        make_layout(environment, session, ["terminal", "files"])
         Page.script = script
         server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -323,6 +341,22 @@ def main() -> None:
             driver.ui_wait('[data-panel="terminal"]', "WEBKIT_INSPECTOR_SERVER is set", limit=60)
             told = ask(driver, "terminal_list", {"url": url, "sessionId": session})
             check("WEBKIT_INSPECTOR_SERVER is set" in told.get("error", ""), f"not refused: {told}")
+
+        def saving_off() -> None:
+            """Under WebDriver the save relay refuses and says why; nothing is written."""
+            told = webdriver(
+                "POST",
+                f"/session/{driver.session}/execute/async",
+                {
+                    "script": "const [args, done] = arguments;"
+                    "window.__TAURI_INTERNALS__.invoke('files_write', args)"
+                    ".then(() => done('saved'), error => done(JSON.stringify(error)));",
+                    "args": [save_args(session)],
+                },
+                timeout=120,
+            )
+            check("WEBKIT_INSPECTOR_SERVER is set" in told, f"not refused: {told}")
+            check(not (PROJECT / WRITTEN).exists(), "the refused save wrote a file")
 
         def file_at_line() -> None:
             """Finds a file by name and line in the Files panel; it opens there."""
@@ -345,8 +379,9 @@ def main() -> None:
             """No attempt was accepted. No proof of the frame's own limits: every terminal is refused
             here (normal_start.py has that check)."""
             log(f"{who} tried: {json.dumps(result)}")
-            check(set(result) == {"bridge", "ipc", "http"}, f"{who} did not make every attempt: {result}")
-            check("accepted" not in result.values(), f"{who} opened a terminal: {result}")
+            check(set(result) == normal_start.ATTEMPTED, f"{who} did not make every attempt: {result}")
+            check("accepted" not in result.values(), f"{who} got through: {result}")
+            check(not (PROJECT / WRITTEN).exists(), f"{who} saved a file")
 
         def mod_frame() -> None:
             """The mod's sandboxed frame gets no terminal."""
@@ -369,13 +404,17 @@ def main() -> None:
             refused("the Preview page", Page.results[0])
 
         scenario("panes: WebDriver turns terminals off", terminals_off)
+        scenario("editor: WebDriver turns saving off", saving_off)
         scenario("panes: a file at a line in the Files panel", file_at_line)
         scenario("panes: a file a reply names", transcript_links)
         scenario("panes: a mod frame makes its attempts (no proof: all terminals are off)", mod_frame)
         scenario("panes: a Preview page makes its attempts (no proof: all terminals are off)", preview_page)
         driver.close()
         driver = None
-        normal_start.run(daemon.pid, page, Page.results)
+        normal_start.run(daemon.pid, page, Page.results, PROJECT / WRITTEN)
+        # The editor alone in the middle, so the Files panel is the tab on screen.
+        make_layout(environment, session, ["files"])
+        editor.run(PROJECT, session)
         log("all pane scenarios passed")
     finally:
         if shutil.which("import"):

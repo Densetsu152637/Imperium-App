@@ -1,11 +1,12 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::edit_match::replace_matches;
 use crate::edit_result::{MAX_DIFF_BYTES, changed_lines, changed_regions};
 use crate::file_locks::{self, FileGuard, hooks};
+use crate::last_read::{Stamp, stamp};
 use crate::syntax_note::syntax_note;
 use crate::{ToolError, Workspace, remote_files};
 
@@ -79,9 +80,18 @@ pub(crate) async fn read_file_in(
                 "{path} is a directory; use list_dir to see what is in it"
             )));
         }
-        tokio::fs::read(&full)
+        let bytes = tokio::fs::read(&full)
             .await
-            .map_err(|error| ToolError::Io(format!("{path}: {error}")))?
+            .map_err(|error| ToolError::Io(format!("{path}: {error}")))?;
+        // The whole file, whichever lines are shown.
+        if let (Some(record), Ok(key)) = (workspace.last_read(), file_locks::key_for(&full)) {
+            let modified = tokio::fs::metadata(&full)
+                .await
+                .and_then(|meta| meta.modified())
+                .ok();
+            record.read(key, stamp(&bytes, modified), offset.unwrap_or(1) <= 1);
+        }
+        bytes
     };
     let (text, note) = readable_text(bytes, path)?;
     let budget = read_budget(limit, window_tokens);
@@ -350,7 +360,7 @@ pub(crate) async fn replace_contents(
     bytes: &[u8],
     path: &str,
 ) -> Result<(), ToolError> {
-    use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
     let io_error = |error: std::io::Error| ToolError::Io(format!("{path}: {error}"));
     file.set_len(0).await.map_err(io_error)?;
     file.seek(std::io::SeekFrom::Start(0))
@@ -359,6 +369,20 @@ pub(crate) async fn replace_contents(
     file.write_all(bytes).await.map_err(io_error)?;
     file.flush().await.map_err(io_error)?;
     Ok(())
+}
+
+async fn modified(file: &tokio::fs::File) -> Option<std::time::SystemTime> {
+    file.metadata().await.and_then(|meta| meta.modified()).ok()
+}
+
+/// What the open file holds now; the position is left at the start.
+async fn stamp_of(file: &mut tokio::fs::File, path: &str) -> Result<Stamp, ToolError> {
+    let io_error = |error: std::io::Error| ToolError::Io(format!("{path}: {error}"));
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).await.map_err(io_error)?;
+    let now = stamp(&bytes, modified(file).await);
+    file.rewind().await.map_err(io_error)?;
+    Ok(now)
 }
 
 pub(crate) async fn write_file(
@@ -371,6 +395,7 @@ pub(crate) async fn write_file(
         return Ok(format!("wrote {} bytes to {shown}", content.len()));
     }
     let (full, _lock) = lock_target(workspace, path).await?;
+    crate::project_hooks::before_write(&full);
     let existed = tokio::fs::try_exists(&full).await.unwrap_or(false);
     if let Some(parent) = full.parent() {
         tokio::fs::create_dir_all(parent)
@@ -378,6 +403,14 @@ pub(crate) async fn write_file(
             .map_err(|error| ToolError::Io(format!("{path}: {error}")))?;
     }
     let mut file = open_checked(workspace, path, &full, true).await?;
+    // Compared under the lock the write holds.
+    let record = workspace.last_read().zip(file_locks::key_for(&full).ok());
+    if let Some((record, key)) = record.as_ref().filter(|_| existed) {
+        let now = stamp_of(&mut file, path).await?;
+        if let Some(why) = record.stale(key, now, path) {
+            return Err(ToolError::Invalid(why));
+        }
+    }
     let mut changed = None;
     // What the syntax check compares with: nothing for a new file, unknown for one too large.
     let mut before = (!existed).then(String::new);
@@ -395,6 +428,9 @@ pub(crate) async fn write_file(
         before = String::from_utf8(old).ok();
     }
     replace_contents(&mut file, content.as_bytes(), path).await?;
+    if let Some((record, key)) = record {
+        record.wrote(key, stamp(content.as_bytes(), modified(&file).await));
+    }
     let shown = workspace.display(&full);
     let mut out = format!("wrote {} bytes to {shown}", content.len());
     if let Some(changed) = changed {
@@ -425,7 +461,17 @@ pub(crate) async fn edit_file(
         return Ok(with_syntax_note(out, &shown, &text, &replaced));
     }
     let (full, _lock) = lock_target(workspace, path).await?;
+    crate::project_hooks::before_write(&full);
     let mut file = open_checked(workspace, path, &full, false).await?;
+    // The record moves on only when the agent had seen what it edits, or the edit would hide a
+    // change it never saw from a later `write_file`.
+    let record = match workspace.last_read().zip(file_locks::key_for(&full).ok()) {
+        Some((record, key)) => {
+            let now = stamp_of(&mut file, path).await?;
+            (record.matches(&key, now) == Some(true)).then_some((record, key))
+        }
+        None => None,
+    };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .await
@@ -434,6 +480,9 @@ pub(crate) async fn edit_file(
         .map_err(|_| ToolError::Invalid(format!("{path} is not UTF-8 text")))?;
     let (replaced, places) = replace_matches(&text, old, new, path, replace_all)?;
     replace_contents(&mut file, replaced.as_bytes(), path).await?;
+    if let Some((record, key)) = record {
+        record.wrote(key, stamp(replaced.as_bytes(), modified(&file).await));
+    }
     let shown = workspace.display(&full);
     let out = edited(&shown, &replaced, &places, replace_all);
     Ok(with_syntax_note(out, &shown, &text, &replaced))
