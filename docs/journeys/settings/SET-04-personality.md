@@ -25,7 +25,7 @@ Settings in this journey
 | Key | Row label | Control | Values | Who may set |
 | --- | --- | --- | --- | --- |
 | `policy.personality` | Personality | select (special row: personalities from the daemon, plus None) | The voice the main agent uses with you: a personality from your personalities folder (which wins) or from a workflow pack. None turns it off; one that is not found falls back to the default. Applies to new sessions; subagents never get one. | user or agent |
-| `voice.speak.personality_voice` | Personality voice | special row under Personality: override picker, Preview, "Personality voice off" | auto (the personality's profile), off, or a voice id. The row says "Its own voice profile", "No voice profile", the chosen voice or "Off". Preview speaks the fixed sample with the selected personality's profile; Esc stops it and leaves Settings open. | user only |
+| `voice.speak.personality_voice` | Personality voice | special row under Personality: override picker, Preview, "Personality voice off" | auto (the personality's profile), off, or a voice id. The row says "Its own voice profile", "No voice profile", the chosen voice or "Off". Preview speaks the fixed sample with the selected personality's profile; While it reads, the button says "Stop preview" (named "Stop preview of the personality voice"); Esc stops it and leaves Settings open. | user only |
 | `policy.voice_strength` | Voice strength | select | on, off. on applies the workflow pack's voice-strength rules to the selected personality; off leaves its text alone. Nothing is added when no pack has the rules or the personality is none. Applies to new sessions; subagents never get it. | user only |
 
 Success criteria
@@ -57,3 +57,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1 (copy): the quoted setting descriptions follow the plain-language rewrite in the registry (no raw keys, environment variables or method names; F-02).
 - 2026-12-22 TRAIN-SYNC: added the Voice strength row (`policy.voice_strength`) to the settings table. Not walked.
 - 2026-12-27 VOICE/P-SHIPPED.s: added the personality voice row (profile state, preview, override, off). Checked by desktop journey J22 (preview, Esc, next reply read aloud). Not walked.
+- 2026-12-28 APP-ALL/tests-fix-r4: while reading, the preview button's accessible name follows its visible "Stop preview" text. Checked by voice-a11y; not walked.
