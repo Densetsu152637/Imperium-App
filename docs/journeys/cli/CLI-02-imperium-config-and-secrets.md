@@ -15,7 +15,7 @@ Steps
 | 5 | Invalid | `imperium config set daemon.port banana` | Refused with the reason; the file is unchanged |
 | 6 | Unset | `imperium config unset policy.personality` | The key is removed; the default applies |
 | 7 | Environment override | `IMPERIUM_DAEMON__PORT=9999 imperium config explain daemon.port` | Shows source environment; set value in the file still shown as overridden |
-| 8 | Agent changes | `imperium config changes`, `imperium config undo <id>` | Same list as Settings -> Changes by agents (POL-04) |
+| 8 | Agent changes | `imperium config changes`, `imperium config undo <id>` | Same list as Settings -> Data and changes (POL-04) |
 | 9 | Secrets | `imperium secret set openrouter` (value from stdin or a no-echo prompt), `imperium secret delete openrouter` | Stored in the keychain (or the encrypted file on Linux without Secret Service); never printed; name rules: 1-64 of lowercase letters, digits, `.`, `_`, `-` |
 | 10 | Cross-check | Open Settings and find the same keys | Values and "Reset"/source badges match the CLI; Settings no longer prints the key, so match by label or search by key |
 

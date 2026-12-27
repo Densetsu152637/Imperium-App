@@ -197,3 +197,31 @@ export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
   AGENT_CHANGES_SECTION,
   ...TAIL_SECTIONS,
 ];
+
+/** One entry of the Settings sidebar: the sections (above) it shows, each under its own sub-heading. */
+export type SettingsPage = { label: string; group: string; parts: string[] };
+
+/** The sidebar, in order. A page's first part names it (its icon and what choosing it shows). */
+export const SETTINGS_PAGES: SettingsPage[] = [
+  { label: "General", group: "App", parts: ["general", "chat", "notifications"] },
+  { label: "Appearance", group: "App", parts: ["appearance", "panels", "mods", "config:pets"] },
+  { label: "Keyboard", group: "App", parts: ["shortcuts"] },
+  { label: "Media and voice", group: "App", parts: ["config:media"] },
+  { label: "Agents and workflow", group: "Agents", parts: ["config:agents", "config:workflow"] },
+  { label: "Personality", group: "Agents", parts: ["config:policy"] },
+  { label: "Models", group: "Agents", parts: ["config:models"] },
+  { label: "Knowledge and memory", group: "Agents", parts: ["config:knowledge", "config:memory"] },
+  { label: "Permissions and budgets", group: "Agents", parts: ["permissions", "budgets", "config:isolation"] },
+  { label: "Connectors", group: "Connections", parts: ["connectors"] },
+  { label: "Web and GitHub", group: "Connections", parts: ["config:web", "config:github"] },
+  { label: "Phone, servers and API", group: "Connections", parts: ["config:phone", "servers", "api"] },
+  { label: "Daemon", group: "System", parts: ["daemon"] },
+  { label: "Sessions and worktrees", group: "System", parts: ["config:sessions", "config:worktrees"] },
+  { label: "Data and changes", group: "System", parts: ["data", "agent-changes"] },
+  { label: "Updates and about", group: "System", parts: ["updates", "about"] },
+];
+
+/** The sidebar with only the sections `available` allows; a page with none is left out. */
+export function settingsPages(available: (part: string) => boolean): SettingsPage[] {
+  return SETTINGS_PAGES.map((page) => ({ ...page, parts: page.parts.filter(available) })).filter((page) => page.parts.length > 0);
+}

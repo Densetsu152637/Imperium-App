@@ -3,7 +3,7 @@
 Persona: developer following an agent's work; mouse and screen-reader passes.
 Goal: understand what the agent thought, which tools it ran with what result, its plan, and why a turn failed, without drowning in detail.
 Entry state: a session with a long turn that includes reasoning, 6+ tool calls (reads, a failed command, an edit), a plan, and one failed turn later.
-Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> Chat defaults.
+Preconditions: F-DEV or the fake daemon `live(sessionId)`. Settings -> General defaults.
 Replaces: none.
 
 Steps

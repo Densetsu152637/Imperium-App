@@ -49,8 +49,7 @@ const useAppTour = ({ settingsModel, isDetached, client, overlays }: AppState, a
     changeSettings: settingsModel.changeSettings,
     closeWindows: () => {
       requestSettingsClose(() => overlays.setShowSettings(false));
-      overlays.setShowConnectors(false);
-      overlays.setShowPlugins(false);
+      overlays.setShowExtensions(false);
     },
   });
 

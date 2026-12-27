@@ -75,7 +75,7 @@ export function useWindowState({ environment, client, confirmDelete = false, age
   const [section, setSection] = useState<EnvironmentSectionId>(() =>
     agentId ? "agents" : initialSection({ creating, builtin }, confirmDelete),
   );
-  const [initialChoice] = useState(choice);
+  const [initialChoice, setInitialChoice] = useState(choice);
   const [discarding, setDiscarding] = useState(false);
   const [agentForm, setAgentForm] = useState({ open: false, dirty: false });
   const agentsRef = useRef<EnvironmentAgentsHandle>(null);
@@ -86,7 +86,7 @@ export function useWindowState({ environment, client, confirmDelete = false, age
   const folders = environment?.folders ?? newFolders;
   const icons = useMemo(() => searchIcons(query), [query]);
   return {
-    environment, client, confirmDelete, creating, builtin, name, setName, choice, setChoice, initialChoice, query, setQuery,
+    environment, client, confirmDelete, creating, builtin, name, setName, choice, setChoice, initialChoice, setInitialChoice, query, setQuery,
     newFolders, setNewFolders, runtime, setRuntime, projectWorktrees, setProjectWorktrees, worktreeDir, setWorktreeDir,
     inheritedWorktreePath, setInheritedWorktreePath, typedFolder, setTypedFolder, pet, setPet, installedPets,
     setInstalledPets, permissions, setPermissions, permissionsChanged, runtimeChanged, presets, setPresets, working,

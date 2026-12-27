@@ -1,7 +1,7 @@
 // The bodies of the Settings panes that are made of the app's own controls rather than daemon
 // rows alone: Panels, Notifications' extras, Connectors, and the models pane's head.
 
-import { FolderPlus, Plug, Puzzle, Volume2 } from "lucide-react";
+import { FolderPlus, Puzzle, Volume2 } from "lucide-react";
 
 import { Menu } from "../components/Menu";
 import { Row } from "../components/SettingsRow";
@@ -70,23 +70,16 @@ export function NotificationExtras() {
 }
 
 /** Settings → Connectors' head: the buttons that open the Connectors and Plugins windows. */
-export function ConnectorsHead({ onOpenConnectors, onOpenPlugins }: { onOpenConnectors: () => void; onOpenPlugins: () => void }) {
+export function ConnectorsHead({ onOpenExtensions }: { onOpenExtensions: () => void }) {
   return (
-    <>
-      <Row
-        label="Connectors"
-        description="Browse and add MCP servers such as GitHub, a database, or web search; test, turn off, or remove them; and manage plugins and skills."
-      >
-        <button className="primary" onClick={onOpenConnectors}>
-          <Plug aria-hidden="true" /> Open connectors
-        </button>
-      </Row>
-      <Row label="Plugins" description="Add plugin marketplaces, browse the plugins they list, and see what your project suggests.">
-        <button className="primary" onClick={onOpenPlugins}>
-          <Puzzle aria-hidden="true" /> Open plugins
-        </button>
-      </Row>
-    </>
+    <Row
+      label="Extensions"
+      description="Add MCP servers such as GitHub, a database, or web search; manage plugins, skills and marketplaces; and see what you trust."
+    >
+      <button className="primary" onClick={onOpenExtensions}>
+        <Puzzle aria-hidden="true" /> Open Extensions
+      </button>
+    </Row>
   );
 }
 

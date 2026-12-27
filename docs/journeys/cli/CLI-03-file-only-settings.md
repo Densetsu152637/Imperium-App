@@ -2,13 +2,13 @@
 
 Persona: advanced user maintaining `config.toml` by hand.
 Goal: change the settings that `imperium config set` and the Settings rows do not offer, and confirm the daemon reports and honours them.
-Entry state: scratch `IMPERIUM_HOME`; the user config path from Settings -> Data and storage "Config file" (or `imperium config explain daemon.port`).
+Entry state: scratch `IMPERIUM_HOME`; the user config path from Settings -> Data and changes "Config file" (or `imperium config explain daemon.port`).
 Preconditions: a text editor; the daemon can be restarted (Settings -> Daemon, SHL-07).
 Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Find the file | Settings -> Data and storage | Row "Config file" shows the path of the user config file |
+| 1 | Find the file | Settings -> Data and changes | Row "Config file" shows the path of the user config file |
 | 2 | Edit a key | Add `[initiative]` `review_every_min = 120` to the file, restart the daemon | `imperium config explain initiative.review_every_min` shows the user file as the source and 120 |
 | 3 | Invalid file | Put `[daemon]` `port = "x"`, restart | The daemon refuses the file with a message naming it and the key; the app shows the not-connected banner or an error notice; fix the file and Start again |
 | 4 | Not in the registry | `imperium config set initiative.poll_s 30` | Refused: only the keys listed in the Settings window are settable this way |
@@ -19,7 +19,7 @@ Settings that are not Settings-window rows (every key not in the registry table)
 
 | Keys | How they are edited | Journey |
 | --- | --- | --- |
-| `budgets.week_start`, `budgets.month_start_day`, `budgets.thresholds`, `budgets.limits[]` (id, name, scope, target, window, tokens, cost_usd, action, thresholds) | Settings -> Budgets | POL-03 |
+| `budgets.week_start`, `budgets.month_start_day`, `budgets.thresholds`, `budgets.limits[]` (id, name, scope, target, window, tokens, cost_usd, action, thresholds) | Settings -> Permissions and budgets | POL-03 |
 | `permissions.grants[]`, `permissions.rules[]` (tool, pattern, action) | Settings -> Permissions and the environment's Permissions | POL-01, ENV-04 |
 | `permissions.allow`, `permissions.ask`, `permissions.deny`, `permissions.additional_directories`, `permissions.needs_review` | file only; read and reported by `imperium permissions migrate --dry-run` | this journey |
 | `permissions.auto.hard_deny`, `.soft_deny`, `.allow`, `.environment` | file only; the built-in lists are printed by `imperium auto-mode defaults`, the ones in force by `imperium auto-mode config` | this journey; POL-02 |

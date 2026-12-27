@@ -21,7 +21,6 @@ import {
   PanelTop,
   Pin,
   PinOff,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -71,8 +70,7 @@ export type AppCommandContext = {
   compact: (id: string) => void;
   setModel: (spec: string) => void;
   openSettings: (section?: string) => void;
-  openConnectors: () => void;
-  openPlugins: () => void;
+  openExtensions: () => void;
   configureModels: () => void;
   /** Opens the model dialog on its Local models page (what the Local models panel was). */
   openLocalModels: () => void;
@@ -180,8 +178,7 @@ export function appCommands(app: AppCommandContext): Command[] {
     });
   }
   add({ id: "settings.open", group: "actions", title: "Open Settings", keywords: ["preferences", "options"], icon: Settings, shortcutAction: "settings.toggle", run: () => app.openSettings() });
-  add({ id: "connectors.open", group: "actions", title: "Open Connectors", keywords: ["mcp", "plugins", "skills", "servers"], icon: Plug, run: app.openConnectors });
-  add({ id: "plugins.open", group: "actions", title: "Open Plugins", keywords: ["marketplace", "plugin", "extensions", "suggestions"], icon: Puzzle, run: app.openPlugins });
+  add({ id: "extensions.open", group: "actions", title: "Open Extensions", keywords: ["connectors", "plugins", "skills", "marketplaces", "trust", "mcp", "servers"], icon: Puzzle, run: app.openExtensions });
   add({ id: "models.configure", group: "actions", title: "Configure models", keywords: ["model table", "endpoints", "settings"], icon: Boxes, run: app.configureModels });
   add({
     id: "models.local",

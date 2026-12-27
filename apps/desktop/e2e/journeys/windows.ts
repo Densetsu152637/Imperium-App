@@ -144,8 +144,8 @@ export const J12: Journey = {
     const header = page.getByRole("banner");
 
     // A connector from the directory.
-    await header.getByRole("button", { name: "Connectors" }).click();
-    const connectorsWindow = page.getByRole("dialog", { name: "Connectors" });
+    await header.getByRole("button", { name: "Extensions" }).click();
+    const connectorsWindow = page.getByRole("dialog", { name: "Extensions" });
     await connectorsWindow.getByRole("tab", { name: "Browse" }).click();
     await connectorsWindow.getByRole("button", { name: "Add Tracker" }).click();
     await expect(connectorsWindow.getByRole("heading", { name: "Add Tracker" })).toBeVisible();
@@ -161,7 +161,7 @@ export const J12: Journey = {
     await expect(enabled).not.toBeChecked();
     await expect.poll(() => connectors.servers.map((one) => [one.name, one.config.enabled])).toEqual([["tracker", false]]);
     await expect(connectorsWindow.getByRole("tab", { name: /^Installed/ })).toHaveText(/1/);
-    await connectorsWindow.getByRole("button", { name: "Close connectors" }).click();
+    await connectorsWindow.getByRole("button", { name: "Close extensions" }).click();
     await expect(connectorsWindow).toHaveCount(0);
 
     // A local connector stopped at its cap. Changing to HTTP explicitly clears the old caps.
@@ -174,7 +174,7 @@ export const J12: Journey = {
       },
       status: { state: "error", tools: [], error: "failed: memory limit", checked_at: null, missing_secrets: [], sign_in: null },
     });
-    await header.getByRole("button", { name: "Connectors" }).click();
+    await header.getByRole("button", { name: "Extensions" }).click();
     const capped = connectorsWindow.getByRole("listitem").filter({ hasText: "capped" });
     await expect(capped.getByText("failed: memory limit")).toBeVisible();
     await capped.getByRole("button", { name: "More for capped" }).click();
@@ -191,11 +191,12 @@ export const J12: Journey = {
     await connectorsWindow.getByPlaceholder("https://example.com/mcp").fill("https://fixture.test/mcp");
     await connectorsWindow.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => connectors.servers.find((one) => one.name === "capped")?.config.limits).toBeNull();
-    await connectorsWindow.getByRole("button", { name: "Close connectors" }).click();
+    await connectorsWindow.getByRole("button", { name: "Close extensions" }).click();
 
     // A plugin from a marketplace: what it runs is shown before it is approved.
-    await header.getByRole("button", { name: "Plugins" }).click();
-    const pluginsWindow = page.getByRole("dialog", { name: "Plugins" });
+    await header.getByRole("button", { name: "Extensions" }).click();
+    const pluginsWindow = page.getByRole("dialog", { name: "Extensions" });
+    await pluginsWindow.getByRole("tab", { name: "Plugins" }).click();
     await pluginsWindow.getByRole("tab", { name: "Browse" }).click();
     await pluginsWindow.getByRole("button", { name: "changelog", exact: true }).click();
     await pluginsWindow.getByRole("button", { name: "Install…" }).click();

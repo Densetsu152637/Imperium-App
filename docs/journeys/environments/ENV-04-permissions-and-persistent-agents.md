@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open permissions | Edit "Proj" -> "Permissions" | Text "Added to the global permissions in Settings -> Permissions; applied with Save. ..." then "Paths outside the folders" and "Rules" (same editor as POL-01) |
+| 1 | Open permissions | Edit "Proj" -> "Permissions" | Text "Added to the global permissions in Settings -> Permissions and budgets; applied with Save. ..." then "Paths outside the folders" and "Rules" (same editor as POL-01) |
 | 2 | Grant a path | Click a preset (group "Presets", e.g. a package cache) or type in "Path to grant" and choose "Access for the new path": "Read-only" or "Read and write" | The path appears in "Granted paths" ("Access to <path>" select, "Remove <path>"); a preset not on this machine shows "(not found)" |
 | 3 | Add a rule | Rules: "Action" (Allow/Ask/Deny), "Tool" (run_command, write_file, edit_file, read_file, list_dir, web_fetch, *), "Pattern" (placeholder per tool, e.g. "command prefix, e.g. cargo test") | Rule line appears; "Remove rule <action tool pattern>" removes it; empty state "No rules: reads run, and writes, edits, and commands ask." |
 | 4 | Save | Save | Rules reach running sessions at their next tool call; paths reach sessions started afterwards |

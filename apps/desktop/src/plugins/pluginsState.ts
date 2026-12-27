@@ -66,17 +66,17 @@ export function usePluginsState(client: DaemonClient | null, environment: string
 export type PluginsState = ReturnType<typeof usePluginsState>;
 
 /** Where focus and scroll go: the search box once, the top on a new view, the opening card on closing a detail. */
-export function usePluginsFocus(state: PluginsState): void {
+export function usePluginsFocus(state: PluginsState, focusSearch = true): void {
   // The refs are read off the state here, not the parameter, so writing `.current` is not a parameter write.
   const { tab, detail, searchRef, bodyRef, returnTo } = state;
   // The search box takes focus once, when the window opens (not on every tab change).
   useEffect(() => {
-    if (tab !== "marketplaces") searchRef.current?.focus();
+    if (focusSearch && tab !== "marketplaces") searchRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    bodyRef.current?.parentElement?.scrollTo({ top: 0 });
+    bodyRef.current?.closest(".dialog-body")?.scrollTo({ top: 0 });
   }, [tab, detail]);
 
   // Closing the detail gives focus back to the card that opened it.

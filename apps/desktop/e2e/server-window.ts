@@ -10,7 +10,7 @@ import { expect, type NativeCommands } from "./fixtures.ts";
 export async function openServers(page: Page) {
   await page.getByRole("banner").getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Servers", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Phone, servers and API", exact: true }).click();
   return settings;
 }
 

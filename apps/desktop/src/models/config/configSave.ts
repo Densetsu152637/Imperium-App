@@ -1,4 +1,4 @@
-// Saving the model configuration: Save, and Apply that keeps the dialog open.
+// Saving the model configuration: Save closes; Ctrl+S saves and keeps the dialog open.
 
 import { useEffect } from "react";
 import type { DaemonClient } from "@imperium/client";
@@ -9,9 +9,9 @@ import { EXTRA_ARGS_ON_SERVER } from "../modelConfigDrafts";
 import { message, type Availability, type ConfigState, type Edits } from "./configState";
 
 /**
- * Saves the changed models. With `close`, closes the dialog after; without (Apply), keeps it
+ * Saves the changed models. With `close`, closes the dialog after; without (Ctrl+S), keeps it
  * open, shows what is now in effect (such as a pool cut to fit or the layers on the GPU), and
- * says so briefly. Closing after an Apply keeps what was applied.
+ * says so briefly. Closing after that keeps what was saved.
  */
 export function useSave(
   client: DaemonClient | null,

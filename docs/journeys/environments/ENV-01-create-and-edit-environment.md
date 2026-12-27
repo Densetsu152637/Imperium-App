@@ -52,3 +52,5 @@ What changed
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: the move to environments now adopts only folders opened in this app before environments existed. It never adopts session folders: not data-dir session homes, not worktrees made outside Imperium, not sessions an agent or schedule started (F-04).
 - UX-PROJECTS: the Environments and Sessions panels are one Projects panel; each environment is a collapsible project row (chevron "Sessions in <name>") with its sessions under it. A folded project stays folded after a restart, also when it was folded with the panel in its own window.
 - UX-PROJECTS-MOVE: a project's row menu has "Move the open session here…" (step 11); off, with the reason, when no session is open or it is here already.
+
+Save rule (environment window and model configuration): Save and Cancel; unsaved changes ask before being discarded; Ctrl+S (Cmd+S) saves and stays (a new environment closes once created); a disabled Save shows its reason beside it. There is no Apply button.

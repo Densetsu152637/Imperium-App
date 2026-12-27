@@ -47,3 +47,5 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-22 AUTO-NOABLIT: steps 2 and 3: the "refusals removed" badge on the card and in the details. Not yet walked.
+
+Save rule (environment window and model configuration): Save and Cancel; unsaved changes ask before being discarded; Ctrl+S (Cmd+S) saves and stays (a new environment closes once created); a disabled Save shows its reason beside it. There is no Apply button.

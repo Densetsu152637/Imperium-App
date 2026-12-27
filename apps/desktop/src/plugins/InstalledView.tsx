@@ -20,6 +20,7 @@ const runsCode = (p: InstalledPlugin) => p.hooks > 0 || p.servers.length > 0 || 
 const needsApprovalBadge = (p: InstalledPlugin) => runsCode(p) || p.origin === "agent";
 
 export function InstalledView({
+  only,
   result,
   skills,
   query,
@@ -38,6 +39,8 @@ export function InstalledView({
   onDeleteSecret,
   onBrowse,
 }: {
+  /** Show only the skills awaiting approval, or those and the plugins that need an approval. */
+  only?: "skills" | "trust";
   result: PluginsListResult | null;
   /** Skills an agent installed that the user has not approved: no session loads them. */
   skills: SkillInfo[];
@@ -74,7 +77,8 @@ export function InstalledView({
     if (name) window.setTimeout(() => list.current?.querySelector<HTMLElement>(`[data-uninstall="${CSS.escape(name)}"]`)?.focus());
   };
   if (!result) return <LoadingState />;
-  const shown = result.plugins.filter((p) => matches(query, p.name, p.id, p.origin, p.source));
+  const listed = only === "trust" ? result.plugins.filter(needsApprovalBadge) : result.plugins;
+  const shown = listed.filter((p) => matches(query, p.name, p.id, p.origin, p.source));
   return (
     <>
       {environmentName && (
@@ -122,7 +126,11 @@ export function InstalledView({
           </ul>
         </section>
       )}
-      {result.plugins.length === 0 ? (
+      {only === "skills" ? (
+        skills.length === 0 && <EmptyState title="No skills are waiting for approval" />
+      ) : only === "trust" && listed.length === 0 ? (
+        skills.length === 0 && <EmptyState title="Nothing here needs your approval" />
+      ) : result.plugins.length === 0 ? (
         <EmptyState
           icon={Puzzle}
           title="No plugins installed"

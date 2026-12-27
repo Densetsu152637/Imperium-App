@@ -1,5 +1,7 @@
 # EXT-02: Plugins: marketplaces, browse, install, approve (trust view), update, secrets, uninstall
 
+The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+
 Persona: user extending Imperium with plugins; cautious about what runs.
 Goal: add a marketplace, browse and install a plugin, review exactly what it will run before approving, supply its secrets, update and uninstall it.
 Entry state: no plugins; the built-in marketplace present; a local or GitHub marketplace source to add (use a test marketplace fixture; never approve an unknown plugin in a recorded walk).
@@ -8,7 +10,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Plugins | Titlebar "Plugins" (or Settings -> Connectors -> "Open plugins") | Window "Plugins" with tabs "Installed", "Browse", "Marketplaces" (aria "Plugin views"), search box (aria "Search plugins") |
+| 1 | Open Extensions | Titlebar "Plugins" (or Settings -> Connectors -> "Open Extensions") | Window "Plugins" with tabs "Installed", "Browse", "Marketplaces" (aria "Plugin views"), search box (aria "Search plugins") |
 | 2 | Marketplaces | Tab "Marketplaces" | Section "Add a marketplace": field "Source", field "Revision", Add; list "Marketplaces" with "Built in" badges, per-row "Refresh <name>", "Turn off"/"Remove <name>" (built-ins turn off: "Turned off. Turn on adds this source again." with "Turn on"); empty "No marketplaces - Add one above to browse the plugins it lists." |
 | 3 | Add one | Source `owner/repo` or path, Add | Row appears; Browse lists its plugins |
 | 4 | Browse | Tab "Browse" | "Reading the marketplaces..." then cards filtered by "Marketplaces" and "Categories" lists; each card lists Skills, Commands, Agents, MCP servers counts; badges "Installed", "Update available" (title "The marketplace has changed since this was installed"); messages "The marketplace does not say what this plugin contains." / "This version cannot read this plugin's source, so it cannot be installed." |

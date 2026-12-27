@@ -149,7 +149,7 @@ async function agentSettings(page: Page, daemon: FakeDaemon) {
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Agents", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Agents and workflow", exact: true }).click();
   await expect(settings.getByRole("combobox", { name: "Default profile" })).toBeEnabled();
   return settings;
 }

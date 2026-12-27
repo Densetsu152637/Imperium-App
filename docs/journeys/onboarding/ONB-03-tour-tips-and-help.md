@@ -14,8 +14,8 @@ Steps
 | 3 | Finish | Next on the last step | Tour closes; `tour` records it ended |
 | 4 | Skip another time | Retake the tour, press Esc | Tour closes at once; not shown again at next launch |
 | 5 | See contextual tips | Open a session / Review / Agents / Browser / Preview for the first time | A tip card appears once, titles: "Writing to an agent", "An agent is asking first", "Reviewing changes", "Agents", "The browser panel", "Preview". Footer "Esc dismisses this tip"; button "Dismiss tip: <title>" |
-| 6 | Open the Help menu | Titlebar "Help" | Menu: "Take the tour", "Keyboard shortcuts" (opens Settings -> Keyboard), "About Imperium" (Settings -> About) |
-| 7 | Retake from About | Settings -> About -> "Take the tour" | Settings closes and the tour starts again |
+| 6 | Open the Help menu | Titlebar "Help" | Menu: "Take the tour", "Keyboard shortcuts" (opens Settings -> Keyboard), "About Imperium" (Settings -> Updates and about) |
+| 7 | Retake from About | Settings -> Updates and about -> "Take the tour" | Settings closes and the tour starts again |
 | 8 | Palette route | Ctrl+K, type "tour" | Command "Take the tour" runs it |
 
 Settings covered here (app settings)
@@ -24,7 +24,7 @@ Settings covered here (app settings)
 Success criteria
 
 - Tour not shown again at next launch after finishing or skipping; each tip appears once (`tipsSeen` persists) and does not return after reload.
-- Settings -> Data and storage "Reset app settings" keeps `tour` and `tipsSeen` (they are excluded from reset).
+- Settings -> Data and changes "Reset app settings" keeps `tour` and `tipsSeen` (they are excluded from reset).
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
@@ -45,4 +45,4 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
-- 2026-12-20 UX-REWORK/shell-1: tour copy: approvals "appear in an Approvals panel while a request waits (Ctrl+Shift+A goes to it)"; memory points to the environment window (F-16). The composer tip names Settings -> Chat (S-16) and waits for a connection (F-13).
+- 2026-12-20 UX-REWORK/shell-1: tour copy: approvals "appear in an Approvals panel while a request waits (Ctrl+Shift+A goes to it)"; memory points to the environment window (F-16). The composer tip names Settings -> General (S-16) and waits for a connection (F-13).

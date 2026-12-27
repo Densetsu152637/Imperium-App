@@ -49,8 +49,11 @@ export function ConfigRow({ entry, disabled, onSet, server = false, readOnly = f
   };
 
   const overridden = SOURCE_LABEL[entry.source];
+  const fallback = Array.isArray(entry.default) ? entry.default.join(", ") : text(entry.default);
+  const shown = entry.kind === "bool" ? (entry.default === true ? "On" : "Off") : entry.kind === "enum" && fallback ? optionLabel(entry.key, fallback) : fallback || "not set";
   const badge = (
     <>
+      {entry.source === "default" && <span className="settings-default">Default: {shown}</span>}
       {entry.restart && <Badge>Needs restart</Badge>}
       {overridden && <Badge>{overridden}</Badge>}
       {entry.source === "user" && !readOnly && (

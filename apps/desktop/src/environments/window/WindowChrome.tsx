@@ -39,22 +39,22 @@ export function WindowNav({ w, sections, current }: { w: WindowState; sections: 
 /** Cancel, and Create or Save (held back while an agent form holds changes). */
 export function WindowFooter({ w, onCancel, onSave }: { w: WindowState; onCancel: () => void; onSave: () => void }) {
   const { busy, client, name, agentForm, creating } = w;
+  const blocked = busy
+    ? "Working…"
+    : !client
+      ? "Not connected to Imperium Core."
+      : !name.trim()
+        ? "Give the environment a name."
+        : footerSaveBlocked(agentForm.dirty)
+          ? "Save or cancel the agent you are editing first (Agents section)."
+          : null;
   return (
     <>
+      {blocked && <span className="muted">{blocked}</span>}
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
-      <button
-        type="button"
-        className="primary"
-        onClick={onSave}
-        disabled={busy || !client || !name.trim() || footerSaveBlocked(agentForm.dirty)}
-        title={
-          footerSaveBlocked(agentForm.dirty)
-            ? "Save or cancel the agent you are editing first (Agents section)"
-            : undefined
-        }
-      >
+      <button type="button" className="primary" onClick={onSave} disabled={blocked !== null}>
         {creating ? "Create" : "Save"}
       </button>
     </>

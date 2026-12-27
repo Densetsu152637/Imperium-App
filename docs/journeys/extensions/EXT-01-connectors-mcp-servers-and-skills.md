@@ -1,5 +1,7 @@
 # EXT-01: Connectors: add, test, sign in to and remove MCP servers; skills; trusted projects
 
+The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
+
 Persona: user adding GitHub, a database or web search tools for agents.
 Goal: browse the directory, add a connector with secrets, add a custom server (command or URL), test it, sign in where needed, disable and remove it, and manage skills and trusted project folders.
 Entry state: no connectors; F-DEV; a local MCP server command available (for example `npx -y @modelcontextprotocol/server-filesystem <dir>`) or the fake daemon `fakeConnectors`.
@@ -8,7 +10,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open Connectors | Titlebar "Connectors" (or Settings -> Connectors -> "Open connectors") | Window "Connectors" with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors" |
+| 1 | Open Extensions | Titlebar "Connectors" (or Settings -> Connectors -> "Open Extensions") | Window "Connectors" with tabs "Installed", "Browse", "Agents" (aria "Connector views"), search box (aria "Search connectors"); Installed shows "MCP servers" with empty state "No MCP servers yet - Connectors give agents tools such as GitHub, a database, or a browser." and button "Browse connectors" |
 | 2 | Browse | Tab "Browse" | "Loading the directory..." then cards by category (list "Categories", with "All"); each has "Add <name>" (aria) and "Learn more"; installed ones show "Added" (title "Already installed"); search with no hit: "Try another word, or pick All." |
 | 3 | Add one | "Add <name>" | Form "Add <name>": field "Name" and the variables it needs (secret values go to the keychain); buttons Add and Cancel |
 | 4 | Custom server | "Custom connector - Any MCP server: Add a server by the command that starts it or the URL it serves on." | Form: "Name" (my-server), "Type" (Local command: "A process speaking MCP on stdin/stdout"; Remote URL: "A streamable-HTTP MCP endpoint"); for command: "Command" (npx), "Arguments" (one per line, e.g. -y / @scope/server), "Environment" (KEY=value lines), "Secret variables" (rows: "Variable name" API_TOKEN, "Value of <name>", "Remove <name>"); for URL: "URL" (<https://example.com/mcp>), "Bearer token", "Headers"; both: "Tools that run without asking", "Timeout (seconds)" |

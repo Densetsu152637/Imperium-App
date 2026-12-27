@@ -1,24 +1,25 @@
-// The Connectors window: MCP servers, plugins, and skills, as a directory to browse and a list
+// The Extensions window's Connectors tab: MCP servers, plugins, and skills, as a directory to browse and a list
 // of what is installed. Servers are read and written through the daemon's mcp.* methods, which
 // keep them in the user's config.toml; secret values go to the system keychain and are never
 // shown again. The catalogue under Browse comes from the daemon (catalog/connectors.json, plus
 // the user's own connectors.json), not from this file.
 
-import { Plug, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { McpServerInfo } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { Notice } from "@imperium/ui";
-import { Dialog } from "../components/Dialog";
+import { InExtensions, type ExtensionSlot } from "./extensionSlot";
 import { IconButton } from "../components/IconButton";
 import { Tabs, tabPanelProps } from "../components/Tabs";
 import { isAttachedDaemon, userCaller, wideningCaller } from "../daemon/userCall";
 import { ConnectorContent, type Tab, type View } from "./ConnectorContent";
 import { useConnectorActions, useConnectorInventory, useConnectorTest } from "./useConnectorInventory";
 
-export function ConnectorsWindow({
+export function ConnectorsPanel({
   client,
-  onClose,
+  slot,
+  autoFocus = false,
   initialTab = "installed",
   onManagePlugins,
   environment = null,
@@ -26,9 +27,11 @@ export function ConnectorsWindow({
   client: DaemonClient | null;
   /** The selected environment's id: whose project agent files the Agents tab lists. */
   environment?: string | null;
-  onClose: () => void;
+  slot: ExtensionSlot;
+  /** Focus the search box as the view appears (as the window opens on it). */
+  autoFocus?: boolean;
   initialTab?: Tab;
-  /** Opens the Plugins window (marketplaces and plugin browse), which this one leaves. */
+  /** Shows the Plugins tab (marketplaces and plugin browse). */
   onManagePlugins?: () => void;
 }) {
   // A server refuses connector changes to every connection, so its views offer none; it takes the
@@ -49,7 +52,7 @@ export function ConnectorsWindow({
 
   // A new view (a form, the other tab) starts at its top, not where the last one was scrolled to.
   useEffect(() => {
-    bodyRef.current?.parentElement?.scrollTo({ top: 0 });
+    bodyRef.current?.closest(".dialog-body")?.scrollTo({ top: 0 });
   }, [tab, view.kind]);
 
   // Escape steps back from a form; from the list the dialog's own Escape closes the window.
@@ -72,14 +75,8 @@ export function ConnectorsWindow({
 
   const installedCount = installed ? installed.servers.length + installed.plugins.length : null;
   return (
-    <Dialog
-      label="Connectors"
-      title={
-        <span className="connectors-title">
-          <Plug aria-hidden="true" /> Connectors
-        </span>
-      }
-      onClose={onClose}
+    <InExtensions
+      slot={slot}
       onKeyDown={onKeyDown}
       notice={
         <>
@@ -91,6 +88,7 @@ export function ConnectorsWindow({
           )}
           <ConnectionTestNotice {...manualTest} />
           <ConnectorToolbar
+            autoFocus={autoFocus}
             tab={tab}
             query={query}
             idBase={idBase}
@@ -124,11 +122,12 @@ export function ConnectorsWindow({
           onManagePlugins={onManagePlugins}
         />
       </div>
-    </Dialog>
+    </InExtensions>
   );
 }
 
-function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery }: {
+function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery, autoFocus }: {
+  autoFocus: boolean;
   tab: Tab;
   query: string;
   idBase: string;
@@ -157,7 +156,7 @@ function ConnectorToolbar({ tab, query, idBase, installedCount, onTab, onQuery }
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           aria-label="Search connectors"
-          autoFocus
+          autoFocus={autoFocus}
         />
       </label>
     </div>

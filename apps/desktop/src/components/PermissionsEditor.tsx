@@ -7,6 +7,7 @@
 // of equal specificity.
 
 import { FolderPlus, Plus, X } from "lucide-react";
+import { Tooltip } from "@imperium/ui";
 import { useRef, useState } from "react";
 
 import type { PathGrant, PathMode, PathPreset, PermissionRule, PermissionSet, RuleAction } from "@imperium/protocol";
@@ -121,19 +122,19 @@ export function PermissionsEditor({
             {presets.map((preset) => {
               const added = value.grants.some((grant) => samePath(grant.path, preset.path));
               return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className="chip"
-                  aria-pressed={added}
-                  disabled={disabled || added}
-                  title={`${preset.path} · ${preset.mode === "read" ? "read-only" : "read and write"}${preset.exists ? "" : " · not found on this machine"}`}
-                  onClick={() => addGrant(preset.path, preset.mode)}
-                >
-                  {added ? "✓ " : "+ "}
-                  {preset.label}
-                  {!preset.exists && <span className="muted"> (not found)</span>}
-                </button>
+                <Tooltip key={preset.id} text={`${preset.path} · ${preset.mode === "read" ? "read-only" : "read and write"}${preset.exists ? "" : " · not found on this machine"}`}>
+                  <button
+                    type="button"
+                    className="chip"
+                    aria-pressed={added}
+                    disabled={disabled || added}
+                    onClick={() => addGrant(preset.path, preset.mode)}
+                  >
+                    {added ? "✓ " : "+ "}
+                    {preset.label}
+                    {!preset.exists && <span className="muted"> (not found)</span>}
+                  </button>
+                </Tooltip>
               );
             })}
           </div>
@@ -141,9 +142,9 @@ export function PermissionsEditor({
         <ul className="environment-folders permission-list" aria-label="Granted paths">
           {value.grants.map((grant, index) => (
             <li key={`${grant.path}-${index}`}>
-              <span className="folder-path" title={grant.path}>
-                {grant.path}
-              </span>
+              <Tooltip text={grant.path} describe={false}>
+                <span className="folder-path">{grant.path}</span>
+              </Tooltip>
               <Select
                 aria-label={`Access to ${grant.path}`}
                 value={grant.mode}
@@ -157,7 +158,6 @@ export function PermissionsEditor({
                 type="button"
                 className="ghost icon-only"
                 aria-label={`Remove ${grant.path}`}
-                title="Remove this grant (the folder itself is untouched)"
                 disabled={disabled}
                 onClick={() => setGrants(value.grants.filter((_, i) => i !== index))}
               >
@@ -256,7 +256,6 @@ export function PermissionsEditor({
                 type="button"
                 className="ghost icon-only"
                 aria-label={`Remove rule ${describeRule(rule)}`}
-                title="Remove this rule"
                 disabled={disabled}
                 onClick={() => setRules(value.rules.filter((_, i) => i !== index))}
               >

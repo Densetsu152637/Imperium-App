@@ -48,6 +48,6 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
-- 2026-12-20 UX-REWORK/settings-1: no step changed: the footer's mode names and descriptions now come from the same list as Settings -> Permissions "Permission mode" (S-18), so the two match by construction.
+- 2026-12-20 UX-REWORK/settings-1: no step changed: the footer's mode names and descriptions now come from the same list as Settings -> Permissions and budgets "Permission mode" (S-18), so the two match by construction.
 - 2026-12-27 APP-EFFORT/1: step 5 names the level a local model is really sent when its template does not know the chosen one; not yet walked.
 - 2026-12-27 APP-EFFORT/3: step 5: the level applies to code sessions on hosted models and configured servers too, and the options say that higher levels cost more there; not yet walked.

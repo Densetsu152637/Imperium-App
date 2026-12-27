@@ -53,7 +53,7 @@ function WorktreeLocation({ client, onMoved }: { client: DaemonClient; onMoved: 
           tone="warn"
           title="Older worktree folder setting"
           action={
-            <button className="primary" disabled={!notice.canMove || moving} title={notice.reason ?? undefined} onClick={() => void move()}>
+            <button className="primary" disabled={!notice.canMove || moving} onClick={() => void move()}>
               Move to Worktrees settings
             </button>
           }

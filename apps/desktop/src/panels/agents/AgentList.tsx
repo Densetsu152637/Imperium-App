@@ -3,7 +3,7 @@
 import { Bot, Pencil, Plus, Trash } from "lucide-react";
 import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol";
 
-import { Badge, EmptyState, Notice } from "@imperium/ui";
+import { Badge, EmptyState, Notice, InfoTip } from "@imperium/ui";
 import { IconButton } from "../../components/IconButton";
 import { Row } from "../../components/SettingsRow";
 import { describePermissions, suggestionsLabel } from "../../sessions/agents";
@@ -46,17 +46,28 @@ export function AgentRow({ agent, models, suggestions, deleting, busy, disabled,
       </span>
       <AgentModelBadge agent={agent} choices={models} />
       {describePermissions(agent.permissions) && (
-        <Badge title="This agent can only use what its permissions allow, on top of the environment's own.">
-          {describePermissions(agent.permissions)}
-        </Badge>
+        <>
+          <Badge>{describePermissions(agent.permissions)}</Badge>
+          <InfoTip label={`About ${agent.name}: permissions`}>This agent can only use what its permissions allow, on top of the environment's own.</InfoTip>
+        </>
       )}
       {(agent.initiative ?? "off") !== "off" && (
-        <Badge title="What the agent does on its own when idle">Initiative: {agent.initiative}</Badge>
+        <>
+          <Badge>Initiative: {agent.initiative}</Badge>
+          <InfoTip label={`About ${agent.name}: initiative`}>What the agent does on its own when idle.</InfoTip>
+        </>
       )}
       {suggestionsLabel(suggestions) && (
-        <Badge tone="accent" title="Suggestions waiting for you: open Edit to start or dismiss them">
-          {suggestionsLabel(suggestions)}
-        </Badge>
+        <>
+          <Badge tone="accent">{suggestionsLabel(suggestions)}</Badge>
+          <InfoTip label={`About ${agent.name}: suggestions`}>Suggestions waiting for you: open Edit to start or dismiss them.</InfoTip>
+        </>
+      )}
+      {!agent.session_id && (
+        <>
+          <span className="muted">not running</span>
+          <InfoTip label={`About ${agent.name}: not running`}>The agent is not running yet; it starts once the environment can run it.</InfoTip>
+        </>
       )}
       {deleting ? (
         <span className="environment-delete-confirm" role="group" aria-label={`Delete ${agent.name}`}>
