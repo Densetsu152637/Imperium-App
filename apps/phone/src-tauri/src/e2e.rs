@@ -6,7 +6,6 @@
 
 use std::time::Duration;
 
-use imperium_phone_link::PairingUri;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, Wry};
 
@@ -53,11 +52,8 @@ async fn approve_one(app: &AppHandle<Wry>) -> Result<(), String> {
         .join(URI_FILE);
     let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
     std::fs::remove_file(&path).map_err(|error| error.to_string())?;
-    let uri = PairingUri::parse(&text).map_err(|error| error.to_string())?;
-    let entry = PairingEntry::Manual {
-        address: uri.wss_url(),
-        key: uri.spki.to_hex(),
-        code: uri.code,
+    let entry = PairingEntry::Link {
+        uri: text.trim().to_string(),
     };
     let bridge = app.state::<Bridge>();
     let computer = bridge

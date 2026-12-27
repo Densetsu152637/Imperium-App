@@ -344,6 +344,11 @@ impl DaemonState {
         &self.initiative
     }
 
+    /// Keeps the joined team's copy fresh. Does nothing until the user joins one.
+    pub fn start_team(self: &Arc<Self>) {
+        crate::team::start(self);
+    }
+
     /// Starts the timetable on which persistent agents with initiative review their
     /// environments.
     pub fn start_initiative(self: &Arc<Self>) {

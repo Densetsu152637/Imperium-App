@@ -27,6 +27,7 @@ imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-automation = { version = "0.2.0", path = "../imperium-automation" }
 # The Imperium Cloud wire types: sign-in, the account routes and the key format.
 imperium-cloud-client = { path = "../imperium-cloud-client" }
+imperium-client = { version = "0.2.0", path = "../imperium-client" }
 imperium-config = { version = "0.2.0", path = "../imperium-config" }
 imperium-engine = { version = "0.2.0", path = "../imperium-engine" }
 imperium-extensions = { version = "0.2.0", path = "../imperium-extensions" }
@@ -118,6 +119,8 @@ winreg = "0.56.0"
 [features]
 # Hooks for the crate's integration tests (fault injection); never enabled in a release build.
 testing = []
+# Starting a hand-over (session move, stage 1); off in release builds, which still honour records.
+handover = []
 # The barriers the file tools and the judged open park at in tests (`imperium_tools::file_locks::hooks`).
 test-hooks = ["imperium-tools/test-hooks"]
 # The machine pool (`pool/`): pairing the user's own computers on the local network. Off by default

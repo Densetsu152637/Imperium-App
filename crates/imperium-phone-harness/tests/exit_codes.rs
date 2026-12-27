@@ -5,7 +5,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use imperium_phone_link::{Connection, PairingUri};
+use imperium_phone_link::{Connection, NoiseTransport, PairTrust, PairUri};
 use imperium_protocol::methods::{APPROVAL_REQUESTED, Peer};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -17,7 +17,14 @@ const HARNESS: &str = env!("CARGO_BIN_EXE_imperium-phone-harness");
 struct Harness {
     child: Child,
     printed: String,
-    uri: PairingUri,
+    uri: PairUri,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 async fn start(args: &[&str]) -> Harness {
@@ -38,7 +45,7 @@ async fn start(args: &[&str]) -> Harness {
     .expect("a pairing URI within 60 s")
     .unwrap()
     .expect("a line on stdout");
-    let uri = PairingUri::parse(&printed).expect("a version 1 pairing URI");
+    let uri = PairUri::parse(&printed, now()).expect("a version 2 pairing link");
     Harness {
         child,
         printed,
@@ -56,9 +63,16 @@ async fn exit_code(mut child: Child) -> i32 {
 }
 
 /// The scripted phone's first steps: pairs with the URI and connects over WSS with the token.
-async fn phone_connects(uri: &PairingUri) -> Connection {
-    let transport = uri.transport().unwrap();
-    let paired = transport.pair(&uri.code, "Scripted phone").await.unwrap();
+async fn phone_connects(uri: &PairUri) -> Connection {
+    let PairTrust::Pinned(pin) = uri.trust() else {
+        panic!("the harness pins its key");
+    };
+    let offer = uri.noise().expect("a Noise link");
+    let transport = NoiseTransport::new(&uri.address().url(), pin, offer.daemon_key).unwrap();
+    let paired = transport
+        .pair(&offer.secret, "Scripted phone")
+        .await
+        .unwrap();
     Connection::open(
         &transport,
         &paired.token,
@@ -72,7 +86,7 @@ async fn phone_connects(uri: &PairingUri) -> Connection {
 }
 
 /// The scripted phone: pairs and connects, finds the queued approval and answers it.
-async fn phone_answers(uri: &PairingUri, approve: bool) {
+async fn phone_answers(uri: &PairUri, approve: bool) {
     let mut connection = phone_connects(uri).await;
     answer(&mut connection, approve).await;
 }
@@ -109,7 +123,7 @@ async fn an_approval_from_the_phone_exits_0_and_the_uri_file_matches() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("pairing-uri.txt");
     let harness = start(&["--timeout", "120", "--uri-file", file.to_str().unwrap()]).await;
-    assert_eq!(harness.uri.host, "127.0.0.1");
+    assert_eq!(harness.uri.address().host(), "127.0.0.1");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap().trim_end(),
         harness.printed

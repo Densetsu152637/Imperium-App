@@ -881,7 +881,11 @@ pub(crate) fn set(
     }
     let saved = imperium_config::save_budgets(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
-    state.budgets().set_settings(saved.clone());
+    // What the files now hold, under the team layer.
+    let mut live = (*state.settings()).clone();
+    live.budgets = saved.clone();
+    imperium_config::apply_team_file(state.paths().config_dir(), &mut live);
+    state.budgets().set_settings(live.budgets);
     tracing::info!(budgets = saved.limits.len(), "a client changed the budgets");
     let result = result(state);
     state.announce(wire::BUDGETS_CHANGED, result.clone());

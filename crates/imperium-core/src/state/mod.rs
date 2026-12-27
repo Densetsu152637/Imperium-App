@@ -62,12 +62,14 @@ mod environments;
 mod eval;
 mod evaluate;
 mod extensions;
+mod handover;
 pub(crate) mod harness;
 mod isolation;
 mod lang;
 pub(crate) use extensions::plugin_switch;
 mod agent_worktree;
 mod config_access;
+mod fork_import;
 mod helpers;
 mod import;
 mod lifetime;
@@ -495,6 +497,8 @@ impl DaemonState {
         local: Option<LocalRuntime>,
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
+        let mut settings = settings;
+        imperium_config::apply_team_file(paths.config_dir(), &mut settings);
         protect_extension_dirs(&paths, &settings);
         hide_credentials_from_os_tier(&paths, &settings);
         let devices = Devices::load(paths.data_dir().join("devices.json"));

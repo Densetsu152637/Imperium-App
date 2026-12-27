@@ -329,6 +329,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     daemon.migrate_plugins();
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
+    // Before any session runs: a restored data folder freezes the sessions it had handed over.
+    daemon.check_handover_restore();
     let resumed = daemon.resume_sessions();
     // After the sessions are open: a run goes on in its own.
     daemon.resume_workflows();
@@ -389,6 +391,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     // After the sessions and agents are back: what an update's snapshot adds to them.
     daemon.restore_handoff();
     daemon.start_initiative();
+    daemon.start_team();
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
     daemon.sweep_partial_uploads();

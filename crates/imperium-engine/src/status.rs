@@ -83,6 +83,8 @@ impl Tracker {
 /// Shared between a session's handle and its agents.
 #[derive(Debug)]
 pub(crate) struct Controls {
+    /// What requests to hosted models are filtered with and recorded in.
+    pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
     tracker: Mutex<Tracker>,
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
@@ -148,6 +150,7 @@ pub(crate) type NextModel = (ResolvedModel, oneshot::Sender<()>);
 impl Controls {
     pub(crate) fn new(default_policy: ResumePolicy) -> Self {
         Controls {
+            hosted: Default::default(),
             tracker: Mutex::new(Tracker::default()),
             default_policy,
             policy: Mutex::new(None),

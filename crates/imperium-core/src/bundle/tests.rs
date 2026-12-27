@@ -567,13 +567,14 @@ fn publish_entries(world: &World, entries: &[Entry]) -> Result<BundleFile, Bundl
 #[test]
 fn l36_an_entry_of_no_kind_or_an_unknown_one_fails_and_leaves_no_file() {
     let world = World::new(Session::default());
-    for kind in [None, Some("pack")] {
+    for kind in [None, Some("other")] {
         let entries = [
             Entry::new(MANIFEST, TEXT, b"{}".to_vec()),
             Entry {
                 name: "extra.dat".into(),
                 kind,
                 bytes: b"harmless".to_vec(),
+                pack: None,
             },
         ];
         let refused = publish_entries(&world, &entries).unwrap_err();
@@ -1011,4 +1012,179 @@ fn a_refused_import_leaves_no_session() {
     });
     assert!(refused.is_err());
     assert_eq!(count(), before);
+}
+
+/// A repository in the session's project folder with one commit, and checkpoint records.
+struct Repo<'a>(&'a World);
+
+impl<'a> Repo<'a> {
+    fn new(world: &'a World, committed: &[(&str, &[u8])]) -> Self {
+        let repo = Repo(world);
+        repo.git(&["init", "--quiet"]);
+        repo.write(committed);
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "--quiet", "--allow-empty", "-m", "start"]);
+        repo
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let dir = self.0.project.path();
+        let mut git = crate::safe_git::command(dir);
+        git.args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args);
+        crate::safe_git::text(&crate::safe_git::run(&mut git).unwrap())
+    }
+
+    fn write(&self, files: &[(&str, &[u8])]) {
+        for (name, bytes) in files {
+            std::fs::write(self.0.project.path().join(name), bytes).unwrap();
+        }
+    }
+
+    /// Records checkpoint `number` with `files` added over HEAD.
+    fn checkpoint(&self, number: u32, files: &[(&str, &[u8])]) -> String {
+        self.write(files);
+        self.git(&["add", "-A"]);
+        let tree = self.git(&["write-tree"]);
+        let commit = self.git(&["commit-tree", &tree, "-p", "HEAD", "-m", "checkpoint"]);
+        self.git(&["reset", "--quiet", "--hard", "HEAD"]);
+        let reference = format!("refs/imperium/checkpoints/{ID}/{number}");
+        self.git(&["update-ref", &reference, &commit]);
+        let records = crate::checkpoints::records_dir(self.0.state.data_dir(), ID);
+        std::fs::create_dir_all(&records).unwrap();
+        let root = self.0.project.path().to_string_lossy().into_owned();
+        let record = json!({
+            "number": number, "at_unix_ms": 1, "kind": "turn", "prompt": "",
+            "repos": [{"root": root, "commit": commit, "reference": reference}],
+        });
+        std::fs::write(records.join(format!("{number}.json")), record.to_string()).unwrap();
+        commit
+    }
+}
+
+fn with_checkpoints(accepted: &[u32]) -> SessionBundleParams {
+    SessionBundleParams {
+        include_checkpoints: true,
+        checkpoints: accepted.to_vec(),
+        ..params()
+    }
+}
+
+fn entry_named(made: &SessionBundleResult, name: &str) -> Option<Vec<u8>> {
+    unzip(made)
+        .into_iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, bytes)| bytes)
+}
+
+fn reason_of(report: &RedactionReport, name: &str) -> String {
+    report
+        .artefacts
+        .iter()
+        .find(|line| line.name == name)
+        .and_then(|line| line.reason.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn l13_l14_l17_a_checkpoint_with_a_secret_is_left_out_and_the_file_named() {
+    let world = World::new(Session::default());
+    let repo = Repo::new(&world, &[("kept.txt", b"kept")]);
+    let token = github_token();
+    repo.checkpoint(1, &[(".env", format!("KEY={SECRET}").as_bytes())]);
+    repo.checkpoint(2, &[("kept.txt", token.as_bytes())]);
+    repo.checkpoint(3, &[(token.as_str(), b"x")]);
+    let params = with_checkpoints(&[]);
+    let report = world.preview(&params);
+    assert!(reason_of(&report, "checkpoints/1-0").starts_with(".env: "));
+    assert!(reason_of(&report, "checkpoints/2-0").starts_with("kept.txt: "));
+    assert!(reason_of(&report, "checkpoints/3-0").contains("file's name"));
+    assert!(reason_of(&report, "checkpoints").contains("every checkpoint was left out"));
+    let made = world.state.bundle_session(&params).unwrap();
+    assert!(entry_named(&made, "checkpoints.pack").is_none());
+    let listing = entry_named(&made, "checkpoints.json").unwrap();
+    assert_absent(&listing, SECRET, "the listing");
+    assert_absent(&listing, &token, "the listing");
+}
+
+#[test]
+fn l15_the_pack_holds_only_what_the_checkpoints_add() {
+    let world = World::new(Session::default());
+    let token = github_token();
+    let repo = Repo::new(&world, &[("old.txt", token.as_bytes())]);
+    repo.git(&["rm", "--quiet", "old.txt"]);
+    repo.git(&["commit", "--quiet", "-m", "removed"]);
+    let commit = repo.checkpoint(1, &[("new.txt", b"new")]);
+    let made = world.bundle(&with_checkpoints(&[])).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let pack = out.path().join("checkpoints.pack");
+    std::fs::write(&pack, entry_named(&made, "checkpoints.pack").unwrap()).unwrap();
+    let header = crate::pack_scan::header(&pack).unwrap();
+    assert_eq!(header.prerequisites, [repo.git(&["rev-parse", "HEAD"])]);
+    assert_eq!(header.heads[0].0, commit);
+    let listed = repo.git(&["rev-list", "--objects", &commit, "^HEAD"]);
+    // The commit, its tree and the new file: nothing of the history before.
+    assert_eq!(listed.lines().count(), 3, "{listed}");
+}
+
+#[test]
+fn l16_a_binary_file_needs_the_opt_in_and_a_known_value_still_leaves_it_out() {
+    let world = World::new(Session::default());
+    let repo = Repo::new(&world, &[]);
+    repo.checkpoint(1, &[("plain.bin", b"\0\x01")]);
+    repo.checkpoint(2, &[("held.bin", format!("\0{SECRET}").as_bytes())]);
+    let report = world.preview(&with_checkpoints(&[]));
+    assert!(reason_of(&report, "checkpoints/1-0").contains("binary"));
+    let report = world.preview(&with_checkpoints(&[1, 2]));
+    let lines: Vec<&str> = report.artefacts.iter().map(|a| a.name.as_str()).collect();
+    assert!(lines.contains(&"checkpoints/1-0/plain.bin"), "{lines:?}");
+    assert!(reason_of(&report, "checkpoints/2-0").contains("secret"));
+}
+
+#[test]
+fn a_changed_selection_or_a_new_checkpoint_needs_a_new_preview() {
+    let world = World::new(Session::default());
+    let repo = Repo::new(&world, &[]);
+    assert!(reason_of(&world.preview(&with_checkpoints(&[])), "checkpoints").contains("no check"));
+    repo.checkpoint(1, &[("a.txt", b"a")]);
+    let refused = |params: &SessionBundleParams| {
+        matches!(
+            world.state.bundle_session(params),
+            Err(BundleError::NotPreviewed)
+        )
+    };
+    assert!(refused(&with_checkpoints(&[])));
+    world.preview(&with_checkpoints(&[]));
+    assert!(refused(&with_checkpoints(&[1])));
+    repo.checkpoint(2, &[("b.txt", b"b")]);
+    assert!(refused(&with_checkpoints(&[])));
+}
+
+#[test]
+fn l37_the_final_scan_reads_the_pack_itself() {
+    let world = World::new(Session::default());
+    let repo = Repo::new(&world, &[]);
+    repo.checkpoint(1, &[(".env", SECRET.as_bytes())]);
+    // The look before packing is skipped: the pack is made straight from the ref.
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("checkpoints.pack");
+    let reference = format!("refs/imperium/checkpoints/{ID}/1");
+    repo.git(&[
+        "bundle",
+        "create",
+        path.to_str().unwrap(),
+        &reference,
+        "^HEAD",
+    ]);
+    let entries = [Entry::pack(pack::PackFile {
+        name: "checkpoints.pack".into(),
+        size: std::fs::metadata(&path).unwrap().len(),
+        sha256: String::new(),
+        path,
+        source: world.project.path().to_path_buf(),
+    })];
+    let refused = publish_entries(&world, &entries).unwrap_err();
+    assert!(matches!(refused, BundleError::FinalScan(_)), "{refused}");
+    world.assert_no_file();
 }

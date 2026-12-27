@@ -40,7 +40,11 @@
 //!   already allow (`session.review_commit`, `session.review_pull_request` with `confirmed`), and the
 //!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`, and the Schedules panel's
 //!   `schedules.list`, `history`, `create`, `update`, `enable`, `delete`, `approve`, `stop` and
-//!   `kill_switch`, so that what it makes and approves is the user's own);
+//!   `kill_switch`, so that what it makes and approves is the user's own),
+//! - handing a session to another of the user's computers and back (the `handover.*` calls the
+//!   user makes; never the calls between the two daemons);
+//! - sharing a session (`session.bundle`), importing one (`session.import`) and forking an
+//!   imported one (`session.branch`);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
 //! - the file pane's reads (`files.roots`, `files.read`, `files.list`, and `files.locate` and
 //!   `files.stat`, which also place the links of a transcript, and `files.baseline`, the earlier text shown before a guarded save), which the daemon answers only to
@@ -77,10 +81,17 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 150] = [
+const METHODS: [&str; 160] = [
     "remote.enable",
     "remote.disable",
     "phone.revoke",
+    "handover.preview",
+    "handover.start",
+    "handover.status",
+    "handover.bring_back",
+    "handover.close",
+    "handover.branch_here",
+    "handover.decide",
     "voice.consent_grant",
     "runtime.whisper_install",
     "runtime.whisper_update",
@@ -137,6 +148,9 @@ const METHODS: [&str; 150] = [
     "environments.agent_note_write",
     "environments.agent_notes_clear",
     "environments.agent_note_decide",
+    "session.bundle",
+    "session.import",
+    "session.branch",
     "session.send",
     "session.builtin",
     "session.agent_resume",
@@ -249,6 +263,10 @@ fn limit(method: &str, params: &Value) -> Duration {
             "session.review_commit"
                 | "session.review_pull_request"
                 | "session.rewind"
+                | "handover.preview"
+                | "handover.start"
+                | "handover.bring_back"
+                | "handover.close"
                 | "mods.install"
                 | "lookup.install"
                 | "plugins.marketplace_add"
@@ -441,6 +459,21 @@ pub(crate) fn attached_to_local(attached: &str, local: &str) -> Result<(), Strin
     } else {
         Err("this window is attached to another imperium-core than the one on this computer's              local socket, and the app makes these calls only to its own: nothing was sent.              Make the change on the computer that daemon runs on"
             .into())
+    }
+}
+
+#[cfg(test)]
+mod handover_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_users_hand_over_calls_are_made() {
+        for method in ["handover.preview", "handover.start", "handover.bring_back"] {
+            assert!(allowed(method, &Value::Null), "{method}");
+        }
+        for method in ["handover.put", "handover.activate", "handover.release"] {
+            assert!(!allowed(method, &Value::Null), "{method}");
+        }
     }
 }
 

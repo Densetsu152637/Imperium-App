@@ -11,7 +11,7 @@ Steps
 | 1 | Open the pane | Settings -> "Phone, servers and API" | Rows "Phone listener address" (`phone.bind`, e.g. 127.0.0.1:7681), "Allow the phone listener on the network" (`phone.allow_lan`) and "Phone address for pairing" (`phone.public_url`, text); no pair button, no device list |
 | 2 | Set the address | Type `127.0.0.1:7681`, Tab | Saved; warn notice "Restart imperium-core to apply daemon settings." with "Restart now" |
 | 3 | Restart | "Restart now" | Daemon restarts; the app reconnects |
-| 4 | Pair | Terminal: `imperium phone pair` | Prints an eight-digit code valid two minutes (and a pairing URI and the TLS fingerprint when the network listener is on) |
+| 4 | Pair | Terminal: `imperium phone pair` | Prints an eight-digit code valid two minutes (and the TLS fingerprint when the network listener is on); the code is for the browser page only |
 | 4a | Pair for away | With remote access on (`imperium phone away on`): `imperium phone pair --qr` | The QR link also carries the relay address, host and a pairing ticket; a phone pairs over the relay or the local network |
 | 5 | On the phone | Open the phone page at `/`, enter the code | Phone shows approvals, activity and running sessions; a one-time code is spent |
 | 6 | Approve from the phone | Trigger a permission request on the desktop (SES-04) | The phone shows Approve and Decline; answering resolves it on the desktop too |
@@ -63,3 +63,6 @@ What changed
 2. "Turn on" shows what the relay sees and the residual risk; nothing changes until it is accepted.
 3. While on, the title bar shows the account email and this computer's fingerprint. Nothing hides it.
 4. Paired phones are listed with their scopes and can be revoked; "Turn off" closes the relay link.
+
+- 2026-12-27 PT/4: the code pairs the browser page only; the app needs `--qr`. Not walked.
+- 2026-12-27 A server's operator pairs from the server's shell: `imperium server phone-pair` (also `phone-list`, `phone-unpair`), after `phone.bind` is set in the server's configuration file. Not walked.

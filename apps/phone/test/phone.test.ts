@@ -6,7 +6,7 @@ import type { AgentEvent, ApprovalInfo, Notification, SessionSummary } from "@im
 
 import type { ComputerView, LinkStatus } from "../src/bridge/native.ts";
 import { followSession } from "../src/state/follow.ts";
-import { INITIAL, reducePhone, selectedComputer, waiting, type PhoneAction, type PhoneState } from "../src/state/phone.ts";
+import { INITIAL, reducePhone, runsOn, selectedComputer, waiting, type ComputerState, type PhoneAction, type PhoneState } from "../src/state/phone.ts";
 
 const view = (id: string, status: LinkStatus = "connected"): ComputerView => ({ id, name: id, address: `wss://${id}/rpc`, status });
 const approval = (id: number): ApprovalInfo => ({ id, kind: "push", summary: `request ${id}`, requested_at: "2026-12-22T00:00:00Z" });
@@ -139,4 +139,13 @@ test("a followed session applies early events after its history, and stops when 
   send("s", "d");
   const transcript = seen.at(-1)!.entries.map((entry) => (entry.kind === "assistant" ? entry.text : entry.kind));
   assert.deepEqual(transcript, ["abc"]);
+});
+
+test("a session handed to a server joins the paired computer that runs its lineage", () => {
+  const session = (away: boolean) => ({ session_id: "s1", away: away ? { computer: "server", state: "active" } : null }) as unknown as SessionSummary;
+  const computer = (id: string, sessions: SessionSummary[]) => ({ view: view(id), sessions }) as unknown as ComputerState;
+  assert.equal(runsOn([computer("pc", [session(true)]), computer("server", [session(false)])], "pc", session(true))?.view.id, "server");
+  // Nothing is guessed when no paired computer runs it, or it never left.
+  assert.equal(runsOn([computer("pc", [session(true)])], "pc", session(true)), null);
+  assert.equal(runsOn([computer("server", [session(false)])], "pc", session(false)), null);
 });

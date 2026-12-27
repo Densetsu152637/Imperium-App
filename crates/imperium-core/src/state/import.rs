@@ -67,25 +67,7 @@ impl DaemonState {
         let sessions = self.data_dir().join("sessions");
         std::fs::create_dir_all(&sessions)?;
         let journal = self.journal_path(id);
-        for (name, content) in &bundle.files {
-            let path = match name.split_once('/') {
-                Some(("agents", file)) => imperium_engine::agents_dir(&journal).join(file),
-                Some(("artefacts", file)) => {
-                    crate::attachments::store_dir(self.data_dir(), id).join(file)
-                }
-                _ => match name.as_str() {
-                    "journal.jsonl" => journal.clone(),
-                    "conversation.json" => imperium_engine::messages_path(&journal),
-                    "turns.jsonl" => imperium_engine::turns_path(&journal),
-                    // Nothing else has a place here.
-                    _ => continue,
-                },
-            };
-            if let Some(folder) = path.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            std::fs::write(path, content)?;
-        }
+        self.write_bundle_files(id, bundle)?;
         let title: String = bundle
             .manifest
             .title
@@ -117,6 +99,33 @@ impl DaemonState {
         Ok(())
     }
 
+    /// Writes a checked bundle's files where session `id` keeps them.
+    pub(super) fn write_bundle_files(&self, id: &str, bundle: &Checked) -> std::io::Result<()> {
+        let journal = self.journal_path(id);
+        let packs = crate::bundle::rewind::packs_dir(self.data_dir(), id);
+        for (name, content) in &bundle.files {
+            let path = match name.split_once('/') {
+                Some(("agents", file)) => imperium_engine::agents_dir(&journal).join(file),
+                Some(("artefacts", file)) => {
+                    crate::attachments::store_dir(self.data_dir(), id).join(file)
+                }
+                _ if crate::bundle::rewind::is_pack_entry(name) => packs.join(name),
+                _ => match name.as_str() {
+                    "journal.jsonl" => journal.clone(),
+                    "conversation.json" => imperium_engine::messages_path(&journal),
+                    "turns.jsonl" => imperium_engine::turns_path(&journal),
+                    // Nothing else has a place here.
+                    _ => continue,
+                },
+            };
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::write(path, content)?;
+        }
+        Ok(())
+    }
+
     /// What a failed import wrote.
     fn remove_import(&self, id: &str) {
         let journal = self.journal_path(id);
@@ -131,6 +140,7 @@ impl DaemonState {
         for folder in [
             imperium_engine::agents_dir(&journal),
             crate::attachments::store_dir(self.data_dir(), id),
+            crate::bundle::rewind::packs_dir(self.data_dir(), id),
         ] {
             let _ = std::fs::remove_dir_all(folder);
         }

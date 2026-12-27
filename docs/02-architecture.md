@@ -478,7 +478,7 @@ Core method groups: `session.*`, `agent.*`, `task.*`, `model.*`, `runtime.*`, `t
 | `imperium-ipc`        | Same-user local sockets: Unix domain socket, Windows named pipe (`unsafe` for the pipe's ACL and the pipe client's process handle); the replacement of a saved file by handle (Windows) and the copy of its access list (macOS) |
 | `imperium-limits`     | Cap units for the processes Imperium starts: a Job Object per unit nested under session and total jobs (Windows), a cgroup v2 child of a delegated subtree or rlimits and a tree poll (Linux), a tree poll (macOS); the Linux launcher, and the code-mode worker's cgroup and watchdog; `unsafe` only in its Windows and macOS modules and the Linux inotify registration. Commands (foreground and background `run_command`, scheduled commands, environment runtimes) run in its units; the other spawn sites follow |
 | `imperium-sandbox`    | The core of the throwaway sandbox for headless runs, with no OS backend yet and no caller: a run folder (workspace copy, empty home and temporary folder, lock and stale-run sweep), the link-safe workspace copy and its manifest, result extraction (changes, refusals, apply with conflict detection, unified diff), the workspace and read-grant checks, the clean environment, the disk cap's size poll, and the `Backend` trait; no `unsafe` |
-| `imperium-phone-link` | The phone's link to a computer: the `Transport` trait, TLS 1.3 transports (`PinnedTls` trusts one SPKI SHA-256 and verifies the handshake signature; `SystemTls` uses the platform verifier for `*.ts.net`), device credentials, `system.handshake` with protocol-skew handling, reconnection with capped jittered backoff (network failures, timeouts and HTTP 408 or 429 are retried; any handshake-signature failure, other HTTP 4xx answers and refused tokens are not), pairing (the `imperium-pair:v1` URI, and `PinnedTls::pair`: `POST /pair` over the pinned connection for the device token), and an in-memory fake transport; no daemon or Tauri dependency outside its tests. On Android the app must initialise `rustls-platform-verifier` through JNI (and ship its Kotlin component) before the first `SystemTls` connect, or the verifier panics (implemented) |
+| `imperium-phone-link` | The phone's link to a computer: the `Transport` trait, TLS 1.3 transports (`PinnedTls` trusts one SPKI SHA-256 and verifies the handshake signature; `SystemTls` uses the platform verifier for `*.ts.net`), device credentials, `system.handshake` with protocol-skew handling, reconnection with capped jittered backoff (network failures, timeouts and HTTP 408 or 429 are retried; any handshake-signature failure, other HTTP 4xx answers and refused tokens are not), pairing by Noise keys (the version 2 link and `NoiseTransport`; the pinned TLS transports also serve devices paired earlier for a token), and an in-memory fake transport; no daemon or Tauri dependency outside its tests. On Android the app must initialise `rustls-platform-verifier` through JNI (and ship its Kotlin component) before the first `SystemTls` connect, or the verifier panics (implemented) |
 | `imperium-phone-harness` | Test binary, not shipped: a daemon state in a temporary data folder with a TLS phone listener, a printed pairing URI and one queued approval; exits 0 approved, 1 denied, 2 timed out, 3 when the harness itself fails (implemented) |
 | `imperium-protocol`   | Wire types, method/event definitions, TS export                        |
 | `imperium-engine`     | Agent engine library: sessions, agent loop, delegation, task graph, event bus |
@@ -656,6 +656,24 @@ in the bundle sets a folder, environment, harness or permission mode. The sessio
 to, unarchived or branched, is not resumed, and is left out of search unless `--searchable` was
 given. Signatures are not checked yet: every import is labelled unsigned.
 
+An imported session is read-only, but `session.branch` with an `environment_id`
+(`imperium session fork <id> --environment <name>`) forks it. Only the user may. A new session is made as
+`session.create` makes one, then the imported conversation is seeded into it: the fork's folders,
+permission mode, model and harness come from the environment and the user's settings. Instructions,
+loaded skills, plugins and tools, permission requests, questions, subagent events, tool calls nothing
+answered and an unfinished last turn are left out. A point before the last compaction is refused.
+
+A fork can also take the bundle's checkpoint packs, so it can be rewound to them. The user picks a
+folder for each repository of the bundle (`checkpoint_repositories` on `session.branch`, a list in
+repository order with `null` to skip; the CLI's `--checkpoint-repository`). Each must be the top
+folder of a repository the fork works in. Every picked pack is checked before anything is written:
+it may name only the source session's checkpoint refs, its prerequisites must be in the repository,
+and it is unpacked with object checks into a scratch repository. It is then fetched into
+`refs/imperium/imported/<bundle hash>/<n>`; HEAD, the index and the branches do not change. The
+checkpoints appear as `rewind` checkpoints without a conversation. Deleting the fork deletes those
+refs, unless another fork of the same bundle records them. A repository without a folder, and a
+bundle without a pack, fork with a notice that rewinding is unavailable.
+
 ### Session bundles
 
 `session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP
@@ -702,3 +720,35 @@ per value, `group` being `<name>\t<text>` and `charged_micro` the amount. It is 
 seconds, answers the local caps with an `unavailable` row when the gateway cannot be reached, adds
 a `gap` row when this computer's records of the month and the gateway's differ by more than 2%, and
 is refused (`-32005`) to a paired phone.
+
+
+#### Checkpoint packs
+
+`include_checkpoints` adds the session's checkpoints as thin git bundles, one a repository
+(`checkpoints.pack`, then `checkpoints-<n>.pack`), and `checkpoints.json`: for each included
+checkpoint its number, repository index and prerequisite commit, and for each left-out one the
+file and reason. Every recorded parent is a prerequisite, so no earlier history ships; a
+repository without commits ships the whole tree.
+
+- A checkpoint is left out whole when a file, a file's name or its commit message holds a secret,
+  including one that only looks like a secret (it cannot be kept). One with a binary file (a NUL
+  in the first 8 KiB, or not UTF-8) is left out unless its number is in `checkpoints`, and even
+  then a known secret found in the bytes leaves it out.
+- The preview lists each checkpoint and its files among `artefacts`, under `checkpoints/`, and
+  says why there is no pack. The choice and the recorded checkpoints are part of what was
+  previewed.
+- The final scan reads each pack as written (`pack` in its table) with the wire snapshot's scan.
+- A bundle with a pack holds at most 2 GiB; without one, 256 MiB. Importing a pack is not built
+  yet, and the importer's size limit is still 256 MiB.
+
+## Who may run a handed-over session
+
+`imperium-core::handover` holds the ownership record of a session moved to another computer: the states
+of both sides, the epoch that refuses older messages, tombstones, and the marker that tells a restored
+data folder. A record that cannot be read freezes the session. A record is written and flushed before
+the message that depends on it. While a session is not `here`, the daemon refuses every call that
+adds to it, changes it or removes it (`handover.*` excepted), pull request wake-ups and the idle
+archive. The marker's second copy is in the secret store, else in `handover.marker_file`. When the
+two copies differ at start, each session with a record waits until `handover.decide` `keep` (or
+`all`) continues it as a branch. Starting a hand-over needs the cargo feature `handover`; the
+transport between the computers is not built.

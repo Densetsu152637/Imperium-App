@@ -513,7 +513,7 @@ impl Agent {
 
     /// [`fit_to`](Self::fit_to) that also compacts when the conversation reaches `trigger`
     /// tokens, whether or not it is over the budget (mid-turn compaction).
-    pub(super) async fn fit_with(
+    pub(crate) async fn fit_with(
         &mut self,
         target: &ResolvedModel,
         force: bool,

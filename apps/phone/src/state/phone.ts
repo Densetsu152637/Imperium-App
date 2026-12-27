@@ -66,6 +66,17 @@ const fresh = (view: ComputerView): ComputerState => ({
 export const waiting = (computer: ComputerState): ApprovalItem[] => computer.approvals.filter((approval) => approval.closed === undefined);
 
 /** The computer the app shows. */
+/**
+ * The paired computer that runs a session `own` has handed away: the one listing the same lineage
+ * (the session id, kept by a hand-over) as its own. `null` when none does, so nothing is guessed.
+ */
+export const runsOn = (computers: ComputerState[], own: string, session: SessionSummary): ComputerState | null =>
+  session.away
+    ? (computers.find(
+        (computer) => computer.view.id !== own && computer.sessions?.some((other) => other.session_id === session.session_id && !other.away),
+      ) ?? null)
+    : null;
+
 export const selectedComputer = (state: PhoneState): ComputerState | null =>
   state.computers?.find(({ view }) => view.id === state.selected) ?? null;
 

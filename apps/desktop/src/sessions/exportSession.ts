@@ -59,6 +59,20 @@ export async function saveExport(result: SessionExportResult, confirmWarning?: C
   return true;
 }
 
+/** Saves a fetched session bundle where the user says, as `saveExport` does. False when cancelled. */
+export async function saveBytes(filename: string, bytes: Uint8Array): Promise<boolean> {
+  if (isTauri()) return invoke<boolean>("save_export", { filename, contents: "", warning: null, bytes: Array.from(bytes) });
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/zip" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
 /**
  * Saves a small JSON file the app made itself (a layout preset, src/layout/presets.ts) through the
  * same save dialog or download as an export, with no warning to confirm. False when cancelled.

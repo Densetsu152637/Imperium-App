@@ -26,7 +26,7 @@ pub(super) async fn local_user(
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{
     Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
-    ConfigProposals, ConfigProposalsResult,
+    ConfigProposals, ConfigProposalsResult, TeamJoin, TeamLeave, TeamPull, TeamStatus,
 };
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
 
@@ -236,6 +236,13 @@ impl Connection {
                 // Ways into this machine and settings that widen what agents may do: setting or
                 // unsetting one is the user's own call (`access::USER_ONLY_SETTINGS`, judged on
                 // the decoded key; `workspaces.root`, routed above, is none of them).
+                // Taking hand-overs is the operator's choice in the file alone.
+                if params.key == "handover.accept" {
+                    return Err(ErrorObject::new(
+                        codes::INVALID_PARAMS,
+                        "handover.accept can only be set in this daemon's configuration file",
+                    ));
+                }
                 if super::access::user_only_setting(&params.key) {
                     self.user_only(&format!("change {}", params.key))?;
                 }
@@ -627,8 +634,53 @@ impl Connection {
                 crate::config_changes::undo(&self.state, params.id)
                     .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
             }),
+            TeamJoin::NAME => self.user_only("join a team").and_then(|()| {
+                let params = decode::<TeamJoin>(c.params.take())?;
+                self.team_fetch(c, Some(params.url))
+            }),
+            TeamPull::NAME => self.user_only("pull the team's settings").and_then(|()| {
+                decode::<TeamPull>(c.params.take())?;
+                self.team_fetch(c, None)
+            }),
+            TeamStatus::NAME => call::<TeamStatus>(c.params.take(), |_| {
+                self.user_only("read the team")?;
+                crate::team::status(&crate::team::folders(&self.state)).map_err(refused_params)
+            }),
+            TeamLeave::NAME => call::<TeamLeave>(c.params.take(), |_| {
+                self.user_only("leave the team")?;
+                crate::team::leave(&crate::team::folders(&self.state))
+                    .and_then(|()| crate::team::refresh(&self.state))
+                    .map(|()| Accepted {})
+                    .map_err(refused_params)
+            }),
             _ => return None,
         })
+    }
+
+    /// `team.join` (with a URL) and `team.pull`: git can wait on the network, so it runs off
+    /// the connection.
+    fn team_fetch(
+        &mut self,
+        c: &mut Dispatch<'_>,
+        join: Option<String>,
+    ) -> Result<Value, ErrorObject> {
+        let folders = crate::team::folders(&self.state);
+        let state = Arc::clone(&self.state);
+        *c.later = Some(Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let status = match &join {
+                    Some(url) => crate::team::join(&crate::team::system_git, &folders, url),
+                    None => crate::team::pull(&crate::team::system_git, &folders),
+                }?;
+                crate::team::refresh(&state)?;
+                Ok::<_, String>(status)
+            })
+            .await
+            .map_err(|error| refused_params(error.to_string()))?
+            .map(|status| to_value(&status))
+            .map_err(refused_params)
+        }));
+        Ok(Value::Null)
     }
 
     /// `plugins.approve`: refused at once over anything but the local socket or for a name that

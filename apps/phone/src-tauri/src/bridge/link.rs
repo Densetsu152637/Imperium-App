@@ -217,6 +217,45 @@ impl LinkTask {
     }
 }
 
+/// How long `session.agent_ask` waits: just above the `timeout_s` the app asks for.
+const ASK_LIMIT: Duration = Duration::from_secs(130);
+
+/// `session.agent_ask` waits for a model, far longer than the link's calls, which run one at a
+/// time: it has a short connection of its own, so approvals and notifications are not held up.
+pub(super) async fn ask(shared: &Shared, id: &str, params: Value) -> Result<Value, BridgeError> {
+    let computer = shared
+        .registry()
+        .computers
+        .all()
+        .iter()
+        .find(|computer| computer.id == id)
+        .cloned()
+        .ok_or_else(BridgeError::unknown_computer)?;
+    let transport = shared.dialer.transport(&computer)?;
+    let token = shared
+        .credentials
+        .load(id)
+        .map_err(|error| LinkError::Credential(error.0))?
+        .ok_or(LinkError::NotPaired)?;
+    let mut connection = timeout(
+        CONNECT_LIMIT,
+        Connection::open(&*transport, &token, client()),
+    )
+    .await
+    .unwrap_or(Err(LinkError::Timeout))?;
+    let answer = timeout(
+        ASK_LIMIT,
+        connection.call_value("session.agent_ask", params),
+    )
+    .await
+    .unwrap_or(Err(LinkError::Timeout));
+    match answer {
+        Ok(value) => Ok(clean_value(value, &token)),
+        Err(error @ LinkError::Rpc(_)) => Err(clean_error(BridgeError::from(error), &token)),
+        Err(_) => Err(BridgeError::offline()),
+    }
+}
+
 /// Makes one call and answers it. An error means the connection cannot be used any more.
 async fn call(
     connection: &mut Connection,

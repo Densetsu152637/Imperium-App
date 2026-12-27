@@ -2,7 +2,7 @@
 //! It sets the phone's trust anchor, so each refusal is its own case.
 
 use imperium_phone_link::{
-    PairAddress, PairTransport, PairTrust, PairUri, PairUriError, PairingUri, RelayOffer, SpkiPin,
+    PairAddress, PairTransport, PairTrust, PairUri, PairUriError, RelayOffer, SpkiPin,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -102,9 +102,7 @@ fn other_versions_and_other_text_are_refused() {
         "imperium-pair:v1?host=pc&port=9443&code={CODE}&spki={}",
         pin()
     );
-    assert!(PairingUri::parse(&older).is_ok());
     assert_eq!(refusal(&older), PairUriError::UnknownVersion);
-    assert!(PairingUri::parse(&pinned("wss://pc.example/rpc", &pin())).is_err());
 }
 
 #[test]

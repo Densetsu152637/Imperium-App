@@ -26,6 +26,8 @@ impl DaemonState {
 
     /// Replaces the settings snapshot, such as after the app saved model settings.
     pub(crate) fn replace_settings(&self, mut settings: Settings) {
+        // The team layer goes over whatever the files gave.
+        imperium_config::apply_team_file(self.paths.config_dir(), &mut settings);
         self.resolve_isolation(&mut settings);
         protect_extension_dirs(&self.paths, &settings);
         // The user's permission lists apply to running sessions from their next call.

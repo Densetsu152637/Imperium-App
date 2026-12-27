@@ -222,6 +222,9 @@ pub(super) const REMOTE_USER_METHODS: &[&str] = &[
     "handover.unreturned",
 ];
 
+/// On a server, pairing, listing and unpairing phones are the operator's, from its own shell.
+const OPERATOR_PHONE_METHODS: &[&str] = &["phone.pair", "phone.devices", "phone.revoke"];
+
 /// What a refused caller is told to do instead.
 const USE_YOUR_OWN: &str = "run the `imperium` command from your own terminal, or use the \
      desktop app";
@@ -231,7 +234,12 @@ impl Connection {
     /// [`REMOTE_USER_METHODS`]), applied before its params are read. Other methods pass.
     pub(super) fn method_gate(&self, method: &str) -> Result<(), ErrorObject> {
         let what = format!("call {method}");
-        if USER_ONLY_METHODS.contains(&method) {
+        // Nobody is "the user" on a server: its operator settles hand-overs from its own shell.
+        if (method == "handover.decide" || OPERATOR_PHONE_METHODS.contains(&method))
+            && self.on_server()
+        {
+            self.operator_gate()
+        } else if USER_ONLY_METHODS.contains(&method) {
             self.user_only(&what)
         } else if WIDENING_METHODS.contains(&method) {
             self.user_only_widening(false, &what)
@@ -239,6 +247,32 @@ impl Connection {
             self.bundle_gate(&what)
         } else {
             Ok(())
+        }
+    }
+
+    /// `handover.decide` on a server: the operator's local or SSH shell, never a remote token, a
+    /// phone, a forwarded socket or a process an agent ran.
+    fn operator_gate(&self) -> Result<(), ErrorObject> {
+        let operator = self.allowed.is_none()
+            && !self.remote_tls
+            && self
+                .peer
+                .is_some_and(|(pid, at)| crate::peer::may_operate(pid, at));
+        if operator {
+            Ok(())
+        } else {
+            Err(forbidden(
+                "only this server's operator, in the server's own shell, may do this",
+            ))
+        }
+    }
+
+    /// The user's own call, or on a server its operator's.
+    fn owner_or_operator(&self, what: &str) -> Result<(), ErrorObject> {
+        if self.on_server() {
+            self.operator_gate()
+        } else {
+            self.user_only(what)
         }
     }
 
@@ -263,7 +297,14 @@ impl Connection {
                     .and_then(|params| params.remove("noise"))
                     == Some(Value::Bool(true));
                 call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
-                    self.user_only("pair a phone")?;
+                    self.owner_or_operator("pair a phone")?;
+                    if self.on_server() && self.state.settings().phone.bind.is_none() {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "the phone listener is off: set phone.bind in the server's \
+                             configuration file",
+                        ));
+                    }
                     let scopes = crate::phone::pairing_scopes(params.scopes.as_deref())
                         .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
                     if !noise && !crate::phone::code_may_grant(&scopes) {
@@ -310,14 +351,14 @@ impl Connection {
                 })
             }
             PhoneDevices::NAME => call::<PhoneDevices>(c.params.take(), |_: PhoneDevicesParams| {
-                self.user_only("list the paired phones")?;
+                self.owner_or_operator("list the paired phones")?;
                 Ok(PhoneDevicesResult {
                     devices: self.state.devices().list(),
                 })
             }),
             PhoneRevoke::NAME => {
                 call::<PhoneRevoke>(c.params.take(), |params: PhoneRevokeParams| {
-                    self.user_only("unpair a phone")?;
+                    self.owner_or_operator("unpair a phone")?;
                     let found = self
                         .state
                         .devices()

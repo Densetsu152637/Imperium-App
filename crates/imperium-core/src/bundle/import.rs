@@ -29,6 +29,15 @@ pub(crate) struct Checked {
 
 /// Reads and checks the bundle at `path`. No message quotes the bundle's content.
 pub(crate) fn read(path: &Path) -> Result<Checked, String> {
+    let checked = read_within(path, LIMITS)?;
+    if checked.files.contains_key(super::SINCE) {
+        return Err("the bundle holds only part of a session".into());
+    }
+    Ok(checked)
+}
+
+/// [`read`], also taking the `since` form, for the computer that holds its base.
+pub(crate) fn read_returned(path: &Path) -> Result<Checked, String> {
     read_within(path, LIMITS)
 }
 
@@ -195,7 +204,7 @@ fn records(bytes: &[u8], most: usize) -> Result<Vec<Record>, String> {
     Ok(records)
 }
 
-/// Only the names the builder writes: the four files, and one level of `agents/` and
+/// Only the names the builder writes: the five files at the top, and one level of `agents/` and
 /// `artefacts/`, each a name that is safe as a file on every system.
 fn check_name(name: &str) -> Result<(), String> {
     let fine = match name.split_once('/') {

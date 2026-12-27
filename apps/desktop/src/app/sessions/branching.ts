@@ -13,7 +13,7 @@ import type {
   SessionSummary,
 } from "@imperium/protocol";
 import { applyEvent, newSession, type DaemonClient } from "@imperium/client";
-import { isAttachedDaemon } from "../../daemon/userCall";
+import { isAttachedDaemon, wideningCaller } from "../../daemon/userCall";
 
 import { sessionOptions } from "../migrateProjects";
 import { errorMessage } from "../useFailures";
@@ -64,6 +64,24 @@ export const branchFrom = (ctx: SessionCtx) => (at: number) => {
     // Branched at a message of the user's: it comes back to the composer to edit.
     if (made.prompt) ctx.setPrefill({ sessionId: made.session_id, text: made.prompt, nonce: Date.now() });
   })().catch(ctx.fail("Could not branch the session"));
+};
+
+/** Forks an imported session into an environment the user chose, and opens the fork. */
+export const forkImported = (ctx: SessionCtx) => async (sessionId: string, environmentId: string, repositories: (string | null)[] = []) => {
+  const { client } = ctx;
+  const source = ctx.sessionsRef.current[sessionId];
+  if (!client || !source) throw notConnected();
+  const params: SessionBranchParams = { session_id: sessionId, environment_id: environmentId, worktree: false };
+  // `checkpoint_repositories` is not a field of the typed params: the folder for each repository of the bundle's checkpoints.
+  const picked = repositories.some(Boolean) ? { checkpoint_repositories: repositories } : {};
+  const made = await wideningCaller(client).call<SessionBranchResult>("session.branch", { ...params, ...picked });
+  await adoptBranch(
+    ctx,
+    client,
+    { sessionId: made.session_id, from: source.summary, at: 0 },
+    { title: `${source.summary.title} (fork)`, imported_from: undefined, environment_id: environmentId },
+  );
+  ctx.setSelected(made.session_id);
 };
 
 /** Sends one message to a branch of the selected session on each model, and shows the replies side by side. */

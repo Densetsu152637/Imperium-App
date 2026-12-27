@@ -31,6 +31,8 @@ use exports::Exports;
 mod artefacts;
 mod exports;
 pub(crate) mod import;
+mod pack;
+pub(crate) mod rewind;
 #[cfg(test)]
 mod tests;
 
@@ -44,14 +46,27 @@ const PREVIEWS: usize = 32;
 const TEXT: &str = "text";
 const SIGNATURE: &str = "signature";
 const BINARY: &str = "binary";
+const PACK: &str = "pack";
 
 const MANIFEST: &str = "manifest.json";
+
+/// The entry that makes a bundle of the `since` form: it holds only the events after the first
+/// `events` of the bundle whose hash is `base_sha256`.
+pub(crate) const SINCE: &str = "since.json";
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Since {
+    pub(crate) events: u64,
+    pub(crate) base_sha256: String,
+}
 
 /// What a bundle and the folder of bundles may hold.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
     /// All entries of one bundle together, before compression.
     bundle_bytes: u64,
+    /// The same, for a bundle that holds a checkpoint pack.
+    pack_bundle_bytes: u64,
     bundle_entries: usize,
     /// An entry's size over its compressed size. A reader refuses more, as a ZIP bomb.
     ratio: u64,
@@ -64,6 +79,7 @@ pub(crate) struct Limits {
 
 const LIMITS: Limits = Limits {
     bundle_bytes: 256 * 1024 * 1024,
+    pack_bundle_bytes: 2 * 1024 * 1024 * 1024,
     bundle_entries: 10_000,
     ratio: 100,
     folder_bytes: 4 * 1024 * 1024 * 1024,
@@ -76,6 +92,8 @@ const LIMITS: Limits = Limits {
 pub(crate) enum BundleError {
     #[error(transparent)]
     Redaction(#[from] RedactionError),
+    #[error("the checkpoints could not be packed: {0}")]
+    Pack(String),
     #[error(
         "preview the session first (dry_run): it was not previewed with these choices, or it has changed since"
     )]
@@ -114,6 +132,9 @@ pub(crate) enum BundleError {
     Json(#[from] serde_json::Error),
 }
 
+/// What was looked at: the session, and the checkpoints chosen and recorded then.
+type Previewed = (Revision, [u8; 32]);
+
 /// The daemon's state for bundles.
 #[derive(Debug, Default)]
 pub(crate) struct Bundles {
@@ -121,7 +142,7 @@ pub(crate) struct Bundles {
     /// place.
     folder: Mutex<()>,
     /// What was previewed last, newest at the back.
-    previews: Mutex<VecDeque<Revision>>,
+    previews: Mutex<VecDeque<Previewed>>,
 }
 
 impl Bundles {
@@ -129,11 +150,11 @@ impl Bundles {
         self.folder.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn previews(&self) -> MutexGuard<'_, VecDeque<Revision>> {
+    fn previews(&self) -> MutexGuard<'_, VecDeque<Previewed>> {
         self.previews.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn note_preview(&self, revision: Revision) {
+    fn note_preview(&self, revision: Previewed) {
         let mut previews = self.previews();
         previews.retain(|known| *known != revision);
         previews.push_back(revision);
@@ -149,6 +170,8 @@ struct Entry {
     /// `None` is a mistake of the builder's, which the final scan refuses.
     kind: Option<&'static str>,
     bytes: Vec<u8>,
+    /// A checkpoint pack is read from its file instead of `bytes`.
+    pack: Option<pack::PackFile>,
 }
 
 impl Entry {
@@ -157,7 +180,29 @@ impl Entry {
             name: name.into(),
             kind: Some(kind),
             bytes,
+            pack: None,
         }
+    }
+
+    fn pack(file: pack::PackFile) -> Self {
+        Entry {
+            name: file.name.clone(),
+            kind: Some(PACK),
+            bytes: Vec::new(),
+            pack: Some(file),
+        }
+    }
+
+    fn size(&self) -> u64 {
+        self.pack
+            .as_ref()
+            .map_or(self.bytes.len() as u64, |file| file.size)
+    }
+
+    fn sha256(&self) -> String {
+        self.pack
+            .as_ref()
+            .map_or_else(|| sha256(&self.bytes), |file| file.sha256.clone())
     }
 }
 
@@ -169,6 +214,21 @@ impl DaemonState {
         params: &SessionBundleParams,
     ) -> Result<SessionBundleResult, BundleError> {
         bundle(self, params, LIMITS)
+    }
+
+    /// The `since` form of a bundle: what came after `base`. No preview is needed: the caller
+    /// sends it back to the computer the base came from.
+    pub(crate) fn bundle_since(&self, id: &str, base: &Since) -> Result<BundleFile, BundleError> {
+        let options = RedactionOptions::default();
+        let since = usize::try_from(base.events).unwrap_or(usize::MAX);
+        let artefacts = artefacts::collect(self, id, &[], LIMITS.bundle_bytes)?;
+        let (session, scan) = redaction::redact_since(self, id, artefacts, &options, false, since)?;
+        let stem = crate::export::slug(&session.title, id);
+        let created_at = redaction::summary_of(self, id).and_then(|summary| summary.created_at);
+        let extra = Entry::new(SINCE, TEXT, serde_json::to_vec(base)?);
+        let (_, entries) = entries(id, created_at, session, vec![extra])?;
+        let _changing = self.bundles.folder();
+        publish(&self.exports(LIMITS), &scan, &stem, &entries)
     }
 
     /// `session.bundle_read`.
@@ -226,24 +286,53 @@ fn bundle(
     let id = &params.session_id;
     let artefacts = artefacts::collect(state, id, &params.include_binary, limits.bundle_bytes)?;
     let (session, scan) = redaction::redact(state, id, artefacts, &options, params.dry_run)?;
+    // Read once, so what is packed is what the preview is compared with.
+    let checkpoints = match params.include_checkpoints {
+        true => crate::checkpoints::recorded(state.data_dir(), id),
+        false => Vec::new(),
+    };
+    let previewed = (session.revision, pack::digest(params, &checkpoints));
+    let mut session = session;
+    if !params.dry_run {
+        if !state.bundles.previews().contains(&previewed) {
+            return Err(BundleError::NotPreviewed);
+        }
+        if let Some(name) = session.refused.first() {
+            return Err(BundleError::BinarySecret(name.clone()));
+        }
+    }
+    // Its files live until the bundle is written.
+    let mut packed = match params.include_checkpoints {
+        true => Some(pack::build(
+            state,
+            id,
+            &checkpoints,
+            &params.checkpoints,
+            &scan,
+        )?),
+        false => None,
+    };
     if params.dry_run {
-        state.bundles.note_preview(session.revision);
+        if let Some(packed) = &mut packed {
+            session.report.artefacts.append(&mut packed.listing);
+        }
+        state.bundles.note_preview(previewed);
         return Ok(SessionBundleResult {
             report: session.report,
             file: None,
             manifest: None,
         });
     }
-    if !state.bundles.previews().contains(&session.revision) {
-        return Err(BundleError::NotPreviewed);
-    }
-    if let Some(name) = session.refused.first() {
-        return Err(BundleError::BinarySecret(name.clone()));
-    }
-    let report = session.report.clone();
+    let mut report = session.report.clone();
     let stem = crate::export::slug(&session.title, id);
     let created_at = redaction::summary_of(state, id).and_then(|summary| summary.created_at);
-    let (manifest, entries) = entries(id, created_at, session)?;
+    let mut added = Vec::new();
+    if let Some(packed) = &mut packed {
+        added.push(Entry::new(pack::LISTING, TEXT, packed.manifest.clone()));
+        added.extend(packed.files.drain(..).map(Entry::pack));
+        report.artefacts.append(&mut packed.listing);
+    }
+    let (manifest, entries) = entries(id, created_at, session, added)?;
     let _changing = state.bundles.folder();
     let file = publish(&state.exports(limits), &scan, &stem, &entries)?;
     Ok(SessionBundleResult {
@@ -258,6 +347,7 @@ fn entries(
     id: &str,
     created_at: Option<u64>,
     session: RedactedSession,
+    added: Vec<Entry>,
 ) -> Result<(BundleManifest, Vec<Entry>), BundleError> {
     let binary: BTreeSet<&str> = session
         .report
@@ -303,6 +393,8 @@ fn entries(
         entries.push(Entry::new(format!("artefacts/{name}"), kind, bytes));
     }
 
+    entries.extend(added);
+
     let mut redaction = session.report;
     // For the user's eyes only: they name the user's own secrets and quote the session.
     redaction.too_short.clear();
@@ -321,8 +413,8 @@ fn entries(
             .iter()
             .map(|entry| BundleEntry {
                 name: entry.name.clone(),
-                size: entry.bytes.len() as u64,
-                sha256: sha256(&entry.bytes),
+                size: entry.size(),
+                sha256: entry.sha256(),
             })
             .collect(),
         signer: None,
@@ -353,8 +445,13 @@ fn publish(
     entries: &[Entry],
 ) -> Result<BundleFile, BundleError> {
     exports.sweep(SystemTime::now())?;
-    let size = entries.iter().map(|entry| entry.bytes.len() as u64).sum();
-    exports.admit(entries.len(), size)?;
+    let size = entries.iter().map(Entry::size).sum();
+    let limits = exports.limits();
+    let most = match entries.iter().any(|entry| entry.pack.is_some()) {
+        true => limits.pack_bundle_bytes,
+        false => limits.bundle_bytes,
+    };
+    exports.admit(entries.len(), size, most)?;
     let (temporary, name) = exports.start(stem)?;
     write_zip(temporary.path(), entries, &BTreeSet::new())?;
     let dense = over_ratio(temporary.path(), exports.limits().ratio)?;
@@ -378,7 +475,12 @@ fn write_zip(path: &Path, entries: &[Entry], stored: &BTreeSet<String>) -> Resul
         };
         let options = SimpleFileOptions::default().compression_method(method);
         zip.start_file(entry.name.as_str(), options)?;
-        zip.write_all(&entry.bytes)?;
+        match &entry.pack {
+            Some(file) => {
+                std::io::copy(&mut File::open(&file.path)?, &mut zip)?;
+            }
+            None => zip.write_all(&entry.bytes)?,
+        }
     }
     let mut writer = zip.finish()?;
     writer.flush()?;
@@ -411,8 +513,6 @@ fn final_scan(path: &Path, entries: &[Entry], scan: &FinalScan) -> Result<(), Bu
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let name = entry.name()?.into_owned();
-        let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes)?;
         // The name itself may be what holds the secret.
         let shown = || {
             if scan.text_holds_secret(name.as_bytes()) {
@@ -421,10 +521,22 @@ fn final_scan(path: &Path, entries: &[Entry], scan: &FinalScan) -> Result<(), Bu
                 name.clone()
             }
         };
-        let fails = match kinds.get(name.as_str()).copied().flatten() {
+        let kind = kinds.get(name.as_str()).copied().flatten();
+        let mut bytes = Vec::new();
+        if kind != Some(PACK) {
+            entry.read_to_end(&mut bytes)?;
+        }
+        let fails = match kind {
             Some(TEXT) => scan.text_holds_secret(&bytes),
             Some(SIGNATURE) => bytes.len() != 64,
             Some(BINARY) => scan.bytes_hold_secret(&bytes),
+            Some(PACK) => {
+                let packed = entries
+                    .iter()
+                    .find(|known| known.name == name)
+                    .and_then(|known| known.pack.as_ref());
+                packed.is_none_or(|packed| pack::holds_secret(packed, &mut entry, scan))
+            }
             _ => return Err(BundleError::UnknownKind(shown())),
         };
         if fails {

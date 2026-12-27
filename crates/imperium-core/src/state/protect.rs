@@ -373,6 +373,12 @@ mod tests {
         assert!(imperium_policy::permissions::refused_write(
             &note.to_string_lossy()
         ));
+        for team in [
+            paths.config_dir().join(TEAM_FILE),
+            paths.data_dir().join(TEAM_CHECKOUT_DIR),
+        ] {
+            assert!(guarded_stores(&paths).contains(&team), "{}", team.display());
+        }
         for store in guarded_stores(&paths) {
             let inside = store.join("x").to_string_lossy().into_owned();
             assert!(

@@ -155,7 +155,8 @@ pub fn run(
         println!(
             "Type a message. While the agent works, messages queue and run in order; /steer \
              <text> adds a message to the running turn, /queue lists what waits. /context shows \
-             what the model is reading, /model <id> switches models, /effort <low|medium|high|max> \
+             what the model is reading, /model <id> switches models (add --summarize-with-previous to let the hosted model you \
+             leave summarise for a local one), /effort <low|medium|high|max> \
              sets how hard a reasoning model thinks, /mode <ask|default|auto|accept_edits|plan|full> \
              sets how actions are approved, /mode <chat|code> switches between chat and the code harness, /compact summarises older turns, /rewind lists \
              checkpoints and puts files and the conversation back to one, /diff [n] shows what \
@@ -517,6 +518,76 @@ impl Chat {
                         ("set_mode", None, None, None)
                     }
                 };
+                // `/model <id> --summarize-with-previous`: the hosted model being left is asked
+                // for the summary, once.
+                const SUMMARIZE: &str = " --summarize-with-previous";
+                // `/model <id> --confirm <token>`: the token of the preview just shown.
+                const CONFIRM: &str = " --confirm ";
+                let (model, preview_token) = match model {
+                    Some(model) => match model.split_once(CONFIRM) {
+                        Some((model, token)) => (
+                            Some(model.trim_end().to_string()),
+                            Some(token.trim().to_string()),
+                        ),
+                        None => (Some(model), None),
+                    },
+                    None => (None, None),
+                };
+                let summarize_with_previous = model
+                    .as_deref()
+                    .is_some_and(|model| model.ends_with(SUMMARIZE));
+                let model = model.map(|model| {
+                    model
+                        .strip_suffix(SUMMARIZE)
+                        .map_or(model.as_str(), str::trim_end)
+                        .to_string()
+                });
+                // A hosted model picked for a local session is shown first; nothing switches
+                // until the pick is repeated with the preview's token.
+                if action == "set_model" && preview_token.is_none() {
+                    let preview = client
+                        .call::<SessionControl>(SessionControlParams {
+                            session_id: session_id.to_string(),
+                            action: action.into(),
+                            resume_policy: None,
+                            repo: None,
+                            pull_request: None,
+                            model: model.clone(),
+                            effort: None,
+                            permission_mode: None,
+                            pinned: None,
+                            title: None,
+                            harness: None,
+                            mode: None,
+                            summarize_with_previous,
+                            dry_run: true,
+                            preview_token: None,
+                        })
+                        .await;
+                    match preview.map(|result| result.hosted_preview) {
+                        Ok(Some(preview)) => {
+                            let kept = if summarize_with_previous {
+                                SUMMARIZE
+                            } else {
+                                ""
+                            };
+                            println!(
+                                "{}",
+                                describe_preview(
+                                    &preview,
+                                    model.as_deref().unwrap_or_default(),
+                                    kept
+                                )
+                            );
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            println!("{error}");
+                            continue;
+                        }
+                    }
+                }
                 let result = client
                     .call::<SessionControl>(SessionControlParams {
                         session_id: session_id.to_string(),
@@ -532,9 +603,9 @@ impl Chat {
                         title: None,
                         harness,
                         mode: session_mode,
-                        summarize_with_previous: false,
+                        summarize_with_previous,
                         dry_run: false,
-                        preview_token: None,
+                        preview_token,
                     })
                     .await;
                 match result {
@@ -2185,6 +2256,26 @@ fn absolute_folder(path: &str) -> String {
 }
 
 /// One line on an effort change, saying when the model cannot use it.
+/// What `/model` prints before a hosted model reads a local session. The daemon's text is
+/// shown as plain text, without control characters.
+fn describe_preview(
+    preview: &imperium_protocol::methods::HostedPreview,
+    spec: &str,
+    flags: &str,
+) -> String {
+    let plain = |text: &str| text.replace(char::is_control, " ");
+    let mut text = String::from("Before a hosted model reads this local session:\n");
+    for line in &preview.lines {
+        text.push_str(&format!("  {}\n", plain(line)));
+    }
+    text.push_str(&format!(
+        "To use it: /model {}{flags} --confirm {}\nDo nothing to stay local.",
+        plain(spec),
+        plain(&preview.token)
+    ));
+    text
+}
+
 fn describe_effort(effort: &str, sent: Option<&str>, reasoning: bool) -> String {
     if reasoning {
         match sent {
@@ -2905,6 +2996,15 @@ mod tests {
         assert!(describe_mode("plan").contains("refused"));
         assert!(describe_effort("max", None, true).ends_with("max."));
         assert!(describe_effort("medium", Some("high"), true).ends_with("is sent high."));
+        let preview = imperium_protocol::methods::HostedPreview {
+            token: "t1".into(),
+            provider: "cloudy".into(),
+            model: "big".into(),
+            lines: vec!["Provider cloudy\u{1b}[31m, model big.".into()],
+        };
+        let shown = describe_preview(&preview, "cloudy:big", "");
+        assert!(!shown.contains('\u{1b}'));
+        assert!(shown.contains("/model cloudy:big --confirm t1"));
         assert!(describe_effort("low", None, false).contains("cannot reason"));
         assert_eq!(control_command("tell me about /model x"), None);
     }

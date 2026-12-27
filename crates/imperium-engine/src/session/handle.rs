@@ -209,6 +209,11 @@ impl Session {
         &self.id
     }
 
+    /// How many events the session has recorded.
+    pub fn recorded_events(&self) -> usize {
+        self.emitter.event_count()
+    }
+
     /// The root agent's model spec, or `None` while the session waits for one.
     pub fn model(&self) -> Option<String> {
         lock(&self.model).clone()
@@ -223,10 +228,32 @@ impl Session {
     /// switch is journalled (`model_changed`), so a resumed session keeps it. A session started
     /// without a model takes this one, and messages that waited for it run.
     pub async fn set_model(&self, model: ResolvedModel) -> Result<ContextFit, SwitchError> {
+        self.switch_model(model, false).await
+    }
+
+    /// Like [`set_model`](Self::set_model), but the model switched from first summarises the
+    /// conversation: only for a user who asked for that in this call.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_model`](Self::set_model), or when no summary was written.
+    pub async fn set_model_summarizing(
+        &self,
+        model: ResolvedModel,
+    ) -> Result<ContextFit, SwitchError> {
+        self.switch_model(model, true).await
+    }
+
+    async fn switch_model(
+        &self,
+        model: ResolvedModel,
+        summarize_with_previous: bool,
+    ) -> Result<ContextFit, SwitchError> {
         let (reply, answer) = oneshot::channel();
         self.commands
             .send(Command::SetModel {
                 model: Box::new(model),
+                summarize_with_previous,
                 reply,
             })
             .map_err(|_| SwitchError::Closed)?;
@@ -263,6 +290,14 @@ impl Session {
         &self,
         model: ResolvedModel,
     ) -> Result<oneshot::Receiver<()>, SwitchError> {
+        if let Some(running) = self
+            .shared
+            .0
+            .get()
+            .and_then(|shared| shared.hosted_subagent_in_the_way(&model))
+        {
+            return Err(SwitchError::HostedSubagent(running));
+        }
         let (applied, answer) = oneshot::channel();
         self.controls.set_next_model((model, applied));
         self.commands
@@ -436,6 +471,12 @@ impl Session {
     /// Sets the journal's active segment aside whenever it holds `bytes`.
     pub fn rotate_journal(&self, bytes: u64) {
         self.emitter.rotate_journal(bytes);
+    }
+
+    /// Gives the request filter the daemon's secrets, before the first turn. For the daemon
+    /// only.
+    pub fn set_hosted_secrets(&self, secrets: Arc<dyn crate::HostedSecrets>) {
+        let _ = self.controls.hosted.secrets.set(secrets);
     }
 
     /// Installs what lets the session's unattended turns give way. For the daemon only.

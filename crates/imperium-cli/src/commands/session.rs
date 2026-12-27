@@ -1,7 +1,7 @@
 //! `imperium session`: manage sessions and prepare approvals.
 
 use clap::Subcommand;
-use imperium_protocol::methods::SessionBundleParams;
+use imperium_protocol::methods::{HandoverParams, SessionBundleParams};
 
 use std::path::PathBuf;
 
@@ -84,6 +84,19 @@ pub(crate) enum SessionCommand {
         #[arg(long)]
         searchable: bool,
     },
+    /// Start a new session from an imported one, with the environment's folders, permissions
+    /// and model. The imported session stays read-only.
+    Fork {
+        session_id: String,
+        /// Environment to fork into, by name or id.
+        #[arg(long)]
+        environment: String,
+        /// Folder for the checkpoints of the bundle's next repository, once per repository in
+        /// order; `-` skips one. It must be the top folder of one of the environment's
+        /// repositories. Without it, the fork cannot be rewound to the bundle's checkpoints.
+        #[arg(long = "checkpoint-repository", value_name = "PATH")]
+        checkpoint_repositories: Vec<String>,
+    },
     /// Hand a session over to another computer connected with `imperium remote connect`.
     ContinueOn {
         /// Name of the remote.
@@ -140,46 +153,56 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             sign,
             include_checkpoints,
             checkpoints,
-        } if sign || include_checkpoints || !checkpoints.is_empty() => {
-            let _ = (
-                session_id,
+        } => {
+            if sign {
+                return super::not_available("session bundle --sign");
+            }
+            session::bundle::run(
+                SessionBundleParams {
+                    session_id,
+                    dry_run: false,
+                    include_memory,
+                    include_personal,
+                    include_binary,
+                    keep,
+                    sign: false,
+                    // Opting a checkpoint in means checkpoints are wanted.
+                    include_checkpoints: include_checkpoints || !checkpoints.is_empty(),
+                    checkpoints,
+                },
                 output,
                 yes,
-                include_binary,
-                include_memory,
-                include_personal,
-                keep,
-            );
-            super::not_available("session bundle --sign or --checkpoint")
+            )
         }
-        SessionCommand::Bundle {
-            session_id,
-            output,
-            yes,
-            include_binary,
-            include_memory,
-            include_personal,
-            keep,
-            ..
-        } => session::bundle::run(
-            SessionBundleParams {
-                session_id,
-                dry_run: false,
-                include_memory,
-                include_personal,
-                include_binary,
-                keep,
-                sign: false,
-                include_checkpoints: false,
-                checkpoints: Vec::new(),
-            },
-            output,
-            yes,
-        ),
         SessionCommand::Import { file, searchable } => session::import(&file, searchable),
-        SessionCommand::ContinueOn { .. } | SessionCommand::BringBack { .. } => {
-            super::not_available("session")
+        SessionCommand::Fork {
+            session_id,
+            environment,
+            checkpoint_repositories,
+        } => session::fork(session_id, &environment, &checkpoint_repositories),
+        SessionCommand::ContinueOn {
+            target,
+            session_id,
+            env,
+            model,
+            no_files,
+            yes,
+        } => {
+            // Project files are not sent yet, with or without the flag.
+            let _ = no_files;
+            session::handover::continue_on(
+                HandoverParams {
+                    session_id,
+                    remote: Some(target),
+                    environment_id: env,
+                    model,
+                    token: None,
+                    files: false,
+                },
+                yes,
+            )
         }
+        SessionCommand::BringBack { session_id } => session::handover::bring_back(session_id),
         SessionCommand::BundleRemove { name } => session::bundle::remove(name),
         SessionCommand::Delete {
             session_id,

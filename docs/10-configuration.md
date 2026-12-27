@@ -899,3 +899,23 @@ Stopping or archiving a run cancels every agent of it; nothing of it goes on lat
 - `status <id> [--json]`, `resume <id>`, `stop <id>`. A run that failed, was stopped or exceeded
   its budget exits non-zero.
 - `resolve` shows a load manifest.
+
+## Team repository
+
+`imperium team join <url>` fetches a team's Git repository (`https`, `ssh` or `file` only, no
+password in the URL, no prompts). Its root holds `team.toml` (`format = 1`, `name`, optional
+`require_signed` and `allowed_signers`) and, optionally, `settings.toml`, `extensions.toml` and
+`environments.toml`. It is fetched into a bare repository and nothing is checked out, so no hook,
+filter or submodule runs; a link, a path outside the repository or a file over 1 MiB fails
+validation. A repository that asks for signed commits is refused for now. The last good copy is
+kept in `<config>/team.toml`, so an unreachable remote or a damaged repository changes nothing;
+`imperium team status` says so. The daemon pulls at start and every hour, and says when the copy is
+over 30 days old. `imperium team leave` removes the copy and the repository.
+
+`settings.toml` is laid over your settings entry by entry, never written into your files. An entry
+that only narrows (a lower or new budget, a new deny or ask rule) applies at once. Everything else
+waits in `imperium config proposals`, with the source `team:<name>@<commit>`; `imperium config
+accept <id>` records it in `<config>/team.toml`, and it applies while the repository still holds that
+value. Removing a key from the repository, or leaving, takes its effect away. `pets.*`, the
+personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
+names the team and commit of a value the team set.

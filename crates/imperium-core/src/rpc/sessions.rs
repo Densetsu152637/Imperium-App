@@ -485,14 +485,48 @@ impl Connection {
                     }
                 },
             ),
-            SessionBranch::NAME => call_later::<SessionBranch, _>(
-                c.params.take(),
-                c.later,
-                |params: SessionBranchParams| {
-                    let state = Arc::clone(&self.state);
-                    async move { blocking(move || state.branch(&params)).await }
-                },
-            ),
+            SessionBranch::NAME => {
+                // Not a field of the typed params: the folder picked for each repository of an
+                // imported bundle's checkpoint packs. Anything unreadable is refused.
+                let picks = c
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("checkpoint_repositories"))
+                    .map(|picks| serde_json::from_value::<Vec<Option<String>>>(picks.clone()))
+                    .transpose();
+                call_later::<SessionBranch, _>(
+                    c.params.take(),
+                    c.later,
+                    |params: SessionBranchParams| {
+                        let imported = self
+                            .state
+                            .session_marks(&params.session_id)
+                            .imported_from
+                            .is_some();
+                        let forked = imported.then(|| match picks {
+                            Ok(picks) => self.fork_imported(&params, &picks.unwrap_or_default()),
+                            Err(error) => Err(invalid_params(format!(
+                                "checkpoint_repositories is not a list of folders: {error}"
+                            ))),
+                        });
+                        let refused = (!imported && params.environment_id.is_some()).then(|| {
+                            invalid_params(
+                                "only a fork of an imported session takes an environment",
+                            )
+                        });
+                        let state = Arc::clone(&self.state);
+                        async move {
+                            if let Some(forked) = forked {
+                                return forked;
+                            }
+                            if let Some(error) = refused {
+                                return Err(error);
+                            }
+                            blocking(move || state.branch(&params)).await
+                        }
+                    },
+                )
+            }
             SessionCompare::NAME => call_later::<SessionCompare, _>(
                 c.params.take(),
                 c.later,
@@ -1561,7 +1595,36 @@ impl Connection {
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
                     let spec = model.spec.clone();
-                    let switched = session.set_model(model).await.map_err(switch_error)?;
+                    // A hosted model picked for a session that is local now is first shown
+                    // what would leave, and the pick carries that preview's token.
+                    let preview = state
+                        .hosted_pick(&session, &model)
+                        .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error))?;
+                    if params.dry_run {
+                        return Ok(SessionControlResult {
+                            hosted_preview: preview,
+                            sent: state.hosted_sent(session.id()),
+                            ..SessionControlResult::default()
+                        });
+                    }
+                    if let Some(preview) = preview
+                        && params.preview_token.as_deref() != Some(preview.token.as_str())
+                    {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!(
+                                "switching this local session to the hosted model {spec} needs \
+                                 its preview first (again, if the conversation changed since): \
+                                 pick it in the desktop app or with /model in the CLI"
+                            ),
+                        ));
+                    }
+                    let switched = if params.summarize_with_previous {
+                        session.set_model_summarizing(model).await
+                    } else {
+                        session.set_model(model).await
+                    };
+                    let switched = switched.map_err(switch_error)?;
                     if is_user {
                         state.note_agent_choice(session.id(), Some(spec), None, None);
                     }
@@ -1699,6 +1762,7 @@ impl Connection {
                     effort_sent: state.effort_sent(&session),
                     model: session.model(),
                     context: Some(context),
+                    sent: state.hosted_sent(session.id()),
                     ..SessionControlResult::default()
                 },
                 None => SessionControlResult::default(),

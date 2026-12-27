@@ -1762,6 +1762,39 @@ session, the conversation is shrunk and the call is sent once more.
 
 **Reading a saved cut result.** When a range read from a saved copy still does not fit, its head is
 kept and the notice names the same file: no second copy is written.
+Switching from a hosted model to a local one asks the hosted model nothing, unless the call sets
+`summarize_with_previous` (`/model <id> --summarize-with-previous`): then it is asked once, before
+`model_changed`. A local model whose window cannot hold the older messages summarises them in parts,
+split between messages and never between a tool call and its result, and folds the summaries. The
+switch is refused while a subagent the user picked no model for still runs on a hosted one; a paused
+one continues on the session's local model.
+
+## What a hosted model is sent
+
+Every request to a model that is not on this computer goes through one filter: turns, subagents,
+summaries, titles, the permission classifier and MCP sampling alike.
+
+- Secrets the daemon holds and certain credentials are replaced by `[redacted]`, the same way in
+  every request, so a provider's prompt cache stays valid. A passage that only looks like a secret
+  is sent as it is, and images are not looked into.
+- Memory the user keeps private or `share: local-only` is left out. Memory blocks and `memory_read`
+  and `memory_search` results carry hidden marks around those parts; ones stored before the marks
+  existed are left out whole. A compaction summary or a subagent's report that restates a memory
+  carries no mark and is sent.
+- The stored conversation is not changed.
+- Each send is recorded beside the session's journal (provider, model, first and last time, event
+  range). The record survives a restart, a branch inherits it, and it is deleted with the session.
+
+### Picking a hosted model for a local session
+
+`set_model` with `dry_run` answers with what would leave: provider and model, the conversation's
+size, file reads, command outputs and images, that private and local-only memory is left out, how
+many places are masked and how many passages only look like secrets and are sent. The real call
+must carry that answer's token, which holds for this session, model and number of recorded events.
+No token is needed for a session already on a hosted model or one without a message from the user.
+`session.compare` cannot carry a token, so it refuses a hosted model for a local session. The CLI
+prints the preview and `/model <id> --confirm <token>`; the desktop asks "Use <model>" or "Stay
+local". Phones and older clients get an error naming the desktop or the CLI.
 
 ## Queueing and steering
 

@@ -401,6 +401,9 @@ impl Bridge {
             return Err(BridgeError::unknown_computer());
         }
         self.lock.check(&method).await?;
+        if method == "session.agent_ask" {
+            return link::ask(&self.shared, id, params).await;
+        }
         let (reply, answer) = oneshot::channel();
         {
             let registry = self.shared.registry();
@@ -433,13 +436,14 @@ fn record_for(computers: &ComputerStore, request: &PairRequest) -> Computer {
         &request.address.url(),
         &request.pin.to_hex(),
     );
-    computer.daemon_key = request.noise.as_ref().map(|offer| {
-        offer
+    computer.daemon_key = Some(
+        request
+            .noise
             .daemon_key
             .iter()
             .map(|byte| format!("{byte:02x}"))
-            .collect()
-    });
+            .collect(),
+    );
     computer
 }
 

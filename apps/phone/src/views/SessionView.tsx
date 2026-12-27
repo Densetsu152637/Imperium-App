@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { describe } from "../bridge/errors.ts";
 import { Content } from "../content.tsx";
 import { followSession } from "../state/follow.ts";
+import { Agents } from "./Agents.tsx";
 import { Composer, QuestionForm } from "./Drive.tsx";
 import { sessionName, sessionStatus } from "./status.ts";
 
@@ -131,6 +132,7 @@ export function SessionView({ summary, client, interact, onBack }: { summary: Se
         </Notice>
       )}
       {session === null && failure === null && <LoadingState label="Loading the session…" />}
+      {client && <Agents client={client} sessionId={summary.session_id} ask={drive !== null} revision={entries.length} />}
       <div className="transcript" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript">
         {groupToolRuns(entries).map((item) => (
           <Item key={item.index} item={item} drive={drive} />

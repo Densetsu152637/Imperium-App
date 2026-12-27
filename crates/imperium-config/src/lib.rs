@@ -158,3 +158,8 @@ pub use settings::MemoryBranchWrites;
 pub use settings::MemoryCloud;
 mod relay_endpoint;
 pub use relay_endpoint::DEFAULT_RELAY_HOST;
+mod team_overlay;
+pub use team_overlay::{
+    TeamAccepted, TeamChange, TeamCopy, TeamOutcome, apply_team, apply_team_file, classify_entry,
+    is_rule_list, merged_entry, team_explain, team_warnings, unit_entries,
+};
