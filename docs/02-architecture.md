@@ -667,7 +667,7 @@ answered and an unfinished last turn are left out. A point before the last compa
 
 `session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP
 with `manifest.json`, `journal.jsonl`, `conversation.json`, `turns.jsonl`, `agents/` and
-`artefacts/`, all of it from the redaction pass. The manifest has the format version (1.0), the
+`artefacts/`, all of it from the redaction pass. The manifest has the format version (1.0, or 1.1 when signed), the
 session's id, title, times, environment name and models, the app version, the redaction counts and
 the SHA-256 of every other file. It does not list the names of stored secrets too short to search
 for; only the caller sees those.
@@ -699,7 +699,19 @@ for; only the caller sees those.
 
 `imperium session bundle <id>` shows the preview; `--yes` makes the bundle and `-o <file>` copies it
 to a file here, also from a `--remote` daemon, checks its hash and deletes the daemon's copy.
-Checkpoints are not part of a bundle, and a bundle cannot be imported yet.
+Checkpoints are not part of a bundle.
+
+- **Signing.** `sign: true` (`--sign`) adds `manifest.sig`, an Ed25519 signature over the exact bytes
+  of `manifest.json`, and names the public key in `signer`. The manifest lists every other file, so
+  the signature covers the whole bundle. The key is made on the first signing, is kept in the secret
+  store as `imperium.signing` (a reserved name that no setting or `secrets.*` call can read) and is
+  replaced in bundles like any stored secret. On a read-only store without it, signing fails with
+  `-32010` and writes nothing.
+- **Verifying.** An import refuses a signer without a signature, a signature without a signer and
+  one that does not verify; a bundle with neither is unsigned. A signer's fingerprint is the SHA-256
+  of its public key. `signing.pin` names a fingerprint (`signing.pins` lists them; both are the
+  user's own calls) in `<data>/signing-pins.json`, which agents cannot write. Every surface says that
+  a signature identifies who produced this; it does not make the content safe.
 
 ## Who may run a handed-over session
 

@@ -10,8 +10,13 @@ The user starts in a terminal of their own with a local daemon running and a ses
 | 4 | Include the image | Run the command with `--include-binary <the name the preview shows> --yes -o with-image.imperium-session` | The preview says the image is included and is not redacted, and the archive has it, byte for byte. |
 | 5 | Bundle a session of a remote daemon | Run `imperium --remote <name> session bundle <id> --yes -o remote.imperium-session` for a daemon added with `imperium remote add` | The file is copied here over the connection, and the daemon's own copy is deleted. |
 | 6 | Leave it on the daemon's machine | Run `imperium session bundle <id> --yes` | The path under the daemon's data folder is printed, with a note that it is deleted in a day. `imperium session bundle-remove <file name>` deletes it now. |
+| 7 | Sign it | Run `imperium session bundle <id> --yes --sign -o signed.imperium-session` | The archive also has `manifest.sig`, and `manifest.json` names a `signer`. |
+| 8 | Read who signed it | Run `imperium session import signed.imperium-session` | The message gives the signer's fingerprint and says that a signature identifies who produced this and does not make the content safe. In the desktop the imported session shows the same, with a field to name the signer. |
+| 9 | Name the signer | Run `imperium signing pin <fingerprint> Ada`, then `imperium signing pins` | The fingerprint is listed with the name. An empty name removes it. |
 
 ## Error cases
+
+- A signed bundle with any file or the manifest changed, or a file added, does not import.
 
 - `--keep` with the id of a finding that is certain fails and says that only a heuristic one can be kept.
 - `-o` with a file that exists fails before anything is made.
@@ -27,3 +32,4 @@ Every step is plain text and works from the keyboard. Control characters in the 
 ## What changed
 
 - 2026-12-27 Session bundles added the command. The journey is unwalked.
+- 2026-12-27 Added signing, the signer on import and signer names. The new steps are unwalked.

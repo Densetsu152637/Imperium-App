@@ -23,13 +23,14 @@ export type BundleChoices = { keep: string[]; binary: string[]; memory: boolean;
 
 export const NO_CHOICES: BundleChoices = { keep: [], binary: [], memory: false, personal: false };
 
-export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: boolean): SessionBundleParams => ({
+export const bundleParams = (sessionId: string, choices: BundleChoices, dryRun: boolean, sign = false): SessionBundleParams => ({
   session_id: sessionId,
   dry_run: dryRun,
   include_memory: choices.memory,
   include_personal: choices.personal,
   include_binary: choices.binary,
   keep: choices.keep,
+  ...(sign ? { sign: true } : {}),
 });
 
 /** Only a finding that merely looks like a secret can be left in the bundle. */
