@@ -861,33 +861,25 @@ sampling is refused unless enabled (below). A remote server that wants an OAuth 
 reported as needing one, and the user signs in to it on purpose
 ([OAuth for remote servers](#oauth-for-remote-servers-implemented)).
 
-**Planned (in progress):** a built-in
-computer algebra server, `imperium_cas`, backed by SymPy and started per session like any stdio
-server. Agent text never reaches `sympify`, `parse_expr` or `eval`: a hand-written parser reads a
-small infix language, a size guard refuses runaway numbers before anything is computed, and a
-fixed table builds the result into SymPy objects. A second, heuristic estimate refuses obvious
-blow-ups before a tool expands anything (more than 10,000 terms, such as `(x+y+z)^5000`, or an expanded
-form far over the 64 KiB result cap), and matrix operations whose cost grows like n! have a size
-cap. Each call is meant to run in a fresh worker
-process that has already imported SymPy, answers one call and exits; an audit hook ends the
-worker if anything opens a file, starts a process, compiles code or imports a module. Each call
-has a CPU limit (15 s by default), a memory limit (1 GiB) and a wall clock (20 s, counted from
-when the call arrived, so time spent queued counts). On Linux the worker applies the CPU and
-memory limits itself; on macOS it applies the CPU limit, and the server polls the worker's memory
-every 50 ms, so a worker can overshoot the memory limit briefly, by at most 2 GiB; on Windows each
-worker runs in its own Job Object with both limits (from the server's sandbox broker in a later
-stage; the tests use Job Objects the server itself creates; the server also polls the worker's user
-and kernel CPU time every 50 ms and stops it one second past the limit, because the job's own CPU
-limit counts user time only and acts late). On Linux with Landlock, neither the
-server nor its workers can `execve` a program other than the interpreter (the ELF loader can
-still map other files, so the `bwrap` sandbox is the boundary there). The MCP server offers
-eleven tools: `simplify`, `expand`, `factor`, `solve` (every answer states its domain, complex
-or real), `differentiate`, `integrate`, `limit`, `series`, `matrix`, `evaluate` (the only
-decimal results) and `equal` (true only when proved; false with a point where the two differ;
-otherwise unknown). Each result is one text item with the plain answer and its LaTeX, plus
-structured content. The parser, guard, builder, worker, limits, pool and MCP server exist so
-far, as the `sidecars/cas/` project and its `python-cas` CI job; the sandbox, the managed
-environment and the daemon wiring are not built yet.
+**Planned (in progress):** built-in computer algebra, `imperium_cas`, backed by SymPy. Its source
+is [Imperium-Tools](https://github.com/Densetsu152637/Imperium-Tools), folder
+`plugins/imperium-cas/tools/cas`. `sidecars/cas/` is a copy of that package and its locked
+dependencies at one release tag, never edited here; `sidecars/cas.lock.json` names the tag, its
+commit and a SHA-256 for each file. `node scripts/sync-cas.mjs <tag>` takes a new copy, and
+`node scripts/sync-cas.mjs --check` fails on a changed, added or missing file, against the lock and
+then against the tag.
+
+It is a command, not an MCP server: `python -I -B -m imperium_cas run [--json] [--latex]` reads one
+`cas-request/1` on standard input and writes the results (`cas-result/1` with `--json`); `status`
+reports the protections and `functions` lists what can be calculated. It exits with 0 when every
+calculation is answered, 10 when at least one failed, 2 for a bad command or request and 4 when a
+protection is missing, in which case nothing is calculated. Agent text never reaches `sympify`,
+`parse_expr` or `eval`: a hand-written parser reads a small infix language and a size guard refuses
+runaway values before they are computed. Each calculation runs in a fresh, locked-down worker
+process with its own CPU, memory and time limits (on Linux it needs Landlock). The package must be
+on the interpreter's own path, because the workers start with `-I` and ignore `PYTHONPATH`. The
+`python-cas` CI job checks the copy against its pin and runs one calculation; the sandbox, the
+managed environment and the daemon wiring are not built yet.
 
 ### Resources, prompts, and sampling (implemented)
 

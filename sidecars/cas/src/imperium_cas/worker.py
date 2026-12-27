@@ -7,7 +7,9 @@ Started by the front as `python -I -B -m imperium_cas.worker [--cpu-seconds N]
 2. warms up: imports SymPy through `build` and builds every table entry and the shapes the tools
    use, so no lazy import is left for the call; integer printing is capped at 100,000 digits
    first;
-3. applies its limits (`limits_posix.apply`, Unix): `RLIMIT_CORE` = 0, `RLIMIT_CPU` and, on
+3. locks itself with the operating system (`lockdown.lock`) and tries to change the front's
+   `--probe` file, which must be denied;
+   then applies its limits (`limits_posix.apply`, Unix): `RLIMIT_CORE` = 0, `RLIMIT_CPU` and, on
    Linux, `RLIMIT_AS`, each from the post-warm-up baseline;
 4. installs the audit hook: any event outside `ALLOWED_EVENTS` ends the process at once with
    `os._exit(REFUSED)`. It never raises, because SymPy's own `try`/`except` could swallow it;
@@ -43,7 +45,7 @@ import os
 import sys
 import time
 
-from . import nocodegen
+from . import lockdown, nocodegen
 from .build import Builder, MathError, text
 from .framing import (
     CPU,
@@ -233,11 +235,20 @@ def exit_on_cpu_limit(signum, frame, exit=os._exit, status=CPU) -> None:
     exit(status)
 
 
-def apply_limits(limits: dict[str, int]) -> dict:
+def split_probe(argv: list[str]) -> tuple[str | None, list[str]]:
+    """`--probe <file>` (the front's probe file) taken off the command line."""
+    if argv[-2:-1] == ["--probe"]:
+        return argv[-1], argv[:-2]
+    return None, argv
+
+
+def apply_limits(limits: dict[str, int], base: int | None = None) -> dict:
     """Apply the limits this OS lets the worker apply itself, and say which (see the module)."""
     if sys.platform == "win32":
         return {"cpu": "requested (broker)", "memory": "requested (broker)"}
-    applied = limits_posix.apply(limits["--cpu-seconds"], limits["--memory-mib"], exit_on_cpu_limit)
+    applied = limits_posix.apply(
+        limits["--cpu-seconds"], limits["--memory-mib"], exit_on_cpu_limit, base
+    )
     applied["cpu"] = "rlimit"
     applied["memory"] = "front poll" if sys.platform == "darwin" else "rlimit"
     return applied
@@ -285,6 +296,7 @@ def answer(handler, stdin, stdout) -> None:
 
 def run(handler, argv: list[str]) -> None:
     """The worker's life, with `handler` answering the call. Never returns."""
+    probe, argv = split_probe(argv)
     try:
         limits = parse_limits(argv)
     except ValueError as exc:
@@ -295,7 +307,14 @@ def run(handler, argv: list[str]) -> None:
     started = time.perf_counter()
     warm_up()
     warmup_seconds = time.perf_counter() - started
-    applied = apply_limits(limits)
+    # Read while files can still be read; then the lock, its proof, and only then the limits.
+    base = limits_posix.address_space() if sys.platform.startswith("linux") else None
+    locks = lockdown.lock()
+    if probe is not None:
+        locks["probe"] = lockdown.prove(probe)
+    applied = apply_limits(limits, base)
+    if sys.platform != "win32":
+        locks["rlimits"] = lockdown.zero_limits()
     limits_seconds = time.perf_counter() - started - warmup_seconds
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     install_audit_hook()
@@ -308,6 +327,7 @@ def run(handler, argv: list[str]) -> None:
             "limits": limits,
             "applied": applied,
             "audit_hook": STATE["audit_hook"],
+            "locks": locks,
         }
         write_frame(stdout, ready, REPLY_CAP)
         answer(handler, stdin, stdout)

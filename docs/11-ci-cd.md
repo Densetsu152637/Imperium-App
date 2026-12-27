@@ -242,7 +242,7 @@ failure is reported in minutes and the long legs are skipped. It is the fast-fai
 owner's PC takes no jobs.
 
 **Path filters on a pull request into `experimental`** (merge groups, the nightly run and pull requests into `main` run every job whose code exists):
-`python-cas` runs only for `sidecars/cas/`, `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` and
+`python-cas` runs only for `sidecars/cas/`, `sidecars/cas.lock.json`, `scripts/sync-cas.mjs` (and its test), `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` and
 `ci.yml`; `web` and `web-e2e` only for `apps/desktop/`, `packages/`, `package.json`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `scripts/check-web.sh`, `scripts/ci/detect.sh` and `ci.yml`, with Chromium **and** WebKit
 both kept (WebKit is Tauri's engine on Linux and macOS). `remote-proto-fuzz` runs for the crate, its fuzz script,
@@ -322,7 +322,7 @@ another platform. The updater does not read the markers yet (a later node).
 | `web-e2e`   | As `web` | The end-to-end journeys (`scripts/check-web.sh e2e`) in Chromium and WebKit, in four parts (`--shard`); informational on a pull request into `experimental` |
 | `web`       | `package.json` exists; on a pull request only when `apps/desktop/`, `packages/`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `scripts/check-web.sh`, `scripts/ci/detect.sh` or `ci.yml` change | pnpm install (frozen), lint (ESLint from the root, `eslint.config.mjs`: `prefer-const`, `no-var`, `no-param-reassign`, `array-callback-return` and no module-level `let`), typecheck, test, build (`SKIP_E2E=1`; the end-to-end checks are `web-e2e`) |
 | `python`    | `sidecars/media/pyproject.toml` exists | uv sync (locked; the media sidecar, no PyTorch in the default group), ruff, pytest over its stdio protocol with the `fake` pipelines (`scripts/check-python.sh media`) |
-| `python-cas` | `sidecars/cas/pyproject.toml` exists; on a pull request only when `sidecars/cas/`, `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` or `ci.yml` change | uv sync (locked, no build), ruff check and format, pytest on Linux, Windows, macOS |
+| `python-cas` | `sidecars/cas/pyproject.toml` exists; on a pull request only when `sidecars/cas/`, `sidecars/cas.lock.json`, `scripts/sync-cas.mjs` (and its test), `scripts/check-python.sh`, `scripts/limited.sh`, `scripts/ci/detect.sh` or `ci.yml` change | `sidecars/cas/` is a pinned copy from [Imperium-Tools](https://github.com/Densetsu152637/Imperium-Tools) with no tests of its own: the pin check (`node scripts/sync-cas.mjs --check`), uv sync (locked, no build, no dev group) and one `python -I -B -m imperium_cas run` calculation with a worker process, on Linux, Windows, macOS |
 
 The `docs` job also reports lines of code: `node scripts/ci/loc-report.mjs` counts the tracked Rust
 and Markdown files per crate (src, inline tests, tests, doc comments, Markdown) and appends the table

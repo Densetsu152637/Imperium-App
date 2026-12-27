@@ -417,6 +417,10 @@ expect "a desktop shell edit runs Windows" true "$(pr_output windows "$before" p
 change scripts/ci/gate.sh x
 expect "a CI script edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
 expect "a CI script edit runs python-cas (detect.sh and ci.yml are the listed CI paths only)" false "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change sidecars/cas.lock.json x
+expect "an edit of the CAS pin runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change scripts/sync-cas.mjs x
+expect "an edit of the CAS sync script runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change scripts/ci/detect.sh x
 expect "an edit of detect.sh runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 expect "an edit of detect.sh runs the web job" true "$(pr_output web "$before" pull_request experimental '[]')"

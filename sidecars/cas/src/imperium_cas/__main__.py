@@ -1,32 +1,24 @@
-"""The CAS server's entry point: `python -I -B -m imperium_cas`.
+"""The entry point: `python -I -B -m imperium_cas`. Not usable yet: see `cli.py`.
 
-The Landlock execute rule is applied by the first statements here, before any other import (the
-MCP SDK, `pool`) and before stdin is read; `tests/test_landlock.py` checks both. Then the MCP
-server (`server.py`) serves stdin and stdout through the pool until stdin ends.
+The Landlock execute rule is applied by the first statements here, before any other import
+and before stdin is read; `tests/cas/test_landlock.py` checks both. Then the command runs.
 """
 
 from imperium_cas.landlock import confine  # noqa: I001 - must stay first
 
 CONFINEMENT = confine()
 
+import sys  # noqa: E402 - after the ruleset, on purpose
+
+from imperium_cas.cli import main  # noqa: E402 - after the ruleset, on purpose
 from imperium_cas.landlock import require_confined  # noqa: E402 - after the ruleset, on purpose
-from imperium_cas.pool import Pool, default_spawner  # noqa: E402
-from imperium_cas.server import run_stdio  # noqa: E402
 
 
-def serve(pool) -> None:
-    """Serve MCP until stdin ends; the Landlock record is checked before any read."""
+def serve() -> None:
+    """Check the Landlock record before any read, then run the command."""
     confinement = require_confined()
-    run_stdio(pool, confinement)
-
-
-def main() -> None:
-    pool = Pool(default_spawner())
-    try:
-        serve(pool)
-    finally:
-        pool.close()
+    raise SystemExit(main(sys.argv[1:], confinement))
 
 
 if __name__ == "__main__":
-    main()
+    serve()
