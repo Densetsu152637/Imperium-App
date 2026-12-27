@@ -340,6 +340,11 @@ fn on_frame(
     };
     match message {
         RelayMessage::Open { peer_id, kind } => {
+            // Another computer is never served as a phone. The machine pool does not take relayed
+            // computers here, so they are closed.
+            if kind == PeerKind::Computer {
+                return close(peer_id);
+            }
             if peers.len() >= MAX_PEERS || peers.contains_key(&peer_id) {
                 return close(peer_id);
             }

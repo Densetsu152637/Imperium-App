@@ -61,6 +61,8 @@ async fn serve(relay: FakeRelay, stream: TcpStream) {
     let read = move |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
         let endpoint = if request.uri().path() == "/v1/daemon" {
             Endpoint::Daemon
+        } else if request.uri().path() == "/v1/computer" {
+            Endpoint::Computer
         } else {
             Endpoint::Phone
         };

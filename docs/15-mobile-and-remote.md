@@ -284,3 +284,10 @@ a new one in a `relay.ticket` notice over the channel. A phone that was paired w
 key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
 the relay to refuse its tickets, at once or at the next connection. Your own clients get a
 `phone.paired` notice when a phone pairs over the channel.
+
+## Pool connects through the relay (wire format)
+
+A paired computer connects on `/v1/computer`, never on the phone endpoint. Its pool ticket is
+signed by the target daemon and names the connecting computer, so it opens one direction only. A
+pool pairing ticket admits one pairing connection. When the month's pool cap is used up the relay
+answers a typed "pool capped" refusal. Phone messages and vectors are unchanged.

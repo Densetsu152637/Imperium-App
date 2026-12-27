@@ -26,6 +26,8 @@ pub const TICKET_ID_LEN: usize = 16;
 
 const KIND_PAIRING: u8 = 1;
 const KIND_BOUND: u8 = 2;
+const KIND_POOL: u8 = 3;
+const KIND_POOL_PAIRING: u8 = 4;
 
 /// Encoded length of either ticket kind (both have the same field sizes).
 pub const TICKET_LEN: usize = 1 + ADDR_LEN + KEY_LEN + 8 + TICKET_ID_LEN + SIGNATURE_LEN;
@@ -42,6 +44,17 @@ pub enum TicketBody {
     Bound {
         /// The phone's relay public key.
         phone: RelayPublicKey,
+    },
+    /// Pool connections in one direction only: from the computer holding this relay key to the
+    /// daemon the ticket names. The other direction needs a ticket the other daemon signed.
+    Pool {
+        /// The connecting computer's relay public key.
+        computer: RelayPublicKey,
+    },
+    /// One pool pairing connection, by a computer that shows the proof whose hash this is.
+    PoolPairing {
+        /// SHA-256 of the pairing proof.
+        proof_hash: [u8; KEY_LEN],
     },
 }
 
@@ -129,6 +142,31 @@ impl Ticket {
         Self::signed(daemon, TicketBody::Bound { phone }, not_after, ticket_id)
     }
 
+    /// Signs a pool ticket for `computer` to connect to this daemon, lasting as long as a bound
+    /// ticket.
+    #[must_use]
+    pub fn pool(daemon: &RelaySigningKey, computer: RelayPublicKey, now: u64) -> Self {
+        Self::signed(
+            daemon,
+            TicketBody::Pool { computer },
+            now.saturating_add(BOUND_TICKET_LIFETIME_SECS),
+            random_bytes(),
+        )
+    }
+
+    /// Signs a pool pairing ticket, lasting as long as a phone's pairing ticket.
+    #[must_use]
+    pub fn pool_pairing(daemon: &RelaySigningKey, proof: &PairingProof, now: u64) -> Self {
+        Self::signed(
+            daemon,
+            TicketBody::PoolPairing {
+                proof_hash: proof.hash(),
+            },
+            now.saturating_add(PAIRING_TICKET_ISSUE_SECS),
+            random_bytes(),
+        )
+    }
+
     fn signed(
         daemon: &RelaySigningKey,
         body: TicketBody,
@@ -151,6 +189,8 @@ impl Ticket {
         match self.body {
             TicketBody::Pairing { .. } => SignatureType::TicketPairing,
             TicketBody::Bound { .. } => SignatureType::TicketBound,
+            TicketBody::Pool { .. } => SignatureType::TicketPool,
+            TicketBody::PoolPairing { .. } => SignatureType::TicketPoolPairing,
         }
     }
 
@@ -159,8 +199,12 @@ impl Ticket {
     /// ticket 30 days plus [`CLOCK_SKEW_SECS`].
     fn max_ahead(&self) -> u64 {
         match self.body {
-            TicketBody::Pairing { .. } => PAIRING_TICKET_LIFETIME_SECS,
-            TicketBody::Bound { .. } => BOUND_TICKET_LIFETIME_SECS + CLOCK_SKEW_SECS,
+            TicketBody::Pairing { .. } | TicketBody::PoolPairing { .. } => {
+                PAIRING_TICKET_LIFETIME_SECS
+            }
+            TicketBody::Bound { .. } | TicketBody::Pool { .. } => {
+                BOUND_TICKET_LIFETIME_SECS + CLOCK_SKEW_SECS
+            }
         }
     }
 
@@ -170,8 +214,12 @@ impl Ticket {
         let mut out = Vec::with_capacity(TICKET_LEN);
         out.extend_from_slice(&self.addr.0);
         match &self.body {
-            TicketBody::Pairing { proof_hash } => out.extend_from_slice(proof_hash),
-            TicketBody::Bound { phone } => out.extend_from_slice(&phone.to_bytes()),
+            TicketBody::Pairing { proof_hash } | TicketBody::PoolPairing { proof_hash } => {
+                out.extend_from_slice(proof_hash);
+            }
+            TicketBody::Bound { phone: key } | TicketBody::Pool { computer: key } => {
+                out.extend_from_slice(&key.to_bytes());
+            }
         }
         out.extend_from_slice(&self.not_after.to_be_bytes());
         out.extend_from_slice(&self.ticket_id);
@@ -222,6 +270,8 @@ impl Ticket {
         out.push(match self.body {
             TicketBody::Pairing { .. } => KIND_PAIRING,
             TicketBody::Bound { .. } => KIND_BOUND,
+            TicketBody::Pool { .. } => KIND_POOL,
+            TicketBody::PoolPairing { .. } => KIND_POOL_PAIRING,
         });
         out.extend_from_slice(&self.fields());
         out.extend_from_slice(&self.signature);
@@ -245,6 +295,10 @@ impl Ticket {
             KIND_BOUND => TicketBody::Bound {
                 phone: RelayPublicKey::from_bytes(&key)?,
             },
+            KIND_POOL => TicketBody::Pool {
+                computer: RelayPublicKey::from_bytes(&key)?,
+            },
+            KIND_POOL_PAIRING => TicketBody::PoolPairing { proof_hash: key },
             other => {
                 return Err(DecodeError::Unknown {
                     what: "ticket kind",
