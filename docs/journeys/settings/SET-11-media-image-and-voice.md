@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | # | Intent | Action | Expected visible result |
-| 1 | Find the rows | Ctrl+, then "Media and voice", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control, under the sub-headings "Images" and "Speech to text". Agents may set `media.image.backend`, `media.image.model` and most `voice.*` rows; endpoints, URLs, workflows and binaries are user-only. |
+| 1 | Find the rows | Ctrl+, then "Media and voice", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control, under the sub-headings "Images", "Voice" (speech engine, voice, speed, auto-read, code blocks, recording mode and key, language, live transcripts) and "Speech to text" (transcription and the local whisper). Agents may set `media.image.backend`, `media.image.model` and most `voice.*` rows; endpoints, URLs, workflows and binaries are user-only. |
 | 2 | Change a value | Edit each row in the table below by its control type | Saved without a button: toggles and selects at once, text/number/list on Enter, on blur, or when Esc closes Settings. No error notice. A "Reset" button appears and, for a row marked "Needs restart", the warn notice "Restart to apply" with "Restart now" (desktop app running imperium-core) or the words "Restart it from the desktop app or where it runs" |
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
@@ -16,6 +16,7 @@ Steps (apply the Settings row protocol, README SRP, to every row in the table)
 
 Effects to confirm
 
+- Voice: the voice picker lists the engine's voices (Kokoro from `voice.voices`, the system's own for `os`) with the chosen voice's licence and attribution under it; `piper` and `hosted` keep a text field. "Preview" reads a fixed sentence with the current engine, voice and speed and turns into "Stop preview"; a failure is announced under the row; closing Settings stops it. A change applies to the next utterance without a restart.
 - `media.image.*`: an agent asked for an image calls the image tool via the chosen backend; wrong endpoint gives a tool error naming the setting.
 - `voice.transcription` hosted/local: SES-03 steps 7-9 transcribe via the chosen path.
 - `voice.local.*`: binary, model (or download with `voice.local.download`, repository and file), GPU auto/off, threads, language, idle stop, start timeout, ffmpeg convert, extra args: change and dictate; the whisper process starts and stops as configured.
@@ -30,6 +31,15 @@ Settings in this journey
 | `media.image.comfyui_url` | ComfyUI URL | text | ComfyUI server for the comfyui backend. | user only |
 | `media.image.workflow` | ComfyUI workflow | text (typed path, no picker) | API-format ComfyUI workflow containing {{prompt}}. | user only |
 | `voice.transcription` | Push-to-talk transcription | select | hosted, local | user or agent |
+| `voice.speak.engine` | Speech engine | select | auto, kokoro, piper, os, hosted | user only |
+| `voice.speak.voice` | Voice | select with Preview | the engine's voices; "Engine default" | user only |
+| `voice.speak.rate` | Speed | number | 0.5 to 2.0 | user only |
+| `voice.speak.auto_read` | Read replies aloud | toggle | off by default | user only |
+| `voice.speak.read_code` | Read code blocks | toggle | | user only |
+| `voice.input.mode` | Recording key mode | select | push, toggle | user only |
+| `voice.input.key` | Recording key | text | empty keeps the app's own | user only |
+| `voice.language` | Voice language | text | a language tag, or auto | user only |
+| `voice.partials` | Live transcripts | select | local transcription only | user only |
 | `voice.local.binary` | whisper-server | text (typed path, no picker) | The whisper.cpp whisper-server executable for local transcription; found on PATH when empty. | user only |
 | `voice.local.model` | Whisper model | text (typed path, no picker) | The ggml whisper model file (such as ggml-base.en.bin) for local transcription. | user or agent |
 | `voice.local.download` | Download the whisper model | toggle | With no model file set, download voice.local.model_file from voice.local.model_repo on Hugging Face the first time local transcription is used. Off: nothing is downloaded. | user only |
@@ -66,6 +76,7 @@ Variants
 
 What changed
 
+- 2026-12-27 VOICE/T-UI.s: the voice rows sit under "Voice" with a voice picker and Preview. Not walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Rows now sit under sub-headings (S-19). Not walked.
 

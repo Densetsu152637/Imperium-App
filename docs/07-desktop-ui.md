@@ -2756,6 +2756,12 @@ closing the connection ends it. `voice.speak.engine = "auto"` uses a local engin
 voices, never the hosted one; `"hosted"` uses `[media.speech]` behind the consent gate. Settings,
 Media and voice says when the system has no voices.
 
+**Voice section (implemented).** Settings, Media and voice has a "Voice" sub-heading with the
+engine, voice, speed, auto-read, read code blocks, recording mode and key, language and live
+transcripts. The voice row (`VoiceRow`) lists the engine's voices (`voice.voices` for Kokoro, the
+webview's for the system) with licence and attribution, and "Preview" reads a fixed sentence.
+Changes apply to the next utterance.
+
 In the app every assistant message has a speaker button (stop while it plays). One reply plays per
 window: another speak, a new message, a recording, Esc (consumed only while something plays) or the
 rebindable stop key (Ctrl+Shift+.) ends it. Audio clips are scheduled back to back with Web Audio.
