@@ -50,7 +50,7 @@ struct Place {
 }
 
 fn place(state: &DaemonState, target: &MemoryHistoryTarget) -> Result<Place, String> {
-    let data = state.paths.data_dir();
+    let data = state.paths().data_dir();
     let environment = target.environment_id.as_deref();
     let repo = History::new(data).repo(environment)?;
     let name = target.name.as_str();
@@ -148,7 +148,7 @@ fn restore(state: &DaemonState, params: MemoryRestoreParams) -> Result<Accepted,
     }
     catch_up(&place);
     let text = text_at(&place, &params.rev)?;
-    let data = state.paths.data_dir();
+    let data = state.paths().data_dir();
     let by = By {
         tool: "memory_restore".to_string(),
         ..By::default()
