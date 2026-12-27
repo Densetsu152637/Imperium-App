@@ -2097,6 +2097,7 @@ pub(crate) const FLOOR_PATHS: &[&str] = &[
     // The encrypted secret file used where there is no OS keychain, and its scratch files
     // (`secrets.key` is already covered by `*.key`).
     "secrets.enc",
+    "secrets.key.new",
     "secrets.*.tmp",
     "secrets.lock",
     // Which secret store the daemon uses; the CLI follows it.
@@ -3205,6 +3206,7 @@ mod tests {
         for file in [
             "secrets.enc",
             "secrets.key",
+            "secrets.key.new",
             "secrets.lock",
             "secrets.backend",
             "secrets.0a1b2c3d4e5f6071.tmp",
