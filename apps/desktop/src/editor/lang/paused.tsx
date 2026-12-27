@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 
 import { appBridge, withAttachedDaemon, type Bridge } from "../../daemon/userCall.ts";
-import { addPaused, dropPaused, type Paused } from "./pausedList.ts";
+import { addPaused, dropPaused, onPausedFound, type Paused } from "./pausedList.ts";
 
 type Client = {
   onNotification: (listener: (notification: { method: string; params?: unknown }) => void) => () => void;
@@ -16,6 +16,8 @@ const SHOWN = 10;
 export function PausedNotices({ client, bridge }: { client: Client | null; bridge?: Bridge }) {
   const [paused, setPaused] = useState<Paused[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => onPausedFound((next) => setPaused((all) => addPaused(all, next))), []);
 
   useEffect(() => {
     setPaused([]);

@@ -81,3 +81,5 @@ What changed
 When files that decide what a language server runs change, a notice names the project and the
 files. **Resume** accepts them and starts the servers again; **Keep paused** closes the notice and
 leaves them stopped. Only the desktop app can answer.
+
+After a restart of the app, opening the Files panel of a paused project shows the notice again.

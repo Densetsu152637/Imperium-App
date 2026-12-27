@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DaemonClient, SessionState } from "@imperium/client";
-import type { LangCheckResult } from "@imperium/protocol";
+import type { LangCheckResult, LangStatusResult } from "@imperium/protocol";
 import type { Check } from "../editor/lang/builtinChecks.ts";
+import { pausedFound } from "../editor/lang/pausedList.ts";
 import type { FileRoot, FilesListResult, FilesBaselineResult, FileStat, FilesStatResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
 
 import {
@@ -168,6 +169,23 @@ export function useFiles({ session, client, active }: { session: SessionState | 
       live = false;
     };
   }, [active, own, sessionId, roots, rootsAttempt, update]);
+
+  // A project whose language servers are still paused says so again when its files are shown.
+  useEffect(() => {
+    if (!client || roots === null) return;
+    let live = true;
+    for (const root of roots) {
+      if (root.kind === "scratch") continue;
+      client
+        .call<LangStatusResult>("lang.status", { path: root.path })
+        .then((status) => live && status.paused && pausedFound(status.paused))
+        // An older daemon has no such method; there is then nothing to show.
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [client, roots]);
 
   /** Reads the file again, showing a loading state when it is not the one already on screen. */
   const read = useCallback(

@@ -104,7 +104,18 @@ fn shown(root: &Path, paused: guard::Paused) -> LangPaused {
     }
 }
 
+/// `root` as the project's sessions write it, which is how its pause is stored.
+fn stored(state: &DaemonState, root: &Path) -> PathBuf {
+    state
+        .sessions()
+        .iter()
+        .map(|session| session.workspace().root().to_path_buf())
+        .find(|folder| imperium_lsp::inside(folder, root) && imperium_lsp::inside(root, folder))
+        .unwrap_or_else(|| root.to_path_buf())
+}
+
 pub(super) fn paused(state: &DaemonState, root: &Path) -> Option<LangPaused> {
+    let root = &stored(state, root);
     guard::paused(&data(state), root)
         .ok()
         .flatten()
