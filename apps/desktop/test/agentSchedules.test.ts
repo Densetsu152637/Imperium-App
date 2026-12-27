@@ -22,6 +22,7 @@ test("a task from the form is stored for the agent's id", () => {
   const { task } = newAgentTask(agent, "e1", "digest", "Summarise", "1d");
   assert.equal(task.to_agent, "a1");
   assert.equal(task.environment, "e1");
+  assert.deepEqual(task.triggers, [{ kind: "every", interval: "1d" }]);
 });
 
 test("the page lists the agent's schedules with their last outcome", () => {

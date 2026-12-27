@@ -12,10 +12,11 @@ use crate::Scheduler;
 use crate::scheduler::TaskError;
 use imperium_protocol::methods::{
     ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
-    ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
-    ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams, SchedulesHistory,
-    SchedulesHistoryParams, SchedulesHistoryResult, SchedulesKillSwitch, SchedulesKillSwitchParams,
-    SchedulesKillSwitchResult, SchedulesStop, SchedulesStopParams, SchedulesStopResult,
+    ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskFields, ScheduleTaskResult,
+    ScheduleUpdate, ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams,
+    SchedulesHistory, SchedulesHistoryParams, SchedulesHistoryResult, SchedulesKillSwitch,
+    SchedulesKillSwitchParams, SchedulesKillSwitchResult, SchedulesStop, SchedulesStopParams,
+    SchedulesStopResult,
 };
 
 /// Most runs `schedules.history` answers with when no limit is given.
@@ -120,6 +121,7 @@ impl Connection {
                     if params.task.to_agent.is_some() {
                         self.for_an_agent(proposal)?;
                     }
+                    refuse_hosted_proposal(&params.task, proposal)?;
                     let task = self
                         .running_scheduler()?
                         .create_task(
@@ -141,6 +143,7 @@ impl Connection {
                     {
                         self.for_an_agent(proposal)?;
                     }
+                    refuse_hosted_proposal(&params.task, proposal)?;
                     let task = self
                         .running_scheduler()?
                         .update_task(
@@ -242,6 +245,17 @@ impl Connection {
             ScheduleOrigin::Agent
         }
     }
+}
+
+/// Sending work to hosted models is the user's own choice, as on a workflow run.
+fn refuse_hosted_proposal(task: &ScheduleTaskFields, proposal: bool) -> Result<(), ErrorObject> {
+    let hosted = task.workflow.as_ref().is_some_and(|w| w.hosted_strong);
+    if proposal && hosted {
+        return Err(task_error(TaskError::Proposal(
+            "let a scheduled workflow send work to hosted models",
+        )));
+    }
+    Ok(())
 }
 
 fn while_running() -> ErrorObject {

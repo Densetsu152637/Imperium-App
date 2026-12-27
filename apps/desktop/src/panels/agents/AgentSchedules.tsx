@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
-import type { EnvironmentAgent, ScheduleListResult, ScheduleRow } from "@imperium/protocol";
+import type { EnvironmentAgent, ScheduleListResult, ScheduleRow, ScheduleTaskFields } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
 import { wideningCaller } from "../../daemon/userCall";
@@ -30,14 +30,14 @@ export function lastRunText(row: ScheduleRow): string {
 }
 
 /** The task a new row of the form stores: it says nothing the agent's own settings decide. */
-export function newAgentTask(agent: Pick<EnvironmentAgent, "id">, environmentId: string, name: string, prompt: string, every: string) {
+export function newAgentTask(agent: Pick<EnvironmentAgent, "id">, environmentId: string, name: string, prompt: string, every: string): { task: ScheduleTaskFields } {
   return {
     task: {
       name: name.trim(),
       prompt: prompt.trim(),
       environment: environmentId,
       to_agent: agent.id,
-      triggers: [{ type: "every" as const, interval: every.trim() }],
+      triggers: [{ kind: "every", interval: every.trim() }],
     },
   };
 }
