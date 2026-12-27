@@ -3,12 +3,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use imperium_config::MemorySecrets;
 use imperium_config::{Config, Layer, Paths};
 use imperium_engine::Session;
 use imperium_protocol::PROTOCOL_VERSION;
 use imperium_protocol::jsonrpc::Outcome;
 use imperium_protocol::methods::{Handshake, Method};
-use imperium_config::MemorySecrets;
 use serde_json::{Value, json};
 
 use super::Connection;

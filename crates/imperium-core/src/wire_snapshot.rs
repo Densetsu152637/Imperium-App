@@ -27,6 +27,7 @@ use crate::merge;
 use crate::pack_scan::{self, Known, Scratch, certain_in, is_object_id};
 use crate::safe_git::{command, run, text};
 
+pub(crate) mod moved;
 #[cfg(test)]
 mod tests;
 
@@ -670,7 +671,8 @@ pub fn replay(request: &ReplayRequest<'_>) -> Result<Replayed, String> {
         } else {
             &message
         };
-        parent = checkpoints::commit_tree(top, &tree, Some(&parent), message)?;
+        // A fixed date: repeating a replay gives the same ids.
+        parent = moved::fixed_commit(top, &tree, Some(&parent), message)?;
         made.push(parent.clone());
     }
     run(command(top).args(["update-ref", &result_ref, &parent]))?;

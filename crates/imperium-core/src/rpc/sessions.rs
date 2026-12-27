@@ -7,11 +7,11 @@ use imperium_protocol::methods::{
     BrowserClearData, BrowserCookiesOptOut, BrowserSitesList, BrowserSitesListResult,
     BrowserSitesRevoke,
 };
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
+use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::methods::{
     SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
 };
-use imperium_protocol::methods::{SessionImport, SessionImportParams};
-use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{
     BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
     SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
