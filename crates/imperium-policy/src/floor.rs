@@ -804,6 +804,7 @@ fn changes_agents(args: &[String]) -> bool {
         || after("lookup", &["install", "remove"])
         || after("permissions", &["trust"])
         || after("projects", &["trust"])
+        || after("hooks", &["approve"])
         || after("schedule", &["approve"])
         || changes_web_setting(args)
         || changes_any_setting(args)
