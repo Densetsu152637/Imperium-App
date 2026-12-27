@@ -3184,14 +3184,17 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
     for apply in [false, true] {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("seed.txt"), "seed").unwrap();
+        // What the Windows command copies: exactly `x`, which `echo` cannot write.
+        std::fs::write(workspace.path().join("x.txt"), "x").unwrap();
         let (url, seen) = commands_endpoint(&[
             shell_script("pwd", "cd"),
-            // `set /p` writes `x` with no newline; `ver` clears the status it leaves.
+            // A headless run asks for `set /p`, so it is refused; `copy` runs.
             shell_script(
                 "python3 -c \"open('a.txt','w').write('x')\"",
-                "(<nul set /p =x>a.txt) & ver >nul",
+                "copy /b x.txt a.txt",
             ),
-            shell_script("ls", "dir /b"),
+            // `dir` and `del` query the drive's root, which an AppContainer may not open.
+            shell_script("ls", "for %f in (*) do @echo %f"),
         ])
         .await;
         let mut extra = vec!["--json"];
@@ -3390,7 +3393,8 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
         &fetch,
         shell_script(
             "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
-            "echo after>edited.txt && echo new>src\\new.txt && del gone.txt",
+            // Not `del`: an AppContainer may not open the drive's root, which it queries.
+            "echo after>edited.txt && move gone.txt src\\new.txt",
         ),
     ])
     .await;
@@ -3586,7 +3590,9 @@ async fn wait_until_gone(copy: &std::path::Path, seconds: u64) {
     assert!(!copy.exists(), "{} outlived the run", copy.display());
 }
 
-#[tokio::test]
+// Threaded as the daemon is: ending a session blocks its thread until the command is halted, which
+// on the test's single thread is the one that would halt it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_run_folder_goes_when_the_client_is_killed_mid_command() {
     if !throwaway_or_skip() {
         return;
