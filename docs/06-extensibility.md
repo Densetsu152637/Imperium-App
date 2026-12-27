@@ -1678,6 +1678,13 @@ Pass the `passages` array of a `lookup` result unchanged. `cites` are positions 
 The answer is untrusted text, and with no passages the result is `Insufficient` without a model
 call.
 
+### Measuring its worth
+
+An evaluation has none of the user's extensions, so a headless run gets this server only with
+`--flag lookup=true` and `mcp.builtin.lookup.enabled` on. The item sets, runner and record format
+of the with-and-without comparison are in
+[`tools/lookup-eval`](../tools/lookup-eval/README.md).
+
 ### Trace contract (`lookup_schema = 1`)
 
 A trace of a `lookup` call, such as the tool calls recorded by `imperium run --headless --json`,

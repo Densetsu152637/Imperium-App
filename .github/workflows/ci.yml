@@ -115,6 +115,8 @@ jobs:
       # request runs, rather than a job of its own.
       - name: Lines-of-code report tests
         run: node --test scripts/ci/loc-report.test.mjs
+      - name: Lookup evaluation runner tests
+        run: node --test tools/lookup-eval/lookup-eval.test.mjs
       - name: Lines of code by crate and kind
         run: node scripts/ci/loc-report.mjs
 
