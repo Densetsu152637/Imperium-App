@@ -378,8 +378,7 @@ pub(crate) async fn check(
     params: ModelsCheckParams,
 ) -> Result<ModelsCheckResult, ErrorObject> {
     let invalid = |message: String| ErrorObject::new(codes::INVALID_PARAMS, message);
-    let settings = state.settings();
-    let off = !settings.models.local.enabled;
+    let off = !state.settings().models.local.enabled;
     if off && params.step == ModelCheckStep::Smoke {
         return Err(invalid(
             "local models are off; turn them on first (models.local.enabled, or Settings → Local models)"

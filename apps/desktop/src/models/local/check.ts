@@ -31,7 +31,18 @@ export function previewText(result: ModelsCheckResult | null): string {
   return `${preview.placement} at ${preview.context} context${moe}`;
 }
 
-/** The saved or just run smoke test: `result` is any step's answer, which carries it. */
+/**
+ * The answer that says what the saved smoke test was. A header or placement answer carries it, but
+ * its reason is the smoke test's only when that step itself passed.
+ */
+export function savedSmoke(...answers: (ModelsCheckResult | null)[]): ModelsCheckResult | null {
+  const passed = answers.find((answer) => answer?.smoke && answer.state === "passed");
+  if (passed) return passed;
+  const smoke = answers.find((answer) => answer?.smoke)?.smoke;
+  return smoke ? { state: "not_checked", smoke } : null;
+}
+
+/** The saved or just run smoke test: the smoke step's answer, or `savedSmoke`'s. */
 export function smokeText(result: ModelsCheckResult | null): string {
   const smoke = result?.smoke;
   if (!smoke) return result?.state === "failed" && result.reason ? `failed: ${result.reason}` : "not checked";

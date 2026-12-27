@@ -7,7 +7,7 @@ import { useState } from "react";
 
 import { Spinner } from "../../components/LoadingState";
 import { callGated } from "../../daemon/userCall";
-import { hasModelChecks, headerText, previewText, smokeText } from "./check";
+import { hasModelChecks, headerText, previewText, savedSmoke, smokeText } from "./check";
 
 type Props = {
   client: DaemonClient | null;
@@ -62,7 +62,7 @@ export function ModelCheck({ client, id, name, supported, blocked }: Props) {
           <span className="muted">File: {headerText(header)}</span>
           <span className="muted">Placement: {previewText(preview)}</span>
           <span className="muted" role="status">
-            Smoke test: {running ? <><Spinner /> loading and calling one test tool…</> : smokeText(smoke ?? preview ?? header)}
+            Smoke test: {running ? <><Spinner /> loading and calling one test tool…</> : smokeText(smoke ?? savedSmoke(preview, header))}
           </span>
           {evicts === null ? (
             <button className="small" disabled={running || blocked} onClick={() => run(false)} title="Load it and try one tool call">
