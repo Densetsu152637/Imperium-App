@@ -78,11 +78,17 @@ impl Agent {
         brief: String,
         task_id: &str,
         retry: Option<Retry>,
+        slot: Option<crate::workflow_run::WorkflowSlot>,
     ) {
         let spawned = json!({"task_id": task_id, "brief": brief, "model": agent.model.spec});
         // Each subagent is its own task, so subagents run in parallel across the runtime's threads.
         let end = Abandonment::of(&agent);
-        let handle = tokio::spawn(end.or(run_escalating(agent, brief, spawned, retry)));
+        let run = end.or(run_escalating(agent, brief, spawned, retry));
+        let handle = tokio::spawn(async move {
+            // A workflow run's agent counts against its cap for as long as it runs.
+            let _slot = slot;
+            run.await
+        });
         self.tasks.insert(task_id.to_string(), handle);
         self.pausable_tasks.insert(task_id.to_string());
     }

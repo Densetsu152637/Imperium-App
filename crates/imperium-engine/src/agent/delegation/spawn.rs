@@ -46,6 +46,14 @@ impl Agent {
             repairs: Option<u32>,
         }
         let mut args: Args = parse(arguments)?;
+        // A workflow run's caps, checked before anything starts. Without the user's option for
+        // hosted models, a strong task is confined to a local one.
+        let workflow = self.shared.controls.workflow.get().cloned();
+        let slot = workflow.as_ref().map(|run| run.admit()).transpose()?;
+        let local_strong = workflow.as_ref().is_some_and(|run| !run.hosted_strong);
+        if local_strong && args.tier.as_deref() == Some("frontier") {
+            args.location = Some("local".into());
+        }
         // The structured report the task must end with, checked before anything starts.
         let report = crate::agents::ReportTask::asked(args.report_schema.take(), args.repairs)?;
         if args.brief.trim().is_empty() {
@@ -469,6 +477,15 @@ impl Agent {
         route_notes.extend(file_notes);
         route_notes.extend(named_notes);
         self.refuse_hosted_if_labelled(&model)?;
+        if local_strong
+            && !model.local
+            && (args.model.is_some() || args.tier.as_deref() == Some("frontier"))
+        {
+            return Err(format!(
+                "this workflow run has no option for hosted models, so it does not start {}",
+                model.spec
+            ));
+        }
         // A model whose budget is used up and blocks is not started; one that asks is
         // approved at the subagent's first call.
         if let Some(gate) = &self.shared.budget_gate
@@ -564,20 +581,22 @@ impl Agent {
         // A failed task is retried on a stronger route, except a writer: its half-finished
         // edits stay in its worktree, and a second model would start over on top of them.
         // A harness subagent is not either: its harness decides how it retries.
-        let retry = (!isolated && !writes && sub_harness.is_none()).then(|| Retry {
-            tier,
-            // Where the task was confined (the call's location, else a rule's) stays so.
-            location,
-            tags: tags.clone(),
-            role: role.clone(),
-            workspace: workspace.clone(),
-            effort,
-            single_call: args.single_call,
-            deadline_s,
-            named: named.clone(),
-            file_model: file_choice.map(str::to_string),
-            labelled: self.labelled,
-        });
+        // A stronger retry could reach a hosted model the run has no option for.
+        let retry =
+            (!local_strong && !isolated && !writes && sub_harness.is_none()).then(|| Retry {
+                tier,
+                // Where the task was confined (the call's location, else a rule's) stays so.
+                location,
+                tags: tags.clone(),
+                role: role.clone(),
+                workspace: workspace.clone(),
+                effort,
+                single_call: args.single_call,
+                deadline_s,
+                named: named.clone(),
+                file_model: file_choice.map(str::to_string),
+                labelled: self.labelled,
+            });
         let mut agent = Agent::new_in(
             task_id.clone(),
             Arc::clone(&self.shared),
@@ -658,7 +677,7 @@ impl Agent {
                 });
             }
         }
-        self.launch_subagent(agent.pausable(), args.brief, &task_id, retry);
+        self.launch_subagent(agent.pausable(), args.brief, &task_id, retry, slot);
         let mut started = format!("started {task_id}; call await_tasks to collect its report");
         if let Some(named) = &named {
             started.push_str(&format!("; it runs as the agent {}", named.name));

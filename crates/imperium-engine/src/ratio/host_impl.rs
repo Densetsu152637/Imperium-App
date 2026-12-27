@@ -444,6 +444,7 @@ impl Host for RatioHost {
                     ),
                 });
             }
+            ("session.emit", _) => self.workflow_note(&event.args),
             _ => {}
         }
         let mut events = lock(&self.events);
@@ -451,6 +452,24 @@ impl Host for RatioHost {
             events.push(format!("{} {}", event.builtin, shown.join(" ")));
         }
         Ok(())
+    }
+}
+
+impl RatioHost {
+    /// Hands a `session.emit("workflow", data)` to the run's log. Secret data never goes.
+    fn workflow_note(&self, args: &[(Arc<str>, Value)]) {
+        let Some(run) = &self.workflow else {
+            return;
+        };
+        if labelled_args(args) || args.iter().any(|(_, v)| !v.scan().is_empty()) {
+            return;
+        }
+        let texts: Vec<&str> = args.iter().filter_map(|(_, v)| v.as_text()).collect();
+        if let [kind, data] = texts.as_slice()
+            && *kind == "workflow"
+        {
+            run.note(data);
+        }
     }
 }
 

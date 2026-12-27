@@ -416,6 +416,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.session = Some(Arc::clone(&side.session));
     config.classes = side.classes.clone();
     config.throwaway_commands = side.throwaway_commands;
+    config.workflow = side.workflow.clone();
     config.hooked = side.hooked;
     let host = RatioHost::new(config);
     let input = match side.task.clone() {

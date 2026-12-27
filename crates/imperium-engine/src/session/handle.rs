@@ -376,6 +376,12 @@ impl Session {
         self.controls.set_turn_priority(priority);
     }
 
+    /// Makes the session a workflow run held to `guard`'s caps: its root runs the package's
+    /// `@task` entry. For the daemon only, before the first message; a second call is ignored.
+    pub fn set_workflow_guard(&self, guard: std::sync::Arc<crate::workflow_run::WorkflowGuard>) {
+        let _ = self.controls.workflow.set(guard);
+    }
+
     /// Released when a person says to run the session now, whatever the load.
     pub fn run_now(&self) -> &RunNow {
         self.controls.run_now()
