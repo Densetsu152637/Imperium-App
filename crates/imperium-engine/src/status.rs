@@ -82,6 +82,13 @@ impl Tracker {
 
 /// Shared between a session's handle and its agents.
 #[derive(Debug)]
+/// See [`Controls::hand_off`].
+#[derive(Debug, Default)]
+struct Handoff {
+    pending: HashSet<String>,
+    withdrawn: HashSet<String>,
+}
+
 pub(crate) struct Controls {
     /// What requests to hosted models are filtered with and recorded in.
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
@@ -115,6 +122,8 @@ pub(crate) struct Controls {
     default_auto: Mutex<Option<crate::DefaultAuto>>,
     /// The id of the queued message whose turn the root agent is running, while it runs.
     turn_message: Mutex<Option<String>>,
+    /// Messages of a daemon's own sender that are sent and not yet in the queue or a turn.
+    handoff: Mutex<Handoff>,
     /// Reports from the daemon for the root agent's next turn (see `Session::report`), already
     /// framed, in the order they came.
     reports: Mutex<Vec<String>>,
@@ -169,6 +178,7 @@ impl Controls {
             unattended_turns: Default::default(),
             default_auto: Mutex::new(None),
             turn_message: Mutex::new(None),
+            handoff: Mutex::default(),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
             model_waits: Default::default(),
@@ -276,7 +286,39 @@ impl Controls {
     }
 
     pub(crate) fn set_turn_message(&self, id: Option<String>) {
+        let taken = id.clone();
         *lock(&self.turn_message) = id;
+        // After the turn names it, so that it is never out of sight.
+        if let Some(id) = taken {
+            self.handed_over(&id);
+        }
+    }
+
+    /// Notes a message before it goes to the session's task.
+    pub(crate) fn hand_off(&self, id: &str) {
+        lock(&self.handoff).pending.insert(id.to_owned());
+    }
+
+    /// The message reached the queue or a turn, or was never sent.
+    pub(crate) fn handed_over(&self, id: &str) {
+        lock(&self.handoff).pending.remove(id);
+    }
+
+    pub(crate) fn handoff_pending(&self, id: &str) -> bool {
+        lock(&self.handoff).pending.contains(id)
+    }
+
+    /// Marks a message still on its way as not to be run.
+    pub(crate) fn withdraw_handoff(&self, id: &str) {
+        let mut handoff = lock(&self.handoff);
+        if handoff.pending.contains(id) {
+            handoff.withdrawn.insert(id.to_owned());
+        }
+    }
+
+    /// Whether `id` was withdrawn on its way; the mark is taken with the answer.
+    pub(crate) fn take_withdrawn(&self, id: &str) -> bool {
+        lock(&self.handoff).withdrawn.remove(id)
     }
 
     /// Whether the user stopped the session.

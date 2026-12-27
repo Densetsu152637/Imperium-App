@@ -1750,6 +1750,11 @@ impl DaemonState {
             .data_dir()
             .join("sessions")
             .join(format!("{id}.jsonl"));
+        // A scheduled run's turn that the daemon stopped under does not go on: the budget and
+        // the stop that held it were in that daemon.
+        if resume && options.schedule.is_none() && placement.marks.schedule.is_some() {
+            imperium_engine::forget_running_turn_of(&journal_path);
+        }
         // Recorded with the session, so a later change of the default does not reach it.
         // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
         let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))

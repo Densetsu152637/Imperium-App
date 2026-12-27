@@ -420,8 +420,13 @@ impl Inboxes {
         if message.priority.is_user() {
             self.emitter.controls.set_turn_priority(TurnPriority::User);
         }
-        // The root's inbox never closes.
-        let _ = self.open(ROOT_AGENT).push(message);
+        let id = message.id.clone();
+        // Withdrawn on its way here.
+        if !self.emitter.controls.take_withdrawn(&id) {
+            // The root's inbox never closes.
+            let _ = self.open(ROOT_AGENT).push(message);
+        }
+        self.emitter.controls.handed_over(&id);
     }
 
     pub(crate) fn list(&self, agent_id: &str) -> Result<Vec<QueuedMessage>, QueueError> {

@@ -32,6 +32,9 @@ export function applyWorkflowEvent(view: WorkflowView, event: WorkflowEventParam
     case "phase":
       run = { ...run, phases: [...run.phases, { name: event.name, agents: [] }] };
       break;
+    case "run_started":
+      run = { ...run, status: "running" };
+      break;
     case "log":
       logs = [...logs, cut(event.text)].slice(-MAX_LOGS);
       break;

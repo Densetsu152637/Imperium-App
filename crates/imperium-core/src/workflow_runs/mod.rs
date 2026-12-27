@@ -350,12 +350,22 @@ impl DaemonState {
                 let Some(next) = queue.pop_front() else {
                     return;
                 };
+                let mut waited = None;
                 if let Some(record) = self.workflow_runs.get(next.session.id()) {
-                    lock(&record).run.status = WorkflowStatus::Running;
+                    let mut record = lock(&record);
+                    if record.run.status == WorkflowStatus::Queued {
+                        waited = Some(record.run.workflow.clone());
+                    }
+                    record.run.status = WorkflowStatus::Running;
                 }
-                next
+                (next, waited)
             };
+            let (next, waited) = next;
             let id = next.session.id().to_string();
+            // A run that was shown as queued is told to have started.
+            if let Some(workflow) = waited {
+                self.workflow_report(&id, WorkflowEvent::RunStarted { workflow });
+            }
             self.mark_workflow(&id, WorkflowStatus::Running);
             // Its wall time starts now, not when it was asked for.
             next.guard.start();
@@ -373,6 +383,13 @@ impl DaemonState {
                 self.end_workflow(&next.session, WorkflowStatus::Failed);
             }
         }
+    }
+
+    /// Whether run `id` is queued or going.
+    pub(crate) fn workflow_is_live(&self, id: &str) -> bool {
+        self.workflow_runs
+            .get(id)
+            .is_some_and(|record| live(lock(&record).run.status))
     }
 
     /// An agent of run `id` waits for the lease `holder` has, or (`None`) got it.
@@ -451,6 +468,8 @@ impl DaemonState {
                     },
                 );
             }
+        } else {
+            session.close_workflow();
         }
         self.workflow_report(&id, WorkflowEvent::RunFinished { status });
         if let Some(parent) = parent.and_then(|parent| self.session(&parent)) {

@@ -6,9 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use imperium_protocol::methods::{
-    ScopeEntry, ScopeListResult, ScopeReadResult, ScopeState,
-};
+use imperium_protocol::methods::{ScopeEntry, ScopeListResult, ScopeReadResult, ScopeState};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 
 use crate::scope::{MAX_SCOPES, ScopeId};

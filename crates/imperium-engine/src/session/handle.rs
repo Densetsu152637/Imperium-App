@@ -511,6 +511,14 @@ impl Session {
         self.controls.workflow.set(guard);
     }
 
+    /// Closes a finished workflow run to further messages: its guard is halted and nothing is
+    /// cancelled.
+    pub fn close_workflow(&self) {
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
+        }
+    }
+
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
     /// session is cancelled, whatever it does or waits for. Unlike [`Self::stop`], nothing of
     /// them goes on later.
@@ -523,7 +531,9 @@ impl Session {
             return;
         };
         for agent in self.agents.list() {
-            if agent.agent_id == imperium_protocol::session::ROOT_AGENT || agent.status != AgentStatus::Running {
+            if agent.agent_id == imperium_protocol::session::ROOT_AGENT
+                || agent.status != AgentStatus::Running
+            {
                 continue;
             }
             self.emitter.emit(
@@ -575,6 +585,11 @@ impl Session {
         if !self.controls.is_stopped() {
             self.controls.note_stop(cause);
             self.emitter.emit(ROOT_AGENT, SessionEvent::WorkStopped {});
+        }
+        // Before the runs are cancelled: what a stop cancels must not be taped as the run's
+        // outcome, or a resume replays it.
+        if let Some(run) = self.controls.workflow.get() {
+            run.halt();
         }
         self.stop_processes();
         // After the stop is set: a harness turn that registers from here on sees it and cancels
@@ -912,6 +927,8 @@ impl Session {
         if text.trim().is_empty() {
             return Err(QueueError::Empty);
         }
+        self.controls.hand_off(&id);
+        let sent = id.clone();
         self.commands
             .send(Command::Message(QueuedMessage {
                 id,
@@ -923,7 +940,26 @@ impl Session {
                 sender: Some(sender),
                 count: Default::default(),
             }))
-            .map_err(|_| QueueError::Closed)
+            .map_err(|_| {
+                self.controls.handed_over(&sent);
+                QueueError::Closed
+            })
+    }
+
+    /// Whether a message sent with [`send_from`](Self::send_from) is still on its way to the
+    /// queue or to its turn. False once the session has ended.
+    pub fn message_pending(&self, message_id: &str) -> bool {
+        !self.commands.is_closed() && self.controls.handoff_pending(message_id)
+    }
+
+    /// Takes back a message sent with [`send_from`](Self::send_from) wherever it is: on its
+    /// way, in the queue, or as the running turn, which is cancelled.
+    pub fn withdraw_message(&self, message_id: &str) {
+        self.controls.withdraw_handoff(message_id);
+        let _ = self.remove_queued(None, message_id);
+        if self.turn_message().as_deref() == Some(message_id) {
+            let _ = self.cancel_agent(imperium_protocol::session::ROOT_AGENT);
+        }
     }
 
     /// The skills the user may invoke here as `/<skill>` (or `/<plugin>:<skill>`), for

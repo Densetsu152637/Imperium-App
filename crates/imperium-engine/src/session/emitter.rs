@@ -933,6 +933,13 @@ impl Shared {
     }
 }
 
+/// Drops the copy kept of the turn that was running for the session journalled at `journal`,
+/// before it is opened: that turn is then reported as cut off and does not go on by itself. A
+/// turn held by a stop, which only the user resumes, stays.
+pub fn forget_running_turn_of(journal: &Path) {
+    remove_kept_turn_in(&crate::scope_store::scopes_dir(journal), Kept::Running);
+}
+
 /// Removes a kept turn of the session whose scopes are stored at `scopes_dir`.
 pub(super) fn remove_kept_turn_in(scopes_dir: &Path, kept: Kept) {
     let path = kept_turn_path(scopes_dir, kept);

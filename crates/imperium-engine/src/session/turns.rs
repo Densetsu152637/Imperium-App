@@ -269,6 +269,10 @@ impl Loop<'_> {
         // From here until the message's turn ends (or is given up on), the message it answers can
         // be told: a message taken off the queue is never out of sight.
         shared.controls.set_turn_message(Some(message_id.clone()));
+        if shared.controls.take_withdrawn(&message_id) {
+            shared.controls.set_turn_message(None);
+            return Ok(());
+        }
         root.set_turn_author(user_typed);
         let user_waits = shared
             .inboxes
@@ -314,7 +318,9 @@ impl Loop<'_> {
         // An unattended turn on a local model, and every turn of a deferrable session, waits for
         // its permit and keeps it until it ends.
         // Dropped on every way out of this function.
-        let _place = if priority.is_user() {
+        // A workflow's root only runs the program, and its agents are admitted one by one: a
+        // place it held while joining them would be one they could never get.
+        let _place = if priority.is_user() || shared.controls.workflow.get().is_some() {
             None
         } else {
             let seat = shared.controls.unattended_turns().and_then(|host| {
