@@ -8,6 +8,7 @@ use std::{
     },
     path::PathBuf,
     ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use windows_sys::Win32::{
@@ -140,6 +141,58 @@ fn a_tree_inherits_only_its_standard_streams() {
     assert!(control, "the control child did not inherit the handle");
     assert!(!reached, "the confined child inherited the handle");
     assert!(code.is_some(), "the exit code was not read");
+}
+
+/// Making a profile that exists, from several callers at once, must leave it there: unserialized,
+/// `CreateAppContainerProfile` deletes it and launches into it fail with "file not found".
+#[test]
+fn a_profile_made_by_many_at_once_stays_launchable() {
+    let name = "Imperium.ProfileRaceTest";
+    let container = appcontainer::make_profile(name, name).unwrap();
+    let own = appcontainer::capability_sid("Imperium.ProfileRaceTest.run").unwrap();
+    let environment: Vec<(OsString, OsString)> = CONTAINER_VARIABLES
+        .iter()
+        .filter_map(|name| Some((OsString::from(name), std::env::var_os(name)?)))
+        .collect();
+    let program = cmd();
+    let command = command_line(&program, &["/d", "/c", "exit"].map(OsString::from));
+    let null = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("NUL")
+        .unwrap();
+
+    let done = AtomicBool::new(false);
+    let failures = std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    // A refused call is the other callers' business; the profile must stay.
+                    let _ = appcontainer::make_profile(name, name);
+                }
+            });
+        }
+        let failures: Vec<String> = (0..200)
+            .filter_map(|_| {
+                spawn_tree(&TreeLaunch {
+                    container: &container,
+                    capabilities: std::slice::from_ref(&own),
+                    own: &own,
+                    program: &program,
+                    command: &command,
+                    folder: program.parent().unwrap(),
+                    environment: &environment,
+                    stdio: [null.as_handle(), null.as_handle(), null.as_handle()],
+                })
+                .map(|tree| drop(tree.wait_blocking()))
+                .err()
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        failures
+    });
+    let _ = appcontainer::delete_profile(name);
+    assert_eq!(failures, Vec::<String>::new());
 }
 
 #[tokio::test]

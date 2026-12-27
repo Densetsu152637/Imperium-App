@@ -3256,6 +3256,10 @@ wired into the engine. Every bundle and CLI package already carries the worker.
     the daemon's pipe and port. The daemon adds the package SID to two access lists only: read and
     execute on the worker's executable (unless something already grants it, as `Program Files`
     does for every container) and read on the worker's empty working folder.
+    Every process makes or deletes a container profile under one per-user lock
+    (`%LOCALAPPDATA%\imperium-appcontainer-profile.lock`): concurrent
+    `CreateAppContainerProfile` calls can delete a profile that exists, and launches into it then
+    fail until it is made again. A process that cannot take the lock does not start a worker.
   - **The labels**: so that a Low process cannot read what Imperium keeps, the daemon puts one
     inheritable Medium `NO_READ_UP` label on the data
     folder, the config folder and the environments' working folders (when `workspaces.root` puts
