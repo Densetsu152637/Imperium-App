@@ -45,6 +45,8 @@ pub(crate) async fn run(
         },
     };
     let runtime = tokio::runtime::Handle::current();
+    // The name this run's calls count under against the per-session Cloud cap.
+    let cap_session = format!("{PROPOSALS}:{}", imperium_api::time::unix_ms());
     tokio::task::spawn_blocking(move || {
         // A branch of memory: what the job writes lands in the overlay, not in memory.
         let (store, _) =
@@ -53,7 +55,7 @@ pub(crate) async fn run(
             &store,
             true,
             reach,
-            |prompt| runtime.block_on(complete(&state, &model, prompt, unattended)),
+            |prompt| runtime.block_on(complete(&state, &model, prompt, unattended, &cap_session)),
             |_| true,
         )
         .map_err(|error| error.to_string())?;
@@ -73,6 +75,7 @@ async fn complete(
     model: &ResolvedModel,
     prompt: &str,
     unattended: bool,
+    cap_session: &str,
 ) -> Result<String, String> {
     if !model.local && !crate::budgets::stops_for(state, None, Some(&model.spec)).is_empty() {
         return Err("a budget is used up".to_string());
@@ -125,10 +128,10 @@ async fn complete(
         .and_then(|lease| lease.max_tokens)
         .map_or(REPLY_TOKENS, |cap| cap.min(REPLY_TOKENS));
     // Held against the Imperium Cloud caps like any other call, which also blocks it when the
-    // limits cannot be read.
+    // limits cannot be read. The per-session cap counts this run alone.
     let held = crate::cloud::caps::reserve(
         state,
-        PROPOSALS,
+        cap_session,
         &model.spec,
         serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
         Some(max_tokens),
@@ -145,15 +148,6 @@ async fn complete(
         thinking_off: model.local,
         ..imperium_models::RequestSeam::default()
     };
-    // A call to an Imperium Cloud model is held against the caps like any other.
-    let held = crate::cloud::caps::reserve(
-        state,
-        PROPOSALS,
-        &model.spec,
-        serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
-        request.max_tokens,
-    )
-    .map_err(|stop| stop.to_string())?;
     let completion = client
         .stream_seam(request, &seam, &mut |_| {})
         .await
@@ -267,6 +261,48 @@ impl DaemonState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_run_holds_its_call_once_and_has_its_own_session_cap() {
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(|| async {
+                (
+                    [("content-type", "text/event-stream")],
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let home = tempfile::tempdir().unwrap();
+        let secrets = std::sync::Arc::new(imperium_config::MemorySecrets::new());
+        let state = crate::cloud::caps::tests::daemon(home.path(), &secrets);
+        // Room for one call's worst case, not for two.
+        crate::cloud::caps::tests::cap_each_session(&state, 1_500);
+        let model = ResolvedModel {
+            spec: "imperium:a/b".into(),
+            endpoint: Endpoint {
+                base_url,
+                api_key: None,
+            },
+            model: "a/b".into(),
+            local: false,
+            context_window: None,
+            kind: "openai".into(),
+            reasoning: None,
+            pricing: None,
+        };
+        for run in ["consolidation:1", "consolidation:2"] {
+            let answer = complete(&state, &model, "note", false, run).await;
+            assert_eq!(answer.as_deref(), Ok("ok"), "{run}");
+        }
+        // A cap with no room left refuses the call before anything is sent.
+        crate::cloud::caps::tests::cap_each_session(&state, 0);
+        let refused = complete(&state, &model, "note", false, "consolidation:3").await;
+        assert!(refused.is_err_and(|why| why.contains("cap")));
+    }
 
     #[test]
     fn the_cadence_decides_when_a_run_is_due_and_off_never_is() {

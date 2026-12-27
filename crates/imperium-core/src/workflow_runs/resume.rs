@@ -55,6 +55,7 @@ fn cut_torn_line(tape: &std::path::Path) -> std::io::Result<()> {
 impl DaemonState {
     /// Continues run `id` from its journal; an error names why nothing was started.
     pub(crate) fn resume_workflow(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let _one_at_a_time = lock(&self.workflow_runs.resuming);
         if self
             .workflow_runs
             .get(id)

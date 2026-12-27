@@ -408,7 +408,7 @@ impl Agent {
             .controls
             .slots
             .resumed_by(&args.agent_id, &resumer);
-        let (handle, model) = super::resume::resume_subagent_holding(
+        let (handle, model) = super::resume::resume_subagent_held(
             &self.shared,
             &args.agent_id,
             args.text,

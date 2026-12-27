@@ -393,7 +393,7 @@ impl Scheduler {
             let session_id = session.id().to_string();
             lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
             lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
-            *lock(&spent_by.session) = Some(session_id);
+            *lock(&spent_by.session) = Some(Arc::clone(session));
             crate::budgets::check(daemon, session.id(), false)
                 .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
         };
@@ -557,13 +557,15 @@ impl Scheduler {
 /// what the user does in the session afterwards is not the run's.
 struct SpendingEntry<'a> {
     spending: &'a std::sync::Mutex<HashMap<String, Arc<RunBudget>>>,
-    session: std::sync::Mutex<Option<String>>,
+    session: std::sync::Mutex<Option<Arc<Session>>>,
 }
 
 impl Drop for SpendingEntry<'_> {
     fn drop(&mut self) {
         if let Some(session) = lock(&self.session).take() {
-            lock(self.spending).remove(&session);
+            lock(self.spending).remove(session.id());
+            // Later turns are the user's own and go on across a restart like any other.
+            session.keep_turns(true);
         }
     }
 }
@@ -670,5 +672,62 @@ async fn deliver_to_agent(
         delivery: Some(RunOutcome::Delivered),
         session_id: Some(session.id().to_string()),
         ..Outcome::new("completed", "delivered to the agent".into())
+    }
+}
+
+#[cfg(test)]
+mod agent_turn_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn giving_up_a_run_cancels_the_turn_its_message_started() {
+        // Connections wait in the backlog unanswered, so the turn goes on until cancelled.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            format!(
+                "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\n\
+                 base_url = \"http://{}/v1\"\n[memory]\nenabled = false\n",
+                silent.local_addr().unwrap()
+            ),
+        )
+        .unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let secrets = Arc::new(imperium_config::MemorySecrets::new());
+        let daemon = DaemonState::with_secrets(paths, settings, None, secrets);
+        let (session, _events) = daemon
+            .create_session(&project.path().to_string_lossy(), None)
+            .unwrap();
+        session
+            .send_from("m".into(), "tick".into(), "schedule".into())
+            .unwrap();
+        let turn = AgentTurn {
+            session: Arc::clone(&session),
+            message_id: "m".into(),
+        };
+        let wait = |running: bool| {
+            let session = Arc::clone(&session);
+            async move {
+                let done = async {
+                    while (session.turn_message().as_deref() == Some("m")) != running {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(20), done)
+                    .await
+                    .expect("within 20 s");
+            }
+        };
+        wait(true).await;
+        drop(turn);
+        wait(false).await;
+        assert!(!session.message_pending("m"));
     }
 }

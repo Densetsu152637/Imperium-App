@@ -177,9 +177,21 @@ impl WorkflowGuard {
         None
     }
 
-    /// Takes a place among the agents running at once for one that was counted when it first
-    /// started, such as a child a resumed run takes up again.
-    pub fn readmit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
+    /// Counts one agent start, or says which cap refuses it.
+    pub fn admit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
+        let slot = self.admit_continued()?;
+        let max = self.max_agents;
+        self.started
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .map_err(|_| format!("the workflow run has started its {max} agents"))?;
+        Ok(slot)
+    }
+
+    /// Takes a place among the agents at once for one that was counted as a start already (a
+    /// child of a resumed run): every cap holds but the one on starts.
+    pub(crate) fn admit_continued(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
         if let Some(why) = self.refusal() {
             return Err(why);
         }
@@ -190,18 +202,6 @@ impl WorkflowGuard {
             })
             .map_err(|_| format!("the workflow run already has {limit} agents running at once"))?;
         Ok(WorkflowSlot(Arc::clone(self)))
-    }
-
-    /// Counts one agent start, or says which cap refuses it.
-    pub fn admit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
-        let slot = self.readmit()?;
-        let max = self.max_agents;
-        self.started
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < max).then_some(n + 1)
-            })
-            .map_err(|_| format!("the workflow run has started its {max} agents"))?;
-        Ok(slot)
     }
 
     /// Adds a model call's tokens; true once the budget is used up.
@@ -282,6 +282,15 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_child_takes_no_second_start() {
+        let g = guard(8, 1, 100, 60);
+        g.restore(0, 1);
+        let _child = g.admit_continued().unwrap();
+        assert!(g.admit().unwrap_err().contains("started its 1"));
+        assert_eq!(g.used().1, 1);
+    }
+
+    #[test]
     fn tokens_and_wall_time_stop_new_agents() {
         let g = guard(8, 64, 100, 60);
         assert!(!g.charge(60));
@@ -341,9 +350,9 @@ impl std::fmt::Debug for WorkflowOffer {
     fn a_child_taken_up_again_is_not_a_second_start() {
         let guard = guard(2, 3, 100, 60);
         guard.restore(0, 3);
-        let first = guard.readmit().expect("counted before the restart");
-        let _second = guard.readmit().expect("counted before the restart");
-        assert!(guard.readmit().is_err(), "the running limit still holds");
+        let first = guard.admit_continued().expect("counted before the restart");
+        let _second = guard.admit_continued().expect("counted before the restart");
+        assert!(guard.admit_continued().is_err(), "the running limit still holds");
         drop(first);
         assert!(guard.admit().is_err(), "no new agent may start");
         assert_eq!(guard.used().1, 3);

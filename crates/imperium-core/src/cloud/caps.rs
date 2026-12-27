@@ -314,7 +314,7 @@ pub(crate) fn release(state: &DaemonState, id: u64, charged_micro: Option<i64>) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use std::sync::Arc;
@@ -323,7 +323,7 @@ mod tests {
 
     /// A daemon with one priced model in the cached catalogue: a call of 1000 prompt and 1000
     /// reply tokens can cost 0.002.
-    fn daemon(home: &std::path::Path, secrets: &Arc<MemorySecrets>) -> Arc<DaemonState> {
+    pub(crate) fn daemon(home: &std::path::Path, secrets: &Arc<MemorySecrets>) -> Arc<DaemonState> {
         let paths = Paths::under(home);
         std::fs::create_dir_all(paths.config_dir()).unwrap();
         let settings = imperium_config::load(&paths, None, Vec::new())
@@ -348,6 +348,14 @@ mod tests {
         )
         .unwrap();
         DaemonState::with_secrets(paths, settings, None, secrets.clone())
+    }
+
+    pub(crate) fn cap_each_session(state: &DaemonState, micro: i64) {
+        let limits = CloudLimits {
+            per_session_micro: Some(micro),
+            ..CloudLimits::default()
+        };
+        write(state, &limits).unwrap();
     }
 
     fn call(state: &DaemonState, session: &str) -> Result<Reservation, String> {

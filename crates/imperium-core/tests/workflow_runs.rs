@@ -539,3 +539,60 @@ async fn a_run_that_never_had_its_turn_is_started_after_a_restart() {
     .await
     .expect("the run had its turn");
 }
+
+#[tokio::test]
+async fn a_queued_runs_wall_time_is_counted_from_its_turn() {
+    // Connections wait in the backlog unanswered, so the first run stays busy.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = format!(
+        "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"http://{}/v1\"\n\
+         [workflow]\nenabled = false\n[memory]\nenabled = false\n[ratio]\nenabled = true\n",
+        silent.local_addr().unwrap()
+    );
+    let state = common::config::configured_daemon(
+        home.path(),
+        &config,
+        Arc::new(imperium_config::MemorySecrets::new()),
+    );
+    let mut connection = connect(&state);
+    let parent = rpc(
+        &mut connection,
+        "session.create",
+        json!({"project_dir": project.path()}),
+    )
+    .await
+    .unwrap()["session_id"]
+        .clone();
+    let listed = rpc(&mut connection, "workflows.list", json!({}))
+        .await
+        .unwrap();
+    let start = json!({"workflow": listed["workflows"][0]["name"], "session_id": parent});
+    let first = rpc(&mut connection, "workflows.run", start.clone())
+        .await
+        .unwrap()["session_id"]
+        .clone();
+    let second = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let journal = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("workflow-runs")
+        .join(&second)
+        .join("run.json");
+    let header = || -> Value { serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap() };
+    let mut waiting = header();
+    waiting["started_ms"] = json!(1000);
+    std::fs::write(&journal, waiting.to_string()).unwrap();
+
+    rpc(
+        &mut connection,
+        "workflows.stop",
+        json!({"session_id": first}),
+    )
+    .await
+    .unwrap();
+    assert!(header()["started_ms"].as_u64().unwrap() > 1000);
+}

@@ -130,6 +130,14 @@ impl Loop<'_> {
                 Next::Again
             }
             Some(Command::Message(message)) => {
+                // It leaves the way here for the turn without passing the queue. Named as the
+                // turn's first, so a sender never sees it in neither place.
+                let controls = &self.shared.controls;
+                controls.set_turn_message(Some(message.id.clone()));
+                if controls.in_transit().remove(&message.id) == Some(true) {
+                    controls.set_turn_message(None);
+                    return Next::Again;
+                }
                 // It may have been chosen while this waited.
                 self.apply_next_model(root);
                 queue.hold(&message);
@@ -377,9 +385,6 @@ impl Loop<'_> {
                 None => None,
             }
         };
-        // A workflow's root only waits for its turn to begin: its agents are admitted one by
-        // one, and a place held by the root while it joins them would never come free.
-        let _place = _place.filter(|_| shared.controls.workflow.get().is_none());
         let prepared = match self
             .before_turn(
                 shared.prepare_prompt(text.clone(), user_typed),

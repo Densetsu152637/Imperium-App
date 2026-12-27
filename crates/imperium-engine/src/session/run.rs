@@ -108,6 +108,7 @@ pub(super) async fn run(
         );
     // Everything read once from the whole history has been: hold the recent part from here on.
     shared.emitter.bound_history();
+    shared.controls.set_ready();
     let queue = shared.inboxes.open(ROOT_AGENT);
     let mut stop = shared.controls.stop_signal();
     let mut idle = Loop {

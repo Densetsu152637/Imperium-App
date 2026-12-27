@@ -39,6 +39,8 @@ pub(crate) mod gate;
 pub(crate) mod lease;
 mod runs;
 mod store;
+
+pub(crate) use runs::run_was_cut_off;
 mod tasks;
 
 use gate::ConfigApprovals;
