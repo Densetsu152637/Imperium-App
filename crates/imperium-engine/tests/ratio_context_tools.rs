@@ -482,8 +482,8 @@ async fn web_browser_media_and_mcp_calls_answer_with_records() {
     );
 }
 
-/// A tool the session does not offer is `NotFound`, and what the pinned library has no value for
-/// is refused before anything runs.
+/// A tool the session does not offer is `NotFound`, and a screenshot whose call gave no picture
+/// is an error, never an empty image.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_cannot_be_answered_is_refused_before_anything_runs() {
     let body = [
@@ -503,9 +503,8 @@ async fn what_cannot_be_answered_is_refused_before_anything_runs() {
     let parts: Vec<&str> = seen.reply.split(" | ").collect();
     assert_eq!(parts.len(), 2, "{seen:?}");
     assert!(parts[0].contains("\"not_found\""), "{seen:?}");
-    assert!(parts[1].contains("\"unsupported\""), "{seen:?}");
-    assert!(seen.calls.is_empty(), "{seen:?}");
-    assert_eq!(seen.finished, 0, "{seen:?}");
+    assert!(parts[1].contains("gave no picture"), "{seen:?}");
+    assert_eq!(seen.finished, 1, "{seen:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

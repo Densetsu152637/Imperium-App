@@ -168,6 +168,7 @@ impl Agent {
             runtime: tokio::runtime::Handle::current(),
             model: self.model.clone(),
             model_runtime: Arc::clone(&self.shared.runtime),
+            vision: self.reads_images(),
             agent: self.id.clone(),
             holder: self.holder(),
             priority: self.call_priority(),
@@ -383,6 +384,7 @@ impl Agent {
         *lock(&self.dispatch_gate) = None;
         self.dispatch_scope = None;
         self.dispatch_ledger = None;
+        self.dispatch_images = None;
     }
 }
 
@@ -400,6 +402,7 @@ struct OuterCall {
     gate: Option<Arc<crate::ratio::CallGate>>,
     scope: Option<Arc<::ratio::frame::Scope>>,
     ledger: Option<crate::ratio::FrameLedger>,
+    images: Option<crate::ratio::KeptImages>,
     pending_rewrite: Option<String>,
     rewritten_from: Option<String>,
     ran_rewritten: Option<String>,
@@ -438,6 +441,7 @@ impl OuterCall {
             gate: lock(&agent.dispatch_gate).take(),
             scope: agent.dispatch_scope.take(),
             ledger: agent.dispatch_ledger.take(),
+            images: agent.dispatch_images.take(),
             pending_rewrite: lock(&agent.pending_rewrite).take(),
             rewritten_from: lock(&agent.rewritten_from).take(),
             ran_rewritten: lock(&agent.ran_rewritten).take(),
@@ -453,6 +457,7 @@ impl OuterCall {
         *lock(&agent.dispatch_gate) = self.gate;
         agent.dispatch_scope = self.scope;
         agent.dispatch_ledger = self.ledger;
+        agent.dispatch_images = self.images;
         *lock(&agent.pending_rewrite) = self.pending_rewrite;
         *lock(&agent.rewritten_from) = self.rewritten_from;
         *lock(&agent.ran_rewritten) = self.ran_rewritten;

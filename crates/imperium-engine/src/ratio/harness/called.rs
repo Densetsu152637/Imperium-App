@@ -59,6 +59,8 @@ pub(crate) struct CalledRun {
     /// The caller's model, and how the caller calls it.
     pub(crate) model: crate::ResolvedModel,
     pub(crate) model_runtime: Arc<crate::runtime::ModelRuntime>,
+    /// The caller's model row is tagged `vision`.
+    pub(crate) vision: bool,
     pub(crate) agent: String,
     pub(crate) holder: String,
     pub(crate) priority: Priority,
@@ -210,6 +212,7 @@ pub(crate) async fn run_called(run: CalledRun) -> Result<String, String> {
         ModelEntry::new(ROOT_MODEL, run.model, run.model_runtime, card)
             .calling_as(&run.agent, &run.holder, run.priority, run.emit)
             .with_turn_holders(true)
+            .with_vision(run.vision)
             .until(run.turn_over),
     ];
     // Every name a program may use for its caller's model; any other names no model.

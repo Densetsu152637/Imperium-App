@@ -63,7 +63,7 @@ impl Agent {
     }
 
     /// Whether this agent's model reads images: a row of the model table for it says so.
-    fn reads_images(&self) -> bool {
+    pub(super) fn reads_images(&self) -> bool {
         self.shared.catalog.iter().any(|row| {
             row.model.spec == self.model.spec
                 && row
@@ -92,6 +92,12 @@ impl Agent {
         mut images: Vec<ToolImage>,
     ) -> String {
         if images.is_empty() {
+            return output;
+        }
+        // A harness that takes the picture as a value gets it, and no model is shown or told of
+        // it: the program decides which model reads it.
+        if let Some(kept) = &self.dispatch_images {
+            lock(kept).append(&mut images);
             return output;
         }
         let left_out = images.len().saturating_sub(MAX_TOOL_IMAGES);

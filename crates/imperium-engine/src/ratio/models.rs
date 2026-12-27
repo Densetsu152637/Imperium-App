@@ -17,6 +17,8 @@ use ::ratio::Labels;
 use ::ratio::frame::{Card, Location};
 use ::ratio::host::{EffectCtx, HostError, Labelled, ModelStream, StreamItem, Usage};
 use ::ratio::interp::prompt::{Rendered, Role};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use imperium_api::{ChatMessage, Effort, Priority, ToolCall as ApiToolCall, ToolSpec};
 use imperium_models::{Enforced, RequestSeam, SeamCompletion, SeamSupport, TokenLogprob};
 use imperium_protocol::session::SessionEvent;
@@ -86,6 +88,8 @@ pub struct ModelEntry {
     /// It is the model of the agent whose turn runs, not another one the program names: its
     /// calls have the agent's effort when the program asks for none.
     pub(super) agents_own: bool,
+    /// Its model row is tagged `vision`: a request may carry images.
+    pub vision: bool,
     pub(super) calls: ModelCalls,
 }
 
@@ -106,6 +110,7 @@ impl ModelEntry {
             card,
             support,
             agents_own: false,
+            vision: false,
             calls: ModelCalls {
                 runtime,
                 holder: String::new(),
@@ -118,6 +123,13 @@ impl ModelEntry {
             },
             model,
         }
+    }
+
+    /// Marks whether the model reads images, as its row's `vision` tag says.
+    #[must_use]
+    pub fn with_vision(mut self, vision: bool) -> Self {
+        self.vision = vision;
+        self
     }
 
     /// Makes the entry's calls as `agent` (holding local slots as `holder`, queued at
@@ -239,6 +251,18 @@ pub(super) fn rendered_text(rendered: &Rendered) -> String {
     out
 }
 
+/// [`estimate_tokens`] of a rendered request's text, and its images counted by the image.
+pub(super) fn estimate_rendered(rendered: &Rendered) -> u64 {
+    let images = rendered
+        .messages
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .filter(|part| part.image.is_some())
+        .count();
+    estimate_tokens(&rendered_text(rendered))
+        .saturating_add(images as u64 * crate::breakdown::IMAGE_TOKENS)
+}
+
 /// A rendered request as chat messages, sent as they are.
 ///
 /// # Errors
@@ -254,7 +278,19 @@ pub fn chat_messages(rendered: &Rendered) -> Result<Vec<ChatMessage>, HostError>
         let text = m.text();
         messages.push(match m.role {
             Role::System => ChatMessage::System { content: text },
-            Role::User => ChatMessage::user(text),
+            // The text, then the images: a chat message holds them apart.
+            Role::User => ChatMessage::User {
+                content: text,
+                images: m
+                    .parts
+                    .iter()
+                    .filter_map(|part| part.image.as_ref())
+                    .map(|image| {
+                        let data = STANDARD.encode(image.bytes());
+                        format!("data:{};base64,{data}", image.mime())
+                    })
+                    .collect(),
+            },
             Role::Assistant => ChatMessage::Assistant {
                 content: Some(text),
                 tool_calls: Vec::new(),

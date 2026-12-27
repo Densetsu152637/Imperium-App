@@ -3,8 +3,7 @@
 //! `tools.call_tool`, and its result's text is read into the record chapter 06 gives
 //! ([`parse`], [`report`]).
 //!
-//! What a built-in cannot answer at the pinned library is refused before anything runs, naming
-//! why: `tools.browser_screenshot` (Ratio has no value for an `Image` yet).
+//! `tools.browser_screenshot` answers with the picture itself, as Ratio's `Image`.
 //!
 //! **Installs.** `tools.install_extension` is an agent's install like any other: the tool asks the
 //! user every time, and what it installs is withheld until they approve it in the desktop app.
@@ -14,6 +13,8 @@
 mod parse;
 mod report;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use std::sync::Arc;
 
 use ::ratio::host::{
@@ -184,7 +185,11 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
         "tools.web_search" => &[("query", "query", true), ("count", "count", false)],
         "tools.web_fetch" => &[("url", "url", true), ("offset", "offset", false), ("limit", "limit", false)],
         "tools.browser_navigate" => &[("url", "url", true)],
-        "tools.browser_get_text" | "tools.browser_tabs" | "tools.preview_close" | "tools.mcp_prompts" => &[],
+        "tools.browser_get_text"
+        | "tools.browser_screenshot"
+        | "tools.browser_tabs"
+        | "tools.preview_close"
+        | "tools.mcp_prompts" => &[],
         "tools.browser_click" => &[("selector", "ref", true)],
         "tools.browser_type" => &[("selector", "ref", true), ("text", "text", true), ("submit", "submit", false)],
         "tools.browser_switch" | "tools.browser_close" => &[("tab", "tab", true)],
@@ -220,6 +225,82 @@ fn parameters(builtin: &str) -> Option<&'static [(&'static str, &'static str, bo
     Some(parameters)
 }
 
+const SCREENSHOT: &str = "tools.browser_screenshot";
+
+/// Ratio's limits of an image (`Value::image`): encoded bytes, pixels a side, pixels in all.
+const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMAGE_SIDE: u32 = 4096;
+const MAX_IMAGE_PIXELS: u64 = 8_388_608;
+
+/// The `Image` a `browser_screenshot` call made: its first picture. Refused by name when there is
+/// none or it is over Ratio's limits. No error carries the picture.
+fn screenshot_of(images: &crate::ratio::KeptImages) -> Result<Value, HostError> {
+    let url = crate::ratio::lock(images)
+        .first()
+        .map(|image| image.data_url().to_owned())
+        .ok_or_else(|| invalid(format!("`{SCREENSHOT}`: the tool gave no picture")))?;
+    image_of(&url)
+}
+
+fn image_of(url: &str) -> Result<Value, HostError> {
+    let refused = |why: String| invalid(format!("`{SCREENSHOT}`: {why}"));
+    let (mime, encoded) = url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+        .ok_or_else(|| refused("the picture is not a base64 data URL".to_owned()))?;
+    if !matches!(mime, "image/png" | "image/jpeg") {
+        return Err(refused(format!(
+            "the picture is {mime}; a program takes PNG or JPEG only"
+        )));
+    }
+    let bytes = BASE64
+        .decode(encoded)
+        .map_err(|_| refused("the picture is not base64".to_owned()))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(refused(format!(
+            "the picture is {} bytes, over the limit of 4 MiB",
+            bytes.len()
+        )));
+    }
+    let (width, height) = dimensions(mime, &bytes)
+        .ok_or_else(|| refused(format!("the size of the {mime} picture cannot be read")))?;
+    if width > MAX_IMAGE_SIDE
+        || height > MAX_IMAGE_SIDE
+        || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
+    {
+        return Err(refused(format!(
+            "the picture is {width} by {height} pixels, over the limit of 4096 a side and \
+             8388608 in all"
+        )));
+    }
+    Value::host_image(mime, width, height, bytes).map_err(|fault| refused(format!("{fault:?}")))
+}
+
+/// The width and height a PNG's header or a JPEG's frame marker names.
+fn dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    let short = |at: usize| Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let long = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if mime == "image/png" {
+        return Some((long(16)?, long(20)?));
+    }
+    let mut at = 2;
+    loop {
+        if *bytes.get(at)? != 0xff {
+            return None;
+        }
+        let marker = *bytes.get(at + 1)?;
+        match marker {
+            // Fill bytes before a marker, and the markers that have no segment.
+            0xff => at += 1,
+            0x01 | 0xd0..=0xd8 => at += 2,
+            0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
+                return Some((u32::from(short(at + 7)?), u32::from(short(at + 5)?)));
+            }
+            _ => at += 2 + usize::from(short(at + 2)?),
+        }
+    }
+}
+
 /// Whether a failed tool's message says that what it was given is not there.
 fn says_missing(text: &str) -> bool {
     // The system's own words are in its language; its code is not (2: no file, 3: no folder).
@@ -247,12 +328,6 @@ impl RatioHost {
     /// The tool's arguments for a typed built-in's call.
     pub(super) fn typed_arguments(&self, call: &ToolInvocation) -> Result<Json, HostError> {
         let builtin = &*call.builtin;
-        if builtin == "tools.browser_screenshot" {
-            return Err(HostError::unsupported(
-                "`tools.browser_screenshot`: Ratio has no value for an `Image` yet, so a program \
-                 cannot be given one; no screenshot was taken",
-            ));
-        }
         let parameters = parameters(builtin).ok_or_else(|| {
             HostError::unsupported(format!("`{builtin}` is not answered by RatioHost yet"))
         })?;
@@ -522,11 +597,19 @@ impl RatioHost {
             existed,
         };
         let (id, name) = (dispatch.id.clone(), dispatch.name.clone());
+        // The program is given the picture itself, so the agent keeps it here and describes
+        // none of it to a model.
+        let mut dispatch = dispatch;
+        let images = (&*call.builtin == SCREENSHOT).then(crate::ratio::KeptImages::default);
+        dispatch.images = images.clone();
         let done = self.run_dispatch(dispatch, cx, call.in_defer);
         let host = Arc::clone(self);
         self.spawn(async move {
             let done = done.await?;
-            let value = host.typed_result(&typed, done, &id, &name)?;
+            let value = match images {
+                Some(images) if done.outcome == CallOutcome::Ok => screenshot_of(&images)?,
+                _ => host.typed_result(&typed, done, &id, &name)?,
+            };
             Ok(ToolOutcome { value })
         })
     }
@@ -805,6 +888,37 @@ pub(super) fn answers_itself(builtin: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The start of a PNG of `width` by `height` pixels, as a `data:` URL.
+    fn png(width: u32, height: u32) -> String {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        format!("data:image/png;base64,{}", BASE64.encode(bytes))
+    }
+
+    #[test]
+    fn a_picture_within_the_limits_is_an_image_and_one_over_them_is_refused_by_name() {
+        assert!(image_of(&png(1280, 900)).is_ok());
+        for (url, words) in [
+            (png(4097, 10), "4097 by 10 pixels"),
+            (png(4096, 4096), "4096 by 4096 pixels"),
+            ("data:image/webp;base64,AAAA".to_owned(), "image/webp"),
+        ] {
+            let said = format!("{:?}", image_of(&url).expect_err("refused"));
+            assert!(said.contains(words), "{said}");
+            assert!(!said.contains("base64,"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_jpegs_size_is_read_from_its_frame_marker() {
+        let jpeg = [
+            0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0x03, 0x84, 0x05, 0x00,
+        ];
+        assert_eq!(dimensions("image/jpeg", &jpeg), Some((1280, 900)));
+        assert_eq!(dimensions("image/jpeg", &jpeg[..6]), None);
+    }
 
     #[test]
     fn a_duration_is_whole_seconds_rounded_up() {

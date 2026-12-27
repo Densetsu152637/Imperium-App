@@ -372,6 +372,17 @@ impl Agent {
                 )
             },
             alias_models: self.alias_models(harness, model),
+            vision: self
+                .shared
+                .catalog
+                .iter()
+                .filter(|row| {
+                    row.tags
+                        .iter()
+                        .any(|tag| tag.eq_ignore_ascii_case("vision"))
+                })
+                .map(|row| row.model.spec.clone())
+                .collect(),
             local: model.local,
             mode: {
                 let shared = Arc::clone(&self.shared);

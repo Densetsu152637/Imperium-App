@@ -2,6 +2,7 @@
 //! interrupted run is continued from it. An interrupted model generation or join is issued
 //! again; any other call whose outcome is uncertain stays unknown, and fails its branch.
 
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
@@ -28,6 +29,7 @@ impl TapeSink for FileSink {
         if self.guard.halted() {
             return Err(TapeError("the workflow run was stopped".into()));
         }
+        let line = without_images(line);
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         file.write_all(format!("{line}\n").as_bytes())
             .and_then(|()| file.sync_data())
@@ -39,6 +41,51 @@ impl TapeSink for FileSink {
             })
     }
 }
+
+/// How a tape's line starts the one image it stores, a `tools.browser_screenshot` answer:
+/// `["img",mime,width,height,base64]`. No string on a tape holds it, its quotes being escaped.
+const IMAGE_ENTRY: &str = r#"["img","image/"#;
+
+/// `tape` with the bytes of every stored picture left out. A picture of a page is kept in no
+/// journal or turn tape, so replaying or continuing past one stops with [`IMAGE_NOT_STORED`].
+pub(super) fn without_images(tape: &str) -> Cow<'_, str> {
+    if !tape.contains(IMAGE_ENTRY) {
+        return Cow::Borrowed(tape);
+    }
+    let mut out = String::new();
+    let mut rest = tape;
+    while let Some(at) = rest.find(IMAGE_ENTRY) {
+        // Past `["img","image/png",1,1,"`: the fourth quote-comma opens the base64.
+        let Some((start, len)) = bytes_of(&rest[at..]) else {
+            break;
+        };
+        out.push_str(&rest[..at + start]);
+        rest = &rest[at + start + len..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+/// Where the base64 of the image entry `entry` starts, and its length.
+fn bytes_of(entry: &str) -> Option<(usize, usize)> {
+    let mut start = 0;
+    for _ in 0..4 {
+        start += entry[start..].find(',')? + 1;
+    }
+    start += 1;
+    let len = entry.get(start..)?.find('"')?;
+    Some((start, len))
+}
+
+/// Whether `tape` names a picture whose bytes were left out.
+pub(super) fn lacks_images(tape: &str) -> bool {
+    tape.match_indices(IMAGE_ENTRY)
+        .any(|(at, _)| bytes_of(&tape[at..]).is_some_and(|(_, len)| len == 0))
+}
+
+/// Why a tape that lacks a picture cannot be used.
+pub(super) const IMAGE_NOT_STORED: &str = "image not stored: the tape does not keep the picture \
+    `tools.browser_screenshot` took";
 
 struct Interrupted;
 
@@ -117,6 +164,9 @@ pub(super) fn tape_host(
         ),
         None => None,
     };
+    if prefix.as_deref().is_some_and(lacks_images) {
+        return Err(format!("the run cannot be resumed: {IMAGE_NOT_STORED}"));
+    }
     let sink = Arc::new(FileSink {
         file: Mutex::new(open(&journal.tape, prefix.is_none())?),
         guard,
@@ -148,6 +198,18 @@ pub(super) fn tape_host(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_bytes_are_left_out_of_a_tape() {
+        let line = r#"{"r":["L",1,["img","image/jpeg",2,3,"/9j/AAAA"]],"s":["s","[\\"img\\",\\"image/x"]}"#;
+        let tape = format!("{line}\n{line}\n");
+        let kept = without_images(&tape);
+        assert!(!kept.contains("/9j/"), "{kept}");
+        assert_eq!(kept, tape.replace("/9j/AAAA", ""));
+        assert!(lacks_images(&kept));
+        assert!(!lacks_images(&tape));
+        assert!(matches!(without_images("{}"), Cow::Borrowed(_)));
+    }
 
     #[test]
     fn only_a_join_is_issued_again() {

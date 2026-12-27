@@ -480,6 +480,8 @@ pub(crate) struct Agent {
     profile_hidden: std::sync::Mutex<std::collections::HashMap<String, bool>>,
     /// That frame's budget ledger, which a harness subagent it starts is carved from.
     dispatch_ledger: Option<crate::ratio::FrameLedger>,
+    /// Where the call in flight puts its pictures when the harness takes them.
+    dispatch_images: Option<crate::ratio::KeptImages>,
     /// The turn's spawn hook, and the subagents the turn has started.
     turn_spawns: TurnSpawns,
     /// Its harness turn was cancelled: it takes no further turn.
@@ -823,6 +825,7 @@ impl Agent {
             dispatch_scope: None,
             profile_hidden: std::sync::Mutex::default(),
             dispatch_ledger: None,
+            dispatch_images: None,
             cancelled: false,
             ratio_cancel: None,
             ratio_resume: None,

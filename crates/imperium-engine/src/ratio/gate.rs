@@ -507,7 +507,13 @@ pub struct DispatchCall {
     /// The call carries out a program's `agents.*` operation: the agent answers with values
     /// (`ratio_agent_result`) in place of the tool's prose.
     pub agents: bool,
+    /// Set when the caller takes the pictures the call makes: the agent puts them here and
+    /// neither shows nor describes them to a model.
+    pub images: Option<KeptImages>,
 }
+
+/// Where the pictures of a dispatched call go when its caller takes them.
+pub type KeptImages = Arc<Mutex<Vec<imperium_api::ToolImage>>>;
 
 /// The future a dispatcher returns.
 pub type DispatchFuture = Pin<Box<dyn Future<Output = Dispatched> + Send>>;
@@ -941,6 +947,7 @@ impl super::RatioHost {
         let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let width = scope.width;
         Ok(Begun::Dispatch(DispatchCall {
+            images: None,
             id: format!("ratio-{n}"),
             name: tool.to_owned(),
             arguments,
@@ -984,6 +991,7 @@ impl super::RatioHost {
         let n = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let width = scope.width;
         Ok(DispatchCall {
+            images: None,
             id: format!("ratio-{n}"),
             name: name.to_owned(),
             arguments,
@@ -1291,6 +1299,7 @@ impl super::RatioHost {
                     ));
                 }
                 let dispatch = DispatchCall {
+                    images: None,
                     id: c.id.to_string(),
                     name,
                     arguments: c.arguments.value.clone(),

@@ -2578,8 +2578,13 @@ model's own call id.
 - **Typed tool built-ins.** `tools.read_file`, `tools.run_command` and the rest are decided and
   run as the tools they stand for
   ([permissions](05-tools-and-isolation.md#ratio-harness-calls-implemented-in-part)).
-  `tools.browser_screenshot` answers `Unsupported`: the pinned Ratio gives a host no way to
-  build its `Image`.
+  `tools.browser_screenshot` gives the program the picture as an `Image`, which it puts in a
+  prompt (`prompt { image shot }`). The picture is untrusted page content. Only a model whose row
+  is tagged `vision` is sent it, as an image part; any other is refused before anything is sent.
+  A picture over 4 MiB, 4096 pixels a side or 8,388,608 pixels is refused. Its bytes are not
+  kept in turn tapes or workflow journals, so `harnesses.replay` of such a turn, and resuming a
+  workflow run past it, stop with `image not stored`. The temporary file that lets a restarted
+  daemon resume an interrupted turn does hold them, until the turn ends.
 - **Pins and artefacts.** `context.pin` marks messages for the length of the turn, within a
   quarter of the context window; the pins are recorded, and shortening a request that no longer
   fits does not yet keep what they mark. `context.store` keeps a text as a session artefact,
