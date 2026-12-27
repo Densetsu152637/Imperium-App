@@ -27,6 +27,10 @@ pub const MAX_CHUNK_PAYLOAD: usize = MAX_NOISE_MESSAGE - NOISE_TAG_LEN - 1;
 /// the other end buffer without bound.
 pub const MAX_REASSEMBLED: usize = 4 * 1024 * 1024;
 
+/// The most a channel's cap can be raised to: what a daemon may send a phone, and the phone
+/// receive, over a direct connection. Every cap starts at [`MAX_REASSEMBLED`].
+pub const MAX_LARGE_REASSEMBLED: usize = 16 * 1024 * 1024;
+
 /// Largest relay host name in a signed registration or connect message.
 pub const MAX_RELAY_HOST: usize = 253;
 
