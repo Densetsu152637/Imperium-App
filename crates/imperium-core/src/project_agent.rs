@@ -461,6 +461,9 @@ pub(crate) struct Owed {
     /// Started on the agent's own initiative: the turn on the report is restricted.
     #[serde(default)]
     pub initiative: bool,
+    /// Nobody was waiting for the work: it stays under the daily limits after a restart.
+    #[serde(default)]
+    pub unattended: bool,
     pub brief: String,
 }
 
@@ -509,6 +512,13 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
     }
     for pending in daemon.take_pending_briefs() {
         let owed = pending.owed;
+        // The mark is kept in memory only: without it the session would go on as attended.
+        if owed
+            .as_ref()
+            .is_some_and(|owed| owed.unattended || owed.initiative)
+        {
+            daemon.budgets().mark_self_started(pending.session.id());
+        }
         let launcher = owed
             .as_ref()
             .and_then(|owed| match (&owed.agent, &owed.project) {
@@ -1564,8 +1574,14 @@ impl Launcher {
             let (session, events) = created.map_err(|error| error.to_string())?;
             pending.started();
             let id = session.id().to_string();
-            // Before the brief is sent: what the agent starts on its own is unattended work.
-            if initiative {
+            // Before the brief is sent: what the agent starts on its own, or in a turn nobody
+            // typed, is unattended work.
+            let unattended = initiative
+                || self
+                    .agent
+                    .get()
+                    .is_some_and(|starter| !starter.turn_priority().is_user());
+            if unattended {
                 daemon.budgets().mark_self_started(&id);
             }
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
@@ -1599,6 +1615,7 @@ impl Launcher {
                     Target::Environment { .. } => None,
                 },
                 initiative: daemon.initiative().is_initiative_session(&id),
+                unattended,
                 brief: brief.clone(),
             };
             dispatch(

@@ -519,6 +519,7 @@ impl Emitter {
             running,
             conversation: saved.conversation,
             fallback: saved.notice,
+            end_cut_off: false,
         }
     }
 }
@@ -572,6 +573,8 @@ pub(super) struct Restart {
     pub(super) conversation: Option<Vec<crate::stored::StoredMessage>>,
     /// Why the saved conversation was read from another copy than the file itself, to tell.
     pub(super) fallback: Option<String>,
+    /// A turn the restart cut off ends there instead of going on.
+    pub(super) end_cut_off: bool,
 }
 
 /// Which copy of the root's running turn a file keeps.

@@ -164,7 +164,7 @@ impl PoolPlacer for Placer {
                 "pool.dispatch.writers is never, so a subagent that writes stays here".into(),
             ));
         }
-        // Every pool channel is on the local network: there is no relay.
+        // What the setting says of the local network; a peer reached otherwise is refused below.
         let counts_as_local = pool_counts_as_local(settings.pool.counts_as_local, PoolPath::Lan);
         if ask.confined_local && !counts_as_local {
             return Some(Err(
@@ -187,10 +187,23 @@ impl PoolPlacer for Placer {
             })
             .collect();
         Some(
-            choose(&candidates, ask.model, ask.machine).map(|chosen| Placed {
-                id: chosen.id.clone(),
-                name: chosen.name.clone(),
-                counts_as_local,
+            choose(&candidates, ask.model, ask.machine).and_then(|chosen| {
+                // A worker reached over the relay never counts as local.
+                #[cfg(feature = "pool-relay")]
+                let counts_as_local =
+                    pool.counts_as_local(&chosen.id, settings.pool.counts_as_local);
+                if ask.confined_local && !counts_as_local {
+                    return Err(
+                        "it is confined to local models and this pool worker does not count as \
+                         local"
+                            .into(),
+                    );
+                }
+                Ok(Placed {
+                    id: chosen.id.clone(),
+                    name: chosen.name.clone(),
+                    counts_as_local,
+                })
             }),
         )
     }

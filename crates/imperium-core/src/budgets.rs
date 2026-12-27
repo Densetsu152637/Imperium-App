@@ -885,6 +885,50 @@ pub(crate) fn watch_session(
     });
 }
 
+/// Refuses work done in other sessions on behalf of `session_id` when a budget of that session
+/// (its agent's, the day's, its scheduled run's) would stop its own call to `spec`, or would
+/// still have to ask.
+pub(crate) fn may_spend(
+    state: &Arc<DaemonState>,
+    session_id: &str,
+    spec: &str,
+) -> Result<(), String> {
+    let gate = CallGate::new(Arc::downgrade(state), session_id.to_string());
+    match imperium_engine::BudgetGate::check(&gate, spec) {
+        imperium_engine::BudgetVerdict::Go => Ok(()),
+        imperium_engine::BudgetVerdict::Blocked(message)
+        | imperium_engine::BudgetVerdict::Ask { message, .. } => Err(message),
+    }
+}
+
+/// Books what such work used as `session_id`'s own.
+pub(crate) fn record_for(
+    state: &DaemonState,
+    session_id: &str,
+    spec: &str,
+    tokens: u64,
+    cost_usd: f64,
+) {
+    if let Some(scheduler) = state.scheduler() {
+        scheduler.spend(session_id, tokens, cost_usd);
+    }
+    let (agent_id, unattended) = bound(state, session_id);
+    let environment_id = state
+        .session(session_id)
+        .and_then(|session| state.summary(&session).environment_id);
+    let call = CallUsage {
+        agent_id,
+        unattended,
+        environment_id,
+        source: state.budgets().source_of(session_id),
+        spec: spec.to_string(),
+        tokens,
+        cost_usd: Some(cost_usd),
+        currency: None,
+    };
+    record(state, &call, Some(session_id));
+}
+
 /// Records a call today, sends its alerts, and tells clients the new standings.
 pub(crate) fn record(state: &DaemonState, call: &CallUsage, session_id: Option<&str>) {
     let today = Local::now().date_naive();
@@ -1350,13 +1394,15 @@ impl imperium_engine::BudgetGate for CallGate {
             .session(&self.session_id)
             .and_then(|session| state.summary(&session).environment_id);
         let spec = (!spec.is_empty()).then(|| resolve_spec(&state, spec));
+        let (agent, unattended) = bound(&state, &self.session_id);
         state.budgets().remaining_cost_usd(
             state.budget_today(),
             Origin {
                 environment: environment.as_deref(),
                 spec: spec.as_deref(),
                 source: None,
-                ..Default::default()
+                agent: agent.as_deref(),
+                unattended,
             },
         )
     }

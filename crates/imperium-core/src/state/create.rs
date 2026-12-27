@@ -792,6 +792,7 @@ impl DaemonState {
         };
         drop(live);
         let (card, expires_in, of_agent) = card;
+        let expired_note = format!("permission to use {tool} was not answered and was denied");
         // Subscribed before the task starts, so a withdrawal from here on is not missed; the task
         // looks for an earlier one itself.
         let (history, mut events) = session.subscribe_with_history();
@@ -843,6 +844,13 @@ impl DaemonState {
                         // The user steered the turn meanwhile: it waits as an attended one.
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                &expired_note,
+                            );
                         }
                         let _ = session
                             .respond(request_id, PermissionDecision::deny_with("not answered"));
@@ -991,6 +999,13 @@ impl DaemonState {
                         may_expire = false;
                         if !daemon.approvals.expire(&daemon, card) {
                             continue;
+                        }
+                        if let Some(owner) = daemon.bound_agent(session.id()) {
+                            crate::agent_store::status::request_expired(
+                                &daemon,
+                                &owner,
+                                "a question was not answered in time",
+                            );
                         }
                         no_answer();
                     }
@@ -2210,6 +2225,8 @@ impl DaemonState {
                 },
             },
             imperium_engine::SessionOptions {
+                // A scheduled run's session opened again: its run, budget and time limit are over.
+                end_cut_off: !scheduled && placement.marks.schedule.is_some(),
                 replay: eval.as_ref().and_then(|eval| eval.subagent_replay.clone()),
                 report_inbox,
                 queue_store: options.queue_store,
@@ -2238,7 +2255,7 @@ impl DaemonState {
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
                     evaluator: eval
                         .is_none()
-                        .then(|| (self.me.clone(), options.environment_id.clone())),
+                        .then(|| (self.me.clone(), options.environment_id.clone(), id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
                 // Harnesses the model writes (`ratio.authored`, off by default): the user's own

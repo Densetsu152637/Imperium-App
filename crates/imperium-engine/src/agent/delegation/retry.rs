@@ -403,6 +403,19 @@ fn review_report(
     reviewed
 }
 
+/// The spec the routing table knows `model` by: one placed on a pool worker has its own, which
+/// no row has, so the row's tier and its exclusion as the failed one would be lost.
+fn table_spec(shared: &Shared, model: &ResolvedModel) -> String {
+    let row = model.kind.starts_with("pool").then(|| {
+        shared
+            .catalog
+            .iter()
+            .find(|row| row.model.local && row.model.model == model.model)
+    });
+    row.flatten()
+        .map_or_else(|| model.spec.clone(), |row| row.model.spec.clone())
+}
+
 /// Runs a subagent and, when it fails, runs the task again on a stronger route: up to
 /// `routing.escalation_attempts` times, each on the model [`escalate`] picks (a rule's
 /// `escalate` list, else the tier above the failed model's), never the model that just failed.
@@ -419,8 +432,8 @@ pub(super) async fn run_escalating(
     let id = agent.id.clone();
     // What routing falls back to when nothing fits. It is an escalation target only when it is
     // also a real table row; the fallback itself is never accepted as a route.
-    let mut failed_spec = agent.model.spec.clone();
-    let mut failed_local = agent.model.local;
+    let mut failed_spec = table_spec(&shared, &agent.model);
+    let mut failed_local = agent.model.on_own_computers();
     let own_model = agent.model.clone();
     // Only a native subagent is continued here: a harness one needs its frame.
     let native = agent.ratio.is_none();
@@ -505,7 +518,7 @@ pub(super) async fn run_escalating(
             &report,
         );
         failed_spec = spec;
-        failed_local = next.model.local;
+        failed_local = next.model.on_own_computers();
         report = run_subagent(next.pausable(), text, None, false).await;
     }
     if let Some(words) = critic {

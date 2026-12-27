@@ -187,8 +187,38 @@ impl Agent {
         self.shared
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
+        // Registered so that cancelling this agent, and a stop, reach it.
+        let cancel = ::ratio::CancelToken::new();
+        let shared = Arc::clone(&self.shared);
+        let _cancel_entry = crate::ratio::CancelEntry::register(
+            &shared.ratio_cancels,
+            &self.id,
+            cancel.clone(),
+            Arc::new(::ratio::frame::Scope::session()),
+        );
         loop {
-            match task.next().await {
+            let event = {
+                let next = task.next();
+                tokio::pin!(next);
+                loop {
+                    if let Some(halt) = self.halt_of_remote(&cancel) {
+                        break Err(halt);
+                    }
+                    tokio::select! {
+                        event = &mut next => break Ok(event),
+                        () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+                    }
+                }
+            };
+            let event = match event {
+                Ok(event) => event,
+                // Dropping the task tells the worker to stop.
+                Err(halt) => {
+                    self.shared.agents.end_pool_task(&self.id);
+                    return Ok(halt);
+                }
+            };
+            match event {
                 RemoteEvent::Ran { tool, arguments } => {
                     let call = format!("{tool} {}", truncate(&arguments.to_string(), 200));
                     self.emit(SessionEvent::Notice {
@@ -216,6 +246,11 @@ impl Agent {
                         }
                         None => self.allows_remote(&name, &tool, &arguments).await,
                     };
+                    // A stop answers the question for the user: the worker is stopped instead.
+                    if let Some(halt) = self.halt_of_remote(&cancel) {
+                        self.shared.agents.end_pool_task(&self.id);
+                        return Ok(halt);
+                    }
                     task.decide(&call_id, allow).await;
                 }
                 RemoteEvent::Done(text) => {
@@ -232,8 +267,22 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// Why a task on a worker is to be given up now, if it is.
+    fn halt_of_remote(&self, cancel: &::ratio::CancelToken) -> Option<Ended> {
+        if self.shared.controls.is_stopped() || self.pause_requested() {
+            Some(Ended::Paused)
+        } else {
+            cancel.is_cancelled().then_some(Ended::Cancelled)
+        }
+    }
+}
+
 /// How a task on a worker ended.
 enum Ended {
+    /// The user stopped or steered: it waits, with its checkpoint, to be resumed.
+    Paused,
+    Cancelled,
     Done(String),
     /// The worker's name and where the task stands.
     Lost(String, PoolTask),
@@ -309,7 +358,33 @@ async fn run_remote(
     let ended = agent.work_there(brief, worker, model).await;
     let id = agent.id.clone();
     let shared = Arc::clone(&agent.shared);
+    if let Ok(Ended::Paused) = ended {
+        let progress = "Paused while it ran on a pool worker. Its checkpoint is kept: resume \
+                        it to carry on here.";
+        shared.inboxes.close(&id);
+        shared.emitter.emit(
+            &id,
+            SessionEvent::TaskPaused {
+                task_id: id.clone(),
+                progress: progress.into(),
+                at_ms: Some(imperium_api::time::unix_ms()),
+            },
+        );
+        return TaskReport {
+            task_id: id,
+            model: agent.model.spec.clone(),
+            ok: false,
+            paused: true,
+            report: progress.into(),
+            unfinished: false,
+            transcript: String::new(),
+            budget_stopped: false,
+        };
+    }
     let (ok, text, lost) = match ended {
+        Ok(Ended::Paused | Ended::Cancelled) => {
+            (false, "Cancelled before it finished.".to_string(), None)
+        }
         Ok(Ended::Done(text)) => (true, text, None),
         Ok(Ended::Lost(name, sent)) => {
             shared.agents.mark_interrupted(std::slice::from_ref(&id));

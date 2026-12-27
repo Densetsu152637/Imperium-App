@@ -85,6 +85,18 @@ pub(crate) fn resume_subagent(
     resume_subagent_as(shared, agent_id, text, frame, caller, None)
 }
 
+/// [`resume_subagent`], with `held` kept until the resumed run ends.
+pub(super) fn resume_subagent_holding(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    held: impl Send + 'static,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, None, held)
+}
+
 /// [`resume_subagent`], as an escalation takeover when `takeover` names the profile that takes
 /// the task over: its tools are narrowed to the profile's list (never widened) first.
 pub(crate) fn resume_subagent_as(
@@ -94,6 +106,18 @@ pub(crate) fn resume_subagent_as(
     frame: Option<crate::ratio::RunFrame>,
     caller: Option<&::ratio::frame::Scope>,
     takeover: Option<&imperium_extensions::AgentDef>,
+) -> Result<(JoinHandle<TaskReport>, String), String> {
+    resume_held(shared, agent_id, text, frame, caller, takeover, ())
+}
+
+fn resume_held(
+    shared: &Arc<Shared>,
+    agent_id: &str,
+    text: String,
+    frame: Option<crate::ratio::RunFrame>,
+    caller: Option<&::ratio::frame::Scope>,
+    takeover: Option<&imperium_extensions::AgentDef>,
+    held: impl Send + 'static,
 ) -> Result<(JoinHandle<TaskReport>, String), String> {
     if text.trim().is_empty() {
         return Err("the follow-up must not be empty".into());
@@ -296,7 +320,11 @@ pub(crate) fn resume_subagent_as(
         _ => text,
     };
     let end = Abandonment::of(&agent);
-    let work = end.or(run_subagent(agent, text, None, true));
+    let run = end.or(run_subagent(agent, text, None, true));
+    let work = async move {
+        let _held = held;
+        run.await
+    };
     Ok((tokio::spawn(work), spec))
 }
 

@@ -173,7 +173,7 @@ impl Agent {
             priority: self.call_priority(),
             emit: {
                 let (shared, agent) = (Arc::clone(&self.shared), self.id.clone());
-                Arc::new(move |event| shared.emitter.emit(&agent, event))
+                Arc::new(move |event| shared.emit_counted(&agent, event))
             },
             effort: {
                 let (own, shared) = (self.effort, Arc::clone(&self.shared));

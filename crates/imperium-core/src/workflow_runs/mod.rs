@@ -436,21 +436,26 @@ impl DaemonState {
         };
         self.journal_update(&id, |header| header.status = status);
         // Nothing starts and no call is made from here on, then the agents are reported and
-        // cancelled. A completed run's agents are done with.
-        if status != WorkflowStatus::Completed {
+        // cancelled. A completed run may leave agents its root never waited for: nothing would
+        // count or time their calls any more, so they are stopped too.
+        let left = if status == WorkflowStatus::Completed {
+            session.end_workflow_agents();
+            WorkflowStatus::Stopped
+        } else {
             lock(&self.workflow_runs.queue).retain(|pending| pending.session.id() != id);
             session.cancel_workflow();
-            for agent in agents {
-                self.workflow_report(
-                    &id,
-                    WorkflowEvent::AgentFinished {
-                        agent_id: agent,
-                        status,
-                        tokens: 0,
-                        cost_usd: None,
-                    },
-                );
-            }
+            status
+        };
+        for agent in agents {
+            self.workflow_report(
+                &id,
+                WorkflowEvent::AgentFinished {
+                    agent_id: agent,
+                    status: left,
+                    tokens: 0,
+                    cost_usd: None,
+                },
+            );
         }
         self.workflow_report(&id, WorkflowEvent::RunFinished { status });
         if let Some(parent) = parent.and_then(|parent| self.session(&parent)) {

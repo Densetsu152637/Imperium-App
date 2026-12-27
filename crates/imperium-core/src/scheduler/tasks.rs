@@ -1,5 +1,6 @@
 //! Starting stored tasks: their triggers, what was missed, and the session a run is.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
     ScheduleTrigger, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
-use imperium_protocol::session::{SessionEvent, SessionStatus};
+use imperium_protocol::session::{SessionEvent, SessionStatus, StopCause};
 
 use super::auto::{
     AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, RunBudget, TOO_MANY_DENIALS, Waiting,
@@ -343,6 +344,10 @@ impl Scheduler {
             ..SessionOptions::default()
         };
         let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));
+        let spent_by = SpendingEntry {
+            spending: &self.spending,
+            session: std::sync::Mutex::new(None),
+        };
         // An `auto` run's gate, which every call of every agent of the session passes.
         let gate = auto.then(|| {
             Arc::new(ScheduledRun::new(
@@ -365,7 +370,8 @@ impl Scheduler {
             }
             let session_id = session.id().to_string();
             lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
-            lock(&self.spending).insert(session_id, Arc::clone(&budget));
+            lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
+            *lock(&spent_by.session) = Some(session_id);
             crate::budgets::check(daemon, session.id(), false)
                 .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
         };
@@ -515,6 +521,21 @@ impl Scheduler {
     }
 }
 
+/// Takes a run's budget off its session when the run is over, also when its future is dropped:
+/// what the user does in the session afterwards is not the run's.
+struct SpendingEntry<'a> {
+    spending: &'a std::sync::Mutex<HashMap<String, Arc<RunBudget>>>,
+    session: std::sync::Mutex<Option<String>>,
+}
+
+impl Drop for SpendingEntry<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = lock(&self.session).take() {
+            lock(self.spending).remove(&session);
+        }
+    }
+}
+
 /// Cancels, when dropped before the turn ended, the turn a task's message started and takes the
 /// message out of the queue.
 struct AgentTurn {
@@ -523,25 +544,36 @@ struct AgentTurn {
 }
 
 impl AgentTurn {
-    fn waiting(&self) -> bool {
-        let queued = self.session.queue(None).unwrap_or_default();
-        queued.iter().any(|message| message.id == self.message_id)
-    }
-
     fn running(&self) -> bool {
         self.session.turn_message().as_deref() == Some(self.message_id.as_str())
+    }
+
+    /// Returns once the message is neither waiting nor running. It must look so twice: between
+    /// leaving the queue and being named as the turn's message it is in neither.
+    async fn ended(&self) {
+        let mut absent = 0;
+        while absent < 2 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            absent = if self.session.message_pending(&self.message_id) {
+                0
+            } else {
+                absent + 1
+            };
+        }
     }
 }
 
 impl Drop for AgentTurn {
     fn drop(&mut self) {
-        if self.waiting() {
-            let _ = self.session.remove_queued(None, &self.message_id);
-        }
-        if self.running() {
-            let _ = self
-                .session
-                .cancel_agent(imperium_protocol::session::ROOT_AGENT);
+        self.session.withdraw_message(&self.message_id);
+        if self.running()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            // `cancel_agent` cannot reach the root: its turn is cancelled as a turn.
+            let session = Arc::clone(&self.session);
+            runtime.spawn(async move {
+                let _ = session.cancel_turn(StopCause::Other).await;
+            });
         }
     }
 }
@@ -594,9 +626,7 @@ async fn deliver_to_agent(
             ..Outcome::new("completed", "held for the stopped agent".into())
         };
     }
-    while turn.waiting() || turn.running() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    turn.ended().await;
     Outcome {
         delivery: Some(RunOutcome::Delivered),
         session_id: Some(session.id().to_string()),

@@ -29,6 +29,12 @@ pub struct ResolvedModel {
 }
 
 impl ResolvedModel {
+    /// Whether its calls stay on the user's own computers: a local model, also one whose calls
+    /// were placed on a pool worker. What ran on it is held to the rules for local work.
+    pub(crate) fn on_own_computers(&self) -> bool {
+        self.local || self.kind.starts_with("pool")
+    }
+
     /// Whether the model can reason: [`ResolvedModel::reasoning`], else the local runtime's
     /// answer from the model's chat template, else its name.
     pub fn reasons(&self, local: Option<&dyn LocalModels>) -> bool {
@@ -223,5 +229,20 @@ mod pool_tests {
         assert!(!pool_counts_as_local(Lan, PoolPath::Relay));
         assert!(!pool_counts_as_local(Lan, PoolPath::Unknown));
         assert!(!pool_counts_as_local(Never, PoolPath::Lan));
+    }
+}
+
+#[cfg(test)]
+mod own_computers {
+    use super::*;
+
+    #[test]
+    fn a_model_placed_on_a_pool_worker_is_held_to_the_rules_for_local_work() {
+        let settings = Settings::default();
+        let mut model = pool_model(&settings, "pool/w/m", "w/m").expect("a pool spec");
+        model.local = false;
+        assert!(model.on_own_computers());
+        model.kind = "openai".into();
+        assert!(!model.on_own_computers());
     }
 }
