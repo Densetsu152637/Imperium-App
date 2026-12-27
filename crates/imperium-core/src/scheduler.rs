@@ -319,11 +319,9 @@ impl Scheduler {
                     name: None,
                     origin: Some(ScheduleOrigin::Config),
                     // Shown only so that the user can read what there is to approve.
-                    task: self
-                        .approvals
-                        .may_start(&entry.settings)
-                        .err()
-                        .map(|_| gate::entry_task(&entry.settings)),
+                    task: (self.approvals.may_start(&entry.settings).is_err()
+                        || entry.settings.action.to_agent.is_some())
+                    .then(|| gate::entry_task(&entry.settings)),
                     last_outcome: last.and_then(|run| run.outcome).map(shown_outcome),
                     last_outcome_reason: last
                         .filter(|run| run.outcome == Some(RunOutcome::NotDelivered))
@@ -399,6 +397,18 @@ impl Scheduler {
             self.wake.notify_one();
         }
         Ok(task)
+    }
+
+    /// Ends the approval of every stored task for the agent: what the agent may do widened.
+    pub(crate) fn unapprove_agent_tasks(&self, agent_id: &str) {
+        if let Err(error) = self.tasks.unapprove_agent(agent_id) {
+            tracing::warn!(agent = %agent_id, error = ?error, "schedules of the agent stay approved");
+        }
+    }
+
+    /// The agent the stored task `id` is for, if it is for one.
+    pub(crate) fn task_agent(&self, id: &str) -> Option<String> {
+        self.tasks.get(id).and_then(|task| task.to_agent)
     }
 
     pub(crate) fn delete_task(

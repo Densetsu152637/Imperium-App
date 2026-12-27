@@ -379,6 +379,12 @@ impl Connection {
                     } else {
                         agent
                     };
+                    // What the agent may do changed: its schedules are approved again.
+                    if (p.permissions.is_some() || p.permission_mode.is_some())
+                        && let Some(scheduler) = self.state.scheduler()
+                    {
+                        scheduler.unapprove_agent_tasks(&p.agent_id);
+                    }
                     // A changed profile applies at once to the agent's running sessions and
                     // to the ones it started, without a restart.
                     let agent = match &permissions {

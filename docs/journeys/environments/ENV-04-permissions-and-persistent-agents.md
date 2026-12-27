@@ -65,3 +65,7 @@ An agent's page has "Running unattended": the daemon must run (switch "Start the
 An agent that cannot start shows "Not running" and the reason on its row, also when it has an
 earlier conversation; "Open chat" on the row opens that conversation and is disabled when there is
 none. A single notice announces the failed start; Imperium tries again by itself.
+
+An agent's page has "Scheduled work": the tasks that send it a prompt, each with its last outcome
+("held", "not delivered: why"), a form (name, prompt, every) and "Remove". Entries from the
+configuration file are listed without "Remove".

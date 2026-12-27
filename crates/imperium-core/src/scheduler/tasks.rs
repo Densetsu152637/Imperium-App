@@ -6,14 +6,14 @@ use std::time::Duration;
 use chrono::{DateTime, Local};
 use imperium_api::PermissionMode;
 use imperium_automation::{
-    Catchup, Cron, Timed, Trigger, catch_up, due_between, next_of, parse_duration, zone,
+    Catchup, Cron, RunOutcome, Timed, Trigger, catch_up, due_between, next_of, parse_duration, zone,
 };
 use imperium_engine::scheduled::ScheduledRun;
 use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
     ScheduleTrigger,
 };
-use imperium_protocol::session::SessionEvent;
+use imperium_protocol::session::{SessionEvent, SessionStatus};
 
 use super::auto::{
     AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, RunBudget, TOO_MANY_DENIALS, Waiting,
@@ -241,6 +241,9 @@ impl Scheduler {
         if let Some(why) = store::refusal(&task) {
             return refused(why.into());
         }
+        if let Some(agent_id) = &task.to_agent {
+            return deliver_to_agent(daemon, &task, agent_id).await;
+        }
         let permission = match task.permission {
             SchedulePermission::Default => PermissionMode::Default,
             SchedulePermission::AcceptEdits => PermissionMode::AcceptEdits,
@@ -401,5 +404,94 @@ impl Scheduler {
         outcome.tokens = tokens;
         outcome.cost = cost;
         outcome
+    }
+}
+
+/// Cancels, when dropped before the turn ended, the turn a task's message started and takes the
+/// message out of the queue.
+struct AgentTurn {
+    session: Arc<imperium_engine::Session>,
+    message_id: String,
+}
+
+impl AgentTurn {
+    fn waiting(&self) -> bool {
+        let queued = self.session.queue(None).unwrap_or_default();
+        queued.iter().any(|message| message.id == self.message_id)
+    }
+
+    fn running(&self) -> bool {
+        self.session.turn_message().as_deref() == Some(self.message_id.as_str())
+    }
+}
+
+impl Drop for AgentTurn {
+    fn drop(&mut self) {
+        if self.waiting() {
+            let _ = self.session.remove_queued(None, &self.message_id);
+        }
+        if self.running() {
+            let _ = self
+                .session
+                .cancel_agent(imperium_protocol::session::ROOT_AGENT);
+        }
+    }
+}
+
+/// Puts the task's prompt in the agent's queue, and waits for the turn on it to end so that
+/// stopping the run stops the turn. No session is started. The turn is held to asking: see
+/// [`imperium_engine::AGENT_SCHEDULE_SENDER`].
+async fn deliver_to_agent(
+    daemon: &Arc<DaemonState>,
+    task: &ScheduleTask,
+    agent_id: &str,
+) -> Outcome {
+    let not_delivered = |why: &str| Outcome {
+        reason: Some(why.to_string()),
+        delivery: Some(RunOutcome::NotDelivered),
+        ..Outcome::new("failed", format!("not delivered: {why}"))
+    };
+    let Some((env, _)) = daemon
+        .environments()
+        .find_agent_anywhere(agent_id)
+        .filter(|(env, _)| env.id == task.environment)
+    else {
+        return not_delivered("the agent was deleted");
+    };
+    let Some(session) = daemon.project_agents().agent(agent_id) else {
+        return not_delivered("the agent is not running");
+    };
+    let sender = format!("{}{}", imperium_engine::AGENT_SCHEDULE_SENDER, task.id);
+    let text = format!(
+        "Schedule {} of {} fired: {}",
+        task.name, env.name, task.prompt
+    );
+    let message_id = session.reserve_message_id();
+    let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
+    let turn = AgentTurn {
+        session: Arc::clone(&session),
+        message_id: message_id.clone(),
+    };
+    daemon
+        .approvals()
+        .mark_unattended(session.id(), &message_id);
+    if session.send_from(message_id, text, sender).is_err() {
+        return not_delivered("the agent's queue is full or closed");
+    }
+    if held {
+        // It runs when the agent is resumed, under the same hold.
+        std::mem::forget(turn);
+        return Outcome {
+            delivery: Some(RunOutcome::Held),
+            ..Outcome::new("completed", "held for the stopped agent".into())
+        };
+    }
+    while turn.waiting() || turn.running() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Outcome {
+        delivery: Some(RunOutcome::Delivered),
+        session_id: Some(session.id().to_string()),
+        ..Outcome::new("completed", "delivered to the agent".into())
     }
 }

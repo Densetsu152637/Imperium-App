@@ -793,6 +793,9 @@ impl DaemonState {
     /// Whether session `id` is a run of a schedule.
     pub(crate) fn is_scheduled_session(&self, id: &str) -> bool {
         self.placement(id).marks.schedule.is_some()
+            || self
+                .session(id)
+                .is_some_and(|session| session.in_agent_schedule_turn())
     }
 
     pub(super) fn placement(&self, id: &str) -> super::Placement {

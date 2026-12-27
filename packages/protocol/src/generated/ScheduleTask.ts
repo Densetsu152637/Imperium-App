@@ -59,4 +59,8 @@ approved_hash?: string,
 /**
  * Run this workflow in place of the prompt (action `workflow`).
  */
-workflow?: ScheduleWorkflow, };
+workflow?: ScheduleWorkflow, 
+/**
+ * The id of the persistent agent the prompt is delivered to, in place of a run of its own.
+ */
+to_agent?: string, };

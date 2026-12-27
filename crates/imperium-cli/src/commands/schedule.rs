@@ -43,7 +43,7 @@ pub(crate) struct ScheduleFields {
     #[arg(long)]
     pub(crate) workflow: Option<String>,
     /// Give the run to this agent of the environment.
-    #[arg(long, requires = "env")]
+    #[arg(long, alias = "to-agent", requires = "env")]
     pub(crate) agent: Option<String>,
 }
 
@@ -108,6 +108,8 @@ pub(crate) fn run(command: ScheduleCommand) -> anyhow::Result<()> {
             json,
             calls: true,
         } => schedule::calls(&id, json),
+        ScheduleCommand::Add(fields) if fields.agent.is_some() => schedule::add_for_agent(*fields),
+        ScheduleCommand::Delete { id } => schedule::delete(id),
         _ => super::not_available("schedule"),
     }
 }

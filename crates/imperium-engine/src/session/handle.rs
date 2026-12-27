@@ -641,6 +641,13 @@ impl Session {
         self.workspace.permissions().stored_mode()
     }
 
+    /// Whether the running turn answers a scheduled task's message to this agent.
+    pub fn in_agent_schedule_turn(&self) -> bool {
+        self.controls
+            .agent_schedule
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Holds every agent of this session to `run`'s gate. Set once, before the first message,
     /// and never lifted while the session lives.
     pub fn set_scheduled(&self, run: std::sync::Arc<crate::scheduled::ScheduledRun>) {

@@ -136,6 +136,7 @@ pub fn default_resume_policy() -> imperium_protocol::session::ResumePolicy {
 mod plan_review;
 
 pub mod scheduled;
+pub use session::AGENT_SCHEDULE_SENDER;
 mod workflow_run;
 pub use workflow_run::{
     WORKFLOW_TEXT_CHARS, WorkflowGuard, WorkflowNote, WorkflowOffer, WorkflowSink, WorkflowSlot,

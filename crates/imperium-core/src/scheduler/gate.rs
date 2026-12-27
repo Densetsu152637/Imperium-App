@@ -70,6 +70,7 @@ pub(super) fn run_fields(task: &ScheduleTask) -> Value {
         "worktree": task.worktree,
         "budget": task.budget,
         "triggers": task.triggers,
+        "to_agent": task.to_agent,
     })
 }
 
@@ -122,6 +123,7 @@ pub(super) fn entry_task(settings: &ScheduleSettings) -> ScheduleTask {
     };
     let project = action.project.display().to_string();
     ScheduleTask {
+        to_agent: action.to_agent.clone(),
         id: settings.id.clone(),
         name: settings.id.clone(),
         enabled: settings.enabled,

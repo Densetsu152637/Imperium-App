@@ -2210,3 +2210,14 @@ The daemon reviews the most overdue agent first: now minus (last review + interv
 reviewed first of all, a digest-only run by its digest time, ties by agent id.
 `initiative.max_parallel_reviews` (default 1) reviews of different agents run side by side; a
 review on another local model waits its turn without holding a slot.
+
+## Scheduled work for an agent (implemented)
+
+A stored task with `to_agent` (the agent's id) puts its prompt in that agent's queue instead of
+starting a session: held for a stopped or paused agent, `not delivered` for a deleted one. It
+works with the agent's mode, permissions and model, so the task sets no folders, profile, model,
+mode, permission, allow rules, worktree or budget. Only the user creates, changes or removes it,
+and widening the agent's mode or permissions ends its approval. While the turn it starts runs,
+every call but a read asks, only the user answers, and the agent's own mode is left as it is.
+`imperium schedule add --env NAME --to-agent AGENT --name N --prompt P --every 1d` creates one and
+`imperium schedule delete ID` removes it.
