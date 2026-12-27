@@ -1,6 +1,10 @@
 //! The session's loop: its commands, the turns they start, and the bridged tool calls.
 
 use super::*;
+use imperium_api::AgentEvent;
+
+/// Why a declassification is refused while the conversation is in use.
+const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";
 
 /// How a turn that was running when the daemon stopped is failed.
 const CUT_OFF_RUNNING: &str = "the daemon stopped during this turn";
@@ -52,6 +56,7 @@ pub(super) struct Started {
     pub(super) subagent_harnesses: Option<Arc<dyn crate::ratio::SubagentHarnesses>>,
     pub(super) authored: Option<crate::ratio::AuthoredConfig>,
     pub(super) script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    pub(super) script_confined: bool,
     #[cfg(feature = "testing")]
     pub(super) read_gate: Option<Arc<dyn crate::ReadGate>>,
 }
@@ -99,6 +104,8 @@ pub(super) async fn run(
             (settings.journal_path.as_path(), messages_path.as_path()),
             restart,
         );
+    // Everything read once from the whole history has been: hold the recent part from here on.
+    shared.emitter.bound_history();
     let queue = shared.inboxes.open(ROOT_AGENT);
     let mut stop = shared.controls.stop_signal();
     let mut idle = Loop {
@@ -154,12 +161,30 @@ async fn announce_start(config: &SessionConfig, emitter: &Emitter) -> HashSet<(S
             emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
         }
     }
+    // A plan review left waiting by the last run has nobody waiting for its answer: close it.
+    // The session starts with writes refused until a new plan is approved.
+    for request_id in unanswered_reviews(&emitter.history.lock()) {
+        emitter.emit(ROOT_AGENT, SessionEvent::PlanReviewResolved { request_id });
+    }
     // Plugins start on first use, except eager ones and those a resumed session had activated.
     let (loaded_skills, activated) = replay_extensions(&emitter.history.lock());
     for message in config.extensions.plugins.start(&activated).await {
         emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
     }
     loaded_skills
+}
+
+/// The plan reviews the history asked for and never ended.
+fn unanswered_reviews(history: &[AgentEvent]) -> Vec<u64> {
+    let mut open = Vec::new();
+    for event in history {
+        match event.event {
+            SessionEvent::PlanReviewRequested { request_id, .. } => open.push(request_id),
+            SessionEvent::PlanReviewResolved { request_id } => open.retain(|id| *id != request_id),
+            _ => {}
+        }
+    }
+    open
 }
 
 /// The state every agent of the session shares, made from its configuration and what its task
@@ -182,6 +207,20 @@ fn build_shared(
     let escalation = emitter.with_history(|history| {
         crate::escalation::Escalation::new(started.escalation, Arc::clone(&started.agents), history)
     });
+    // A takeover the session stopped on is handed back as an error.
+    for (task_id, lineage) in escalation.take_orphans() {
+        emitter.emit(
+            &task_id.clone(),
+            imperium_protocol::session::SessionEvent::EscalationHandback(
+                imperium_protocol::escalation::EscalationHandback {
+                    task_id,
+                    lineage,
+                    status: imperium_protocol::escalation::HandbackStatus::Error,
+                    cost_usd: None,
+                },
+            ),
+        );
+    }
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),
@@ -243,6 +282,7 @@ fn build_shared(
         tokens: TokenCounter::default(),
         artefacts: Artefacts::default(),
         questions: QuestionBroker::starting_after(started.requests_before),
+        plan_reviews: Default::default(),
         chunk_gate: Arc::new(Semaphore::new(MAX_PARALLEL_CHUNKS)),
         chunk_agents: AtomicUsize::new(0),
         snapshot_ready: tokio::sync::watch::channel(true).0,
@@ -263,6 +303,7 @@ fn build_shared(
             .authored
             .map(|authored| crate::ratio::AuthoredStore::new(authored, &config.journal_path)),
         script: started.script,
+        script_confined: started.script_confined,
         #[cfg(feature = "testing")]
         read_gate: started.read_gate,
         tool_edits: (started.tool_watch.is_some()
@@ -491,9 +532,10 @@ fn close_kept_turn(
     messages: &mut Vec<imperium_api::ChatMessage>,
     events: Option<usize>,
 ) -> usize {
-    shared.emitter.with_history(|history| {
+    let since = events.unwrap_or_default();
+    shared.emitter.with_history_since(since, |history, since| {
         let mut unknown = super::recover::close_open_calls(messages, history);
-        if let Some(since) = events {
+        if events.is_some() {
             let later = super::recover::unrecorded_calls(history, since, messages);
             if !later.is_empty() {
                 unknown += later.len();
@@ -546,6 +588,9 @@ pub(super) fn serve_busy(
         // waits on a turn (or the model call before it) that is stuck.
         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
             let _ = reply.send(Err(SwitchError::Busy));
+        }
+        Some(Command::Declassify { reply }) => {
+            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
         }
         Some(Command::SetHarness { reply, .. }) => {
             let _ = reply.send(Err(SwitchError::Busy));
@@ -652,6 +697,9 @@ pub(super) async fn run_bridged_calls(
                         }
                         Some(Command::SetModel { reply, .. } | Command::Compact { reply }) => {
                             let _ = reply.send(Err(SwitchError::Busy));
+                        }
+                        Some(Command::Declassify { reply }) => {
+                            let _ = reply.send(Err(BUSY_DECLASSIFY.into()));
                         }
                         Some(Command::ApplyNextModel) => {}
                         Some(Command::SetHarness { reply, .. }) => {
@@ -777,6 +825,9 @@ pub(super) async fn wait_for_model(
             }
             Command::Compact { reply } => {
                 let _ = reply.send(Err(SwitchError::NoModel));
+            }
+            Command::Declassify { reply } => {
+                let _ = reply.send(Err("this session has no model yet".into()));
             }
             Command::RunTool(run) => bridge.finish(
                 &run.id,

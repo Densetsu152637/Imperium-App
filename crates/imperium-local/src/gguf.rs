@@ -289,6 +289,42 @@ pub fn read_info(path: &Path) -> Result<GgufInfo, GgufError> {
     read(&mut BufReader::new(File::open(path)?))
 }
 
+/// The chat template in the header of the GGUF file at `path`; `None` when it declares none.
+/// [`GgufInfo`] keeps only what it derives from the template, so a check reads it again.
+pub fn read_chat_template(path: &Path) -> Result<Option<String>, GgufError> {
+    chat_template(&mut BufReader::new(File::open(path)?))
+}
+
+fn chat_template(reader: &mut (impl Read + Seek)) -> Result<Option<String>, GgufError> {
+    let mut magic = [0; 4];
+    reader.read_exact(&mut magic)?;
+    if &magic != MAGIC {
+        return Err(GgufError::NotGguf);
+    }
+    let version = read_u32(reader)?;
+    if !(2..=3).contains(&version) {
+        return Err(GgufError::Version(version));
+    }
+    let _tensor_count = read_u64(reader)?;
+    let kv_count = read_u64(reader)?;
+    for _ in 0..kv_count {
+        let key = read_string(reader)?.ok_or(GgufError::Malformed("key too long"))?;
+        let kind = read_u32(reader)?;
+        if kind == ARRAY {
+            let element = read_u32(reader)?;
+            let count = read_u64(reader)?;
+            skip_array(reader, element, count)?;
+            continue;
+        }
+        if let Value::Text(text) = read_value(reader, kind, false)?
+            && key == "tokenizer.chat_template"
+        {
+            return Ok(Some(text));
+        }
+    }
+    Ok(None)
+}
+
 /// Reads a GGUF header from `reader`, which must be at the start of the file.
 pub fn read(reader: &mut (impl Read + Seek)) -> Result<GgufInfo, GgufError> {
     let mut magic = [0; 4];

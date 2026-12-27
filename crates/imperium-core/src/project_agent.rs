@@ -103,6 +103,9 @@ impl AgentSlot {
     }
 }
 
+/// How long a restart waits for an agent's running turn to end.
+const RESTART_WAIT: Duration = Duration::from_secs(30);
+
 /// A running environment agent.
 #[derive(Debug, Clone)]
 struct EnvironmentAgentRun {
@@ -128,6 +131,11 @@ pub struct ProjectAgents {
     /// Agents whose chosen model was cleared and whose session has not been put back on the
     /// default yet: their next start takes the default, not the model their journal recorded.
     cleared_models: Mutex<HashSet<String>>,
+    /// Agents whose replaced session is still ending its turn, by agent id: no sync starts
+    /// them meanwhile. With the reason once the wait for them ran over its limit.
+    restarting: Mutex<HashMap<String, Option<String>>>,
+    /// The limit on that wait, in milliseconds, where it is not [`RESTART_WAIT`].
+    restart_wait_ms: Mutex<Option<u64>>,
 }
 
 impl ProjectAgents {
@@ -160,6 +168,28 @@ impl ProjectAgents {
                 (environment_id.to_string(), reason.clone()),
             );
         }
+    }
+
+    fn restarting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.restarting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn restart_wait(&self) -> Duration {
+        self.restart_wait_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map_or(RESTART_WAIT, Duration::from_millis)
+    }
+
+    /// Shortens how long a restart waits for the running turn, for tests.
+    pub fn set_restart_wait(&self, wait: Duration) {
+        *self
+            .restart_wait_ms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
     }
 
     fn lock_environments(&self) -> std::sync::MutexGuard<'_, HashMap<String, EnvironmentAgentRun>> {
@@ -429,7 +459,21 @@ async fn answer_permissions(
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let (Some(daemon), Some(session)) = (daemon.upgrade(), session.upgrade()) else {
+                    return;
+                };
+                let (history, fresh) = session.subscribe_with_history();
+                events = fresh;
+                if let Some(turn) = crate::turn_watch::read_turn(&history, |_| true)
+                    && turn.end.is_none()
+                {
+                    for ask in turn.asks {
+                        daemon.answer_missed(&session, ask);
+                    }
+                }
+                continue;
+            }
             Err(broadcast::error::RecvError::Closed) => return,
         };
         if let SessionEvent::PermissionRequested {
@@ -491,6 +535,9 @@ pub(crate) fn sync_environment_agent_report(
 /// with the environment as it is now, resuming their conversations. Their launchers stay, so
 /// what they started goes on reporting to them and their limits are not reset. The whole
 /// restart is one sync.
+///
+/// An agent in the middle of a turn is not started here: the turn is cancelled in a task, and
+/// the new session starts once it has ended ([`replace_after_turn`]).
 pub(crate) fn restart_environment_agents(
     daemon: &Arc<DaemonState>,
     environment_id: &str,
@@ -502,11 +549,114 @@ pub(crate) fn restart_environment_agents(
         if only.is_some_and(|only| only != agent_id) {
             continue;
         }
-        if let Some(session) = daemon.project_agents().forget_agent(&agent_id) {
-            daemon.forget_session(session.id());
+        let Some(session) = daemon.project_agents().forget_agent(&agent_id) else {
+            continue;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) if session.turn_message().is_some() => {
+                daemon
+                    .project_agents()
+                    .restarting()
+                    .insert(agent_id.clone(), None);
+                runtime.spawn(replace_after_turn(
+                    Arc::clone(daemon),
+                    environment_id.to_string(),
+                    agent_id,
+                    session,
+                ));
+            }
+            _ => {
+                session.close_journal();
+                daemon.forget_session(session.id());
+            }
         }
     }
     sync_locked(daemon, environment_id)
+}
+
+/// Ends the replaced session's turn, then starts the agent again. A turn that does not end
+/// within the limit leaves the agent stopped with a start error: a second session never starts
+/// beside it. Once it has ended after all, the next sync starts the agent.
+async fn replace_after_turn(
+    daemon: Arc<DaemonState>,
+    environment_id: String,
+    agent_id: String,
+    session: Arc<Session>,
+) {
+    let wait = daemon.project_agents().restart_wait();
+    let ended = async {
+        // Again while a waiting message starts another turn in the old session.
+        while session.turn_message().is_some() {
+            if session.cancel_turn(StopCause::Other).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::pin!(ended);
+    // No wait at all is over before it begins.
+    let in_time = !wait.is_zero() && tokio::time::timeout(wait, &mut ended).await.is_ok();
+    if !in_time {
+        let reason = format!(
+            "its running turn did not end within {} s, so it was not started again",
+            wait.as_secs()
+        );
+        tracing::warn!(environment = %environment_id, agent = %agent_id, "{reason}");
+        daemon
+            .project_agents()
+            .restarting()
+            .insert(agent_id.clone(), Some(reason.clone()));
+        daemon
+            .project_agents()
+            .lock_start_errors()
+            .insert(agent_id.clone(), (environment_id.clone(), reason));
+        daemon.announce_environments();
+        ended.await;
+    }
+    let lock = daemon.project_agents().sync_lock(&environment_id);
+    let _sync = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let wanted = daemon
+        .environments()
+        .get(&environment_id)
+        .is_some_and(|env| env.agents.iter().any(|agent| agent.id == agent_id));
+    if wanted {
+        session.close_journal();
+        daemon.forget_session(session.id());
+    } else {
+        // Deleted while its turn ended.
+        daemon.project_agents().launchers().remove(&agent_id);
+        if daemon.archive_retired_agent(session.id()).is_err() {
+            daemon.forget_session(session.id());
+        }
+        session.close_journal();
+    }
+    drop(session);
+    daemon.project_agents().restarting().remove(&agent_id);
+    if in_time {
+        sync_locked(&daemon, &environment_id);
+        daemon.announce_environments();
+    }
+}
+
+/// Gives a running agent its new name and role from its next turn, without stopping the turn.
+/// `false` when no turn runs: the caller restarts it.
+pub(crate) fn update_busy_agent(
+    daemon: &Arc<DaemonState>,
+    before: &EnvironmentAgent,
+    after: &EnvironmentAgent,
+) -> bool {
+    daemon
+        .project_agents()
+        .agent(&after.id)
+        .is_some_and(|session| {
+            session.turn_message().is_some()
+                && session
+                    .set_instructions_from_next_turn(
+                        agent_instructions(before),
+                        agent_instructions(after),
+                    )
+                    .is_ok()
+        })
 }
 
 fn sync_locked(daemon: &Arc<DaemonState>, environment_id: &str) -> Vec<(String, String)> {
@@ -536,6 +686,11 @@ fn sync_locked(daemon: &Arc<DaemonState>, environment_id: &str) -> Vec<(String, 
     };
     for agent in &env.agents {
         if daemon.project_agents().agent(&agent.id).is_some() {
+            continue;
+        }
+        let restarting = daemon.project_agents().restarting().get(&agent.id).cloned();
+        if let Some(reason) = restarting {
+            failed.extend(reason.map(|reason| (agent.id.clone(), reason)));
             continue;
         }
         if let Err(error) = start_environment_agent(daemon, &env, agent) {
@@ -662,6 +817,16 @@ fn start_environment_agent(
                 .join(format!("{id}.jsonl")),
         )
     });
+    // Read before the session is created, which writes its record anew.
+    let agent = migrate_agent_settings(
+        daemon,
+        env,
+        agent,
+        resume_id.as_deref(),
+        recorded.as_deref(),
+    )?;
+    let agent = &agent;
+    let (mode, effort) = fixed_settings(agent)?;
     // The agent's own model, or the default after it was cleared, checked before anything is
     // touched: an unusable one leaves the agent not started, naming it.
     let cleared = daemon.project_agents().model_cleared(&agent.id);
@@ -673,10 +838,11 @@ fn start_environment_agent(
     if let Some(id) = &resume_id {
         daemon.reclaim_archived(id);
     }
-    let model = chosen
-        .as_ref()
-        .map(|chosen| chosen.spec.clone())
-        .or_else(|| recorded.clone());
+    let model = match (&chosen, &recorded) {
+        (Some(chosen), _) => Some(chosen.spec.clone()),
+        (None, Some(recorded)) => Some(recorded_or_default(daemon, recorded)?),
+        (None, None) => None,
+    };
     let (session, events) = daemon
         .create_in_environment(
             &env.id,
@@ -689,6 +855,8 @@ fn start_environment_agent(
                 auto_compact: true,
                 agent_id: Some(agent.id.clone()),
                 initiative_agent: Some(agent.id.clone()),
+                permission_mode: mode,
+                effort,
                 ..SessionOptions::default()
             },
         )
@@ -996,6 +1164,7 @@ fn dispatch(
     release: Option<Release>,
 ) {
     let id = session.id().to_string();
+    let sent = brief.clone();
     // The session exists at once, but while the machine is busy it waits to start.
     let view: Arc<dyn LoadView> = daemon.load_view();
     let waiting = prefer_quiet && view.level() != Load::Quiet && !session.run_now().released();
@@ -1030,9 +1199,24 @@ fn dispatch(
             Err(stop.message)
         } else if session.send(brief).is_ok() {
             daemon.set_deferred_brief(&id, None);
-            daemon
-                .wait_for_turn(&session, events, SESSION_TIMEOUT)
-                .await
+            // The limit counts time at work only, so the wait itself has none.
+            let turn = daemon.wait_for_sent(
+                &session,
+                events,
+                Duration::from_secs(u32::MAX.into()),
+                Some(&sent),
+                true,
+            );
+            tokio::select! {
+                result = turn => result,
+                () = crate::initiative::run_out(&session, SESSION_TIMEOUT) => {
+                    let _ = session.cancel_turn(StopCause::Timeout).await;
+                    Err(format!(
+                        "it ran over its limit of {} s of work",
+                        SESSION_TIMEOUT.as_secs()
+                    ))
+                }
+            }
         } else {
             Err("the session closed before it started".to_string())
         };
@@ -1043,11 +1227,7 @@ fn dispatch(
         }
         drop(release);
         let message = match result {
-            Ok(report) => format!(
-                "Session {id} finished. Its report:
-
-{report}"
-            ),
+            Ok(report) => finished_report(&id, &report),
             Err(error) => format!("Session {id} did not finish: {error}"),
         };
         if let Some(slot) = agent
@@ -1070,6 +1250,194 @@ fn dispatch(
             }
         }
     });
+}
+
+/// The most characters of a started session's final answer that are sent to the agent.
+const REPORT_CAP: usize = 8000;
+
+/// What the agent is told about a session that completed with `answer` as its final text.
+fn finished_report(id: &str, answer: &str) -> String {
+    if answer.is_empty() {
+        return format!("Session {id} finished (completed) with no final answer.");
+    }
+    let report = match answer.char_indices().nth(REPORT_CAP) {
+        Some((cut, _)) => format!(
+            "{}\n[Cut off here. The rest is in session {id}.]",
+            &answer[..cut]
+        ),
+        None => answer.to_string(),
+    };
+    format!("Session {id} finished. Its report:\n\n{report}")
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_report_is_capped_on_a_character_and_names_the_session() {
+        let long = "é".repeat(REPORT_CAP + 1);
+        let report = finished_report("s1", &long);
+        assert_eq!(report.matches('é').count(), REPORT_CAP);
+        assert!(report.ends_with("The rest is in session s1.]"));
+        assert!(finished_report("s1", "").contains("completed"));
+        assert!(finished_report("s1", "done").ends_with("done"));
+    }
+}
+
+/// The mode and effort the agent is fixed to; `None` follows the global setting. A saved value
+/// this daemon does not know keeps the agent from starting rather than loosening it.
+fn fixed_settings(
+    agent: &EnvironmentAgent,
+) -> Result<
+    (
+        Option<imperium_api::PermissionMode>,
+        Option<imperium_api::Effort>,
+    ),
+    String,
+> {
+    let mode = agent
+        .permission_mode
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| "the agent's saved permission mode is unknown; set it again".to_string())?;
+    let effort = agent
+        .effort
+        .as_deref()
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| "the agent's saved effort is unknown; set it again".to_string())?;
+    Ok((mode, effort))
+}
+
+/// The recorded model, or the default when it is gone and both run in the same place: a local
+/// conversation is never moved to a hosted model, or back, unasked.
+fn recorded_or_default(daemon: &DaemonState, recorded: &str) -> Result<String, String> {
+    if model::usable(daemon, Some(recorded)).is_ok() {
+        return Ok(recorded.to_string());
+    }
+    let default = model::usable(daemon, None)?.spec;
+    if imperium_config::is_local_spec(recorded) == imperium_config::is_local_spec(&default) {
+        Ok(default)
+    } else {
+        Err(format!(
+            "its model {recorded:?} is gone and the default {default:?} runs elsewhere (local or \
+             hosted); choose a model for the agent"
+        ))
+    }
+}
+
+/// Once per agent saved before agents had settings of their own: what its conversation ran with
+/// is kept, where it differs from the global setting.
+fn migrate_agent_settings(
+    daemon: &Arc<DaemonState>,
+    env: &imperium_protocol::methods::EnvironmentInfo,
+    agent: &EnvironmentAgent,
+    resume_id: Option<&str>,
+    recorded_model: Option<&str>,
+) -> Result<EnvironmentAgent, String> {
+    let marks = daemon.data_dir().join("agent-settings-migrated.json");
+    let mut done: Vec<String> = std::fs::read(&marks)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if done.contains(&agent.id) {
+        return Ok(agent.clone());
+    }
+    let mut migrated = agent.clone();
+    if let Some(id) = resume_id {
+        let settings = daemon.settings();
+        let (mode, effort) = daemon.recorded_run_settings(id);
+        let mode = mode
+            .filter(|mode| agent.permission_mode.is_none() && *mode != settings.permissions.mode)
+            .map(|mode| Some(mode.as_str().to_string()));
+        let effort = effort
+            .filter(|effort| agent.effort.is_none() && *effort != settings.models.effort)
+            .map(|effort| Some(effort.as_str().to_string()));
+        // A model that is gone is not fixed: the start decides what may stand in for it.
+        let model = recorded_model.filter(|recorded| {
+            agent.model.is_none()
+                && !daemon.project_agents().model_cleared(&agent.id)
+                && model::usable(daemon, Some(recorded)).is_ok()
+                && model::usable(daemon, None).is_ok_and(|default| default.spec != *recorded)
+        });
+        let kept: Vec<String> = [
+            model.map(|m| format!("model {m}")),
+            mode.iter().flatten().map(|m| format!("mode {m}")).next(),
+            effort
+                .iter()
+                .flatten()
+                .map(|e| format!("effort {e}"))
+                .next(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !kept.is_empty() {
+            let envs = daemon.environments();
+            migrated = envs
+                .set_agent_run_settings(&env.id, &agent.id, mode, effort)
+                .map_err(|error| error.to_string())?;
+            if let Some(model) = model {
+                migrated = envs
+                    .set_agent_model(&env.id, &agent.id, Some(model.to_string()))
+                    .map_err(|error| error.to_string())?;
+            }
+            crate::initiative::notice(
+                daemon,
+                env,
+                &migrated,
+                imperium_protocol::initiative::NoticeKind::Digest,
+                format!("{} keeps its own settings", agent.name),
+                format!("Kept from its conversation: {}.", kept.join(", ")),
+                Some(id.to_string()),
+            );
+        }
+    }
+    done.push(agent.id.clone());
+    let saved = serde_json::to_vec(&done)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&marks, bytes));
+    if let Err(error) = saved {
+        tracing::warn!(%error, "could not record that the agent's settings were migrated");
+    }
+    Ok(migrated)
+}
+
+impl DaemonState {
+    /// Keeps a model, mode or effort the user chose in an agent's own session on the agent.
+    pub(crate) fn note_agent_choice(
+        &self,
+        session_id: &str,
+        model: Option<String>,
+        mode: Option<String>,
+        effort: Option<String>,
+    ) {
+        let envs = self.environments();
+        let found = self
+            .project_agents()
+            .environment_agents()
+            .into_iter()
+            .find(|(_, _, session)| session == session_id);
+        let Some((environment, agent, _)) = found else {
+            return;
+        };
+        let mut saved = envs
+            .set_agent_run_settings(&environment, &agent, mode.map(Some), effort.map(Some))
+            .map(drop);
+        if let Some(model) = model {
+            saved = saved.and(
+                envs.set_agent_model(&environment, &agent, Some(model))
+                    .map(drop),
+            );
+            self.project_agents().note_model_cleared(&agent, false);
+        }
+        match saved {
+            Ok(()) => self.announce_environments(),
+            Err(error) => tracing::warn!(%error, "could not keep the choice on the agent"),
+        }
+    }
 }
 
 /// Frees a running-session slot when dropped, however the session ends (and the initiative

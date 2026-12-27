@@ -36,7 +36,7 @@ async fn model(last_user: Arc<Mutex<String>>) -> String {
                     let arguments = json!({
                         "name": "release-checklist",
                         "description": "How releases are cut",
-                        "type": "feedback",
+                        "type": "project",
                         "scope": "global",
                         "body": "Releases are tagged vX.Y.Z from main after the CI gate passes."
                     });
@@ -66,6 +66,7 @@ fn start_with(
     Session::spawn(SessionConfig {
         model: Some(common::openai_model("model", url.into())),
         memory: Some(SessionMemory {
+            embedder: None,
             store: Store::new(data),
             settings: MemorySettings {
                 write: MemoryWrite {

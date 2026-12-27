@@ -11,6 +11,10 @@
 // tier gives one, the reply is "unknown" with the reason, or E2's lookup when that exists
 // (`lookup_hook`). A model's own stated confidence never gates anything (lint W0201).
 
+import "./checks.ratio" {
+  look_up, setting_on
+}
+
 /// The first line of every reply the guard refuses to stand behind.
 pub const UNKNOWN = "I can't answer that reliably without looking it up."
 
@@ -26,10 +30,14 @@ type Answer = { answer: Str }
 /// What one tier gave: the answer when it was accepted, and why it was or was not.
 type Tried = { accepted: Bool, answer: Untrusted<Str>, why: Untrusted<Str> }
 
-/// E2's hook: a lookup that replaces "unknown" once E2 lands. `none` means no lookup is available
-/// yet, so the guard answers "unknown". Not implemented here.
+/// A web lookup that replaces "unknown", over the same path as a plan's `Need:` lines. `none`
+/// (the setting `fact_requests` is off, or the search gave nothing) keeps "unknown".
 fn lookup_hook(question: Str) -> Untrusted<Str>? {
-  none
+  if not setting_on("fact_requests") {
+    return none
+  }
+  let found = look_up(question)
+  if text.starts_with(found, "Unknown:") { none } else { found }
 }
 
 /// The threshold the package's `closed_book_confidence` setting names, when it is a number from

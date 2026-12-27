@@ -271,6 +271,7 @@ fn finish_turn(
             cost_unknown: false,
         },
         appended,
+        context_blocked: host.context_blocked(),
     }
 }
 
@@ -375,6 +376,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
                 turn,
                 usage: Usage::default(),
                 appended: false,
+                context_blocked: false,
             };
         }
     };
@@ -405,6 +407,10 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.plan = side.plan.clone();
     config.preamble = side.preamble.clone();
     config.safe_points = side.safe_points.clone();
+    // A harness runs only where `ratio.enabled` let the engine take it up.
+    config.compact_hook = side
+        .early_compaction
+        .then(|| crate::ratio::PinnedHooks::new(&harness.program, true));
     config.effort = Some(Arc::clone(&side.effort));
     config.watch.clone_from(&harness.watch);
     config.recorded_subagents = side.recorded_subagents;

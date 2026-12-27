@@ -332,7 +332,25 @@ to the job summary. All counts are physical lines. "src + doc comments" is the n
 The `server` job also starts the compose stack with the TLS override and
 `deploy/server/docker-compose.ci.yml`, waits until the daemon is healthy and removes it. Before the
 build it runs `check-compose.py` on those merged files, which fails on a port published beyond
-loopback or an isolation tier other than `os`.
+loopback or an isolation tier other than `os`. The stack is started by `scripts/ci/smoke-server.sh`,
+which also pings the server over SSH and completes a headless run against a stand-in model.
+
+### Server image
+
+`release.yml` and `experimental.yml` call `image.yml` after the release has its Linux bundles. Each
+architecture builds the image from the release archive, runs the smoke test and only then pushes by
+digest, with a provenance attestation. A last job makes the index, signs it keyless with cosign,
+verifies the signature and both attestations, tags it and attaches a digest-pinned
+`docker-compose.yml` to the release. Tags of `ghcr.io/densetsu152637/imperium-server`: `X.Y.Z` and
+`latest` (stable), `X.Y.Z-beta.N` (pre-release, never `latest`), `X.Y.<run>-experimental` and
+`experimental`. `latest` and `experimental` never move to an older version. A `staging-<version>`
+tag holds an index until it is verified; do not run it. To check an image by hand:
+
+```sh
+cosign verify ghcr.io/densetsu152637/imperium-server:<version> \
+  --certificate-identity-regexp '^https://github.com/Densetsu152637/Imperium-App/\.github/workflows/image\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 The `web-e2e` job's end-to-end checks (`pnpm --filter @imperium/desktop e2e`, run by `scripts/check-web.sh e2e`;
 the `web` job sets `SKIP_E2E=1`) serve the Vite build and drive the interface in Chromium and WebKit against a
@@ -373,7 +391,9 @@ action that is not installed, which must be unavailable. On macOS and Windows th
 runs only on CI (the `CI` variable), since elsewhere it would prompt whoever runs the tests.
 
 **Resource caps.** The `limits` job runs `imperium-limits`' tests on the three systems (on Linux
-in a delegated cgroup that `sudo` creates). The `limits-dbus` job runs the daemon's cgroup
+in a delegated cgroup that `sudo` creates) and then the ignored `spawn_time` test, which prints
+`MEASURE spawn_time` lines for a process and a hook with and without a unit and sets no bound.
+The `limits-dbus` job runs the daemon's cgroup
 setup against a real systemd user manager (`scripts/ci/limits-dbus.sh`): from a root-owned cgroup, from a
 `systemd-run --scope` and with `busctl` failing or slow. It first asks that daemon, built with default
 features, for the machine pool (`scripts/ci/default-build-pool.py`): every `pool.*` call must answer

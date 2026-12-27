@@ -145,7 +145,10 @@ impl DaemonState {
             .into_iter()
             .map(|session| self.summary(&session));
         running
-            .chain(self.archived_sessions())
+            // An imported session is searched only when its import asked for that.
+            .chain(self.archived_sessions().into_iter().filter(|summary| {
+                summary.imported_from.is_none() || self.import_is_searchable(&summary.session_id)
+            }))
             .map(|summary| SessionSource {
                 journal: self.journal_path(&summary.session_id),
                 id: summary.session_id,
@@ -405,11 +408,54 @@ struct SearchArgs {
     archived: Option<bool>,
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
+    as_of: Option<String>,
+}
+
+/// The date filters the tool takes besides what its protocol definition lists.
+const DATE_ARGS: [(&str, &str); 3] = [
+    ("since", "YYYY-MM-DD: matches from that day on"),
+    ("until", "YYYY-MM-DD: matches up to that day"),
+    ("as_of", "YYYY-MM-DD: what had been said by that day"),
+];
+
+impl SearchArgs {
+    /// The first and last day a match may be from; a bad date is an error.
+    fn days(&self) -> Result<(Option<String>, Option<String>), String> {
+        let dated = |name: &str, text: &Option<String>| match text.as_deref() {
+            None | Some("") => Ok(None),
+            Some(text) => imperium_memory::graph::date(text)
+                .map(Some)
+                .ok_or_else(|| format!("{name} must be a date as YYYY-MM-DD: {text:?}")),
+        };
+        let until = dated("until", &self.until)?;
+        let as_of = dated("as_of", &self.as_of)?;
+        Ok((
+            dated("since", &self.since)?,
+            until.into_iter().chain(as_of).min(),
+        ))
+    }
+}
+
+/// The day of a match, `YYYY-MM-DD`, in UTC.
+fn day_of(hit: &SearchHit) -> Option<String> {
+    hit.at_ms
+        .and_then(|ms| i64::try_from(ms).ok())
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|at| at.format("%Y-%m-%d").to_string())
 }
 
 impl ToolProvider for SessionSearchTool {
     fn specs(&self) -> Vec<ToolSpec> {
-        let definition = imperium_protocol::tools::search_sessions();
+        let mut definition = imperium_protocol::tools::search_sessions();
+        for (name, description) in DATE_ARGS {
+            definition.parameters["properties"][name] =
+                serde_json::json!({"type": "string", "description": description});
+        }
         vec![ToolSpec {
             name: definition.name.into(),
             description: definition.description.into(),
@@ -423,6 +469,7 @@ impl ToolProvider for SessionSearchTool {
 
     fn check(&self, _name: &str, arguments: &str) -> Result<ToolCheck, String> {
         let args: SearchArgs = parse_arguments(arguments)?;
+        args.days()?;
         if args.query.trim().is_empty() {
             return Err("query must not be empty".into());
         }
@@ -446,15 +493,28 @@ impl ToolProvider for SessionSearchTool {
             let state = self.daemon.upgrade().ok_or("the daemon is stopping")?;
             let scope = state.tool_scope(&self.session_id)?;
             let limit = args.limit.unwrap_or(TOOL_LIMIT).clamp(1, TOOL_MAX_LIMIT);
-            let (hits, _) = state
+            let (since, until) = args.days()?;
+            let dated = since.is_some() || until.is_some();
+            let (mut hits, _) = state
                 .search_session_index(
                     args.query,
                     scope,
                     args.archived,
-                    limit,
+                    // More than asked for, so that the date filter has some to choose from.
+                    if dated { TOOL_MAX_LIMIT } else { limit },
                     Some(self.session_id.clone()),
                 )
                 .await;
+            if dated {
+                // A match with no date is in no range.
+                hits.retain(|hit| {
+                    day_of(hit).is_some_and(|day| {
+                        since.as_ref().is_none_or(|since| day >= *since)
+                            && until.as_ref().is_none_or(|until| day <= *until)
+                    })
+                });
+                hits.truncate(limit);
+            }
             Ok(describe_hits(&hits))
         })
     }
@@ -744,5 +804,20 @@ mod imperium_embedder_tests {
             let state = DaemonState::with_secrets(paths.clone(), settings, None, secrets);
             assert_eq!(state.embedder().is_some(), embeds, "{model}");
         }
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_date_is_an_error_and_as_of_bounds_the_end() {
+        let args = |json: &str| serde_json::from_str::<SearchArgs>(json).unwrap().days();
+        assert!(args(r#"{"query":"q","since":"May"}"#).is_err());
+        assert_eq!(
+            args(r#"{"query":"q","until":"2026-05-01","as_of":"2026-04-01"}"#),
+            Ok((None, Some("2026-04-01".into())))
+        );
     }
 }

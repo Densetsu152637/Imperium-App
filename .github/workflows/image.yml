@@ -1,0 +1,105 @@
+name: Server image
+
+# Publishes ghcr.io/densetsu152637/imperium-server from the release archives build.yml made, after
+# the release exists (the digest-pinned compose file is attached to it). Each architecture is built,
+# smoke tested and only then pushed by digest; one job then makes the index, signs and verifies it
+# and tags it (scripts/ci/publish-image.sh; docs/11-ci-cd.md, "Server image").
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: stable, prerelease, or experimental
+        type: string
+        required: true
+      version:
+        description: The release's version, without the v
+        type: string
+        required: true
+      commit:
+        description: Commit the archives were built from
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            platform: linux-x64
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: imperium-${{ inputs.channel }}-${{ matrix.platform }}
+          path: dist
+      - name: Build the image
+        run: bash scripts/ci/publish-image.sh build "$VERSION" "$COMMIT"
+      # A failure here stops the push below.
+      - name: Smoke test
+        run: bash scripts/ci/smoke-server.sh ci dist
+      - name: Push by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p digest
+          bash scripts/ci/publish-image.sh push "$VERSION" "$COMMIT" "digest/$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-digest-${{ matrix.arch }}
+          path: digest/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  # Only after both architectures were tested and pushed.
+  merge:
+    name: image index
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-image-digest-*
+          path: digests
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Index, sign, verify and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash scripts/ci/publish-image.sh merge "$CHANNEL" "$VERSION" digests

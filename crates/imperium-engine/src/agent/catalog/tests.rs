@@ -133,13 +133,36 @@ fn a_prefix_stops_at_the_cap_after_the_first_schema_and_exact_names_do_not() {
 
 #[test]
 fn the_search_description_names_the_deferred_tools_once() {
-    let spec = tool_search_spec(&["update_plan".into(), "spawn_agent".into()]);
-    assert!(spec.description.contains("update_plan, spawn_agent"));
+    let long = "Replace your plan ".repeat(20);
+    let spec = tool_search_spec(
+        &[
+            ("update_plan".into(), format!("{long}. Second sentence.")),
+            (
+                "spawn_agent".into(),
+                "Start a subagent. It returns at once.".into(),
+            ),
+        ],
+        &["mcp__files__read".into(), "bad name <x>".into()],
+    );
+    let lines: Vec<&str> = spec
+        .description
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines.iter().all(|line| line.chars().count() <= 100),
+        "{lines:?}"
+    );
+    assert_eq!(lines[1], "- spawn_agent: Start a subagent.");
+    assert!(!spec.description.contains("Second sentence"));
+    assert!(spec.description.contains("by name: mcp__files__read"));
+    assert!(!spec.description.contains("bad name"));
     assert!(
         spec.description
             .contains("MCP servers and activated plugins")
     );
-    let bare = tool_search_spec(&[]);
+    let bare = tool_search_spec(&[], &[]);
     assert!(
         bare.description
             .contains("MCP servers and activated plugins")
@@ -655,4 +678,15 @@ mod tests {
 }
 ";
     assert!(raw_call_reads(bound, &[]).is_empty());
+}
+
+#[test]
+fn a_resumed_agent_appends_its_loaded_tools_in_the_order_first_loaded() {
+    let history = [
+        loaded_event("a", &["update_plan", "gone"]),
+        loaded_event("other", &["spawn_agent"]),
+        loaded_event("a", &["web_fetch", "update_plan"]),
+    ];
+    let names = replay_appended(&history, "a", |name| name != "gone");
+    assert_eq!(names, ["update_plan", "web_fetch"]);
 }

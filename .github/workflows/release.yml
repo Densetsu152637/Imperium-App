@@ -70,3 +70,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: bash scripts/ci/publish-release.sh "$GITHUB_REF_NAME" "$PRERELEASE"
+
+  # The server image, once the release exists. Only this job may push packages or sign.
+  image:
+    needs: [prepare, build, publish]
+    if: ${{ !github.event.repository.fork }}
+    concurrency:
+      group: release-image
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/image.yml
+    with:
+      channel: ${{ needs.prepare.outputs.prerelease == 'true' && 'prerelease' || 'stable' }}
+      version: ${{ needs.prepare.outputs.version }}
+      commit: ${{ github.sha }}

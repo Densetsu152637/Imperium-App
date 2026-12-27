@@ -154,9 +154,28 @@ impl Emitter {
         lock(&self.journal).sync()
     }
 
+    /// Keeps at most [`HISTORY_LIMIT`] events in memory from the next one on.
+    pub(super) fn bound_history(&self) {
+        self.history.bound(HISTORY_LIMIT);
+    }
+
+    pub(super) fn rotate_journal(&self, bytes: u64) {
+        lock(&self.journal).rotate_at(bytes);
+    }
+
     /// How many events the session has recorded.
     pub(crate) fn event_count(&self) -> usize {
-        self.history.lock().len()
+        self.history.lock().recorded()
+    }
+
+    /// Reads the history with where in it the events recorded since there were `count` begin.
+    pub(crate) fn with_history_since<R>(
+        &self,
+        count: usize,
+        read: impl FnOnce(&[AgentEvent], usize) -> R,
+    ) -> R {
+        let history = self.history.lock();
+        read(&history, history.position(count))
     }
 
     /// Records and broadcasts an event, followed by a status change it causes.
@@ -200,7 +219,7 @@ impl Emitter {
         let mut history = self.history.lock();
         // Under the history lock, so agent records follow events in journal order.
         self.agents.observe(&event);
-        history.push(event.clone());
+        history.add(event.clone());
         let _ = self.events.send(event);
     }
 }
@@ -215,7 +234,8 @@ pub(super) fn requests_before(history: &[AgentEvent]) -> u64 {
         .iter()
         .filter_map(|event| match &event.event {
             SessionEvent::PermissionRequested { request_id, .. }
-            | SessionEvent::QuestionsAsked { request_id, .. } => Some(*request_id),
+            | SessionEvent::QuestionsAsked { request_id, .. }
+            | SessionEvent::PlanReviewRequested { request_id, .. } => Some(*request_id),
             _ => None,
         })
         .max()
@@ -269,6 +289,11 @@ impl PermissionBroker {
             next_id: AtomicU64::new(id),
             ..Self::default()
         }
+    }
+
+    /// Takes an id from the requests' sequence without registering a permission request.
+    pub(crate) fn next_request_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Registers a request; the receiver resolves with the user's answer.
@@ -402,16 +427,6 @@ impl QuestionBroker {
         let mut pending = lock(&self.pending);
         self.closed.store(true, Ordering::Relaxed);
         pending.clear();
-    }
-}
-
-/// The session's events so far, shared between its agents and its handles.
-#[derive(Debug, Clone, Default)]
-pub(super) struct History(Arc<Mutex<Vec<AgentEvent>>>);
-
-impl History {
-    pub(super) fn lock(&self) -> MutexGuard<'_, Vec<AgentEvent>> {
-        lock(&self.0)
     }
 }
 

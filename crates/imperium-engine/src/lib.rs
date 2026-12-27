@@ -76,7 +76,9 @@ pub use compact::SwitchError;
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
 pub use journal::{
-    conversation_files, journalled_model, messages_path, read_events as journal_events,
+    SEGMENT_BYTES, conversation_files, journal_bytes, journal_exists, journal_len,
+    journalled_model, messages_path, missing_part_line, read_events as journal_events,
+    segments_dir,
 };
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
@@ -117,3 +119,4 @@ pub fn default_resume_policy() -> imperium_protocol::session::ResumePolicy {
         max_wait_hours: 12,
     }
 }
+mod plan_review;

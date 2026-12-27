@@ -5,6 +5,7 @@ use super::auto::{
 };
 use super::envelope::KEY_LEN;
 use super::private_file::{MAX_PRIVATE_FILE_LEN, read_private_file};
+use super::rekey::RekeyStep;
 use super::{FileSecrets, KeySource, PASSPHRASE_FILE_ENV};
 use crate::paths::Paths;
 use crate::secrets::SecretError;
@@ -670,4 +671,139 @@ fn write_private(path: &Path, bytes: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
+}
+
+fn filled(store: &FileSecrets) {
+    store.store(&name("openrouter"), "sk-one").unwrap();
+    store.store(&name("hf.token"), "hf_two").unwrap();
+}
+
+fn assert_loads(store: &FileSecrets) {
+    assert_eq!(
+        store.load(&name("openrouter")).unwrap().as_deref(),
+        Some("sk-one")
+    );
+    assert_eq!(
+        store.load(&name("hf.token")).unwrap().as_deref(),
+        Some("hf_two")
+    );
+}
+
+fn passphrase_file(dir: &Path, text: &str) -> std::path::PathBuf {
+    let path = dir.join(format!("{text}.key"));
+    fs::write(&path, format!("{text}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    path
+}
+
+fn crash_at(step: RekeyStep) -> impl Fn(RekeyStep) -> Result<(), SecretError> {
+    move |reached| {
+        if reached == step {
+            Err(SecretError::File("crash".to_string()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn rekeying_a_key_file_store_changes_the_key_and_keeps_every_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = key_file_store(dir.path());
+    filled(&store);
+    let old = fs::read(dir.path().join("secrets.key")).unwrap();
+    assert_eq!(store.rekey(None).unwrap(), 2);
+    assert_ne!(fs::read(dir.path().join("secrets.key")).unwrap(), old);
+    assert!(!dir.path().join("secrets.key.new").exists());
+    assert_loads(&key_file_store(dir.path()));
+}
+
+#[test]
+fn rekeying_a_passphrase_store_moves_it_to_the_new_passphrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = passphrase_store(dir.path(), "old");
+    filled(&store);
+    let file = passphrase_file(dir.path(), "new");
+    assert_eq!(store.rekey(Some(&file)).unwrap(), 2);
+    assert_loads(&passphrase_store(dir.path(), "new"));
+    assert!(
+        passphrase_store(dir.path(), "old")
+            .load(&name("openrouter"))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_key_file_rekey_leaves_the_store_open() {
+    for step in [
+        RekeyStep::Start,
+        RekeyStep::NewKeyWritten,
+        RekeyStep::SecretsWritten,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        filled(&key_file_store(dir.path()));
+        assert!(
+            key_file_store(dir.path())
+                .rekey_with(None, &crash_at(step))
+                .is_err()
+        );
+        assert_loads(&key_file_store(dir.path()));
+        // Writing and rekeying again from the interrupted state lose nothing either.
+        key_file_store(dir.path())
+            .store(&name("third"), "v")
+            .unwrap();
+        assert_loads(&key_file_store(dir.path()));
+        assert!(
+            key_file_store(dir.path())
+                .rekey_with(None, &crash_at(RekeyStep::NewKeyWritten))
+                .is_err()
+        );
+        assert_loads(&key_file_store(dir.path()));
+        assert_eq!(key_file_store(dir.path()).rekey(None).unwrap(), 3);
+        assert_loads(&key_file_store(dir.path()));
+    }
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_passphrase_rekey_leaves_one_passphrase_working() {
+    for (step, works) in [
+        (RekeyStep::Start, "old"),
+        (RekeyStep::SecretsWritten, "new"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = passphrase_store(dir.path(), "old");
+        filled(&store);
+        let file = passphrase_file(dir.path(), "new");
+        assert!(store.rekey_with(Some(&file), &crash_at(step)).is_err());
+        assert_loads(&passphrase_store(dir.path(), works));
+    }
+}
+
+#[test]
+fn a_refused_rekey_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    filled(&passphrase_store(dir.path(), "old"));
+    let file = passphrase_file(dir.path(), "new");
+    let before = fs::read(dir.path().join("secrets.enc")).unwrap();
+    assert!(
+        passphrase_store(dir.path(), "wrong")
+            .rekey(Some(&file))
+            .is_err()
+    );
+    assert!(passphrase_store(dir.path(), "old").rekey(None).is_err());
+    assert!(key_file_store(dir.path()).rekey(Some(&file)).is_err());
+    assert!(key_file_store(dir.path()).rekey(None).is_err());
+    let keychain = Arc::new(FakeKeychain::default());
+    assert!(
+        open(dir.path(), &keychain, SecretBackend::Keychain)
+            .rekey(None)
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("secrets.enc")).unwrap(), before);
+    assert!(!dir.path().join("secrets.key").exists());
+    assert!(!dir.path().join("secrets.key.new").exists());
 }

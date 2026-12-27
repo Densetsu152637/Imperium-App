@@ -3,6 +3,7 @@
 
 use super::thinking::{Thinking, caps_itself};
 use super::*;
+use ::ratio::host::Resample;
 use imperium_protocol::session::SessionEvent;
 
 impl RatioHost {
@@ -47,6 +48,9 @@ impl RatioHost {
         let opts = options_of(&req.options);
         let (mut seam, sampling_dropped) =
             self.seam_for(frame, &entry, opts.as_ref(), req.temperature)?;
+        if let Some(resample) = req.loop_watch.and_then(|w| w.resample) {
+            apply_resample(&mut seam, &entry, resample);
+        }
         check_required_schema(req)?;
         // A schema is sent only where the backend can enforce it; a call that requires the
         // enforcement fails here, before anything is sent or spent.
@@ -137,6 +141,7 @@ impl RatioHost {
                 route: crate::runtime::Route::default(),
                 context: None,
                 ask_again: None,
+                loop_watch: req.loop_watch,
             },
             false,
         ))
@@ -263,6 +268,25 @@ impl RatioHost {
                 entry.name
             ));
         }
+    }
+}
+
+/// The temperature a local server samples with when a request carries none.
+const SERVER_TEMPERATURE: f64 = 0.8;
+
+/// A resampled request: the loop watch's seed offset and temperature delta, on the fields the
+/// model takes.
+fn apply_resample(seam: &mut RequestSeam, entry: &ModelEntry, resample: Resample) {
+    if !imperium_models::takes_temperature(&entry.model_id) {
+        return;
+    }
+    if entry.support.temperature {
+        let base = seam.temperature.unwrap_or(SERVER_TEMPERATURE);
+        seam.temperature = Some((base + resample.temperature_delta).min(2.0));
+    }
+    if entry.support.sampling.seed {
+        let offset = i64::try_from(resample.seed_offset).unwrap_or(i64::MAX);
+        seam.seed = Some(seam.seed.unwrap_or(0).saturating_add(offset));
     }
 }
 

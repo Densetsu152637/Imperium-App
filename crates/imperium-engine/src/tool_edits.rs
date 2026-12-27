@@ -26,6 +26,8 @@ pub trait ToolWatch: Send + Sync + std::fmt::Debug {
     fn called(&self, name: &str);
     /// An edit found nothing to change, or a dropped tool was called and refused.
     fn warn(&self, message: &str);
+    /// A `run_script` program of any agent ended.
+    fn program(&self, _program: imperium_protocol::methods::EvalProgram) {}
 }
 
 /// The variant's edits of the root agent's tools, with what the engine resolves from them.

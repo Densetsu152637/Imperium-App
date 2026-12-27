@@ -1,6 +1,6 @@
-# Used only by the server job in .github/workflows/ci.yml, on top of docker-compose.yml and
+# Used only by scripts/ci/smoke-server.sh (ci.yml and image.yml), on top of docker-compose.yml and
 # docker-compose.tls.yml: the stack runs the image the job just built and never pulls a published one.
-# The job runs check-compose.py on the merged files first, so this file is held to the same rules.
+# ci.yml runs check-compose.py on the merged files first, so this file is held to the same rules.
 services:
   prepare:
     pull_policy: never

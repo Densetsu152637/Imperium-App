@@ -482,6 +482,7 @@ async fn run_with(case: Case, program: Option<Program>) -> Seen {
             tools: vec![server as Arc<dyn ToolProvider>],
             extensions: extensions(config.path(), &root),
             memory: Some(SessionMemory {
+                embedder: None,
                 store: Store::new(data.path()),
                 settings: MemorySettings {
                     write: MemoryWrite {
@@ -1035,4 +1036,35 @@ pub harness turn(turn: Turn) -> Reply
         .unwrap_or_else(|| panic!("the reply: {seen:?}"));
     assert!(before.contains("plan"), "{seen:?}");
     assert!(after.contains("accept_edits"), "{seen:?}");
+}
+
+/// A move is held by the rules for reading and editing its source, for writing its destination
+/// and by those that name it; plan mode refuses it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_is_held_by_the_rules_of_both_its_paths() {
+    let call = (
+        "move_file",
+        json!({"source": "kept.txt", "destination": "out.txt"}),
+    );
+    for (tool, pattern) in [
+        ("read_file", "kept.txt"),
+        ("edit_file", "kept.txt"),
+        ("write_file", "out.txt"),
+        ("move_file", "kept.txt"),
+    ] {
+        let mut case = Case::new(PermissionMode::Full, vec![call.clone()]);
+        case.rules = vec![PermissionRule {
+            tool: tool.into(),
+            pattern: pattern.into(),
+            action: RuleAction::Deny,
+        }];
+        let seen = run(case).await;
+        let (_, ok, output) = seen.of("move_file");
+        assert!(
+            !ok && output.contains("A permission rule denies this action"),
+            "{tool}: {output}"
+        );
+    }
+    let seen = run(Case::new(PermissionMode::Plan, vec![call])).await;
+    assert!(!seen.of("move_file").1, "{seen:?}");
 }

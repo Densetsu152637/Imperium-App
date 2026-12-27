@@ -1,6 +1,10 @@
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
+use imperium_protocol::session::{
+    PermissionDecision, PermissionOption, SessionDeclassify, SessionDeclassifyChallenge,
+    SessionDeclassifyChallengeResult, SessionEvent,
+};
 
 use super::pull_requests::forbidden;
 
@@ -15,6 +19,47 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
+            // Synchronous: a challenge belongs to this connection. The desktop app only, so no
+            // command line, paired device, agent's process or unattended work can lift labels.
+            SessionDeclassifyChallenge::NAME => {
+                call::<SessionDeclassifyChallenge>(c.params.take(), |params| {
+                    self.require_desktop_app_for(
+                        "declassify a conversation",
+                        "declassify a conversation",
+                    )?;
+                    self.session(&params.session_id)?;
+                    let (challenge, expires_ms) = self
+                        .declassify_challenges
+                        .issue(&params.session_id, imperium_api::time::unix_ms());
+                    Ok(SessionDeclassifyChallengeResult {
+                        challenge,
+                        expires_ms,
+                    })
+                })
+            }
+            SessionDeclassify::NAME => {
+                call_later::<SessionDeclassify, _>(c.params.take(), c.later, |params| {
+                    let admitted = self
+                        .require_desktop_app_for(
+                            "declassify a conversation",
+                            "declassify a conversation",
+                        )
+                        .and_then(|()| {
+                            self.declassify_challenges
+                                .redeem(
+                                    &params.challenge,
+                                    &params.session_id,
+                                    imperium_api::time::unix_ms(),
+                                )
+                                .map_err(forbidden)
+                        })
+                        .and_then(|()| self.session(&params.session_id));
+                    async move {
+                        admitted?.declassify().await.map_err(forbidden)?;
+                        Ok(Accepted::default())
+                    }
+                })
+            }
             SessionCreate::NAME => self.dispatch_create_session(c),
             SessionPrepareEnvelope::NAME => self.dispatch_prepare_envelope(c),
             SessionEvalCreate::NAME => call::<SessionEvalCreate>(c.params.take(), |params| {
@@ -152,6 +197,15 @@ impl Connection {
                         })
                         .await
                     }
+                },
+            ),
+            // Gated by name before dispatch: only the user's own process gets here.
+            SessionImport::NAME => call_later::<SessionImport, _>(
+                c.params.take(),
+                c.later,
+                |params: SessionImportParams| {
+                    let state = Arc::clone(&self.state);
+                    async move { blocking(move || state.import_session(&params)).await }
                 },
             ),
             SessionBundleRead::NAME => call_later::<SessionBundleRead, _>(
@@ -609,6 +663,26 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
+            SessionPlanReviewRespond::NAME => call::<SessionPlanReviewRespond>(
+                c.params.take(),
+                |params: SessionPlanReviewRespondParams| {
+                    // Approving a plan lifts plan mode: the user's own call, never an agent's.
+                    self.user_only_widening(false, "answer a plan review")?;
+                    let session = self.session(&params.session_id)?;
+                    refuse_earlier_run(&session, params.request_id)?;
+                    if !session.respond_plan_review(
+                        params.request_id,
+                        params.approved,
+                        params.plan,
+                        params.comment,
+                    ) {
+                        return Err(invalid_params(
+                            "no plan review with this request id is waiting",
+                        ));
+                    }
+                    Ok(Accepted {})
+                },
+            ),
             SessionTools::NAME => call::<SessionTools>(c.params.take(), |_: SessionToolsParams| {
                 Ok(SessionToolsResult {
                     tools: imperium_engine::bridge::tools()
@@ -1255,7 +1329,12 @@ impl Connection {
                     state
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
-                    Some(session.set_model(model).await.map_err(switch_error)?)
+                    let spec = model.spec.clone();
+                    let switched = session.set_model(model).await.map_err(switch_error)?;
+                    if is_user {
+                        state.note_agent_choice(session.id(), Some(spec), None, None);
+                    }
+                    Some(switched)
                 }
                 "compact" => Some(session.compact().await.map_err(switch_error)?),
                 "set_harness" => {
@@ -1302,6 +1381,10 @@ impl Connection {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
                     state.set_effort(&session, effort);
+                    if is_user {
+                        let chosen = effort.as_str().to_string();
+                        state.note_agent_choice(session.id(), None, None, Some(chosen));
+                    }
                     return Ok(SessionControlResult {
                         effort: Some(session.effort().as_str().to_string()),
                         effort_sent: state.effort_sent(&session),
@@ -1334,6 +1417,10 @@ impl Connection {
                         ));
                     }
                     state.set_permission_mode(&session, mode);
+                    if is_user {
+                        let chosen = session.permission_mode().as_str().to_string();
+                        state.note_agent_choice(session.id(), None, Some(chosen), None);
+                    }
                     return Ok(SessionControlResult {
                         permission_mode: Some(session.permission_mode().as_str().to_string()),
                         ..SessionControlResult::default()

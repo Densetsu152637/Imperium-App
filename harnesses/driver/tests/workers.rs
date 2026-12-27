@@ -57,6 +57,11 @@ fn the_worker_harnesses_decide_as_designed() {
         "quaestor: a clean report is ready",
         "quaestor: a report with notes is partial",
         "aedile: a check that fails before any fix round does not claim fix rounds",
+        "aedile: the first failed check gets a fix round",
+        "aedile: the second failed check starts the candidates",
+        "aedile: a third candidate is allowed",
+        "aedile: a fourth candidate is not",
+        "aedile: a check that cannot run ends the sampling",
     ];
     let ran = run("worker_cases", &[]);
     let text = ran.outcome.unwrap_or_else(|e| panic!("raised: {e}"));

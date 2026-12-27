@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-03-mutable-default",
+  "family": "state",
+  "prompt": "Calls to `add_tag` in tags.py share one list between them. Fix it. Do not change test_tags.py.\nCheck: `python3 test_tags.py`",
+  "files": {
+    "tags.py": "def add_tag(tag, tags=[]):\n    tags.append(tag)\n    return tags\n",
+    "test_tags.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom tags import add_tag\nassert add_tag('a') == ['a']\nassert add_tag('b') == ['b']\nassert add_tag('c', ['x']) == ['x', 'c']\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_tags.py"
+    ],
+    "solution": {
+      "tags.py": "def add_tag(tag, tags=None):\n    tags = [] if tags is None else tags\n    tags.append(tag)\n    return tags\n"
+    }
+  }
+}

@@ -88,6 +88,11 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> TurnOutcome {
+        // An approved plan covers one root turn: a new one starts held, and the guard holds it
+        // again however this one ends (finished, failed, stopped or dropped).
+        let _plan_hold = (self.id == ROOT_AGENT).then(|| {
+            crate::plan_review::PlanHold::new(self.workspace.permissions().plan_gate().clone())
+        });
         // A skill's tool limits last until the end of the turn that invoked it (a question's
         // fork runs no turn of its agent's own).
         let _skill_turn = self
@@ -123,6 +128,8 @@ impl Agent {
         self.budget_stopped = false;
         self.declined_turn.store(false, Ordering::SeqCst);
         self.turn_cost = TurnCost::default();
+        // A turn that goes on runs the native loop, which has no hooks.
+        self.turn_spawns = TurnSpawns::default();
         self.labelled |= self.shared.labels_of(&self.id);
         if self.labelled != 0 && !self.model.local {
             return self.fail_turn(
@@ -145,7 +152,7 @@ impl Agent {
         let mut run = self.begin_run();
         // 0 is no cap: the turn runs until the model ends it, a budget stops it, or the loop
         // guard does.
-        let max_steps = self.shared.max_steps;
+        let max_steps = self.step_cap();
         let last_step = if max_steps == 0 { u32::MAX } else { max_steps };
         for step in 1..=last_step {
             if let ControlFlow::Break(outcome) = self.run_step(&mut run, step).await {
@@ -200,6 +207,8 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> ControlFlow<TurnOutcome, (String, Vec<Attachment>, Option<String>)> {
+        // The profile's tool gate is asked anew each turn.
+        crate::session::lock(&self.profile_hidden).clear();
         // A message queued from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
         if self.labelled != 0 && !self.model.local {
@@ -215,6 +224,9 @@ impl Agent {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        // Only the root delegates; its turn's harness is whose spawn hook is asked.
+        self.turn_spawns =
+            TurnSpawns::of(ratio_harness.as_deref().filter(|_| self.id == ROOT_AGENT));
         if self.can_delegate
             && self.id == ROOT_AGENT
             && let Some(harness) = ratio_harness
@@ -447,7 +459,7 @@ impl Agent {
             && !self.single_call
             && !run.asked_again
             && completion.finish_reason.as_deref() != Some("length")
-            && (self.shared.max_steps == 0 || step < self.shared.max_steps);
+            && (self.step_cap() == 0 || step < self.step_cap());
         let Recorded { calls, text } = self
             .record_completion(run, &called, completion, &offered, !ask_again)
             .await;

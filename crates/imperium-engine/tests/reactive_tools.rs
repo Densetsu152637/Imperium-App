@@ -660,12 +660,9 @@ async fn with_loading_on_the_list_is_the_core_and_the_loaders_and_never_changes(
     let seen = setup.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 7);
     assert_eq!(seen[0].names, ROOT_CORE);
-    for request in &seen {
-        assert_eq!(
-            request.tools_json, seen[0].tools_json,
-            "the list changed within the session"
-        );
-    }
+    // Each load appends to the list and changes nothing before it.
+    assert_only_grows(&seen.iter().collect::<Vec<_>>());
+    assert!(!seen[0].offers("update_plan") && seen[1].offers("update_plan"));
     // The search result shows the schema.
     let found = seen[1].last_result.as_deref().unwrap();
     assert!(found.contains(r#""name":"update_plan""#), "{found}");
@@ -736,6 +733,50 @@ async fn with_loading_on_the_list_is_the_core_and_the_loaders_and_never_changes(
 /// The tools array of a request, one JSON value per tool.
 fn tool_values(request: &Seen) -> Vec<Value> {
     serde_json::from_str(&request.tools_json).unwrap()
+}
+
+/// Each request's tool list is a prefix of the next one's.
+fn assert_only_grows(requests: &[&Seen]) {
+    for pair in requests.windows(2) {
+        let (old, new) = (tool_values(pair[0]), tool_values(pair[1]));
+        assert!(
+            new.len() >= old.len() && new[..old.len()] == old[..],
+            "the tool list changed: {:?} then {:?}",
+            pair[0].names,
+            pair[1].names
+        );
+    }
+}
+
+/// The index costs at most 15 percent of the full schemas of the tools it lists.
+#[tokio::test]
+async fn the_index_is_a_small_part_of_the_schemas_it_stands_for() {
+    let full = start(options(HarnessMode::Off, vec![None])).await;
+    turn(&full.session, "go").await;
+    let small = start(options(HarnessMode::On, vec![None])).await;
+    turn(&small.session, "go").await;
+    let full = tool_values(&full.seen.lock().unwrap()[0]);
+    let small = tool_values(&small.seen.lock().unwrap()[0]);
+    let description = small
+        .iter()
+        .find(|tool| tool["function"]["name"] == "tool_search")
+        .unwrap()["function"]["description"]
+        .as_str()
+        .unwrap();
+    let (mut index, mut schemas) = (0, 0);
+    for line in description.lines().filter(|line| line.starts_with("- ")) {
+        let name = line[2..].split(':').next().unwrap();
+        let tool = full
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is not offered with loading off"));
+        index += line.chars().count();
+        schemas += tool.to_string().chars().count();
+    }
+    assert!(
+        index > 0 && index * 100 <= schemas * 15,
+        "{index} of {schemas}"
+    );
 }
 
 /// Across a session's consecutive root requests the system prompt and the tool list are
@@ -881,7 +922,12 @@ async fn tool_search_finds_by_words_and_by_name_and_suggests_close_names() {
     for name in ["update_plan", "spawn_agent", "web_fetch", "command_output"] {
         assert!(description.contains(name), "{description}");
     }
-    assert!(!description.contains(ALPHA), "{description}");
+    // MCP tools are listed by name only.
+    assert!(description.contains(ALPHA), "{description}");
+    assert!(
+        !description.contains(&format!("- {ALPHA}")),
+        "{description}"
+    );
     assert!(description.contains("MCP servers and activated plugins"));
 }
 
@@ -1198,13 +1244,9 @@ async fn subagents_get_the_loaders_of_their_own_universe() {
         refused.contains("spawn_agent is not one of your tools"),
         "{refused}"
     );
-    // The root's list is the same on every call.
+    // The root's list only grows by what it loaded.
     let roots: Vec<&Seen> = seen.iter().filter(|request| !request.subagent).collect();
-    assert!(
-        roots
-            .iter()
-            .all(|request| request.tools_json == roots[0].tools_json)
-    );
+    assert_only_grows(&roots);
 }
 
 #[tokio::test]
@@ -1259,11 +1301,7 @@ async fn a_plugin_another_agent_activated_is_reachable_at_once() {
     );
     let seen = setup.seen.lock().unwrap().clone();
     let roots: Vec<&Seen> = seen.iter().filter(|request| !request.subagent).collect();
-    assert!(
-        roots
-            .iter()
-            .all(|request| request.tools_json == roots[0].tools_json)
-    );
+    assert_only_grows(&roots);
 }
 
 /// A launcher whose owner allows only `start_session`, as during an initiative review.
@@ -1388,10 +1426,11 @@ async fn a_list_change_of_an_mcp_server_changes_neither_the_list_nor_the_descrip
     let done = turn(&setup.session, "second").await;
     let seen = setup.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 4);
-    for request in &seen {
-        assert_eq!(request.tools_json, seen[0].tools_json);
-    }
-    assert!(!seen[0].tools_json.contains("shifty"));
+    // The server's change alone changes nothing; the search appends what it showed.
+    assert_eq!(seen[1].tools_json, seen[0].tools_json);
+    assert_only_grows(&seen.iter().collect::<Vec<_>>());
+    assert!(seen[2].offers("mcp__shifty__two"));
+    assert!(!seen[0].tools_json.contains("mcp__shifty__two"));
     // The new tool is found by searching and runs through the proxy.
     assert!(
         done.results[0].1.contains("mcp__shifty__two"),

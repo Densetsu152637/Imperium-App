@@ -150,6 +150,7 @@ fn start_full(
     Session::spawn(SessionConfig {
         model: Some(common::openai_model("m", url.into())),
         memory: Some(SessionMemory {
+            embedder: None,
             store: Store::new(data),
             settings: MemorySettings {
                 write: MemoryWrite {

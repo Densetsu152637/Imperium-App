@@ -92,6 +92,9 @@ impl DaemonState {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .ok_or_else(|| format!("no session {source}, or it is not recorded"))?;
+        if !meta["imported_from"].is_null() {
+            return Err("an imported session is read-only: it cannot be branched".into());
+        }
         let journal = self.journal_path(source);
         let plan = match request.at {
             Some(at) => imperium_engine::plan_branch(&journal, at as usize)?,

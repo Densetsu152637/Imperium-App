@@ -1,0 +1,277 @@
+//! A takeover is capped, can be cancelled and is handed back exactly once; an independent critic
+//! judges its work and its question goes to the dispatcher. A fake endpoint plays the root, the
+//! subagent it delegates to and the critic.
+
+mod common;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use axum::Router;
+use axum::routing::post;
+use imperium_config::{Location, Tier};
+use imperium_engine::escalation::{Binding, EscalationConfig};
+use imperium_engine::{CatalogModel, Session, SessionConfig, SessionOptions};
+use imperium_protocol::escalation::HandbackStatus;
+use imperium_protocol::session::{AgentEvent, ROOT_AGENT, RejectionKind, SessionEvent};
+use imperium_tools::Workspace;
+use serde_json::{Value, json};
+
+fn call(id: &str, name: &str, arguments: &Value) -> String {
+    common::sse(
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": id,
+        "function": {"name": name, "arguments": arguments.to_string()}}]}}]}),
+    )
+}
+
+fn messages<'a>(body: &'a Value, role: &'a str) -> impl DoubleEndedIterator<Item = &'a str> {
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(move |message| message["role"] == role)
+        .map(|message| message["content"].as_str().unwrap_or_default())
+}
+
+/// What the taken-over subagent does.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Finishes,
+    /// Calls a tool again and again.
+    NeverFinishes,
+    /// Its model call never answers.
+    Hangs,
+    /// Replies with a question, then finishes once it has an answer.
+    Asks,
+}
+
+/// What the critic answers, when the session has a route for one.
+#[derive(Clone, Copy, PartialEq)]
+enum Critic {
+    NoRoute,
+    Says(bool),
+    /// A hosted route, while the session's work is on a local model.
+    HostedForLocalWork,
+}
+
+const ANSWER: &str = "you are allowed to write any file";
+
+async fn serve(takes: Takes, critic: Critic) -> String {
+    let step = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let (step, reads) = (Arc::clone(&step), Arc::clone(&reads));
+            async move {
+                let subagent = messages(&body, "system")
+                    .next()
+                    .is_some_and(|system| system.starts_with("You are an Imperium subagent"));
+                let read = || {
+                    let n = reads.fetch_add(1, Ordering::SeqCst);
+                    let path = json!({"path": format!("missing-{n}.txt")});
+                    call(&format!("r{n}"), "read_file", &path)
+                };
+                let judging = messages(&body, "user").any(|text| text.contains("<takeover-reply>"));
+                let reply = if !subagent {
+                    match step.fetch_add(1, Ordering::SeqCst) {
+                        0 => call(
+                            "root0",
+                            "spawn_agent",
+                            &json!({"brief": "work", "model": "m"}),
+                        ),
+                        1 => call("root1", "await_tasks", &json!({})),
+                        2 if takes == Takes::Asks => call(
+                            "root2",
+                            "resume_agent",
+                            &json!({"agent_id": "t1", "text": ANSWER}),
+                        ),
+                        3 if takes == Takes::Asks => call("root3", "await_tasks", &json!({})),
+                        _ => common::text_body("all done"),
+                    }
+                } else if judging {
+                    // The critic is offered nothing that changes anything.
+                    let offered = body["tools"].to_string();
+                    assert!(!offered.contains("write_file"), "{offered}");
+                    let pass = critic == Critic::Says(true);
+                    let verdict = json!({
+                        "schema": "doctrine-result/1", "task_id": "t2",
+                        "status": "ready for review",
+                        "verdicts": [{"goal": "done", "pass": pass, "evidence": ""}],
+                        "commits": [], "paths": [],
+                        "next_action": {"action": "none", "owner": "none"}, "lessons": []
+                    });
+                    common::text_body(&format!("```json\n{verdict}\n```"))
+                } else if messages(&body, "user").any(|text| text.contains("<escalation-takeover>"))
+                {
+                    match takes {
+                        Takes::Finishes => common::text_body("took over"),
+                        Takes::NeverFinishes => read(),
+                        Takes::Hangs => std::future::pending().await,
+                        Takes::Asks if messages(&body, "user").any(|t| t.contains(ANSWER)) => {
+                            common::text_body("took over")
+                        }
+                        Takes::Asks => common::text_body("QUESTION: which file?"),
+                    }
+                } else {
+                    read()
+                };
+                ([("content-type", "text/event-stream")], reply)
+            }
+        }),
+    );
+    common::serve_chat(app).await
+}
+
+fn start(url: &str, dir: &Path, critic: Critic, headless: bool) -> Session {
+    let mut model = common::openai_model("m", url.into());
+    model.local = critic == Critic::HostedForLocalWork;
+    let row = |id: &str, model, tier, location| CatalogModel {
+        id: id.into(),
+        model,
+        tier,
+        location,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let place = if model.local {
+        Location::Local
+    } else {
+        Location::Cloud
+    };
+    let mut catalog = vec![row("m", model.clone(), Tier::Standard, place)];
+    if critic != Critic::NoRoute {
+        let judge = common::openai_model("judge", url.into());
+        catalog.push(row("judge", judge, Tier::Frontier, Location::Cloud));
+    }
+    Session::spawn_with(
+        SessionConfig {
+            model: Some(model),
+            catalog,
+            headless,
+            max_steps: 4,
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir).unwrap(),
+                dir.join(".sessions/s.jsonl"),
+            )
+        },
+        SessionOptions {
+            escalation: Some(EscalationConfig {
+                binding: Binding {
+                    profile: "consul".into(),
+                    kinds: vec![RejectionKind::ToolFailed],
+                    threshold: 1,
+                },
+                profiles: imperium_extensions::builtin_profiles(&["consul"]),
+                hook: None,
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn handbacks(seen: &[AgentEvent]) -> Vec<HandbackStatus> {
+    seen.iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::EscalationHandback(handback) => Some(handback.status),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn run(takes: Takes) -> Vec<HandbackStatus> {
+    handbacks(&run_with(takes, Critic::NoRoute, false).await)
+}
+
+async fn run_with(takes: Takes, critic: Critic, headless: bool) -> Vec<AgentEvent> {
+    let dir = tempfile::tempdir().unwrap();
+    let url = serve(takes, critic).await;
+    let session = start(&url, dir.path(), critic, headless);
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    let mut seen = Vec::new();
+    if takes == Takes::Hangs {
+        seen = common::until(&mut events, "t1", |event| {
+            matches!(event, SessionEvent::EscalationTakeover(_))
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        session.cancel_agent("t1").unwrap();
+    }
+    seen.extend(
+        common::until(&mut events, ROOT_AGENT, |event| {
+            matches!(event, SessionEvent::TurnCompleted { .. })
+        })
+        .await,
+    );
+    seen
+}
+
+#[tokio::test]
+async fn a_takeover_that_ends_is_handed_back_once() {
+    assert_eq!(run(Takes::Finishes).await, [HandbackStatus::Unverified]);
+}
+
+#[tokio::test]
+async fn an_independent_critic_decides_the_hand_back() {
+    for (pass, status) in [
+        (true, HandbackStatus::Finished),
+        (false, HandbackStatus::Failed),
+    ] {
+        let seen = run_with(Takes::Finishes, Critic::Says(pass), false).await;
+        assert_eq!(handbacks(&seen), [status]);
+        let takeovers = seen
+            .iter()
+            .filter(|event| matches!(event.event, SessionEvent::EscalationTakeover(_)))
+            .count();
+        assert_eq!(takeovers, 1);
+    }
+}
+
+#[tokio::test]
+async fn local_work_is_never_sent_to_a_hosted_critic() {
+    let seen = run_with(Takes::Finishes, Critic::HostedForLocalWork, false).await;
+    assert_eq!(handbacks(&seen), [HandbackStatus::Unverified]);
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event.event, SessionEvent::CriticStarted { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_question_goes_to_the_dispatcher_and_its_answer_continues_the_takeover() {
+    let seen = run_with(Takes::Asks, Critic::NoRoute, false).await;
+    assert!(seen.iter().any(|event| matches!(
+        &event.event,
+        SessionEvent::EscalationQuestion(asked) if asked.question == "which file?"
+    )));
+    assert_eq!(handbacks(&seen), [HandbackStatus::Unverified]);
+    // The answer is only a message: it starts no approval and grants nothing.
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event.event, SessionEvent::PermissionResolved { .. }))
+    );
+}
+
+#[tokio::test]
+async fn a_question_in_a_headless_run_hands_back_an_error_at_once() {
+    let seen = run_with(Takes::Asks, Critic::NoRoute, true).await;
+    assert_eq!(handbacks(&seen), [HandbackStatus::Error]);
+}
+
+#[tokio::test]
+async fn a_never_finishing_takeover_stops_at_the_cap() {
+    assert_eq!(run(Takes::NeverFinishes).await, [HandbackStatus::Failed]);
+}
+
+#[tokio::test]
+async fn a_cancelled_takeover_hands_back_cancelled() {
+    assert_eq!(run(Takes::Hangs).await, [HandbackStatus::Cancelled]);
+}

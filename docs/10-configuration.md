@@ -200,7 +200,7 @@ listed; edit them in the file.
 | `models.effort` | `medium` | [Reasoning effort](04-models-and-routing.md#reasoning-effort) new sessions start with: `low`, `medium`, `high` or `max`; each session changes its own (`session.control` `set_effort`, `/effort` in the CLI, the selector beside the model in the app). Sent only to models that can reason, in chat and code sessions; higher levels cost more on hosted models; applies without a restart, to sessions created from then on |
 | `endpoints.<id>.base_url` | — | OpenAI-compatible base URL, ending before `/chat/completions` |
 | `endpoints.<id>.api_key` | none | `{ secret = "<name>" }`, read from the keychain when a session starts. *Connect an API endpoint* in the app (`models.add_endpoint`) writes `base_url` and this reference, storing the key as `<id>-api-key`. An endpoint whose key names a server's, a plugin's or one of Imperium's own secrets is left out with a warning in the daemon's log; the rest loads. |
-| `endpoints.<id>.pricing."<model>"` | none | `{ input_usd_per_mtok, output_usd_per_mtok, cached_input_usd_per_mtok?, cache_write_usd_per_mtok? }`; a cache price left out is the input price, or Anthropic's multiple of it on a `kind = "anthropic"` endpoint; models without prices report no cost |
+| `endpoints.<id>.pricing."<model>"` | none | `{ input_usd_per_mtok, output_usd_per_mtok, cached_input_usd_per_mtok?, cache_write_usd_per_mtok? }`; a cache price left out is the input price, or Anthropic's multiple of it on a `kind = "anthropic"` endpoint or one on `anthropic.com`; models without prices report no cost |
 | `endpoints.<id>.kind` | `openai` | The API the endpoint speaks, choosing its model client: `openai` (OpenAI-compatible Chat Completions; an endpoint on this machine is also tried for llama.cpp's tokenizer) or `llamacpp` (the same, always using llama.cpp's tokenizer for [context breakdowns](03-agent-engine.md#context-management)) or `imperium` (the Imperium Cloud gateway; only as the endpoint `imperium`, whose `base_url` defaults to the built-in host and sends its key `imperium.cloud` nowhere else; a price under it is ignored, the gateway's charge is the cost; a `imperium.*` secret named by any other endpoint, MCP server or setting is refused at load) or `anthropic` ([Anthropic's Messages API](04-models-and-routing.md#anthropics-messages-api-kind-anthropic), opt-in) |
 | `endpoints.<id>.provider_tools` | none | Whether the provider runs tools by itself, such as a web search, for this endpoint's models. Unset counts as yes. A [harness a model writes](03-agent-engine.md#harnesses-a-model-writes-implemented-in-part) runs contained on a hosted model only where this, or the model's own row, is `false` |
 | `models.folders` | none | Folders scanned for GGUF models (`llamacpp:<id>`), including LM Studio and Hugging Face cache layouts, and Hugging Face folders (`vllm:<id>`); the `llamacpp` and `vllm` endpoint ids are reserved. Applies and is scanned at once; *Add folder* in the app and `imperium models folders add` append to it |
@@ -304,7 +304,7 @@ listed; edit them in the file.
 | `pets.folders`, `sleep_after_minutes`, `fidget` | none, `5`, `true` | More folders of Pixel Pets v3 packages; when it sleeps; idle fidgets |
 | `isolation.tier` | unset: `os` where the OS sandbox works, else `policy` | Where agents' commands run: `policy` (tier 0), `os` (bubblewrap or Seatbelt), or `container` ([tiers](05-tools-and-isolation.md#isolation-tiers)). Unset, the daemon probes at start and uses `os` on Linux with working bubblewrap and on macOS; elsewhere (Windows, bubblewrap missing or refused its namespaces) it falls back to `policy`, and each session shows a notice naming the reason ([the default tier](05-tools-and-isolation.md#the-default-tier)). A set value is kept as written, with no probe or notice. Bubblewrap is used only as a root-owned program at `/usr/bin/bwrap`, `/bin/bwrap` or `/usr/local/bin/bwrap`, never through `PATH`: with it installed elsewhere (NixOS, Linuxbrew), an unset tier resolves to `policy` and a set `os` refuses every command, naming those paths. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, `-32005` otherwise, since it widens what agents may do ([05](05-tools-and-isolation.md)); on a server it stays open. |
 | `isolation.os_backend` | `bwrap` | What the OS tier uses on Linux: `bwrap` (bubblewrap) or `landlock` ([05](05-tools-and-isolation.md#isolation-tiers)). **User-only**, like the other `isolation.` keys. |
-| `isolation.container_runtime`, `container_image`, `network` | `docker`, `ubuntu:24.04`, `true` | Container tier settings; `network = false` cuts sandboxed and container commands off the network. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, `-32005` otherwise, since it widens what agents may do ([05](05-tools-and-isolation.md)); on a server it stays open. |
+| `isolation.container_runtime`, `container_image`, `network` | `docker`, `ubuntu:24.04`, `true` | Container tier settings; `network = false` cuts sandboxed and container commands off the network. `imperium sandbox exec --backend container` uses the runtime and an image you set yourself (the default image does not count) and takes its network from `--network`, not from `network`. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, `-32005` otherwise, since it widens what agents may do ([05](05-tools-and-isolation.md)); on a server it stays open. |
 | `permissions.mode` | `default` | The [permission mode](05-tools-and-isolation.md#permission-modes-implemented) sessions people start begin in: `ask` (ask before anything not read-only, ignoring allow rules), `default` (the rules decide), `auto` (like `default`, but a classifier may let a call that would ask run; see [auto mode](05-tools-and-isolation.md#auto-mode-implemented)), `accept_edits` (file edits run without asking), `plan` (read and plan only), or `full` (everything runs except what deny rules or the safety floor stop; the floor is a best-effort guard against destructive commands and secret-file writes that applies everywhere, unattended sessions' pre-approved tools included, but is not a security boundary). Each session changes its own (`session.control` `set_permission_mode`, `/mode` in the CLI, the selector in the session footer); unattended sessions (schedules, project agents, auto-fix) start in `default`; ask rules ask every time in every mode. Applies without a restart, to sessions created from then on. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, `-32005` otherwise, since it widens what agents may do ([05](05-tools-and-isolation.md)); on a server it stays open. |
 | `permissions.subagent_push` | `deny` | What a subagent's `git push` (any spelling) does: `deny` refuses it in every permission mode with a reason pointing at the root agent, `ask` puts each push to the user. The root agent is not affected, and neither are auto-fix sessions, which are root sessions ([git rules](05-tools-and-isolation.md#git-rules-implemented)). Applies to sessions started afterwards. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, since `ask` widens what agents may do; an environment's configuration file cannot set it. |
 | `permissions.read_only_commands` | `false` | The [read-only command set](05-tools-and-isolation.md#the-read-only-command-set) (`ls`, `cat`, `grep`, `git status`, ...) runs without a rule; its path arguments are still checked (a secret or credential path asks, a `Read` deny refuses). Applies to sessions started afterwards. **User-only:** `config.set` from anyone but the user's own process is refused with `USER_ONLY_SETTING` (`-32013`), and the floor refuses an agent's `imperium config set` of it. |
@@ -356,7 +356,7 @@ listed; edit them in the file.
 | `mcp.servers.<name>.limits.memory_mb`, `.processes` | unset | Optional process caps for a local stdio connector. Set them in your user file. Each number takes priority over the corresponding `limits.mcp.servers."<name>"` value and the class default. The minimum is 64 MiB for memory and 8 for the process count. On a server set by `url` they are ignored with a warning, because it has no process on this machine; the rest of the file still applies. |
 | `limits.<class>.memory_mb`, `.processes`, `.cpu_percent` | `"auto"`, `"auto"`, `0` | Caps of one unit of a class: `commands`, `mcp`, `hooks`, `browser` or `internal`. Memory and processes are `"auto"` or a number (at least 64 MiB, at least 8); CPU is 0 (no cap) or 5 to 100 percent of the whole machine, not enforced on macOS or on Linux without a cgroup. Named servers (`limits.mcp.servers."<name>".memory_mb`) and one environment's commands (`limits.environments."<id>".commands.memory_mb`) are edited in the file |
 | `limits.session.memory_mb`, `.processes`, `limits.total.memory_mb`, `.processes` | `"auto"` | Caps of every unit of one session together, and of all of them |
-| `limits.models.mode`, `limits.models.margin_mb` | `"warn"`, `2048` | Local model servers' own mode (`"enforce"`, `"warn"` or `"off"`) and the margin added to their cap, which is 1.5 times the planner's estimate plus the margin |
+| `limits.models.mode`, `limits.models.margin_mb` | `"warn"`, `2048` | Local model servers' own mode (`"enforce"`, `"warn"` or `"off"`) and the margin added to their cap, which is 1.5 times the planner's estimate plus the margin. It stays `warn` until the evidence in [resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce) exists |
 | `limits.watchdog.enabled`, `limits.watchdog.reserve_mb` | `true`, `"auto"` | The low-memory watchdog's switch and the free memory it keeps (8% of RAM, at least 2 GiB) |
 
 Configuration is read when the daemon starts; restart it after editing.
@@ -684,8 +684,18 @@ is reported as failed unless it also removes the file's copy), and until the mov
 without moving it. An unreadable leftover file is logged and ignored for reads, and a keychain
 write that cannot remove an older file copy fails rather than being quietly shadowed. The file
 is deleted once empty (the key file is left, and may be deleted by hand). Name the passphrase
-file `something.key` so the safety floor asks before an agent writes it. Not built: rekeying or
-changing the passphrase, a passphrase prompt, and a desktop notice for the fallback.
+file `something.key` so the safety floor asks before an agent writes it.
+
+`imperium secret rekey` makes a new key file, and `imperium secret rekey --new-passphrase-file
+PATH` moves a passphrase store to the passphrase in `PATH`; then point
+`IMPERIUM_SECRETS_PASSPHRASE_FILE` at it and restart the daemon, which still holds the old one.
+Rekeying is a command of this machine only (no RPC, refused with `--remote`), the safety floor
+asks before an agent runs it, and it is refused for keychain and folder stores and when the
+current key or passphrase does not open the file. A key-file rekey writes `secrets.key.new`,
+then the secrets file, then renames the new key; after a crash in between, the store still opens
+and the next write finishes or discards the rekey. While the fallback is in use the desktop shows
+"Secrets in a file" in the title bar. Not built: a passphrase prompt, and switching between a key
+file and a passphrase.
 
 Secrets are never written to logs, transcripts, telemetry, or exported sessions,
 and the protocol exposes `secret.set` / `secret.delete` but no read.
@@ -799,11 +809,28 @@ before, so Settings → *Changes by agents* or `imperium config undo <id>` puts 
 
 ## Which settings may sync
 
-Settings sharing works from an allow-list (`SYNC_UNITS` in `imperium-config`); nothing calls it
-yet. A setting that is not on it never leaves the machine, so a new setting cannot leak by
+Settings sharing works from an allow-list (`SYNC_UNITS` in `imperium-config`). A setting that is not on it never leaves the machine, so a new setting cannot leak by
 accident. Model table rows, endpoints (with the name of their secret, never its value), budgets
 and permission rules may be shared with a team. Pet settings and the personality id move only
 between your own machines. Paths, secrets, isolation, resource limits, hooks, MCP servers and the
 phone, API, daemon and remote settings never sync. A change that arrives applies by itself only
 when it narrows, such as a new deny rule or a lower budget; every other change waits for your
 approval.
+
+### Export, import and proposals
+
+`imperium config export [-o file]` writes the syncable settings of your own `config.toml` and the
+app's settings file as TOML with a format version. Secrets appear by name. The export stops,
+naming the key, if a value holds a known secret or an absolute path.
+
+`imperium config import <file>` applies narrowing changes and personal preferences at once and
+leaves every other change as a proposal. A file over 1 MiB, of a newer format or not valid TOML
+is refused and writes nothing; unknown keys are ignored with a note. `imperium config
+proposals`, `accept <id>` and `decline <id>` act on the proposals, kept in
+`<data>/sync/proposals.json`. Accept is refused when the value changed since the proposal was
+made. `imperium config changes` and `undo <id>` list and reverse what was applied or declined.
+
+Import, accept, decline, reading the proposals and undoing one of these changes are only for your
+own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
+travels through the desktop app; the command line neither writes nor applies it.
+

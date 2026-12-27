@@ -300,8 +300,8 @@ search box ([07](07-desktop-ui.md#session-search-implemented)) and the agents'
 `search_sessions` tool both use it. It is built in `imperium_memory::sessions` on the same
 retrieval layer as memory search, and the daemon keeps it current.
 
-- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`), running and
-  archived, split into chunks: the user's messages (and steering messages), the root agent's
+- **What is indexed:** every session's journal (`<data>/sessions/<id>.jsonl`, with its older
+  segments in `<id>.journal/`), running and archived, split into chunks: the user's messages (and steering messages), the root agent's
   replies (split about every 2,000 characters), tool calls by tool and summary (which name the
   files and commands they touched), subagent briefs and follow-ups, and subagent reports. Each
   chunk keeps the index of the history event it starts at (as `session.subscribe` counts them)
@@ -317,7 +317,8 @@ retrieval layer as memory search, and the daemon keeps it current.
   `<id>.chunks.jsonl` (append-only chunks), and `<id>.vec` (append-only vectors). A session whose
   files are missing, do not parse, disagree with each other, or come from another index version
   is indexed again from its journal; damaged vectors alone are dropped and made again. A journal
-  that became shorter (replaced) is read again from the start.
+  that became shorter (replaced) is read again from the start. A journal with a segment
+  missing counts as secret, so none of it goes to the embedding model.
 - **Ranking:** BM25 over the chunks' words (a user message weighs a little more and a tool call
   a little less than a reply; chunks with more of the query's words rank higher), plus the title.
   When `memory.embedding_model` names an embedding model on an OpenAI-compatible endpoint
@@ -458,3 +459,59 @@ embedding_model = ""          # a model table id or <endpoint>:<model>; empty me
 cloud = "allow"               # allow | index-only | deny
 consolidate = "weekly"        # weekly | monthly | off
 ```
+
+## Links, validity and keywords
+
+All optional; an entry without them behaves as before. A global entry's front matter may hold
+`links:` (a list of `- <kind>: <target>`), `valid-from`, `valid-until`, `superseded-by` (the
+user's to write) and `keywords:`. An environment section says the same on one `Links:` line
+directly under its description, parts separated by `;`, for example
+`Links: supersedes old-name; valid-until: 2027-01-31; keywords: ci, cache`.
+
+The kinds are `supersedes`, `contradicts`, `depends-on`, `applies-to` (a path or glob),
+`derived-from` (`session <id>#<event>`, a reference only) and `related` (a `[[name]]` in a body
+counts as one). Unknown kinds, missing targets and bad dates are ignored.
+
+Superseded and expired entries are left out of the injected index and notes, automatic recall,
+Ratio `memory_recall` and `memory_search`; `memory_read`, `imperium memory show` and
+`memory_search` with `as_of` still show them, marked. An entry supersedes within its own scope,
+a global one in either; a loop of `supersedes` supersedes nothing and is logged. The two sides
+of `contradicts` are returned together. `memory_remember` takes `links`, `valid_until` and
+`keywords`, shown in the permission prompt; a field left out keeps what the entry had.
+
+## Retrieval
+
+Automatic recall and `memory_search` fuse three rankings with reciprocal rank fusion: the term
+score (keywords weighted like the description), exact mentions (names, `applies-to` paths and
+globs, file paths, flags and `code` spans, rarer ones counting more) and, when
+`memory.embedding_model` is set and `memory.cloud` is `allow`, vector similarity. The best hits'
+`depends-on`, `contradicts` and `related` neighbours join them with part of their score.
+
+Private and `share: local-only` entries are never sent to the embedding model, and nothing is
+sent from a conversation that may read secrets. Without a model, or when it fails or takes more
+than three seconds, the other two rankings answer alone. Vectors are cached by content in
+`<data>/memory/vectors.json`. `memory_search` takes `as_of`, `since` and `until`.
+
+## Write rules
+
+An agent's `memory_remember` and `memory_edit` are checked before the permission prompt; a
+refusal names the rule. A lesson has `**Why:**` and `**How to apply:**` lines, a reference names
+a URL, path or command, feedback gives its reason, keywords are at most 10 of 40 characters,
+links point at memories the writer can see, `supersedes` makes no loop, and replacing or
+superseding a confirmed entry needs the user's approval (write policy `ask`). A new entry whose
+name, description and keywords largely repeat a saved one is refused with its name until the
+call says `on_duplicate`: `new` or `supersedes:<name>`. An edit of an entry that already broke a
+rule is allowed with a note unless it breaks another. The user's edits are never checked, and
+neither are lesson candidates the user approves.
+
+## Out-of-date memories
+
+In an environment on this machine, an entry whose `applies-to` path or named file is gone, or
+whose `derived-from` session no longer exists, is marked "may be out of date" by `memory_read`
+and recall and ranks below the others in recall and `memory_search`. Only paths inside the
+session's folders are looked at, links are never followed, and symbols are not resolved.
+
+Session search also indexes the file names and `camelCase` parts of each chunk, and those of the
+user's message with the replies to it. The index rebuilds itself from the journals once.
+
+`search_sessions` takes `since`, `until` and `as_of` too; a bad date is an error.

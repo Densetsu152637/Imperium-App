@@ -1,5 +1,6 @@
 //! What is offered directly while loading is on: the core tools and the two loader tools.
 
+use super::loaded::plain_name;
 use super::*;
 
 /// The tools offered directly while loading is on, in the order of the full list: the file and
@@ -59,22 +60,56 @@ pub(in crate::agent) fn call_tool_spec() -> ToolSpec {
     tool_spec(contract::call_tool())
 }
 
-/// `tool_search` with its description fixed from the names of the deferred built-in tools.
-pub(super) fn tool_search_spec(deferred: &[String]) -> ToolSpec {
+/// Most characters of one index line.
+pub(super) const INDEX_LINE: usize = 100;
+/// Most bytes of MCP and plugin tool names listed in the description.
+const OUTSIDE_NAMES: usize = 1_500;
+
+/// The index line of a deferred built-in tool: its name and the first sentence of its
+/// description, at most [`INDEX_LINE`] characters.
+pub(super) fn index_line(name: &str, description: &str) -> String {
+    let line = format!("- {name}: {}", first_sentence(description));
+    // `truncate_chars` adds an ellipsis to what it cuts.
+    imperium_api::truncate_chars(&line, INDEX_LINE - 1)
+}
+
+/// `tool_search` with its description fixed when the session starts: one line for each
+/// deferred built-in tool (`builtin`: name and description, Imperium's own text), then the
+/// MCP and plugin tools by name only (`outside`). Text a server or plugin wrote never
+/// enters it, and a name that is not plain is left out.
+pub(super) fn tool_search_spec(builtin: &[(String, String)], outside: &[String]) -> ToolSpec {
     let definition = contract::tool_search();
-    let description = if deferred.is_empty() {
-        format!(
-            "{} It finds the tools of connected MCP servers and activated plugins.",
-            definition.description
-        )
-    } else {
-        format!(
-            "{} Tools you can reach this way: {}, and the tools of connected MCP servers and \
-             activated plugins: search for them.",
-            definition.description,
-            deferred.join(", ")
-        )
-    };
+    let mut description = format!(
+        "{} A tool it shows also joins your tool list, so you can then call it by its own name. \
+         It finds the tools of connected MCP servers and activated plugins too.",
+        definition.description
+    );
+    if !builtin.is_empty() {
+        description.push_str(" Tools you can reach this way:");
+        for (name, text) in builtin {
+            description.push('\n');
+            description.push_str(&index_line(name, text));
+        }
+    }
+    let mut names = String::new();
+    let mut left = 0;
+    for name in outside.iter().filter(|name| plain_name(name)) {
+        if names.len() + name.len() + 2 > OUTSIDE_NAMES {
+            left += 1;
+            continue;
+        }
+        if !names.is_empty() {
+            names.push_str(", ");
+        }
+        names.push_str(name);
+    }
+    if !names.is_empty() {
+        description.push_str("\nTools of MCP servers and plugins, by name: ");
+        description.push_str(&names);
+        if left > 0 {
+            description.push_str(&format!(" and {left} more: search for them"));
+        }
+    }
     ToolSpec {
         name: definition.name.into(),
         description,

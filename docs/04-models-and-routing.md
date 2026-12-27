@@ -2151,7 +2151,9 @@ On Claude 4.7 and later, the 5 family and Mythos Preview, which decide how much 
 
 An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
 Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
-endpoint. It is opt-in: `api.anthropic.com` under the default kind is called as before.
+endpoint. An endpoint of the default kind on `anthropic.com` is called the same way, with no
+config change; other hosts are unchanged. An eval run that sets extra body fields stays on the
+OpenAI-compatible endpoint, whose fields those are.
 
 ```toml
 [endpoints.claude]
@@ -2174,8 +2176,11 @@ kind = "anthropic"
   loads tools mid-session. A request whose blocks are refused is sent once more without them.
 - A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
   but not Haiku 5.5) and on models the table does not know.
-- No temperature or other sampling field, schema or log probability is sent: the API refuses or
-  lacks them.
+- A structured reply's schema goes as `output_config.format`. If the server refuses it (an older
+  model, or a schema outside what structured outputs take), the request is sent once more without
+  it and the reply is not reported as schema-enforced.
+- No temperature or other sampling field or log probability is sent: the API refuses or lacks
+  them.
 - `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
   limit or effort is retried once lower or without, as above.
 - The key is sent in `Authorization` to the configured host only; redirects are not followed.
@@ -2198,13 +2203,14 @@ thinks as its provider has it by default:
 - a call to another model than the agent's own (an alias the program names);
 - a call whose reply the program caps (`max_tokens`), since the thinking would take the answer's
   room;
-- on OpenRouter, Imperium Cloud and Anthropic, a call with a schema, a tool choice or sampling
-  settings, which may be refused beside a thinking option; on Anthropic also any call with a reply
-  limit.
+- on OpenRouter and Imperium Cloud, a call with a schema, a tool choice or sampling settings,
+  which may be refused beside a thinking option. Over Anthropic's Messages API these calls get it:
+  no sampling setting is sent there and the schema goes beside the effort.
 
-A program that asks for what the endpoint does not take gets a notice once a session: Anthropic's
-form is a thinking budget, which refuses the temperature most programs set, so an effort a program
-asks for is not sent there.
+A program that asks for what the endpoint does not take gets a notice once a session. Over the
+Messages API the effort a program asks for is sent as `output_config.effort` (a thinking budget
+for 4.5 and older); `thinking: { off: true }` sends nothing to a model that thinks only when
+asked, and low effort to Claude 5 and later.
 
 A server that refuses a request because of its effort (HTTP 400, 404 or 422 with an error about
 reasoning or thinking: some models that reason take no effort, or not every level) is sent it once
@@ -2248,6 +2254,13 @@ when that is more.
   suffer, choose a higher effort first, then raise the setting.
 - **A model that thinks on** although thinking is off (its template has no switch) fails the call
   with a message that names the settings. There is no third request.
+- **A program's own loop watch** (`model.generate_watched`, local models only). Ratio's detector
+  reads the reasoning in memory as it streams. A repeating block stops the request, or ends it and
+  sends it once more with thinking off and none of the reasoning, as the program's policy says; a
+  resample adds its seed offset and temperature delta. A watched call is not ended by the repeat
+  check above, though the token limit still holds, and `agents.loop_detection` does not turn the
+  watch off. No reasoning text reaches a notice, the tape or the journal. On a hosted model the
+  call is `Unsupported`.
 - **A program's own cap** (`thinking.budget_tokens`) counts too: the lower of the two applies.
 - Only reasoning the server reports as such (`reasoning_content`) is counted. Thinking that a
   server leaves in the reply text is bounded by the reply limit.
@@ -2437,6 +2450,13 @@ permissions as before.
 
 Notices appear where the task starts, in the same place as other session notices (the desktop
 app's session view, `imperium chat`); there is no protocol change.
+
+## Resource caps of local model servers (implemented)
+
+A local server starts in a cap unit of the `model` class. The cap comes from the residency planner's
+estimate, and `limits.models.mode` is `warn` by default: nothing is stopped, a crossing is reported
+once. What it takes to move to `enforce` is in
+[resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce).
 
 ## Local models are off by default (implemented)
 
@@ -2790,6 +2810,20 @@ have not set yourself and keeps the fastest that fits in memory. It loads the mo
 at most 30 minutes unless `--minutes` says otherwise, and can be cancelled. The profile is used until
 the model file, the runtime build or the hardware changes. `models.local.tuned_profiles = false`
 ([10](10-configuration.md)) loads every model as your own settings say and keeps the profiles.
+
+## Local model checks (implemented)
+
+`models.check` runs one step of a check on a llama.cpp GGUF model; vLLM and NCM models answer
+"not checked". `header` reads context, architecture, quantisation, the chat template, whether it
+mentions tools, its tool-call format and thinking tags. `preview` asks the planner where the model
+would go at its context; nothing loads. `smoke` runs only on the user's own ask, and only with
+`models.local.enabled` on: it loads the model as a background call, makes one scripted tool call
+(the tool is never run, the reply is only compared) within 60 s of the load, and records decode
+and prefill speed. When loading would unload another model it answers `needs_eviction` unless the
+call says `evict`. A failed step never changes whether the model is listed or usable. Results are
+saved in `<data>/model-checks.json` per model file and runtime build; a missing or unreadable file
+reads as not checked. A saved smoke failure also comes back with the other steps, its reason
+prefixed `smoke test:`. `imperium models check <id>` shows the three steps.
 
 ## Cost accounting
 

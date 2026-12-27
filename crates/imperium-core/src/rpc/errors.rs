@@ -19,9 +19,10 @@ pub(super) fn archive_error(error: crate::state::ArchiveError) -> ErrorObject {
     use crate::state::ArchiveError;
     let code = match &error {
         ArchiveError::NotFound(_) => codes::SESSION_NOT_FOUND,
-        ArchiveError::Persistent(_) | ArchiveError::Cleaning(_) | ArchiveError::Moving(_) => {
-            codes::INVALID_PARAMS
-        }
+        ArchiveError::Persistent(_)
+        | ArchiveError::Cleaning(_)
+        | ArchiveError::Moving(_)
+        | ArchiveError::Imported(_) => codes::INVALID_PARAMS,
         ArchiveError::Record(_) | ArchiveError::Resume(_) => codes::INTERNAL_ERROR,
     };
     ErrorObject::new(code, error.to_string())

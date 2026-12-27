@@ -4,7 +4,7 @@ import { Notice, ToolGroup, Tooltip } from "@imperium/ui";
 import { ProgramCard } from "./ProgramCard";
 import type { useFollowScroll } from "../sessions/useFollowScroll";
 import { WaitLine } from "../components/WaitLine";
-import { agentName, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
+import { agentName, authoredPackages, escapeHidden, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
 import { BudgetSendPrompts } from "./BudgetSendPrompts";
 import { ModelSuggestionCard } from "./ModelSuggestionCard";
 import { StatusBadge } from "./StatusBadge";
@@ -120,6 +120,7 @@ export function SessionTranscript({ session, client = null, onSetModel, onRespon
   rendered, archived, wait, stoppable }: SessionTranscriptProps) {
   return (
     <div className="conversation" aria-live="polite" ref={conversation}>
+      <AuthoredPackages entries={session.entries} />
       {items.map((item) =>
         item.kind === "tools" ? (
           <ToolGroup key={item.index} calls={item.calls} />
@@ -173,8 +174,12 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
     <>
       {archived && (
         <div className="archived-note" role="status">
-          <span>This session is archived: it is not running and keeps its history. Unarchive it to continue.</span>
-          {onUnarchive && (
+          <span>
+            {session.summary.imported_from
+              ? "Imported, unsigned: who made this session cannot be checked. It is read-only."
+              : "This session is archived: it is not running and keeps its history. Unarchive it to continue."}
+          </span>
+          {onUnarchive && !session.summary.imported_from && (
             <button className="primary" onClick={onUnarchive}>
               Unarchive
             </button>
@@ -201,5 +206,16 @@ export function SessionNotices({ session, onUnarchive, onStop, archived, stopped
         </div>
       )}
     </>
+  );
+}
+
+/** The harness packages this session's model wrote; nothing when it wrote none. */
+function AuthoredPackages({ entries }: { entries: readonly { kind: string }[] }) {
+  const packages = authoredPackages(entries);
+  if (packages.length === 0) return null;
+  return (
+    <p className="muted">
+      Authored harnesses: {packages.map((item) => `${escapeHidden(item.name)} v${item.version}`).join(", ")}
+    </p>
   );
 }

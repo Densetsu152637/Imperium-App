@@ -16,6 +16,7 @@ Steps
 | 5 | Add persistent rules | On a request for `cargo test && npm run build` choose "Always allow cargo test, npm run" | Card "Always allowed"; both rules (at most five, one per command that needed approval) appear in the environment's Permissions section (ENV-04) and are used at the next call. An interpreter, shell, wrapper or runner (`python`, `bash`, `timeout`, `npx`) gets no rule |
 | 5a | A one-time request | Ask for something the safety floor covers (`rm -rf dist`), or that an ask rule names | The card offers Allow and Deny only |
 | 6 | Answer questions | When the agent asks, group "Questions from the agent" appears with options per question, a recommended answer pre-selected and a free-text field; click "Send answers" | Group shows "Answered"; the agent continues with the answers |
+| 6a | Review a plan (`plan.approval = "review"`) | Ask for a file change; the agent submits a plan | Status "Needs attention"; the conversation shows the plan with a comment field and Approve plan, Edit plan, Refuse. Nothing is written before Approve plan; an edited plan replaces the agent's; after Refuse nothing is written. Stop closes the review. `imperium chat` asks the same: y, n, `edit <plan>`, or a comment |
 | 7 | Approve from notification | With the window in the background | A system notification "needs approval" (if enabled); activating it focuses the window on the request; title gets a dot prefix if "Mark the window title" is on |
 | 8 | Capped session | Open a session started from untrusted review comments | The footer shows a warn badge "capped (review wake)"; its tooltip: "Every call that is not a read asks, whatever the mode or the rules say, and an approval covers one call only..."; the card offers Allow and Deny only |
 | 9 | Nothing pending | Open the Approvals panel when idle | Empty state "Nothing to approve - Requests that need your yes or no appear here." |
@@ -65,3 +66,15 @@ What changed
 - UX-PROJECTS-MOVE/fix-r1: a session moved to "Unsorted" is not offered "Always allow <pattern>"; edge branch added at step 5.
 - 2026-12-22 #709: the branch "Daemon drops before the answer" says what the cards show. Not walked.
 - 2026-12-22 HL-AI/S1: step 11 added (what a profile's own tools can do, on the card; not known for a subagent's); not yet walked.
+
+## Harness approval (ratio.authored)
+
+A request to run a harness with the agent's own tools shows its first line after "Allow" and everything else (authority, folders, budget and the whole source) in a code well that scrolls by itself, so Allow and Deny stay on screen; the well takes keyboard focus for scrolling. It is plain text: no markdown, no links, and control or hidden characters show as \u{..}. The CLI prints the same text and asks for the answer below it. The transcript then has a collapsed "Harness <name> v<n> written by the model" entry and a notice for the approval or refusal, and the top of the conversation lists the authored harnesses.
+
+## Labelled conversation
+
+After a turn read secret data the session shows a warning banner above the transcript naming three ways on: a local model, "Declassify…" (installed desktop app only; a native dialog, Cancel or closing it keeps the labels) and "Fork before the first labelled message". After declassifying, the banner goes and stays gone after a restart.
+
+## Harness source and tape replay
+
+A session that runs a Ratio harness has a "Harness source and replay" button. Its dialog lists the package's files as plain text; "Recorded turn" plus "Replay" shows whether the turn went as recorded, where it diverged, the redacted count, and the events one at a time with Previous and Next. An older daemon or a turn with no tape shows a line of text in the dialog, never an error dialog. There is no live position in the source.

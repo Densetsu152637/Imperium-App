@@ -155,6 +155,7 @@ export const GATED_METHODS = [
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",
+  "environments.delete_preview",
   "environments.agent_delete",
   "plugins.set_enabled",
   "plugins.update",
@@ -164,6 +165,7 @@ export const GATED_METHODS = [
   "models.download",
   "models.test",
   "models.bench",
+  "models.check",
   "models.tune",
   "models.tune_cancel",
   "models.unload",
@@ -179,6 +181,8 @@ export const GATED_METHODS = [
   "files.locate",
   "files.stat",
   "harnesses.check",
+  "harnesses.source",
+  "harnesses.replay",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

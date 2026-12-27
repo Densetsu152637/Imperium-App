@@ -4,7 +4,7 @@
 
 | Tool group  | Tools                                                     | Notes                                            |
 | ----------- | --------------------------------------------------------- | ------------------------------------------------ |
-| Files       | `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` (implemented) | Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
+| Files       | `read_file`, `write_file`, `edit_file`, `move_file`, `move_text`, `list_dir`, `glob`, `grep` (implemented) | `move_text` moves or copies lines ([rules](#move_text)); `move_file` moves or renames a file or folder ([rules](#move_file)); Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
 | Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in a sandbox, container or remote runtime) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
 | Web         | `web.search`, `web.fetch`                                 | Search providers: [local search](#local-search-implemented) (the default), SearXNG (self-hosted), Brave, Tavily, Kagi, Exa; pluggable. Pages are [cached](#fetch-cache-and-robotstxt-implemented) and `robots.txt` is honoured |
 | Browser     | `browser.open`, `browser.read`, `browser.act`, `browser.screenshot` | Chromium over CDP; visible or headless |
@@ -77,7 +77,7 @@ request carries the same honest `User-Agent` (`Imperium/<version> (AI agent web 
   appear in errors or logs.
 - *Who can change this.* The file tools never write `config.toml` and no app-config tool changes
   `[web]`. The agent floor makes an agent's direct `imperium config set|unset web.*` and
-  `imperium secret set|delete` commands ask the user (also wrapped in a shell, or with
+  `imperium secret set|delete|rekey` commands ask the user (also wrapped in a shell, or with
   `--remote`, a quoted executable path with spaces, or quoted or escaped words, which the floor
   reads as a shell does). Under the policy tier that is a speed bump, not a boundary: a shell
   write to `config.toml` is not checked. For real protection use the OS or container
@@ -823,6 +823,11 @@ state. Offered to the root when `harness.state` is on; not a permission matter (
 files) and allowed in plan mode.
 
 ### Programs (code mode)
+
+One exception to "no process where the workspace starts none": in an evaluation session asked for
+code mode, the script worker starts, because it is confined by the OS and every capability it has
+goes through dispatch. The workspace still starts no other process, so a command a program calls
+is refused.
 
 `run_script` runs a short Python program in a confined worker process, one per program (see
 [03](03-agent-engine.md#programs-code-mode) for the tool and its budgets). The program has no
@@ -3264,7 +3269,7 @@ so the process and task caps are enforced only with a delegated cgroup (the memo
 imperium sandbox exec [--workspace <dir>] [--network off|on] [--read <path>]... [--env <NAME>]...
                       [--exclude <glob>]... [--include-secret <path>]... [--max-copy-mb <N>]
                       [--disk-mb <N>] [--memory-mb <N>] [--processes <N>] [--timeout-s <N>]
-                      [--backend auto|bwrap] [--apply] -- <program> [<arg>...]
+                      [--backend auto|bwrap|container] [--apply] -- <program> [<arg>...]
 imperium sandbox status [--json]
 ```
 
@@ -3289,6 +3294,24 @@ the copy and never falls back to an unconfined one; see docs/03-agent-engine.md,
 start no process on the host". Every evaluation session works in the copy unless it asked for
 `--sandbox none`; an ordinary session never does, whatever its harness reads from
 `eval.is_headless`.
+
+**Container backend** (Linux and macOS; only with `--backend container`, `auto` never picks it).
+The command runs in `<runtime> run --rm --pull never` with `isolation.container_runtime` and
+`isolation.container_image` from your own configuration, never the project's. It mounts only the
+run's `workspace/`, `home/` and `tmp/` (at their host paths), gets the built environment alone, runs
+as you with `--cap-drop ALL` and `no-new-privileges`, takes the memory, process and CPU caps as the
+container's own limits, and has `--network none` unless `--network on`, which puts it on the
+runtime's default network (an outside address is reachable, the host's loopback is not). It refuses,
+and never runs on the host, without a runtime, without `isolation.container_image` set by you (the
+built-in default does not count), with an image that is not present locally (nothing is pulled),
+with a `--read` grant, on Windows, or on a server (`daemon.server`). A timeout, a disk-cap stop or
+Ctrl+C removes the container by name (`rm -f`); a killed `imperium` process (SIGKILL, SIGTERM) does
+not. A memory cap reached inside the container shows as the program's exit code (137), not 99.
+`--network on` differs by backend: bubblewrap and Seatbelt share the host's network, loopback
+included; on Windows an outside address is no longer refused but the host's loopback stays
+unreachable. The tests are `crates/imperium-sandbox/tests/container.rs` and
+`crates/imperium-cli/tests/sandbox_container.rs`; CI's Linux job sets
+`IMPERIUM_REQUIRE_CONTAINER=1`.
 
 The crate also has a macOS backend (Seatbelt) and a Windows one (AppContainer). **Neither is
 switched on**: `imperium sandbox exec`, `status` and headless runs use neither until its tests
@@ -3329,8 +3352,8 @@ no delegated cgroup, which also sets `RLIMIT_DATA`). The crate is `imperium-limi
 Resource caps apply to **commands, MCP servers, hooks, browsers, the daemon's git and `gh`
 helpers, and local model servers**. On Windows, enabled browser caps use a resource job attached
 before browser code runs. With caps off, the browser still uses a kill-on-close job. On Linux
-and macOS the browser tracks its process tree through the platform's unit. Terminal caps (stage 7)
-and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime integration.
+and macOS the browser tracks its process tree through the platform's unit. What is not done yet is listed under
+[What stays open](#what-stays-open).
 
 - **Terminals (the crate side).** `imperium-pty` can adopt a terminal's shell into a `terminal`
   unit right after it starts (`Spec::limits`, through `Limits::adopt`): the unit has **no caps**
@@ -3516,6 +3539,136 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
   them all: it is user-only like `limits.*`, and an `IMPERIUM_HARDWARE__RAM_MB` variable may only
   lower it.
 
+### Spawn time
+
+`crates/imperium-limits/tests/spawn_time.rs` (ignored by default) times a process from its start to
+its exit without a unit and in one, and a command hook the same way, reported separately: hooks run
+on every tool call, so their overhead is the one a user feels. CI's `limits` job runs it on Linux (in
+a delegated cgroup), Windows and macOS and prints one `MEASURE spawn_time` line per case. It sets no
+bound.
+
+No host's numbers are recorded here yet: the measurement was added without being run. Record the
+median and 95th percentile of each case, per OS and mechanism, from the first CI run that has them.
+
+### Moving model caps to `enforce`
+
+`limits.models.mode` defaults to `warn`. It moves to `enforce` only when both are in hand:
+
+1. the measurements on each OS (the spawn times above, and a model's real peak against its cap), and
+2. one week of `warn` notices from real use in which no notice would have stopped a server that
+   was working.
+
+The move is then a one-line change of the default, made on its own.
+
+### What stays open
+
+- The daemon does not yet stop a session's largest unit when the aggregate, including terminals
+  capped from outside the desktop gate, is over its cap.
+- CAS sidecar caps are resolved and reported, not applied.
+- Runtime installs, checks and probes of the local runtimes (the rows marked open below) and the
+  daemon's container and `wsl.exe` control calls start outside a unit.
+- `limits.models.mode` stays `warn` until the evidence above exists.
+- The spawn times are not recorded here yet.
+
+### Spawn site review record
+
+The builder of the cap work read this list against the code (by reading, without running it): every
+entry of `crates/imperium-limits/tests/spawn_sites.rs` with the class of the unit that holds what it
+starts, or why it has no cap. A test there fails when an entry is missing here. The review of the
+combined change is separate.
+
+| Entry | Class, or why no cap |
+| ----- | -------------------- |
+| `apps/desktop/src-tauri/src/browser.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `apps/desktop/src-tauri/src/daemon.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/remote_servers/ssh.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/reveal.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-cli/src/autostart.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pack.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pet.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/remote.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-client/src/launch.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-core/src/autofix/git_fixture.rs` | no cap: test code only |
+| `crates/imperium-core/src/autofix/review/parent_folder_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/checkpoints.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-core/src/cloud/mod.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/eval/throwaway.rs` | no cap: the signature of the backend that refuses every command; nothing starts |
+| `crates/imperium-core/src/extension_install.rs` | `command` |
+| `crates/imperium-core/src/files/open.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/llama_runtime/update.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-core/src/local_search/mod.rs` | `search` |
+| `crates/imperium-core/src/local_search/port.rs` | `internal` |
+| `crates/imperium-core/src/plugin_records.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/rpc/caller_key_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/review.rs` | `internal` (git and `gh`, through `safe_git`) |
+| `crates/imperium-core/src/safe_git.rs` | `internal` |
+| `crates/imperium-core/src/state/workspaces.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/writers.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-github/src/git.rs` | `internal` |
+| `crates/imperium-github/src/lib.rs` | `internal` |
+| `crates/imperium-github/src/secret.rs` | `internal` |
+| `crates/imperium-ipc/src/inherited_fds.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/landlock_exec.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/windows/confine/spawn.rs` | its own job (the confined process of the OS tier) |
+| `crates/imperium-local/src/caps.rs` | `model` (the unit), plus uncapped one-shot `docker` and `wsl.exe` probes |
+| `crates/imperium-local/src/gpu.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/gpu_profile.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/hardware.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/ncm_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/process.rs` | `model` |
+| `crates/imperium-local/src/process/server.rs` | `model` (the server), plus uncapped `docker` and `wsl.exe` control calls |
+| `crates/imperium-local/src/runtime_check.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/smoke.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/runtime_shared/elevate.rs` | no cap: a one-shot the user approves at the polkit prompt |
+| `crates/imperium-local/src/vllm_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/wsl.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-mcp/src/servers/spawn.rs` | `mcp` |
+| `crates/imperium-pty/src/launch.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/supervisor.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/terminate.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-sandbox/src/backend.rs` | `command` |
+| `crates/imperium-sandbox/src/exec.rs` | `command` |
+| `crates/imperium-sandbox/src/linux.rs` | `command` |
+| `crates/imperium-sandbox/src/macos.rs` | `command` |
+| `crates/imperium-sandbox/src/windows.rs` | `command` |
+| `crates/imperium-script-worker/src/bin/confinement_probe.rs` | no cap: test code only |
+| `crates/imperium-script-worker/src/bin/windows_probe.rs` | no cap: test code only |
+| `crates/imperium-script/src/process.rs` | its own unit: the script worker's |
+| `crates/imperium-script/src/windows/launch.rs` | its own job: the script worker's |
+| `crates/imperium-tools/src/caps.rs` | `command` |
+| `crates/imperium-tools/src/caps/groups.rs` | no cap: the daemon's one-shot container runtime calls (info, stats, removal) |
+| `crates/imperium-tools/src/confine/linux.rs` | `command` |
+| `crates/imperium-tools/src/confine/macos.rs` | `command` |
+| `crates/imperium-tools/src/confine/mod.rs` | `command` |
+| `crates/imperium-tools/src/exec.rs` | `command` or `hook`, by the caller |
+| `crates/imperium-tools/src/internal.rs` | `internal` or the class the caller names |
+| `crates/imperium-tools/src/os_probe.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-tools/src/processes.rs` | `command` |
+| `crates/imperium-tools/src/runtime.rs` | `command` |
+| `crates/imperium-tools/src/sandbox.rs` | `command` |
+| `crates/imperium-tools/src/sandbox_landlock.rs` | `command` |
+| `crates/imperium-web/src/download.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-web/src/launch.rs` | `browser` |
+
+The tamper tests, which hold that an agent, a project or a lower layer cannot raise or escape a cap:
+
+- `imperium-policy`, `floor.rs`: `changing_trusted_projects_is_refused_in_every_mode` (covers
+  `config set limits.mode`) and `escalation_changes_ask_every_time_in_every_mode_and_are_never_sticky`.
+- `imperium-config`: `a_source_that_may_only_narrow_cannot_raise_or_weaken`,
+  `a_raise_is_named_and_a_lowering_is_not`, `environment_variables_can_only_lower_a_cap`,
+  `the_user_s_own_file_and_set_can_raise_a_cap_and_a_floor_holds`,
+  `an_environment_variable_may_only_lower_the_memory_the_caps_are_a_share_of`,
+  `a_project_can_only_lower_the_caps`,
+  `lower_trust_config_layers_cannot_supply_inline_server_caps`.
+- `imperium-core`: `on_a_server_the_caps_are_the_token_holders_to_change`,
+  `an_unreadable_journal_is_kept_as_a_backup_and_never_overwritten_blind`,
+  `a_cgroup_root_is_honoured_only_by_a_daemon_that_was_not_started_on_demand`,
+  `a_terminal_that_cannot_be_capped_is_refused_outside_the_gate`.
+- `imperium-limits`: `an_os_tier_command_cannot_write_its_units_cgroup_files`,
+  `breakaway_cannot_leave_a_unit`, `a_units_child_cannot_break_away_from_the_agent_job`,
+  `an_uncapped_commands_child_cannot_break_away_from_the_agent_job`.
+
 ## SSH hosts
 
 **Implemented (phase 7):** `imperium remote connect <destination>` (a `user@host` or a `Host`
@@ -3579,3 +3732,38 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## move_file
+
+`move_file(source, destination, overwrite=false)` moves or renames a file or folder.
+
+- It is judged as reading and editing `source` and as writing `destination`, so rules for
+  `read_file` hold for the source and rules written as `Edit` hold for both, as do deny and ask
+  rules that name `move_file`. One approval shows both paths. It asks in `auto` mode wherever a
+  write would ask, and no rule is saved from that approval. Plan mode refuses it.
+- A folder is not moved when anything in it is refused or asks under the rules or the safety floor,
+  or when it holds more than 20,000 entries.
+- Links are moved as links and never followed. The destination must not exist unless `overwrite`
+  is true, and a folder is never replaced. A rename that changes only letter case works.
+- Across volumes it copies, compares and only then removes the source; a failed copy is removed
+  and the source stays.
+- It is not offered to external harnesses through the tool bridge.
+
+## move_text
+
+`move_text(source, first_line, last_line, target, anchor_line, position, copy=false)` moves or
+copies whole lines before or after an anchor line, in the same file or another. Each line is
+named by its exact full text and must be unique in its file; the model never sends the block.
+
+- The bytes that arrive are the source's. The only byte ever added is one line terminator in the
+  target's style, where the block or the anchor line has none.
+- The agent must have read or written both files, unchanged since; after a resume it reads them
+  again. A missing or repeated line, an anchor inside the block or a file that is not UTF-8
+  refuses the call and changes nothing. Both files are locked, and a failed second write restores
+  the first.
+- It is judged as `edit_file` on the target and `read_file` on the source, plus `edit_file` on the
+  source when moving; rules that name `move_text` hold too. Plan mode refuses it.
+- The answer shows both paths, the line count and the lines around both places (not to an agent
+  that may not read the files). Imports, indentation and references are not changed.
+- It works through a remote runtime, and is not a core tool, so tool loading defers it.
+

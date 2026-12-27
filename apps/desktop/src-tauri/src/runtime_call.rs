@@ -55,7 +55,8 @@
 //!   folders, its deletion and its agents', plugins and marketplaces, downloading, testing,
 //!   benchmarking and unloading models, an agent's review, attaching a plain path, archiving,
 //!   rewinding files, rejecting a hunk, acknowledging a pull request's untrusted text, and
-//!   checking a session's harness as that session finds it (`harnesses.check`, which only reads);
+//!   checking a session's harness as that session finds it (`harnesses.check`, which only reads), and reading a harness's source or replaying a
+//!   recorded turn from its tape (`harnesses.source`, `harnesses.replay`);
 //! - `config.set` of every setting that is not one an agent may set ([`AGENT_SETTABLE`]): the
 //!   phone, API, terminal and runtime settings, the ones that widen what agents may do, where
 //!   files are kept, which model runs, and any setting added later, and of no other key.
@@ -98,6 +99,7 @@ const METHODS: [&str; 88] = [
     "approvals.respond",
     "session.respond",
     "session.answer",
+    "session.plan_review_respond",
     "session.create",
     "session.control",
     "permissions.set",
@@ -141,6 +143,7 @@ const METHODS: [&str; 88] = [
     "environments.add_folder",
     "environments.remove_folder",
     "environments.delete",
+    "environments.delete_preview",
     "environments.agent_delete",
     "plugins.set_enabled",
     "plugins.update",
@@ -150,6 +153,7 @@ const METHODS: [&str; 88] = [
     "models.download",
     "models.test",
     "models.bench",
+    "models.check",
     "models.tune",
     "models.tune_cancel",
     "models.unload",
@@ -159,6 +163,8 @@ const METHODS: [&str; 88] = [
     "session.review_hunk",
     "pull_requests.set_monitor",
     "harnesses.check",
+    "harnesses.source",
+    "harnesses.replay",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);
@@ -184,6 +190,7 @@ fn limit(method: &str, params: &Value) -> Duration {
                 | "plugins.marketplace_add"
                 | "plugins.update"
                 | "models.test"
+                | "models.check"
         )
     {
         REVIEW_LIMIT
@@ -437,6 +444,7 @@ mod tests {
             ("session_erase.rs", include_str!("session_erase.rs"), 1),
             ("plugin_approval.rs", include_str!("plugin_approval.rs"), 1),
             ("auto_merge.rs", include_str!("auto_merge.rs"), 1),
+            ("declassify.rs", include_str!("declassify.rs"), 1),
             ("mod_frames.rs", include_str!("mod_frames.rs"), 1),
             (
                 "browser_takeover.rs",

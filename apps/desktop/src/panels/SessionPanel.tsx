@@ -48,6 +48,8 @@ import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
 import { PlanView } from "./SessionEntries";
+import { HarnessInspector } from "./HarnessInspector";
+import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
 
@@ -138,7 +140,13 @@ export function SessionPanel(props: SessionPanelProps) {
   const last = session.entries.at(-1);
   const lastLength = last && "text" in last ? last.text.length : 0;
   const sessionId = session.summary.session_id;
-  const items = useMemo(() => groupToolRuns(session.entries), [session.entries]);
+  // An imported session's requests can never be answered here, so the open ones are not shown.
+  const imported = !!session.summary.imported_from;
+  const entries = useMemo(
+    () => (imported ? session.entries.filter((entry) => (entry.kind !== "permission" && entry.kind !== "questions") || entry.answered) : session.entries),
+    [session.entries, imported],
+  );
+  const items = useMemo(() => groupToolRuns(entries), [entries]);
 
   // Follows the newest output until the reader scrolls up.
   const follow = useFollowScroll({
@@ -149,7 +157,7 @@ export function SessionPanel(props: SessionPanelProps) {
   });
   const conversation = follow.ref;
 
-  useSessionSearchFocus(session, focusEvent, follow);
+  useSessionSearchFocus(session, entries, focusEvent, follow);
 
   const sum = totals(session.calls);
   const archived = session.summary.archived;
@@ -188,6 +196,17 @@ export function SessionPanel(props: SessionPanelProps) {
         client={client}
       />
 
+      <LabelledBanner
+        key={sessionId}
+        sessionId={sessionId}
+        labelled={session.labelled}
+        onBranch={archived ? undefined : props.onBranch}
+      />
+
+      {client && session.summary.harness && session.summary.harness.name !== "native" && (
+        <HarnessInspector key={`harness-${sessionId}`} sessionId={sessionId} harness={session.summary.harness.name} client={client} />
+      )}
+
       {session.plan && <PlanView plan={session.plan} />}
 
       <SessionTranscript {...props} {...{ items, conversation, rendered, archived, wait, stoppable }} />
@@ -220,7 +239,7 @@ export function SessionPanel(props: SessionPanelProps) {
 }
 
 function useSessionSearchFocus(
-  session: SessionState, focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
+  session: SessionState, entries: SessionState["entries"], focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
 ) {
   const conversation = follow.ref;
   const sessionId = session.summary.session_id;
@@ -229,11 +248,11 @@ function useSessionSearchFocus(
     if (!focusEvent) return;
     const frame = window.requestAnimationFrame(() => {
       const index = entryForEvent(
-        session.entries.map((entry) => entry.event),
+        entries.map((entry) => entry.event),
         focusEvent.index,
       );
       // A hit on a call folded into a group of calls lands on the group's line.
-      const item = index === null ? null : itemForEntry(groupToolRuns(session.entries), index);
+      const item = index === null ? null : itemForEntry(groupToolRuns(entries), index);
       const target = item === null ? null : conversation.current?.children.item(item);
       if (!(target instanceof HTMLElement)) return;
       // The reader is looking at the hit now, not the newest output.

@@ -462,15 +462,20 @@ than in a sequential run.
   run ahead by default: its kind is `Other`, which carries no read-only promise. Of the shipped
   providers only `WebTools` opts in, for `web_fetch` and `web_search` (a GET or a query,
   nothing written; a fetch of a domain that is not allowed asks, so it is never run ahead).
-  The `browser_*` tools share one page and stay in order. MCP tools stay in order too: a
-  server's `readOnlyHint` is only a claim by a server the user does not control, and no setting
-  yet says which servers' hints to trust. A provider opts
+  The `browser_*` tools share one page and stay in order. An MCP tool
+  overlaps when the user's configuration marks it read-only or its server answers
+  `annotations.readOnlyHint: true` (never for a server with sampling on): the hint only lets
+  calls overlap, and no permission, plan-mode or `read_only` decision looks at it. A provider opts
   a tool in with `ToolProvider::read_only(name)` (default `false`, so nothing changes until a
   provider says so): the call then runs ahead when its `check` is valid, does not ask, runs no
   command and needs no workflow context, the tool does not always ask, and the judge lets it run;
   it runs with no events from the tool and no sampling, and its output is kept and used only if
-  the call that comes has the same name and arguments. The built-in memory tools (`memory_search`,
-  `memory_read`) run in the loop itself, so they stay in order, and `tool_search` too. Where
+  the call that comes has the same name and arguments. `memory_search` and
+  `memory_read` overlap too when no rule asks, no hook applies and nothing is private from the
+  session; `tool_search` stays in order. A foreground `run_command` joins when the read-only
+  command set takes it as one plain command (no pipe, `&&` or redirect) and the judge lets it
+  run without asking; it uses the same sandbox and runtime and reports nothing until its turn.
+  A background command, or one outside the set or that asks, ends the run. Where
   tool loading is off, a `call_tool` call is not a tool (the loop does not unwrap it), so
   nothing inside it is run ahead; with loading on it is judged as the tool it stands for.
   The `ReadGate` seam tests use is compiled only with the engine's `testing` feature.
@@ -505,8 +510,8 @@ than in a sequential run.
 Every model call used to carry every tool schema the agent
 may use: 21 tools and 14,375 bytes of tool JSON for a headless root, a floor of about 4,500
 prompt tokens on each call of a small local model. With `harness.tool_loading` on, an agent is
-offered a small **fixed** list instead (5,328 bytes in the same run) and reaches every other
-tool on demand. The setting is `auto`, `on` or `off` in `[harness]`
+offered a small list instead (5,328 bytes in the same run, before the index below) and reaches
+every other tool on demand. The setting is `auto`, `on` or `off` in `[harness]`
 ([10](10-configuration.md)). `auto`, the default, is on for an agent whose own model runs on this
 machine with a **small context**: at most 65,536 tokens, or a window nobody knows. It is decided
 once for each model the agent has, and follows a model switch at the turn boundary. A setting of
@@ -521,11 +526,13 @@ leaves about 9,700 tokens for the task, the summary and the recent messages. Up 
 full list is therefore loaded on demand; above it, the list is offered whole.
 
 **What the agent sees** below the threshold: its file and command tools with full schemas, then
-`tool_search`, whose description names the built-in tools that are not listed, and `call_tool`;
+`tool_search`, whose description indexes the tools that are not listed, `call_tool`, and then the
+tools the agent has loaded;
 and one sentence in the system prompt that says how the two are used. Above it, or with `off`,
 it sees every tool and no such sentence.
 
-**The list.** The core tools in their usual order, then `tool_search`, then `call_tool`. The core
+**The list.** The core tools in their usual order, then `tool_search`, then `call_tool`, then each
+loaded tool. The core
 is `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` and `run_command`, and the
 loop's own protocol tools when the agent has them (`context_load`, `load_skill`,
 `activate_plugin`, `request_clarification`, `update_state`). Everything else of the agent's
@@ -534,9 +541,14 @@ delegation family, `keep_as_knowledge`, the knowledge and memory tools, built-in
 MCP servers' tools and activated plugins' tools. The universe is the list the agent would be
 offered with loading off (after the permission profile, shell lock, MCP and plugin allowlists,
 named-agent narrowing, `can_delegate`, `can_ask`, fork state and harness gating), recomputed at
-dispatch time for every call; the offered list is derived from it once and does not change within
-a session, through plugin activations, MCP servers connecting or changing their tools, compaction,
-initiative reviews and restarts. The exceptions are a model switch that changes the mode and a
+dispatch time for every call. The part of the offered list up to `call_tool` is derived from it
+once and does not change within a session. A tool shown by `tool_search` or run through
+`call_tool` is appended after it, in the order first loaded, with its schema, and is then called
+by its own name (`call_tool` still works); permission checks, hooks, approvals and narrowed Ratio
+frames judge that call like any other. The list and the system prompt are therefore only appended
+to, and **a load costs at most one prompt-cache miss**: the request after it carries a longer tool
+list, which precedes the messages. Plugin activations, MCP servers connecting or changing their
+tools, compaction and initiative reviews append nothing by themselves. The exceptions are a model switch that changes the mode and a
 permission change that removes a core tool (the shell lock removing `run_command`). An agent
 whose deferred catalog would hold fewer than three tools gets everything.
 
@@ -548,8 +560,15 @@ schemas, then up to ten more as `name: first sentence` lines; neither lists the 
 holds at most 8,000 bytes of schemas (the first, and every schema asked for by exact name, is
 always whole); the rest are listed in `more`. The result is JSON (`tools`, `more`, `unknown`
 with close names). It is read-only, needs no approval, and works in plan mode, in a question fork
-and during an initiative review. Its description is fixed when the session starts: one sentence
-and the names of the deferred built-in tools then.
+and during an initiative review. Its description is fixed when the session starts: the fixed
+sentences, one line for each deferred built-in tool then (name and first sentence, at most 100
+characters), and the MCP and plugin tools of that moment by name only (plain names, at most 1,500
+bytes of them). No text a server or plugin wrote enters it or the system prompt.
+
+**What the index costs.** Estimated from the tool definitions' source (30 deferred built-in
+tools): about 2,500 characters of index lines (about 640 tokens) against about 23,700 characters
+of full schemas (about 5,900 tokens), 11%. The target is at most 15%, which
+`tests/reactive_tools.rs` holds on the running list.
 
 **`call_tool(name, arguments)`** runs a tool of the universe. A call is dispatched in this order:
 (1) `call_tool` becomes an effective call, the inner name and arguments with the outer call's id,
@@ -580,8 +599,9 @@ turns, and appends to the summary a delimited `<loaded-tools>` block of the load
 the universe, most recently used first, at most 1,500 bytes: MCP and plugin tools by name only
 (their text is outside text), built-in tools with the first sentence of their description. An
 earlier compaction's block is dropped from the transcript before summarising, so blocks do not
-stack. The model gets full schemas again only through a new `tool_search`. **Subagents** get the
-fixed list of their own universe and start with the parent's loaded tools they also have. A
+stack. Appended tools stay in the tool list through a compaction, and a resumed session appends
+those of its `tools_loaded` events again. **Subagents** get the
+core list of their own universe and start with the parent's loaded tools they also have. A
 **named agent** whose file lists `tools` is offered exactly those, directly, with no loader. A
 **question fork** keeps its source's frozen list; `call_tool`'s inner name goes through the fork
 refusal. During an **initiative review** the loader tools are exempt from the review's limits and
@@ -687,8 +707,9 @@ able to carry on, and no worker outlives its program.
 for an agent whose own model runs on this machine (the root and subagents, following the model at
 turn boundaries) and off for a hosted one. Nothing is offered unless the daemon has a runner: the
 worker `imperium-script` must sit beside the daemon (or `IMPERIUM_SCRIPT_WORKER` names it), an
-evaluation session is never given one, and a workspace that starts no process on this machine
-(`without_host_processes`) is never offered the tool. `run_script` follows `run_command` in the
+a user's session in a workspace that starts no process on this machine
+(`without_host_processes`) is never offered the tool (an evaluation session takes code mode from
+its `code_mode` flag, see [running evals](#running-evals-through-the-harness-implemented)). `run_script` follows `run_command` in the
 full list and is a core tool while reactive tool loading is on. Its sentence ("For counting,
 filtering, arithmetic or combining many results, write a run_script program ...") is its own
 region of the swappable tail of the system message, after the loader sentence. Its results are not
@@ -743,8 +764,15 @@ whatever model it runs on — works toward an explicit, tracked goal.
 - **Automatic planning.** When a request is non-trivial (a classifier pass, configurable
   thresholds, or the policy pack's rules), the engine runs a **plan phase** first: the agent
   may only read and search, then proposes a plan. Small requests skip straight to execution.
-- **Plan approval modes:** `auto` (execute immediately), `review` (user approves or edits the
-  plan; default for root agents), or `policy` (the policy pack decides by scope or risk).
+- **Plan approval (`plan.approval`, the user's setting; `auto` by default).** `auto` runs as the
+  permission mode says. In `review`, a session a person watches is held in `plan` mode (its own
+  mode is kept, not overwritten) until the root agent hands a plan to `submit_plan` and the user
+  approves it (`plan_review_requested`, answered with `session.plan_review_respond`: approve,
+  approve an edited plan, or refuse with a comment). There is no timeout. The approval covers one
+  root turn; subagents, commands, MCP tools and `full` mode are held like the rest. A stop or a
+  restart takes a waiting review back with nothing approved. Unattended sessions are not put in
+  review, a paired phone cannot answer, and a change of the setting applies to sessions started
+  or resumed after it.
 - **Plans drive delegation.** Independent steps can be turned into subagent tasks in one
   action; the parent's plan advances as completion events arrive, without extra model calls.
 - **Staying on course.** The engine injects a compact plan summary into each turn, flags turns
@@ -844,15 +872,35 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   clients, and `await_tasks` does not wait for it). Its tools are narrowed to the profile's list
   (the intersection, never more), kept with the task so a later resume has the same. Rejections
   of a task that was taken over never count again.
+- **Limits.** A root turn starts at most 2 takeovers and a session 5; the next one is skipped with
+  `escalation_skipped` (reason `cap`, with the `scope`, `limit` and `used`). A takeover never
+  exceeds the task's tools, permission mode or budget: a harness task stays on its harness, within
+  the spawn budget's remainder, and a native one stops after `agents.max_steps` model calls (50
+  when that is unset). It runs on the profile's `model` only when the model catalog has it and
+  nothing moves off this machine that was on it or is labelled; otherwise on the task's model.
+  A call whose approval was not given is refused during the takeover without asking again.
+- **Hand-back.** Every takeover ends in exactly one `escalation_handback`: `finished`, `failed`,
+  `cancelled` (the user cancelled the task's agent, or the task was paused) or `error` (a used-up
+  budget or `402`, or the session stopped on it). `session.agent_cancel` stops a taken-over task;
+  it is not resumed or retried by itself. The caps and takeovers are rebuilt from the journal.
+- **Critic.** A takeover that finishes is judged by an independent critic before it is handed
+  back: a read-only, plan-mode subagent the engine starts on a frontier route that is neither the
+  takeover's nor that of a critic which rejected the task. Its verdict is read from its structured
+  result only: accepted is `finished`, rejected is `failed` (no second takeover), unclear or no
+  such route is `unverified` with a notice. Work on a local model, or labelled secret, never goes
+  to a hosted critic. Its spend joins the hand-back's cost and it has the takeover's step limit; a
+  critic that fails or takes over 10 minutes is `error`.
+- **Questions.** A takeover whose final reply starts `QUESTION:` emits `escalation_question`; the
+  question is in the report the dispatching agent reads, marked as data. `resume_agent` answers it
+  and the run goes on as the takeover; the answer changes no permission. A root that cannot answer
+  uses `ask_user`. It is handed back as `error` after 10 minutes unanswered or when the session
+  stops, and at once in a headless or unattended session.
 - **Not in this stage** (the Consul escalation plan's nodes): the takeover runs the task natively
   with the profile's tool list and instructions, not under the profile's Ratio harness (worker
-  harnesses as subagents are RH-6); the independent critic of the takeover's result, the caps
-  (per turn, per session, a token cap), the hand-back and question cards, and the client views.
-  Their wire types exist and nothing emits them yet: `escalation_handback` (`finished`, `failed`,
-  `unverified`, `cancelled`, `error`), `escalation_question`, and `escalation_skipped` with the
-  reasons `cap` (with the `scope`, `limit` and `used` of the limit), `disabled` and
-  `no_critic_route`. So does the `escalation` object of a run's JSON, `EscalationReport`, folded
-  from a session's events
+  harnesses as subagents are RH-6); a token cap, the question cards and the client views. Their
+  wire types exist and nothing emits them yet: `escalation_skipped` with the reasons `disabled`
+  and `no_critic_route`. So does the `escalation` object of a run's JSON,
+  `EscalationReport`, folded from a session's events
   ([schema](../crates/imperium-protocol/schemas/results/escalation-report-1.schema.json)); a
   headless run does not print it yet. Also deferred: the binding to a user-pinned policy pack (N3); the
   profile is bound by name only (`escalation_takeover` records its source and a hash of its
@@ -894,7 +942,7 @@ section labels (`Context:`) and role preambles (`You are a subagent…`), droppi
 `title`, and the agent record ([agent state](#agent-state)) keeps it, so `session.agents`,
 `list_agents`, and the root's status of paused subagents name it too. Journals written before
 titles have none: records derive one from the brief, and the desktop shows the brief's first
-line. `task_spawned`, `task_resumed`, `task_paused`, and `task_finished` also carry `at_ms`
+line. A spawn also carries `profile` (the named agent, else a role other than `leaf`), `effort` (the level asked for) and `parent_id`, which clients keep with the task's tokens, context fill and tool counts. `task_spawned`, `task_resumed`, `task_paused`, and `task_finished` also carry `at_ms`
 (Unix milliseconds) so clients can show how long a subagent has run.
 
 ### Large tool results
@@ -1481,8 +1529,18 @@ The check needs a known window; an unknown one is not guarded. A task of a singl
 itself bounds it. When a model with a smaller window takes over a conversation and no summary
 can be written, the same steps fit it at the start of the next turn instead of failing that
 turn. Labels, pins and permission decisions are not part of the messages and are not changed
-by any of these steps. Ratio turns do not use the guarantee yet; the steps are plain functions
-over a message list (`compact/ladder.rs`) for them to share.
+by any of these steps.
+
+**Ratio turns** have the same guarantee, applied to the request alone: the program's stored
+conversation, its marks and rollbacks are not changed. The window is read from the runtime at
+every `model.chat`. Older messages are summarised first (at most 3 summary calls a turn, and no
+more once 2 failed or freed too little); when that does not get the request under the limit, tool
+results give way as stubs, then the oldest rounds are dropped, then the newest results are cut to
+their first lines (nothing is saved to a file for these). A request that still does not fit is
+not sent: `model.chat` fails, and a turn that fails after that ends with
+`turn_failed.reason = "context_blocked"`, whatever the program did with the error. When a local
+server refuses a prompt as too large before any of the reply was streamed, its reported window is
+learned and one smaller request is sent; the same request is never sent again.
 
 ## Sessions waiting for a model
 
@@ -2728,8 +2786,15 @@ lists the crate's spawn points and fails when one is added without saying how it
 the flag. A write delegation (`spawn_agent` with `access: "write"`) gets no worktree: an
 evaluation session has no writer trees, so it never runs `git worktree add` or `git add -A`
 in the host repository, and its writers share the session's folder. Preview servers are not
-offered (the session's tools are the engine's and the offline web tools). Code mode stays off
-in headless runs until it runs inside the throwaway sandbox. File
+offered (the session's tools are the engine's and the offline web tools). With the `code_mode`
+flag a headless run starts the confined script worker and nothing else: each call a program makes
+goes through the run's own dispatch, so a command is refused as a direct one is. Without the
+worker (`imperium-script`, or `IMPERIUM_SCRIPT_WORKER`), `code_mode=on` fails the run and `auto`
+goes without the tool and adds a warning. With the flag, the output has
+`code_mode: {mode, programs: [{call, inner: [{name, ok}], outcome, exec_ms, wall_ms,
+output_chars, error_kind}]}`, where `outcome` is `done`, `error`, `budget`, `stopped` or
+`crashed`, `name` is the engine's tool name (before a variant's renames), `exec_ms` is the time
+waiting for the interpreter and `output_chars` what was printed before the cap. File
 tools on local folders are unchanged. Without a sandbox the `sandbox` block of the output says
 why: `{"mode": "auto", "available": false, "backend": null, "reason": "bubblewrap missing"}`.
 
@@ -2806,7 +2871,10 @@ saved to a file; unlike `harness.result_spill` it is off unless asked for, so ev
 comparable with earlier baselines) and
 `parallel_reads` (0 to 8, default 0 for evals: `harness.parallel_reads`, see
 [parallel reads](#parallel-reads-implemented); unlike a session's default of 4, off unless a run
-asks for it). An
+asks for it),
+`code_mode` (`on`, `off`, `auto`, default `off`; `auto` is on with `--local`: the run is offered
+`run_script`) with `script_calls` (1 to 1000), `script_exec_secs` (1 to 600) and
+`script_output_chars` (100 to 1000000), which default as the settings of the same names do. An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 
@@ -2872,3 +2940,99 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+## Profile hooks
+
+A harness package may take over four of the engine's choices with optional `pub harness` hooks in
+its entry module, beside `pub const HOOKS_VERSION = 1`. The loader and the guard exist; the engine
+calls each hook from its own call site as that site is wired, and until then behaves as before.
+
+| Hook | Parameters | Answer | When it fails |
+|---|---|---|---|
+| `hook_compact` | `tokens: Int, window: Int` | `{ instructions?, keep_recent? }` | engine default |
+| `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int, role, requested: Untrusted<Str>` | `{ refuse?, model?, location?, tokens? }` | engine default |
+| `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions? }` | engine default |
+
+| `hook_compact` | `tokens: Int, window: Int` | `{ at_tokens? }` | engine default |
+| `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int` | `{ model?, location?, tokens? }` | engine default |
+| `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions?, decision? }` | engine default |
+| `hook_tool` | `tool, arguments: Untrusted<Str>` | `"keep"`, `"hide"` or `"deny"` | the call is denied |
+
+- Hooks are pure. A package whose hook can make any effect or use package state does not load, and
+  a hook runs with no tools, no model and no host, within a step, memory, depth and time limit.
+- Hooks only narrow. There is no "allow": the floor and permission rules are decided as without a
+  hook. A spawn hook's model, location and budget are cut to what the delegating agent could have
+  asked for. A review hook can require a review, never waive one.
+- A failure (an error, a limit, a wrong shape) is told to the session as a notice in fixed words.
+- An unknown `hook_*` name is noticed and not run. Model-authored packages get no hooks, and
+  `ratio.enabled = false` turns every hook off.
+
+### The spawn hook at work
+
+The hook of the session harness is asked before every subagent its root starts, with `spawn_agent` or
+`delegate_chunks` (once for all the chunk agents of a call). `task` is the brief, `model` the one routing
+chose, `requested` the one the call or the agent file asked for, empty when none.
+
+- `refuse` starts nothing. An answer cannot allow anything: depth, budgets, plan mode, read-only folders and
+  the permission rules are decided before and after it as they are without one.
+- A `model` passes the checks of one the delegating agent named: the task's tier and location, a local
+  session, labelled data, the budget gate. One that fails them, or is unknown or unavailable, leaves the
+  routed model, with a notice naming it. A model the call, the agent file or a routing rule named wins.
+- `location: "local"` keeps an unnamed model local, and refuses when none can take the task. A hook never
+  moves a task towards a hosted model. `tokens` only lowers a harness subagent's budget.
+- While a harness defines the hook, one turn starts at most 16 subagents; chunk and merge agents count.
+
+## Journal segments
+
+A session's journal is `<id>.jsonl`, the active segment. Older segments, when there are any,
+are `<id>.journal/NNNN.jsonl`, numbered from 0001 (never `<id>.N.jsonl`: a session id is the
+file name without `.jsonl`). Every consumer reads them as one journal, in order, whether or not
+rotation is on; positions in the journal (checkpoints) count across all of them. Erasing a
+session removes the folder too, and a copy made from the journal (a branch or a rewind) is one
+file. A segment that is missing or unreadable may have held a secret label, so the
+conversation then counts as labelled.
+
+### History in memory
+
+A running session holds at most 20,000 events. Past that, the older half is dropped from memory,
+except what running state is rebuilt from: labels, loaded tools, scope fingerprints and the first
+message. The journal keeps everything, and `session.subscribe` returns the whole history, read
+from the journal for the trimmed part, so indexes and clients are unchanged.
+
+### Rotation
+
+Off by default. With `IMPERIUM_JOURNAL_ROTATION=1` in the daemon's environment, a persistent
+agent's journal sets its active segment aside at 8 MiB. Each new segment starts with a line
+naming its number, so the loss of the segment before it is noticed. A restart reads every
+segment; there is no state snapshot. Turning rotation off again changes nothing about reading.
+
+### Compaction trigger
+
+A Ratio session fits each `model.chat` request into its model's window. `hook_compact` may move the
+point at which older messages are summarised: `at_tokens`, in the model's tokens, between half the
+window and the window. It is asked before the request is fitted, and only when `context.auto_compact_at`
+is above 0. The engine never waits past its own fit budget, so a later value than the default is cut to
+it, and the hook can only move compaction earlier in effect. An early compaction that cannot be done
+leaves the request as it is, and is not tried again before two more messages. A hook that fails, times
+out or answers out of range leaves the default, with one notice a turn. Native sessions and packages
+without the hook compact as before.
+
+### Review and retry of a subagent's report
+
+When a subagent of a session with a pinned profile reports, `hook_review(summary, required)` may answer
+`decision`: `accept` (no retry), `retry` or `stop` (not accepted, not retried). `required` says whether the
+engine itself would retry. A retry goes through the same route checks and budgets as escalation, and
+never more than `routing.escalation_attempts` or 3 times, whichever is lower. `require: true` on a report
+the engine would not retry adds a request for a critic pass, with `instructions`, to the report. A hook
+that fails leaves `routing.escalation_attempts` as it works without one, with a notice.
+
+### Tool gate
+
+`hook_tool` narrows the tools of the profile's agents. It is asked ahead of the rules, the safety floor,
+`tool.before` hooks and approval, which decide as before; it has no "allow". `hide` leaves a tool out of
+the offered list (asked once a turn) and refuses it, `deny` refuses a call. The refusal reason is
+`profile`, for calls from the model, `run_script`, `run_harness`, MCP tools and Ratio tool calls alike.
+A subagent passes its own gate, every delegator's and the session's. A gate that fails, or one of a
+delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.
+
+Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.

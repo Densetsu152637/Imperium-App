@@ -78,6 +78,25 @@ impl InitiativeBook {
     }
 
     /// Adds what the agent says in the review's own turn to the review's reply.
+    /// The message the agent's latest review was asked with, to find its turn in the history.
+    pub(super) fn set_review_sent(&self, agent_id: &str, message: &str) {
+        lock(&self.inner.live)
+            .sent
+            .insert(agent_id.to_string(), message.to_string());
+    }
+
+    pub(super) fn review_sent(&self, agent_id: &str) -> Option<String> {
+        lock(&self.inner.live).sent.get(agent_id).cloned()
+    }
+
+    /// Replaces the review's reply with the one read back from the history.
+    pub(super) fn set_review_text(&self, agent_id: &str, text: String) {
+        if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id) {
+            review.reply.clear();
+        }
+        self.push_review_text(agent_id, &text);
+    }
+
     pub(super) fn push_review_text(&self, agent_id: &str, text: &str) {
         if let Some(review) = lock(&self.inner.live).reviews.get_mut(agent_id)
             && review.started
@@ -166,6 +185,21 @@ impl InitiativeBook {
             .is_some_and(|at| unix_ms().saturating_sub(*at) < within_ms)
     }
 
+    /// How many reviews in a row ran over their limit.
+    pub(crate) fn timeouts(&self, agent_id: &str) -> u32 {
+        self.snapshot(agent_id).timeouts
+    }
+
+    /// Counts one more, and says how many that makes.
+    pub(crate) fn note_timeout(&self, agent_id: &str) -> u32 {
+        if !self.gone(agent_id) {
+            self.change(agent_id, |agent| {
+                agent.timeouts = agent.timeouts.saturating_add(1);
+            });
+        }
+        self.timeouts(agent_id)
+    }
+
     /// Records how a review ended. Nothing is written for an agent that was deleted.
     pub(crate) fn finish_review(
         &self,
@@ -181,6 +215,9 @@ impl InitiativeBook {
             agent.last_review_at = Some(at);
             if digest_attempted {
                 agent.last_digest_at = Some(at);
+            }
+            if error.is_none() {
+                agent.timeouts = 0;
             }
             agent.last_error = error;
         });

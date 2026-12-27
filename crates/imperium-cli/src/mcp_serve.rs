@@ -953,6 +953,9 @@ async fn run_tool(
             if let Some(result) = access::run(hub, other, args).await {
                 return result;
             }
+            if let Some(result) = worktree::run(hub, other, args).await {
+                return result;
+            }
             match workspace::run(hub, other, args).await {
                 Some(result) => result,
                 None => Err(format!("unknown tool {other}")),
@@ -2292,6 +2295,7 @@ fn tools() -> Vec<Value> {
     .into_iter()
     .chain(models::tools())
     .chain(access::tools())
+    .chain(worktree::tools())
     .chain(workspace::tools())
     .collect()
 }

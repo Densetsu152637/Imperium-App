@@ -14,6 +14,7 @@ use imperium_protocol::session::SessionStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::limits::backed_off;
 use super::prompt;
 use super::run::run_review;
 
@@ -45,9 +46,9 @@ fn digest_interval(daemon: &DaemonState) -> Option<u64> {
 /// What is due for an agent now, by its own timetable (not whether it may run).
 pub(super) fn due(daemon: &DaemonState, agent_id: &str, now: u64) -> prompt::Tasks {
     let book = daemon.initiative().snapshot(agent_id);
-    let review = book
-        .last_review_at
-        .is_none_or(|at| now.saturating_sub(at) >= review_interval(daemon));
+    let review = book.last_review_at.is_none_or(|at| {
+        now.saturating_sub(at) >= backed_off(review_interval(daemon), book.timeouts)
+    });
     let digest = digest_interval(daemon).is_some_and(|every| {
         book.last_digest_at
             .is_none_or(|at| now.saturating_sub(at) >= every)
@@ -136,9 +137,12 @@ pub(crate) fn state(
     } else {
         gate(daemon, env, agent, Trigger::Schedule).err()
     };
-    let next = data
-        .last_review_at
-        .map(|at| at.saturating_add(review_interval(daemon)));
+    let next = data.last_review_at.map(|at| {
+        at.saturating_add(backed_off(
+            review_interval(daemon),
+            daemon.initiative().timeouts(&agent.id),
+        ))
+    });
     InitiativeState {
         environment_id: env.id.clone(),
         agent_id: agent.id.clone(),
@@ -166,7 +170,7 @@ pub(crate) fn announce(daemon: &Arc<DaemonState>, agent_id: &str) {
 }
 
 /// Tells every client what an agent's review left, to show as a notice.
-pub(super) fn notice(
+pub(crate) fn notice(
     daemon: &DaemonState,
     env: &EnvironmentInfo,
     agent: &EnvironmentAgent,

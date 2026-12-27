@@ -26,6 +26,7 @@ import { HOUSE_MODELS, approxSize } from "../houseModels";
 import { LOCAL_OFF_NOTE, localEnabled, offReason, rowIsOff, runRescan, setLocalEnabled, setModelEnabled, type Call, type RescanState } from "../localModels";
 import { arrangeModels, markOf, type ModelMark } from "../modelPrefs";
 import { HfDownload } from "./HfDownload";
+import { ModelCheck } from "./ModelCheck";
 import { DefaultBlockedRow, MakeDefault } from "./MakeDefault";
 import { RuntimeCard } from "./RuntimeCard";
 import { TuneState } from "./TuneState";
@@ -564,6 +565,15 @@ function ModelTableRow({
       onCancelRemove={() => setRemoving(null)}
       onSettings={() => onConfigure(row.id)}
       onMark={(mark) => toggle(spec, mark)}
+      check={
+        <ModelCheck
+          client={client}
+          id={row.id}
+          name={row.alias ?? row.id}
+          supported={row.runtime === "llamacpp"}
+          blocked={!localEnabled(listing) || row.problem != null || rowIsOff(listing, row)}
+        />
+      }
       tune={
         row.runtime === "llamacpp" ? (
           <TuneState
@@ -613,10 +623,12 @@ type ModelRowProps = {
   onSettings: () => void;
   /** The tuning line, for a llama.cpp model. */
   tune: ReactNode;
+  /** The model's checks. */
+  check: ReactNode;
 };
 
 function ModelRows(props: ModelRowProps) {
-  const { row, isDefault, blocked, unusable, offReason, hidden, tune } = props;
+  const { row, isDefault, blocked, unusable, offReason, hidden, tune, check } = props;
   const fit = `${placement(row)}${row.tokens_per_s != null ? ` · ${row.tokens_per_s.toFixed(1)} tok/s` : ""}`;
   const name = row.alias ?? row.id;
   const reasonId = useId();
@@ -652,6 +664,7 @@ function ModelRows(props: ModelRowProps) {
             <span className="muted fit-inline">{fit}</span>
           </span>
           {tune}
+          {check}
         </td>
         <td role="cell">{row.quantization ?? (row.runtime !== "llamacpp" ? "safetensors" : "?")}</td>
         <td role="cell">{gib(row.size_bytes)}</td>

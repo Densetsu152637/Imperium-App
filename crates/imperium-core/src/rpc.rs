@@ -38,11 +38,12 @@ use imperium_protocol::methods::{
     SessionBundleReadParams, SessionBundleRemove, SessionBundleRemoveParams, SessionCreate,
     SessionCreateParams, SessionCreateResult, SessionDelete, SessionDeleteParams, SessionErase,
     SessionEraseParams, SessionExport, SessionExportParams, SessionList, SessionListParams,
-    SessionListResult, SessionRespond, SessionRespondParams, SessionRunTool, SessionRunToolParams,
-    SessionRunToolResult, SessionSearch, SessionSearchParams, SessionSend, SessionSendParams,
-    SessionSubscribe, SessionSubscribeParams, SessionSubscribeResult, SessionToolResult,
-    SessionToolResultParams, SessionToolResultResult, SessionTools, SessionToolsParams,
-    SessionToolsResult, Shutdown, ShutdownParams, ShutdownResult,
+    SessionListResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionRespond,
+    SessionRespondParams, SessionRunTool, SessionRunToolParams, SessionRunToolResult,
+    SessionSearch, SessionSearchParams, SessionSend, SessionSendParams, SessionSubscribe,
+    SessionSubscribeParams, SessionSubscribeResult, SessionToolResult, SessionToolResultParams,
+    SessionToolResultResult, SessionTools, SessionToolsParams, SessionToolsResult, Shutdown,
+    ShutdownParams, ShutdownResult,
 };
 use imperium_protocol::methods::{ApiGet, ApiGetParams, ApiSet, ApiToken};
 use imperium_protocol::methods::{
@@ -88,9 +89,10 @@ use imperium_protocol::methods::{
 };
 use imperium_protocol::methods::{
     EnvironmentAddFolder, EnvironmentConfigGet, EnvironmentCreate, EnvironmentCreateParams,
-    EnvironmentDelete, EnvironmentDeleteParams, EnvironmentFolderParams, EnvironmentList,
-    EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder, EnvironmentRequestFolder,
-    EnvironmentRequestMemory, EnvironmentTestRuntime, EnvironmentUpdate, EnvironmentUpdateParams,
+    EnvironmentDelete, EnvironmentDeleteParams, EnvironmentDeletePreview, EnvironmentFolderParams,
+    EnvironmentList, EnvironmentListParams, EnvironmentRef, EnvironmentRemoveFolder,
+    EnvironmentRequestFolder, EnvironmentRequestMemory, EnvironmentTestRuntime, EnvironmentUpdate,
+    EnvironmentUpdateParams,
 };
 use imperium_protocol::methods::{
     HfCard, HfFiles, HfSearch, ModelDownload, ModelDownloadCancel, ModelDownloadCancelParams,
@@ -163,6 +165,7 @@ pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
 mod config;
 mod connectors;
+mod declassify;
 #[cfg(test)]
 mod envelope_tests;
 mod environments;
@@ -280,6 +283,8 @@ pub struct Connection {
     challenges: crate::app_identity::Challenges,
     /// The auto-merge challenges issued to this connection and not yet answered.
     auto_merge_challenges: crate::automerge::Challenges,
+    /// The declassification challenges issued to this connection and not yet answered.
+    declassify_challenges: declassify::Challenges,
     /// Set by a test that stands in for the desktop app: the connection counts as the app.
     #[cfg(feature = "testing")]
     desktop_app_for_tests: bool,
@@ -323,6 +328,7 @@ impl Connection {
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,
@@ -411,6 +417,7 @@ impl Connection {
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,
@@ -651,7 +658,7 @@ impl Connection {
             },
             protocol: PROTOCOL_VERSION,
             server: self.on_server(),
-            secrets_fallback: None,
+            secrets_fallback: self.state.secrets_fallback(),
         })
     }
 }
@@ -884,6 +891,28 @@ mod tests {
             Some("first connection")
         );
         assert_eq!(second_store.load(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn the_handshake_carries_the_fallback_warning_only_while_one_is_recorded() {
+        let params = || HandshakeParams {
+            client: Peer {
+                name: "t".into(),
+                version: "1".into(),
+            },
+            protocol: PROTOCOL_VERSION,
+        };
+        let mut plain = connection();
+        assert_eq!(plain.handshake(params()).unwrap().secrets_fallback, None);
+        let mut weak = connection();
+        weak.state.set_secrets_fallback("kept in a file".into());
+        assert_eq!(
+            weak.handshake(params())
+                .unwrap()
+                .secrets_fallback
+                .as_deref(),
+            Some("kept in a file")
+        );
     }
 
     fn result_of(handled: &Handled) -> Value {
@@ -1303,6 +1332,10 @@ mod tests {
             (
                 SessionRespond::NAME,
                 json!({"session_id": session, "request_id": 1, "decision": "allow_for_session"}),
+            ),
+            (
+                SessionPlanReviewRespond::NAME,
+                json!({"session_id": session, "request_id": 1, "approved": true}),
             ),
             (
                 SessionAnswer::NAME,
@@ -1978,6 +2011,7 @@ mod tests {
             PoolWorkerPause, PoolWorkerStatus,
         };
         let mut calls = vec![
+            ("session.import", json!({"path": "nope.imperium-session"})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
@@ -2079,6 +2113,37 @@ mod tests {
         assert_eq!(ungated_sharing_methods(made_up), made_up);
         let others = [WorktreesSync::NAME, ConfigSet::NAME, "session.list"];
         assert_eq!(ungated_sharing_methods(others), Vec::<&str>::new());
+    }
+
+    /// A shared setting's undo is the user's own: a server's token holder, who may undo other
+    /// changes, is refused it.
+    #[tokio::test]
+    async fn a_shared_settings_undo_is_refused_on_a_server() {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let home = tempfile::tempdir().unwrap();
+        let mut connection = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        ));
+        crate::config_changes::record_setting(
+            &connection.state,
+            "pets.enabled",
+            "",
+            None,
+            None,
+            None,
+            false,
+        );
+        let id = crate::config_changes::list(&connection.state)[0].id;
+        let handled =
+            settle(connection.handle_text(&request(1, "config.undo", json!({"id": id})))).await;
+        let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
+            panic!("the undo was served");
+        };
+        assert_eq!(error.code, codes::FORBIDDEN, "{}", error.message);
     }
 
     /// Asserts every user-only call is refused with `-32005` on `connection` and changed nothing.

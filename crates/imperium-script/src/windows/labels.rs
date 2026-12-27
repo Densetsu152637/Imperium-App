@@ -149,6 +149,12 @@ pub fn begin() -> Pending {
     Pending(())
 }
 
+/// Whether a labelling call is under way, so a starting program should wait for it.
+#[must_use]
+pub fn pending() -> bool {
+    PENDING.load(Ordering::SeqCst) != 0
+}
+
 /// Whether the daemon's folders carry their labels, so a worker may start. An error is the reason
 /// code mode is unavailable; it names the path that could not be labelled.
 pub fn status() -> Result<(), String> {

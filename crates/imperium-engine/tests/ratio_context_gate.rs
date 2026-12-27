@@ -475,6 +475,7 @@ async fn a_ratio_turn_carries_attached_files_images_and_recalled_memories() {
         .unwrap();
     let setup = Setup {
         memory: Some(SessionMemory {
+            embedder: None,
             store,
             settings: Default::default(),
             environment: None,
@@ -1478,5 +1479,53 @@ async fn a_profile_run_subagents_turn_input_carries_the_required_items() {
     }
     for sentinel in ["Core sentinel", "Imperium host sentinel", "Leaf sentinel"] {
         assert!(before.contains(sentinel), "{sentinel}: {input}");
+    }
+}
+
+/// [`write_probe`] with a `hook_tool` that answers `verdict`.
+fn gated_probe(verdict: &str) -> Program {
+    let source = format!(
+        r#"meta {{ name: "gated", version: "0.1.0", description: "profile tool gate" }}
+
+pub const HOOKS_VERSION = 1
+
+pub harness hook_tool(tool: Untrusted<Str>, arguments: Untrusted<Str>) -> Str {{
+  "{verdict}"
+}}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with {{ context: main }}
+{{
+  context.append_turn(context.main(), turn)
+  let r = result(|| tools.call_tool("write_file", json.encode({{ path: "a.txt", content: "x" }})))
+  let said = match r {{
+    Ok {{ value }} => "ok: {{value.text}}",
+    Err {{ error }} => "err: {{text.show(error)}}",
+  }}
+  {{ text: said, status: ReplyStatus.done }}
+}}
+"#
+    );
+    compile_one("gated", source)
+}
+
+/// A tool the pinned profile denies is refused at dispatch, also when a Ratio call names it,
+/// and a hook that answers something else than it may denies too.
+#[tokio::test]
+async fn a_profile_tool_gate_refuses_a_ratio_tool_call() {
+    for verdict in ["deny", "hide", "allow"] {
+        let setup = Setup::new();
+        let (url, _) = serve(|_| text("done")).await;
+        let session = setup.session(&url, Some(harness(gated_probe(verdict))));
+        let mut events = session.subscribe();
+        session.send("write a.txt".into()).unwrap();
+        let seen = turn(&session, &mut events).await;
+        session.stop();
+        assert!(
+            seen.finished.iter().all(|(ok, _)| !ok),
+            "{verdict}: {seen:?}"
+        );
+        assert!(!setup.root().join("a.txt").exists(), "{verdict}: {seen:?}");
     }
 }

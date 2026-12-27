@@ -140,6 +140,10 @@ pub(super) async fn run_subagent(
         }
     }
     let wants_result = result::requested(&text);
+    let _hand_back = rejections::HandBackOnDrop {
+        shared: Arc::clone(&shared),
+        task: id.clone(),
+    };
     let mut text = text;
     if wants_result && let Some(guidance) = result::inbox_guidance(&agent) {
         text.push_str("\n\n");
@@ -183,10 +187,19 @@ async fn run_followups(agent: &mut Agent, mut outcome: TurnOutcome) -> TurnOutco
     while !outcome.paused
         && let Some((takeover, profile)) = agent.shared.escalation.take_pending(&agent.id)
     {
-        agent.apply_takeover(&profile);
+        if agent.apply_takeover(&profile)
+            && let Err(error) = agent.fit_current().await
+        {
+            agent.emit(SessionEvent::Notice {
+                message: format!("the conversation could not be compacted: {error}"),
+            });
+        }
         let next = agent
             .run_turn(rejections::takeover_text(&takeover, &profile), None)
             .await;
+        if let Some(run) = &mut agent.takeover {
+            run.cost_usd = next.cost_usd;
+        }
         outcome = TurnOutcome {
             text: next.text,
             ok: next.ok,
@@ -226,6 +239,7 @@ async fn finish_subagent(
     // A structured result the final message ends with is read, and asked for again while broken.
     let result = result::settle(&mut agent, &mut outcome, wants_result).await;
     report::conclude(&agent, &mut outcome);
+    agent.end_takeover(&mut outcome).await;
     if outcome.paused {
         return pause_task(&agent, outcome, spec);
     }

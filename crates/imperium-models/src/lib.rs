@@ -13,7 +13,7 @@ pub mod llamacpp;
 mod seam;
 mod sse;
 
-pub use anthropic::{AnthropicMessages, anthropic_cache_pricing};
+pub use anthropic::{AnthropicMessages, anthropic_cache_pricing, claude_thinks_unasked};
 pub use chat::{
     ChatRequest, CloudFailure, CloudFailureKind, Completion, Endpoint, ModelError, RawRequest,
     ReasoningStyle, SeamWire, StreamDelta, StreamFailure, stream_chat, stream_chat_deltas,
@@ -21,7 +21,7 @@ pub use chat::{
 };
 pub use client::{
     ChatClient, ChatClientBuilder, ChatClients, ChatFuture, DEFAULT_KIND, LlamaCpp,
-    OpenAiCompatible, SeamFuture, TokenFuture, Tokenizer,
+    OpenAiCompatible, SeamFuture, TokenFuture, Tokenizer, uses_messages_api,
 };
 pub use imperium::{ImperiumClient, ImperiumOptions, new_request_id};
 pub use seam::{

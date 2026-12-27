@@ -1,4 +1,5 @@
 use super::*;
+use imperium_protocol::methods::{ModelCheckStep, ModelsCheck};
 
 impl Connection {
     /// The `models` methods: `None` for a method of another group.
@@ -339,6 +340,22 @@ impl Connection {
                     Ok(ModelTuneCancelResult {
                         found: crate::local::tune::cancel(&self.state, &params.run_id),
                     })
+                })
+            }
+            ModelsCheck::NAME => {
+                call_later::<ModelsCheck, _>(c.params.take(), c.later, |params| {
+                    // Only the smoke test loads a model; the other steps read what is known.
+                    let admitted = match params.step {
+                        ModelCheckStep::Smoke => {
+                            self.user_only_widening(false, "run a model's smoke test")
+                        }
+                        ModelCheckStep::Header | ModelCheckStep::Preview => Ok(()),
+                    };
+                    let work = crate::model_check::check(Arc::clone(&self.state), params);
+                    async move {
+                        admitted?;
+                        work.await
+                    }
                 })
             }
             ModelBench::NAME => call::<ModelBench>(c.params.take(), |params| {

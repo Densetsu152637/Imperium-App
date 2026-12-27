@@ -28,6 +28,7 @@
 mod checks;
 mod forge;
 mod limits;
+pub(crate) use limits::run_out;
 mod prompt;
 mod reviews;
 mod rpc;
@@ -57,7 +58,7 @@ pub(crate) use checks::{
 pub(crate) use limits::RunningGuard;
 pub(crate) use rpc::{dismiss, get, review_now, start_suggestion};
 pub(crate) use run::run_review;
-pub(crate) use schedule::{Trigger, announce, start, tick};
+pub(crate) use schedule::{Trigger, announce, notice, start, tick};
 pub(crate) use watch::{initiative_turn, restore_review, watch_agent};
 
 const DAY_MS: u64 = 86_400_000;
@@ -121,6 +122,9 @@ struct AgentBook {
     /// restart, so a review that was stopped stays restricted.
     #[serde(default)]
     review_session: Option<String>,
+    /// Reviews in a row that ran over their limit.
+    #[serde(default)]
+    timeouts: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +173,10 @@ pub(crate) struct Review {
     pub session_id: String,
     /// The review's own turn has started (not some other turn of the agent).
     pub started: bool,
+    /// The id of the message that carries the review.
+    pub message: String,
+    /// Its deadline is ending it, and concludes it once nothing of it runs.
+    pub closing: bool,
     pub reply: String,
     /// Told how the review ended.
     pub done: Option<oneshot::Sender<Result<Outcome, String>>>,
@@ -184,6 +192,8 @@ struct Live {
     sessions: HashSet<String>,
     /// When the user last talked to an agent (a message that was not the daemon's).
     chats: HashMap<String, u64>,
+    /// The message each agent's latest review was asked with.
+    sent: HashMap<String, String>,
     /// Agents that were deleted: nothing is written for them again.
     forgotten: HashSet<String>,
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
@@ -298,6 +308,45 @@ impl InitiativeBook {
         if removed {
             Self::save(&self.inner);
         }
+    }
+
+    /// Whether the agent's running review is the one `message` carries.
+    pub(crate) fn is_review_of(&self, agent_id: &str, message: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.message == message)
+    }
+
+    /// Takes that review over from the watcher, so its turn's end does not conclude it.
+    pub(crate) fn close_review(&self, agent_id: &str, message: &str) -> bool {
+        let mut live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get_mut(agent_id)
+            .filter(|review| review.message == message)
+            .is_some_and(|review| {
+                review.closing = true;
+                true
+            })
+    }
+
+    pub(crate) fn is_closing(&self, agent_id: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.closing)
     }
 
     fn snapshot(&self, agent_id: &str) -> AgentBook {

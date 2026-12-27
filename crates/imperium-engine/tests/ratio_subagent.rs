@@ -929,3 +929,124 @@ async fn a_subagent_resumed_from_a_narrower_frame_runs_within_it() {
     assert_eq!(second.finished.len(), 1, "{second:?}");
     assert_eq!(second.finished[0].2, "tokens none; unattended");
 }
+
+/// A session harness whose turn starts one `user:limits` subagent and replies with what the call
+/// gave it, under a spawn hook that answers `answer`.
+fn hooked_boss(answer: &str) -> Program {
+    let source = r###"meta { name: "hooked", version: "0.1.0", description: "RatioHost test root with a spawn hook" }
+
+pub const HOOKS_VERSION = 1
+
+pub harness hook_spawn(task: Untrusted<Str>, model: Untrusted<Str>, location: Untrusted<Str>, tokens: Int, role: Untrusted<Str>, requested: Untrusted<Str>) -> Json {
+  json.parse(r"""ANSWER""")
+}
+
+fn said(r: Result<Untrusted<ToolResult>>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => value.text,
+    Err { error } => "err: {text.show(error)}",
+  }
+}
+
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let started = said(result(|| tools.call_tool("spawn_agent", json.parse(r"""{"brief": "count", "harness": "limits"}"""))))
+  { text: "{started}", ok: true }
+}
+"###;
+    compile_one("hooked", &source.replace("ANSWER", answer))
+}
+
+/// The spawn hook of the session's harness refuses, or names a model the engine does not have,
+/// which leaves routing's own with a notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawn_hook_refuses_or_is_passed_over() {
+    for (answer, started) in [
+        (r#"{"refuse": true}"#, false),
+        (r#"{"model": "no-such-model"}"#, true),
+    ] {
+        let setup = Setup {
+            registry: true,
+            root: Some(harness(hooked_boss(answer), None)),
+            hooks: Vec::new(),
+            resume: None,
+            send: true,
+        };
+        let mut run = start_with(json!({}), setup).await;
+        let seen = until_root_ends(&mut run, false).await;
+        let output = seen.spawned.clone().unwrap_or_default();
+        assert_eq!(
+            output.contains("spawn hook refused"),
+            !started,
+            "{answer}: {output}"
+        );
+        assert_eq!(output.contains("started t"), started, "{answer}: {output}");
+    }
+}
+
+/// A hook that names a hosted model in a local session is passed over: the task stays local.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawn_hook_cannot_send_a_local_sessions_task_to_a_hosted_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = tempfile::tempdir().unwrap();
+    let (url, _bodies) = serve(json!({})).await;
+    let permissions = Permissions::new(SharedRules::default(), SharedRules::default())
+        .with_mode(PermissionMode::Default);
+    let workspace = Workspace::new(&canonical(dir.path()))
+        .unwrap()
+        .with_permissions(permissions);
+    let mut local = common::openai_model("m", url.clone());
+    local.local = true;
+    let hosted = imperium_engine::CatalogModel {
+        id: "hosted".into(),
+        model: common::openai_model("cloud", url),
+        tier: imperium_config::Tier::Frontier,
+        location: imperium_config::Location::Cloud,
+        tags: Vec::new(),
+        named_only: false,
+        cpu_lane: false,
+    };
+    let resolver = Arc::new(Registry::default());
+    let session = Session::spawn_with(
+        SessionConfig {
+            model: Some(local),
+            catalog: vec![hosted],
+            max_steps: 8,
+            ..common::session_config("s".into(), workspace, journal.path().join("s.jsonl"))
+        },
+        SessionOptions {
+            subagent_harnesses: Some(Arc::clone(&resolver) as Arc<dyn SubagentHarnesses>),
+            ratio_harness: Some(Arc::new(harness(
+                hooked_boss(r#"{"model": "hosted"}"#),
+                None,
+            ))),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap();
+    let mut events = session.subscribe();
+    session.send("go".into()).unwrap();
+    let mut spawned_on = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let event = tokio::time::timeout_at(deadline, events.recv())
+            .await
+            .expect("the root's turn ended within 60 s")
+            .unwrap();
+        match event.event {
+            SessionEvent::TaskSpawned { model, .. } => spawned_on = Some(model),
+            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
+                if event.agent_id == ROOT_AGENT =>
+            {
+                break;
+            }
+            _ => {}
+        }
+    }
+    session.stop();
+    assert_eq!(spawned_on.as_deref(), Some("fake:m"));
+}

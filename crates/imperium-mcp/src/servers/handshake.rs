@@ -42,6 +42,9 @@ async fn list_tools(client: &Client, spec: &ServerSpec) -> Result<Vec<McpTool>, 
                     .iter()
                     .any(|allowed| allowed == "*" || allowed == name),
                 read_only: spec.read_only.iter().any(|marked| marked == name),
+                // Not for a server that may sample: a call run ahead has no sampler.
+                hinted_read_only: !spec.sampling
+                    && tool.pointer("/annotations/readOnlyHint") == Some(&Value::Bool(true)),
                 kind: ToolKind::Remote,
             });
         }
@@ -92,6 +95,7 @@ fn add_extra_tools(tools: &mut Vec<McpTool>, capabilities: &Value, spec: &Server
                     .iter()
                     .any(|allowed| allowed == "*" || allowed == name),
                 read_only: spec.read_only.iter().any(|marked| marked == name),
+                hinted_read_only: false,
                 kind,
             });
         }

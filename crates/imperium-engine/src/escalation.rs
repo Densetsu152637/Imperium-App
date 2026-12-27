@@ -28,15 +28,23 @@ use std::sync::{Arc, Mutex};
 use imperium_api::PermissionMode;
 use imperium_config::EscalationSettings;
 use imperium_extensions::AgentDef;
-use imperium_protocol::escalation::{CriticOutcome, EscalationProfile};
+use imperium_protocol::escalation::{
+    CriticOutcome, EscalationCap, EscalationCapScope, EscalationProfile,
+};
 use imperium_protocol::session::{AgentEvent, ROOT_AGENT, RejectionKind, SessionEvent};
 use imperium_protocol::subagent_result::SubagentResult;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
 use crate::agents::AgentStore;
 
 /// The deepest delegation a lineage follows; a journal could name a task as its own parent.
 const MAX_LINEAGE_DEPTH: usize = 32;
+/// Most takeovers one root turn starts, and most a session does.
+pub(crate) const TAKEOVERS_PER_TURN: u32 = 2;
+pub(crate) const TAKEOVERS_PER_SESSION: u32 = 5;
+/// Most model calls of a takeover when the user set no `agents.max_steps` to cap it.
+pub(crate) const TAKEOVER_STEPS: u32 = 50;
 
 /// What the user bound: the profile that takes over, the kinds that count and the threshold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +186,19 @@ struct State {
     /// The engine's critics: critic task id -> the task it critiques. Only `spawn_agent` writes
     /// this, never text a model produced.
     critics: HashMap<String, String>,
+    /// The takeovers started in each root turn, and in the session.
+    per_turn: HashMap<u32, u32>,
+    total: u32,
+    /// Takeovers not yet handed back: task id -> lineage.
+    active: HashMap<String, String>,
+    /// Taken-over tasks the user cancelled, until their run ends.
+    cancelled: HashSet<String>,
+    /// The calls of each task whose approval was not given: tool and arguments.
+    declined: HashSet<(String, String, String)>,
+    /// Takeovers that asked a question and wait for its answer: which asking, and the profile
+    /// the answering run goes on as.
+    asked: HashMap<String, (u64, AgentDef)>,
+    asks: u64,
 }
 
 impl State {
@@ -218,11 +239,41 @@ impl State {
                 }
                 SessionEvent::EscalationTakeover(takeover) => {
                     state.taken.insert(takeover.lineage.clone());
+                    state.started(takeover.turn);
+                    state
+                        .active
+                        .insert(takeover.task_id.clone(), takeover.lineage.clone());
+                }
+                SessionEvent::EscalationHandback(handback) => {
+                    state.active.remove(&handback.task_id);
                 }
                 _ => {}
             }
         }
         state
+    }
+
+    /// Counts a takeover started in root turn `turn`.
+    fn started(&mut self, turn: u32) {
+        *self.per_turn.entry(turn).or_default() += 1;
+        self.total += 1;
+    }
+
+    /// The cap a takeover in root turn `turn` would pass, if any.
+    fn cap(&self, turn: u32) -> Option<EscalationCap> {
+        let in_turn = self.per_turn.get(&turn).copied().unwrap_or(0);
+        if in_turn >= TAKEOVERS_PER_TURN {
+            return Some(EscalationCap {
+                scope: EscalationCapScope::Turn,
+                limit: TAKEOVERS_PER_TURN,
+                used: in_turn,
+            });
+        }
+        (self.total >= TAKEOVERS_PER_SESSION).then_some(EscalationCap {
+            scope: EscalationCapScope::Session,
+            limit: TAKEOVERS_PER_SESSION,
+            used: self.total,
+        })
     }
 }
 
@@ -250,6 +301,8 @@ pub(crate) struct Escalation {
     /// The session's agents: a task's brief and parent, and the root's turns.
     agents: Arc<AgentStore>,
     state: Mutex<State>,
+    /// Wakes the waits of a taken-over task when one is cancelled.
+    cancels: watch::Sender<()>,
 }
 
 impl fmt::Debug for Escalation {
@@ -277,7 +330,104 @@ impl Escalation {
             config,
             agents,
             state: Mutex::new(state),
+            cancels: watch::Sender::new(()),
         }
+    }
+
+    /// The takeovers an earlier run started and never handed back (task id and lineage). They
+    /// are forgotten here: the caller hands each back as an error, once.
+    pub(crate) fn take_orphans(&self) -> Vec<(String, String)> {
+        let mut orphans: Vec<_> = self.lock().active.drain().collect();
+        orphans.sort();
+        orphans
+    }
+
+    /// Ends the takeover of `task`: its lineage the first time, `None` when none is open, so
+    /// every takeover is handed back exactly once. A takeover still waiting is dropped.
+    pub(crate) fn hand_back(&self, task: &str) -> Option<String> {
+        let mut state = self.lock();
+        let lineage = state.active.remove(task)?;
+        state.pending.remove(task);
+        state.asked.remove(task);
+        Some(lineage)
+    }
+
+    /// Keeps the takeover of `task` open while its question waits for an answer; the id names
+    /// this asking.
+    pub(crate) fn ask(&self, task: &str, profile: AgentDef) -> u64 {
+        let mut state = self.lock();
+        state.asks += 1;
+        let ask = state.asks;
+        state.asked.insert(task.to_string(), (ask, profile));
+        ask
+    }
+
+    /// Whether a takeover of `task` waits for an answer.
+    pub(crate) fn waiting(&self, task: &str) -> bool {
+        self.config.is_some() && self.lock().asked.contains_key(task)
+    }
+
+    /// The question of `task` is answered: the profile its takeover goes on as.
+    pub(crate) fn answer(&self, task: &str) -> Option<AgentDef> {
+        self.lock().asked.remove(task).map(|(_, profile)| profile)
+    }
+
+    /// Gives up on the asking `ask` of `task`; `false` when it was answered or is over.
+    pub(crate) fn expire_question(&self, task: &str, ask: u64) -> bool {
+        let mut state = self.lock();
+        if state.asked.get(task).is_none_or(|(open, _)| *open != ask) {
+            return false;
+        }
+        state.asked.remove(task);
+        true
+    }
+
+    /// Cancels the open takeover of `task`: it takes no further step. `false` when the task
+    /// has none.
+    pub(crate) fn cancel(&self, task: &str) -> bool {
+        {
+            let mut state = self.lock();
+            if !state.active.contains_key(task) {
+                return false;
+            }
+            state.pending.remove(task);
+            state.cancelled.insert(task.to_string());
+        }
+        self.cancels.send_replace(());
+        true
+    }
+
+    pub(crate) fn is_cancelled(&self, task: &str) -> bool {
+        self.config.is_some() && self.lock().cancelled.contains(task)
+    }
+
+    /// The run of a cancelled task is over: a later resume is not cancelled by it.
+    pub(crate) fn clear_cancel(&self, task: &str) {
+        self.lock().cancelled.remove(task);
+    }
+
+    /// Resolves once the takeover of `task` is cancelled.
+    pub(crate) async fn until_cancelled(&self, task: &str) {
+        let mut cancels = self.cancels.subscribe();
+        while !self.is_cancelled(task) {
+            if cancels.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// Notes a call of `task` whose approval was not given.
+    pub(crate) fn note_declined(&self, task: &str, tool: &str, arguments: &str) {
+        if self.config.is_some() {
+            let call = (task.to_string(), tool.to_string(), canonical(arguments));
+            self.lock().declined.insert(call);
+        }
+    }
+
+    /// Whether that very call of `task` was declined before.
+    pub(crate) fn was_declined(&self, task: &str, tool: &str, arguments: &str) -> bool {
+        let call = (task.to_string(), tool.to_string(), canonical(arguments));
+        self.config.is_some() && self.lock().declined.contains(&call)
     }
 
     /// What `task` was asked to do: a hash over its brief and those of the tasks that delegated
@@ -374,6 +524,12 @@ impl Escalation {
                 takeover.profile, task.task_id
             ));
         };
+        let turn = state.counts.get(&lineage).map_or(0, |entry| entry.turn);
+        if let Some(cap) = state.cap(turn) {
+            return Offered::Capped(cap);
+        }
+        state.started(turn);
+        state.active.insert(task.task_id.clone(), lineage.clone());
         state.taken.insert(lineage);
         let profile = profile_identity(profile);
         state.pending.insert(task.task_id.clone(), takeover);
@@ -434,6 +590,12 @@ fn lineage_in(agents: &AgentStore, task: &str) -> String {
     })
 }
 
+/// `arguments` with its JSON spacing made the same.
+fn canonical(arguments: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(arguments)
+        .map_or_else(|_| arguments.to_string(), |value| value.to_string())
+}
+
 /// The SHA-256 of `text`, in hex.
 fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())
@@ -478,6 +640,8 @@ pub(crate) enum Offered {
     Takeover(EscalationProfile),
     /// The hook asked for a takeover the engine refuses; the text says why.
     Refused(String),
+    /// The turn or the session has had all the takeovers it may.
+    Capped(EscalationCap),
 }
 
 /// The tools a takeover leaves the task: the profile's own list narrowed to the tools the task

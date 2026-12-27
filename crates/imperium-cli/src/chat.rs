@@ -16,17 +16,18 @@ use imperium_protocol::methods::{
     SessionComparePick, SessionComparePickParams, SessionControl, SessionControlParams,
     SessionCreate, SessionCreateParams, SessionCreateResult, SessionFile, SessionFiles,
     SessionFilesParams, SessionInit, SessionInitParams, SessionMerge, SessionMergeParams,
-    SessionMergeResult, SessionQueue, SessionQueueParams, SessionRespond, SessionRespondParams,
-    SessionReview, SessionReviewParams, SessionReviewResult, SessionRewind, SessionRewindParams,
-    SessionRewindResult, SessionSend, SessionSendParams, SessionSubscribe, SessionSubscribeParams,
-    SessionSuggestionRespond, SuggestionRespondParams,
+    SessionMergeResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionQueue,
+    SessionQueueParams, SessionRespond, SessionRespondParams, SessionReview, SessionReviewParams,
+    SessionReviewResult, SessionRewind, SessionRewindParams, SessionRewindResult, SessionSend,
+    SessionSendParams, SessionSubscribe, SessionSubscribeParams, SessionSuggestionRespond,
+    SuggestionRespondParams,
 };
 use imperium_protocol::permissions::PermissionRule;
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, AgentSummary, Attachment, ContextCategory, ExtensionKind,
-    KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause, PermissionDecision,
-    PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT, SESSION_EVENT,
-    SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
+    HarnessAuthority, HarnessDecision, KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause,
+    PermissionDecision, PermissionOption, Question, QuestionOutcome, QueuedMessage, ROOT_AGENT,
+    SESSION_EVENT, SendMode, SessionEvent, SessionEventParams, StepStatus, TokenCountMethod,
 };
 use tokio::sync::mpsc;
 
@@ -240,6 +241,8 @@ fn read_lines() -> mpsc::UnboundedReceiver<String> {
 
 /// Something the agent waits on the user for; typed lines answer it.
 enum Asking {
+    /// A plan waiting for review (`plan.approval = "review"`).
+    Plan { request_id: u64 },
     Permission {
         request_id: u64,
         summary: String,
@@ -311,6 +314,13 @@ struct Chat {
 impl Chat {
     fn prompt(&self) {
         match self.asking.front() {
+            Some(Asking::Plan { .. }) => {
+                print!(
+                    "\nApprove the plan? [y]es, [n]o, `edit <new plan>`, or say what to change: "
+                );
+                // Without a flush the question stays in the buffer.
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
             Some(Asking::Permission {
                 summary,
                 options,
@@ -318,8 +328,8 @@ impl Chat {
                 ..
             }) => {
                 print!(
-                    "\nAllow: {summary}? {}: ",
-                    permission_choices(options, rules)
+                    "{}",
+                    permission_prompt(summary, &permission_choices(options, rules))
                 );
             }
             Some(Asking::Questions {
@@ -357,6 +367,22 @@ impl Chat {
         line: String,
     ) -> anyhow::Result<Flow> {
         match self.asking.front_mut() {
+            Some(Asking::Plan { request_id }) => {
+                let request_id = *request_id;
+                let (approved, plan, comment) = plan_answer(&line);
+                self.asking.pop_front();
+                client
+                    .call::<SessionPlanReviewRespond>(SessionPlanReviewRespondParams {
+                        session_id: session_id.to_string(),
+                        request_id,
+                        approved,
+                        plan,
+                        comment,
+                    })
+                    .await?;
+                self.prompt();
+                return Ok(Flow::Continue);
+            }
             Some(Asking::Permission {
                 request_id,
                 options,
@@ -978,8 +1004,6 @@ impl Chat {
             | SessionEvent::HarnessCallStarted { .. }
             | SessionEvent::HarnessCallCompleted { .. }
             | SessionEvent::ConversationLabelled { .. }
-            | SessionEvent::HarnessAuthored { .. }
-            | SessionEvent::HarnessApproved { .. }
             | SessionEvent::ScopeEjected { .. }
             | SessionEvent::ScopeOpened { .. }
             | SessionEvent::ScopeClosed { .. }
@@ -988,6 +1012,20 @@ impl Chat {
             | SessionEvent::CompactionFallback { .. }
             | SessionEvent::ConversationDeclassified {}
             | SessionEvent::BrowserHandoff { .. } => {}
+            SessionEvent::HarnessAuthored {
+                name,
+                version,
+                description,
+                source,
+                ..
+            } => println!("\n{tag}{}", authored_block(&name, version, &description, &source)),
+            SessionEvent::HarnessApproved {
+                name,
+                version,
+                decision,
+                authority,
+                ..
+            } => println!("\n{tag}{}", approval_line(&name, version, decision, &authority)),
             SessionEvent::ContextBreakdown {
                 model,
                 context_window,
@@ -1048,6 +1086,25 @@ impl Chat {
                     rules: suggested_rules,
                 });
                 if self.asking.len() == 1 {
+                    self.prompt();
+                }
+            }
+            SessionEvent::PlanReviewRequested { request_id, plan } => {
+                println!("\n{tag}Plan to review:\n{}", shown_plan(&plan));
+                self.asking.push_back(Asking::Plan { request_id });
+                if self.asking.len() == 1 {
+                    self.prompt();
+                }
+            }
+            SessionEvent::PlanReviewResolved { request_id } => {
+                let was_first = matches!(
+                    self.asking.front(),
+                    Some(Asking::Plan { request_id: id }) if *id == request_id
+                );
+                self.asking.retain(|asking| {
+                    !matches!(asking, Asking::Plan { request_id: id } if *id == request_id)
+                });
+                if was_first {
                     self.prompt();
                 }
             }
@@ -1388,9 +1445,7 @@ impl Chat {
             | SessionEvent::QueueChanged { .. }
             // Nothing sends these yet; a client that shows plan reviews or resolved requests
             // handles them.
-            | SessionEvent::PermissionResolved { .. }
-            | SessionEvent::PlanReviewRequested { .. }
-            | SessionEvent::PlanReviewResolved { .. } => {}
+            | SessionEvent::PermissionResolved { .. } => {}
             // Escalation's ledger and life cycle; a notice tells of a takeover, and there is no
             // view of the rest yet.
             SessionEvent::AgentRejected { .. }
@@ -2259,6 +2314,80 @@ fn rule_name(rule: &PermissionRule) -> &str {
 /// The decision a typed answer to a permission question gives, among the `options` offered (none
 /// from a daemon that predates them). Anything that is not one of the answers denies: with the
 /// text as the comment where a comment is offered, else as a bare No.
+/// Text of a harness or a request, safe to print: line breaks and tabs stay, every other control
+/// character (terminal escapes) and each character that hides or reorders text shows as `\u{..}`.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = (c.is_control() && c != '\n' && c != '\t')
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+                    | '\u{E0000}'..='\u{E007F}'
+            );
+        if hidden {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The question for one permission request. A summary of several lines (a harness with its whole
+/// source) is printed first and the answer is asked for below it, so the choices end on screen.
+fn permission_prompt(summary: &str, choices: &str) -> String {
+    let summary = visible(summary);
+    if summary.contains('\n') {
+        format!("\nAllow: {summary}\n\nAllow the request above? {choices}: ")
+    } else {
+        format!("\nAllow: {summary}? {choices}: ")
+    }
+}
+
+fn authored_block(name: &str, version: u32, description: &str, source: &str) -> String {
+    let mut out = visible(&format!(
+        "Harness {name} v{version} written by the model: {description}"
+    ));
+    for line in visible(source).split('\n') {
+        out.push_str("\n| ");
+        out.push_str(line);
+    }
+    out
+}
+
+fn approval_line(
+    name: &str,
+    version: Option<u32>,
+    decision: HarnessDecision,
+    authority: &HarnessAuthority,
+) -> String {
+    let verdict = match decision {
+        HarnessDecision::Once => "approved once",
+        HarnessDecision::Session => "approved for this session",
+        HarnessDecision::Denied => "denied",
+    };
+    let version = version.map_or_else(String::new, |version| format!(" v{version}"));
+    let list = |items: &[String]| match items {
+        [] => "none".to_owned(),
+        items => items.join(", "),
+    };
+    visible(&format!(
+        "Harness {name}{version} {verdict} (tools: {}; mode: {}; folders: {})",
+        list(&authority.tools),
+        authority.mode,
+        list(&authority.folders),
+    ))
+}
+
 fn permission_answer(
     answer: &str,
     options: &[PermissionOption],
@@ -2305,6 +2434,20 @@ fn choose_answer(question: &Question, input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_harness_request_is_printed_whole_with_the_answer_below_it() {
+        let prompt = super::permission_prompt("run it\n| \u{1b}[2J[x](y)", "y/n");
+        assert_eq!(
+            prompt,
+            "\nAllow: run it\n| \\u{1b}[2J[x](y)\n\nAllow the request above? y/n: "
+        );
+        assert_eq!(super::permission_prompt("ls", "y/n"), "\nAllow: ls? y/n: ");
+        assert_eq!(
+            super::authored_block("t", 1, "d", "a\r\nb"),
+            "Harness t v1 written by the model: d\n| a\\u{d}\n| b"
+        );
+    }
+
     use super::*;
 
     fn created(isolation_notice: Option<&str>) -> SessionCreateResult {
@@ -2947,4 +3090,42 @@ mod tests {
         assert!(text.contains("exact, counted with the model's tokenizer"));
         assert!(text.contains(&format!("[{}", "█".repeat(15))));
     }
+}
+
+/// The answer a typed line gives a plan review: only a plain yes or an `edit` approves; an
+/// empty line or `n` refuses, and any other text refuses with it as the comment.
+fn plan_answer(line: &str) -> (bool, Option<String>, Option<String>) {
+    let line = line.trim();
+    if let Some(plan) = line.strip_prefix("edit ").map(str::trim)
+        && !plan.is_empty()
+    {
+        return (true, Some(plan.to_string()), None);
+    }
+    match line.to_lowercase().as_str() {
+        "y" | "yes" => (true, None, None),
+        "" | "n" | "no" => (false, None, None),
+        _ => (false, None, Some(line.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod plan_answer_tests {
+    use super::plan_answer;
+
+    #[test]
+    fn only_a_yes_or_an_edit_approves() {
+        assert!(plan_answer("Yes").0);
+        assert_eq!(plan_answer("edit do less").1.as_deref(), Some("do less"));
+        for line in ["", "n", "edit ", "not yet"] {
+            assert!(!plan_answer(line).0, "{line:?}");
+        }
+        assert_eq!(plan_answer("smaller").2.as_deref(), Some("smaller"));
+    }
+}
+
+/// The plan without control characters, so it cannot redraw the terminal it is judged in.
+fn shown_plan(plan: &str) -> String {
+    plan.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }

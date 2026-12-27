@@ -42,9 +42,16 @@ pub fn search(query: &str) -> anyhow::Result<()> {
 }
 
 pub fn show(name: &str) -> anyhow::Result<()> {
-    let Some(entry) = store()?.get(name) else {
+    let store = store()?;
+    let all = store.list();
+    let Some(at) = all.iter().position(|entry| entry.name == name) else {
         bail!("no global memory named {name}");
     };
+    let entry = &all[at];
+    let today = imperium_memory::today();
+    if let Some(outdated) = &imperium_memory::graph::outdated(&all, &today)[at] {
+        println!("outdated: {outdated}");
+    }
     println!(
         "{} ({}, {}, saved {} from {})\n{}\nfile: {}\n\n{}",
         entry.name,

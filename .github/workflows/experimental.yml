@@ -271,6 +271,24 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: bash scripts/ci/publish-experimental.sh "$VERSION" "$SHA" linux
 
+  # The server image, once the Linux bundles are in the release. Only this job may push packages
+  # or sign.
+  image-linux:
+    needs: [prepare, build-linux, publish-linux]
+    if: ${{ !github.event.repository.fork }}
+    concurrency:
+      group: experimental-image
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/image.yml
+    with:
+      channel: experimental
+      version: ${{ needs.prepare.outputs.version }}
+      commit: ${{ needs.prepare.outputs.sha }}
+
   publish-windows:
     needs: [prepare, build-windows]
     # One publication of a system at a time, across commits; a newer waiting one replaces an older.

@@ -36,6 +36,11 @@
 //! is counted and ended at its cap (`resend.rs` says what follows), so the cap is enforced there
 //! and advisory on a hosted model.
 //!
+//! `model.generate_watched` is answered for a local model (`call.rs`): its reasoning is fed, in
+//! memory only, to Ratio's loop detector, which ends the request or has it answered with
+//! thinking off. A hosted model's card says it does not stream reasoning, so Ratio reports the
+//! call `Unsupported`.
+//!
 //! Stage 8 answers the typed tool built-ins, each with its own record, and `eval.run_tests`
 //! (`typed/mod.rs`), and the pins and artefacts of `context.*` (`ops.rs`). Every one is decided as
 //! the tool it stands for; a program's install of an extension is asked every time and refused
@@ -69,6 +74,7 @@ mod fit;
 mod frames;
 mod gate;
 mod harness;
+mod hooks;
 mod host_impl;
 mod models;
 mod observe;
@@ -127,6 +133,10 @@ pub use harness::{
     Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn, HarnessWatch, ROOT_MODEL,
     RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
     within_caller,
+};
+pub use hooks::{
+    CompactChoice, EngineDefaults, HOOKS_VERSION, HookKind, HookLimits, Hooked, Hooks, PinnedHooks,
+    ProfileHook, ReviewChoice, ReviewDecision, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};
@@ -204,6 +214,9 @@ pub struct HostConfig {
     pub observer: Option<Arc<dyn Observer>>,
     /// What waits for the next safe point (steering, background notices).
     pub safe_points: Option<Arc<dyn SafePoints>>,
+    /// The pinned package's hooks, asked when to compact ahead of the fit budget. `None` when
+    /// early compaction is off (`context.auto_compact_at = 0`) or nothing is pinned.
+    pub compact_hook: Option<PinnedHooks>,
     /// The effort the calls of a local model, and of the agent's own model wherever it runs,
     /// have when the program sets none.
     pub(crate) effort: Option<thinking::EffortNow>,
@@ -299,6 +312,7 @@ impl HostConfig {
             text: None,
             observer: None,
             safe_points: None,
+            compact_hook: None,
             effort: None,
             dispatcher: None,
             tools_narrowed: false,
@@ -345,6 +359,7 @@ pub struct RatioHost {
     record: Mutex<RunRecord>,
     convs: Conversations,
     fits: fit::Fits,
+    compact_hook: Option<PinnedHooks>,
     system_default: (String, crate::breakdown::Spans),
     entry_package: String,
     entry_may_replace: bool,
@@ -532,6 +547,7 @@ impl RatioHost {
             record: Mutex::new(RunRecord::default()),
             convs,
             fits: fit::Fits::default(),
+            compact_hook: config.compact_hook,
             system_default: (config.system_default, config.system_default_spans),
             entry_package: config.entry_package,
             entry_may_replace: config.entry_may_replace,
@@ -624,6 +640,12 @@ impl RatioHost {
     /// first step, is accepted once, at the session's path.
     pub fn start_entry(&self, origin: FrameOrigin) {
         self.frames.start_entry(origin);
+    }
+
+    /// Whether a model call of this turn was not sent because its conversation does not fit the
+    /// context window.
+    pub(crate) fn context_blocked(&self) -> bool {
+        self.requests.blocked()
     }
 
     /// A new turn: a fresh seed from the operating system's generator.

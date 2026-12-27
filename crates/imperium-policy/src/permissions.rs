@@ -28,7 +28,7 @@
 //! The older matcher ([`evaluate`]) is kept for the skills' `allowed-tools` patterns, which are
 //! written in the older grammar.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use imperium_api::glob::{exact, wide};
@@ -228,11 +228,23 @@ pub struct SharedMode(
     Arc<RwLock<PermissionMode>>,
     Arc<AtomicUsize>,
     Arc<AtomicBool>,
+    /// The plan review gate (`plan.approval = "review"`): [`GATE_OFF`], [`GATE_HELD`] or
+    /// [`GATE_APPROVED`].
+    Arc<AtomicU8>,
 );
+
+const GATE_OFF: u8 = 0;
+const GATE_HELD: u8 = 1;
+const GATE_APPROVED: u8 = 2;
 
 impl SharedMode {
     pub fn new(mode: PermissionMode) -> Self {
-        SharedMode(Arc::new(RwLock::new(mode)), Arc::default(), Arc::default())
+        SharedMode(
+            Arc::new(RwLock::new(mode)),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        )
     }
 
     /// Whether a capped turn is running (any number of holders), or the session is capped for
@@ -275,8 +287,49 @@ impl SharedMode {
         }
     }
 
+    /// The mode calls are judged by: the session's own, except that an unapproved plan review
+    /// holds it at `plan` (`dont_ask`, as strict, stays).
     pub fn get(&self) -> PermissionMode {
+        let stored = self.stored();
+        if self.plan_held() && stored != PermissionMode::DontAsk {
+            return PermissionMode::Plan;
+        }
+        stored
+    }
+
+    /// The session's own mode, whatever the plan review gate holds it at.
+    pub fn stored(&self) -> PermissionMode {
         *self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Puts the session in plan review for the rest of its life, unapproved.
+    pub fn require_plan_review(&self) {
+        self.3.store(GATE_HELD, Ordering::SeqCst);
+    }
+
+    /// Whether the session is in plan review.
+    pub fn plan_review(&self) -> bool {
+        self.3.load(Ordering::SeqCst) != GATE_OFF
+    }
+
+    /// Whether the session is in plan review with no plan approved.
+    pub fn plan_held(&self) -> bool {
+        self.3.load(Ordering::SeqCst) == GATE_HELD
+    }
+
+    /// The user approved the plan: the session's own mode applies until
+    /// [`Self::hold_plan`]. Does nothing outside plan review.
+    pub fn approve_plan(&self) {
+        let _ =
+            self.3
+                .compare_exchange(GATE_HELD, GATE_APPROVED, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Ends the approval. Does nothing outside plan review.
+    pub fn hold_plan(&self) {
+        let _ =
+            self.3
+                .compare_exchange(GATE_APPROVED, GATE_HELD, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     pub fn set(&self, mode: PermissionMode) {
@@ -1068,9 +1121,19 @@ impl Permissions {
         })
     }
 
-    /// The session's permission mode now.
+    /// The permission mode calls are judged by now ([`SharedMode::get`]).
     pub fn mode(&self) -> PermissionMode {
         self.mode.get()
+    }
+
+    /// The session's own permission mode, for showing and saving it.
+    pub fn stored_mode(&self) -> PermissionMode {
+        self.mode.stored()
+    }
+
+    /// The session's plan review gate.
+    pub fn plan_gate(&self) -> &SharedMode {
+        &self.mode
     }
 
     /// Judges a call `caller` makes to `tool` on `target` of kind `kind`: what the rules say,

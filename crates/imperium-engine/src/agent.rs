@@ -56,7 +56,9 @@ mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
 mod memory;
+mod move_check;
 mod parallel;
+mod profile_gate;
 mod prompts;
 mod recall;
 mod rejections;
@@ -327,6 +329,8 @@ pub(crate) struct Agent {
     refused_by: Mutex<Option<crate::ratio::CallOutcome>>,
     /// A model call of this agent was stopped by a used-up Imperium Cloud balance or cap (`402`).
     budget_stopped: bool,
+    /// Set while this agent runs an escalation takeover.
+    takeover: Option<rejections::TakeoverRun>,
     /// The user answered one of this (root) agent's requests in the running turn with a bare No,
     /// which ends the turn (see [`Agent::turn_declined`]).
     /// Shared with the turn's Ratio model calls, which read it before each request they send.
@@ -354,6 +358,9 @@ pub(crate) struct Agent {
     /// Outputs of a step's file reads that ran ahead of their turn, by call id, with the call
     /// they belong to (see [`parallel`]); empty outside a step's tool round.
     prefetched: Mutex<HashMap<String, parallel::Kept>>,
+    /// Digest of each file as this agent last read or wrote it, for `move_text`. Not kept
+    /// across a resume, so the file is read again first.
+    seen_files: Mutex<HashMap<std::path::PathBuf, u64>>,
     /// The root agent's structured state (see [`harness`]); read back from the conversation
     /// when it is restored.
     state: SessionState,
@@ -406,6 +413,9 @@ pub(crate) struct Agent {
     /// The tools whose parameters this agent has seen in a `tool_search` result or that it
     /// ran through `call_tool`.
     loaded_tools: Mutex<Vec<String>>,
+    /// The loaded tools put at the end of the tool list, in the order they were first loaded.
+    /// Only grows, so the list stays a prefix of the next request's.
+    appended_tools: Mutex<Vec<String>>,
     /// The tools whose parameters the model has seen first-hand since the last compaction
     /// (searched, run through `call_tool`, or already advised): schema advice is given once
     /// per tool, and again after a compaction removed the earlier result.
@@ -434,8 +444,12 @@ pub(crate) struct Agent {
     /// The scope of the harness frame whose call this agent is running now (its Ratio
     /// harness's `spawn_agent`), so a subagent it starts is never wider than that frame.
     dispatch_scope: Option<Arc<::ratio::frame::Scope>>,
+    /// Which tools the profile's gate hid this turn (`agent/profile_gate.rs`).
+    profile_hidden: std::sync::Mutex<std::collections::HashMap<String, bool>>,
     /// That frame's budget ledger, which a harness subagent it starts is carved from.
     dispatch_ledger: Option<crate::ratio::FrameLedger>,
+    /// The turn's spawn hook, and the subagents the turn has started.
+    turn_spawns: TurnSpawns,
     /// Its harness turn was cancelled: it takes no further turn.
     cancelled: bool,
     /// For a harness subagent: the cancellation of its whole run (every turn it takes before it
@@ -465,7 +479,7 @@ pub(crate) struct SubagentRatio {
 }
 
 /// The labels the journal says the main conversations of `agents` hold: every
-/// `conversation_labelled` event on one.
+/// `conversation_labelled` event on one since it was last declassified.
 pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 {
     history
         .iter()
@@ -476,6 +490,9 @@ pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 
                 labels,
                 ..
             } if *conversation == crate::ratio::MAIN_CONVERSATION as u64 => acc | *labels,
+            // Only the asking conversation alone: a subagent (asked about together with the
+            // root) keeps what it inherited.
+            SessionEvent::ConversationDeclassified {} if agents.len() == 1 => 0,
             _ => acc,
         })
 }
@@ -715,6 +732,7 @@ impl Agent {
             round_images: Mutex::new(None),
             refused_by: Mutex::new(None),
             budget_stopped: false,
+            takeover: None,
             declined_turn: Arc::default(),
             host_question: Arc::default(),
             turn_cost: turn::TurnCost::default(),
@@ -725,6 +743,7 @@ impl Agent {
             rewritten_from: Arc::default(),
             ran_rewritten: Mutex::new(None),
             prefetched: Mutex::new(HashMap::new()),
+            seen_files: Mutex::new(HashMap::new()),
             state: SessionState::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_ids: crate::plan::PlanIds::default(),
@@ -744,6 +763,7 @@ impl Agent {
             plugin_loader: std::sync::OnceLock::new(),
             search_text: std::sync::OnceLock::new(),
             loaded_tools: Mutex::new(Vec::new()),
+            appended_tools: Mutex::new(Vec::new()),
             schema_seen: Mutex::new(HashSet::new()),
             reported_tools: Mutex::new(HashSet::new()),
             call_started: std::sync::atomic::AtomicBool::new(false),
@@ -752,7 +772,9 @@ impl Agent {
             program_touched: Mutex::new(Vec::new()),
             labelled: 0,
             ratio: None,
+            turn_spawns: TurnSpawns::default(),
             dispatch_scope: None,
+            profile_hidden: std::sync::Mutex::default(),
             dispatch_ledger: None,
             cancelled: false,
             ratio_cancel: None,
@@ -934,6 +956,35 @@ impl Agent {
         self
     }
 
+    /// Puts `new` where the system message's extra instructions begin with `old`, keeping
+    /// every other part, and what follows `old` in that one.
+    pub(crate) fn replace_instructions(&mut self, old: &str, new: &str) {
+        let (Some(ChatMessage::System { content }), Some(spans)) =
+            (self.messages.first_mut(), self.spans.get_mut(&0))
+        else {
+            return;
+        };
+        let Some(start) = spans.iter().find_map(|(category, range)| {
+            (*category == Category::SystemProject && content.get(range.clone())?.starts_with(old))
+                .then_some(range.start)
+        }) else {
+            return;
+        };
+        let end = start + old.len();
+        content.replace_range(start..end, new);
+        let moved = |at: usize| {
+            if at >= end {
+                at - old.len() + new.len()
+            } else {
+                at
+            }
+        };
+        for (_, range) in spans.iter_mut() {
+            *range = moved(range.start)..moved(range.end);
+        }
+        self.fixed_len = moved(self.fixed_len);
+    }
+
     /// The conversation so far.
     pub(crate) fn messages(&self) -> &[ChatMessage] {
         &self.messages
@@ -963,6 +1014,14 @@ impl Agent {
     /// `conversation_labelled` event on this agent's main conversation.
     pub(crate) fn restore_labels(&mut self, history: &[AgentEvent]) {
         self.labelled |= journalled_labels(history, &[&self.id]);
+    }
+
+    /// Lifts this conversation's labels, which the user confirmed, and journals that, so it
+    /// stays lifted after a restart. Subagents labelled from it stay labelled.
+    pub(crate) fn declassify(&mut self) {
+        self.labelled = 0;
+        lock(&self.shared.labels).remove(&self.id);
+        self.emit(SessionEvent::ConversationDeclassified {});
     }
 
     /// [`Self::restore_recorded`] for a conversation stored as text alone.

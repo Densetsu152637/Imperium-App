@@ -7,7 +7,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use imperium_config::{Config, Layer, MemorySecrets, Paths, SecretStore as _};
-use imperium_protocol::methods::{RedactionReport, RedactionStrength};
+use imperium_protocol::methods::{
+    RedactionReport, RedactionStrength, SessionBranchParams, SessionImportParams,
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -914,4 +916,99 @@ fn the_manifest_does_not_name_the_users_secrets() {
     let manifest = made.manifest.unwrap();
     assert!(manifest.redaction.too_short.is_empty());
     assert!(world.home.path().exists());
+}
+
+/// The bundle of a world's session, and the parameters that import it.
+fn made_bundle(world: &World) -> (SessionBundleResult, SessionImportParams) {
+    let made = world.bundle(&params()).unwrap();
+    let import = SessionImportParams {
+        path: made.file.as_ref().unwrap().path.clone(),
+        searchable: false,
+    };
+    (made, import)
+}
+
+#[test]
+fn an_import_keeps_the_bundles_events_under_a_new_id_and_stays_read_only() {
+    let world = World::new(Session {
+        events: vec![
+            event(json!({"type": "turn_started", "text": "hello"})),
+            event(json!({"type": "permission_requested", "request_id": 1,
+                         "tool": "shell", "summary": "run it"})),
+        ],
+        ..Session::default()
+    });
+    let (made, import) = made_bundle(&world);
+    let source =
+        std::fs::read(world.state.data_dir().join(format!("sessions/{ID}.jsonl"))).unwrap();
+    let id = world.state.import_session(&import).unwrap().session_id;
+    assert_ne!(id, ID);
+    assert_eq!(world.state.import_session(&import).unwrap().session_id, id);
+    assert_eq!(world.state.archived_sessions().len(), 2);
+    assert_eq!(
+        std::fs::read(world.state.data_dir().join(format!("sessions/{ID}.jsonl"))).unwrap(),
+        source
+    );
+    let journal =
+        std::fs::read(world.state.data_dir().join(format!("sessions/{id}.jsonl"))).unwrap();
+    let files = unzip(&made);
+    assert_eq!(
+        journal,
+        files
+            .iter()
+            .find(|(name, _)| name == "journal.jsonl")
+            .unwrap()
+            .1
+    );
+
+    // The record is made up here, and holds after a restart.
+    let paths = Paths::under(world.home.path());
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let restarted =
+        DaemonState::with_secrets(paths, settings, None, Arc::new(MemorySecrets::new()));
+    restarted.resume_sessions();
+    for state in [&world.state, &restarted] {
+        let listed = state
+            .archived_sessions()
+            .into_iter()
+            .find(|summary| summary.session_id == id)
+            .unwrap();
+        assert!(
+            listed
+                .imported_from
+                .is_some_and(|from| from.source_id == ID)
+        );
+        assert!(listed.project_dir.is_empty() && listed.environment_id.is_none());
+        assert!(listed.permission_mode.is_none() && listed.harness.is_none());
+        // Nothing runs, so there is nothing to send to, answer, rewind, move or merge.
+        assert!(state.session(&id).is_none());
+        assert!(state.unarchive(&id).is_err());
+        let branch = state.branch(&SessionBranchParams {
+            session_id: id.clone(),
+            at: None,
+            title: None,
+            worktree: false,
+            environment_id: None,
+        });
+        assert!(branch.is_err_and(|why| why.contains("imported")));
+    }
+}
+
+#[test]
+fn a_refused_import_leaves_no_session() {
+    let world = World::new(Session::default());
+    let path = world.home.path().join("bad.imperium-session");
+    std::fs::write(&path, import::tests::bundle("1.0", &[("CON.txt", b"x")])).unwrap();
+    let count = || {
+        std::fs::read_dir(world.state.data_dir().join("sessions"))
+            .unwrap()
+            .count()
+    };
+    let before = count();
+    let refused = world.state.import_session(&SessionImportParams {
+        path: path.to_string_lossy().into_owned(),
+        searchable: false,
+    });
+    assert!(refused.is_err());
+    assert_eq!(count(), before);
 }

@@ -1,0 +1,22 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-09-two-modules",
+  "family": "multi-file",
+  "prompt": "The order total in order.py is wrong: the discount from discount.py is a percentage. Do not change test_order.py.\nCheck: `python3 test_order.py`",
+  "files": {
+    "order.py": "from discount import rate\n\n\ndef total(prices, code):\n    return sum(prices) - rate(code)\n",
+    "discount.py": "def rate(code):\n    return {'TEN': 10, 'HALF': 50}.get(code, 0)\n",
+    "test_order.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom order import total\nassert total([100, 100], 'TEN') == 180\nassert total([30], 'HALF') == 15\nassert total([5], 'NONE') == 5\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_order.py"
+    ],
+    "solution": {
+      "order.py": "from discount import rate\n\n\ndef total(prices, code):\n    return sum(prices) * (100 - rate(code)) / 100\n"
+    }
+  }
+}

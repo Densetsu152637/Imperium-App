@@ -21,6 +21,13 @@ fn made_spill_dir(config: &SessionConfig) -> Option<std::path::PathBuf> {
         })
 }
 
+/// A session nothing holds any more no longer keeps its journal to itself.
+impl Drop for Session {
+    fn drop(&mut self) {
+        lock(&self.emitter.journal).release_lock();
+    }
+}
+
 impl Session {
     /// Whether this session can still use its creator's explicit permission envelope.
     pub fn has_permission_envelope(&self) -> bool {
@@ -103,8 +110,7 @@ impl Session {
             0
         };
         let replayed = previous.len();
-        let history = History::default();
-        history.lock().extend(previous);
+        let history = History::new(config.journal_path.clone(), previous);
         let controls = Arc::new(Controls::new(config.resume_policy.clone()));
         // Bring the status in line with the replayed history before anything new happens.
         for event in history.lock().iter() {
@@ -162,6 +168,7 @@ impl Session {
                 subagent_harnesses: options.subagent_harnesses,
                 authored: options.authored,
                 script: options.script,
+                script_confined: options.script_confined,
                 #[cfg(feature = "testing")]
                 read_gate: options.read_gate,
             },
@@ -259,6 +266,43 @@ impl Session {
         Ok(answer)
     }
 
+    /// Replaces the root agent's extra instructions ([`SessionConfig::instructions`]) from its
+    /// next turn boundary, without stopping the running turn. `old` is what the system message
+    /// holds for them now, up to anything added after it, which stays; `new` takes its place.
+    /// A later call replaces one still waiting.
+    ///
+    /// # Errors
+    ///
+    /// Once the session has ended.
+    pub fn set_instructions_from_next_turn(
+        &self,
+        old: String,
+        new: String,
+    ) -> Result<(), SessionClosed> {
+        self.controls.set_next_instructions(old, new);
+        // Wakes an idle loop; a running turn takes them when it ends.
+        self.commands
+            .send(Command::ApplyNextModel)
+            .map_err(|_| SessionClosed)
+    }
+
+    /// Stops this session writing its journal and releases it, so that another session can
+    /// continue from it while this one may still be held. Call it once the turn has ended.
+    pub fn close_journal(&self) {
+        lock(&self.emitter.journal).close();
+    }
+
+    /// Lifts the secret labels of the conversation and journals it. The caller has checked that
+    /// the user confirmed. Refused while a turn runs.
+    pub async fn declassify(&self) -> Result<(), String> {
+        const CLOSED: &str = "the session has ended";
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Declassify { reply })
+            .map_err(|_| CLOSED)?;
+        answer.await.map_err(|_| CLOSED)?
+    }
+
     /// Compacts the conversation now for the session's model: the last turns stay verbatim
     /// and older ones are summarised. Refused while a turn runs.
     pub async fn compact(&self) -> Result<ContextFit, SwitchError> {
@@ -328,6 +372,14 @@ impl Session {
         self.controls.status()
     }
 
+    /// Whether a model call of the session waits for a slot or for its model to load.
+    pub fn model_call_waits(&self) -> bool {
+        self.controls
+            .model_waits
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > 0
+    }
+
     /// Whether an agent of the session waits on a permission or a question, as opposed to
     /// `NeedsAttention` after a failed turn, which nobody needs to answer.
     pub fn is_asking(&self) -> bool {
@@ -374,6 +426,11 @@ impl Session {
     /// and it never changes the permission mode.
     pub fn set_turn_priority(&self, priority: TurnPriority) {
         self.controls.set_turn_priority(priority);
+    }
+
+    /// Sets the journal's active segment aside whenever it holds `bytes`.
+    pub fn rotate_journal(&self, bytes: u64) {
+        self.emitter.rotate_journal(bytes);
     }
 
     /// Installs what lets the session's unattended turns give way. For the daemon only.
@@ -539,7 +596,7 @@ impl Session {
 
     /// How the session's calls are approved beside the rules.
     pub fn permission_mode(&self) -> PermissionMode {
-        self.workspace.permissions().mode()
+        self.workspace.permissions().stored_mode()
     }
 
     /// Changes the session's permission mode from every agent's next call on, also while a
@@ -602,7 +659,7 @@ impl Session {
     /// Every event so far plus a receiver for the rest, with no gap or overlap between them.
     pub fn subscribe_with_history(&self) -> (Vec<AgentEvent>, broadcast::Receiver<AgentEvent>) {
         let history = self.history.lock();
-        (history.clone(), self.events.subscribe())
+        (history.whole(), self.events.subscribe())
     }
 
     /// Sends a message the daemon or an agent wrote (a brief, a suggestion, a wake-up) to the
@@ -907,6 +964,27 @@ impl Session {
         self.respond(request_id, decision)
     }
 
+    /// Answers a `plan_review_requested`: the user's own call. False when no review with the
+    /// id waits. An edited `plan` replaces the agent's; `comment` says what to change.
+    pub fn respond_plan_review(
+        &self,
+        request_id: u64,
+        approved: bool,
+        plan: Option<String>,
+        comment: Option<String>,
+    ) -> bool {
+        self.shared.0.get().is_some_and(|shared| {
+            shared.plan_reviews.resolve(
+                request_id,
+                crate::plan_review::PlanAnswer {
+                    approved,
+                    plan,
+                    comment,
+                },
+            )
+        })
+    }
+
     /// Whether the permission request still waits for an answer. Its events stay in the history
     /// after it was answered or taken back, and through a move or a restart, so the history alone
     /// does not say.
@@ -932,13 +1010,16 @@ impl Session {
     /// waits for one to it. A request this run raised is never one of these, whatever its id.
     pub fn asked_before_start(&self, request_id: u64) -> bool {
         request_id <= self.requests_before
-            && !self.history.lock()[self.replayed..].iter().any(|event| {
+            && !{
+                let history = self.history.lock();
+                history[history.position(self.replayed)..].iter().any(|event| {
                 matches!(
                     &event.event,
                     SessionEvent::PermissionRequested { request_id: id, .. }
                     | SessionEvent::QuestionsAsked { request_id: id, .. } if *id == request_id
                 )
             })
+            }
     }
 
     /// Starts a tool call for an outside caller (the MCP bridge) and returns its id at once;

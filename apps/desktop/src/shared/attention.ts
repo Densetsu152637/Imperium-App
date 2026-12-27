@@ -51,6 +51,8 @@ export function sessionNotice(sessionId: string, name: string, agentId: string, 
   switch (event.type) {
     case "permission_requested":
       return { kind: "approval", sessionId, title: `${name} needs approval`, body: event.summary || event.tool };
+    case "plan_review_requested":
+      return { kind: "approval", sessionId, title: `${name} has a plan to review`, body: event.plan.slice(0, 200) };
     case "questions_asked":
       return { kind: "approval", sessionId, title: `${name} has a question`, body: event.questions[0]?.question ?? "" };
     case "turn_completed":

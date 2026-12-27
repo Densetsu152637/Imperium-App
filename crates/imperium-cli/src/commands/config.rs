@@ -8,6 +8,8 @@ use imperium_config::Paths;
 
 use crate::{changes, settings};
 
+mod sharing;
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum ConfigCommand {
     /// Show a setting's effective value and which layer set it.
@@ -62,11 +64,11 @@ pub(crate) fn run(command: ConfigCommand) -> anyhow::Result<()> {
         ConfigCommand::Unset { key } => settings::unset(&key),
         ConfigCommand::Changes => changes::list(),
         ConfigCommand::Undo { id } => changes::undo(id),
-        ConfigCommand::Export { .. }
-        | ConfigCommand::Import { .. }
-        | ConfigCommand::Proposals
-        | ConfigCommand::Accept { .. }
-        | ConfigCommand::Decline { .. } => super::not_available("config"),
+        ConfigCommand::Export { output } => sharing::export(output),
+        ConfigCommand::Import { file } => sharing::import(&file),
+        ConfigCommand::Proposals => sharing::proposals(),
+        ConfigCommand::Accept { id } => sharing::accept(id),
+        ConfigCommand::Decline { id } => sharing::decline(id),
     }
 }
 

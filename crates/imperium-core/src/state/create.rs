@@ -13,6 +13,10 @@ pub(super) struct EarlyHarness {
     pub notice: Option<String>,
 }
 
+/// Why a run with the `code_mode` flag has no `run_script`.
+const MISSING_WORKER: &str = "code mode is unavailable: the worker imperium-script is not \
+                              installed beside the daemon (IMPERIUM_SCRIPT_WORKER names it)";
+
 impl EarlyHarness {
     pub(super) fn new(
         spec: String,
@@ -331,6 +335,26 @@ impl DaemonState {
     /// tools) starts in with `settings` (an environment's narrowed ones): `default`, never the
     /// user's own `permissions.mode` (plan would stall it), but a stricter mode the
     /// environment's own file asked for.
+    /// The permission mode and effort a session's record holds.
+    pub(crate) fn recorded_run_settings(
+        &self,
+        session_id: &str,
+    ) -> (
+        Option<imperium_api::PermissionMode>,
+        Option<imperium_api::Effort>,
+    ) {
+        let meta: serde_json::Value = std::fs::read_to_string(self.meta_path(session_id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        (
+            meta["permission_mode"]
+                .as_str()
+                .and_then(|m| m.parse().ok()),
+            meta["effort"].as_str().and_then(|e| e.parse().ok()),
+        )
+    }
+
     pub(crate) fn unattended_mode(&self, settings: &Settings) -> imperium_api::PermissionMode {
         let strictness = |mode: imperium_api::PermissionMode| {
             imperium_api::PermissionMode::ALL
@@ -401,14 +425,17 @@ impl DaemonState {
         if let Err(stop) = crate::budgets::check(self, session.id(), false) {
             return (false, stop.message, session_id);
         }
-        if session.send(prompt).is_err() {
+        if session.send(prompt.clone()).is_err() {
             return (
                 false,
                 "the session closed before it started".into(),
                 session_id,
             );
         }
-        match self.wait_for_turn(&session, events, timeout).await {
+        match self
+            .wait_for_sent(&session, events, timeout, Some(&prompt), false)
+            .await
+        {
             Ok(reply) => (true, reply, session_id),
             Err(message) => (false, message, session_id),
         }
@@ -420,15 +447,52 @@ impl DaemonState {
     pub async fn wait_for_turn(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        mut events: broadcast::Receiver<AgentEvent>,
+        events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
     ) -> Result<String, String> {
+        self.wait_for_sent(session, events, timeout, None, false)
+            .await
+    }
+
+    /// [`Self::wait_for_turn`] for the turn answering `sent`, which is read back from the
+    /// history when events were lost. With `last_only` the reply is only what was written after
+    /// the turn's last tool call.
+    pub(crate) async fn wait_for_sent(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        mut events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+        sent: Option<&str>,
+        last_only: bool,
+    ) -> Result<String, String> {
         let mut reply = String::new();
+        let every = crate::turn_watch::RECONCILE_EVERY;
+        let mut look = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         let turn = async {
             loop {
-                let event = match events.recv().await {
+                let received = tokio::select! {
+                    received = events.recv() => received,
+                    _ = look.tick() => Err(broadcast::error::RecvError::Lagged(0)),
+                };
+                let event = match received {
                     Ok(event) => event,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let Some(sent) = sent else { continue };
+                        let (history, fresh) = session.subscribe_with_history();
+                        let Some(found) = crate::turn_watch::read_turn(&history, |t| t == sent)
+                        else {
+                            continue;
+                        };
+                        events = fresh;
+                        reply = if last_only { found.last } else { found.reply };
+                        if let Some(end) = found.end {
+                            return end;
+                        }
+                        for ask in found.asks {
+                            self.answer_missed(session, ask);
+                        }
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => {
                         return Err("the session ended".to_string());
                     }
@@ -448,6 +512,7 @@ impl DaemonState {
                         questions,
                     } => answer_with_recommendations(session, request_id, &questions),
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
+                    SessionEvent::ToolStarted { .. } if root && last_only => reply.clear(),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
                     SessionEvent::TurnFailed { message, .. } if root => return Err(message),
                     _ => {}
@@ -471,6 +536,26 @@ impl DaemonState {
                 "timed out after {} s (an approval may be waiting)",
                 timeout.as_secs()
             )),
+        }
+    }
+
+    /// Handles a permission request or question found in the history, when it still waits.
+    pub(crate) fn answer_missed(self: &Arc<Self>, session: &Arc<Session>, ask: AgentEvent) {
+        match ask.event {
+            SessionEvent::PermissionRequested {
+                request_id,
+                tool,
+                summary,
+                ..
+            } if session.request_pending(request_id) => {
+                self.bridge_permission(session, &ask.agent_id, request_id, &tool, summary)
+            }
+            // An answered question refuses a second answer by itself.
+            SessionEvent::QuestionsAsked {
+                request_id,
+                questions,
+            } => answer_with_recommendations(session, request_id, &questions),
+            _ => {}
         }
     }
 
@@ -516,6 +601,9 @@ impl DaemonState {
         tool: &str,
         summary: String,
     ) {
+        if !crate::turn_watch::first_bridge(session, request_id) {
+            return;
+        }
         // The approvals list can be answered from more places than a session can, and this yes is
         // the user's own, given in the session (`session.respond`).
         if tool == imperium_engine::FLAGGED_CLASSIFIER_REQUEST {
@@ -838,6 +926,14 @@ impl DaemonState {
         // A mode the user turned off since (a resumed session, a saved default) is `default`.
         let permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
+        // `plan.approval = "review"`: writes are refused until the user approves a plan. A
+        // session nobody watches has nobody to ask, and is left as it was.
+        if settings.plan.approval == imperium_config::PlanApproval::Review
+            && !unattended
+            && eval.is_none()
+        {
+            workspace.permissions().plan_gate().require_plan_review();
+        }
         if options.capped {
             workspace.permissions().cap_for_life();
         }
@@ -1245,6 +1341,33 @@ impl DaemonState {
         let attended = eval
             .as_ref()
             .map_or_else(|| session_attended(&options), |eval| eval.flags.attended);
+        // For both kinds, a runner exists only when code mode is on or `auto` and the worker
+        // is installed beside the daemon.
+        let script = match &eval {
+            // A run takes code mode from its own flag, never the user's setting.
+            Some(eval) => {
+                let harness = imperium_config::HarnessSettings {
+                    code_mode: eval.flags.code_mode,
+                    script_workers: self.settings().harness.script_workers,
+                    ..imperium_config::HarnessSettings::default()
+                };
+                let runner =
+                    crate::code_mode::runner(&self.paths, &self.workspaces_root(), &harness);
+                if runner.is_none() && harness.code_mode != imperium_config::HarnessMode::Off {
+                    // Never run elsewhere: `on` is refused, `auto` goes without.
+                    if harness.code_mode == imperium_config::HarnessMode::On {
+                        return Err(CreateError::Start(MISSING_WORKER.to_string()));
+                    }
+                    eval.run.warn(MISSING_WORKER);
+                }
+                runner
+            }
+            None => crate::code_mode::runner(
+                &self.paths,
+                &self.workspaces_root(),
+                &self.settings().harness,
+            ),
+        };
         let eval_flags = eval.as_ref().map(|eval| eval.flags.clone());
         // A run's Ratio harness: only when the user's own
         // configuration turns `ratio.enabled` on and the environment's does not turn it off.
@@ -1394,6 +1517,9 @@ impl DaemonState {
             }),
         });
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // Off unless the user turns it on: only a persistent agent's journal grows without end.
+        let rotate = options.persistent
+            && std::env::var("IMPERIUM_JOURNAL_ROTATION").is_ok_and(|value| value == "1");
         let scheduled = options.schedule.is_some();
         let session = Session::spawn_with(
             SessionConfig {
@@ -1472,6 +1598,9 @@ impl DaemonState {
                         // outside the project, so a read-only session may write it (under the policy).
                         store: Store::new(self.paths.data_dir()),
                         settings: self.settings().memory.clone(),
+                        embedder: self.embedder().map(|embedder| {
+                            embedder as std::sync::Arc<dyn imperium_memory::retrieval::Embedder>
+                        }),
                         // Looked up on each use, so it follows the working folders when they move.
                         environment: placement
                             .environment_id
@@ -1526,6 +1655,10 @@ impl DaemonState {
                         result_spill: flags.result_spill,
                         clear_stale_results: flags.clear_stale_results,
                         parallel_reads: flags.parallel_reads,
+                        code_mode: flags.code_mode,
+                        script_calls: flags.script_calls,
+                        script_exec_secs: flags.script_exec_secs,
+                        script_output_chars: flags.script_output_chars,
                         ..imperium_config::HarnessSettings::default()
                     },
                     None => self.settings().harness.clone(),
@@ -1604,22 +1737,18 @@ impl DaemonState {
                             &self.settings().endpoints,
                         ),
                     }),
-                // An evaluation session is given no runner (code mode there waits for the
-                // throwaway sandbox); for the rest, a runner exists only when code mode is on or
-                // `auto` and the worker is installed beside the daemon.
-                script: match &eval {
-                    Some(_) => None,
-                    None => crate::code_mode::runner(
-                        &self.paths,
-                        &self.workspaces_root(),
-                        &self.settings().harness,
-                    ),
-                },
+                script,
+                // The worker is OS-confined and each of its calls goes through dispatch, so a
+                // run's programs start although its workspace starts no process here.
+                script_confined: eval.is_some(),
                 // `read_gate` exists only with the engine's `testing` feature.
                 ..imperium_engine::SessionOptions::default()
             },
         )
         .map_err(|error| CreateError::Start(error.to_string()))?;
+        if rotate {
+            session.rotate_journal(imperium_engine::SEGMENT_BYTES);
+        }
         // The folders' identities are recorded now (a resumed session keeps the ones it had).
         let root_ids = if eval.is_none() {
             self.files()

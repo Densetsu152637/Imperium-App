@@ -7,9 +7,10 @@ import type { PermissionDecision, PermissionRule, Plan, Question } from "@imperi
 import { describeRule } from "../components/PermissionsEditor";
 import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
-import { describeOutcome, formatCost, formatCount, type Entry } from "@imperium/client";
+import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry } from "@imperium/client";
 import { SentAttachments } from "../components/AttachmentChips";
 import { COMMENT_TARGET } from "./CommentLayer";
+import { PlanReviewView } from "./PlanReview";
 import { TranscriptMarkdown } from "./FileLink";
 import { steeredLabel } from "../sessions/queue";
 import { ModelName } from "../components/ModelName";
@@ -148,6 +149,7 @@ function PermissionView({
   toolEffects?: ToolEffects;
 }) {
   const { requestId, agentId } = entry;
+  const { headline, body } = splitSummary(entry.summary);
   return (
     <ApprovalCard
       label="Permission request"
@@ -160,9 +162,10 @@ function PermissionView({
       }
       summary={
         <>
-          Allow <strong>{entry.summary}</strong>?
+          Allow <strong>{headline}</strong>?
         </>
       }
+      command={body}
       scope={entry.answered ? undefined : toolEffectsScope(agentEffects(agentId, toolEffects))}
       always={alwaysChoices(entry, capped, onRespond, onAlwaysAllow)}
       answered={entry.answered ? cardOutcome(entry) : null}
@@ -264,6 +267,8 @@ export function EntryView({
       return (
         <PermissionView entry={entry} capped={capped} onRespond={onRespond} onAlwaysAllow={onAlwaysAllow} agentName={agentName} toolEffects={toolEffects} />
       );
+    case "plan_review":
+      return <PlanReviewView entry={entry} />;
     case "questions":
       return <QuestionsView entry={entry} onAnswer={onAnswer} />;
     case "turn":
@@ -278,6 +283,19 @@ export function EntryView({
         <Notice tone="danger" title="Turn failed" className="entry-notice">
           {entry.message}
         </Notice>
+      );
+    case "harness":
+      return (
+        <details className="message">
+          <summary>
+            Harness {escapeHidden(entry.name)} v{entry.version} written by the model
+          </summary>
+          <p>{escapeHidden(entry.description)}</p>
+          {entry.diagnostics.length > 0 && <pre className="approval-card-command">{escapeHidden(entry.diagnostics.join("\n"))}</pre>}
+          <pre className="approval-card-command" tabIndex={0}>
+            {escapeHidden(entry.source)}
+          </pre>
+        </details>
       );
     case "notice":
       return (

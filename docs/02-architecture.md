@@ -645,6 +645,17 @@ get through. `imperium session export` does not use this pass: it is verbatim an
 Each finding has an id, the same for the same text anywhere in the session. A finding that only
 looks like a secret (`heuristic`) can be kept by that id; naming a `certain` one fails the call.
 
+### Importing a bundle
+
+`session.import` (`imperium session import <file> [--searchable]`) stores a `.imperium-session`
+file as a new, archived, read-only session. Only the user's own process may call it. The file is
+checked in full before anything is written: its ZIP records and names (no links, no traversal or
+reserved names, no two names that differ only in case), the manifest's list, sizes and hashes,
+the format's major version, and a limit on what each entry and the whole may unpack to. Nothing
+in the bundle sets a folder, environment, harness or permission mode. The session cannot be sent
+to, unarchived or branched, is not resumed, and is left out of search unless `--searchable` was
+given. Signatures are not checked yet: every import is labelled unsigned.
+
 ### Session bundles
 
 `session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP

@@ -95,6 +95,8 @@ pub(crate) struct Shared {
     pub artefacts: Artefacts,
     /// Pending `ask_user` batches.
     pub questions: QuestionBroker,
+    /// Plan reviews that wait for the user.
+    pub plan_reviews: crate::plan_review::PlanBroker,
     /// Limits how many chunk subagents of `delegate_chunks` run at once.
     pub chunk_gate: Arc<Semaphore>,
     /// Chunk agents started so far, across all `delegate_chunks` calls.
@@ -127,6 +129,8 @@ pub(crate) struct Shared {
     pub(crate) authored: Option<crate::ratio::AuthoredStore>,
     /// Starts the programs of `run_script`; `None` when code mode is not available.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
+    /// See [`super::SessionOptions::script_confined`].
+    pub script_confined: bool,
     /// Held by every read of a parallel run before it reads (tests only).
     #[cfg(feature = "testing")]
     pub read_gate: Option<Arc<dyn crate::ReadGate>>,
@@ -492,10 +496,23 @@ impl Shared {
         let mut block = String::new();
         let mut names = Vec::new();
         // A private entry is read only when it is asked for by name.
-        let found = memory.store.search(text, 5).into_iter();
-        for entry in found.filter(|entry| !entry.private) {
+        let mut pool = memory.store.current();
+        pool.retain(|entry| !entry.private);
+        // A conversation that may read secrets is not sent to the embedding model.
+        let send = self.workspace.permissions().secrecy().is_none();
+        let mut found: Vec<_> = memory
+            .retrieve(&pool, text, 5, send)
+            .into_iter()
+            .map(|entry| (memory.missing(&entry, &self.workspace), entry))
+            .collect();
+        // What may be out of date ranks below what is not.
+        found.sort_by_key(|(missing, _)| missing.is_some());
+        for (missing, entry) in found {
+            let mark = missing.map_or_else(String::new, |missing| {
+                format!(" (may be out of date: {})", defuse_harness_tags(&missing))
+            });
             let item = format!(
-                "## {} ({})\n{}\n\n",
+                "## {} ({}){mark}\n{}\n\n",
                 defuse_harness_tags(&entry.name),
                 entry.scope.as_str(),
                 defuse_harness_tags(&entry.body)

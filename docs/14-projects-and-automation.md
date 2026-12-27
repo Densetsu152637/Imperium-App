@@ -57,6 +57,39 @@ environment has that folder first, which sends `session.create` `temporary_envir
 in `environments.json`, and `environments.list` shows the flag so a client can hide or badge it
 (protocol 0.110).
 
+**An agent's own settings.** A persistent agent keeps a model, permission mode and effort of its
+own, passed at every start; without one it follows the global setting (`follow` in
+`environments.agent_update`). Only the user sets them, there or in the agent's own session. Once,
+for agents saved before this, a value in the agent's conversation that differs from the global
+setting is kept and said in a notice. A recorded model that is gone is replaced by the default only
+when both are local or both hosted; otherwise the agent does not start and says why.
+
+**What an environment owns.** The worktrees its sessions are given are recorded as its own
+(`environments-owned.json`). `environments.delete` removes them with the environment, and
+`environments.delete_preview` (the user's own call) lists what would be removed and kept. A
+worktree with uncommitted or untracked changes, a populated submodule or commits on no remote
+branch is refused until the call keeps it (`keep`) or removes it anyway (`force`). A branch is
+deleted only with `git branch -d` once merged into the branch it was made from. A running session
+in an owned worktree, or a failed removal, leaves the environment in place. Temporary folders are
+removed only when empty. A temporary environment's automatic deletion keeps, and logs, anything
+holding work or ignored files.
+
+**Creating an owned worktree.** `environments.create_worktree` (`repository`, `branch`, and
+optionally `base`, `id` or `session_id`) is called by the daemon's MCP server
+([`create_worktree`](20-claude-harness.md#environments-and-session-files)). It asks nothing, so
+only a process of the user's own on the local socket may call it. The repository must be one an
+environment folder is or contains. The daemon derives the path, never the caller: the
+environment's `worktree_dir`, else the user's `worktrees.location` (the cascade is environment,
+then user settings; project and environment `config.toml` files cannot set it). It is refused when
+`worktrees.mode` is `off`, when neither `worktree_dir` nor `worktrees.location` (or
+`sessions.worktree_dir`) is set explicitly, when an `environment_add_folder` deny rule or the
+protected-folder list covers the path (the daemon's own `<data>/worktrees` excepted), when a link
+or junction stands on the way, and at `worktrees.max_worktrees` or `worktrees.max_disk_gb`. An
+existing branch is checked out, and one checked out elsewhere is refused. The worktree becomes a
+folder of that environment (no new environment) and is recorded as owned; a branch that existed
+before is not recorded, so deleting the environment keeps it. A running session does not gain
+the folder; sessions started afterwards do.
+
 The daemon deletes a temporary environment when no session in it is left that is neither archived
 nor deleted: when its last session is archived (`session.control` `archive`, the harness's
 `end_session`, the idle auto-archive) or deleted, and, for a daemon that ended first, once at
@@ -126,8 +159,13 @@ time, however long ago it was used: its session id is kept with the agent, outsi
 starts with the conversation over the model's context budget, older turns are summarised first (the
 same compaction as `/compact`), so it can run for days. Deleting an agent stops its session and
 archives it, so its history is listed with the other archived sessions. Changing an agent's name or
-role restarts it with the same conversation; changing the environment's runtime restarts all of
-them; saving an agent with the same name and role restarts nothing, and a restart keeps the
+role restarts it with the same conversation; while a turn runs, the turn goes on and the new name
+and role apply from the next one, without a restart. Changing the environment's runtime restarts all
+of them. A restart during a turn cancels the turn and answers at once: the new session starts when
+the old one has ended, so there are never two. A turn that has not ended after 30 seconds leaves the
+agent stopped with a `start_error` saying so; once it has ended, the next change to the environment's
+agents starts it. A running session holds a lock on `<session>.jsonl.lock`, so no other session
+can write the same journal; saving an agent with the same name and role restarts nothing, and a restart keeps the
 agent's limits and the reports of the sessions it already started. Deleting the environment stops
 them too. Agents have no pet in the nursery. The environment's `Memory.md` ([17](17-memory.md#environment-memory-implemented)), where project memory lives too, is
 shared by all its agents, so each agent is told to begin the names of the entries it saves with its own
@@ -282,13 +320,16 @@ What an agent with initiative does, and when:
   written its journal in the last `initiative.idle_min` (10) minutes, and they have not talked to
   *any* persistent agent of the environment in that time. Otherwise it waits for the next look. If
   the user becomes active while a review runs, the daemon stops waiting for it (the review is
-  read-only and finishes on its own; a message to the agent waits behind it). A review that takes
-  longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile, **stops the
-  agent**; the agent stays paused until you resume it, in plan mode with its restricted tools until
-  its turn ends, and `initiative.get` shows it as *paused: the review was stopped*, not as
-  reviewing. A review does not start while that turn is open. A review in flight is written to
-  `initiative.json` (the session it runs on), so a daemon restart while the agent is stopped
-  brings the agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
+  read-only and finishes on its own; a message to the agent waits behind it). A review that has
+  been at work longer than `initiative.review_timeout_s`, or whose agent is turned off meanwhile,
+  is **cancelled**: its turn ends, the subagents it started are cancelled, and only then are plan
+  mode and the restricted tools lifted. The agent stays usable without a resume. Time at work
+  leaves out sleep, approvals, questions, pauses and waits for a local model. A review still queued
+  at its deadline is taken out of the queue. A timeout sends one *review failed* notice for a run
+  of them; from the second in a row the interval doubles each time, up to 24 h, until a review
+  succeeds. A review you stop yourself stays restricted until its turn ends; a review in flight is
+  written to `initiative.json` (the session it runs on), so a daemon restart meanwhile brings the
+  agent back in plan mode with the review's tools, until its next turn ends. A failed review waits out its
   interval. A budget that is used up (turn-start check, and the per-call gate while it works)
   stops it like any turn; one that asks first is not asked on the schedule, and a person's
   **Review now** (`initiative.review`) reports it to them. **Review now** skips the interval,
@@ -366,7 +407,7 @@ What an agent with initiative does, and when:
   that id, however long the agent is busy, stopped or paused first and whatever the user queued
   before it. It never reads the report's text, so a report cannot be used to start more or to get
   past the restriction. A session that runs past
-  the hour the agent waits for it is stopped, not left running unaccounted for. Every session
+  an hour of work (counted as for a review) has its turn cancelled and is stopped, not left running unaccounted for. Every session
   it starts is tagged (`started_by` in `session.list`: the agent, the environment, `kind`
   `initiative`, the reason and the source), shown in the desktop as a note on the session and in
   its tooltip, and announced to the user as an `initiative.notice` of kind `started` with an OS

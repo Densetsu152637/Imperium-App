@@ -67,7 +67,10 @@ pub(crate) fn memory_search_spec() -> ToolSpec {
             .into(),
         parameters: json!({"type": "object", "properties": {
             "query": {"type": "string"},
-            "scope": {"type": "string", "enum": ["all", "global", "environment"], "description": "Where to look; all when left out"}
+            "scope": {"type": "string", "enum": ["all", "global", "environment"], "description": "Where to look; all when left out"},
+            "as_of": {"type": "string", "description": "YYYY-MM-DD: what held on that day, outdated entries marked"},
+            "since": {"type": "string", "description": "YYYY-MM-DD: saved on or after"},
+            "until": {"type": "string", "description": "YYYY-MM-DD: saved on or before"}
         }, "required": ["query"]}),
     }
 }
@@ -92,7 +95,11 @@ pub(crate) fn memory_remember_spec() -> ToolSpec {
             "description": {"type": "string", "description": "One line, used to decide relevance"},
             "type": {"type": "string", "enum": ["user", "feedback", "project", "reference", "lesson"]},
             "scope": {"type": "string", "enum": ["global", "environment"], "description": "environment writes this environment's Memory.md (what holds only here, including its projects); global holds for the user everywhere"},
-            "body": {"type": "string", "description": "The fact; for feedback, include why and how to apply it"}
+            "body": {"type": "string", "description": "The fact; for feedback, include why and how to apply it"},
+            "links": {"type": "array", "items": {"type": "string"}, "description": "\"<kind> <target>\"; kind: supersedes, contradicts, depends-on, applies-to (path or glob), derived-from (session <id>#<event>), related"},
+            "valid_until": {"type": "string", "description": "YYYY-MM-DD, the last day this holds"},
+            "keywords": {"type": "array", "items": {"type": "string"}, "description": "Short words to find it by"},
+            "on_duplicate": {"type": "string", "description": "For a new entry like a saved one: \"new\", or \"supersedes:<name>\""}
         }, "required": ["name", "description", "type", "scope", "body"]}),
     }
 }

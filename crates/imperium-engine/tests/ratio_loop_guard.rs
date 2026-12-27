@@ -23,7 +23,7 @@ use imperium_engine::ratio::{Harness, Keys, MemoryJournal, Program, compile};
 use imperium_engine::{LoopGuardConfig, ResolvedModel, Session, SessionConfig, SessionOptions};
 use imperium_models::Endpoint;
 use imperium_policy::permissions::{Permissions, SharedRules};
-use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent, TurnFailReason};
 use imperium_tools::Workspace;
 use ratio::frame::Card;
 use ratio::{MemoryRegistry, PackageId, RelPath, Source};
@@ -122,6 +122,8 @@ pub harness turn(turn: Turn) -> Reply
 struct Seen {
     /// The turn's failure message, when it failed.
     failed: Option<String>,
+    /// The reason the failure event gave.
+    reason: Option<TurnFailReason>,
     /// What the model was sent, request by request.
     bodies: Vec<Value>,
     /// The arguments of each call that started, as the session's events show them.
@@ -344,6 +346,7 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
     let mut events = session.subscribe();
     session.send(message).unwrap();
     let (mut failed, mut started, mut asked) = (None, Vec::new(), false);
+    let mut reason = None;
     loop {
         let event = tokio::time::timeout(Duration::from_secs(60), events.recv())
             .await
@@ -353,8 +356,13 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
             continue;
         }
         match event.event {
-            SessionEvent::TurnFailed { message, .. } => {
+            SessionEvent::TurnFailed {
+                message,
+                reason: why,
+                ..
+            } => {
                 failed = Some(message);
+                reason = why;
                 break;
             }
             SessionEvent::TurnCompleted { .. } => break,
@@ -370,6 +378,7 @@ async fn run_turn(script: Arc<Script>, setup: Setup) -> Seen {
     session.stop();
     Seen {
         failed,
+        reason,
         bodies,
         started,
         asked,
@@ -934,4 +943,22 @@ async fn an_unknown_tool_in_a_limited_frame_gets_the_native_loops_answer() {
     let (_, result) = seen.first_call();
     assert!(result.contains("permission mode"), "{result}");
     assert_eq!(seen.files.len(), 1, "{:?}", seen.files);
+}
+
+/// A message larger than the window has nothing to give way: nothing is sent, and the turn says
+/// why it failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_too_large_for_the_window_fails_as_context_blocked() {
+    let setup = Setup {
+        message: "a long task text ".repeat(20_000),
+        ..Setup::default()
+    };
+    let seen = run_turn(say_once("never".into()), setup).await;
+    assert_eq!(
+        seen.reason,
+        Some(TurnFailReason::ContextBlocked),
+        "{:?}",
+        seen.failed
+    );
+    assert!(seen.bodies.is_empty());
 }

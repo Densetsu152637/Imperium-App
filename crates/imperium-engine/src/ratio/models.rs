@@ -361,6 +361,8 @@ pub(super) struct StreamRequest {
     pub(super) context: Option<super::accounting::RequestContext>,
     /// A `model.chat`'s: what a second request after an empty answer is checked against.
     pub(super) ask_again: Option<super::call::AskAgain>,
+    /// The loop watch of `model.generate_watched`, fed the reasoning as it streams.
+    pub(super) loop_watch: Option<::ratio::host::LoopWatch>,
 }
 
 impl StreamRequest {
@@ -414,6 +416,21 @@ pub(super) struct Extras {
     pub(super) tool_calls: Vec<ApiToolCall>,
     /// The prompt's size as the provider reported it, when the request went out as it was given.
     pub(super) prompt: Option<u64>,
+    /// The loop the call's watch reported.
+    pub(super) loop_signal: Option<::ratio::host::LoopSignal>,
+    /// The server refused the prompt as larger than its context.
+    pub(super) overflow: Option<Overflow>,
+}
+
+/// What a context-overflow refusal said.
+#[derive(Debug)]
+pub(super) struct Overflow {
+    /// The window the server reported.
+    pub(super) limit: Option<u64>,
+    /// The prompt's size as it counted it.
+    pub(super) prompt: Option<u64>,
+    /// What the refused call was charged.
+    pub(super) usage: Usage,
 }
 
 /// The stream [`super::RatioHost`] gives Ratio: the chat client's stream, run on Imperium's

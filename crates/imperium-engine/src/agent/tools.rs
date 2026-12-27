@@ -113,13 +113,28 @@ impl Agent {
     /// plugins' tools join from the call after their activation.
     pub(super) fn offered_tools(&self) -> (Vec<ToolSpec>, Vec<(Category, String)>) {
         self.enforce_lock();
-        let (mut specs, mut groups) = self.tool_offered();
+        let (mut specs, mut groups): (Vec<_>, Vec<_>) = {
+            let (specs, groups) = self.tool_offered();
+            specs
+                .into_iter()
+                .zip(groups)
+                .filter(|(spec, _)| !self.profile_hides(&spec.name))
+                .unzip()
+        };
         // Offered whatever narrows the other tools (it only delivers the report), and ahead of
         // the outside tools, whose list may grow.
         if let Some(tool) = self.report_tool() {
-            let at = groups
+            // With loading on, loaded tools follow the loaders: the report tool stays before
+            // them, so loading one leaves the prefix as it was.
+            let at = specs
                 .iter()
-                .position(|group| *group != Category::ToolsBuiltin)
+                .position(|spec| spec.name == super::CALL_TOOL)
+                .map(|index| index + 1)
+                .or_else(|| {
+                    groups
+                        .iter()
+                        .position(|group| *group != Category::ToolsBuiltin)
+                })
                 .unwrap_or(groups.len());
             specs.insert(at, tool);
             groups.insert(at, Category::ToolsBuiltin);
@@ -150,18 +165,19 @@ impl Agent {
     pub(super) fn build_universe(&self, listed: bool) -> (Vec<ToolSpec>, Vec<Category>) {
         let (specs, groups) = self.universe_before_edits(listed);
         // A variant's dropped tools leave the root's universe (and so its list and searches).
-        let Some(editing) = self
+        let editing = self
             .shared
             .tool_edits
             .as_ref()
-            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty())
-        else {
-            return (specs, groups);
-        };
+            .filter(|editing| self.id == ROOT_AGENT && !editing.drops().is_empty());
+        // So do the tools the profile hides.
         specs
             .into_iter()
             .zip(groups)
-            .filter(|(spec, _)| !editing.dropped(&spec.name))
+            .filter(|(spec, _)| {
+                !editing.is_some_and(|editing| editing.dropped(&spec.name))
+                    && !self.profile_hides(&spec.name)
+            })
             .unzip()
     }
 
@@ -260,6 +276,9 @@ impl Agent {
                 tools.push(keep_as_knowledge_spec());
             }
             tools.extend([delegate_chunks_spec(), ask_user_spec()]);
+            if self.workspace.permissions().plan_gate().plan_review() {
+                tools.push(crate::plan_review::submit_plan_spec());
+            }
             if self.harness_on(self.shared.harness.clarify) {
                 tools.push(request_clarification_spec());
             }
@@ -1358,7 +1377,8 @@ impl Agent {
         let summary = self.annotate(check.summary.clone());
         if check.command.is_some() {
             self.shared.activity.note_command();
-        } else if !provider.read_only(name) {
+        } else if provider.server_of(name).is_some() || !provider.read_only(name) {
+            // An MCP server's own word that a tool only reads changes no bookkeeping.
             self.shared.activity.note_provider();
         }
         // A call that runs a command is judged as `run_command` on that command.
@@ -1400,6 +1420,9 @@ impl Agent {
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
+        }
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
         }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
@@ -1718,6 +1741,16 @@ impl Agent {
                     Access::Write => CallKind::Edit,
                     Access::Execute => CallKind::Execute,
                 };
+                if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+                    &invocation
+                {
+                    // A frame's path limits hold for the source too.
+                    let from = self.workspace.rule_target(source);
+                    let verdict = decide_scope(&scope, name, kind, &from);
+                    if !matches!(verdict, ScopeVerdict::Within) {
+                        return verdict;
+                    }
+                }
                 (kind, self.target_of(&invocation))
             }
             // Any other tool asks unless it only reads or plans, here.
@@ -1988,6 +2021,9 @@ impl Agent {
         if let Some(why) = self.host_tool_refusal(name, tool) {
             return refuse(DeniedBy::Profile, &why);
         }
+        if let Some(why) = self.profile_refusal(name, &call.function.arguments) {
+            return refuse(DeniedBy::Profile, &why);
+        }
         if let Some(questions) = tool.questions() {
             return self.ask_for_host(call, questions).await;
         }
@@ -2097,6 +2133,19 @@ impl Agent {
             Refusal::Protected | Refusal::Configuration | Refusal::SubagentPush => DeniedBy::Floor,
             Refusal::SecretPath => DeniedBy::Unattended,
         };
+        // In plan review the way out of plan mode is a plan the user approves.
+        let text = if why == Refusal::Plan && self.workspace.permissions().plan_gate().plan_held() {
+            format!(
+                "{text} This session needs the user's approval of a plan first: {}",
+                if self.can_delegate {
+                    "call submit_plan with your plan."
+                } else {
+                    "report your plan to the agent that started you."
+                }
+            )
+        } else {
+            text
+        };
         self.denied(by, text)
     }
 
@@ -2135,6 +2184,9 @@ impl Agent {
     /// program's approval time running out.
     fn denied_approval(&self, call: &ToolCall, tool: &str, approval: &Approval) -> String {
         let text = self.denied(DeniedBy::User, self.denial_text(approval));
+        self.shared
+            .escalation
+            .note_declined(&self.id, tool, &call.function.arguments);
         self.tool_finished_as(
             call,
             tool,
@@ -2258,6 +2310,17 @@ impl Agent {
         };
         self.call_started.store(false, Ordering::SeqCst);
         self.call_args_failed.store(false, Ordering::SeqCst);
+        // A takeover never asks again for what the user declined, nor answers it for them.
+        if self.takeover.is_some()
+            && self.shared.escalation.was_declined(
+                &self.id,
+                &effective.function.name,
+                &effective.function.arguments,
+            )
+        {
+            let text = self.denied(DeniedBy::User, rejections::ALREADY_DENIED.into());
+            return self.tool_finished(call, &effective.function.name, false, text, None);
+        }
         // The rules on `call_tool` itself; the inner call meets those on its own tool.
         if proxied
             && let Some(denied) = self
@@ -2416,6 +2479,12 @@ impl Agent {
         if let Some(output) = self.answer_report_call(call, name, arguments) {
             return output;
         }
+        // The pinned profile's gate narrows ahead of every rule, hook and approval, whoever made
+        // the call: the model, a program, a harness or a rewrite.
+        if let Some(refusal) = self.profile_refusal(name, arguments) {
+            let refusal = self.denied(DeniedBy::Profile, refusal);
+            return self.tool_finished(call, name, false, refusal, None);
+        }
         // `tool_search` only reads the agent's own tool list, so neither a question's fork nor
         // an initiative review limits it (the tools it leads to are limited when they run).
         if name == TOOL_SEARCH && self.reactive() {
@@ -2474,6 +2543,11 @@ impl Agent {
             crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
             crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
             "ask_user" if self.can_delegate => AgentTool::AskUser,
+            crate::plan_review::SUBMIT_PLAN
+                if self.can_delegate && self.workspace.permissions().plan_gate().plan_review() =>
+            {
+                AgentTool::SubmitPlan
+            }
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
             {
@@ -2529,6 +2603,7 @@ impl Agent {
             AgentTool::WriteHarness => "store a harness",
             AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
+            AgentTool::SubmitPlan => "have the user review the plan",
             AgentTool::RequestClarification => "ask the user to clarify",
             AgentTool::UpdateState => "update the session state",
             AgentTool::LoadSkill => "load a skill",
@@ -2564,7 +2639,7 @@ impl Agent {
                 | AgentTool::MemoryRemember
                 | AgentTool::MemoryEdit
                 | AgentTool::MemoryForget
-        ) && !start_allowed
+        ) && (!start_allowed || self.workspace.permissions().plan_gate().plan_held())
             && self.workspace.permissions().mode() == PermissionMode::Plan
         {
             let text = self.refusal(Refusal::Plan, refused(Refusal::Plan, summary));
@@ -2638,14 +2713,16 @@ impl Agent {
             AgentTool::WriteHarness => self.write_harness(arguments),
             AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
+            AgentTool::SubmitPlan => self.submit_plan(arguments).await,
             AgentTool::RequestClarification => self.request_clarification(arguments).await,
             AgentTool::UpdateState => self.update_state(arguments),
             AgentTool::LoadSkill => self.load_skill(arguments),
             AgentTool::ActivatePlugin => self.activate_plugin(arguments).await,
             AgentTool::ContextLoad => self.context_load(arguments),
             AgentTool::StartSession => self.start_session(arguments).await,
-            AgentTool::MemorySearch => self.memory_search(arguments),
-            AgentTool::MemoryRead => self.memory_read(arguments),
+            AgentTool::MemorySearch | AgentTool::MemoryRead => {
+                self.memory_result(call, name, arguments)
+            }
             AgentTool::MemoryRemember => self.memory_remember(arguments).await,
             AgentTool::MemoryEdit => self.memory_edit(arguments).await,
             AgentTool::MemoryForget => self.memory_forget(arguments).await,
@@ -2677,6 +2754,23 @@ impl Agent {
         invocation: &Invocation,
         target: &Target,
     ) -> Result<(Decision, bool), Unrun> {
+        if let Invocation::MoveFile {
+            source,
+            destination,
+            ..
+        } = invocation
+        {
+            return self.move_check(name, source, destination);
+        }
+        if let Invocation::MoveText {
+            source,
+            target,
+            copy,
+            ..
+        } = invocation
+        {
+            return self.move_text_check(name, source, target, *copy);
+        }
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
         }
@@ -2821,9 +2915,14 @@ impl Agent {
                 });
                 AutoGate::Allowed
             } else {
+                // A move takes a file from one place too: the classifier does not settle it.
                 self.auto_gate(
                     decision,
-                    floored,
+                    floored
+                        || matches!(
+                            invocation,
+                            Invocation::MoveFile { .. } | Invocation::MoveText { .. }
+                        ),
                     tool,
                     &target,
                     tool,
@@ -2844,7 +2943,12 @@ impl Agent {
                         tool,
                         &target,
                         &gate.question(&summary),
-                        self.workspace.permissions().suggest_rules(tool, &target),
+                        // No rule saved for `move_file` would stop it asking.
+                        if matches!(invocation, Invocation::MoveFile { .. }) {
+                            Vec::new()
+                        } else {
+                            self.workspace.permissions().suggest_rules(tool, &target)
+                        },
                         sticky,
                         floored,
                         // The floor's own judgement, on the path as it resolves (`target`), not
@@ -2862,6 +2966,10 @@ impl Agent {
                 return self.denied_approval(call, &call.function.name, &approval);
             }
         }
+        // What the folder holds may have changed while the question waited.
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
+        }
         if invocation.access() == Access::Execute {
             self.shared.activity.note_command();
         }
@@ -2872,11 +2980,21 @@ impl Agent {
         let writes = invocation.access() == Access::Write;
         let readable = |agent: &Self| {
             let path = invocation.path();
-            writes && path.is_some_and(|path| agent.reads_unasked(path))
+            writes
+                && path.is_some_and(|path| agent.reads_unasked(path))
+                // The answer of `move_text` shows lines of the source too.
+                && match &invocation {
+                    Invocation::MoveText { source, .. } => agent.reads_unasked(source),
+                    _ => true,
+                }
         };
         let readable_before = readable(self);
         // A read that ran with the others of its step already has its output.
-        let (result, started) = self.read_result(call, &invocation, started).await;
+        let (result, started) = if matches!(invocation, Invocation::MoveText { .. }) {
+            (self.run_move_text(&invocation).await, started)
+        } else {
+            self.read_result(call, &invocation, started).await
+        };
         let result = self.unless_stopped(&invocation, result);
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2889,6 +3007,9 @@ impl Agent {
         } else {
             output
         };
+        if ok {
+            self.note_seen(&invocation).await;
+        }
         // A file is the turn's own edit once the write has succeeded.
         if ok
             && invocation.access() == Access::Write
@@ -3004,6 +3125,7 @@ pub(super) enum AgentTool {
     WriteHarness,
     RunHarness,
     AskUser,
+    SubmitPlan,
     RequestClarification,
     UpdateState,
     LoadSkill,
@@ -3040,6 +3162,7 @@ impl AgentTool {
             | Self::ListAgents
             | Self::ListKnowledgeAgents
             | Self::AskUser
+            | Self::SubmitPlan
             | Self::RequestClarification
             | Self::LoadSkill
             | Self::ContextLoad
@@ -3482,5 +3605,47 @@ mod hook_payload_tests {
         assert_eq!(payload["last_assistant_message"], "all done");
         assert_eq!(payload["stop_hook_active"], false);
         assert_eq!(payload["session_id"], "s1");
+    }
+}
+
+impl Agent {
+    /// `submit_plan`: waits, with no timeout, for the user to answer. Only their approval opens
+    /// the gate: a stop or a cancelled turn takes the review back with writes still refused.
+    async fn submit_plan(&mut self, arguments: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Args {
+            plan: String,
+        }
+        let Args { plan } = serde_json::from_str(arguments).map_err(|error| error.to_string())?;
+        if plan.trim().is_empty() {
+            return Err("the plan is empty".into());
+        }
+        if !self.workspace.permissions().plan_gate().plan_held() {
+            return Ok("A plan is already approved for this turn. Carry it out.".into());
+        }
+        let shared = Arc::clone(&self.shared);
+        // Request ids are one sequence with the permission requests'.
+        let request_id = shared.broker.next_request_id();
+        let mut answer = shared.plan_reviews.register(request_id);
+        let mut stop = shared.controls.stop_signal();
+        self.emit(SessionEvent::PlanReviewRequested {
+            request_id,
+            plan: truncate(&plan, crate::plan_review::PLAN_CHARS),
+        });
+        let answered = tokio::select! {
+            biased;
+            () = self.cancelled() => None,
+            Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+            answer = &mut answer => answer.ok(),
+        };
+        shared.plan_reviews.cancel(request_id);
+        self.emit(SessionEvent::PlanReviewResolved { request_id });
+        let Some(answer) = answered else {
+            return Err("the review ended without an answer: nothing was approved".into());
+        };
+        if answer.approved {
+            self.workspace.permissions().plan_gate().approve_plan();
+        }
+        Ok(answer.reply())
     }
 }

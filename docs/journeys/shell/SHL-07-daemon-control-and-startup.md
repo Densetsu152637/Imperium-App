@@ -43,6 +43,10 @@ Accessibility per step
 | 2-4 | Buttons reachable; busy state announced as status | "Stopping..." etc. | n/a | focus stays on the pressed button |
 | 6 | Log is a scrollable region reachable by Tab | labelled "Log" | code 4.5:1 | n/a |
 
+Secrets fallback notice
+
+- Where the daemon has no OS keychain, the title bar shows a warning badge "Secrets in a file" beside the connection; its tooltip (tap, hover or focus) says where they are kept and that this is weaker than a keychain. With a keychain or a secrets folder, or a daemon too old to say, nothing shows.
+
 Variants
 
 - 560px; light/dark.
@@ -53,3 +57,4 @@ What changed
 - 2026-12-20 UX-REWORK/settings-1 (copy): the quoted setting descriptions follow the plain-language rewrite in the registry (no raw keys, environment variables or method names; F-02).
 - 2026-12-20 UX-REWORK/settings-1 fix-r1: Settings' "Restart to apply" notice asks "Save changes before restarting?" while Permissions, Budgets or API hold a draft (POL-01 branch).
 - 2026-12-20 UX-REWORK/shell-1: banner text now names "Imperium Core" (F-23).
+- 2026-12-27 FU-j/a: title bar badge while secrets are in the file fallback; not yet walked.

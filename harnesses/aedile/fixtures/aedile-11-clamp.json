@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-11-clamp",
+  "family": "bounds",
+  "prompt": "`clamp(value, low, high)` in bounds.py returns the wrong limit. Fix it. Do not change test_bounds.py.\nCheck: `python3 test_bounds.py`",
+  "files": {
+    "bounds.py": "def clamp(value, low, high):\n    return min(low, max(value, high))\n",
+    "test_bounds.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom bounds import clamp\nassert clamp(5, 0, 10) == 5\nassert clamp(-1, 0, 10) == 0\nassert clamp(11, 0, 10) == 10\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_bounds.py"
+    ],
+    "solution": {
+      "bounds.py": "def clamp(value, low, high):\n    return max(low, min(value, high))\n"
+    }
+  }
+}

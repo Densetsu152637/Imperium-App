@@ -274,7 +274,7 @@ impl Agent {
             // 0 is no cap (`agents.max_steps`), but a harness reads this as a count: Ratio's
             // `model.loop` refuses 0 and `steps >= max_steps` would stop at once. No cap is the
             // largest count, which a turn never reaches.
-            max_steps: match self.shared.max_steps {
+            max_steps: match self.step_cap() {
                 0 => u32::MAX,
                 capped => capped,
             },
@@ -289,6 +289,7 @@ impl Agent {
                 labels: ::ratio::Labels::from_bits(self.labelled),
             });
         crate::ratio::AgentSide {
+            early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),
             agent: if sub.is_some() {
                 self.id.clone()
             } else {
@@ -428,6 +429,7 @@ impl Agent {
             turn,
             usage,
             appended,
+            context_blocked,
         } = run;
         self.cancelled |= cancelled;
         // Tool-free turns never pass through serve_dispatch, so record their inline context here.
@@ -503,6 +505,15 @@ impl Agent {
                         harness.program.name
                     )
                 };
+                // Said whatever the program did with the refusal before it failed.
+                if context_blocked && !cancelled && by_stop.is_none() {
+                    self.emit(SessionEvent::TurnFailed {
+                        message: message.clone(),
+                        stopped: None,
+                        reason: Some(imperium_protocol::session::TurnFailReason::ContextBlocked),
+                    });
+                    return self.outcome(message, false, usage);
+                }
                 self.fail_stopped(message, usage, by_stop)
             }
         }

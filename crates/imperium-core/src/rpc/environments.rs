@@ -1,4 +1,14 @@
 use super::*;
+use crate::state::{CreateWorktreeParams, CreateWorktreeResult};
+
+/// `environments.create_worktree`, which only the daemon's own MCP server calls.
+struct CreateWorktree;
+
+impl imperium_protocol::methods::Method for CreateWorktree {
+    const NAME: &'static str = "environments.create_worktree";
+    type Params = CreateWorktreeParams;
+    type Result = CreateWorktreeResult;
+}
 use crate::environments::FolderGuard;
 
 impl Connection {
@@ -23,6 +33,20 @@ impl Connection {
                     }
                 })
             }
+            // Asks nothing, so it is for a process of the user's own only (their MCP client),
+            // never a token holder, a phone or an agent's process.
+            CreateWorktree::NAME => call_later::<CreateWorktree, _>(
+                c.params.take(),
+                c.later,
+                |params: CreateWorktreeParams| {
+                    let admitted = self.user_only("create a worktree in an environment");
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        admitted?;
+                        blocking(move || state.create_agent_worktree(&params)).await
+                    }
+                },
+            ),
             // A request to widen an environment is decided by the user's rules and, failing
             // those, their answer; the caller (the MCP server) cannot answer it itself.
             EnvironmentRequestFolder::NAME => {
@@ -176,6 +200,13 @@ impl Connection {
                         .transpose()
                         .map_err(failed)?
                         .flatten();
+                    let mode = run_setting::<imperium_api::PermissionMode>(
+                        p.permission_mode.as_deref(),
+                        "permission mode",
+                    )
+                    .map_err(failed)?;
+                    let effort = run_setting::<imperium_api::Effort>(p.effort.as_deref(), "effort")
+                        .map_err(failed)?;
                     let agent = envs
                         .add_agent(&p.environment_id, &p.name, p.role.as_deref())
                         .map_err(failed)?;
@@ -194,6 +225,9 @@ impl Connection {
                             .map_err(failed)?,
                         None => agent,
                     };
+                    let agent = envs
+                        .set_agent_run_settings(&p.environment_id, &agent.id, mode, effort)
+                        .map_err(failed)?;
                     let agent = match model {
                         Some(model) => envs
                             .set_agent_model(&p.environment_id, &agent.id, Some(model))
@@ -222,13 +256,25 @@ impl Connection {
                 call::<EnvironmentAgentUpdate>(params, |p: EnvironmentAgentUpdateParams| {
                     // Its permission profile and its initiative say what it may do on its own,
                     // and its model where its conversation is sent and what it costs.
-                    if p.permissions.is_some() || p.initiative.is_some() || p.model.is_some() {
+                    if p.permissions.is_some()
+                        || p.initiative.is_some()
+                        || p.model.is_some()
+                        || p.permission_mode.is_some()
+                        || p.effort.is_some()
+                    {
                         self.user_only_widening(
                             false,
                             "change a persistent agent's permissions, initiative or model",
                         )?;
                     }
                     // Checked before anything changes, so a refused name changes nothing.
+                    let mode = run_setting::<imperium_api::PermissionMode>(
+                        p.permission_mode.as_deref(),
+                        "permission mode",
+                    )
+                    .map_err(failed)?;
+                    let effort = run_setting::<imperium_api::Effort>(p.effort.as_deref(), "effort")
+                        .map_err(failed)?;
                     let model = p
                         .model
                         .as_deref()
@@ -284,12 +330,39 @@ impl Connection {
                         }
                         _ => agent,
                     };
-                    // Only a changed name or role restarts the agent (resuming its
+                    let agent = match (mode, effort) {
+                        (None, None) => agent,
+                        (mode, effort) => envs
+                            .set_agent_run_settings(&p.environment_id, &agent.id, mode, effort)
+                            .map_err(failed)?,
+                    };
+                    // Only a changed name, role, mode or effort restarts the agent (resuming its
                     // conversation); saving the same values leaves it running untouched.
-                    let changed = before.is_none_or(|before| {
-                        before.name != agent.name || before.role != agent.role
+                    let changed = before.as_ref().is_none_or(|before| {
+                        before.name != agent.name
+                            || before.role != agent.role
+                            || before.permission_mode != agent.permission_mode
+                            || before.effort != agent.effort
                     });
-                    let could_not_start = if changed {
+                    // In the middle of a turn, it takes them from its next one instead.
+                    let live = changed
+                        && before.as_ref().is_some_and(|before| {
+                            // A new mode or effort takes the restart.
+                            before.permission_mode == agent.permission_mode
+                                && before.effort == agent.effort
+                                && crate::project_agent::update_busy_agent(
+                                    &self.state,
+                                    before,
+                                    &agent,
+                                )
+                        });
+                    if live {
+                        crate::project_agent::retitle_environment_agents(
+                            &self.state,
+                            &p.environment_id,
+                        );
+                    }
+                    let could_not_start = if changed && !live {
                         let could_not_start = crate::project_agent::restart_environment_agents(
                             &self.state,
                             &p.environment_id,
@@ -347,6 +420,12 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
+            EnvironmentDeletePreview::NAME => {
+                call::<EnvironmentDeletePreview>(params, |p: EnvironmentRef| {
+                    self.user_only_widening(false, "preview deleting an environment")?;
+                    Ok(self.state.delete_preview(&p.id))
+                })
+            }
             EnvironmentDelete::NAME => {
                 call::<EnvironmentDelete>(params, |p: EnvironmentDeleteParams| {
                     // Deleting an environment takes its agents, rules and folders with it.
@@ -355,6 +434,12 @@ impl Connection {
                         .get(&p.id)
                         .map(|env| env.agents.iter().map(|agent| agent.id.clone()).collect())
                         .unwrap_or_default();
+                    // Nothing is removed for an environment that cannot be deleted.
+                    if envs.get(&p.id).is_some_and(|env| !env.builtin) {
+                        self.state
+                            .delete_owned(&p)
+                            .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+                    }
                     envs.delete(&p.id).map_err(failed)?;
                     self.state.sync_environment_agent(&p.id);
                     for agent in agents {
@@ -473,5 +558,21 @@ impl Connection {
             self.state.announce_environments();
         }
         result
+    }
+}
+
+/// A mode or effort as `agent_update` takes it: absent leaves it, `follow` (or empty) makes the
+/// agent follow the global setting.
+fn run_setting<T: std::str::FromStr>(
+    value: Option<&str>,
+    what: &str,
+) -> Result<Option<Option<String>>, EnvironmentError> {
+    match value {
+        None => Ok(None),
+        Some("" | "follow") => Ok(Some(None)),
+        Some(value) if value.parse::<T>().is_ok() => Ok(Some(Some(value.to_string()))),
+        Some(value) => Err(EnvironmentError::Invalid(format!(
+            "unknown {what} {value:?}"
+        ))),
     }
 }

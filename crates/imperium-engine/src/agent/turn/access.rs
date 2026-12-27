@@ -96,6 +96,16 @@ impl Agent {
     }
 
     async fn open_call(&self, spec: CallSpec<'_>) -> Result<CallTicket, String> {
+        /// Counts the call as waiting until it has its slot, or is given up.
+        struct Waiting<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let waits = &self.shared.controls.model_waits;
+        waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _waiting = Waiting(waits);
         self.shared
             .runtime
             .open(spec, &|event| self.emit(event))

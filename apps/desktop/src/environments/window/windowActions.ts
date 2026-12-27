@@ -2,7 +2,7 @@
 // rules for saving and closing with unsaved edits.
 
 import type { DaemonClient } from "@imperium/client";
-import type { EnvironmentInfo, PermissionSet } from "@imperium/protocol";
+import type { EnvironmentDeletePreviewResult, EnvironmentInfo, PermissionSet } from "@imperium/protocol";
 
 import { callGated, wideningCaller } from "../../daemon/userCall";
 import { pickFolder } from "../../daemon/connection";
@@ -16,7 +16,9 @@ export interface WindowActions {
   addFolder: (typed?: string) => Promise<void>;
   removeFolder: (folder: string) => Promise<void>;
   openWorking: (target: "folder" | "memory") => Promise<void>;
-  remove: () => Promise<void>;
+  /** What deleting the environment would remove and keep. */
+  previewDelete: () => Promise<EnvironmentDeletePreviewResult | null>;
+  remove: (choices: { preview: string; keep: string[]; force: string[] }) => Promise<void>;
   saveEnvironment: () => void;
   saveNow: () => void;
   /** Esc, the backdrop, the X and Cancel: unsaved edits ask first; asking again discards them. */
@@ -150,9 +152,16 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
     }
   };
 
-  const remove = async () => {
+  const previewDelete = async () => {
+    if (!environment) return null;
+    return attempt((c) =>
+      callGated<EnvironmentDeletePreviewResult>(c, "environments.delete_preview", { id: environment.id }),
+    );
+  };
+
+  const remove = async (choices: { preview: string; keep: string[]; force: string[] }) => {
     if (!environment) return;
-    const done = await attempt((c) => callGated(c, "environments.delete", { id: environment.id }));
+    const done = await attempt((c) => callGated(c, "environments.delete", { id: environment.id, ...choices }));
     if (done !== null) {
       props.onDeleted(environment.id);
       props.onClose();
@@ -170,7 +179,7 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
     if (saveTarget(agentForm.open, agentForm.dirty) === "agent") agentsRef.current?.save();
     else saveEnvironment();
   };
-  return { remove, saveEnvironment, saveNow };
+  return { remove, previewDelete, saveEnvironment, saveNow };
 }
 
 /** Whether anything is unsaved, and what Esc, the backdrop, the X and Cancel do about it. */
