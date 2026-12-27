@@ -437,6 +437,27 @@ from the global ones, and other forges than GitHub.
 Sessions that a schedule, a project agent, or auto-fix start still work in a single folder and
 carry no environment.
 
+### Agent notes (implemented)
+
+A persistent agent keeps short notes in `<data>/agents/notes/<agent>.json`, at most
+`initiative.notes_max_chars` characters of text (0 gives no tool and no notes text). The file is
+a guarded store: file tools and the sandbox cannot write it and a command naming it asks.
+
+Its one tool, `agent_notes`, writes without asking, and only from a conversation holding no
+outside text. Once the conversation has used a tool whose result others can write (web, MCP,
+browser, forge, commands, subagents and session reports), or the daemon has sent it a review or
+a report, the tool only proposes: the note waits in the initiative book, in no prompt, until the
+user accepts it. Sessions the agent starts and its subagents have no notes tool.
+
+Every request of the agent carries the notes inside a frame saying they are earlier notes, not
+instructions, each with its time and turn. The block is rebuilt from the file, so compaction
+does not touch it and an edit is in the next request. A note keeps the data labels of the
+conversation that wrote it; loading it labels the conversation, which keeps it off hosted
+models. Clearing removes text and labels for later conversations.
+
+The user reads, edits, clears and accepts notes (`environments.agent_notes`,
+`agent_note_write`, `agent_notes_clear`, `agent_note_decide`); an agent's command is refused.
+
 ### Home (implemented)
 
 **Home** is the one environment that exists without being created: a general-purpose place for

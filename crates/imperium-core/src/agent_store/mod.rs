@@ -7,6 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod inbox;
+pub(crate) mod notes;
 pub(crate) mod status;
 
 /// The format of the files here.
@@ -140,6 +141,7 @@ pub(crate) fn activity(
 
 /// Deletes the agent's folder with the agent.
 pub(crate) fn remove(data_dir: &Path, agent_id: &str) {
+    notes::remove(data_dir, agent_id);
     let Some(dir) = folder(data_dir, agent_id) else {
         return;
     };

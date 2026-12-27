@@ -57,6 +57,7 @@ mod marks;
 pub(crate) use left_out::GateRecord;
 mod memory;
 mod move_check;
+mod notes;
 mod parallel;
 mod profile_gate;
 mod prompts;

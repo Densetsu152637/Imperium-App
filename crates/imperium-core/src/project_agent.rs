@@ -1255,6 +1255,10 @@ fn dispatch(
         if let Some(slot) = agent
             && let Some(agent) = slot.get()
         {
+            // A report is outside text: the conversation only proposes notes from here on.
+            if let Some(agent_id) = &slot.agent_id {
+                crate::agent_store::notes::taint(daemon.data_dir(), agent_id, agent.id());
+            }
             // The agent's turn on this report follows the initiative limits when the session
             // was started on its own initiative. The restriction is tied to the report itself:
             // its message id is noted before it is sent, and the turn that answers that id is

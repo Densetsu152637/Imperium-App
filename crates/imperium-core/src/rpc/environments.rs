@@ -505,8 +505,9 @@ impl Connection {
                 })
             }
             EnvironmentAgentNotes::NAME => {
-                call::<EnvironmentAgentNotes>(params, |_: EnvironmentAgentRef| {
-                    Err(not_served_yet(EnvironmentAgentNotes::NAME))
+                call::<EnvironmentAgentNotes>(params, |p: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "read an agent's notes")?;
+                    self.agent_notes(&p.environment_id, &p.agent_id)
                 })
             }
             EnvironmentAgentPause::NAME => {
@@ -553,21 +554,51 @@ impl Connection {
                 })
             }
             EnvironmentAgentNoteWrite::NAME => {
-                call::<EnvironmentAgentNoteWrite>(params, |_: AgentNoteWriteParams| {
+                call::<EnvironmentAgentNoteWrite>(params, |p: AgentNoteWriteParams| {
                     self.user_only_widening(false, "write an agent's notes")?;
-                    Err(not_served_yet(EnvironmentAgentNoteWrite::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    crate::agent_store::notes::edit(
+                        self.state.data_dir(),
+                        &p.agent_id,
+                        self.state.settings().initiative.notes_max_chars,
+                        p.entry_id.as_deref(),
+                        &p.text,
+                    )
+                    .map_err(refused)?;
+                    self.agent_notes(&p.environment_id, &p.agent_id)
                 })
             }
             EnvironmentAgentNotesClear::NAME => {
-                call::<EnvironmentAgentNotesClear>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentNotesClear>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "clear an agent's notes")?;
-                    Err(not_served_yet(EnvironmentAgentNotesClear::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    crate::agent_store::notes::clear(self.state.data_dir(), &p.agent_id)
+                        .map_err(refused)?;
+                    Ok(Accepted::default())
                 })
             }
             EnvironmentAgentNoteDecide::NAME => {
-                call::<EnvironmentAgentNoteDecide>(params, |_: AgentNoteDecideParams| {
+                call::<EnvironmentAgentNoteDecide>(params, |p: AgentNoteDecideParams| {
                     self.user_only_widening(false, "decide on a suggested note")?;
-                    Err(not_served_yet(EnvironmentAgentNoteDecide::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    let data_dir = self.state.data_dir();
+                    let max = self.state.settings().initiative.notes_max_chars;
+                    let keep = |proposal: &NoteProposal, labels: u32| {
+                        crate::agent_store::notes::append(
+                            data_dir,
+                            &p.agent_id,
+                            max,
+                            &proposal.text,
+                            Some(proposal.source.clone()),
+                            labels,
+                        )
+                    };
+                    self.state
+                        .initiative()
+                        .decide_note(&p.agent_id, &p.proposal_id, p.accept.then_some(&keep as _))
+                        .map_err(refused)?;
+                    crate::initiative::announce(&self.state, &p.agent_id);
+                    Ok(Accepted::default())
                 })
             }
             other => Err(ErrorObject::new(
@@ -595,5 +626,30 @@ fn run_setting<T: std::str::FromStr>(
         Some(value) => Err(EnvironmentError::Invalid(format!(
             "unknown {what} {value:?}"
         ))),
+    }
+}
+
+fn refused(message: impl Into<String>) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message.into())
+}
+
+impl Connection {
+    fn known_agent(&self, environment_id: &str, agent_id: &str) -> Result<(), ErrorObject> {
+        let known = self
+            .state
+            .environments()
+            .get(environment_id)
+            .is_some_and(|env| env.agents.iter().any(|agent| agent.id == agent_id));
+        known.then_some(()).ok_or_else(|| refused("no such agent"))
+    }
+
+    fn agent_notes(&self, environment_id: &str, agent_id: &str) -> Result<AgentNotes, ErrorObject> {
+        self.known_agent(environment_id, agent_id)?;
+        let notes = crate::agent_store::notes::load(self.state.data_dir(), agent_id)
+            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+        Ok(AgentNotes {
+            entries: notes.entries.into_iter().map(|entry| entry.note).collect(),
+            max_bytes: self.state.settings().initiative.notes_max_chars,
+        })
     }
 }
