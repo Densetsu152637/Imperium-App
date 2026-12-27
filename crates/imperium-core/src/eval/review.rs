@@ -63,6 +63,18 @@ fn find(disk: &CandidateDisk, id: &str) -> Result<Proposal, String> {
         .ok_or_else(|| "no such candidate in this environment".to_owned())
 }
 
+/// A stored proposal with its newest evaluation.
+pub(crate) fn stored(
+    paths: &Paths,
+    environment_id: Option<&str>,
+    id: &str,
+) -> Result<(Proposal, Option<Record>), String> {
+    let disk = disk(paths, environment_id);
+    let proposal = find(&disk, id)?;
+    let record = latest(&disk, &proposal.package, id);
+    Ok((proposal, record))
+}
+
 /// The candidates of an environment, or of the sessions in none.
 #[must_use]
 pub fn candidates(paths: &Paths, environment_id: Option<&str>) -> Vec<HarnessCandidate> {
@@ -94,6 +106,7 @@ pub fn evidence(
     let mut result = HarnessEvidenceResult {
         candidate: view(id.to_owned(), &proposal, record.as_ref()),
         source_diff: serde_json::to_string_pretty(&proposal.inputs).unwrap_or_default(),
+        instructions_changed: super::promote::instructions_changed(&proposal),
         ..HarnessEvidenceResult::default()
     };
     let Some(record) = record else {

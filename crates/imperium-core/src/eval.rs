@@ -9,6 +9,7 @@
 //! instructions.
 
 pub mod evaluation;
+pub(crate) mod promote;
 mod ratio;
 mod record;
 mod replay;

@@ -111,6 +111,7 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         "mods",
         "plugins",
         "harnesses",
+        crate::eval::promote::VERSIONS_DIR,
     ] {
         refuse_writes_under(&paths.config_dir().join(folder));
     }
@@ -179,6 +180,10 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
     // A command that names the harness folder asks too (`cp x <config>/harnesses/...`), as for
     // the runtimes below: the packages there run with the user's trust.
     imperium_policy::permissions::guard_commands_naming(&paths.config_dir().join("harnesses"));
+    // Promoted harness versions: applied only when they match the daemon's record.
+    let versions = paths.config_dir().join(crate::eval::promote::VERSIONS_DIR);
+    protect_dir(&versions);
+    imperium_policy::permissions::guard_commands_naming(&versions);
     // Pinned policy packs: agents read their files as instructions, so a write is always asked.
     protect_dir(&paths.data_dir().join("packs"));
     // Imperium Cloud's account record, local caps and catalogue: a write, or a command naming
