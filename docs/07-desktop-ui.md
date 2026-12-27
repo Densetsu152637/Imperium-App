@@ -496,8 +496,7 @@ is read again when the connection returns.
   - Code blocks are highlighted into spans with the viewer's languages, up to 200,000 characters of code a file (the rest show plain). The preview is parsed again
     150 ms after the text changes; the source and preview scroll together, and a click on a block
     brings the source to its line.
-  - Not yet: the preview following typing, which waits for the editable buffer (plan 66 stage
-    E3a); today it follows the file when it is read again.
+  - The preview follows the editor's text as it is typed.
   - On Windows, a file or folder whose name ends in a dot or a space (possible on a WSL or Linux
     share such as `\\wsl.localhost\...`) is refused by the Files panel and the preview, because
     Windows would read the name as another one; names made only of dots and spaces are refused

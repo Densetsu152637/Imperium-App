@@ -12,6 +12,8 @@ import json
 import re
 import subprocess
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 import drive
@@ -19,6 +21,8 @@ from drive import Atspi, Failed, check, log, scenario
 from gi.repository import GLib
 
 INSPECTOR = "WEBKIT_INSPECTOR"
+# What panes.py's ATTEMPTS report: a terminal and a save, each through the bridge and both addresses.
+ATTEMPTED = {"bridge", "ipc", "http", "saveBridge", "saveIpc", "saveHttp"}
 
 
 def nodes() -> Iterator[Any]:
@@ -78,13 +82,18 @@ def xdotool(*args: str) -> None:
     check(done.returncode == 0, f"xdotool {args[0]} failed: {done.stderr}")
 
 
-def type_into(node: Any, text: str) -> None:
-    """Clicks the middle of a node, then types `text` and Enter."""
+def click(node: Any) -> None:
+    """Gives the app's window the keyboard and clicks the middle of a node."""
     box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
     check(box.width > 0 and box.height > 0, f"{node.get_name()!r} has no place on the screen")
     # No window manager runs on this display, so nothing else gives the window the keyboard.
     xdotool("search", "--onlyvisible", "--limit", "1", "--name", "^Imperium$", "windowfocus")
     xdotool("mousemove", str(box.x + box.width // 2), str(box.y + box.height // 2), "click", "1")
+
+
+def type_into(node: Any, text: str) -> None:
+    """Clicks the middle of a node, then types `text` and Enter."""
+    click(node)
     xdotool("type", "--delay", "40", text)
     xdotool("key", "Return")
 
@@ -102,19 +111,35 @@ def shells(daemon: int) -> int:
         ttys |= {row[2] for row in more if row[2] != "?"}
 
 
-def run(daemon: int, page: str, results: List[Dict[str, str]]) -> None:
-    """Starts the app without a driver and runs its scenarios. `results` gets what the page at
-    `page` reports."""
-    environment = {name: value for name, value in drive.env().items() if not name.startswith(INSPECTOR)}
-    results.clear()
-    with open(drive.LOGS / "app-normal-start.log", "w") as out:
+@contextmanager
+def started(name: str) -> Iterator["subprocess.Popen[bytes]"]:
+    """The release app, started without a driver on the prepared home; stopped on leaving."""
+    environment = {key: value for key, value in drive.env().items() if not key.startswith(INSPECTOR)}
+    with open(drive.LOGS / f"{name}.log", "w") as out:
         app = subprocess.Popen([str(drive.APP)], env=environment, stdout=out, stderr=subprocess.STDOUT)
+    try:
+        yield app
+    finally:
+        log(f"{name}: {'alive' if app.poll() is None else f'exited with {app.returncode}'}")
+        drive.describe_screen(name)
+        app.terminate()
+        try:
+            app.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            app.kill()
+
+
+def run(daemon: int, page: str, results: List[Dict[str, str]], written: Path) -> None:
+    """Starts the app without a driver and runs its scenarios. `results` gets what the page at
+    `page` reports; no attempt may make the file `written`."""
+    results.clear()
 
     def refused(who: str, result: Dict[str, str]) -> None:
         """Every attempt failed while terminals work in this same app, and none was opened."""
         log(f"{who} tried: {json.dumps(result)}")
-        check(set(result) == {"bridge", "ipc", "http"}, f"{who} did not make every attempt: {result}")
-        check("accepted" not in result.values(), f"{who} opened a terminal: {result}")
+        check(set(result) == ATTEMPTED, f"{who} did not make every attempt: {result}")
+        check("accepted" not in result.values(), f"{who} got through: {result}")
+        check(not written.exists(), f"{who} saved a file")
         check(INSPECTOR not in str(result), f"{who} was refused for the inspector: {result}")
         check(shells(daemon) == 1, f"{who} left a terminal: {shells(daemon)} run")
 
@@ -142,15 +167,7 @@ def run(daemon: int, page: str, results: List[Dict[str, str]]) -> None:
         wait_for("the Preview page's result", lambda: results)
         refused("the Preview page", results[0])
 
-    try:
+    with started("app-normal-start"):
         scenario("normal start: a terminal through the real relay", terminal)
-        scenario("normal start: a mod frame opens no terminal", mod_frame)
-        scenario("normal start: a Preview page opens no terminal", preview_page)
-    finally:
-        log(f"the app, started normally: {'alive' if app.poll() is None else f'exited with {app.returncode}'}")
-        drive.describe_screen("normal-start")
-        app.terminate()
-        try:
-            app.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            app.kill()
+        scenario("normal start: a mod frame opens no terminal and saves no file", mod_frame)
+        scenario("normal start: a Preview page opens no terminal and saves no file", preview_page)

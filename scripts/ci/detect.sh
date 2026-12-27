@@ -86,6 +86,7 @@ presence_paths+='crates/imperium-ipc/|'
 presence_paths+='apps/desktop/src-tauri/src/plugin_approval\.rs|apps/desktop/src-tauri/src/main\.rs|'
 presence_paths+='apps/desktop/src-tauri/capabilities/|apps/desktop/src-tauri/tauri\.conf\.json|'
 presence_paths+='apps/desktop/src-tauri/src/(file_write|webview2_policy|mod_latch)\.rs|'
+presence_paths+='apps/desktop/src/(editor|files)/|apps/desktop/src/panels/FilesPanel\.tsx|'
 presence_paths+='apps/desktop/src-tauri/linux/|Cargo\.lock'
 presence_paths+=')'
 # Documentation-only changes skip the build and test jobs when their base passed CI: every changed

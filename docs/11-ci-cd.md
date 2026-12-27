@@ -447,7 +447,14 @@ its Linux job builds the release daemon, CLI and desktop app.
   then starts the app without a driver, reads its window through the accessibility bus and gives it
   real clicks and keys: a terminal opened through the real relay answers a typed command, and a mod
   frame and a Preview page each try `terminal_open` through Tauri's bridge and by a direct request
-  to its IPC address. None may be accepted, and the daemon must run no second terminal. tauri-driver
+  to its IPC address. None may be accepted, and the daemon must run no second terminal. The frame
+  and the page try `files_write` the same three ways, with the daemon's own token, and no file may
+  appear. Under WebDriver the save relay must refuse too.
+  `editor.py` then starts the app without a driver once more: real keys type into a file in the
+  Files panel and save it, the file on disk must hold what was typed, and a `files.write` from a
+  process carrying the daemon's spawn mark (`marked_write.py`) must be refused. This runs on Linux
+  only: Windows is a gap, because the app gate refuses unsigned builds there, so no CI build could
+  save. tauri-driver
   only creates and ends the WebDriver session; the other calls go straight to WebKitWebDriver, and
   a lost one fails the job and says whether the app runs. A failed run on a `train/` branch keeps
   its logs too.
