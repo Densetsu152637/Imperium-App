@@ -154,6 +154,7 @@ impl Connection {
                     })?;
                     let mut agents = env.agents;
                     self.state.project_agents().fill_start_errors(&mut agents);
+                    crate::agent_store::status::fill(&self.state, &mut agents);
                     Ok(EnvironmentAgentListResult { agents })
                 });
             }
@@ -386,6 +387,7 @@ impl Connection {
                         .map_err(failed)?;
                     self.state.sync_environment_agent(&p.environment_id);
                     self.state.initiative().forget_agent(&p.agent_id);
+                    crate::agent_store::remove(self.state.data_dir(), &p.agent_id);
                     Ok(Accepted {})
                 })
             }
@@ -410,6 +412,9 @@ impl Connection {
                             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
                     }
                     envs.delete(&p.id).map_err(failed)?;
+                    for agent_id in &agents {
+                        crate::agent_store::remove(self.state.data_dir(), agent_id);
+                    }
                     self.state.sync_environment_agent(&p.id);
                     for agent in agents {
                         self.state.initiative().forget_agent(&agent);
@@ -448,8 +453,24 @@ impl Connection {
                 })
             }
             EnvironmentAgentActivity::NAME => {
-                call::<EnvironmentAgentActivity>(params, |_: AgentActivityParams| {
-                    Err(not_served_yet(EnvironmentAgentActivity::NAME))
+                call::<EnvironmentAgentActivity>(params, |p: AgentActivityParams| {
+                    // What an agent did is the user's own business, not a phone's.
+                    self.user_only_widening(false, "read an agent's activity")?;
+                    let known = envs
+                        .get(&p.environment_id)
+                        .is_some_and(|env| env.agents.iter().any(|agent| agent.id == p.agent_id));
+                    if !known {
+                        return Err(ErrorObject::new(codes::INVALID_PARAMS, "no such agent"));
+                    }
+                    let limit = p.limit.unwrap_or(1000) as usize;
+                    crate::agent_store::activity(
+                        self.state.data_dir(),
+                        &p.agent_id,
+                        p.after_ms,
+                        limit,
+                    )
+                    .map(|entries| AgentActivityResult { entries })
+                    .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))
                 })
             }
             EnvironmentAgentNotes::NAME => {

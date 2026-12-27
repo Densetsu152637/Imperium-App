@@ -136,6 +136,8 @@ pub struct ProjectAgents {
     restarting: Mutex<HashMap<String, Option<String>>>,
     /// The limit on that wait, in milliseconds, where it is not [`RESTART_WAIT`].
     restart_wait_ms: Mutex<Option<u64>>,
+    /// Each environment agent's status, as its session's events have left it.
+    statuses: crate::agent_store::status::AgentStatuses,
 }
 
 impl ProjectAgents {
@@ -146,6 +148,10 @@ impl ProjectAgents {
     }
 
     /// Fills in why each of `agents` did not start, where it did not.
+    pub(crate) fn statuses(&self) -> &crate::agent_store::status::AgentStatuses {
+        &self.statuses
+    }
+
     pub(crate) fn fill_start_errors(&self, agents: &mut [EnvironmentAgent]) {
         let errors = self.lock_start_errors();
         for agent in agents {
@@ -432,6 +438,9 @@ fn start_one(
     }
     .map_err(|error| error.to_string())?;
     launcher.agent.set(&session);
+    if !resumed {
+        crate::agent_store::status::session_started(daemon, &agent.id, session.id());
+    }
     let key = match environment_id {
         Some(id) => environment_key(id),
         None => canonical(&project.path),
@@ -528,7 +537,11 @@ pub(crate) fn sync_environment_agent_report(
 ) -> Vec<(String, String)> {
     let lock = daemon.project_agents().sync_lock(environment_id);
     let _sync = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    sync_locked(daemon, environment_id)
+    let failed = sync_locked(daemon, environment_id);
+    for (agent_id, reason) in &failed {
+        crate::agent_store::status::start_failed(daemon, environment_id, agent_id, reason);
+    }
+    failed
 }
 
 /// Stops an environment's running agents (all of them, or just `only`) and starts them again
@@ -843,6 +856,8 @@ fn start_environment_agent(
         (None, Some(recorded)) => Some(recorded_or_default(daemon, recorded)?),
         (None, None) => None,
     };
+    // A store written by a newer version is neither run nor overwritten.
+    crate::agent_store::AgentStore::open(daemon.data_dir(), &agent.id)?;
     let (session, events) = daemon
         .create_in_environment(
             &env.id,
@@ -911,6 +926,7 @@ fn start_environment_agent(
             session,
         },
     );
+    crate::agent_store::status::started(daemon, &env.id, &agent.id);
     tracing::info!(environment = %env.name, agent = %agent.name, "environment agent started");
     Ok(())
 }
@@ -1125,6 +1141,9 @@ impl Launcher {
             let (session, events) = created.map_err(|error| error.to_string())?;
             let id = session.id().to_string();
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
+            if let Target::Environment { agent, .. } = &self.target {
+                crate::agent_store::status::session_started(&daemon, agent, &id);
+            }
             if let Some((env, agent)) = &announce {
                 crate::initiative::announce_started(
                     &daemon,

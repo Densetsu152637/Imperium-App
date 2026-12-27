@@ -285,6 +285,10 @@ agent or an agent with a role, so a switch cannot delete a set-up. An environmen
 
 ### Initiative (implemented)
 
+Each agent has one **status**: idle, working (with the running plan step and how many steps are done, and "Reviewing" during a review), waiting for you, paused (its session is stopped), blocked because the conversation does not fit the model, or not running (with the reason a start failed). Three summaries failing in a row add a warning until one succeeds. A change is sent as `environments.agent_status`.
+
+The daemon keeps `<data>/agents/<id>/`: a format version, the state that outlives a restart and `activity.jsonl` (turns with their tokens, sessions started, requests, compactions, dropped rounds and failures; rotated at 5 MiB with one older copy), read with `environments.agent_activity` (not from a paired phone). No tool or command of a session reads or writes it, deleting the agent deletes it, and a folder written by a newer version is neither run nor overwritten.
+
 A persistent agent can take **initiative**: look for work in its environment on its own, instead
 of waiting to be messaged. It is a setting of each agent, `off`, `suggest` or `act`, and it is
 **off for every agent until the user turns it on** (the agent's *Initiative* select in the

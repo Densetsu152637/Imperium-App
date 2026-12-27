@@ -20,6 +20,7 @@ mod checkpoints;
 mod cloud;
 pub use cloud::{Cloud, OpenUrl, Redacting, SystemBrowser};
 mod agent_files;
+mod agent_store;
 pub mod code_mode;
 mod config;
 mod config_changes;
