@@ -29,7 +29,7 @@ impl Ask for Yes {
     fn consent(&mut self) -> bool {
         true
     }
-    fn confirm(&mut self, _: &str, _: &str, _: &str) -> bool {
+    fn confirm(&mut self, _: &str, _: &str, _: &str, _: Option<&str>) -> bool {
         true
     }
 }

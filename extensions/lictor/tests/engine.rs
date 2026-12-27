@@ -56,7 +56,7 @@ impl Ask for Answer {
     fn consent(&mut self) -> bool {
         !self.no
     }
-    fn confirm(&mut self, class: &str, _: &str, name: &str) -> bool {
+    fn confirm(&mut self, class: &str, _: &str, name: &str, _: Option<&str>) -> bool {
         self.asked.push(format!("{class} {name}"));
         if let Some(gate) = &self.stop_during_confirm {
             gate.stop();
