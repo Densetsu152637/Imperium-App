@@ -35,6 +35,8 @@ fn spawn_of(hooks: &dyn ProfileHook) -> Hooked<SpawnChoice> {
     hooks.spawn(
         SpawnRequest {
             task: "read",
+            role: "leaf",
+            requested: "",
             model: "local-small",
             location: Location::Local,
             tokens: 100,
@@ -110,7 +112,8 @@ fn another_failing_hook_leaves_the_default_with_a_notice() {
         "pub harness hook_compact(tokens: Int, window: Int) -> Int { tokens }\n",
         "pub harness hook_review(summary: Untrusted<Str>, required: Bool) -> Str { \"no\" }\n",
         "pub harness hook_spawn(task: Untrusted<Str>, model: Untrusted<Str>, ",
-        "location: Untrusted<Str>, tokens: Int) -> Int { raise fail(\"no\", \"no\") }\n",
+        "location: Untrusted<Str>, tokens: Int, role: Untrusted<Str>, ",
+        "requested: Untrusted<Str>) -> Int { raise fail(\"no\", \"no\") }\n",
     ));
     let compact = failing.compact(10, 100);
     assert_eq!(compact.value, CompactChoice::default());
@@ -151,7 +154,8 @@ fn a_spawn_hook_stays_within_what_the_agent_may_ask_for() {
         spawn_of(&hooks(&format!(
             "type Pick = {{ model: Str, location: Str, tokens: Int }}\n\
              pub harness hook_spawn(task: Untrusted<Str>, model: Untrusted<Str>, \
-             location: Untrusted<Str>, tokens: Int) -> Pick {{\n  \
+             location: Untrusted<Str>, tokens: Int, role: Untrusted<Str>, \
+             requested: Untrusted<Str>) -> Pick {{\n  \
              {{ model: \"{model}\", location: \"{location}\", tokens: {tokens} }}\n}}\n"
         )))
     };
@@ -159,6 +163,7 @@ fn a_spawn_hook_stays_within_what_the_agent_may_ask_for() {
     assert_eq!(
         wide.value,
         SpawnChoice {
+            refused: false,
             model: None,
             location: None,
             tokens: Some(500),
@@ -177,4 +182,20 @@ fn ratio_disabled_turns_every_hook_off() {
     let program = package(&format!("{VERSION}{}", tool_hook("\"deny\""))).expect("loads");
     let off = PinnedHooks::new(&program, false);
     assert_eq!(off.tool("shell", "{}"), Hooked::default());
+}
+
+#[test]
+fn a_spawn_hook_refuses_and_has_no_way_to_allow() {
+    let spawn = |answer: &str| {
+        spawn_of(&hooks(&format!(
+            "pub harness hook_spawn(task: Untrusted<Str>, model: Untrusted<Str>, \
+             location: Untrusted<Str>, tokens: Int, role: Untrusted<Str>, \
+             requested: Untrusted<Str>) -> Json {{\n  json.parse(r\"\"\"{answer}\"\"\")\n}}\n"
+        )))
+    };
+    assert!(spawn(r#"{"refuse": true}"#).value.refused);
+    // An answer that claims to permit something is no answer: the engine's default stands.
+    let allow = spawn(r#"{"allow": true}"#);
+    assert_eq!(allow.value, SpawnChoice::default());
+    assert!(allow.notice.is_some());
 }

@@ -202,7 +202,31 @@ impl Agent {
                 args.artefact_id
             ));
         };
-        let (model, user_chose_model) = self.chunk_model()?;
+        let (routed, mut user_chose_model) = self.chunk_model()?;
+        // The harness's spawn hook is asked once, for all the chunk agents of the call.
+        let hooked = self.ask_spawn_hook(super::hooked::Routed {
+            brief: &args.brief,
+            role: "leaf",
+            requested: "",
+            model: routed.clone(),
+            explicit: user_chose_model,
+            request: TaskRequest {
+                named: None,
+                tier: Tier::default(),
+                location: None,
+                tags: &[],
+                session: Some(&self.shared.session_id),
+                needs_tools: false,
+                deadline_s: None,
+            },
+            floor: Tier::Basic,
+            tokens: None,
+        })?;
+        for message in hooked.notes {
+            self.emit(SessionEvent::Notice { message });
+        }
+        let model = hooked.model;
+        user_chose_model &= model.spec == routed.spec;
         self.refuse_hosted_if_labelled(&model)?;
         let window = self.known_window(&model);
         // A chunk must leave the chunk agent room for its brief and its answer.
@@ -217,7 +241,11 @@ impl Agent {
         };
         let chunks = artefacts::split(&text, chunk_tokens);
         let total = chunks.len();
+        let reducer = args.reduce.as_deref().is_some_and(|r| !r.trim().is_empty());
+        let agents = total + usize::from(reducer);
+        self.turn_spawns.admit(agents)?;
         self.reserve_chunks(total)?;
+        self.turn_spawns.count(agents);
         let artefact = args.artefact_id;
         let mut started = Vec::new();
         for (index, chunk) in chunks.into_iter().enumerate() {

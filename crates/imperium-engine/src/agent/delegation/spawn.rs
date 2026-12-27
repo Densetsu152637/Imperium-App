@@ -1,6 +1,7 @@
 use crate::agent::*;
 
 use super::harness::{SpawnBudget, SubHarness};
+use super::hooked::Routed;
 use super::retry::{Retry, claude_alias_tier, named_agent, parse_file_tier, task_request};
 
 impl Agent {
@@ -51,6 +52,7 @@ impl Agent {
         if args.brief.trim().is_empty() {
             return Err("brief must not be empty".into());
         }
+        self.turn_spawns.admit(1)?;
         let deadline_s = args
             .deadline_s
             .map(|seconds| {
@@ -188,7 +190,7 @@ impl Agent {
         // The Ratio harness the subagent runs instead of the native loop (RatioHost stage 6),
         // named by the call or by the agent file, resolved before anything starts, with the
         // authority it may never exceed.
-        let sub_harness = self.subagent_harness(
+        let mut sub_harness = self.subagent_harness(
             args.harness.as_deref(),
             named_def.as_ref(),
             args.single_call,
@@ -465,9 +467,46 @@ impl Agent {
                 .to_string());
         }
         let mut route_notes = routed.notes;
-        let model = routed.model;
         route_notes.extend(file_notes);
         route_notes.extend(named_notes);
+        // The harness's spawn hook may refuse, or choose where nobody named a model.
+        let explicit = args.model.is_some()
+            || file_model.is_some()
+            || inherit_model
+            || crate::model::chosen_by_user(
+                &self.shared.catalog,
+                &self.shared.routing,
+                &self.model,
+                request(None),
+                None,
+                &routed.model.spec,
+            );
+        let hooked = self.ask_spawn_hook(Routed {
+            brief: &args.brief,
+            role: &role,
+            requested: args
+                .model
+                .as_deref()
+                .or_else(|| named_def.as_ref().and_then(|def| def.model.as_deref()))
+                .unwrap_or_default(),
+            model: routed.model,
+            explicit,
+            request: request(None),
+            floor: alias_tier.map_or(floor, |alias| floor.max(alias)),
+            tokens: args.budget.as_ref().and_then(|budget| budget.tokens),
+        })?;
+        route_notes.extend(hooked.notes);
+        let model = hooked.model;
+        if let Some(tokens) = hooked.tokens {
+            match &mut sub_harness {
+                Some(sub) => sub.narrow_tokens(args.budget.as_ref(), tokens)?,
+                None => route_notes.push(
+                    "the harness's spawn hook asked for a token budget, which only a harness \
+                     subagent has"
+                        .into(),
+                ),
+            }
+        }
         self.refuse_hosted_if_labelled(&model)?;
         // A model whose budget is used up and blocks is not started; one that asks is
         // approved at the subagent's first call.
@@ -659,6 +698,7 @@ impl Agent {
             }
         }
         self.launch_subagent(agent.pausable(), args.brief, &task_id, retry);
+        self.turn_spawns.count(1);
         let mut started = format!("started {task_id}; call await_tasks to collect its report");
         if let Some(named) = &named {
             started.push_str(&format!("; it runs as the agent {}", named.name));

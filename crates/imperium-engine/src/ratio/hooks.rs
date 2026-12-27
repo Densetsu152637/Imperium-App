@@ -38,7 +38,8 @@ const AUTHORED: &str = "authored:";
 pub enum HookKind {
     /// `hook_compact(tokens: Int, window: Int)`
     Compact,
-    /// `hook_spawn(task, model, location: Untrusted<Str>, tokens: Int)`
+    /// `hook_spawn(task, model, location: Untrusted<Str>, tokens: Int, role, requested:
+    /// Untrusted<Str>)`
     Spawn,
     /// `hook_review(summary: Untrusted<Str>, required: Bool)`
     Review,
@@ -228,6 +229,9 @@ pub struct ReviewChoice {
 #[derive(Debug, Clone, Copy)]
 pub struct SpawnRequest<'a> {
     pub task: &'a str,
+    pub role: &'a str,
+    /// The model the call or the agent file asked for; empty when none.
+    pub requested: &'a str,
     pub model: &'a str,
     pub location: Location,
     pub tokens: u64,
@@ -245,6 +249,8 @@ pub struct SpawnBounds<'a> {
 /// What the spawn hook changes; `None` keeps the engine's choice.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SpawnChoice {
+    /// The subagent is not to start.
+    pub refused: bool,
     pub model: Option<String>,
     pub location: Option<Location>,
     pub tokens: Option<u64>,
@@ -253,6 +259,7 @@ pub struct SpawnChoice {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SpawnAnswer {
+    refuse: bool,
     model: Option<String>,
     location: Option<String>,
     tokens: Option<u64>,
@@ -352,6 +359,12 @@ impl PinnedHooks {
             },
             limits: HookLimits::default(),
         }
+    }
+
+    /// Whether the package has this hook.
+    #[must_use]
+    pub fn defines(&self, kind: HookKind) -> bool {
+        self.hooks.entries.contains_key(&kind)
     }
 
     #[must_use]
@@ -460,6 +473,8 @@ impl ProfileHook for PinnedHooks {
             "model": request.model,
             "location": location_name(request.location),
             "tokens": request.tokens,
+            "role": request.role,
+            "requested": request.requested,
         });
         let answer: SpawnAnswer = match self.answer(HookKind::Spawn, &arguments) {
             None => return EngineDefaults.spawn(request, bounds),
@@ -471,6 +486,15 @@ impl ProfileHook for PinnedHooks {
                 };
             }
         };
+        if answer.refuse {
+            return Hooked {
+                value: SpawnChoice {
+                    refused: true,
+                    ..SpawnChoice::default()
+                },
+                notice: None,
+            };
+        }
         let mut refused = Vec::new();
         let model = answer.model.filter(|model| {
             let may = bounds.models.contains(model);
@@ -501,6 +525,7 @@ impl ProfileHook for PinnedHooks {
             .flatten();
         Hooked {
             value: SpawnChoice {
+                refused: false,
                 model,
                 location,
                 tokens,

@@ -2882,7 +2882,7 @@ calls each hook from its own call site as that site is wired, and until then beh
 | Hook | Parameters | Answer | When it fails |
 |---|---|---|---|
 | `hook_compact` | `tokens: Int, window: Int` | `{ instructions?, keep_recent? }` | engine default |
-| `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int` | `{ model?, location?, tokens? }` | engine default |
+| `hook_spawn` | `task, model, location: Untrusted<Str>, tokens: Int, role, requested: Untrusted<Str>` | `{ refuse?, model?, location?, tokens? }` | engine default |
 | `hook_review` | `summary: Untrusted<Str>, required: Bool` | `{ require?, instructions? }` | engine default |
 | `hook_tool` | `tool, arguments: Untrusted<Str>` | `"keep"`, `"hide"` or `"deny"` | the call is denied |
 
@@ -2894,3 +2894,18 @@ calls each hook from its own call site as that site is wired, and until then beh
 - A failure (an error, a limit, a wrong shape) is told to the session as a notice in fixed words.
 - An unknown `hook_*` name is noticed and not run. Model-authored packages get no hooks, and
   `ratio.enabled = false` turns every hook off.
+
+### The spawn hook at work
+
+The hook of the session harness is asked before every subagent its root starts, with `spawn_agent` or
+`delegate_chunks` (once for all the chunk agents of a call). `task` is the brief, `model` the one routing
+chose, `requested` the one the call or the agent file asked for, empty when none.
+
+- `refuse` starts nothing. An answer cannot allow anything: depth, budgets, plan mode, read-only folders and
+  the permission rules are decided before and after it as they are without one.
+- A `model` passes the checks of one the delegating agent named: the task's tier and location, a local
+  session, labelled data, the budget gate. One that fails them, or is unknown or unavailable, leaves the
+  routed model, with a notice naming it. A model the call, the agent file or a routing rule named wins.
+- `location: "local"` keeps an unnamed model local, and refuses when none can take the task. A hook never
+  moves a task towards a hosted model. `tokens` only lowers a harness subagent's budget.
+- While a harness defines the hook, one turn starts at most 16 subagents; chunk and merge agents count.
