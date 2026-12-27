@@ -69,6 +69,8 @@ struct Inner {
     parked: HashMap<Key, HashMap<PathBuf, Doc>>,
     /// The folders of agent commands that are running.
     commands: Vec<PathBuf>,
+    /// The folders of background commands that are running, one entry a command.
+    background: Vec<PathBuf>,
     hooked: bool,
 }
 

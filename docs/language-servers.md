@@ -64,5 +64,9 @@ agent's file tool writing one stops the servers before the write.
 While an agent's foreground command runs, servers that can execute project code (TypeScript, and
 any with build code on) are stopped, not suspended, and started again afterwards.
 
-Background processes, code in a remote runtime and `node_modules` changed by a command (beyond its
-lock file) are not seen as they happen.
+While a background command runs, the build files of the projects it overlaps are checked each
+second and a difference pauses their servers; the servers are not stopped for it. It counts as
+running until every process it left has ended.
+
+Code in a remote runtime and `node_modules` changed by a command (beyond its lock file) are not
+seen as they happen.

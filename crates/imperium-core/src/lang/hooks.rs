@@ -8,7 +8,7 @@ use imperium_lsp::exec_files;
 use imperium_protocol::methods::*;
 use imperium_tools::ProjectHook;
 
-use super::{DaemonState, Key, Running, guard, notify, restart};
+use super::{DaemonState, Inner, Key, Running, guard, notify, restart};
 
 /// Whether `server` may execute files of the project while it serves it.
 pub(super) fn runs_project_code(data: &Path, root: &Path, server: &str) -> bool {
@@ -121,6 +121,47 @@ pub(super) fn sweep(state: &DaemonState, root: &Path) {
     }
 }
 
+const POLL: Duration = Duration::from_secs(1);
+
+/// The projects with a server, running or parked, that `cwd` overlaps.
+fn projects_under(inner: &Inner, cwd: &Path) -> Vec<PathBuf> {
+    let mut projects: Vec<PathBuf> = inner
+        .running
+        .keys()
+        .chain(inner.parked.keys())
+        .map(|key| key.0.clone())
+        .filter(|project| overlaps(project, cwd))
+        .collect();
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
+/// Sweeps the projects under `cwd` each second while a background command runs there.
+async fn poll(state: Weak<DaemonState>, cwd: PathBuf) {
+    loop {
+        tokio::time::sleep(POLL).await;
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        let projects = {
+            let inner = state.lang.lock();
+            if !inner.background.contains(&cwd) {
+                return;
+            }
+            projects_under(&inner, &cwd)
+        };
+        let swept = tokio::task::spawn_blocking(move || {
+            for project in &projects {
+                sweep(&state, project);
+            }
+        });
+        if swept.await.is_err() {
+            return;
+        }
+    }
+}
+
 struct Hook(Weak<DaemonState>);
 
 impl ProjectHook for Hook {
@@ -156,6 +197,38 @@ impl ProjectHook for Hook {
         halt(&state, |key| {
             overlaps(&key.0, root) && runs_project_code(&data, &key.0, &key.1)
         });
+    }
+
+    fn background_started(&self, root: &Path) {
+        let Some(state) = self.0.upgrade() else {
+            return;
+        };
+        let first = {
+            let mut inner = state.lang.lock();
+            let first = !inner.background.contains(&root.to_path_buf());
+            inner.background.push(root.to_path_buf());
+            first
+        };
+        // A background command is not stopped for: its changes are found by a poll.
+        if first && tokio::runtime::Handle::try_current().is_ok() {
+            tokio::spawn(poll(Weak::clone(&self.0), root.to_path_buf()));
+        }
+    }
+
+    fn background_ended(&self, root: &Path) {
+        let Some(state) = self.0.upgrade() else {
+            return;
+        };
+        let projects = {
+            let mut inner = state.lang.lock();
+            if let Some(at) = inner.background.iter().position(|cwd| cwd == root) {
+                inner.background.swap_remove(at);
+            }
+            projects_under(&inner, root)
+        };
+        for project in &projects {
+            sweep(&state, project);
+        }
     }
 
     fn command_ended(&self, root: &Path) {
