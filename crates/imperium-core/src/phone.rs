@@ -15,7 +15,7 @@
 pub(crate) mod noise;
 
 use imperium_api::encoding::hex;
-use imperium_config::{SecretName, SecretStore};
+use imperium_config::SecretStore;
 use imperium_remote_proto::keys::{
     KEY_LEN, NoiseKeypair, PairingSecret, RelayPublicKey, RelaySigningKey,
 };
