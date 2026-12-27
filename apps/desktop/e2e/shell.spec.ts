@@ -140,7 +140,7 @@ test.describe("panel shortcuts", () => {
     await expect(page.getByText("No approvals waiting")).toBeVisible();
 
     daemon.notify("approval.requested", { id: 4, kind: "push", summary: "Push fix/parser to origin", requested_at: new Date().toISOString() });
-    const approvals = page.getByRole("region", { name: /^Approvals/ });
+    const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
     await expect(approvals.getByText("Push fix/parser to origin")).toBeVisible();
     await messageBox(page).focus();
     await page.keyboard.press("Control+Shift+A");
@@ -186,7 +186,7 @@ test.describe("a session whose harness has tools of its own", () => {
     await openApp(page);
 
     daemon.notify("approval.requested", { id: 4, kind: "tool", summary: "write_file: notes.txt", requested_at: new Date().toISOString(), session_id: "s1", agent_id: "root" });
-    const approvals = page.getByRole("region", { name: /^Approvals/ });
+    const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
     await expect(approvals.getByText(says)).toBeVisible();
 
     const session = panel(page, "Session");
@@ -205,7 +205,7 @@ test.describe("a session whose harness has tools of its own", () => {
     daemon.fail("harnesses.check", "no");
     await openApp(page);
     daemon.notify("approval.requested", { id: 4, kind: "tool", summary: "write_file: notes.txt", requested_at: new Date().toISOString(), session_id: "s1", agent_id: "root" });
-    await expect(page.getByRole("region", { name: /^Approvals/ }).getByText("is not known: user:tooled could not be checked")).toBeVisible();
+    await expect(page.getByRole("region", { name: /^Waiting on you \(/ }).getByText("is not known: user:tooled could not be checked")).toBeVisible();
   });
 
   test("a subagent's request says its tools are not known, in a session on the native loop", async ({ page, daemon }) => {
@@ -214,7 +214,7 @@ test.describe("a session whose harness has tools of its own", () => {
     const live = daemon.live("s1");
     await openApp(page);
     daemon.notify("approval.requested", { id: 4, kind: "tool", summary: "write_file: notes.txt", requested_at: new Date().toISOString(), session_id: "s1", agent_id: "t1" });
-    await expect(page.getByRole("region", { name: /^Approvals/ }).getByText(unknown)).toBeVisible();
+    await expect(page.getByRole("region", { name: /^Waiting on you \(/ }).getByText(unknown)).toBeVisible();
 
     const session = panel(page, "Session");
     await messageBox(page).fill("Audit the lexer");
@@ -229,9 +229,9 @@ test.describe("a session whose harness has tools of its own", () => {
     await expect(requests.filter({ hasText: "write plan.txt" }).getByText("is not known")).toHaveCount(0);
 
     // The Agents panel collapses to a strip and back, by keyboard.
-    await panel(page, "Agents").getByRole("button", { name: "Collapse agents" }).press("Enter");
+    await panel(page, "Agents").getByRole("button", { name: "Collapse agents", exact: true }).press("Enter");
     await expect(panel(page, "Agents").getByRole("list", { name: "Subagents" }).getByRole("button", { name: /Check the lexer/ })).toBeVisible();
-    await panel(page, "Agents").getByRole("button", { name: "Expand agents" }).press("Enter");
+    await panel(page, "Agents").getByRole("button", { name: "Expand agents", exact: true }).press("Enter");
     await expect(panel(page, "Agents").getByText("Main agent")).toBeVisible();
 
     // The subagent's own log says the same.

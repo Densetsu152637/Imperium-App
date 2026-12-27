@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isValidElement, type ReactNode } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 await import(new URL("../../../packages/ui/test/register.mjs", import.meta.url).href);
 const { ApprovalsPanel } = await import("../src/panels/ApprovalsPanel.tsx");
@@ -33,4 +34,15 @@ test("a site choice made in Waiting on you reaches the session's answer", () => 
   } as never);
   find(panel, EntryView)!.props.onRespond(7, "deny", "never");
   assert.deepEqual(answered, [[7, "deny", "never", "s"]]);
+});
+
+test("a batch of questions drawn twice keeps every field named by its own label", () => {
+  const entry = { kind: "questions", requestId: 9, questions: [{ question: "Which branch?", options: [], recommended: "main" }] };
+  const view = (key: string) => createElement(EntryView, { key, entry, rendered: false, onAnswer: () => {} } as never);
+  // Waiting on you and the session panel, in one window.
+  const html = renderToStaticMarkup(createElement("div", null, view("waiting"), view("session")));
+  const ids = [...html.matchAll(/<input[^>]* id="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  assert.deepEqual([...html.matchAll(/<label for="([^"]+)"/g)].map((match) => match[1]), ids);
 });

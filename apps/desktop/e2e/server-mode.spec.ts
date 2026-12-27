@@ -302,7 +302,7 @@ test("an approval on a server is answered over the relay", async ({ page, daemon
   daemon.on("approvals.respond", () => ({ found: true }));
   await openApp(page);
   await switchFromAnotherWindow(page);
-  const approvals = page.getByRole("region", { name: /^Approvals/ });
+  const approvals = page.getByRole("region", { name: /^Waiting on you \(/ });
   await approvals.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(approvals.getByText("Push fix/parser to origin")).toHaveCount(0);
   expect(relayed(native, "approvals.respond")).toEqual([{ id: 9, approve: true }]);

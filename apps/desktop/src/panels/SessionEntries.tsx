@@ -2,7 +2,7 @@
 // the session panel and a subagent's view (AgentView) both draw with them.
 
 import { GitBranch } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { BrowserSiteChoice, PermissionDecision, PermissionRule, Plan, Question } from "@imperium/protocol";
 import { describeRule } from "../components/PermissionsEditor.tsx";
 import { ApprovalCard, Badge, Notice, ThinkingBlock, ToolCall, type AlwaysChoice, type ApprovalDecision } from "@imperium/ui";
@@ -27,7 +27,9 @@ function QuestionsView({
   onAnswer: (requestId: number, answers: string[]) => void;
 }) {
   const [answers, setAnswers] = useState<string[]>(() => entry.questions.map((question: Question) => question.recommended));
-  const inputId = `question-${entry.requestId}`;
+  // Not from the request id: Waiting on you and the session draw the same batch at once, and a
+  // repeated id leaves the second field without its label.
+  const inputId = useId();
   const setAnswer = (index: number, value: string) =>
     setAnswers((all) => all.map((answer, at) => (at === index ? value : answer)));
   return (
