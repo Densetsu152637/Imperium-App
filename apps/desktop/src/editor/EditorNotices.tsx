@@ -110,7 +110,7 @@ export function EditorNotices({ editor, byAgent }: { editor: ReturnType<typeof u
               <p>{SOURCES[ask.source] ? `Changes since ${SOURCES[ask.source]}:` : "There is no earlier version to compare with."}</p>
               {ask.diff.length > 0 && (
                 <pre className="files-diff" tabIndex={0} aria-label="Changes to this file">
-                  {ask.diff.map((line, index) => `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`).join("\n")}
+                  {ask.diff.map((line) => `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`).join("\n")}
                 </pre>
               )}
             </>

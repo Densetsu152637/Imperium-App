@@ -15,7 +15,7 @@ import { expect } from "../fixtures.ts";
 import { heard, refuseMicrophone, standInAudio } from "../voice-standin.ts";
 import { choose, messageBox, openApp, panel, type Journey } from "./journey.ts";
 
-const entry = (key: string, value: unknown, label: string, kind = "string"): ConfigEntry => ({
+const entry = (key: string, value: unknown, label: string, kind: ConfigEntry["kind"] = "string"): ConfigEntry => ({
   key,
   section: key.split(".")[0],
   label,

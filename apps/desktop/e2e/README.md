@@ -16,7 +16,7 @@ The desktop interface driven in Chromium and WebKit against a fake daemon. Run w
 
 ## Journeys
 
-`journeys/` holds the usability journeys of the UI plan (J1 to J16 and J19, and J20: a new session on the Emperor Ratio profile, picked by keyboard and still shown after reopening; J21 to J24 too, with voice in J22 to J24) as functions over the
+`journeys/` holds the usability journeys of the UI plan (J1 to J16 and J19, and J20: a new session on the Emperor Ratio profile, picked by keyboard and still shown after reopening; J21 to J24 too, with voice in J22 to J24, and workflows in J25 and J26) as functions over the
 page and the fake daemon; `journeys.spec.ts` runs each to its end state at 1440 × 900 in the dark
 theme. They select by role and accessible name, never by class, so restyling does not break them.
 

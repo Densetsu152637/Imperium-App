@@ -31,9 +31,9 @@ function workflowDaemon(daemon: FakeDaemon, current: { run: WorkflowRun }): void
 
 const event = (seq: number, body: object) => ({ session_id: "s1", version: 1, seq, ...body }) as WorkflowEventParams;
 
-/** J23. Ask for a workflow in chat, watch its phases, stop it and resume it. */
-export const J23: Journey = {
-  id: "J23",
+/** J25. Ask for a workflow in chat, watch its phases, stop it and resume it. */
+export const J25: Journey = {
+  id: "J25",
   title: "run, watch, stop and resume a workflow",
   async run({ page, daemon }) {
     const live = daemon.live("s1");
@@ -64,9 +64,9 @@ export const J23: Journey = {
   },
 };
 
-/** J24. A run that fails, and a request and a resume that are refused. */
-export const J24: Journey = {
-  id: "J24",
+/** J26. A run that fails, and a request and a resume that are refused. */
+export const J26: Journey = {
+  id: "J26",
   title: "a failed workflow and a refused permission",
   expectedErrors: [/resume refused/],
   async run({ page, daemon }) {

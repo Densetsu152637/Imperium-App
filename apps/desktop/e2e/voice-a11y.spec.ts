@@ -75,7 +75,7 @@ async function standIns(page: Page): Promise<void> {
 const said = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __said: string[] }).__said.slice());
 const times = async (page: Page, words: string) => (await said(page)).filter((text) => text.includes(words)).length;
 
-const entry = (key: string, value: unknown, label: string, kind = "string"): ConfigEntry => ({
+const entry = (key: string, value: unknown, label: string, kind: ConfigEntry["kind"] = "string"): ConfigEntry => ({
   key,
   section: key.split(".")[0],
   label,

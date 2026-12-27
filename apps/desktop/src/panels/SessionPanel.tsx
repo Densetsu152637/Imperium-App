@@ -192,7 +192,7 @@ export function SessionPanel(props: SessionPanelProps) {
   const askHosted = (preview: HostedPreview) =>
     confirm({
       title: `Hosted: ${preview.provider}`,
-      message: preview.lines.join("\n"),
+      body: preview.lines.join("\n"),
       confirmLabel: `Use ${preview.model}`,
       cancelLabel: "Stay local",
     });

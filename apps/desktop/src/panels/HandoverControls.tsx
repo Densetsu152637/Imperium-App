@@ -209,12 +209,12 @@ function HandoverDialog({
             setPreview(null);
           }}
         />
-        <datalist id="handover-computers">
-          {saved.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
       </Field>
+      <datalist id="handover-computers">
+        {saved.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
       {preview && (
         <ul aria-label="What would leave">
           {[...(preview.lines ?? []), ...(preview.left_out ?? [])].map((line, index) => (

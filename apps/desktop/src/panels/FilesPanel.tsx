@@ -298,7 +298,6 @@ function TextContent({
 }
 
 function Content({ view, model, name, preview, toTree }: { view: FileView; model: FilesModel; name: string; preview: PreviewActions; toTree: () => boolean }) {
-  const file = model.file;
   const [previewShown, setPreviewShown] = useState(true);
   if (view.kind === "text") {
     return <TextContent view={view} model={model} name={name} preview={preview} toTree={toTree} previewShown={previewShown} setPreviewShown={setPreviewShown} />;

@@ -32,7 +32,7 @@ export function voicePicker(engine: string, value: string, daemon: VoiceVoicesRe
   if (kind !== "kokoro" && kind !== "os") return { options: null, attribution: "" };
   const voices =
     kind === "kokoro" ? (daemon?.voices ?? []).filter((voice) => voice.engine === "kokoro").map(offered) : system.map((name) => ({ value: name, label: name }));
-  const options = [DEFAULT, ...voices];
+  const options: VoiceOption[] = [DEFAULT, ...voices];
   if (value !== "" && !options.some((option) => option.value === value)) {
     options.push({ value, label: value, description: "Not found: the engine's default is used" });
   }
