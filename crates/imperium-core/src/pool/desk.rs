@@ -203,10 +203,14 @@ impl Desk {
                 PoolWorkerLoad::Idle
             },
             available: hello.status.unavailable.is_none(),
-            reason: hello
-                .status
-                .unavailable
-                .map(|reason| words(reason).to_string()),
+            reason: hello.status.unavailable.map(|reason| {
+                // Which of the user's own uses it is, where that is why.
+                match availability::user_activity(&daemon) {
+                    Some(activity) if reason == PoolUnavailable::Busy => activity.words(),
+                    _ => words(reason),
+                }
+                .to_string()
+            }),
             offered_models,
             free_vram_mb: hardware.map(|hardware| hardware.vram_free_bytes() / (1024 * 1024)),
         })
