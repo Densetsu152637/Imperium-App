@@ -84,6 +84,8 @@ impl PermissionStore {
     /// changed).
     pub(crate) fn set_lists(&self, settings: &PermissionSettings) {
         self.global_lists.set(user_lists(settings));
+        self.global_lists
+            .set_directories(settings.additional_directories.clone());
     }
 
     fn set_global(&self, settings: &PermissionSettings) {

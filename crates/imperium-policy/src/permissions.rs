@@ -164,11 +164,15 @@ pub fn parse_lists(allow: &[String], ask: &[String], deny: &[String]) -> (RuleSe
 /// The user's own `allow`, `ask` and `deny` lists, parsed, shared like [`SharedRules`] so a saved
 /// change applies to running sessions from their next call.
 #[derive(Debug, Clone, Default)]
-pub struct SharedLists(Arc<RwLock<Arc<RuleSet>>>);
+pub struct SharedLists(
+    Arc<RwLock<Arc<RuleSet>>>,
+    /// The user's `permissions.additionalDirectories`.
+    Arc<RwLock<Vec<String>>>,
+);
 
 impl SharedLists {
     pub fn new(rules: RuleSet) -> Self {
-        SharedLists(Arc::new(RwLock::new(Arc::new(rules))))
+        SharedLists(Arc::new(RwLock::new(Arc::new(rules))), Arc::default())
     }
 
     pub fn get(&self) -> Arc<RuleSet> {
@@ -177,6 +181,18 @@ impl SharedLists {
 
     pub fn set(&self, rules: RuleSet) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(rules);
+    }
+
+    /// The folders the file tools reach besides the session's own, as the user wrote them.
+    pub fn directories(&self) -> Vec<String> {
+        self.1
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_directories(&self, directories: Vec<String>) {
+        *self.1.write().unwrap_or_else(PoisonError::into_inner) = directories;
     }
 }
 
