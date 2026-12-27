@@ -615,7 +615,7 @@ pub(crate) async fn ask(
     let mut edit = None;
     if method == "textDocument/formatting" {
         if let Some(edits) = result.as_array().filter(|edits| !edits.is_empty()) {
-            edit = Some(json!({"changes": {imperium_lsp::to_uri(&path): edits}}));
+            edit = Some(json!({"changes": {(imperium_lsp::to_uri(&path)): edits}}));
         }
         result = Value::Null;
     } else if method == "textDocument/codeAction" {
