@@ -26,9 +26,10 @@ impl Approval {
 
 use ::ratio::frame::Mode;
 use ::ratio::host::DeniedBy;
+use imperium_api::{LiveCheck, SiteAnswer, SiteCheck, SiteVerdict};
 use imperium_policy::permissions::session_allowance;
 use imperium_policy::scope::{ScopeRefusal, ScopeVerdict, decide_scope};
-use imperium_protocol::session::PermissionOption;
+use imperium_protocol::session::{BrowserSiteAsk, BrowserSiteChoice, PermissionOption};
 
 /// Longest comment on a denial the agent is given.
 const DENIAL_COMMENT_CHARS: usize = 4_000;
@@ -74,6 +75,8 @@ struct Offer {
     options: Vec<PermissionOption>,
     rules: Vec<imperium_protocol::permissions::PermissionRule>,
     user_only: bool,
+    /// The browser site the request is about.
+    site: Option<BrowserSiteAsk>,
 }
 
 impl Agent {
@@ -1040,21 +1043,43 @@ impl Agent {
         floored: bool,
         user_only: bool,
     ) -> Approval {
+        self.approve_site(
+            tool, target, summary, suggested, sticky, floored, user_only, None, false,
+        )
+        .await
+        .0
+    }
+
+    /// [`Self::approve_decided`] for a call governed by site grants (`gated`: no pre-approval
+    /// answers it), with the site it asks about, and what was answered about that site.
+    #[allow(clippy::too_many_arguments)]
+    async fn approve_site(
+        &self,
+        tool: &str,
+        target: &Target,
+        summary: &str,
+        suggested: Vec<PermissionRule>,
+        sticky: bool,
+        floored: bool,
+        user_only: bool,
+        site: Option<BrowserSiteAsk>,
+        gated: bool,
+    ) -> (Approval, Option<BrowserSiteChoice>) {
         // The user said no and the turn is ending: a program still running asks nothing more.
         if self.turn_declined() {
-            return Approval::Declined(None);
+            return (Approval::Declined(None), None);
         }
-        if (!floored && self.shared.pre_approved.contains(tool))
+        if (!floored && !gated && self.shared.pre_approved.contains(tool))
             || (sticky && self.shared.allowed_for_session(tool, target))
         {
-            return Approval::AllowedUnread;
+            return (Approval::AllowedUnread, None);
         }
         // A program that has used up its time for waiting on approvals asks nothing more.
         if self
             .program_approval_left()
             .is_some_and(|left| left.is_zero())
         {
-            return Approval::TimedOut;
+            return (Approval::TimedOut, None);
         }
         let bridged = self.bridged.load(Ordering::SeqCst);
         let permissions = self.workspace.permissions();
@@ -1077,6 +1102,7 @@ impl Agent {
             ),
             rules,
             user_only,
+            site,
         };
         // A call a program made says so, after the bridge's marker when there is one.
         let summary = if self.in_program() {
@@ -1095,7 +1121,7 @@ impl Agent {
         let (request_id, (decision, capped_when_asked)) = loop {
             // The turn was cancelled: nothing more is asked, and the call does not run.
             if self.cancel_asked().is_some() {
-                return Approval::TimedOut;
+                return (Approval::TimedOut, None);
             }
             let (request_id, answer) = self.shared.broker.request();
             if let Some(outcome) = self
@@ -1112,7 +1138,8 @@ impl Agent {
         } else {
             Approval::Allowed
         };
-        match decision {
+        let choice = lock(&self.shared.site_answers).remove(&request_id);
+        let approval = match decision {
             // The rules of `allow_always` and the mode of `allow_and_switch_mode` are the daemon's to
             // save, from the client's answer (`session.respond`); here both allow this call.
             Reply::Decided(
@@ -1139,7 +1166,8 @@ impl Agent {
             Reply::Decided(PermissionDecision::DenyWithComment { comment }) => {
                 Approval::Declined(Some(truncate(comment.trim(), DENIAL_COMMENT_CHARS)))
             }
-        }
+        };
+        (approval, choice)
     }
 
     /// Raises permission request `request_id` and waits for its answer; with it, whether the
@@ -1158,6 +1186,7 @@ impl Agent {
             options,
             rules,
             user_only,
+            site,
         } = offer;
         self.emit(SessionEvent::PermissionRequested {
             request_id,
@@ -1172,7 +1201,7 @@ impl Agent {
             suggested_rules: rules,
             user_only: user_only.then_some(true),
             worker: None,
-            site: None,
+            site,
         });
         // A harness call withdrawn while it waits (cancelled, or past its deadline or bound)
         // takes its request back, and the client is told so: a later answer is refused as
@@ -1262,6 +1291,7 @@ impl Agent {
     pub(super) async fn confirm_with_user(&self, tool: &str, question: &str) -> Option<Approval> {
         let (request_id, answer) = self.shared.broker.request();
         let offer = Offer {
+            site: None,
             options: approval_options(true, false, false, false),
             rules: Vec::new(),
             user_only: true,
@@ -1341,8 +1371,9 @@ impl Agent {
         let name = call.function.name.as_str();
         let arguments = call.function.arguments.as_str();
         let finish = |ok: bool, output: String| self.tool_finished(call, name, ok, output, None);
-        let check = match provider.check(name, arguments) {
-            Ok(check) => check,
+        let gated = provider.site_gated(name);
+        let LiveCheck { check, site } = match provider.check_live(name, arguments).await {
+            Ok(live) => live,
             Err(error) => {
                 self.call_args_failed.store(true, Ordering::SeqCst);
                 return finish(false, format!("error: {error}"));
@@ -1373,7 +1404,7 @@ impl Agent {
         };
         let Judgement {
             mut decision,
-            floored,
+            mut floored,
             rule,
         } = self.workspace.permissions().judge(
             self.caller(),
@@ -1387,6 +1418,31 @@ impl Agent {
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
+        }
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        let mut ask_site = None;
+        if gated {
+            match &site {
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Refused(why),
+                    ..
+                }) => return finish(false, format!("error: {why}")),
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Ask,
+                    pattern,
+                }) if !full => {
+                    if !self.shared.attended {
+                        return finish(false, unattended_site(pattern));
+                    }
+                    ask_site = Some(pattern.clone());
+                    floored = true;
+                }
+                _ => {}
+            }
+            // Allow rules do not answer for the browser.
+            if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
+                decision = Decision::Ask { sticky: false };
+            }
         }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
@@ -1406,6 +1462,7 @@ impl Agent {
             // the classifier still judges. Deny and plan were refused above.
             Hooked::Allowed(hook) => {
                 if floor_override.is_none()
+                    && !gated
                     && self.hook_lifts(name, decision, rule, floored, kind, &target, &hook)
                 {
                     decision = Decision::Run;
@@ -1440,15 +1497,15 @@ impl Agent {
                 return finish(false, refusal);
             }
             if gate != AutoGate::Allowed
-                && let approval = self
-                    .approve_decided(
+                && let (approval, choice) = self
+                    .approve_site(
                         rule_tool,
                         &target,
-                        &gate.question(&summary),
+                        &gate.question(&site_question(ask_site.as_deref(), &summary)),
                         self.workspace
                             .permissions()
                             .suggest_rules(rule_tool, &target),
-                        sticky,
+                        sticky && !gated,
                         floored,
                         // Installing or removing an extension is the user's call alone, and
                         // so is a command reaching the Imperium Cloud account.
@@ -1463,12 +1520,26 @@ impl Agent {
                             ))
                             || (floored
                                 && imperium_policy::permissions::user_only_call(kind, &target)),
+                        ask_site.clone().map(site_ask),
+                        gated,
                     )
                     .await
-                && !self.auto_answered(&gate, &approval)
+                && {
+                    if let Some(pattern) = &ask_site {
+                        answer_site(provider, pattern, &approval, choice);
+                    }
+                    !self.auto_answered(&gate, &approval)
+                }
             {
                 return self.denied_approval(call, name, &approval);
             }
+        }
+        if gated
+            && let Err(why) = self
+                .same_site(provider, name, arguments, site.as_ref())
+                .await
+        {
+            return finish(false, format!("error: {why}"));
         }
         let Some(started) = self.tool_started(call, name, summary) else {
             return finish(false, WITHDRAWN.into());
@@ -1490,8 +1561,15 @@ impl Agent {
         };
         // A read-only call that ran with the others of its step already has its output.
         // Its duration is counted back from the announcement, as for a kept read.
+        let batch = provider.batch_calls(name, arguments);
         let (result, started) = match self.kept_provider_result(call, name, arguments) {
             Some((output, took)) => (Ok(output), started.checked_sub(took).unwrap_or(started)),
+            None if batch.is_some() => (
+                self.run_site_batch(provider, &context, batch.unwrap_or_default())
+                    .await
+                    .map(ToolOutput::unmarked),
+                started,
+            ),
             None => (
                 authority::call(provider, &context, name, arguments).await,
                 started,
@@ -1512,6 +1590,165 @@ impl Agent {
             text,
         };
         self.tool_finished_as(call, name, ok, false, output, Some(started))
+    }
+
+    /// After a wait for approval: the call must still act on the site it was judged on.
+    async fn same_site(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+        judged: Option<&SiteCheck>,
+    ) -> Result<(), String> {
+        let now = provider.check_live(name, arguments).await?.site;
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        match (judged, now) {
+            (
+                _,
+                Some(SiteCheck {
+                    verdict: SiteVerdict::Refused(why),
+                    ..
+                }),
+            ) => Err(why),
+            (judged, Some(now))
+                if judged.is_none_or(|judged| judged.pattern != now.pattern)
+                    || (now.verdict == SiteVerdict::Ask && !full) =>
+            {
+                Err(format!(
+                    "the call would now act on {}, which it was not approved for; try again",
+                    now.pattern
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A batch of site-gated calls: each is judged, and asked about, just before it runs. It
+    /// stops at the first that does not run or fails.
+    async fn run_site_batch(
+        &self,
+        provider: &dyn ToolProvider,
+        context: &ToolContext<'_>,
+        items: Vec<(String, String)>,
+    ) -> Result<String, String> {
+        let total = items.len();
+        let mut done = Vec::new();
+        for (index, (name, arguments)) in items.iter().enumerate() {
+            let number = index + 1;
+            let outcome = match self.gate_item(provider, name, arguments).await {
+                Ok(()) => authority::call(provider, context, name, arguments)
+                    .await
+                    .map(|output| output.text),
+                Err(why) => Err(why),
+            };
+            match outcome {
+                Ok(text) => done.push(format!("Action {number} ({name}): {text}")),
+                Err(error) => {
+                    done.push(format!("Action {number} ({name}) failed: {error}"));
+                    done.push(format!(
+                        "Stopped: {index} of {total} actions ran, {} did not.",
+                        total - index - 1
+                    ));
+                    return Err(done.join("\n\n"));
+                }
+            }
+        }
+        done.push(format!("All {total} actions ran."));
+        Ok(done.join("\n\n"))
+    }
+
+    /// The judgement, and the question if one is due, of one action of a batch.
+    async fn gate_item(
+        &self,
+        provider: &dyn ToolProvider,
+        name: &str,
+        arguments: &str,
+    ) -> Result<(), String> {
+        let LiveCheck { check, site } = provider.check_live(name, arguments).await?;
+        let summary = self.annotate(check.summary.clone());
+        let judged = self.workspace.permissions().judge(
+            self.caller(),
+            name,
+            &Target::Other,
+            CallKind::Other { asks: check.ask },
+            Some(provider.always_asks(name)),
+        );
+        let (mut decision, mut floored) = (judged.decision, judged.floored);
+        if let Decision::Refuse(why) = decision {
+            return Err(self.refusal(why, refused(why, &summary)));
+        }
+        let full = self.workspace.permissions().mode() == PermissionMode::Full;
+        let mut ask_site = None;
+        match &site {
+            Some(SiteCheck {
+                verdict: SiteVerdict::Refused(why),
+                ..
+            }) => return Err(why.clone()),
+            Some(SiteCheck {
+                verdict: SiteVerdict::Ask,
+                pattern,
+            }) if !full => {
+                if !self.shared.attended {
+                    return Err(unattended_site(pattern));
+                }
+                ask_site = Some(pattern.clone());
+                floored = true;
+            }
+            _ => {}
+        }
+        if (ask_site.is_some() || (check.ask && !full)) && decision == Decision::Run {
+            decision = Decision::Ask { sticky: false };
+        }
+        if !matches!(decision, Decision::Ask { .. }) {
+            return Ok(());
+        }
+        if self.fork.is_some() {
+            return Err(fork::ask_refusal(&summary));
+        }
+        let gate = self
+            .auto_gate(
+                decision,
+                floored,
+                name,
+                &Target::Other,
+                name,
+                false,
+                &|| provider_input(None, arguments),
+            )
+            .await;
+        if gate == AutoGate::Stopped {
+            return Err(STOPPED_BEFORE_RUNNING.into());
+        }
+        if let Some(refusal) = self.auto_refusal(&gate, &summary) {
+            return Err(refusal);
+        }
+        if gate == AutoGate::Allowed {
+            return Ok(());
+        }
+        let question = gate.question(&site_question(ask_site.as_deref(), &summary));
+        let (approval, choice) = self
+            .approve_site(
+                name,
+                &Target::Other,
+                &question,
+                Vec::new(),
+                false,
+                floored,
+                false,
+                ask_site.clone().map(site_ask),
+                true,
+            )
+            .await;
+        if let Some(pattern) = &ask_site {
+            answer_site(provider, pattern, &approval, choice);
+        }
+        if !matches!(approval, Approval::Allowed | Approval::AllowedUnread)
+            && !self.auto_answered(&gate, &approval)
+        {
+            return Err("the user did not approve this action".into());
+        }
+        self.same_site(provider, name, arguments, site.as_ref())
+            .await
     }
 
     /// Why a provider call is refused for a call it makes inside it (a batch's action): each is
@@ -3450,4 +3687,43 @@ mod hook_payload_tests {
         assert_eq!(payload["stop_hook_active"], false);
         assert_eq!(payload["session_id"], "s1");
     }
+}
+
+fn unattended_site(pattern: &str) -> String {
+    format!("error: {pattern} has no site grant and no one can be asked in this session")
+}
+
+fn site_question(site: Option<&str>, summary: &str) -> String {
+    match site {
+        Some(site) => format!("use the site {site}: {summary}"),
+        None => summary.to_string(),
+    }
+}
+
+fn site_ask(pattern: String) -> BrowserSiteAsk {
+    BrowserSiteAsk {
+        pattern,
+        choices: vec![
+            BrowserSiteChoice::AllowOnce,
+            BrowserSiteChoice::Always,
+            BrowserSiteChoice::DenyOnce,
+            BrowserSiteChoice::Never,
+        ],
+    }
+}
+
+/// Tells the provider what was answered about a site. A plain no stores nothing.
+fn answer_site(
+    provider: &dyn ToolProvider,
+    pattern: &str,
+    approval: &Approval,
+    choice: Option<BrowserSiteChoice>,
+) {
+    let answer = match (approval, choice) {
+        (Approval::Allowed, Some(BrowserSiteChoice::Always)) => SiteAnswer::Always,
+        (Approval::Allowed | Approval::AllowedUnread, _) => SiteAnswer::AllowOnce,
+        (Approval::Declined(_), Some(BrowserSiteChoice::Never)) => SiteAnswer::Never,
+        _ => return,
+    };
+    provider.site_answered(pattern, answer);
 }

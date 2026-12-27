@@ -1,6 +1,8 @@
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
+use imperium_protocol::session::{
+    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionEvent,
+};
 
 use super::pull_requests::forbidden;
 
@@ -786,8 +788,21 @@ impl Connection {
             request_id,
             decision,
             caller_key,
+            site_choice,
             ..
         } = params;
+        // A lasting site choice is the user's own: a phone or a program answers once only.
+        let site_choice = site_choice.map(|choice| {
+            let own = caller_key.is_none()
+                && self
+                    .user_only_widening(false, "save a browser site grant")
+                    .is_ok();
+            match choice {
+                BrowserSiteChoice::Always if !own => BrowserSiteChoice::AllowOnce,
+                BrowserSiteChoice::Never if !own => BrowserSiteChoice::DenyOnce,
+                choice => choice,
+            }
+        });
         let lasting = matches!(
             decision,
             PermissionDecision::AllowAlways { .. } | PermissionDecision::AllowAndSwitchMode
@@ -854,6 +869,9 @@ impl Connection {
             }
             decision => decision,
         };
+        if let Some(choice) = site_choice {
+            session.note_site_choice(request_id, choice);
+        }
         let answered = if caller_key.is_some() {
             session.respond_for_program(request_id, decision)
         } else {
