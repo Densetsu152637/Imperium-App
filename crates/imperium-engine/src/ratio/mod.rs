@@ -270,6 +270,8 @@ pub struct HostConfig {
     /// Whether the session's commands run in a throwaway sandbox: a headless run's
     /// `eval.run_tests` runs nowhere else.
     pub throwaway_commands: bool,
+    /// Set in a workflow run: where `session.emit("workflow", ...)` goes.
+    pub workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     /// Whether the session has hooks, which may rewrite a call after the host classed it.
     pub hooked: bool,
 }
@@ -334,6 +336,7 @@ impl HostConfig {
             queued: None,
             session: None,
             throwaway_commands: false,
+            workflow: None,
             hooked: false,
         }
     }
@@ -414,6 +417,7 @@ pub struct RatioHost {
     session: Option<Arc<dyn SessionReads>>,
     throwaway_commands: bool,
     hooked: bool,
+    workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     /// The artefacts this turn stored: how many, and their characters.
     stored: Mutex<(usize, usize)>,
 }
@@ -591,6 +595,7 @@ impl RatioHost {
             turn_input: Mutex::new(None),
             session: config.session,
             throwaway_commands: config.throwaway_commands,
+            workflow: config.workflow,
             hooked: config.hooked,
             stored: Mutex::new((0, 0)),
         })

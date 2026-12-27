@@ -7,6 +7,9 @@ impl Agent {
     /// of its own, that share a board; waits for all of them and returns their answers. This agent
     /// starts and collects them and has no place on the board.
     pub(in crate::agent) async fn run_board(&mut self, arguments: &str) -> Result<String, String> {
+        if self.shared.controls.workflow.get().is_some() {
+            return Err("a workflow run starts its agents with spawn_agent only".into());
+        }
         #[derive(Deserialize)]
         struct Args {
             task: String,
@@ -103,7 +106,7 @@ impl Agent {
         );
         agent.labelled = self.labelled;
         agent.inherit_loaded(&self.loaded_names());
-        self.launch_subagent(agent.pausable(), brief, id, None);
+        self.launch_subagent(agent.pausable(), brief, id, None, None);
     }
 
     /// `board_post`: a note for the other agents of this agent's board.
@@ -361,6 +364,10 @@ impl Agent {
         // And it runs within this caller's authority as well as the authority it was started
         // with: a frame narrower than its starter never resumes it wider than itself.
         let scope = self.delegation_scope();
+        // In a workflow run a follow-up counts as a start, under the same caps.
+        if let Some(run) = self.shared.controls.workflow.get() {
+            drop(run.admit()?);
+        }
         let (handle, model) =
             resume_subagent(&self.shared, &args.agent_id, args.text, frame, Some(&scope))?;
         self.tasks.insert(args.agent_id.clone(), handle);
