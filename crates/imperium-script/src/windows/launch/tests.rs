@@ -184,7 +184,9 @@ fn a_profile_made_by_many_at_once_stays_launchable() {
                     environment: &environment,
                     stdio: [null.as_handle(), null.as_handle(), null.as_handle()],
                 })
-                .map(|tree| drop(tree.wait_blocking()))
+                .map(|tree| {
+                    let _ = tree.wait_blocking();
+                })
                 .err()
             })
             .collect();
