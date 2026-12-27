@@ -437,4 +437,13 @@ mod tests {
         let file = path(dir.path(), "a1").unwrap();
         assert!(file.starts_with(dir.path().join(crate::state::protect::AGENT_NOTES_DIR)));
     }
+
+    #[test]
+    fn with_no_size_there_is_no_tool_and_no_notes_text() {
+        // No daemon reads as a size of 0.
+        let tool = NotesTool::new(Weak::new(), "a1".into());
+        assert!(tool.specs().is_empty());
+        assert!(!tool.handles(AGENT_NOTES));
+        assert!(tool.framed_context().is_none());
+    }
 }
