@@ -205,7 +205,8 @@ impl Scheduler {
         let now = Local::now();
         let folder = daemon.data_dir().join("schedules");
         let log = RunLog::load(folder.join("runs.jsonl"), &folder.join("history.json"), now);
-        let marks = Marks::load(folder.join("state.json"));
+        let mut marks = Marks::load(folder.join("state.json"));
+        marks.count_runs(log.ids());
         let tasks = TaskStore::load(folder.join("tasks.json"));
         let entries: Vec<Entry> = daemon
             .settings()
@@ -251,12 +252,31 @@ impl Scheduler {
             .filter_map(|entry| {
                 let trigger = entry.trigger.as_ref().ok()?;
                 let last = log.last(&entry.settings.id).map(|run| run.due);
+                let due = next_run(trigger, entry.missed, last, now);
+                // A run the daemon stopped before it began is made up like a missed one.
+                let owed = entry.missed == Missed::RunOnceOnWake
+                    && log.unstarted(&entry.settings.id).is_some();
                 Some((
                     entry.settings.id.clone(),
-                    next_run(trigger, entry.missed, last, now),
+                    if owed { Some(now) } else { due },
                 ))
             })
             .collect();
+        // A stored task whose run never began goes back to before its due time.
+        let owed: Vec<String> = log
+            .ids()
+            .map(|(task, _)| task)
+            .filter(|task| {
+                log.unstarted(task).is_some()
+                    && marks
+                        .before(task)
+                        .is_some_and(|before| !log.began_since(task, before))
+            })
+            .map(str::to_string)
+            .collect();
+        for task in owed {
+            marks.rewind(&task);
+        }
         let approvals = ConfigApprovals::load(
             folder.join("approvals.json"),
             entries.iter().map(|entry| &entry.settings),
@@ -860,7 +880,9 @@ impl Scheduler {
                     limit,
                     local: self.uses_local_model(daemon, &launch.job),
                 };
-                let _admitted = match self.admit(daemon, ask).await {
+                let admitted = self.admit(daemon, ask).await;
+                self.switch_off_spent(daemon, &launch);
+                let _admitted = match admitted {
                     Ok(admitted) => admitted,
                     Err(reason) => {
                         return Outcome {
@@ -888,6 +910,9 @@ impl Scheduler {
                 outcome = work => Some(outcome),
             };
             let stopped = outcome.is_none();
+            if stopped {
+                self.switch_off_spent(daemon, &launch);
+            }
             let outcome = outcome.unwrap_or_else(|| {
                 lock(&self.deferred).remove(&id);
                 if let Some(session) = lock(&slot).as_ref() {
