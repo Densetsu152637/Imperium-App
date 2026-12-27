@@ -587,11 +587,11 @@ session.
   names its model, runs only on a local model and is refused when there is none.
 - **Events.** `workflow.event/1` is numbered by the daemon. A program reports only `phase` and
   `log` (`session.emit("workflow", data)`), cut to 2,000 characters; the text is untrusted.
-- **Stop and restart.** `workflows.stop` cancels the root and its agents. Runs live in memory:
-  after a restart one that was running reads as `stopped` and nothing starts.
+- **Stop and restart.** `workflows.stop` cancels the root and its agents; the run can be resumed
+  (below). A run the daemon stopped under resumes by itself.
 - **Listing.** `workflows.list` shows the `std`, user and trusted project packages with a
   `@task` entry, with `meta` and `args` from their `contract.json` (else null).
-- Not supported yet: `resume`, board runs inside a run.
+- Not supported yet: board runs inside a run.
 - **`run_workflow`.** A chat session's root has this tool only in the turn that answers a message
   offered it by a user client; agents and workflow sessions never have it. It returns the run's
   session id at once, and the run's end reaches the starting session as a background notice. The
@@ -607,6 +607,13 @@ session.
   call, and only "Yes" offers the tool. The matched tier (1 to 3) replaces the run's `tier`
   argument. A match never turns on hosted `strong`. `workflow.triggers = off` or
   `workflow.enabled = false` turns matching off. Steering messages never match.
+
+- **From a folder or an approval.** `workflows.run` also takes `project_dir` (the folder's
+  environment, temporary when new, judged as `session.create` judges a bare folder), `caller_key`
+  (the run's key, after the same person check) and `permission_envelope_ref` (the user's own
+  connection only, with `project_dir` and no override). An enveloped run gets no key and is not
+  journalled. MCP clients use these through `imperium mcp-serve`
+  ([tools](20-claude-harness.md#tools)).
 
 ### Pack packages (`pack:<pack>/<package>`)
 
@@ -628,3 +635,17 @@ an environment configures are not reachable by the command yet.
 
 Pack profiles such as `critic` are the pack's agent files (`doctrine:critic`), which
 `workflow.agent` names.
+
+  limits. The message flag that offers the tool is not in the protocol yet.
+
+### Run journal and resume
+
+A run writes `<data>/workflow-runs/<session>/`: `run.json` (package hash, tape version, caps,
+permission mode, folders, tokens used) and `tape.jsonl`, the Ratio tape, synced line by line. The
+folder is protected from agents. `workflows.run` with `resume = "<session>"` continues a stopped
+run from it: recorded calls are answered from the tape, an interrupted model call or join is issued
+again, any other interrupted call stays unknown and fails its branch, approvals are asked again,
+and children that were working are continued under their task ids. Caps, tokens and wall time carry
+over (time the daemon was down counts). A changed package, another tape version, a broken tape, or
+a session that now has more than the run started with refuses the resume with the reason.
+

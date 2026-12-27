@@ -1019,7 +1019,7 @@ without copying the rule, and the daemon announces an environment's sessions aga
 (`session.updated`) when its own permissions change; a plain session, which
 starts in the configured mode under the user's rules, stays open, and a mode or profile named in
 `session.create` is ignored), the triggers that run agents' work (`initiative.start`,
-`schedules.run`, `projects.message`), adding an Imperium Cloud catalogue model to the model
+`schedules.run`, `projects.message`), signing in to and out of Imperium Cloud (`cloud.sign_in_start`, `cloud.sign_in_poll` and `cloud.sign_out`; the app keeps one connection for a sign-in, which the daemon requires), adding an Imperium Cloud catalogue model to the model
 table (`cloud.add_model`: a paid model is reached only through a row the user made), confirming a commit or a pull request the permission rules
 do not already allow (`session.review_commit` or `session.review_pull_request` with `confirmed`:
 the commit, or the push and the pull request opened with the user's `gh` login; asking, with

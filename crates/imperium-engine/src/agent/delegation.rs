@@ -95,6 +95,16 @@ impl Agent {
             run.await
         });
         self.tasks.insert(task_id.to_string(), handle);
+        // Spawned while its run was being stopped: it is cancelled like the others.
+        if self
+            .shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            self.shared.controls.abandon(task_id);
+        }
         self.pausable_tasks.insert(task_id.to_string());
     }
 

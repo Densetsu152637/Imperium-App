@@ -59,3 +59,23 @@ sent and left out; after that, each command the worker asks to run, unless a rul
 denied first prompt sends nothing. A lost connection leaves the subagent interrupted: Resume carries it on here once the worker's lease
 has passed (before that it says how long to wait), and Cancel ends it. With `pool.dispatch.auto`
 it resumes by itself. Not yet walked.
+
+## The Agents panel
+
+| Intent | Action | Expected visible result |
+|---|---|---|
+| See what is running | Open the Agents panel | Header totals (cost, tokens, elapsed, running/done/failed), the main agent's row, a card per running or paused subagent and one line per finished one. Unknown values are a dash. Each subagent has a placeholder mark with its profile |
+| Make room | "Collapse agents" (Enter or click) | A strip of marks; choosing one opens its log. The panel stays collapsed after a restart until "Expand agents" |
+| Narrow panel | Narrow the column | Card lines wrap; nothing is cut off sideways and nothing moves |
+
+## A workflow run
+
+For a session that is a workflow run, the Agents panel shows the run instead. Written, not walked.
+
+| Step | Do | Expect |
+| --- | --- | --- |
+| Watch a run | Open the run's session, then the Agents panel | The workflow name and status, tokens and agents used against the run's caps, each phase in program order, and per agent its label, profile, model, state (queued, waiting for lease and who holds it, running, completed, failed, stopped), tokens and cost, then the run's log lines as plain text |
+| Read an agent | Choose its row | Its log opens in the main panel; choosing it again goes back |
+| Stop | Press "Stop" while the run is queued or running | Every agent is cancelled and the run reads stopped. There is no Resume |
+| Reconnect | Lose and regain the daemon connection | The tree is fetched again and moved on by events, one row per agent |
+| Older daemon | A daemon without workflows | No session is marked as a run, so the view never appears |

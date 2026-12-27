@@ -65,3 +65,31 @@ fn a_run_the_daemon_does_not_hold_reads_as_stopped() {
         Some(WorkflowStatus::Running)
     );
 }
+
+#[test]
+fn an_agent_waiting_for_a_lease_says_who_holds_it_until_it_starts() {
+    let runs = Runs::default();
+    let mut run = record();
+    let queued = WorkflowEvent::AgentQueued {
+        agent_id: "a".into(),
+        label: "plan".into(),
+        profile: None,
+    };
+    run.apply(queued.clone());
+    run.waiting.insert("a".into(), "trainer".into());
+    run.apply(queued);
+    let agents = &run.run.phases[0].agents;
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].label, "plan (waiting for lease: trainer)");
+    let started = WorkflowEvent::AgentStarted {
+        agent_id: "a".into(),
+        model: None,
+    };
+    assert!(run.apply(started.clone()).is_none());
+    run.waiting.remove("a");
+    assert!(run.apply(started).is_some());
+    run.run.status = WorkflowStatus::Queued;
+    runs.add(run);
+    // A queued run takes no place among the running ones.
+    assert!(runs.running().is_empty());
+}

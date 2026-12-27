@@ -47,6 +47,7 @@ mod thinking;
 mod vllm;
 mod whisper;
 mod workflow;
+mod workflow_cli;
 mod workspaces;
 
 use std::process::ExitCode;

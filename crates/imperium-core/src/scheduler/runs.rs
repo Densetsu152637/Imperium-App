@@ -43,7 +43,7 @@ pub(super) struct Run {
     pub reason: Option<String>,
     /// Where a message to an agent went; `None` for other runs.
     #[serde(default)]
-    pub delivery: Option<RunOutcome>,
+    pub outcome: Option<imperium_automation::RunOutcome>,
 }
 
 impl Run {
@@ -67,7 +67,7 @@ impl Run {
             cost: None,
             summary: String::new(),
             reason: None,
-            delivery: None,
+            outcome: None,
         }
     }
 
@@ -202,7 +202,7 @@ fn imported(history: &Path) -> Vec<Run> {
             let mut run = Run::new(run_id, id, "history", record.at, status);
             run.start = Some(record.at);
             run.summary = record.summary.clone();
-            run.delivery = record.outcome;
+            run.outcome = record.outcome;
             run.session_id = record.session_id.clone();
             run
         })

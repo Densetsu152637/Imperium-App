@@ -195,6 +195,8 @@ mod schedules;
 mod sessions;
 mod system;
 mod terminal;
+#[cfg(test)]
+mod workflow_start_tests;
 mod workflows;
 mod worktrees;
 use errors::*;

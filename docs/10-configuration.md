@@ -273,6 +273,8 @@ listed; edit them in the file.
 | `policy.personality` | `marcus_aurelius` | The root agent's personality, by id: `<config>/personalities/<id>.md` wins over a workflow pack's `personalities/<id>.md`, then the bundled one. `none` (or empty) turns it off; an id that is not found falls back to `marcus_aurelius` with a notice in the session. Applies to new sessions without a restart ([personalities](08-agent-policy.md#personalities)) |
 | `policy.voice_strength` | `on` | `on` adds the workflow pack's voice-strength rules (`personalities/voice.md`) to the selected personality, after the frame's warnings-first and plain-deliverables rules, which still win; `off` leaves the personality alone. Nothing is added when no pack has the file, or when the personality is `none`. Subagents never get it. Applies to new sessions without a restart ([voice strength](08-agent-policy.md#personalities)) |
 | `workflow.enforce` | `warn` | `required-before-action` refuses writes and commands until required context is loaded; `warn` and `off` do not |
+| `workflow.max_concurrent_runs` | `1` | Workflow runs that execute at once; a further run queues and its wall time starts when it does. Only your own setting: an agent cannot raise it |
+| `workflow.resume_on_start` | `true` | Continue a workflow run the daemon was stopped under when it starts again, up to 3 times. A run you stopped stays stopped. Only your own setting |
 | `<config>/mods/<id>/` | none | UI mods (folders with `mod.json`), shown as panels; see [UI mods](06-extensibility.md#ui-mods) |
 | `schedules` | none | `[[schedules]]` with `id`, `trigger` (`cron`, `every`, or `at`), `action` (`project` and one of `prompt`, `command`, or `agent` (a message for the project agent), optional `model`, `timeout_s`), `missed`, `overlap`, `notify`, `enabled`, `prefer_quiet` (default `false`: hold a due run until the machine is quiet, for at most `max_defer`, default `2h`, then run anyway) and `conditions = { when_quiet = true }` (wait for a quiet machine however long it takes); see [schedules](14-projects-and-automation.md#schedules). Tasks made in a client (`schedules.create`) are not kept here but in `<data>/schedules/tasks.json`; see [stored tasks](14-projects-and-automation.md#stored-tasks) |
 | `web.enabled` | `true` | Offer `web_fetch` and `web_search` to agents (with no search provider, `web_search` tells the agent to ask you to set one up) |
@@ -865,3 +867,35 @@ memory beside the language models, never evict one, and stop when idle if a mode
 Kokoro runs on the CPU; `voice.speak` uses it once `imperium media setup` has finished. The
 real-GPU test `crates/imperium-local/tests/speech_gpu.rs` is ignored: run it by hand under the
 `gpu` and `vram` hardware leases.
+
+
+## Imperium Cloud host
+
+The built-in host is defined once (`crates/imperium-api/src/cloud_host.rs`); CI
+(`scripts/ci/check-cloud-hosts.py`) fails on the host named in other shipped code.
+
+## Workflow runs and the hardware
+
+Each agent of a workflow run on a local model takes a permit of that model's lane
+([turn admission](plans/mcp-scheduling.md)) and then a share of GPU compute in the machine-wide
+lease ledger, both given back when it ends, fails or is cancelled. A refused lease gives the permit
+back while the agent waits, and the run shows `waiting for lease: <holder>`. The video memory is
+the loaded model's own record. `scheduler.hardware_lock` applies: `off`, or no ledger, leaves lane
+capacity alone. Hosted models take neither. An agent's own subagents run on its place.
+
+Stopping or archiving a run cancels every agent of it; nothing of it goes on later.
+
+## Workflow run commands
+
+`imperium workflow` (also `workflows`) drives the `workflows.*` methods, locally or with `--remote`.
+
+- `list [--json]`: the workflows that can be run.
+- `run <name> [--arg k=v]... [--env e] [--budget tokens] [--wall 30m] [--max-agents n] [--detach]
+  [--hosted-strong] [--read-only]`: unknown or missing arguments fail before the run starts.
+  Without `--detach` the tree is printed as it goes; permission requests and questions are asked on
+  a terminal and refused without one; Ctrl-C stops the run, which stays resumable. Without `--env`
+  the environment holding the current folder is used. Hosted `strong` models stay off without
+  `--hosted-strong`, and a run that states no limits gets the defaults.
+- `status <id> [--json]`, `resume <id>`, `stop <id>`. A run that failed, was stopped or exceeded
+  its budget exits non-zero.
+- `resolve` shows a load manifest.

@@ -2396,6 +2396,8 @@ ceiling, not near the current reservation. The Local models page shows the layer
 fit the GPU. A local model that cannot run here (a vLLM folder off Linux, or on Windows before `imperium runtime vllm setup --wsl`) is
 listed but cannot be chosen. The new-session composer's model list is the same.
 
+**Imperium Cloud account (implemented):** Settings, Imperium Cloud signs in (after the disclosure, and storing the key only once the account is confirmed) and out, and shows the balance, spend and caps. The session header marks a session on an `imperium:` model **Cloud**.
+
 **Imperium Cloud model picker (implemented):** the Models panel's cloud button opens a picker over the catalogue of Imperium Cloud models. The daemon fetches the catalogue only while signed in (signed out the picker says so and nothing is asked of the cloud), each time the picker opens and otherwise at most once an hour, and keeps it in `<data>/cloud/catalogue.json`; if a refresh fails the last catalogue is shown with the reason. Each model shows its context window, its prices per million tokens in the account's currency with `A$` or `US$` (never a bare `$`; the daemon formats them, the app formats no amount), its capabilities and the data policy of every provider route (whether the provider trains on API data, how long it keeps it, zero data retention, regions). **Add to model table** writes a `[[models.catalog]]` row with `location = "cloud"`, the tier chosen in the picker (suggested from the model's output price), the tags `vision`, `reasoning` and `no-tools` from its capabilities, and its `context_window`; the add is the user's own call (`cloud.add_model`, through the app's own connection). A catalogue model is never routable, offered to agents or used by `prefer = "cloud"` until it has been added; added rows show in the table as *billed by Imperium Cloud*.
 
 **Favourite and hidden models (implemented):** every row of the Models panel (the model table,
@@ -3329,3 +3331,17 @@ The Browser panel's **Cookies** menu lists the domains with a cookie after the u
 or action (names only), takes the session off the saved sign-ins for good, and clears browsing
 data after a confirmation. Both go through the app's own connection
 ([05](05-tools-and-isolation.md#browser-cookies-sign-ins-and-unattended-turns-implemented)).
+
+## The Agents panel (implemented)
+
+Top to bottom: totals (cost, tokens, elapsed, running, done, failed), the main agent (model, effort,
+context, cost, model time of the current or latest turn), a card per running or paused subagent
+(title, profile, plan steps or context fill, its three most used tools, and why it waits), and one
+line per finished or failed one. Opening a log, resuming, cancelling, keeping as knowledge and
+retiring stay on each row. Collapsed it is a strip of marks, and the choice is remembered. A dash
+stands for an unknown value. The marks are placeholders with the profile's name until the helmet-bot
+art is approved.
+
+Checked against [the design principles](22-ui-design-principles.md): the existing row, menu, tooltip
+and status patterns; every control is a button reachable by keyboard; nothing animates; lines wrap in
+a narrow column.

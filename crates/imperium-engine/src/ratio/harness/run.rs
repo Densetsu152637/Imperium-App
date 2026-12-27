@@ -503,10 +503,23 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
         }),
     };
     let (store, opened) = open_store(harness, &side);
-    let tape = tape_mode(harness);
-    let (taped, kept) = match resume_taped(harness, &side, &host, text, index) {
-        Ok(made) => made,
-        Err(why) => (Some(Err(why)), Kept::Nothing),
+    let journal = side.workflow.as_ref().and_then(|run| {
+        let journal = run.journal()?;
+        (side.agent == crate::agent::ROOT_AGENT).then(|| TapeMode::Journal {
+            key: harness.keys.tape(),
+            journal,
+            guard: Arc::clone(run),
+        })
+    });
+    let tape = journal.or_else(|| tape_mode(harness));
+    // A journalled workflow run replays its own journal, not a kept tape.
+    let (taped, kept) = if matches!(tape, Some(TapeMode::Journal { .. })) {
+        (None, Kept::Nothing)
+    } else {
+        match resume_taped(harness, &side, &host, text, index) {
+            Ok(made) => made,
+            Err(why) => (Some(Err(why)), Kept::Nothing),
+        }
     };
     // Dropped with the turn (its task aborted, its session gone): the evaluation is cancelled,
     // as an explicit cancellation of the token would.

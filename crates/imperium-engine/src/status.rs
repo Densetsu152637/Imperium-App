@@ -131,7 +131,7 @@ pub(crate) struct Controls {
     /// alone, and for good once the session is given up.
     keeps_turns: std::sync::atomic::AtomicBool,
     /// The caps of a workflow run, set once by the daemon; none for every other session.
-    pub(crate) workflow: std::sync::OnceLock<Arc<crate::workflow_run::WorkflowGuard>>,
+    pub(crate) workflow: crate::workflow_run::WorkflowCell,
     /// Messages that may start a workflow run, by id, until their turn takes them.
     pub(crate) workflow_offers:
         Mutex<std::collections::HashMap<String, crate::workflow_run::WorkflowOffer>>,
@@ -170,7 +170,7 @@ impl Controls {
             cancel: watch::Sender::new(None),
             cancel_waiters: Mutex::new(Vec::new()),
             keeps_turns: std::sync::atomic::AtomicBool::new(true),
-            workflow: std::sync::OnceLock::new(),
+            workflow: crate::workflow_run::WorkflowCell::default(),
             workflow_offers: Default::default(),
             turn_abandoned: std::sync::atomic::AtomicBool::new(false),
             scheduled: Default::default(),
@@ -338,6 +338,13 @@ impl Controls {
         self.abandoned
             .send_if_modified(|agents| agents.insert(agent.to_string()));
         std::future::pending::<()>().await;
+    }
+
+    /// Ends `agent`'s task where it stands: its future is dropped, and with it whatever it
+    /// held or waited for.
+    pub(crate) fn abandon(&self, agent: &str) {
+        self.abandoned
+            .send_if_modified(|agents| agents.insert(agent.to_string()));
     }
 
     /// Resolves once `agent` waits for a resume that cannot come any more.

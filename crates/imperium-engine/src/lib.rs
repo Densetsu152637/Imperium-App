@@ -137,7 +137,7 @@ mod plan_review;
 
 mod workflow_run;
 pub use workflow_run::{
-    WORKFLOW_TEXT_CHARS, WorkflowGuard, WorkflowNote, WorkflowOffer, WorkflowSink, WorkflowSlot,
-    WorkflowStarter,
+    RunJournal, WORKFLOW_TEXT_CHARS, WorkflowGuard, WorkflowNote, WorkflowOffer, WorkflowSink,
+    WorkflowSlot, WorkflowStarter,
 };
 pub mod scheduled;

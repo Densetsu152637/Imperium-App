@@ -13,8 +13,8 @@
 //! is only shown, cut and without control characters.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use imperium_config::HardwareLockMode;
 use serde_json::Value;
@@ -31,11 +31,13 @@ const HOLDER_CHARS: usize = 80;
 const GPU_LOAD: u32 = 50;
 
 #[derive(Debug)]
-pub(super) struct Lease {
+pub(crate) struct Lease {
     root: Option<PathBuf>,
     warned: AtomicBool,
     /// The runs that share the one record.
     holds: Mutex<u32>,
+    /// The workflow agents that each add their own share to it. Locked after `holds`.
+    agents: Mutex<u32>,
     identify: fn(u32) -> Option<(String, u64)>,
     now: fn() -> u64,
 }
@@ -48,21 +50,35 @@ impl Drop for Held<'_> {
         let mut holds = lock(&self.0.holds);
         *holds = holds.saturating_sub(1);
         if *holds == 0 {
-            self.0.remove();
+            self.0.settle(0);
         }
+    }
+}
+
+/// One workflow agent's share of the GPU, given back when it is dropped.
+#[derive(Debug)]
+pub(crate) struct AgentLease(Arc<Lease>);
+
+impl Drop for AgentLease {
+    fn drop(&mut self) {
+        let holds = lock(&self.0.holds);
+        let mut agents = lock(&self.0.agents);
+        *agents = agents.saturating_sub(1);
+        drop(agents);
+        self.0.settle(*holds);
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if *lock(&self.holds) > 0 {
+        if *lock(&self.holds) > 0 || *lock(&self.agents) > 0 {
             self.remove();
         }
     }
 }
 
 impl Lease {
-    pub(super) fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         Lease::new(root_from_env(), identity, now_ms)
     }
 
@@ -75,6 +91,7 @@ impl Lease {
             root,
             warned: AtomicBool::new(false),
             holds: Mutex::new(0),
+            agents: Mutex::new(0),
             identify,
             now,
         }
@@ -152,6 +169,12 @@ impl Lease {
     }
 
     fn lease(&self, path: &Path, local: bool) -> Option<String> {
+        let record = self.live_lease(path)?;
+        (exclusive(&record) || local && claims_gpu(&record["amounts"])).then(|| holder(&record))
+    }
+
+    /// A lease of the ledger, while its heartbeat (and booking) is current.
+    fn live_lease(&self, path: &Path) -> Option<Value> {
         let record = self.record(path, 2)?;
         let now = (self.now)();
         let heartbeat = record["heartbeatAt"].as_u64()?;
@@ -161,16 +184,21 @@ impl Lease {
         if record["kind"] == "reservation" && now > record["reservedUntil"].as_u64().unwrap_or(0) {
             return None;
         }
-        let exclusive = record["exclusive"]
-            .as_array()
-            .is_some_and(|ids| !ids.is_empty());
-        (exclusive || local && claims_gpu(&record["amounts"])).then(|| holder(&record))
+        Some(record)
     }
 
     /// Another program's external holder record, while its process runs.
     fn external(&self, path: &Path, local: bool) -> Option<String> {
+        if !local {
+            return None;
+        }
+        let record = self.live_external(path)?;
+        claims_gpu(&record["amounts"]).then(|| holder(&record))
+    }
+
+    fn live_external(&self, path: &Path) -> Option<Value> {
         let name = path.file_name()?.to_str()?;
-        if !local || !name.ends_with(".json") || name.starts_with("imperium-") {
+        if !name.ends_with(".json") || name.starts_with("imperium-") {
             return None;
         }
         let record = self.record(path, 1)?;
@@ -180,7 +208,63 @@ impl Lease {
             && record["procStartedAt"]
                 .as_u64()
                 .is_none_or(|at| at.abs_diff(started) <= START_SLACK_MS);
-        (same && claims_gpu(&record["amounts"])).then(|| holder(&record))
+        same.then_some(record)
+    }
+
+    /// Takes one workflow agent's share of GPU compute, if what others and this daemon claim
+    /// leaves room; else says who holds it. `None` when nothing is counted: leases are off, or
+    /// there is no lock folder. `read` counts this daemon's own agents and writes nothing.
+    pub(crate) fn agent(
+        self: &Arc<Self>,
+        mode: HardwareLockMode,
+    ) -> Result<Option<AgentLease>, String> {
+        if mode == HardwareLockMode::Off {
+            return Ok(None);
+        }
+        let Some(v2) = self.folder().map(|root| root.join("v2")) else {
+            return Ok(None);
+        };
+        let holds = lock(&self.holds);
+        let mut agents = lock(&self.agents);
+        let others: Vec<Value> = self
+            .entries(&v2.join("leases"))
+            .iter()
+            .filter_map(|dir| self.live_lease(&dir.join("lease.json")))
+            .chain(
+                self.entries(&v2.join("external"))
+                    .iter()
+                    .filter_map(|file| self.live_external(file)),
+            )
+            .collect();
+        if let Some(record) = others.iter().find(|record| exclusive(record)) {
+            return Err(holder(record));
+        }
+        let claimed: f64 = others
+            .iter()
+            .map(|record| gpu_load(&record["amounts"]))
+            .sum();
+        let ours = f64::from(GPU_LOAD) * f64::from(u32::from(*holds > 0) + *agents);
+        if claimed + ours + f64::from(GPU_LOAD) > 100.0 {
+            return Err(others
+                .iter()
+                .find(|record| gpu_load(&record["amounts"]) > 0.0)
+                .map_or_else(|| "other Imperium runs".to_string(), holder));
+        }
+        *agents += 1;
+        drop(agents);
+        self.settle(*holds);
+        Ok(Some(AgentLease(Arc::clone(self))))
+    }
+
+    /// Writes the daemon's one record for what it holds now, or removes it. The caller holds
+    /// `holds` and passes its value.
+    fn settle(&self, holds: u32) {
+        let shares = u32::from(holds > 0) + *lock(&self.agents);
+        if shares == 0 {
+            self.remove();
+        } else if let Err(error) = self.write(shares) {
+            tracing::warn!(%error, "could not record the hardware lease");
+        }
     }
 
     /// Takes a share of the GPU record for a run, when the mode and the run call for one.
@@ -192,7 +276,7 @@ impl Lease {
         self.folder()?;
         let mut holds = lock(&self.holds);
         if *holds == 0
-            && let Err(error) = self.write()
+            && let Err(error) = self.write(1 + *lock(&self.agents))
         {
             tracing::warn!(%error, "could not record the scheduled run's hardware lease");
             return None;
@@ -206,7 +290,7 @@ impl Lease {
         Some(folder.join(format!("imperium-sched-{}.json", std::process::id())))
     }
 
-    fn write(&self) -> std::io::Result<()> {
+    fn write(&self, shares: u32) -> std::io::Result<()> {
         let pid = std::process::id();
         let gone = || std::io::Error::other("this process cannot be read");
         let (image, started) = (self.identify)(pid).ok_or_else(gone)?;
@@ -219,7 +303,7 @@ impl Lease {
             "pid": pid,
             "hardware": "imperium scheduled run",
             "reason": "a scheduled run on a local model",
-            "amounts": { "gpu": GPU_LOAD },
+            "amounts": { "gpu": GPU_LOAD.saturating_mul(shares).min(100) },
             "acquiredAt": (self.now)(),
             "image": image,
             "procStartedAt": started,
@@ -240,6 +324,23 @@ impl Lease {
             tracing::warn!(%error, "could not remove the scheduled run's hardware lease");
         }
     }
+}
+
+fn exclusive(record: &Value) -> bool {
+    record["exclusive"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty())
+}
+
+/// The GPU compute `amounts` claims of the first GPU, in load units of 100.
+fn gpu_load(amounts: &Value) -> f64 {
+    amounts.as_object().map_or(0.0, |amounts| {
+        amounts
+            .iter()
+            .filter(|(id, _)| matches!(id.as_str(), "gpu" | "gpu-0"))
+            .map(|(_, amount)| amount.as_f64().unwrap_or(100.0).max(0.0))
+            .sum()
+    })
 }
 
 /// Whether `amounts` claims GPU compute or memory, of all GPUs or one.
@@ -379,6 +480,43 @@ mod tests {
         run.abort();
         let _ = run.await;
         assert!(!own_record(root.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn two_agents_fit_an_idle_gpu_and_a_third_never_does() {
+        let (root, lease) = ledger(&[]);
+        let lease = Arc::new(lease);
+        let first = lease.agent(Auto).expect("room").expect("taken");
+        let _second = lease.agent(Auto).expect("room").expect("taken");
+        assert!(lease.agent(Auto).is_err());
+        drop(first);
+        let again = lease.agent(HardwareLockMode::Lease).expect("room");
+        let held = lease.clone();
+        // Killing a run's task drops what it held; nothing of the run is left.
+        let run = tokio::spawn(async move {
+            let _again = again;
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        run.abort();
+        let _ = run.await;
+        drop(_second);
+        assert!(!own_record(root.path()).exists());
+    }
+
+    #[test]
+    fn an_agent_is_refused_by_another_holder_and_off_or_no_ledger_counts_nothing() {
+        let gpu = fixture("weighted.json").replace("\"cpu\": 4", "\"gpu\": 80");
+        let (root, lease) = ledger(&[&gpu]);
+        let lease = Arc::new(lease);
+        assert_eq!(lease.agent(Auto).unwrap_err(), "compile");
+        assert!(lease.agent(Off).expect("off").is_none());
+        assert!(!own_record(root.path()).exists());
+        let none = Arc::new(Lease::new(Some(root.path().join("absent")), process, clock));
+        assert!(none.agent(Auto).expect("no ledger").is_none());
+        let (_root, garbled) = ledger(&["not json"]);
+        assert!(Arc::new(garbled).agent(Auto).expect("unreadable").is_some());
     }
 
     #[test]

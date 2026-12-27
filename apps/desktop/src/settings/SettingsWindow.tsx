@@ -49,6 +49,7 @@ import { VoiceRow } from "./VoiceRow";
 import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
 import { RemoteSection } from "./RemoteSection";
+import { CloudSection } from "./CloudSection";
 import { AboutSection } from "./AboutSection";
 import { EditorSection } from "./EditorSection.tsx";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -412,6 +413,8 @@ export function SettingsWindow(props: Props) {
         return <EmptyState title="Connect to imperium-core to change permissions." />;
       case "budgets":
         return <EmptyState title="Connect to imperium-core to manage budgets." />;
+      case "cloud":
+        return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
       case "api":
         return <EmptyState title="Connect to imperium-core to manage the API." />;
       case "agent-changes":

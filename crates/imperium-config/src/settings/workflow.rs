@@ -151,9 +151,26 @@ pub struct TriggerSettings {
     pub at: Option<String>,
 }
 
+/// The workflow a `[[schedules]]` entry runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduledWorkflowSettings {
+    /// A shipped `std` package or one of your own, not a project's.
+    pub name: String,
+    #[serde(default)]
+    pub args: Option<serde_json::Value>,
+    #[serde(default)]
+    pub max_agents: Option<u32>,
+    #[serde(default)]
+    pub hosted_strong: bool,
+}
+
 /// A prompt for a new session in `project`, or a shell command run there.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ActionSettings {
+    /// A workflow to run in `environment`, in place of `prompt`, `command` and `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<ScheduledWorkflowSettings>,
     /// The folder the action works in. Set this or `environment`.
     #[serde(default)]
     pub project: PathBuf,
@@ -203,6 +220,8 @@ pub struct WorkflowSettings {
     pub default_pack: bool,
     /// Workflow runs that execute at once; further runs queue.
     pub max_concurrent_runs: u32,
+    /// Whether a run the daemon was stopped under is continued when it starts again.
+    pub resume_on_start: bool,
     /// Whether a phrase in the user's own message may offer a workflow run.
     pub triggers: WorkflowTriggers,
 }
@@ -215,6 +234,7 @@ impl Default for WorkflowSettings {
             enforce: Enforce::Warn,
             default_pack: true,
             max_concurrent_runs: 1,
+            resume_on_start: true,
             triggers: WorkflowTriggers::On,
         }
     }

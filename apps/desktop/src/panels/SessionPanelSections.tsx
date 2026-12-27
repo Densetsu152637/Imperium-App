@@ -29,6 +29,11 @@ export function SessionHeader({ session, icons, onStop, onResumeNow, stoppable, 
           </Tooltip>
         </h3>
         <StatusBadge session={session} />
+        {session.summary.model?.startsWith("imperium:") && (
+          <Tooltip text="This session's conversation is sent to Imperium Cloud and the model's provider.">
+            <span className="badge" tabIndex={0}>Cloud</span>
+          </Tooltip>
+        )}
         <ToolFailureCounter session={session} />
         {stoppable && (
           <Tooltip text={`Stop: pause the agent and its subagents at their next safe point (${stopKeys})`}>

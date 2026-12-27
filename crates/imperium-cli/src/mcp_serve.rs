@@ -52,6 +52,7 @@ mod envelope;
 mod models;
 mod profile;
 mod schedules;
+mod workflows;
 mod workspace;
 mod worktree;
 
@@ -452,6 +453,8 @@ fn repeatable(method: &str) -> bool {
             | "session.export"
             | "session.tools"
             | "environments.list"
+            | "workflows.list"
+            | "workflows.get"
     )
 }
 
@@ -956,6 +959,9 @@ async fn run_tool(
         }
         other => {
             if let Some(result) = models::run(hub, other, args).await {
+                return result;
+            }
+            if let Some(result) = workflows::run(hub, other, args).await {
                 return result;
             }
             if let Some(result) = access::run(hub, other, args).await {
@@ -2321,6 +2327,7 @@ fn tools() -> Vec<Value> {
     .chain(worktree::tools())
     .chain(workspace::tools())
     .chain(schedules::tools())
+    .chain(workflows::tools())
     .collect()
 }
 

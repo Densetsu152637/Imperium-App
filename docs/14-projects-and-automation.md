@@ -2220,3 +2220,17 @@ with unsaved changes asks first. `environments.agent_create` also takes `first_t
 start, so it is sent once, also after a failed start or a restart. `environments.agent_list` adds
 `missing_folders`, the environment's folders that do not exist, when the environment runs on this
 machine. `request_expiry_minutes` on an agent overrides `initiative.request_expiry_min`.
+
+## Scheduled workflows
+
+A stored task runs either a prompt or a `workflow` (`name`, `args`, `max_agents`, `hosted_strong`),
+never both, and takes no profile with a workflow. The run is a `workflow` session under the task's
+permission mode, allow rules, folders and unattended limits, held by the same watch as a prompt run,
+so pause-all and stop end the whole run. Its caps are the lower of the task's budget and the workflow
+defaults. Hosted `strong` is used only when the approved task turns it on. The daemon records the
+package's hash on the task: a package that changed or is missing starts nothing, ends the approval
+and asks again. The run history keeps the session id and end state. `tasks.json` is version 2;
+version 1 files load unchanged. Scheduled runs are not journalled for resume.
+A `[[schedules]]` entry may set `action.workflow` (`name`, `args`, `max_agents`, `hosted_strong`)
+with `action.environment`, in place of a prompt, command or agent message; it runs only a `std`
+package or one of your own.

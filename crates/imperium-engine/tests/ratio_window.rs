@@ -995,10 +995,7 @@ fn compaction_package(body: &str) -> Result<PinnedHooks, String> {
          pub harness hook_compact(tokens: Int, window: Int) -> At {{\n  {body}\n}}\n"
     );
     let mut registry = MemoryRegistry::new();
-    let id = PackageId::new(
-        Source::User,
-        PackageName::parse("p").expect("a name"),
-    );
+    let id = PackageId::new(Source::User, PackageName::parse("p").expect("a name"));
     let entry = RelPath::parse("main.ratio").expect("a path");
     registry.set_entry(&id, entry.clone());
     registry.add_file(&id, entry, source.into_bytes());

@@ -73,8 +73,14 @@ pub struct TurnOutcome {
 }
 
 /// Whether a turn records its effects, or replays them from a tape, and the session's tape key (redaction digests of labelled data are keyed with it).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum TapeMode {
+    /// A workflow run's turn, streamed to its journal or continued from it.
+    Journal {
+        key: [u8; 32],
+        journal: crate::workflow_run::RunJournal,
+        guard: std::sync::Arc<crate::workflow_run::WorkflowGuard>,
+    },
     Record {
         key: [u8; 32],
     },

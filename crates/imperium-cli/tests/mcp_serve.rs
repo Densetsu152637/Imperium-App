@@ -3484,3 +3484,169 @@ async fn a_schedule_tool_only_proposes_although_the_connection_passes_the_person
     assert_eq!(runs["runs"], json!([]));
     harness.ok("schedule_delete", json!({"id": id})).await;
 }
+
+/// The workflow tools are offered, a run belongs to the server that started it, and only its
+/// permission requests may be answered or its life changed from here.
+#[tokio::test]
+async fn workflow_tools_act_only_on_runs_this_server_started() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = format!(
+        "{}[ratio]\nenabled = true\n",
+        CONFIG.replace("{URL}", "http://127.0.0.1:1/v1")
+    );
+    let endpoint = start_daemon(daemon_with(&config, data.path())).await;
+    let mut harness = Harness::start(&endpoint).await;
+    let names = tool_names(&mut harness).await;
+    for expected in [
+        "list_workflows",
+        "run_workflow",
+        "get_workflow_run",
+        "wait_for_workflow",
+        "stop_workflow",
+        "resume_workflow",
+    ] {
+        assert!(names.iter().any(|n| n == expected), "missing {expected}");
+    }
+    for tool in [
+        "get_workflow_run",
+        "wait_for_workflow",
+        "stop_workflow",
+        "resume_workflow",
+    ] {
+        let (failed, error) = harness.tool(tool, json!({"session_id": "other"})).await;
+        assert!(failed, "{tool}: {error}");
+        assert!(error.to_string().contains("not started by this server"));
+    }
+    let listed = harness.ok("list_workflows", json!({})).await;
+    assert!(
+        listed["notice"]
+            .as_str()
+            .unwrap()
+            .contains("untrusted data")
+    );
+    let started = harness
+        .ok(
+            "run_workflow",
+            json!({"workflow": listed["workflows"][0]["name"], "project_dir": folder(&project)}),
+        )
+        .await;
+    assert!(started.get("caller_key").is_none(), "{started}");
+    let session = started["session_id"].clone();
+    let run = harness
+        .ok("get_workflow_run", json!({"session_id": session}))
+        .await;
+    assert_eq!(run["run"]["hosted_strong"], false);
+    assert_eq!(run["run"]["limits"]["max_agents"], 64);
+    // The run is one of this server's sessions, so its requests reach the usual answer tool.
+    let (failed, error) = harness
+        .tool(
+            "respond_permission",
+            json!({"session_id": session, "request_id": 999, "decision": "deny"}),
+        )
+        .await;
+    assert!(failed);
+    assert!(
+        error.to_string().contains("no permission request"),
+        "{error}"
+    );
+    let (failed, error) = harness
+        .tool(
+            "resume_workflow",
+            json!({"session_id": session, "caps": {"limit": 9}}),
+        )
+        .await;
+    assert!(failed);
+    assert!(error.to_string().contains("only session_id"), "{error}");
+    harness
+        .ok("stop_workflow", json!({"session_id": session}))
+        .await;
+}
+
+/// CLI-07: run, watch, stop and resume a workflow from the command line, with a run that does not
+/// exist and a workflow that was never approved refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_runs_watches_stops_and_resumes_a_workflow() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = format!(
+        "{}[ratio]\nenabled = true\n",
+        CONFIG.replace("{URL}", "http://127.0.0.1:1/v1")
+    );
+    let endpoint = start_daemon(daemon_with(&config, data.path())).await;
+    let file = Paths::under(data.path()).daemon_endpoint_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, serde_json::to_vec(&endpoint).unwrap()).unwrap();
+    let mut user = user_client(&endpoint).await;
+    user_environment(&mut user, "Work", &[project.path()]).await;
+    let cli = |args: Vec<String>| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_imperium"));
+        command
+            .args(args)
+            .env("IMPERIUM_HOME", data.path())
+            .env("IMPERIUM_NO_DAEMON_SPAWN", "1")
+            .env_remove("IMPERIUM_SPAWNED_BY_DAEMON")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        async move {
+            let output = tokio::time::timeout(Duration::from_secs(60), command.output())
+                .await
+                .expect("the command ends")
+                .expect("the imperium binary runs");
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        }
+    };
+    let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+
+    let (ok, listed, stderr) = cli(words("workflow list --json")).await;
+    assert!(ok, "{stderr}");
+    let listed: Value = serde_json::from_str(&listed).unwrap();
+    let workflows = listed.get("workflows").unwrap_or(&listed);
+    let name = workflows[0]["name"].as_str().unwrap().to_owned();
+
+    let (ok, stdout, stderr) =
+        cli(words(&format!("workflow run {name} --env Work --detach"))).await;
+    assert!(ok, "{stderr}");
+    let id = stdout.lines().next().unwrap().to_owned();
+    // The model is unreachable, so the run may already have failed: the status still shows it.
+    let (_, stdout, stderr) = cli(words(&format!("workflow status {id}"))).await;
+    assert!(stdout.contains(&name), "{stdout}{stderr}");
+    cli(words(&format!("workflow stop {id}"))).await;
+    cli(words(&format!("workflow resume {id}"))).await;
+
+    // The failures: no such run, and a workflow nobody approved.
+    let (ok, _, _) = cli(words("workflow status no-such-run")).await;
+    assert!(!ok);
+    let (ok, _, stderr) = cli(words("workflow run not-approved --env Work")).await;
+    assert!(!ok);
+    assert!(stderr.contains("not an approved workflow"), "{stderr}");
+}
+
+/// MCP: a workflow nobody approved does not start, and a run another caller started is refused.
+#[tokio::test]
+async fn an_unapproved_workflow_and_a_strangers_run_are_refused_over_mcp() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let endpoint = start_daemon(daemon_with(
+        &CONFIG.replace("{URL}", "http://127.0.0.1:1/v1"),
+        data.path(),
+    ))
+    .await;
+    let mut harness = initialized(Harness::start(&endpoint).await).await;
+    let (failed, error) = harness
+        .tool(
+            "run_workflow",
+            json!({"workflow": "not-approved", "project_dir": folder(&project)}),
+        )
+        .await;
+    assert!(failed, "{error}");
+    let (failed, error) = harness
+        .tool("resume_workflow", json!({"session_id": "someone-elses"}))
+        .await;
+    assert!(failed);
+    assert!(error.to_string().contains("not started by this server"));
+}
