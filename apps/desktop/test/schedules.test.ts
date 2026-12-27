@@ -1,0 +1,69 @@
+// The Schedules panel's logic (src/schedules/model.ts) and the path its calls take: every one goes
+// through the app's own connection. Run with `pnpm test` (node's test runner).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { ScheduleRow, ScheduleRunRecord } from "@imperium/protocol";
+
+import { callGated, GATED_METHODS } from "../src/daemon/userCall.ts";
+import { draftOf, fieldsOf, grantLines, needingYou, panelState, PERMISSIONS, statusText } from "../src/schedules/model.ts";
+
+const row = (extra: Partial<ScheduleRow> = {}): ScheduleRow => ({
+  id: "t1",
+  enabled: true,
+  trigger: "every 1d",
+  action: "prompt",
+  project: "/repo",
+  environment: "e",
+  next_run: null,
+  last_run: null,
+  last_ok: null,
+  running: false,
+  deferred: null,
+  problem: null,
+  ...extra,
+});
+
+const run = (extra: Partial<ScheduleRunRecord> = {}): ScheduleRunRecord => ({ run_id: "t1-1", schedule_id: "t1", status: "needs_you", ...extra });
+
+test("the listing has loading, error, empty and list states", () => {
+  assert.equal(panelState(null, null), "loading");
+  assert.equal(panelState(null, "refused"), "error");
+  assert.equal(panelState([], null), "empty");
+  assert.equal(panelState([row()], "late error"), "list");
+});
+
+test("a row says when it needs you, waits for approval, is paused or cannot run", () => {
+  assert.equal(statusText(row(), [run()], false), "Needs you");
+  assert.equal(needingYou([run({ ended_at: "2026-01-01T00:00:00Z" })]).length, 0);
+  assert.equal(statusText(row({ approved: false, hash: "aa", problem: "not approved (hash aa)" }), [], false), "Waiting for your approval");
+  assert.equal(statusText(row(), [], true), "Paused");
+  assert.equal(statusText(row({ problem: "cron is wrong" }), [], false), "Cannot run: cron is wrong");
+});
+
+test("a new task starts on auto, full is not offered, and the grant is said in words", () => {
+  assert.equal(draftOf().permission, "auto");
+  assert.ok(!(PERMISSIONS as string[]).includes("full"));
+  const lines = grantLines(fieldsOf({ ...draftOf(undefined, "e"), allow: "read_file\n", folders: "/repo" })).join("\n");
+  assert.match(lines, /pauses the run until you answer/);
+  assert.match(lines, /read_file/);
+  assert.match(lines, /3600 seconds/);
+});
+
+test("create, approve and pause-all are made through the app's own connection", async () => {
+  const made: string[] = [];
+  const bridge = {
+    inside: true,
+    invoke: async (command: string, args: Record<string, unknown>) => {
+      made.push(`${command} ${String(args.method)}`);
+      return {};
+    },
+  };
+  const own = { call: () => Promise.reject(new Error("the webview's connection must not be used")) };
+  for (const method of ["schedules.create", "schedules.approve", "schedules.kill_switch"] as const) {
+    assert.ok(GATED_METHODS.includes(method));
+    await callGated(own, method, {}, bridge, "token");
+  }
+  assert.deepEqual(made, ["runtime_user_call schedules.create", "runtime_user_call schedules.approve", "runtime_user_call schedules.kill_switch"]);
+});

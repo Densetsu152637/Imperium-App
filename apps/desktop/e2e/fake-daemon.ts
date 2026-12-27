@@ -328,6 +328,8 @@ export class FakeDaemon {
       server: false,
     };
     this.on("system.handshake", () => handshake);
+    this.on("schedules.list", () => ({ schedules: [], paused: false }));
+    this.on("schedules.history", () => ({ runs: [] }));
     this.on("models.list", (): ModelListResult => ({ models: this.models, prefer: "cheapest", rules: 0 }));
     this.on(
       "models.local",

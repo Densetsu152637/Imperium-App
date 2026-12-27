@@ -1534,6 +1534,10 @@ per schedule at most); the earlier `history.json` is read into it once and left 
 when the daemon stops is recorded `failed` (`daemon stopped`) and not started again.
 `schedules.stop` (`{run_id}`, the user's own call) ends a run.
 
+The desktop app's Schedules panel and `imperium schedule` manage stored tasks. A row of
+`schedules.list` carries `hash` and `approved`, and the list `paused`; `schedules.approve` takes the
+`hash` that was shown. The panel makes every schedule call on the user's own connection.
+
 If `tasks.json` cannot be read, the daemon renames it `tasks.json.unreadable` and refuses every change
 until it is restarted. To get the tasks back, repair the file, name it `tasks.json` again and restart
 the daemon.
