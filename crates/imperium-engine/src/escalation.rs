@@ -195,6 +195,10 @@ struct State {
     cancelled: HashSet<String>,
     /// The calls of each task whose approval was not given: tool and arguments.
     declined: HashSet<(String, String, String)>,
+    /// Takeovers that asked a question and wait for its answer: which asking, and the profile
+    /// the answering run goes on as.
+    asked: HashMap<String, (u64, AgentDef)>,
+    asks: u64,
 }
 
 impl State {
@@ -344,7 +348,38 @@ impl Escalation {
         let mut state = self.lock();
         let lineage = state.active.remove(task)?;
         state.pending.remove(task);
+        state.asked.remove(task);
         Some(lineage)
+    }
+
+    /// Keeps the takeover of `task` open while its question waits for an answer; the id names
+    /// this asking.
+    pub(crate) fn ask(&self, task: &str, profile: AgentDef) -> u64 {
+        let mut state = self.lock();
+        state.asks += 1;
+        let ask = state.asks;
+        state.asked.insert(task.to_string(), (ask, profile));
+        ask
+    }
+
+    /// Whether a takeover of `task` waits for an answer.
+    pub(crate) fn waiting(&self, task: &str) -> bool {
+        self.config.is_some() && self.lock().asked.contains_key(task)
+    }
+
+    /// The question of `task` is answered: the profile its takeover goes on as.
+    pub(crate) fn answer(&self, task: &str) -> Option<AgentDef> {
+        self.lock().asked.remove(task).map(|(_, profile)| profile)
+    }
+
+    /// Gives up on the asking `ask` of `task`; `false` when it was answered or is over.
+    pub(crate) fn expire_question(&self, task: &str, ask: u64) -> bool {
+        let mut state = self.lock();
+        if state.asked.get(task).is_none_or(|(open, _)| *open != ask) {
+            return false;
+        }
+        state.asked.remove(task);
+        true
     }
 
     /// Cancels the open takeover of `task`: it takes no further step. `false` when the task

@@ -610,3 +610,16 @@ fn a_takeover_is_handed_back_once_and_a_declined_call_is_remembered() {
     assert!(!ledger.was_declined("t1", "run_command", r#"{"command":"ls"}"#));
     assert!(!ledger.was_declined("t2", "run_command", r#"{"command":"rm -r x"}"#));
 }
+
+#[test]
+fn an_unanswered_question_expires_once_and_an_answered_one_does_not() {
+    let agents = Arc::new(AgentStore::open(None, &[], false));
+    let escalation = Escalation::new(None, agents, &[]);
+    let profile = imperium_extensions::builtin_profiles(&["consul"]).remove(0);
+    let first = escalation.ask("t1", profile.clone());
+    assert!(escalation.answer("t1").is_some());
+    let second = escalation.ask("t1", profile);
+    assert!(!escalation.expire_question("t1", first));
+    assert!(escalation.expire_question("t1", second));
+    assert!(escalation.answer("t1").is_none());
+}

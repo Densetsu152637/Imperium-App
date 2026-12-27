@@ -239,7 +239,7 @@ async fn finish_subagent(
     // A structured result the final message ends with is read, and asked for again while broken.
     let result = result::settle(&mut agent, &mut outcome, wants_result).await;
     report::conclude(&agent, &mut outcome);
-    agent.end_takeover(&outcome);
+    agent.end_takeover(&mut outcome).await;
     if outcome.paused {
         return pause_task(&agent, outcome, spec);
     }

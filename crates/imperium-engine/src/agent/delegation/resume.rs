@@ -184,8 +184,14 @@ pub(crate) fn resume_subagent_as(
         .emitter
         .with_history(|history| agent.restore_scope_fingerprints(history));
     agent.kind = shared.agents.kind(agent_id);
+    // A message to a takeover that asked a question is its answer: it goes on as that takeover.
+    // The text is a message like any other and changes no permission.
+    let answered = takeover
+        .is_none()
+        .then(|| shared.escalation.answer(agent_id))
+        .flatten();
     // After the labels are known: they decide which model a takeover may run on.
-    if let Some(profile) = takeover {
+    if let Some(profile) = takeover.or(answered.as_ref()) {
         agent.apply_takeover(profile);
     }
     let spec = agent.model.spec.clone();

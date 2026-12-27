@@ -7,6 +7,7 @@ mod report;
 mod resume;
 mod retry;
 mod spawn;
+mod takeover;
 mod task;
 
 pub(crate) use resume::{cancel_subagent, resume_subagent, resume_subagent_as};

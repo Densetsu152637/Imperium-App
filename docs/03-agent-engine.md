@@ -855,12 +855,23 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   `cancelled` (the user cancelled the task's agent, or the task was paused) or `error` (a used-up
   budget or `402`, or the session stopped on it). `session.agent_cancel` stops a taken-over task;
   it is not resumed or retried by itself. The caps and takeovers are rebuilt from the journal.
+- **Critic.** A takeover that finishes is judged by an independent critic before it is handed
+  back: a read-only, plan-mode subagent the engine starts on a frontier route that is neither the
+  takeover's nor that of a critic which rejected the task. Its verdict is read from its structured
+  result only: accepted is `finished`, rejected is `failed` (no second takeover), unclear or no
+  such route is `unverified` with a notice. Work on a local model, or labelled secret, never goes
+  to a hosted critic. Its spend joins the hand-back's cost and it has the takeover's step limit; a
+  critic that fails or takes over 10 minutes is `error`.
+- **Questions.** A takeover whose final reply starts `QUESTION:` emits `escalation_question`; the
+  question is in the report the dispatching agent reads, marked as data. `resume_agent` answers it
+  and the run goes on as the takeover; the answer changes no permission. A root that cannot answer
+  uses `ask_user`. It is handed back as `error` after 10 minutes unanswered or when the session
+  stops, and at once in a headless or unattended session.
 - **Not in this stage** (the Consul escalation plan's nodes): the takeover runs the task natively
   with the profile's tool list and instructions, not under the profile's Ratio harness (worker
-  harnesses as subagents are RH-6); the independent critic of the takeover's result, a token cap,
-  the question cards and the client views. Their wire types exist and nothing emits them yet: the
-  `unverified` hand-back, `escalation_question`, and `escalation_skipped` with the reasons
-  `disabled` and `no_critic_route`. So does the `escalation` object of a run's JSON,
+  harnesses as subagents are RH-6); a token cap, the question cards and the client views. Their
+  wire types exist and nothing emits them yet: `escalation_skipped` with the reasons `disabled`
+  and `no_critic_route`. So does the `escalation` object of a run's JSON,
   `EscalationReport`, folded from a session's events
   ([schema](../crates/imperium-protocol/schemas/results/escalation-report-1.schema.json)); a
   headless run does not print it yet. Also deferred: the binding to a user-pinned policy pack (N3); the
