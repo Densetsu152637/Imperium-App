@@ -189,7 +189,12 @@ async fn recording_model(requests: Arc<std::sync::Mutex<Vec<Value>>>) -> String 
     common::http::serve_chat(app).await
 }
 
-fn daemon_at(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
+fn daemon_at(
+    home: &Path,
+    url: &str,
+    extra: &str,
+    secrets: &Arc<imperium_config::MemorySecrets>,
+) -> Arc<DaemonState> {
     let config = format!(
         "[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n\
          [workflow]\nenabled = false\n[memory]\nenabled = false\n{extra}"
@@ -199,13 +204,10 @@ fn daemon_at(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
     std::fs::write(paths.user_config_file(), config).unwrap();
     let loaded =
         imperium_config::load(&paths, None, std::iter::empty::<(String, String)>()).unwrap();
-    // An in-memory secret store: the real OS keychain blocks on a headless macOS runner.
-    let state = DaemonState::with_secrets(
-        paths,
-        loaded.settings().unwrap(),
-        None,
-        Arc::new(imperium_config::MemorySecrets::new()),
-    );
+    // An in-memory secret store: the real OS keychain blocks on a headless macOS runner. A
+    // restart is given the same one: the session's sealed Ratio key opens only with it, and a
+    // turn whose key cannot be read is not sent to a hosted model.
+    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets.clone());
     state.remember_config(&loaded);
     state
 }
@@ -216,10 +218,11 @@ fn daemon_at(home: &Path, url: &str, extra: &str) -> Arc<DaemonState> {
 #[tokio::test]
 async fn a_selected_profiles_tools_model_and_body_apply_to_the_session() {
     use imperium_protocol::session::SessionEvent;
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
-    let state = daemon_at(home.path(), &url, "");
+    let state = daemon_at(home.path(), &url, "", &secrets);
     let config = imperium_config::Paths::under(home.path())
         .config_dir()
         .to_path_buf();
@@ -450,13 +453,14 @@ fn touch_journal(home: &Path, id: &str) {
 /// switched to the native loop keeps the profile's tools after a restart.
 #[tokio::test]
 async fn a_start_profiles_narrowing_survives_set_harness_and_a_restart() {
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
     careful_profile(home.path());
     let project = tempfile::tempdir().unwrap();
     let id = {
-        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
         let mut user = connect(&state);
         let created = rpc(
             &mut user,
@@ -480,7 +484,7 @@ async fn a_start_profiles_narrowing_survives_set_harness_and_a_restart() {
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     touch_journal(home.path(), &id);
-    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
     assert_eq!(restarted.resume_sessions(), 1);
     let tools = offered_tools(&restarted, &id, &requests).await;
     assert_eq!(tools, ["read_file"], "still narrowed after the restart");
@@ -497,13 +501,14 @@ async fn a_start_profiles_narrowing_survives_set_harness_and_a_restart() {
 /// (`ratio.enabled` turned off) keeps the profile's narrowing while it runs the native loop.
 #[tokio::test]
 async fn a_resume_whose_profile_no_longer_selects_keeps_its_narrowing() {
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
     careful_profile(home.path());
     let project = tempfile::tempdir().unwrap();
     let id = {
-        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
         let mut user = connect(&state);
         let created = rpc(
             &mut user,
@@ -521,7 +526,7 @@ async fn a_resume_whose_profile_no_longer_selects_keeps_its_narrowing() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     touch_journal(home.path(), &id);
     // `ratio.enabled` is now off: `careful` no longer selects.
-    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = false");
+    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = false", &secrets);
     assert_eq!(restarted.resume_sessions(), 1);
     let tools = offered_tools(&restarted, &id, &requests).await;
     assert_eq!(tools, ["read_file"], "the narrowing is kept");
@@ -531,13 +536,14 @@ async fn a_resume_whose_profile_no_longer_selects_keeps_its_narrowing() {
 /// profile no longer selects, the resume is refused rather than run with every tool.
 #[tokio::test]
 async fn a_resume_that_cannot_know_its_profiles_narrowing_is_refused() {
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
     careful_profile(home.path());
     let project = tempfile::tempdir().unwrap();
     let id = {
-        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+        let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
         let mut user = connect(&state);
         let created = rpc(
             &mut user,
@@ -559,7 +565,7 @@ async fn a_resume_that_cannot_know_its_profiles_narrowing_is_refused() {
     assert!(meta["root_profile"].is_object(), "{meta:#}");
     meta.as_object_mut().unwrap().remove("root_profile");
     std::fs::write(&meta_path, meta.to_string()).unwrap();
-    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = false");
+    let restarted = daemon_at(home.path(), &url, "[ratio]\nenabled = false", &secrets);
     assert_eq!(restarted.resume_sessions(), 0, "refused");
     assert!(restarted.session(&id).is_none());
 }
@@ -586,10 +592,11 @@ pub harness turn(turn: Turn) -> Reply
 #[tokio::test]
 async fn a_harness_turn_reports_each_model_call() {
     use imperium_protocol::session::SessionEvent;
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
-    let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+    let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
     let config = imperium_config::Paths::under(home.path())
         .config_dir()
         .to_path_buf();
@@ -742,10 +749,11 @@ async fn a_harness_session_with_a_secret_store_has_no_memory_only_notice() {
 /// from its tape: the same reply and no model call, refused once the package has changed.
 #[tokio::test]
 async fn a_recorded_harness_turn_is_replayed_with_no_model_call() {
+    let secrets = Arc::new(imperium_config::MemorySecrets::new());
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let url = recording_model(Arc::clone(&requests)).await;
     let home = tempfile::tempdir().unwrap();
-    let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true");
+    let state = daemon_at(home.path(), &url, "[ratio]\nenabled = true", &secrets);
     let config = imperium_config::Paths::under(home.path())
         .config_dir()
         .to_path_buf();

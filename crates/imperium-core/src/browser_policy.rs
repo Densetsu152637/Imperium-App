@@ -161,6 +161,13 @@ mod delivery_tests {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         let paths = imperium_config::Paths::under(home.path());
+        // A session needs a model; nothing listens here, and the session is held below.
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            "[models]\ndefault = \"a:m\"\n[endpoints.a]\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+        )
+        .unwrap();
         let settings = imperium_config::load(&paths, None, Vec::new())
             .unwrap()
             .settings()
@@ -172,6 +179,14 @@ mod delivery_tests {
         // Held, so that the message is still waiting when it is looked at.
         session.stop();
         state.send_unattended(&session, "go".into(), "schedule:x");
+        // The session takes the message off its way in on its own task.
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while session.queue(None).unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the message waits");
         let queued = session.queue(None).unwrap();
         assert_eq!(queued.len(), 1);
         assert!(imperium_engine::is_daemon_turn(&queued[0].id));

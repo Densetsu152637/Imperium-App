@@ -160,6 +160,9 @@ async fn a_disabled_mode_is_refused_by_create_and_control() {
     let project = tempfile::tempdir().unwrap();
     let settings = common::config::settings(
         r#"
+[models]
+default = "a:gpt-4o"
+
 [endpoints.a]
 base_url = "http://127.0.0.1:9/v1"
 
@@ -183,17 +186,18 @@ enabled = false
                            "protocol": {"major": 0, "minor": 17}});
     result(call(&mut connection, 1, "system.handshake", handshake).await);
     let dir = project.path().display().to_string();
-    let requests = [
-        (
-            "session.create",
-            json!({"project_dir": dir, "permission_mode": "full"}),
-        ),
-        (
-            "session.control",
-            json!({"session_id": session.id(), "action": "set_permission_mode",
+    // `session.create` takes no mode: one sent with it is not applied.
+    let params = json!({"project_dir": dir, "permission_mode": "full"});
+    let created = result(call(&mut connection, 5, "session.create", params).await);
+    let made = state
+        .session(created["session_id"].as_str().unwrap())
+        .unwrap();
+    assert_ne!(made.permission_mode(), PermissionMode::Full);
+    let requests = [(
+        "session.control",
+        json!({"session_id": session.id(), "action": "set_permission_mode",
                    "permission_mode": "full"}),
-        ),
-    ];
+    )];
     for (id, (method, params)) in (2..).zip(requests) {
         match call(&mut connection, id, method, params).await.outcome {
             Outcome::Error(error) => assert!(

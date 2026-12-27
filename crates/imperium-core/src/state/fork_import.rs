@@ -95,7 +95,9 @@ fn clean_messages(messages: &[Value]) -> Vec<Value> {
         match message["role"].as_str() {
             Some("user") => {}
             Some("assistant") => {
-                if let Some(calls) = message["tool_calls"].as_array_mut() {
+                // `get_mut`: indexing a message mutably would add `"tool_calls": null`, which
+                // is not a conversation a session can read.
+                if let Some(calls) = message.get_mut("tool_calls").and_then(Value::as_array_mut) {
                     calls
                         .retain(|call| call["id"].as_str().is_some_and(|id| answered.contains(id)));
                     called.extend(
@@ -284,6 +286,9 @@ mod tests {
         ];
         let clean = clean_messages(&messages);
         assert_eq!(clean.len(), 4);
+        // A plain reply goes through as it is, with no field added.
+        let plain = json!({"role": "assistant", "content": "ok"});
+        assert_eq!(clean_messages(std::slice::from_ref(&plain)), [plain]);
         assert_eq!(clean[0]["role"], "user");
         assert_eq!(clean[3], json!({"role": "assistant", "content": "next"}));
     }

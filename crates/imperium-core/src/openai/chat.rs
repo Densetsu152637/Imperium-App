@@ -292,10 +292,7 @@ fn resolve_request(
     if resolved.kind == imperium_config::IMPERIUM_KIND
         && !crate::cloud::limits(daemon).allow_local_api
     {
-        return Err(ApiError::unavailable(
-            "Imperium Cloud models are not available through the local API until you allow it in the Imperium Cloud settings."
-                .to_string(),
-        ));
+        return Err(ApiError::unavailable(models::CLOUD_NOT_ALLOWED.to_string()));
     }
     let wants_tools = request
         .get("tools")

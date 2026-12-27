@@ -2227,7 +2227,7 @@ async fn deleting_an_agent_or_its_environment_ends_its_retries() {
     call(
         &mut connection,
         "environments.delete",
-        json!({"environment_id": second}),
+        json!({"id": second}),
     );
     assert_eq!(state.project_agents().start_retries(), 0);
 }

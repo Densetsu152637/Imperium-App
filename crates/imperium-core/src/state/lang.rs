@@ -134,10 +134,19 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let project = parent.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
-        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+        let paths = imperium_config::Paths::under(home.path());
+        // A session needs a model; nothing listens here and none is called.
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(
+            paths.user_config_file(),
+            "[models]\ndefault = \"a:m\"\n[endpoints.a]\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+        )
+        .unwrap();
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
             .settings()
             .unwrap();
-        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let state = DaemonState::new(paths, settings, None);
         assert!(state.lang_runtime(&project).is_err());
         state
             .create_session(&parent.path().display().to_string(), None)

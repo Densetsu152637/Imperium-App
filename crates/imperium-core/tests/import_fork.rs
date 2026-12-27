@@ -133,12 +133,19 @@ async fn an_imported_session_forks_into_the_chosen_environment_for_the_user_only
     let plain = plain["session_id"].as_str().unwrap().to_string();
     state.session(&plain).unwrap().send("plain".into()).unwrap();
     after_turns(&state, &plain, 1).await;
-    let own = seen.lock().unwrap().last().unwrap()["messages"][0].clone();
+    // A turn's request offers tools; the one that names the session does not, and may be later.
+    let turn = || {
+        let seen = seen.lock().unwrap();
+        let turns = seen.iter().rev().find(|body| body["tools"].is_array());
+        turns.unwrap()["messages"].clone()
+    };
+    let own = turn()[0].to_string().replace(&plain, "SESSION");
 
     fork.send("go on".into()).unwrap();
     after_turns(&state, &id, 2).await;
-    let messages = seen.lock().unwrap().last().unwrap()["messages"].clone();
-    assert_eq!(messages[0], own);
+    let messages = turn();
+    // Alike but for the session's own folders, which are named by its id.
+    assert_eq!(messages[0].to_string().replace(&id, "SESSION"), own);
     let text = messages.to_string();
     assert!(text.contains("from the other side"), "{text}");
     assert!(text.contains("go on"), "{text}");

@@ -48,6 +48,15 @@ pub(crate) async fn finish_turn(session: &Session, prompt: &str) {
     })
     .await
     .expect("the turn ends");
+    // The end of the turn is announced before the turn is saved and lets go of its message;
+    // until then the session is not one that may be moved.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while session.turn_message().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the turn is over");
 }
 
 /// Read the session’s event history once the root has finished the requested number of turns.

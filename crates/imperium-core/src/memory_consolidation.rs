@@ -280,7 +280,7 @@ mod tests {
         let secrets = std::sync::Arc::new(imperium_config::MemorySecrets::new());
         let state = crate::cloud::caps::tests::daemon(home.path(), &secrets);
         // Room for one call's worst case, not for two.
-        crate::cloud::caps::tests::cap_each_session(&state, 1_500);
+        crate::cloud::caps::tests::cap_each_session(&state, i64::from(REPLY_TOKENS) * 3 / 2);
         let model = ResolvedModel {
             spec: "imperium:a/b".into(),
             endpoint: Endpoint {

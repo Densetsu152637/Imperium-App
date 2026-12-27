@@ -174,6 +174,9 @@ async fn session_at_home(
         .unwrap();
     common::events::finish_turn(&session, prompt).await;
     let id = session.id().to_string();
+    // Titled by the user, so that the title generated after the turn does not change the
+    // session between a preview and the send that must match it.
+    state.set_title(&id, "Handed over", true).unwrap();
     (state, id)
 }
 
@@ -494,7 +497,11 @@ async fn a_far_side_killed_between_any_two_steps_goes_on_from_there() {
     let mut client = far.client().await;
     let frozen = client.call::<HandoverFreeze>(about.clone()).await.unwrap();
     assert_eq!(frozen.state, HandoverState::Frozen);
-    let released = client.call::<HandoverRelease>(about.clone()).await.unwrap();
+    // A release is home's new epoch: the frozen one is not taken for it.
+    let stale = client.call::<HandoverRelease>(about.clone()).await.unwrap();
+    assert_eq!(stale.state, HandoverState::Frozen);
+    let release = HandoverPeerParams { epoch: 2, ..about };
+    let released = client.call::<HandoverRelease>(release).await.unwrap();
     assert_eq!(released.state, HandoverState::Active);
 }
 
