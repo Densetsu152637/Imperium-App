@@ -10,6 +10,7 @@ import { AutoRead, player } from "./player";
 export function useSpeech(client: DaemonClient | null, focused: string | null, isDetached: boolean, shortcuts: ShortcutOverrides | undefined): void {
   const latest = useRef({ focused, shortcuts });
   latest.current = { focused, shortcuts };
+  player.session = focused;
 
   useEffect(() => {
     if (!client) return;

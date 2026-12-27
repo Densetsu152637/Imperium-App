@@ -468,10 +468,14 @@ pub(crate) fn speak(
     if params.text.chars().count() > MAX_TEXT_CHARS {
         return Err(refused("the text is too long to read aloud"));
     }
-    let spoken = sentences(&prose(&params.text, state.settings().voice.speak.read_code));
     let speaking = speaking(state, params.personality.as_deref());
     let local = local_engines(state, &speaking);
     let engine = engine(state, params.os_voices, local, &speaking)?;
+    let text = match engine.name() {
+        "hosted" => for_hosted(state, params)?,
+        _ => params.text.clone(),
+    };
+    let spoken = sentences(&prose(&text, state.settings().voice.speak.read_code));
     stop(owner, None);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let speak_id = format!("speak-{}", NEXT.fetch_add(1, Ordering::Relaxed));
@@ -482,6 +486,22 @@ pub(crate) fn speak(
     let task = tokio::spawn(run(engine, spoken, speak_id.clone(), outbox, speaking));
     jobs().insert(owner, (speak_id, task.abort_handle()));
     Ok(result)
+}
+
+/// The text a hosted speech service may be sent: never a labelled conversation's, and with every
+/// stored secret masked, as a hosted model's request is. Refused when the secrets cannot be read.
+fn for_hosted(state: &DaemonState, params: &VoiceSpeakParams) -> Result<String, ErrorObject> {
+    let session = params.session_id.as_deref();
+    if session.is_some_and(|id| state.session_labelled(id)) {
+        return Err(refused(
+            "this conversation holds labelled (secret) text, which is not sent to hosted speech",
+        ));
+    }
+    let spans = crate::export::redaction::hosted_spans(state, session.unwrap_or_default())
+        .map_err(|error| refused(&error.to_string()))?;
+    Ok(imperium_api::secrets::mask_hosted(&params.text, &*spans)
+        .0
+        .into_owned())
 }
 
 /// `voice.stop`: only the caller's own job; aborting it drops the engine and any request in
@@ -643,5 +663,33 @@ mod kokoro_tests {
         std::fs::write(&path, b"wav").unwrap();
         drop(Written(path.clone()));
         assert!(!path.exists());
+    }
+}
+
+#[cfg(test)]
+mod hosted_tests {
+    use imperium_config::{Config, Layer, MemorySecrets, Paths, SecretStore as _};
+
+    use super::*;
+
+    #[test]
+    fn hosted_speech_is_sent_no_stored_secret() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let secrets = MemorySecrets::new();
+        secrets
+            .store(&"github.token".parse().unwrap(), "plainlookingvalue1")
+            .unwrap();
+        let state =
+            DaemonState::with_secrets(Paths::under(home.path()), settings, None, Arc::new(secrets));
+        let params = VoiceSpeakParams {
+            message_id: "m".into(),
+            text: "The password is plainlookingvalue1.".into(),
+            os_voices: false,
+            personality: None,
+            session_id: None,
+        };
+        let sent = for_hosted(&state, &params).unwrap();
+        assert!(!sent.contains("plainlookingvalue1"), "{sent}");
     }
 }
