@@ -20,6 +20,7 @@ const HELD_MB: u64 = 1024;
 
 /// The keyboard and mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 pub(super) enum Idle {
     For(Duration),
     /// There is no graphical session, so nobody is at them.

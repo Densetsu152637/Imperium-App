@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 use std::sync::Weak;
 
-use imperium_config::{PoolCountsAsLocal, PoolWriters};
+use imperium_config::PoolWriters;
 use imperium_engine::pool_counts_as_local;
 use imperium_models::{PlaceAsk, Placed, PoolPlacer};
 use imperium_protocol::methods::{PoolPath, PoolWorkerLoad, PoolWorkerReport};
