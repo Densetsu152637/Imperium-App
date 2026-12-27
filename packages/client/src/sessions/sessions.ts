@@ -14,6 +14,7 @@ import type {
   QueuedMessage,
   Question,
   ResumePolicy,
+  SessionEvent,
   SessionStatus,
   SessionSummary,
   TokenCountMethod,
@@ -135,6 +136,19 @@ export type TaskState = {
   endedAt: number | null;
   /** Index in the session's `calls` where this task's current run (spawn or resume) began. */
   callsFrom: number;
+  /** The named agent or spawn role; absent for a plain subagent. */
+  profile?: string;
+  /** The effort level the spawn asked for. */
+  effort?: string;
+  /** The agent that spawned it. */
+  parent?: string;
+  /** Tokens of its model calls, across resumes. */
+  tokens?: number;
+  /** How full its latest request's context was. */
+  contextFill?: { promptTokens: number; contextWindow: number } | null;
+  /** How often it used each tool, and the calls counted. */
+  toolCounts?: Record<string, number>;
+  countedCalls?: string[];
 };
 
 /** A subagent's name by id, for lines that mention it; the id when it is not known. */
@@ -277,6 +291,23 @@ function programOf(entries: readonly { kind: string }[], callId: string): string
   const isProgram = (entry: { kind: string }) =>
     entry.kind === "tool" && (entry as ToolEntry).callId === parent && (entry as ToolEntry).tool === PROGRAM_TOOL;
   return entries.some(isProgram) ? parent : undefined;
+}
+
+/** A subagent's running totals after `event`; a tool call is counted once. */
+function measure(task: TaskState, event: SessionEvent): TaskState {
+  if (event.type === "model_call_completed") {
+    return { ...task, tokens: (task.tokens ?? 0) + event.usage.prompt_tokens + event.usage.completion_tokens };
+  }
+  if (event.type === "context_breakdown") {
+    const { prompt_tokens: promptTokens, context_window: contextWindow } = event;
+    const contextFill = promptTokens == null || contextWindow == null ? null : { promptTokens, contextWindow };
+    return { ...task, contextFill };
+  }
+  if (event.type === "tool_started" && !task.countedCalls?.includes(event.call_id)) {
+    const toolCounts = { ...task.toolCounts, [event.tool]: (task.toolCounts?.[event.tool] ?? 0) + 1 };
+    return { ...task, toolCounts, countedCalls: [...(task.countedCalls ?? []), event.call_id] };
+  }
+  return task;
 }
 
 /** Applies one event to a transcript; returns a new array (inputs are never mutated). `tasks`
@@ -598,6 +629,9 @@ export function applyEvent(
     };
   }
 
+  const measured = agentId === ROOT ? undefined : tasks[agentId];
+  if (measured) tasks = { ...tasks, [agentId]: measure(measured, event) };
+
   if (agentId === ROOT) {
     entries = applyToEntries(entries, agentEvent, tasks, options);
     if (event.type === "plan_updated") plan = event.plan;
@@ -624,6 +658,13 @@ export function applyEvent(
           startedAt: event.at_ms ?? null,
           endedAt: null,
           callsFrom: calls.length,
+          profile: event.profile,
+          effort: event.effort,
+          parent: event.parent_id ?? agentId,
+          tokens: 0,
+          contextFill: null,
+          toolCounts: {},
+          countedCalls: [],
         },
       };
     }
