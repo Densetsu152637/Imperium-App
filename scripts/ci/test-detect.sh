@@ -553,6 +553,58 @@ for workflow in ci bundle-check kani macos-cli-path; do
       echo true || echo false
   )"
 done
+for workflow in phone presence-live searxng-live skill-corpus advisories github-live lookup-packs; do
+  trigger="$(sed -n '/^  pull_request:/,/^[^ #]/p' "$here/../../.github/workflows/$workflow.yml")"
+  expect "$workflow.yml starts on a base change" true "$(
+    grep -qE -- '^    types: \[opened, synchronize, reopened, (.*, )?edited(, .*)?\]' <<< "$trigger" &&
+      echo true || echo false
+  )"
+done
+# The path-limited checks decide in a job: a paths: filter misses files of a large train.
+for workflow in bundle-check kani macos-cli-path; do
+  file="$here/../../.github/workflows/$workflow.yml"
+  expect "$workflow.yml has no paths filter" false "$(grep -qE '^ +paths:' "$file" && echo true || echo false)"
+  expect "$workflow.yml decides by paths-changed.sh" true "$(
+    grep -qF -- 'bash scripts/ci/paths-changed.sh' "$file" &&
+      grep -qF -- "needs.changes.outputs.run == 'true'" "$file" && echo true || echo false
+  )"
+done
+# paths_run <event> <base_ref> <head_ref>: the answer for HEAD's diff against its first parent.
+paths_run() {
+  EVENT_NAME="$1" BASE_REF="$2" HEAD_REF="$3" GITHUB_OUTPUT=/dev/stdout \
+    bash "$here/paths-changed.sh" 'watched/*' 'exact.txt' 2> /dev/null
+}
+paths_repo="$(mktemp -d)"
+(
+  cd "$paths_repo"
+  git init -q
+  git config user.email t@example.invalid
+  git config user.name t
+  git commit -q --allow-empty -m base
+  git commit -q --allow-empty -m empty
+)
+pushd "$paths_repo" > /dev/null
+expect "an unchanged path does not run" run=false "$(paths_run pull_request experimental feat/x)"
+expect "a train into experimental runs" run=true "$(paths_run pull_request experimental release/0.2.550)"
+expect "a train into main runs" run=true "$(paths_run pull_request main release/0.2.550)"
+expect "a manual or scheduled run runs" run=true "$(paths_run workflow_dispatch '' '')"
+mkdir -p watched/deep
+: > watched/deep/file
+git add -A
+git commit -qm watched
+expect "a nested watched file runs" run=true "$(paths_run pull_request experimental feat/x)"
+git mv watched/deep/file other
+git commit -qm moved
+expect "a file moved out of a watched path runs" run=true "$(paths_run pull_request experimental feat/x)"
+: > not-exact.txt
+git add -A
+git commit -qm other
+expect "another file does not run" run=false "$(paths_run pull_request experimental feat/x)"
+git checkout -q --orphan root
+git commit -qm root
+expect "an unreadable diff runs" run=true "$(paths_run pull_request experimental feat/x)"
+popd > /dev/null
+rm -rf "$paths_repo"
 full="steps.train.outputs.full == 'true' || "
 expect "ci.yml takes light and full from the branches alone" true \
   "$(wired 'bash scripts/ci/detect-train.sh coverage >> "$GITHUB_OUTPUT"')"

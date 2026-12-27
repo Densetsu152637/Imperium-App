@@ -277,6 +277,10 @@ After a release train merges, nothing is tested again; these runs say which job 
   carry no proof: nothing checks their commit.
 - **Nightly** (above).
 
+The bundle check, the macOS CLI PATH check and the Kani proofs have no `paths:` filter, because GitHub reads a
+limited number of changed files and a release train has more: `scripts/ci/paths-changed.sh` decides in their
+`changes` job, and a train's own pull request runs them all.
+
 The bundle check (`bundle-check.yml`) on a pull request into `experimental` builds Linux x64 and Windows x64 only (arm
 and macOS bundles are built by the Experimental push run, macOS only for `main`); into `main`, or by hand, it
 builds the full set.

@@ -18,26 +18,6 @@ on:
     branches-ignore: ['release/**']
     # edited: a base change, such as leaving a release train, builds the bundles the new base needs.
     types: [opened, synchronize, reopened, ready_for_review, edited]
-    paths:
-      - .github/workflows/build.yml
-      - .github/workflows/bundle-check.yml
-      - scripts/ci/build-desktop.sh
-      - scripts/ci/build-matrix.sh
-      - scripts/ci/package-cli.sh
-      - scripts/ci/install-linux-deps.sh
-      - scripts/ci/check-linux-packages.sh
-      - scripts/ci/check-nsis-hooks.sh
-      - scripts/ci/test-macos-cli-path.sh
-      - scripts/ci/check-doctrine-pack.sh
-      - scripts/ci/test-check-doctrine-pack.sh
-      - scripts/pin-doctrine.sh
-      - .gitattributes
-      - rust-toolchain.toml
-      - Cargo.lock
-      - apps/desktop/src-tauri/**
-      - apps/desktop/package.json
-      - policy/**
-      - pets/**
   workflow_dispatch:
     inputs:
       os:
@@ -54,7 +34,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # No paths: filter above: GitHub reads a limited number of changed files, fewer than a release
+  # train has. A train's own pull request, and any other event, run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: >
+          bash scripts/ci/paths-changed.sh
+          '.github/workflows/build.yml'
+          '.github/workflows/bundle-check.yml'
+          'scripts/ci/build-desktop.sh'
+          'scripts/ci/build-matrix.sh'
+          'scripts/ci/package-cli.sh'
+          'scripts/ci/install-linux-deps.sh'
+          'scripts/ci/check-linux-packages.sh'
+          'scripts/ci/check-nsis-hooks.sh'
+          'scripts/ci/test-macos-cli-path.sh'
+          'scripts/ci/check-doctrine-pack.sh'
+          'scripts/ci/test-check-doctrine-pack.sh'
+          'scripts/pin-doctrine.sh'
+          '.gitattributes'
+          'rust-toolchain.toml'
+          'Cargo.lock'
+          'apps/desktop/src-tauri/*'
+          'apps/desktop/package.json'
+          'policy/*'
+          'pets/*'
+          'scripts/ci/paths-changed.sh'
+
   doctrine-pack:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -79,9 +101,11 @@ jobs:
         run: bash scripts/ci/check-doctrine-pack.sh .doctrine-pinned
 
   build:
+    needs: changes
     # The release/ condition also keeps a manual run's expression simple; pull requests into a
     # release train never start this workflow (branches-ignore).
     if: >-
+      needs.changes.outputs.run == 'true' &&
       github.event.pull_request.draft != true &&
       (github.event_name == 'workflow_dispatch' || !startsWith(github.base_ref, 'release/'))
     uses: ./.github/workflows/build.yml
