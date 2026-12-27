@@ -204,6 +204,8 @@ impl DaemonState {
             };
             for key in [
                 "deferred_brief",
+                // The report is owed by the session branched from alone.
+                "report_owed",
                 "forked_from",
                 "archived",
                 "archived_at",

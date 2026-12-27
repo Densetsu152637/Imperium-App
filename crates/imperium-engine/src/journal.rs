@@ -96,6 +96,14 @@ impl Journal {
         self.lock = None;
     }
 
+    /// Takes the lock again after [`Journal::release_lock`], when no replacement started.
+    pub(crate) fn retake_lock(&mut self) -> std::io::Result<()> {
+        if self.lock.is_none() && self.file.is_some() {
+            self.lock = Some(take_lock(&self.path)?);
+        }
+        Ok(())
+    }
+
     /// Ends writing and releases the lock, for a session that another one replaces: nothing of
     /// it is written after the new session's first line.
     pub(crate) fn close(&mut self) {

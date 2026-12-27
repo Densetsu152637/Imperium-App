@@ -302,13 +302,13 @@ impl DaemonState {
                 self.pr_monitor.restore(self, &session, record);
             }
             // A brief still waiting for a quiet machine is sent once the project agents start
-            // ([`crate::project_agent::start`]).
+            // ([`crate::project_agent::start`]), or at once when they have.
             // Its report, too, when the session was started by an agent and has not given it.
             let owed: Option<crate::project_agent::Owed> =
                 serde_json::from_value(meta["report_owed"].clone()).ok();
             let deferred = meta["deferred_brief"]["text"].as_str();
             if let Some(brief) = deferred.or(owed.as_ref().map(|owed| owed.brief.as_str())) {
-                lock_pending(&self.pending_briefs).push(PendingBrief {
+                let pending = PendingBrief {
                     session: Arc::clone(&session),
                     events: session.subscribe(),
                     brief: brief.to_string(),
@@ -318,7 +318,8 @@ impl DaemonState {
                             .unwrap_or(0)
                     }),
                     owed,
-                });
+                };
+                crate::project_agent::queue_pending(self, pending);
             }
             Ok((session, events))
         }
@@ -332,6 +333,10 @@ impl DaemonState {
             .map_err(|error| {
                 CreateError::Start(format!("could not make the session's folder: {error}"))
             })
+    }
+
+    pub(crate) fn push_pending_brief(&self, pending: PendingBrief) {
+        lock_pending(&self.pending_briefs).push(pending);
     }
 
     /// Briefs restored by [`DaemonState::resume_sessions`] that have not been sent yet.
@@ -1290,6 +1295,8 @@ impl DaemonState {
                 fields.insert("pinned".into(), false.into());
                 fields.insert("forked_from".into(), id.into());
                 fields.remove("deferred_brief");
+                // The report is owed by the session it was forked from alone.
+                fields.remove("report_owed");
                 // The pull request belongs to the session it was bound to.
                 fields.remove("pull_request");
                 // So does the right to answer its requests: the creator's caller key.
