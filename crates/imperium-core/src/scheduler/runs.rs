@@ -114,8 +114,7 @@ pub(crate) fn run_was_cut_off(data_dir: &Path, run_id: &str) -> bool {
     String::from_utf8_lossy(&bytes)
         .lines()
         .filter_map(|line| serde_json::from_str::<Run>(line).ok())
-        .filter(|run| run.run_id == run_id)
-        .last()
+        .rfind(|run| run.run_id == run_id)
         .is_some_and(|run| !run.ended() || run.reason.as_deref() == Some(DAEMON_STOPPED))
 }
 

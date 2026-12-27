@@ -588,28 +588,6 @@ fn recalled_item(entry: &imperium_memory::Entry, mark: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod recalled_tests {
-    use super::*;
-
-    #[test]
-    fn a_recalled_local_only_memory_is_not_sent_to_a_hosted_model() {
-        let data = tempfile::tempdir().unwrap();
-        let folder = data.path().join("memory/global");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(
-            folder.join("kept.md"),
-            "---\nname: kept\ndescription: d\ntype: user\nshare: local-only\n---\nzebra-secret\n",
-        )
-        .unwrap();
-        let entries = imperium_memory::Store::new(data.path()).current();
-        assert_eq!(entries.len(), 1);
-        let block = crate::hosted::mark(recalled_item(&entries[0], ""));
-        assert!(block.contains("zebra-secret"));
-        assert!(!crate::hosted::strip(&block).contains("zebra-secret"));
-    }
-}
-
 /// Keeps the root conversation so the session can continue after a daemon restart.
 pub(super) fn save_messages(
     shared: &Shared,
@@ -642,5 +620,27 @@ pub(super) fn save_messages(
             tracing::warn!(%error, "could not serialise the conversation");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod recalled_tests {
+    use super::*;
+
+    #[test]
+    fn a_recalled_local_only_memory_is_not_sent_to_a_hosted_model() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("memory/global");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("kept.md"),
+            "---\nname: kept\ndescription: d\ntype: user\nshare: local-only\n---\nzebra-secret\n",
+        )
+        .unwrap();
+        let entries = imperium_memory::Store::new(data.path()).current();
+        assert_eq!(entries.len(), 1);
+        let block = crate::hosted::mark(recalled_item(&entries[0], ""));
+        assert!(block.contains("zebra-secret"));
+        assert!(!crate::hosted::strip(&block).contains("zebra-secret"));
     }
 }

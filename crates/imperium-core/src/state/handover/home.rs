@@ -6,7 +6,6 @@
 //! journal is only appended to, and only with events of the conversation.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -27,7 +26,7 @@ use sha2::{Digest, Sha256};
 use super::far::say;
 use super::*;
 use crate::bundle::{Since, import};
-use crate::handover::{Ended, Epoch, Far, Home, HomeSide, Status, VERSION};
+use crate::handover::{Ended, Epoch, Far, Home, HomeSide, Status};
 use crate::wire_snapshot::Snapshot;
 
 /// How long one call to the other computer may take.

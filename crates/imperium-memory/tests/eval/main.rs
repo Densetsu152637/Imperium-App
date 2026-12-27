@@ -113,6 +113,7 @@ fn measure(rows: &mut Vec<Row>, built: &Built, size: usize, corpus: &str) {
 }
 
 /// Every row, and per arm and size its build time and size in bytes.
+#[allow(clippy::type_complexity)]
 fn evaluate(sizes: &[usize]) -> (Vec<Row>, Vec<(&'static str, usize, f64, u64)>) {
     let manifest = data::manifest();
     let curated = data::curated();

@@ -377,7 +377,7 @@ mod tests {
         assert!(!model.local);
 
         let prompt = "the deploy word is plainlookingvalue1";
-        assert!(complete(&state, &model, prompt, false).await.is_err());
+        assert!(complete(&state, &model, prompt, false, "s").await.is_err());
 
         let request = got.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(request.contains("the deploy word is"), "{request}");

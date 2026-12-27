@@ -10,6 +10,7 @@ mod launch;
 pub(crate) mod query;
 pub(crate) mod semantic;
 
+#[cfg(test)]
 pub(crate) use guard::FILE as APPROVALS_FILE;
 pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code, user_saved};
 
@@ -231,7 +232,7 @@ fn reap(state: &Arc<DaemonState>) {
         let Some(running) = inner.running.remove(&key) else {
             continue;
         };
-        let delay = if let Some(ended) = ended {
+        let delay = if let Some(ended) = &ended {
             let why = match ended {
                 Ended::Limited(text) => format!("{text} (limits.lsp.memory_mb)"),
                 _ => "the language server ended".to_owned(),

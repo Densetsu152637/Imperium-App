@@ -839,7 +839,6 @@ mod tests {
     #[test]
     fn a_cut_off_marker_write_is_finished_and_an_older_copy_is_still_a_restore() {
         use crate::handover::Marker;
-        use imperium_config::SecretStore as _;
 
         let home = tempfile::tempdir().unwrap();
         let state = daemon(home.path());

@@ -247,11 +247,11 @@ fn has_text(document: &pdf_extract::Document, number: u32) -> bool {
 }
 
 /// Up to `limit` JPEG images of one page. Images in other encodings are left to the drawing.
-fn jpeg_images<'a>(
-    document: &'a pdf_extract::Document,
+fn jpeg_images(
+    document: &pdf_extract::Document,
     page: pdf_extract::ObjectId,
     limit: usize,
-) -> Vec<&'a [u8]> {
+) -> Vec<&[u8]> {
     let Ok(found) = document.get_page_images(page) else {
         return Vec::new();
     };
@@ -303,6 +303,7 @@ pub(crate) fn read_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
 
 /// The page images of a PDF in order: a page number with its JPEG, or with nothing for a page
 /// to draw. A list cut short is returned as far as it got; with nothing in it, that is an error.
+#[allow(clippy::type_complexity)]
 pub(crate) fn scan_pages(
     bytes: &[u8],
     limit: usize,

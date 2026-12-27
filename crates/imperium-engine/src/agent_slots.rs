@@ -219,7 +219,9 @@ mod tests {
             let (queued, is_queued) = tokio::sync::oneshot::channel();
             let task = tokio::spawn(async move {
                 let lineage = lineage(&["t3", "t1"]);
-                let queued = move || drop(queued.send(()));
+                let queued = move || {
+                    let _ = queued.send(());
+                };
                 matches!(
                     waiting.acquire(&lineage, queued, pending()).await,
                     Seat::Cancelled

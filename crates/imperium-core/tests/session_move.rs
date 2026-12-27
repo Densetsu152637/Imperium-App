@@ -854,7 +854,7 @@ async fn a_session_preparing_a_turn_is_refused() {
     let why = refusal(&mut connection, &id, Some(&to)).await;
     assert!(why.contains("about to start its turn"), "{why}");
     assert_eq!(environment_of(&state, &id), Some(from));
-    session
+    let _ = session
         .cancel_turn(imperium_protocol::session::StopCause::User)
         .await;
 }

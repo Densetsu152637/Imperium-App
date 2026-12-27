@@ -161,7 +161,11 @@ mod delivery_tests {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         let paths = imperium_config::Paths::under(home.path());
-        let state = DaemonState::new(paths, imperium_config::Settings::default(), None);
+        let settings = imperium_config::load(&paths, None, Vec::new())
+            .unwrap()
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(paths, settings, None);
         let (session, _events) = state
             .create_session(&project.path().display().to_string(), None)
             .unwrap();

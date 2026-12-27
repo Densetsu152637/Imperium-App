@@ -187,7 +187,7 @@ async fn a_durable_queue_holds_a_message_popped_for_a_turn() {
     session.send_unattended("second".into()).unwrap();
     until(&["first", "second"]).await;
     // The first is given up: the second is popped and waits for its lane, still stored.
-    session
+    let _ = session
         .cancel_turn(imperium_protocol::session::StopCause::User)
         .await;
     until(&["second"]).await;

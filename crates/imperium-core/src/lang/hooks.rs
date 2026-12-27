@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use imperium_lsp::exec_files;
 use imperium_protocol::methods::*;
 use imperium_tools::ProjectHook;
 

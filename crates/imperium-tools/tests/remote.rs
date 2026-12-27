@@ -783,7 +783,7 @@ async fn hostile_patterns_and_paths_stay_one_quoted_word() {
 }
 
 /// Answers that the two names are one file, and records what is written.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct OneFile {
     scripts: Mutex<Vec<String>>,
 }
@@ -839,7 +839,7 @@ async fn move_text_between_two_names_of_one_remote_file_writes_nothing() {
 }
 
 /// Reads both files, then fails the first write, which may have cut its file short.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct FailingWrite {
     writes: Mutex<Vec<(String, Vec<u8>)>>,
 }

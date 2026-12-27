@@ -168,7 +168,8 @@ impl Inbox {
         self.changed(&state);
     }
 
-    /// [`pop`](Self::pop) for the root's next turn. Until [`taken`](Self::taken) the message is
+    /// Takes the next message to run as the root's next turn: a steering message that missed the
+    /// turn it was meant for comes first, then the oldest; the others keep their order. Until [`taken`](Self::taken) the message is
     /// still announced and stored as queued, so a restart before its turn does not lose it.
     pub(crate) fn pop_for_turn(&self) -> Option<QueuedMessage> {
         let mut state = lock(&self.state);
@@ -211,17 +212,8 @@ impl Inbox {
         std::mem::take(&mut state.withdrawn)
     }
 
-    /// Takes the next message to run as a turn: a steering message that missed the turn it
-    /// was meant for comes first, then the oldest; the others keep their order.
-    pub(crate) fn pop(&self) -> Option<QueuedMessage> {
-        let mut state = lock(&self.state);
-        let message = take_next(&mut state.messages)?;
-        self.changed(&state);
-        Some(message)
-    }
-
-    /// Like [`pop`](Self::pop), but when nothing waits the inbox closes, so a message cannot
-    /// slip in after the agent's last look.
+    /// Takes the next message, steering first; when nothing waits the inbox closes, so a message
+    /// cannot slip in after the agent's last look.
     pub(crate) fn pop_or_close(&self) -> Option<QueuedMessage> {
         let mut state = lock(&self.state);
         match take_next(&mut state.messages) {

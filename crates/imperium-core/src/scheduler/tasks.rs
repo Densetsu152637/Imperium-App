@@ -711,6 +711,7 @@ mod agent_turn_tests {
         let turn = AgentTurn {
             session: Arc::clone(&session),
             message_id: "m".into(),
+            armed: true,
         };
         let wait = |running: bool| {
             let session = Arc::clone(&session);

@@ -471,7 +471,7 @@ impl DaemonState {
         // A run started from an agent's session is that agent's: its profile and its limits.
         let agent_id = parent
             .as_ref()
-            .and_then(|(session, _)| self.bound_agent(&session.id().to_string()));
+            .and_then(|(session, _)| self.bound_agent(session.id()));
         let (scheduled, model, hold) = match scheduled {
             Some((options, model, hold)) => (Some(options), model, Some(hold)),
             None => (None, None, None),

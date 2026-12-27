@@ -291,6 +291,18 @@ mod tests {
     }
 
     #[test]
+    fn a_child_taken_up_again_is_not_a_second_start() {
+        let guard = guard(2, 3, 100, 60);
+        guard.restore(0, 3);
+        let first = guard.admit_continued().expect("counted before the restart");
+        let _second = guard.admit_continued().expect("counted before the restart");
+        assert!(guard.admit_continued().is_err(), "the running limit still holds");
+        drop(first);
+        assert!(guard.admit().is_err(), "no new agent may start");
+        assert_eq!(guard.used().1, 3);
+    }
+
+    #[test]
     fn tokens_and_wall_time_stop_new_agents() {
         let g = guard(8, 64, 100, 60);
         assert!(!g.charge(60));
@@ -346,15 +358,4 @@ impl std::fmt::Debug for WorkflowOffer {
             .finish_non_exhaustive()
     }
 
-    #[test]
-    fn a_child_taken_up_again_is_not_a_second_start() {
-        let guard = guard(2, 3, 100, 60);
-        guard.restore(0, 3);
-        let first = guard.admit_continued().expect("counted before the restart");
-        let _second = guard.admit_continued().expect("counted before the restart");
-        assert!(guard.admit_continued().is_err(), "the running limit still holds");
-        drop(first);
-        assert!(guard.admit().is_err(), "no new agent may start");
-        assert_eq!(guard.used().1, 3);
-    }
 }

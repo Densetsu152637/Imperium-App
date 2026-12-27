@@ -393,7 +393,10 @@ pub(crate) fn persist(
 /// single revert of any of them returns the slot to `std_verify`.
 fn previous_of(store: &Store, package: &str, slot: bool) -> Option<u64> {
     let mut previous = store.active.get(package).copied();
-    while slot {
+    loop {
+        if !slot {
+            break;
+        }
         let Some(record) = store.records.iter().find(|r| {
             r.slot && r.promotion.package == package && Some(r.promotion.version) == previous
         }) else {

@@ -27,11 +27,11 @@ const DIGEST_SECRET: &str = "imperium.pool.worker";
 /// What the user chose, as [`FILE`] keeps it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct State {
-    enabled: bool,
+    pub(super) enabled: bool,
     pub(super) paused: bool,
     pub(super) on_battery: bool,
     /// Where it listened last, so that the other computers find it there again.
-    listen: Option<SocketAddr>,
+    pub(super) listen: Option<SocketAddr>,
 }
 
 #[derive(Default)]

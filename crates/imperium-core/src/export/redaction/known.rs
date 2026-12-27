@@ -324,7 +324,7 @@ fn names(
             .filter_map(|record| record.file_stem()?.to_str())
             .map(|remote| format!("remote.{remote}.token")),
     );
-    names.extend(desktop_server_names(&state.config_dir())?);
+    names.extend(desktop_server_names(state.config_dir())?);
     let mut servers = mentioned.clone();
     let mut plugin_dirs = vec![state.config_dir().join("plugins")];
 

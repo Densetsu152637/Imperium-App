@@ -57,6 +57,7 @@ pub fn file_bytes(name: &str) -> Vec<u8> {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Query {
+    #[allow(dead_code)] // Names the query in `Debug` output only.
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,

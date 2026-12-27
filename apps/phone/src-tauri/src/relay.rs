@@ -113,6 +113,7 @@ impl RelayDialer {
     }
 
     /// The relay path of `computer`, when everything it needs is there.
+    #[allow(clippy::type_complexity)]
     fn relay(&self, computer: &Computer) -> Option<(Arc<dyn Transport>, Arc<Mutex<Vec<u8>>>)> {
         let daemon = hex_key(computer.daemon_key.as_deref()?)?;
         let addr = decode_hex(computer.relay_addr.as_deref()?)?;

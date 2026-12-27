@@ -54,9 +54,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use imperium_config::{PoolCountsAsLocal, SecretError, SecretName, SecretStore};
+use imperium_config::{PoolCountsAsLocal, SecretStore};
 use imperium_protocol::methods::{PoolPeer, PoolRight};
 use imperium_remote_proto::keys::NoiseKeypair;
 use tokio::net::TcpListener;
