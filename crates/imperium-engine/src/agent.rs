@@ -483,6 +483,8 @@ pub(crate) struct Agent {
     /// For a harness subagent: the cancellation of its whole run (every turn it takes before it
     /// reports), registered while the run lasts so a cancel before or between turns stops it.
     ratio_cancel: Option<::ratio::CancelToken>,
+    /// An interrupted harness turn the next turn resumes (`ratio.resume`).
+    pub(crate) ratio_resume: Option<crate::ratio::Claimed>,
     /// For a harness subagent: the frame its run is charged to (that of the call that started or
     /// resumed it; none for a native or the user's).
     run_frame: Option<crate::ratio::RunFrame>,
@@ -814,6 +816,7 @@ impl Agent {
             dispatch_ledger: None,
             cancelled: false,
             ratio_cancel: None,
+            ratio_resume: None,
             run_frame: None,
             scope_journal_floor: crate::scope::UNSCOPED,
         }

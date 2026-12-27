@@ -1,6 +1,9 @@
 //! One turn of a harness: the host built from the agent, the entry run on it, and what it spent.
 
 use super::*;
+use crate::ratio::replay::Taped;
+use crate::ratio::resume::{self, Claimed, ResumeFile};
+use crate::ratio::turn::run_taped;
 
 /// What a card says its backend enforces of a schema and returns, from its client's support (an
 /// `ncm:` row, which has no schema route, enforces none, and returns no log probabilities until
@@ -332,6 +335,71 @@ fn setup_of(
     })
 }
 
+/// What is said when a turn's resume tape could not be written.
+const NOT_KEPT: &str =
+    "This turn's tape could not be kept, so it could not have been resumed after a restart.";
+
+/// What a turn holds on disk until it ends.
+enum Kept {
+    Nothing,
+    Writing(Arc<ResumeFile>),
+    Claimed(Claimed),
+}
+
+/// The tape of a resumable turn: the claimed one it goes on with, or a new durable one. `None`
+/// for the tape leaves the turn as it is without `ratio.resume`.
+type Resumable = (Option<Result<Taped, String>>, Kept);
+
+/// # Errors
+///
+/// Why a claimed turn cannot be resumed.
+fn resume_taped(
+    harness: &Harness,
+    side: &AgentSide,
+    host: &Arc<RatioHost>,
+    text: &str,
+    index: i64,
+) -> Result<Resumable, String> {
+    let key = harness.keys.tape();
+    let package = (
+        harness.program.hash.as_str(),
+        harness.program.closure_hash.as_str(),
+    );
+    let history = || resume::history_digest(side.history.iter().map(|m| m.text.as_str()));
+    if let Some(claimed) = &side.resume {
+        let taped = claimed
+            .header
+            .check(package, &history())
+            .map_err(str::to_owned)
+            .and_then(|()| Taped::resume(host, claimed, key))
+            .map_err(|why| {
+                format!("the turn was interrupted by a restart and was not resumed: {why}")
+            });
+        return Ok((Some(taped), Kept::Claimed(claimed.clone())));
+    }
+    let path = harness
+        .watch
+        .as_ref()
+        .and_then(|watch| watch.resume_tape())
+        .filter(|_| side.resumable && side.parent.is_none() && side.task.is_none());
+    let Some(path) = path else {
+        return Ok((None, Kept::Nothing));
+    };
+    let header = resume::Header::new(package, text, index, history());
+    // A tape that cannot be written only costs the resume.
+    match ResumeFile::create(&path, key, &header) {
+        Ok(file) => {
+            let taped = Taped::durable(host, key, file.clone());
+            Ok((Some(taped), Kept::Writing(file)))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "a turn's resume tape could not be started");
+            host.notice(NOT_KEPT.to_owned());
+            Ok((None, Kept::Nothing))
+        }
+    }
+}
+
 /// Runs one turn of `harness` for the message `text` (or, for a subagent with a task, its
 /// `@task` entry).
 pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i64) -> HarnessRun {
@@ -435,19 +503,46 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     };
     let (store, opened) = open_store(harness, &side);
     let tape = tape_mode(harness);
+    let (taped, kept) = match resume_taped(harness, &side, &host, text, index) {
+        Ok(made) => made,
+        Err(why) => (Some(Err(why)), Kept::Nothing),
+    };
     // Dropped with the turn (its task aborted, its session gone): the evaluation is cancelled,
     // as an explicit cancellation of the token would.
     let mut cancel_on_drop = cancel::CancelOnDrop(Some(side.cancel.clone()));
-    let outcome = crate::ratio::run_entry(
-        &host,
-        &harness.program,
-        &input,
-        harness.limits,
-        side.cancel.clone(),
-        TurnExtras { store, tape },
-    )
-    .await;
+    let outcome = match taped {
+        Some(Ok(taped)) => {
+            run_taped(
+                &host,
+                &harness.program,
+                &input,
+                harness.limits,
+                side.cancel.clone(),
+                store,
+                Some(taped),
+            )
+            .await
+        }
+        Some(Err(why)) => Err(why),
+        None => {
+            crate::ratio::run_entry(
+                &host,
+                &harness.program,
+                &input,
+                harness.limits,
+                side.cancel.clone(),
+                TurnExtras { store, tape },
+            )
+            .await
+        }
+    };
     cancel_on_drop.disarm();
+    let mut opened = opened;
+    match kept {
+        Kept::Writing(file) if !file.finish() => opened.push(NOT_KEPT.to_owned()),
+        Kept::Claimed(claimed) => claimed.done(),
+        _ => {}
+    }
     finish_turn(harness, &host, outcome, opened, &spent, carved, setup)
 }
 

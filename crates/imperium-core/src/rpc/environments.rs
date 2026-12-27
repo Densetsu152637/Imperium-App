@@ -561,15 +561,29 @@ impl Connection {
                 })
             }
             EnvironmentAgentItemContinue::NAME => {
-                call::<EnvironmentAgentItemContinue>(params, |_: AgentItemParams| {
+                call::<EnvironmentAgentItemContinue>(params, |p: AgentItemParams| {
                     self.user_only_widening(false, "continue an agent's waiting work")?;
-                    Err(not_served_yet(EnvironmentAgentItemContinue::NAME))
+                    crate::project_agent::continue_item(
+                        &self.state,
+                        &p.environment_id,
+                        &p.agent_id,
+                        &p.item_id,
+                    )
+                    .map(|()| Accepted {})
+                    .map_err(refused)
                 })
             }
             EnvironmentAgentItemDiscard::NAME => {
-                call::<EnvironmentAgentItemDiscard>(params, |_: AgentItemParams| {
+                call::<EnvironmentAgentItemDiscard>(params, |p: AgentItemParams| {
                     self.user_only_widening(false, "discard an agent's waiting work")?;
-                    Err(not_served_yet(EnvironmentAgentItemDiscard::NAME))
+                    crate::project_agent::discard_item(
+                        &self.state,
+                        &p.environment_id,
+                        &p.agent_id,
+                        &p.item_id,
+                    )
+                    .map(|()| Accepted {})
+                    .map_err(refused)
                 })
             }
             EnvironmentAgentNoteWrite::NAME => {

@@ -9,6 +9,7 @@ use imperium_protocol::methods::EnvironmentInfo;
 use imperium_protocol::session::{ROOT_AGENT, StopCause};
 
 use crate::DaemonState;
+use crate::agent_store::inbox::{Limit, Origin};
 use crate::agent_store::{self, AgentStore, Tombstone};
 
 /// How long a deleted agent can be restored.
@@ -89,6 +90,68 @@ pub(crate) fn resume_agent(
         Some(session) => session.resume_work(),
         None => daemon.sync_environment_agent(environment_id),
     }
+    Ok(())
+}
+
+const INTERRUPTED: &str = "Go on with this work, which restarts interrupted. What was already \
+     done is in this conversation: check before repeating a call.";
+
+/// Sends a waiting item's work to the agent again, under the limit it had.
+pub(crate) fn continue_item(
+    daemon: &Arc<DaemonState>,
+    environment_id: &str,
+    agent_id: &str,
+    item_id: &str,
+) -> Result<(), String> {
+    definition(daemon, environment_id, agent_id)?;
+    let agents = daemon.project_agents();
+    let (Some(session), Some(inbox)) = (agents.agent(agent_id), agents.inbox(agent_id)) else {
+        return Err("the agent is not running".to_string());
+    };
+    let item = inbox
+        .with(|inbox| inbox.waiting())
+        .into_iter()
+        .find(|waiting| waiting.item.message.id == item_id)
+        .ok_or("no work with this id is waiting for you")?
+        .item;
+    let text = format!("{INTERRUPTED}\n\n{}", item.message.text);
+    let id = session.reserve_message_id();
+    if item.limit == Some(Limit::Nothing) && item.origin == Origin::User {
+        session
+            .send_as(id, text)
+            .map_err(|error| error.to_string())?;
+    } else {
+        daemon.initiative().register_report(agent_id, &id);
+        session
+            .send_unattended_as(id, text)
+            .map_err(|error| error.to_string())?;
+    }
+    inbox.with(|inbox| inbox.take_waiting(item_id))?;
+    agent_store::status::publish(daemon, agent_id);
+    Ok(())
+}
+
+/// Drops a waiting item and records that it was.
+pub(crate) fn discard_item(
+    daemon: &Arc<DaemonState>,
+    environment_id: &str,
+    agent_id: &str,
+    item_id: &str,
+) -> Result<(), String> {
+    definition(daemon, environment_id, agent_id)?;
+    let inbox = daemon
+        .project_agents()
+        .inbox(agent_id)
+        .ok_or("the agent is not running")?;
+    let waiting = inbox.with(|inbox| inbox.take_waiting(item_id))?;
+    AgentStore::open(daemon.data_dir(), agent_id)?.append(&AgentActivityEntry {
+        at_ms: unix_ms(),
+        kind: AgentActivityKind::ItemDiscarded,
+        text: waiting.item.message.text.chars().take(500).collect(),
+        session_id: None,
+        tokens: None,
+    });
+    agent_store::status::publish(daemon, agent_id);
     Ok(())
 }
 

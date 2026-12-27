@@ -119,6 +119,12 @@ pub(super) async fn run(
     };
     // A blocked turn is continued once its latch clears, also after a restart.
     held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
+    if settings.resume
+        && !held
+        && let Err(reason) = idle.resume_ratio_turn(&mut root).await
+    {
+        return session_ended(&shared, &settings.id, reason);
+    }
     loop {
         let message = match idle.next_message(&mut root, &queue, &mut stop, held).await {
             Next::Message(message) => message,

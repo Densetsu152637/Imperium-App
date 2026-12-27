@@ -40,6 +40,9 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> TurnOutcome {
+        // Taken before anything can end the turn, so that no later turn resumes it.
+        let resume = self.ratio_resume.take().filter(|_| sub.is_none());
+        let resumable = attachments.is_empty() && context.is_none();
         let shown = self.shown.take().unwrap_or_else(|| text.clone());
         self.note_user_request(&text);
         let rendered = self.render_attachments(&attachments).await;
@@ -83,6 +86,9 @@ impl Agent {
             .ratio_preflight(harness, sub.is_some(), stop_mark, &cancel)
             .await
         {
+            if let Some(resume) = &resume {
+                resume.done();
+            }
             return outcome;
         }
         self.tell_window_change();
@@ -133,6 +139,8 @@ impl Agent {
                     || turn.is_cancelled()
             })
         };
+        side.resume = resume;
+        side.resumable = resumable;
         side.safe_points = Some(Arc::clone(&watch) as Arc<dyn crate::ratio::SafePoints>);
         let run = self
             .drive_ratio(harness, side, &text, index, &mut jobs, &watch)
@@ -311,6 +319,8 @@ impl Agent {
             })
             .flatten();
         crate::ratio::AgentSide {
+            resume: None,
+            resumable: false,
             early_compaction: self.shared.auto_compact_at.is_some_and(|at| at > 0.0),
             agent: if sub.is_some() {
                 self.id.clone()

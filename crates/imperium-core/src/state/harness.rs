@@ -496,6 +496,10 @@ impl DaemonState {
                 ),
                 hash: resolved.program.hash.clone(),
                 closure_hash: resolved.program.closure_hash.clone(),
+                resume: settings
+                    .ratio
+                    .resume
+                    .then(|| crate::ratio_tapes::resume_file(journal)),
             }) as Arc<dyn HarnessWatch>
         });
         let (keys, store_journal): (_, Arc<dyn StoreJournal>) = match remembered {

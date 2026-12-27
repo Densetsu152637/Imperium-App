@@ -124,6 +124,19 @@ pub(crate) enum AgentCommand {
     Restart { env: String, agent: String },
     /// Bring back a deleted agent.
     Restore { env: String, agent: String },
+    /// Go on with work of an agent that restarts interrupted.
+    Continue {
+        env: String,
+        agent: String,
+        /// The waiting item's id.
+        item: String,
+    },
+    /// Drop work of an agent that restarts interrupted.
+    Discard {
+        env: String,
+        agent: String,
+        item: String,
+    },
     /// Start the agent on a fresh conversation.
     Fresh { env: String, agent: String },
     /// An agent's notes.
@@ -270,6 +283,16 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             agent,
             yes: _,
         } => env::agent_remove(id, agent),
+        AgentCommand::Continue {
+            env: id,
+            agent,
+            item,
+        } => env::agent_item(id, agent, item, false),
+        AgentCommand::Discard {
+            env: id,
+            agent,
+            item,
+        } => env::agent_item(id, agent, item, true),
         AgentCommand::Initiative { env: id, agent } => initiative::show(id, agent),
         AgentCommand::Suggestions { env: id, agent } => initiative::suggestions(id, agent),
         AgentCommand::Start {

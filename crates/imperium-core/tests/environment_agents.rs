@@ -1984,3 +1984,61 @@ async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() 
     call(&mut connection, "environments.agent_resume", which);
     until_what("it runs after resume", || asked(&log, "by name again") > 0).await;
 }
+
+/// The first daemon runs on its own runtime, so dropping it ends its tasks as a killed daemon's.
+#[test]
+fn a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count() {
+    let runtime = || tokio::runtime::Runtime::new().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let server = runtime();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = server.block_on(fake_model_gated(Arc::clone(&log), Arc::clone(&gate)));
+    let counts = || std::fs::read_to_string(home.path().join("agent-starts.json")).unwrap();
+
+    let first = runtime();
+    let before = first.block_on(async {
+        let state = daemon(home.path(), &url);
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let session_id = agent["session_id"].as_str().unwrap().to_string();
+        say(&state, &session_id, "please start a session one").await;
+        counts()
+    });
+    first.shutdown_timeout(Duration::from_secs(1));
+
+    gate.send_replace(true);
+    runtime().block_on(async {
+        let state = daemon(home.path(), &url);
+        state.resume_sessions();
+        state.start_project_agents();
+        assert_eq!(counts(), before);
+        let delivered = async {
+            loop {
+                let seen = log.lock().unwrap().iter().any(|body| {
+                    body["messages"].as_array().is_some_and(|messages| {
+                        messages.iter().any(|m| {
+                            m["role"] == "user"
+                                && m["content"]
+                                    .as_str()
+                                    .is_some_and(|text| text.starts_with("Session "))
+                        })
+                    })
+                });
+                if seen {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), delivered)
+            .await
+            .expect("the report reaches the agent after the restart");
+    });
+}

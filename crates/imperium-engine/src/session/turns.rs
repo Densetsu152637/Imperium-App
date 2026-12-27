@@ -501,6 +501,48 @@ impl Loop<'_> {
         Ok(())
     }
 
+    /// Goes on with a harness turn a daemon restart cut off, from its tape (`ratio.resume`). A
+    /// tape that cannot be used leaves the turn interrupted and says so once.
+    pub(super) async fn resume_ratio_turn(&mut self, root: &mut Agent) -> Result<(), &'static str> {
+        let shared = self.shared;
+        let harness = shared
+            .ratio_harness
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(harness) = harness else {
+            return Ok(());
+        };
+        // `None` with `ratio.resume` off: nothing is read or said.
+        let Some(path) = harness.watch.as_ref().and_then(|w| w.resume_tape()) else {
+            return Ok(());
+        };
+        match crate::ratio::claim_resume(&path, &harness.keys.tape()) {
+            Ok(None) => Ok(()),
+            Ok(Some(claimed)) => {
+                let message = claimed.header.message.clone();
+                root.ratio_resume = Some(claimed);
+                let mut handles_open = true;
+                self.run_turn(root, message, Vec::new(), &mut handles_open)
+                    .await?;
+                // A turn that no harness took up leaves the claim behind.
+                if let Some(left) = root.ratio_resume.take() {
+                    left.done();
+                }
+                if handles_open { Ok(()) } else { Err("closed") }
+            }
+            Err(why) => {
+                shared.emitter.emit(
+                    ROOT_AGENT,
+                    SessionEvent::Notice {
+                        message: format!("The turn a restart interrupted was not resumed: {why}."),
+                    },
+                );
+                Ok(())
+            }
+        }
+    }
+
     /// Finishes the turn a stop held across a daemon restart: its message is already in the
     /// conversation, and its checkpoint was taken when it began.
     pub(super) async fn finish_held_turn(&mut self, root: &mut Agent) -> Result<(), &'static str> {

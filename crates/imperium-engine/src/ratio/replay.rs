@@ -17,14 +17,15 @@
 //! - **Recorded subagents first** (`--subagent-replay`): a call that only starts or awaits
 //!   subagents goes past the tape to the engine, where the recordings answer it.
 
+use super::resume;
 use super::turn::{EntryInput, Reply, TurnInput, TurnOutcome, run_taped};
 use super::*;
 
 use ::ratio::frame::{Amounts, Caps, Card, Prices, Structured};
 use ::ratio::interp::EffectRequest;
 use ::ratio::tape::{
-    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions, SelectRec,
-    Tape, TapeHost,
+    CacheDecision, Decision, Event, FitRec, RecordMode, RecordOptions, ReplayOptions,
+    ResumeOptions, SelectRec, Tape, TapeHost, TapeSink,
 };
 use ::ratio::{CancelToken, Limits, Outcome};
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,9 @@ fn counted(tape: &str) -> (u64, u64) {
 pub(super) enum Taped {
     Record(Arc<TapeHost>, &'static str),
     Replay(Arc<Replayer>),
+    /// A turn a restart cut off: the tape answers up to the cut (writing what it answered to
+    /// the host's conversations), and the turn goes on live.
+    Resumed(Arc<Replayer>),
 }
 
 impl Taped {
@@ -96,10 +100,67 @@ impl Taped {
         ))
     }
 
+    /// A recording whose lines also go to `sink` as they are made, for a resume.
+    pub(super) fn durable(
+        host: &Arc<RatioHost>,
+        key: [u8; 32],
+        sink: Arc<dyn TapeSink>,
+    ) -> Result<Taped, String> {
+        let options =
+            RecordOptions::new(key).map_err(|e| format!("the tape cannot be recorded: {}", e.0))?;
+        let inner: Arc<dyn Host> = Arc::clone(host) as Arc<dyn Host>;
+        Ok(Taped::Record(
+            Arc::new(TapeHost::record_to(inner, options, sink)),
+            "record",
+        ))
+    }
+
+    /// The tape a claimed, interrupted turn goes on with.
+    ///
+    /// # Errors
+    ///
+    /// A tape Ratio refuses, or a turn whose time ran out.
+    pub(super) fn resume(
+        live: &Arc<RatioHost>,
+        claimed: &resume::Claimed,
+        key: [u8; 32],
+    ) -> Result<Taped, String> {
+        let options = ResumeOptions {
+            redaction_key: key,
+            mode: RecordMode::Default,
+            since_start: claimed.header.since_start(),
+            limit: None,
+            permute: None,
+        };
+        let inner: Arc<dyn Host> = Arc::clone(live) as Arc<dyn Host>;
+        let tape = TapeHost::resume(
+            inner,
+            &claimed.tape,
+            options,
+            Arc::new(resume::Discard),
+            Arc::new(resume::Interrupted),
+        )
+        .map_err(|e| e.to_string())?;
+        live.watch_asked();
+        let (entries, redacted) = counted(&claimed.tape);
+        Ok(Taped::Resumed(Arc::new(Replayer {
+            interrupted: tape.open_calls(),
+            tape: Arc::new(tape),
+            live: Arc::clone(live),
+            lenient: true,
+            entries,
+            redacted,
+            seen: Mutex::default(),
+            cards: None,
+        })))
+    }
+
     pub(super) fn host(&self) -> Arc<dyn Host> {
         match self {
             Taped::Record(tape, _) => Arc::clone(tape) as Arc<dyn Host>,
-            Taped::Replay(replayer) => Arc::clone(replayer) as Arc<dyn Host>,
+            Taped::Replay(replayer) | Taped::Resumed(replayer) => {
+                Arc::clone(replayer) as Arc<dyn Host>
+            }
         }
     }
 
@@ -107,6 +168,8 @@ impl Taped {
         match self {
             Taped::Record(tape, _) => Arc::clone(tape) as Arc<dyn Tape>,
             Taped::Replay(replayer) => Arc::clone(replayer) as Arc<dyn Tape>,
+            // Ratio's own tape carries the resume; the wrapper only follows its answers.
+            Taped::Resumed(replayer) => Arc::clone(&replayer.tape) as Arc<dyn Tape>,
         }
     }
 
@@ -124,7 +187,7 @@ impl Taped {
                 };
                 (Some(text), report)
             }
-            Taped::Replay(replayer) => (None, replayer.report()),
+            Taped::Replay(replayer) | Taped::Resumed(replayer) => (None, replayer.report()),
         }
     }
 }
@@ -149,6 +212,8 @@ pub(super) struct Replayer {
     /// For a replay with no session behind it: the models the recording resolved, by the name the
     /// program used.
     cards: Option<BTreeMap<String, ModelCard>>,
+    /// The calls open where a resumed turn was cut: none of their approvals is asked again.
+    interrupted: Vec<String>,
 }
 
 impl Replayer {
@@ -177,6 +242,7 @@ impl Replayer {
             redacted,
             seen: Mutex::default(),
             cards,
+            interrupted: Vec::new(),
         }))
     }
 
@@ -481,6 +547,9 @@ impl Host for Replayer {
         cx: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
+        if self.interrupted.contains(&cx.key.to_string()) {
+            return Box::pin(async { Err(resume::interrupted()) });
+        }
         Host::approve(Arc::clone(&self.tape), frame, cx, req)
     }
 

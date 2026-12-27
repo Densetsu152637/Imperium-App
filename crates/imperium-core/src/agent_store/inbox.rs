@@ -4,7 +4,7 @@
 
 use super::AgentStore;
 use crate::state::DaemonState;
-use imperium_protocol::session::QueuedMessage;
+use imperium_protocol::session::{AgentEvent, QueuedMessage, ROOT_AGENT, SessionEvent};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -15,6 +15,8 @@ const PREVIOUS: &str = "inbox.json.bak";
 /// How `imperium_engine::turn_capped_id` begins: the limit such a message ran under ended with
 /// the daemon that held it.
 const CAPPED: &str = "capped-";
+/// The most items that left the queue and whose turn has not been told yet.
+const TAKEN: usize = 8;
 
 /// Where a work item came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -98,8 +100,18 @@ impl Item {
     }
 }
 
+/// An item whose turn restarts cut off more often than it is taken up again: it waits for the
+/// user, who continues or discards it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Waiting {
+    pub(crate) item: Item,
+    /// The calls the interrupted attempts completed.
+    #[serde(default)]
+    pub(crate) completed_calls: Vec<String>,
+}
+
 /// The inbox's file.
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Kept {
     version: u32,
     #[serde(default)]
@@ -107,6 +119,15 @@ struct Kept {
     /// Ids taken from a session's queue: never taken twice.
     #[serde(default)]
     imported: BTreeSet<String>,
+    /// Items that left the queue and whose turn has not started yet.
+    #[serde(default)]
+    taken: Vec<Item>,
+    /// The item whose turn is running. It is never delivered from here again: the engine goes
+    /// on with a turn a restart cut off.
+    #[serde(default)]
+    running: Option<Item>,
+    #[serde(default)]
+    waiting: Vec<Waiting>,
 }
 
 /// An agent's inbox. Every change is on disk before it returns.
@@ -168,11 +189,7 @@ impl Inbox {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Kept)) -> Result<(), String> {
-        let mut kept = Kept {
-            version: VERSION,
-            items: self.kept.items.clone(),
-            imported: self.kept.imported.clone(),
-        };
+        let mut kept = self.kept.clone();
         change(&mut kept);
         self.write(kept)
     }
@@ -237,15 +254,94 @@ impl Inbox {
             })
             .collect();
         self.change(|kept| {
-            let held = std::mem::take(&mut kept.items).into_iter().filter(|item| {
-                item.admission() == Admission::Held
-                    && !items.iter().any(|new| new.message.id == item.message.id)
-            });
-            kept.items = held.collect();
+            let mut held = Vec::new();
+            for item in std::mem::take(&mut kept.items) {
+                if items.iter().any(|new| new.message.id == item.message.id) {
+                    continue;
+                }
+                if item.admission() == Admission::Held {
+                    held.push(item);
+                } else {
+                    kept.taken.push(item);
+                }
+            }
+            let excess = kept.taken.len().saturating_sub(TAKEN);
+            kept.taken.drain(..excess);
+            kept.items = held;
             kept.imported
                 .extend(items.iter().map(|item| item.message.id.clone()));
             kept.items.extend(items);
         })
+    }
+
+    /// A turn began with `text`: the item it took from the queue is now running.
+    pub(crate) fn started(&mut self, text: &str) -> Result<(), String> {
+        if !self.kept.taken.iter().any(|item| item.message.text == text) {
+            return Ok(());
+        }
+        self.change(|kept| {
+            kept.running = std::mem::take(&mut kept.taken)
+                .into_iter()
+                .find(|item| item.message.text == text)
+                .map(|item| Item {
+                    attempts: item.attempts + 1,
+                    ..item
+                });
+        })
+    }
+
+    /// The running turn ended, whatever way: it is not delivered again.
+    pub(crate) fn ended(&mut self) -> Result<(), String> {
+        if self.kept.running.is_none() {
+            return Ok(());
+        }
+        self.change(|kept| kept.running = None)
+    }
+
+    /// The engine gave the running turn up after restarts: its item waits for the user.
+    pub(crate) fn given_up(&mut self, completed_calls: Vec<String>) -> Result<(), String> {
+        if self.kept.running.is_none() {
+            return Ok(());
+        }
+        self.change(|kept| {
+            kept.waiting.extend(kept.running.take().map(|item| Waiting {
+                item,
+                completed_calls,
+            }));
+        })
+    }
+
+    pub(crate) fn running(&self) -> Option<&Item> {
+        self.kept.running.as_ref()
+    }
+
+    /// What waits for the user: turns given up on, then items whose limit was lost.
+    pub(crate) fn waiting(&self) -> Vec<Waiting> {
+        let lost = self
+            .kept
+            .items
+            .iter()
+            .filter(|item| item.admission() == Admission::Held)
+            .map(|item| Waiting {
+                item: item.clone(),
+                completed_calls: Vec::new(),
+            });
+        self.kept.waiting.iter().cloned().chain(lost).collect()
+    }
+
+    /// Takes a waiting item out, for the user to continue or discard it.
+    pub(crate) fn take_waiting(&mut self, item_id: &str) -> Result<Waiting, String> {
+        let found = self
+            .waiting()
+            .into_iter()
+            .find(|waiting| waiting.item.message.id == item_id)
+            .ok_or_else(|| "no work with this id is waiting for you".to_string())?;
+        self.change(|kept| {
+            kept.waiting
+                .retain(|waiting| waiting.item.message.id != item_id);
+            kept.items.retain(|item| item.message.id != item_id);
+        })?;
+        Ok(found)
     }
 }
 
@@ -268,6 +364,60 @@ impl AgentInbox {
             daemon: Arc::downgrade(daemon),
             agent_id: agent_id.to_string(),
         })
+    }
+
+    /// One step on the inbox; a write that fails is logged by the caller.
+    pub(crate) fn with<R>(&self, step: impl FnOnce(&mut Inbox) -> R) -> R {
+        step(&mut self.inbox.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Brings the running item up to what the session's history says of its turn.
+    pub(crate) fn settle(&self, history: &[AgentEvent]) {
+        let root = |event: &&AgentEvent| event.agent_id == ROOT_AGENT;
+        let Some(start) = history.iter().rposition(|event| {
+            root(&event) && matches!(event.event, SessionEvent::TurnStarted { .. })
+        }) else {
+            return;
+        };
+        let SessionEvent::TurnStarted { text, .. } = &history[start].event else {
+            return;
+        };
+        let result = self.with(|inbox| {
+            // Another turn began, so the one before it is over: a turn that is gone on with
+            // begins no new one.
+            if inbox
+                .running()
+                .is_some_and(|item| &item.message.text != text)
+            {
+                inbox.ended()?;
+            }
+            if inbox.running().is_none() {
+                inbox.started(text)?;
+            }
+            if inbox
+                .running()
+                .is_none_or(|item| &item.message.text != text)
+            {
+                return Ok(());
+            }
+            for event in history[start + 1..].iter().filter(root) {
+                match &event.event {
+                    SessionEvent::TurnCompleted { .. } => return inbox.ended(),
+                    SessionEvent::TurnFailed { message, .. } => {
+                        return if imperium_engine::cut_off_by_restart(message) {
+                            inbox.given_up(completed_calls(&history[start + 1..]))
+                        } else {
+                            inbox.ended()
+                        };
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            tracing::warn!(agent = %self.agent_id, %error, "the inbox was not updated");
+        }
     }
 
     fn describe(&self, message: &QueuedMessage) -> (Origin, Option<Limit>) {
@@ -315,6 +465,50 @@ impl imperium_engine::QueueStore for AgentInbox {
     }
 }
 
+/// The root agent's calls that finished, as the history has them.
+fn completed_calls(history: &[AgentEvent]) -> Vec<String> {
+    let finished: BTreeSet<&str> = history
+        .iter()
+        .filter_map(|event| match &event.event {
+            SessionEvent::ToolFinished { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    history
+        .iter()
+        .filter(|event| event.agent_id == ROOT_AGENT)
+        .filter_map(|event| match &event.event {
+            SessionEvent::ToolStarted {
+                call_id,
+                tool,
+                summary,
+                ..
+            } if finished.contains(call_id.as_str()) => Some(format!("{tool}: {summary}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What an event of an agent's session means for its running item.
+pub(crate) fn observe(daemon: &DaemonState, agent_id: &str, event: &AgentEvent) {
+    if event.agent_id != ROOT_AGENT
+        || !matches!(
+            event.event,
+            SessionEvent::TurnStarted { .. }
+                | SessionEvent::TurnCompleted { .. }
+                | SessionEvent::TurnFailed { .. }
+        )
+    {
+        return;
+    }
+    if let (Some(inbox), Some(session)) = (
+        daemon.project_agents().inbox(agent_id),
+        daemon.project_agents().agent(agent_id),
+    ) {
+        inbox.settle(&session.subscribe_with_history().0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +535,65 @@ mod tests {
         // Run and gone, it is not taken again from an older journal.
         again.keep(&[], user).unwrap();
         assert!(again.restore(&queued, user).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_started_item_is_not_delivered_again_and_a_given_up_one_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AgentStore::open(dir.path(), "a").unwrap();
+        let mut inbox = Inbox::open(&store).unwrap();
+        let (first, second) = (message("1"), message("2"));
+        inbox.keep(&[first.clone(), second.clone()], user).unwrap();
+        inbox.keep(std::slice::from_ref(&second), user).unwrap();
+        inbox.started(&first.text).unwrap();
+        // A restart now: the running item is the engine's to go on with, not the queue's.
+        let mut inbox = Inbox::open(&store).unwrap();
+        let restored = inbox.restore(std::slice::from_ref(&second), user).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].message.id, "2");
+        inbox.given_up(vec!["write: a".into()]).unwrap();
+        assert!(inbox.running().is_none());
+        assert_eq!(inbox.waiting()[0].completed_calls, ["write: a"]);
+        // The next item runs, and ends for good.
+        inbox.keep(&[], user).unwrap();
+        inbox.started(&second.text).unwrap();
+        inbox.ended().unwrap();
+        assert!(inbox.running().is_none());
+        assert_eq!(inbox.take_waiting("1").unwrap().item.message.id, "1");
+        assert!(inbox.waiting().is_empty());
+        assert!(inbox.take_waiting("1").is_err());
+    }
+
+    #[test]
+    fn the_history_says_whether_a_running_item_ended_or_was_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AgentStore::open(dir.path(), "a").unwrap();
+        let agent = AgentInbox {
+            inbox: Mutex::new(Inbox::open(&store).unwrap()),
+            daemon: Weak::new(),
+            agent_id: "a".into(),
+        };
+        let event = |value: serde_json::Value| AgentEvent {
+            agent_id: ROOT_AGENT.to_string(),
+            event: serde_json::from_value(value).unwrap(),
+        };
+        let started = event(json!({"type": "turn_started", "text": "t"}));
+        let failed = |message: &str| event(json!({"type": "turn_failed", "message": message}));
+        for (end, waits) in [
+            ("stopped by the user", 0),
+            ("the daemon stopped during this turn", 1),
+        ] {
+            let id = format!("q{waits}");
+            agent.with(|inbox| {
+                inbox.keep(&[message(&id)], user).unwrap();
+                inbox.keep(&[], user).unwrap();
+            });
+            agent.settle(&[started.clone(), failed(end)]);
+            agent.with(|inbox| {
+                assert!(inbox.running().is_none());
+                assert_eq!(inbox.waiting().len(), waits);
+            });
+        }
     }
 
     #[test]
