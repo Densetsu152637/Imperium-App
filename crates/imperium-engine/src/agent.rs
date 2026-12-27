@@ -355,6 +355,9 @@ pub(crate) struct Agent {
     /// Outputs of a step's file reads that ran ahead of their turn, by call id, with the call
     /// they belong to (see [`parallel`]); empty outside a step's tool round.
     prefetched: Mutex<HashMap<String, parallel::Kept>>,
+    /// Digest of each file as this agent last read or wrote it, for `move_text`. Not kept
+    /// across a resume, so the file is read again first.
+    seen_files: Mutex<HashMap<std::path::PathBuf, u64>>,
     /// The root agent's structured state (see [`harness`]); read back from the conversation
     /// when it is restored.
     state: SessionState,
@@ -726,6 +729,7 @@ impl Agent {
             rewritten_from: Arc::default(),
             ran_rewritten: Mutex::new(None),
             prefetched: Mutex::new(HashMap::new()),
+            seen_files: Mutex::new(HashMap::new()),
             state: SessionState::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_ids: crate::plan::PlanIds::default(),

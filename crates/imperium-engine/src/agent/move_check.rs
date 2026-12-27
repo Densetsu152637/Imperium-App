@@ -70,6 +70,90 @@ impl Agent {
         Ok(verdict)
     }
 
+    /// `move_text` is judged as editing its target and reading its source, and editing the
+    /// source too when the lines leave it: read and edit deny and ask rules all hold.
+    pub(super) fn move_text_check(
+        &self,
+        name: &str,
+        source: &str,
+        target: &str,
+        copy: bool,
+    ) -> Result<(Decision, bool), Unrun> {
+        let [_, edit_source, read_source] = parts(source, target);
+        let [_, edit_target, _] = parts(target, source);
+        let mut calls = vec![edit_target, read_source];
+        if !copy {
+            calls.push(edit_source);
+        }
+        let mut verdict = (Decision::Run, false);
+        for part in calls {
+            let judged = self.target_of(&part);
+            verdict = stricter(verdict, self.builtin_check(name, &part, &judged)?);
+        }
+        for path in [source, target] {
+            let judged = self.workspace.permissions().judge(
+                self.caller(),
+                "move_text",
+                &self.workspace.rule_target(path),
+                CallKind::Edit,
+                None,
+            );
+            match judged.decision {
+                Decision::Refuse(why) => return Err(Unrun::Judged(why)),
+                decision if matches!(judged.rule, Some(RuleAction::Ask | RuleAction::Deny)) => {
+                    verdict = stricter(verdict, (decision, judged.floored));
+                }
+                _ => {}
+            }
+        }
+        Ok(verdict)
+    }
+
+    pub(super) async fn run_move_text(&self, call: &Invocation) -> Result<String, String> {
+        let Invocation::MoveText { source, target, .. } = call else {
+            return Err("not a move_text call".into());
+        };
+        let seen = |path: &str| {
+            let full = self.seen_key(path);
+            lock(&self.seen_files).get(&full).copied()
+        };
+        let done = imperium_tools::move_text(&self.workspace, call, seen(source), seen(target))
+            .await
+            .map_err(|error| error.to_string())?;
+        // A move changes its source too (the target is noted with every write).
+        if let Invocation::MoveText { copy: false, .. } = call
+            && let Ok(resolved) = self.workspace.resolve_writable(source)
+        {
+            self.shared
+                .activity
+                .note_edit(&resolved, self.id != ROOT_AGENT);
+        }
+        Ok(done)
+    }
+
+    /// What `seen_files` holds a file under: where it resolves, or its spelling when it
+    /// does not resolve on this machine (a remote runtime).
+    fn seen_key(&self, path: &str) -> std::path::PathBuf {
+        self.workspace.resolve(path).unwrap_or_else(|_| path.into())
+    }
+
+    /// Records the files a successful call read or wrote, as they are now.
+    pub(super) async fn note_seen(&self, call: &Invocation) {
+        let paths: Vec<&str> = match call {
+            Invocation::ReadFile { path, .. }
+            | Invocation::WriteFile { path, .. }
+            | Invocation::EditFile { path, .. } => vec![path],
+            Invocation::MoveText { source, target, .. } => vec![source, target],
+            _ => return,
+        };
+        for path in paths {
+            let full = self.seen_key(path);
+            if let Some(digest) = imperium_tools::file_digest(&self.workspace, path).await {
+                lock(&self.seen_files).insert(full, digest);
+            }
+        }
+    }
+
     /// Refuses the move of a folder that holds anything a rule or the safety floor keeps from
     /// being read, changed or written where it goes: one question about the folder would not
     /// say what it covers. Anything else than a folder move passes.

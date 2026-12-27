@@ -1665,7 +1665,9 @@ impl Agent {
                     Access::Write => CallKind::Edit,
                     Access::Execute => CallKind::Execute,
                 };
-                if let Invocation::MoveFile { source, .. } = &invocation {
+                if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+                    &invocation
+                {
                     // A frame's path limits hold for the source too.
                     let from = self.workspace.rule_target(source);
                     let verdict = decide_scope(&scope, name, kind, &from);
@@ -2625,6 +2627,15 @@ impl Agent {
         {
             return self.move_check(name, source, destination);
         }
+        if let Invocation::MoveText {
+            source,
+            target,
+            copy,
+            ..
+        } = invocation
+        {
+            return self.move_text_check(name, source, target, *copy);
+        }
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
         }
@@ -2744,7 +2755,11 @@ impl Agent {
                 // A move takes a file from one place too: the classifier does not settle it.
                 self.auto_gate(
                     decision,
-                    floored || matches!(invocation, Invocation::MoveFile { .. }),
+                    floored
+                        || matches!(
+                            invocation,
+                            Invocation::MoveFile { .. } | Invocation::MoveText { .. }
+                        ),
                     tool,
                     &target,
                     tool,
@@ -2802,11 +2817,21 @@ impl Agent {
         let writes = invocation.access() == Access::Write;
         let readable = |agent: &Self| {
             let path = invocation.path();
-            writes && path.is_some_and(|path| agent.reads_unasked(path))
+            writes
+                && path.is_some_and(|path| agent.reads_unasked(path))
+                // The answer of `move_text` shows lines of the source too.
+                && match &invocation {
+                    Invocation::MoveText { source, .. } => agent.reads_unasked(source),
+                    _ => true,
+                }
         };
         let readable_before = readable(self);
         // A read that ran with the others of its step already has its output.
-        let (result, started) = self.read_result(call, &invocation, started).await;
+        let (result, started) = if matches!(invocation, Invocation::MoveText { .. }) {
+            (self.run_move_text(&invocation).await, started)
+        } else {
+            self.read_result(call, &invocation, started).await
+        };
         let result = self.unless_stopped(&invocation, result);
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2819,6 +2844,9 @@ impl Agent {
         } else {
             output
         };
+        if ok {
+            self.note_seen(&invocation).await;
+        }
         // A file is the turn's own edit once the write has succeeded.
         if ok
             && invocation.access() == Access::Write

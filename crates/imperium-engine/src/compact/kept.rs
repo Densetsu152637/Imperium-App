@@ -620,13 +620,16 @@ fn files(messages: &[ChatMessage], spans: &HashMap<usize, Spans>) -> Vec<(String
                     let inner = effective_call(call);
                     let changed = match inner.function.name.as_str() {
                         "read_file" => false,
-                        "write_file" | "edit_file" | "move_file" => true,
+                        "write_file" | "edit_file" | "move_file" | "move_text" => true,
                         _ => continue,
                     };
                     let path = serde_json::from_str::<serde_json::Value>(&inner.function.arguments)
                         .ok()
                         .and_then(|value| {
-                            let path = value.get("path").or_else(|| value.get("destination"))?;
+                            let path = value
+                                .get("path")
+                                .or_else(|| value.get("destination"))
+                                .or_else(|| value.get("target"))?;
                             path.as_str().map(str::to_string)
                         });
                     if let Some(path) = path {

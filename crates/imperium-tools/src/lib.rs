@@ -68,3 +68,6 @@ pub use workspace::{
     no_host_processes_message, plain as plain_path,
 };
 pub use writer_trees::{WriterStart, WriterTrees};
+
+mod move_text;
+pub use move_text::{file_digest, move_text};

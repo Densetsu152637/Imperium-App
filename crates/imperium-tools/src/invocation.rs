@@ -66,6 +66,18 @@ pub enum Invocation {
         /// Replace a file already at `destination`.
         overwrite: bool,
     },
+    /// Moves or copies whole lines, named by their first and last, next to an anchor line.
+    MoveText {
+        source: String,
+        first_line: String,
+        last_line: String,
+        target: String,
+        anchor_line: String,
+        /// After the anchor line, not before it.
+        after: bool,
+        /// Leave the source as it is.
+        copy: bool,
+    },
     ListDir {
         path: String,
         offset: Option<usize>,
@@ -101,6 +113,25 @@ struct MoveArgs {
     destination: String,
     #[serde(default)]
     overwrite: bool,
+}
+
+#[derive(Deserialize)]
+struct MoveTextArgs {
+    source: String,
+    first_line: String,
+    last_line: String,
+    target: String,
+    anchor_line: String,
+    position: Position,
+    #[serde(default)]
+    copy: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Position {
+    Before,
+    After,
 }
 
 #[derive(Deserialize)]
@@ -322,7 +353,9 @@ impl Invocation {
         if let Some(path) = invocation.path() {
             control_text::check_path(path)?;
         }
-        if let Invocation::MoveFile { source, .. } = &invocation {
+        if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+            &invocation
+        {
             control_text::check_path(source)?;
         }
         Ok(invocation)
@@ -360,6 +393,18 @@ impl Invocation {
                     source: args.source,
                     destination: args.destination,
                     overwrite: args.overwrite,
+                }
+            }
+            "move_text" => {
+                let args: MoveTextArgs = parse(arguments)?;
+                Invocation::MoveText {
+                    source: args.source,
+                    first_line: args.first_line,
+                    last_line: args.last_line,
+                    target: args.target,
+                    anchor_line: args.anchor_line,
+                    after: args.position == Position::After,
+                    copy: args.copy,
                 }
             }
             "list_dir" => {
@@ -423,7 +468,8 @@ impl Invocation {
             | Invocation::CommandStop { .. } => Access::Read,
             Invocation::WriteFile { .. }
             | Invocation::EditFile { .. }
-            | Invocation::MoveFile { .. } => Access::Write,
+            | Invocation::MoveFile { .. }
+            | Invocation::MoveText { .. } => Access::Write,
             Invocation::RunCommand { .. } => Access::Execute,
         }
     }
@@ -435,7 +481,7 @@ impl Invocation {
             "read_file" | "list_dir" | "glob" | "grep" | "command_output" | "command_stop" => {
                 Some(Access::Read)
             }
-            "write_file" | "edit_file" | "move_file" => Some(Access::Write),
+            "write_file" | "edit_file" | "move_file" | "move_text" => Some(Access::Write),
             "run_command" => Some(Access::Execute),
             _ => None,
         }
@@ -488,6 +534,7 @@ impl Invocation {
             | Invocation::EditFile { path, .. }
             | Invocation::ListDir { path, .. } => Some(path),
             Invocation::MoveFile { destination, .. } => Some(destination),
+            Invocation::MoveText { target, .. } => Some(target),
             Invocation::Glob { scope, .. } | Invocation::Grep { scope, .. } => Some(&scope.path),
             Invocation::RunCommand { .. }
             | Invocation::CommandOutput { .. }
@@ -501,6 +548,7 @@ impl Invocation {
             Invocation::WriteFile { .. } => "write_file",
             Invocation::EditFile { .. } => "edit_file",
             Invocation::MoveFile { .. } => "move_file",
+            Invocation::MoveText { .. } => "move_text",
             Invocation::ListDir { .. } => "list_dir",
             Invocation::Glob { .. } => "glob",
             Invocation::Grep { .. } => "grep",
@@ -518,6 +566,15 @@ impl Invocation {
                 format!("write {path} ({} bytes)", content.len())
             }
             Invocation::EditFile { path, .. } => format!("edit {path}"),
+            Invocation::MoveText {
+                source,
+                target,
+                copy,
+                ..
+            } => {
+                let verb = if *copy { "copy" } else { "move" };
+                format!("{verb} lines from {source} to {target}")
+            }
             Invocation::MoveFile {
                 source,
                 destination,
@@ -576,6 +633,10 @@ impl Invocation {
                 new_string,
                 replace_all,
             } => files::edit_file(workspace, path, old_string, new_string, *replace_all).await,
+            // Needs what the caller last saw of the files: `crate::move_text`.
+            Invocation::MoveText { .. } => Err(ToolError::Invalid(
+                "move_text runs only in a session that has read both files".into(),
+            )),
             Invocation::MoveFile {
                 source,
                 destination,
@@ -664,6 +725,27 @@ pub fn specs() -> Vec<ToolSpec> {
                 "path": path, "old_string": {"type": "string"}, "new_string": {"type": "string"},
                 "replace_all": {"type": "boolean", "description": "Replace every occurrence of old_string instead of one; default false"}
             }, "required": ["path", "old_string", "new_string"]}),
+        },
+        ToolSpec {
+            name: "move_text".into(),
+            description: "Move or copy whole lines of a text file without sending them: name the \
+                first and last line of the block and an anchor line, each by its exact full text, \
+                which must be unique in its file. Read both files first. Imports, indentation and \
+                references are not changed."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string"},
+                    "first_line": {"type": "string", "description": "Exact text of the block's first line."},
+                    "last_line": {"type": "string", "description": "Exact text of the block's last line."},
+                    "target": {"type": "string", "description": "May be the source."},
+                    "anchor_line": {"type": "string", "description": "Exact text of a line of the target."},
+                    "position": {"type": "string", "enum": ["before", "after"]},
+                    "copy": {"type": "boolean", "description": "Keep the source lines."},
+                },
+                "required": ["source", "first_line", "last_line", "target", "anchor_line", "position"],
+            }),
         },
         ToolSpec {
             name: "move_file".into(),
@@ -794,6 +876,11 @@ mod tests {
                 "edit_file",
                 r#"{"path":"a","old_string":"x","new_string":"y"}"#,
             ),
+            (
+                "move_text",
+                r#"{"source":"a","first_line":"x","last_line":"y","target":"b","anchor_line":"z","position":"after"}"#,
+            ),
+            ("move_file", r#"{"source":"a","destination":"b"}"#),
             ("list_dir", r#"{"path":"."}"#),
             ("glob", r#"{"pattern":"*.rs"}"#),
             ("grep", r#"{"pattern":"fn main","context":2}"#),
