@@ -242,6 +242,14 @@ async fn hand_over_and_back(tls: bool) {
     )
     .await;
     assert!(refused.is_err(), "home ran a session it handed over");
+    for method in [
+        "session.review_pull_request",
+        "session.declassify",
+        "workflows.run",
+    ] {
+        let refused = call(&mut connection, method, json!({"session_id": id})).await;
+        assert!(refused.unwrap_err().contains("runs on"), "{method}");
+    }
 
     // The far side goes on by itself.
     let far_session = far_state.session(&id).expect("the session runs there");

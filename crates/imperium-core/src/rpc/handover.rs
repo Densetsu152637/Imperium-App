@@ -29,6 +29,7 @@ const FROZEN: &[&str] = &[
     "session.builtin",
     "session.checkpoint",
     "session.control",
+    "session.declassify",
     "session.delete",
     "session.erase",
     "session.init",
@@ -39,6 +40,7 @@ const FROZEN: &[&str] = &[
     "session.respond",
     "session.review_commit",
     "session.review_hunk",
+    "session.review_pull_request",
     "session.rewind",
     "session.run_tool",
     "session.send",
@@ -48,6 +50,7 @@ const FROZEN: &[&str] = &[
     "pull_requests.bind",
     "pull_requests.set_auto_merge",
     "pull_requests.set_monitor",
+    "workflows.run",
 ];
 
 impl Connection {
