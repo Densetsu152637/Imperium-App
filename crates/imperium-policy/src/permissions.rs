@@ -290,13 +290,12 @@ impl SharedMode {
     }
 
     /// The mode calls are judged by: the session's own, except that an unapproved plan review
-    /// holds it at `plan` (`dont_ask`, as strict, stays).
+    /// holds it at `plan`, `dont_ask` included: that mode runs whatever an allow rule covers.
     pub fn get(&self) -> PermissionMode {
-        let stored = self.stored();
-        if self.plan_held() && stored != PermissionMode::DontAsk {
+        if self.plan_held() {
             return PermissionMode::Plan;
         }
-        stored
+        self.stored()
     }
 
     /// The session's own mode, whatever the plan review gate holds it at.
@@ -3145,6 +3144,14 @@ mod tests {
             decide_call(Ask, CallKind::Execute, ask, false),
             ASK_EVERY_TIME
         );
+    }
+
+    #[test]
+    fn a_plan_review_holds_a_dont_ask_session_at_plan() {
+        let mode = SharedMode::default();
+        mode.set(PermissionMode::DontAsk);
+        mode.require_plan_review();
+        assert_eq!(mode.get(), PermissionMode::Plan);
     }
 
     #[test]
