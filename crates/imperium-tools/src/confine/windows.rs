@@ -11,9 +11,12 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use imperium_ipc::confine::{AppContainer, CAS_CONTAINER, FrontLaunch, run_front};
+use imperium_ipc::confine::{
+    AppContainer, CAS_CONTAINER, FrontLaunch, IsolatedLaunch, LOOKUP_CONTAINER, run_front,
+    run_isolated,
+};
 
-use super::launcher::{LauncherArgs, parse_launcher_args};
+use super::launcher::{LauncherArgs, is_lookup_launch, parse_launcher_args, parse_lookup_args};
 use super::{Launch, Profile, Unavailable};
 
 /// The workers' command line after the interpreter: isolated, no bytecode, the worker module, and
@@ -49,7 +52,17 @@ pub fn launch_via(
     program: &Path,
     args: &[OsString],
 ) -> Result<Launch, Unavailable> {
-    super::check_inside_root(profile, program)?;
+    let lookup = profile.program().is_some();
+    if let Some(only) = profile.program() {
+        super::check_lookup(profile, only, program)?;
+        AppContainer::open_or_create(LOOKUP_CONTAINER).map_err(|error| {
+            Unavailable::new(format!(
+                "the AppContainer profile cannot be opened: {error}"
+            ))
+        })?;
+    } else {
+        super::check_inside_root(profile, program)?;
+    }
     let system_root = std::env::var_os("SystemRoot")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| Unavailable::new("SystemRoot is not set"))?;
@@ -64,6 +77,17 @@ pub fn launch_via(
         limits.wall_seconds.to_string().into(),
         program.as_os_str().to_owned(),
     ];
+    if lookup {
+        launch_args = vec![
+            "confine".into(),
+            "--profile".into(),
+            "lookup".into(),
+            "--".into(),
+            limits.memory_mib.to_string().into(),
+            profile.root().as_os_str().to_owned(),
+            program.as_os_str().to_owned(),
+        ];
+    }
     launch_args.extend(args.iter().cloned());
     Ok(Launch {
         program: launcher.to_path_buf(),
@@ -92,6 +116,10 @@ pub fn run_launcher<I>(args: I) -> i32
 where
     I: IntoIterator<Item = OsString>,
 {
+    let args: Vec<OsString> = args.into_iter().collect();
+    if is_lookup_launch(&args) {
+        return run_lookup(&args);
+    }
     let LauncherArgs {
         cpu_seconds,
         memory_mib,
@@ -115,6 +143,31 @@ where
         wall_seconds,
     };
     match run_front(&launch) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("imperium-core confine: {error}");
+            71
+        }
+    }
+}
+
+/// The lookup server: alone in its own container, no broker and no workers.
+fn run_lookup(args: &[OsString]) -> i32 {
+    let parsed = match parse_lookup_args(args) {
+        Ok(parsed) => parsed,
+        Err(reason) => {
+            eprintln!("imperium-core confine: {reason}");
+            return 64;
+        }
+    };
+    let launch = IsolatedLaunch {
+        container: LOOKUP_CONTAINER.to_owned(),
+        program: parsed.program,
+        args: parsed.args,
+        read_folders: vec![parsed.packs],
+        memory_mib: parsed.memory_mib,
+    };
+    match run_isolated(&launch) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("imperium-core confine: {error}");

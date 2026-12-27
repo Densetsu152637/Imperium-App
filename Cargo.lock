@@ -3124,6 +3124,7 @@ dependencies = [
  "imperium-github",
  "imperium-github-fake",
  "imperium-ipc",
+ "imperium-lookup",
  "imperium-limits",
  "imperium-local",
  "imperium-mcp",

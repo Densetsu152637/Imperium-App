@@ -71,6 +71,51 @@ where
     })
 }
 
+/// What `confine --profile lookup -- <memory MiB> <packs folder> <program> [args...]` asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupArgs {
+    /// The server's memory limit, in MiB.
+    pub memory_mib: u32,
+    /// The folder of packs it may read.
+    pub packs: PathBuf,
+    /// The program, run alone.
+    pub program: PathBuf,
+    /// Its arguments.
+    pub args: Vec<OsString>,
+}
+
+/// Whether the arguments (after `confine`) ask for the lookup profile.
+pub fn is_lookup_launch(args: &[OsString]) -> bool {
+    matches!(args, [flag, profile, ..] if flag == "--profile" && profile == "lookup")
+}
+
+/// The lookup profile's arguments as the launcher reads them, or why they are refused.
+pub fn parse_lookup_args(args: &[OsString]) -> Result<LookupArgs, String> {
+    let [flag, profile, separator, memory, packs, program, rest @ ..] = args else {
+        return Err("the lookup profile needs `-- <memory> <packs> <program>`".into());
+    };
+    if !is_lookup_launch(&[flag.clone(), profile.clone()]) || separator != "--" {
+        return Err("only `--profile lookup` may come before `--`".into());
+    }
+    let memory = memory.to_str().unwrap_or_default();
+    let memory_mib = memory
+        .parse()
+        .ok()
+        .filter(|_| memory.len() <= 6 && memory.bytes().all(|byte| byte.is_ascii_digit()))
+        .ok_or("the memory limit is not a number")?;
+    let packs = PathBuf::from(packs);
+    let program = PathBuf::from(program);
+    if !packs.is_absolute() || !program.is_absolute() {
+        return Err("the packs folder and the program must be absolute paths".into());
+    }
+    Ok(LookupArgs {
+        memory_mib,
+        packs,
+        program,
+        args: rest.to_vec(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +156,30 @@ mod tests {
                 OsString::from("x")
             ]
         );
+    }
+
+    #[test]
+    fn the_lookup_profile_takes_memory_packs_and_program() {
+        let args: Vec<OsString> = [
+            "--profile",
+            "lookup",
+            "--",
+            "1024",
+            PROGRAM,
+            PROGRAM,
+            "lookup-serve",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert!(is_lookup_launch(&args));
+        let parsed = parse_lookup_args(&args).unwrap();
+        assert_eq!(parsed.memory_mib, 1024);
+        assert_eq!(parsed.args, [OsString::from("lookup-serve")]);
+        assert!(parse_lookup_args(&args[..5]).is_err());
+        let mut extra = args.clone();
+        extra.insert(2, "--verbose".into());
+        assert!(parse_lookup_args(&extra).is_err());
     }
 
     #[test]

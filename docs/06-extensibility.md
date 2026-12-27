@@ -1626,3 +1626,17 @@ Manifests declare permissions (`fs:read:<glob>`, `exec`, `net:<domain>`, `teleme
 daemon enforces them. Extensions are pinned by version and content hash; updates show a diff of
 requested permissions. For UI mods the approval, the hash check and the update diff are built
 ([above](#installing-and-updating-mods-implemented)); the plugin manifest's permissions are not.
+
+## The reference lookup server
+
+`imperium-core lookup-serve --pack <path> [--sha256 <hex>] ...` is a built-in MCP server over
+stdio (newline-delimited JSON-RPC) in the daemon's own binary. It offers one read-only tool,
+`lookup` (`query`, and optionally `kind`, `sources`, `limit`), and the resource
+`imperium-lookup://packs`. A result carries passages of `{id, text, source}`, parallel `meta` and
+the packs' attribution lines, as structured content and as text. Pack text is untrusted and is
+stripped of hostile characters.
+
+`--sha256` pins the pack before it and makes the server hash it. A pack that is missing, fails
+its hash or lacks a licence field is left out, and every answer says why. A bad message, an empty
+query or an over-long one is an error and the server goes on. The server does not confine itself;
+its launcher does (see the `lookup` profile in `05-tools-and-isolation.md`).

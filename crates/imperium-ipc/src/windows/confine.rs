@@ -21,15 +21,17 @@ mod broker;
 mod client;
 mod container;
 mod front;
+mod isolated;
 mod job;
 mod spawn;
 
 pub use broker::{Broker, BrokerConfig, BrokerEnd, FrontProcess, WorkerLimits};
 pub use client::{BrokerClient, ExitEvent, RemoteWorker};
-pub use container::{AppContainer, grant_read_execute};
+pub use container::{AppContainer, grant_read_execute, grant_read_execute_file};
 pub use front::{
     ACTIVE_PROCESS_LIMIT, FrontLaunch, WARMUP_CPU_SECONDS, WARMUP_MEMORY_MIB, run_front,
 };
+pub use isolated::{IsolatedLaunch, run_isolated};
 pub use job::{Job, JobLimits};
 pub use spawn::{ConfinedChild, Inheritable, SpawnSpec, pipe_pair, spawn_confined};
 #[cfg(feature = "test-support")]
@@ -54,6 +56,9 @@ pub const BROKER_ENV: &str = "IMPERIUM_CAS_BROKER";
 
 /// The name of the AppContainer profile the CAS server runs in.
 pub const CAS_CONTAINER: &str = "Imperium.Cas";
+
+/// The reference lookup server's AppContainer profile.
+pub const LOOKUP_CONTAINER: &str = "Imperium.Lookup";
 
 /// A nul-terminated UTF-16 string for a Win32 call; a string holding a nul is refused (a nul would
 /// cut the value short in the callee, so the callee would see something else than was checked).

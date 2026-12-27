@@ -49,18 +49,28 @@ pub(crate) fn seatbelt_profile(profile: &Profile) -> String {
     // cryptex (`libignition`), and without these a Mach-O dies with SIGABRT before `main`, even
     // with `/System` readable. Its rules cover the loader and its shared cache (the cryptexes).
     text.push_str(DYLD_SUPPORT);
-    text.push_str(&format!("(allow process-exec (subpath {root}))"));
+    // The lookup profile runs and reads one program besides its packs folder.
+    let binary = profile
+        .program()
+        .map(|p| format!("(literal {})", quoted(p)));
+    let exec = binary
+        .clone()
+        .unwrap_or_else(|| format!("(subpath {root})"));
+    let binary = binary.map(|rule| format!(" {rule}")).unwrap_or_default();
+    text.push_str(&format!("(allow process-exec {exec})"));
     text.push_str(&format!(
         "(allow file-read* (subpath {root}) (subpath {temp}) (subpath \"/usr/lib\") \
          (subpath \"/System\") (subpath \"/private/var/db/dyld\") (literal \"/dev/null\") \
-         (literal \"/dev/urandom\") (literal \"/dev/random\"))"
+         (literal \"/dev/urandom\") (literal \"/dev/random\"){binary})"
     ));
     text.push_str(&format!(
-        "(allow file-map-executable (subpath {root}) (subpath \"/usr/lib\") (subpath \"/System\"))"
+        "(allow file-map-executable (subpath {root}) (subpath \"/usr/lib\") (subpath \"/System\"){binary})"
     ));
     // Python and Rust both `stat` every folder above a path they open (`realpath`, the working
     // folder, `current_exe`), so the ancestors' metadata is readable, one `literal` each.
-    for ancestor in ancestors(&[profile.root(), profile.temp()]) {
+    let mut roots = vec![profile.root(), profile.temp()];
+    roots.extend(profile.program());
+    for ancestor in ancestors(&roots) {
         text.push_str(&format!(
             "(allow file-read-metadata (literal {}))",
             quoted(&ancestor)
@@ -70,7 +80,10 @@ pub(crate) fn seatbelt_profile(profile: &Profile) -> String {
     text.push_str(&format!(
         "(allow file-write* (subpath {temp}) (literal \"/dev/null\"))"
     ));
-    text.push_str("(allow process-fork)(allow sysctl-read)");
+    if profile.program().is_none() {
+        text.push_str("(allow process-fork)");
+    }
+    text.push_str("(allow sysctl-read)");
     // So the front can kill a worker and read its resource usage, and nothing outside the sandbox.
     text.push_str("(allow signal (target same-sandbox))");
     text.push_str("(allow process-info* (target same-sandbox))");
@@ -136,6 +149,12 @@ pub(crate) fn launch(
         if !Path::new(tool).is_file() {
             return Err(Unavailable::new(format!("{tool} was not found")));
         }
+    }
+    if profile.program().is_some() {
+        available()?;
+        std::fs::create_dir_all(profile.temp()).map_err(|error| {
+            Unavailable::new(format!("the temporary folder cannot be made: {error}"))
+        })?;
     }
     Ok(Launch {
         program: ENV.into(),
