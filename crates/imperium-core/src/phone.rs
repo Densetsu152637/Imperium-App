@@ -12,11 +12,15 @@
 //! serves HTTPS and WSS only, through [`crate::tls_listener`], with a self-signed certificate
 //! whose fingerprint `phone.pair` returns; a plain-HTTP request to it is never answered.
 
-mod noise;
+pub(crate) mod noise;
 
 use imperium_api::encoding::hex;
 use imperium_config::{SecretName, SecretStore};
-use imperium_remote_proto::keys::{KEY_LEN, NoiseKeypair, PairingSecret};
+use imperium_remote_proto::keys::{
+    KEY_LEN, NoiseKeypair, PairingSecret, RelayPublicKey, RelaySigningKey,
+};
+use imperium_remote_proto::limits::BOUND_TICKET_LIFETIME_SECS;
+use imperium_remote_proto::ticket::Ticket;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,6 +47,10 @@ const CODE_LIFETIME: Duration = Duration::from_secs(120);
 /// Wrong pairing codes tolerated before every outstanding code is withdrawn. An eight-digit code
 /// then falls to a guesser with odds of at most 5 in 10^8 per code issued.
 pub const MAX_PAIR_FAILURES: u32 = 5;
+/// The notice that a phone was paired over the channel; only the user's own clients get it.
+pub(crate) const PAIRED_NOTICE: &str = "phone.paired";
+/// A bound ticket with less than this left is replaced.
+const TICKET_REFRESH_SECS: u64 = 7 * 24 * 60 * 60;
 const PHONE_APP: &str = include_str!("phone.html");
 /// The secret that holds the daemon's Noise private key, as hex.
 const NOISE_KEY_SECRET: &str = "imperium.remote.noise";
@@ -121,6 +129,12 @@ struct Device {
     noise_key: Option<String>,
     scopes: Vec<String>,
     paired_at: String,
+    /// The phone's relay key, as hex, for the tickets it connects through the relay with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay_key: Option<String>,
+    /// The Unix time its newest ticket ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ticket_until: Option<u64>,
 }
 
 /// Outstanding pairing codes and the wrong guesses made against them.
@@ -276,6 +290,10 @@ fn key_bytes(text: &str) -> Option<[u8; KEY_LEN]> {
     Some(out)
 }
 
+fn relay_public(text: &str) -> Option<RelayPublicKey> {
+    RelayPublicKey::from_bytes(&key_bytes(text)?).ok()
+}
+
 fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0u8; bytes];
     getrandom::fill(&mut buffer).expect("the OS random source is available");
@@ -382,6 +400,8 @@ impl Devices {
             name: name.chars().take(64).collect(),
             token_sha256: hex(&Sha256::digest(token.as_bytes())),
             noise_key: None,
+            relay_key: None,
+            ticket_until: None,
             scopes,
             paired_at: Local::now().to_rfc3339(),
         };
@@ -486,7 +506,13 @@ impl Devices {
 
     /// Records the phone with `key` if `secret` is still the live one, which it then stops
     /// being. A phone paired again under its key replaces its own record.
-    fn pair_key(&self, secret: &PairingSecret, key: &str, name: &str) -> Option<String> {
+    fn pair_key(
+        &self,
+        secret: &PairingSecret,
+        key: &str,
+        relay_key: Option<&str>,
+        name: &str,
+    ) -> Option<String> {
         let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
         let (live, expires) = codes.secret.as_ref()?;
         let same = constant_time_eq::constant_time_eq(
@@ -505,11 +531,19 @@ impl Devices {
             name: name.chars().take(64).collect(),
             token_sha256: String::new(),
             noise_key: Some(key.to_string()),
+            relay_key: relay_key.map(str::to_string),
+            ticket_until: None,
             scopes,
             paired_at: Local::now().to_rfc3339(),
         };
         let id = device.id.clone();
         let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        // A phone that changes its relay key loses the tickets of the old one.
+        for old in devices.iter() {
+            if old.noise_key.as_deref() == Some(key) && old.relay_key.as_deref() != relay_key {
+                self.queue_revoke(old.relay_key.as_deref());
+            }
+        }
         devices.retain(|old| old.noise_key.as_deref() != Some(key));
         devices.push(device);
         if let Err(error) = self.save(&devices) {
@@ -520,7 +554,45 @@ impl Devices {
         Some(id)
     }
 
-    fn handshakes(&self) -> Arc<Semaphore> {
+    fn queue_revoke(&self, relay_key: Option<&str>) {
+        if let (Some(relay_key), Some(data_dir)) = (relay_key, self.path.parent()) {
+            crate::remote::queue_revoke(data_dir, relay_key);
+        }
+    }
+
+    /// Changes whenever a phone is revoked.
+    pub(crate) fn watch_revocations(&self) -> watch::Receiver<()> {
+        self.revocations.subscribe()
+    }
+
+    /// A new bound ticket for the device `id`, as hex, signed by `daemon`: when `force`, or when
+    /// its last one ends within [`TICKET_REFRESH_SECS`]. `None` for a device with no relay key.
+    pub(crate) fn ticket_for(
+        &self,
+        id: &str,
+        daemon: &RelaySigningKey,
+        force: bool,
+    ) -> Option<String> {
+        let now = u64::try_from(Local::now().timestamp()).ok()?;
+        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        let device = devices.iter_mut().find(|device| device.id == id)?;
+        let phone = relay_public(device.relay_key.as_deref()?)?;
+        let due = device
+            .ticket_until
+            .is_none_or(|until| until < now.saturating_add(TICKET_REFRESH_SECS));
+        if !force && !due {
+            return None;
+        }
+        let until = now.saturating_add(BOUND_TICKET_LIFETIME_SECS);
+        let ticket = hex(&Ticket::bound(daemon, phone, until).encode());
+        device.ticket_until = Some(until);
+        if let Err(error) = self.save(&devices) {
+            tracing::warn!(%error, "a phone's ticket date could not be saved");
+        }
+        Some(ticket)
+    }
+
+    pub(crate) fn handshakes(&self) -> Arc<Semaphore> {
         Arc::clone(&self.handshakes)
     }
 
@@ -558,11 +630,12 @@ impl Devices {
     /// was none.
     pub fn revoke(&self, id: &str) -> Result<bool, String> {
         let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = devices.len();
-        devices.retain(|device| device.id != id);
-        if devices.len() == before {
+        let Some(at) = devices.iter().position(|device| device.id == id) else {
             return Ok(false);
-        }
+        };
+        let removed = devices.remove(at);
+        // Queued first, so the link that wakes below finds it.
+        self.queue_revoke(removed.relay_key.as_deref());
         // Before the save: a list that cannot be written does not keep the connections open.
         self.revocations.send_replace(());
         self.save(&devices).map_err(|error| error.to_string())?;
@@ -654,6 +727,25 @@ fn misdirected() -> Response {
         .into_response()
 }
 
+const NO_ORIGIN: &str = "pairing by code is for the browser page: a phone app pairs with the \
+                         link of `imperium phone pair --qr`";
+
+/// Whether `Origin` names the `Host` the request was sent to, as a request from the page this
+/// listener serves does. It keeps native clients off the token path, so that they pair by Noise
+/// keys. It is not a security boundary: a custom client can send any `Origin`. What stops
+/// guessing is the one live code and the five-failure limit. The daemon cannot tell whether a
+/// caller could have used Noise.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let (Some(origin), Some(host)) = (text(header::ORIGIN), text(header::HOST)) else {
+        return false;
+    };
+    origin.split_once("://").is_some_and(|(scheme, authority)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && authority.eq_ignore_ascii_case(host.trim())
+    })
+}
+
 async fn pair(
     State(daemon): State<Arc<DaemonState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -662,6 +754,10 @@ async fn pair(
 ) -> Response {
     if !host_allowed(&headers) {
         return misdirected();
+    }
+    // Refused before the code is looked at, so it does not count as a wrong code.
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, NO_ORIGIN).into_response();
     }
     match daemon
         .devices()
@@ -758,7 +854,7 @@ mod tests {
             .live_secret()
             .filter(|_| !secret.is_empty())
             .unwrap();
-        devices.pair_key(&secret, "aa", "phone").unwrap();
+        devices.pair_key(&secret, "aa", None, "phone").unwrap();
         let methods = devices.admit_key("aa").unwrap().methods;
         assert!(methods.contains(&"session.send"));
         // `interact` alone approves nothing.
@@ -836,7 +932,7 @@ mod tests {
             devices.handshake_failed();
         }
         assert!(devices.live_secret().is_none());
-        assert!(devices.pair_key(&secret, "aa", "phone").is_none());
+        assert!(devices.pair_key(&secret, "aa", None, "phone").is_none());
         assert!(
             !path.exists(),
             "a refused pairing leaves devices.json alone"
@@ -846,12 +942,12 @@ mod tests {
         let fresh = devices.new_secret();
         assert_ne!(fresh, text);
         assert!(
-            devices.pair_key(&secret, "aa", "phone").is_none(),
+            devices.pair_key(&secret, "aa", None, "phone").is_none(),
             "an old secret"
         );
         let secret = devices.live_secret().unwrap();
-        let id = devices.pair_key(&secret, "aa", "phone").unwrap();
-        assert!(devices.pair_key(&secret, "bb", "again").is_none());
+        let id = devices.pair_key(&secret, "aa", None, "phone").unwrap();
+        assert!(devices.pair_key(&secret, "bb", None, "again").is_none());
         let stored = std::fs::read_to_string(&path).unwrap();
         assert!(!stored.contains(&fresh));
         assert!(
@@ -874,6 +970,29 @@ mod tests {
             r#"[{"id":"a","name":"p","token_sha256":"00","scopes":["read"],"paired_at":"x"}]"#;
         std::fs::write(&path, old).unwrap();
         assert_eq!(Devices::load(path).list().len(), 1);
+    }
+
+    #[test]
+    fn a_pairing_request_needs_an_origin_that_names_its_host() {
+        let with = |origin: Option<&str>| {
+            let mut headers = host("192.168.1.5:9443");
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            same_origin(&headers)
+        };
+        assert!(with(Some("https://192.168.1.5:9443")));
+        assert!(with(Some("http://192.168.1.5:9443")));
+        for refused in [
+            None,
+            Some("null"),
+            Some("192.168.1.5:9443"),
+            Some("https://192.168.1.5"),
+            Some("https://attacker.example"),
+            Some("file://192.168.1.5:9443"),
+        ] {
+            assert!(!with(refused), "{refused:?}");
+        }
     }
 
     fn host(value: &str) -> HeaderMap {

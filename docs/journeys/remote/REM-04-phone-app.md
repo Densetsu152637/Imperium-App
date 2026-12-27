@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Pair | Scan the QR code, or paste the pairing link (or type the address, key and code) | The computer is listed and connected |
+| 1 | Pair | Scan the QR code, or paste the pairing link | The computer is listed and connected |
 | 2 | Allow a request | Trigger a permission request on the computer (SES-04), then open Approvals | The request is shown; allowing it asks to unlock the phone (at most once in five minutes), then resolves it on the computer |
 | 3 | Read a session | Sessions -> a session | Its transcript, read-only; links open in the system browser |
 | 3a | Drive an agent (pairing with `interact`) | In a plain session send a message, answer a question, Stop or Resume; Sessions -> New session, pick an environment | Each asks to unlock the phone and then happens on the computer; a permission request reads "Waiting for permission on the computer"; without `interact`, or in a session that reaches further, there is no composer |
@@ -25,7 +25,8 @@ Success criteria
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |
-| 1 | Refused or expired code | Pairing refused with the reason; run `imperium phone pair` again |
+| 1 | Refused or expired code | Pairing refused with the reason; run `imperium phone pair --qr` again |
+| 1 | A version 1 link or a typed code is pasted | Refused with a message to run `imperium phone pair --qr` |
 | 1 | Camera not allowed or no code read | A reason is shown; pasting the link still works |
 | 1 | Expired or withdrawn QR link | Pairing refused; run `imperium phone pair --qr` again |
 | 1 | Link made with `--trust system` | Refused with a message |
@@ -43,3 +44,4 @@ What changed
 - 2026-12-27 PH/8: app lock added. Not walked.
 - 2026-12-27 PH/6: interact step added. Not walked.
 - 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.
+- 2026-12-27 PT/4: pairing by link only; typed details removed. Not walked.

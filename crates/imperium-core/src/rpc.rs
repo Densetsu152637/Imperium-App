@@ -493,6 +493,8 @@ impl Connection {
             imperium_protocol::agents::AGENT_STATUS_CHANGED => self.allowed.is_none(),
             // The account's security notices are the user's, not a phone's.
             imperium_protocol::methods::CLOUD_NOTICE => self.allowed.is_none(),
+            // Which phone was paired is the user's own business.
+            crate::phone::PAIRED_NOTICE => self.allowed.is_none(),
             // A cap's notice carries the command line that ran (cleaned, but the user's own
             // work), so it goes to the user's own clients, not a phone.
             imperium_protocol::limits::RESOURCE_LIMITED => self.allowed.is_none(),

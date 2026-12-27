@@ -12,10 +12,10 @@
 //! with a repeated or unknown parameter, or of another version is refused, never read as
 //! something weaker. Errors name the parameter and never repeat its value, since one of them is
 //! the one-time code.
-//!
-//! [`crate::PairingUri`] is the older `imperium-pair:v1` form, which always pins and has no
-//! expiry. Neither parser reads the other's text.
 
+use imperium_remote_proto::control::RelayHost;
+use imperium_remote_proto::keys::ADDR_LEN;
+use imperium_remote_proto::ticket::{TICKET_LEN, Ticket};
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -32,12 +32,13 @@ const ADDRESS_PATH: &str = "rpc";
 const NOISE_PATH: &str = "noise";
 const DEFAULT_PORT: u16 = 443;
 
-const MAX_URI_BYTES: usize = 1024;
+const MAX_URI_BYTES: usize = 1536;
 const MAX_ADDRESS_BYTES: usize = 300;
 /// A pin is 64 characters, or 95 with a separator between bytes.
 const MAX_PIN_BYTES: usize = 128;
 const MAX_TRUST_BYTES: usize = 16;
 const MAX_CODE_BYTES: usize = 64;
+const MAX_TICKET_BYTES: usize = 2 * TICKET_LEN;
 const MAX_EXPIRY_BYTES: usize = 20;
 
 /// Why a pairing URI was refused. No variant carries text from the URI.
@@ -209,6 +210,46 @@ impl fmt::Debug for NoiseOffer {
     }
 }
 
+/// What a version 2 link carries when the computer can also be reached through the relay.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RelayOffer {
+    /// The computer's address at the relay.
+    pub addr: [u8; ADDR_LEN],
+    /// The relay's host.
+    pub host: String,
+    /// The pairing ticket the relay asks for.
+    pub ticket: Vec<u8>,
+}
+
+impl fmt::Debug for RelayOffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelayOffer")
+            .field("host", &self.host)
+            .field("ticket", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RelayOffer {
+    /// Reads the three values as a link or the daemon writes them. `None` when one is not valid.
+    pub fn from_text(addr: &str, host: &str, ticket: &str) -> Option<Self> {
+        let addr = <[u8; ADDR_LEN]>::try_from(hex_bytes(addr)?).ok()?;
+        let host = RelayHost::new(host).ok()?.as_str().to_string();
+        let ticket = hex_bytes(ticket)?;
+        Ticket::decode(&ticket).ok()?;
+        Some(RelayOffer { addr, host, ticket })
+    }
+}
+
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len() / 2)
+        .map(|at| u8::from_str_radix(text.get(at * 2..at * 2 + 2)?, 16).ok())
+        .collect()
+}
+
 /// 32 bytes written as 64 hexadecimal characters.
 pub fn hex_key(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -228,6 +269,7 @@ fn to_hex(bytes: &[u8]) -> String {
 #[derive(Clone, PartialEq, Eq)]
 pub struct PairUri {
     noise: Option<NoiseOffer>,
+    relay: Option<RelayOffer>,
     address: PairAddress,
     trust: PairTrust,
     code: String,
@@ -281,6 +323,7 @@ impl PairUri {
         }
         Ok(PairUri {
             noise: None,
+            relay: None,
             address,
             trust,
             code: code.to_string(),
@@ -300,11 +343,25 @@ impl PairUri {
         }
         Ok(PairUri {
             noise: Some(offer),
+            relay: None,
             address,
             trust,
             code: String::new(),
             expires_at,
         })
+    }
+
+    /// Adds the relay to a version 2 link; a version 1 link has no place for it.
+    #[must_use]
+    pub fn with_relay(mut self, relay: RelayOffer) -> Self {
+        if self.noise.is_some() {
+            self.relay = Some(relay);
+        }
+        self
+    }
+
+    pub fn relay(&self) -> Option<&RelayOffer> {
+        self.relay.as_ref()
     }
 
     pub fn noise(&self) -> Option<&NoiseOffer> {
@@ -329,6 +386,7 @@ impl PairUri {
         let (mut address, mut pin, mut marker, mut code, mut expiry) =
             (None, None, None, None, None);
         let (mut daemon, mut secret) = (None, None);
+        let (mut at, mut host, mut ticket) = (None, None, None);
         for pair in query.split('&') {
             let (key, value) = pair.split_once('=').ok_or(PairUriError::UnknownParameter)?;
             match key {
@@ -338,6 +396,9 @@ impl PairUri {
                 "c" if !noise => take(&mut code, value, "code", MAX_CODE_BYTES)?,
                 "n" if noise => take(&mut daemon, value, "computer key", MAX_PIN_BYTES)?,
                 "s" if noise => take(&mut secret, value, "secret", MAX_PIN_BYTES)?,
+                "a" if noise => take(&mut at, value, "relay address", MAX_PIN_BYTES)?,
+                "h" if noise => take(&mut host, value, "relay host", MAX_ADDRESS_BYTES)?,
+                "tk" if noise => take(&mut ticket, value, "ticket", MAX_TICKET_BYTES)?,
                 "e" => take(&mut expiry, value, "expiry", MAX_EXPIRY_BYTES)?,
                 _ => return Err(PairUriError::UnknownParameter),
             }
@@ -364,7 +425,15 @@ impl PairUri {
                 daemon_key: key(daemon, "computer key")?,
                 secret: key(secret, "secret")?,
             };
-            PairUri::new_noise(address, trust, offer, expires_at)?
+            let uri = PairUri::new_noise(address, trust, offer, expires_at)?;
+            match (at, host, ticket) {
+                (None, None, None) => uri,
+                (Some(at), Some(host), Some(ticket)) => uri.with_relay(
+                    RelayOffer::from_text(at, host, ticket)
+                        .ok_or(PairUriError::Invalid("relay"))?,
+                ),
+                _ => return Err(PairUriError::Missing("relay")),
+            }
         } else {
             let code = code.ok_or(PairUriError::Missing("code"))?;
             PairUri::new(address, trust, code, expires_at)?
@@ -384,8 +453,16 @@ impl PairUri {
         if let Some(offer) = &self.noise {
             let url = self.address.url();
             let base = url.strip_suffix(ADDRESS_PATH).unwrap_or(&url);
+            let relay = self.relay.as_ref().map_or_else(String::new, |relay| {
+                format!(
+                    "&a={}&h={}&tk={}",
+                    to_hex(&relay.addr),
+                    relay.host,
+                    to_hex(&relay.ticket)
+                )
+            });
             return format!(
-                "{SCHEME}{NOISE_VERSION}?u={base}{NOISE_PATH}&{trust}&n={}&s={}&e={}",
+                "{SCHEME}{NOISE_VERSION}?u={base}{NOISE_PATH}&{trust}&n={}&s={}{relay}&e={}",
                 to_hex(&offer.daemon_key),
                 to_hex(&offer.secret),
                 self.expires_at

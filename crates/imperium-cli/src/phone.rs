@@ -4,14 +4,18 @@ use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
-use imperium_phone_link::{NoiseOffer, PairAddress, PairTrust, PairUri, SpkiPin, hex_key};
+use imperium_phone_link::{
+    NoiseOffer, PairAddress, PairTrust, PairUri, RelayOffer, SpkiPin, hex_key,
+};
 use imperium_protocol::methods::Method;
 use imperium_protocol::methods::{
     ConfigDescribe, ConfigDescribeParams, PhoneDevices, PhoneDevicesParams, PhonePair,
-    PhonePairParams, PhonePairResult, PhoneRevoke, PhoneRevokeParams,
+    PhonePairParams, PhonePairResult, PhoneRevoke, PhoneRevokeParams, RemoteDisable, RemoteEnable,
+    RemoteParams, RemoteStatus,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
+use crate::commands::phone::AwayCommand;
 use crate::rpc::{block_on, connect};
 
 /// The setting that holds the address phones are told when `--url` is not given.
@@ -82,6 +86,11 @@ pub fn pair(
         let offer = key("noise_key")
             .zip(key("pair_secret"))
             .map(|(daemon_key, secret)| NoiseOffer { daemon_key, secret });
+        let text = |field: &str| answer.get(field).and_then(|v| v.as_str());
+        let relay = text("relay_addr")
+            .zip(text("relay_host"))
+            .zip(text("relay_ticket"))
+            .and_then(|((addr, host), ticket)| RelayOffer::from_text(addr, host, ticket));
         let result: PhonePairResult = serde_json::from_value(answer)?;
         if new_certificate && result.fingerprint.is_some() {
             println!(
@@ -96,7 +105,7 @@ pub fn pair(
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             print!(
                 "{}",
-                qr_text(&result, address, request.system_trust, offer, now)?
+                qr_text(&result, address, request.system_trust, offer, relay, now)?
             );
             return Ok(());
         }
@@ -204,24 +213,22 @@ fn listener_address(result: &PhonePairResult) -> anyhow::Result<PairAddress> {
     Ok(address)
 }
 
-/// What `imperium phone pair --qr` prints: the QR code, and the same details for entering by
-/// hand. It holds the one-time code, so it goes to the user's terminal only.
+/// What `imperium phone pair --qr` prints: the QR code and the same link for pasting. It holds the
+/// one-time secret, so it goes to the user's terminal only.
 fn qr_text(
     result: &PhonePairResult,
     address: Option<PairAddress>,
     system_trust: bool,
     offer: Option<NoiseOffer>,
+    relay: Option<RelayOffer>,
     now: u64,
 ) -> anyhow::Result<String> {
     let address = match address {
         Some(address) => address,
         None => listener_address(result)?,
     };
-    let (trust, key) = if system_trust {
-        (
-            PairTrust::System,
-            "system trust (a publicly trusted certificate)".to_string(),
-        )
+    let trust = if system_trust {
+        PairTrust::System
     } else {
         let Some(spki) = &result.spki_sha256 else {
             bail!(
@@ -231,28 +238,26 @@ fn qr_text(
             );
         };
         let pin = SpkiPin::parse(spki).context("the daemon sent a key hash that is not valid")?;
-        (PairTrust::Pinned(pin), pin.to_hex())
+        PairTrust::Pinned(pin)
     };
-    let code = &result.pairing.code;
-    let url = address.url();
     let expires_at = now.saturating_add(result.pairing.expires_in_s);
-    if let Some(offer) = offer {
-        let link = PairUri::new_noise(address, trust, offer, expires_at)?.to_uri();
-        let qr = terminal_qr(&link)?;
-        let minutes = result.pairing.expires_in_s / 60;
-        return Ok(format!(
-            "Scan this with the Imperium phone app:\n\n{qr}\nOr paste this link into it:\n\n    \
-             {link}\n\nThe link works once and expires in {minutes} minutes; a few failed tries \
-             withdraw it.\n"
-        ));
+    // The app pairs only by Noise keys: there is no link to show without them.
+    let Some(offer) = offer else {
+        bail!(
+            "the daemon did not send the keys a pairing link needs: restart it with this version \
+             of Imperium"
+        );
+    };
+    let mut link = PairUri::new_noise(address, trust, offer, expires_at)?;
+    if let Some(relay) = relay {
+        link = link.with_relay(relay);
     }
-    let link = PairUri::new(address, trust, code, expires_at)?.to_uri();
+    let link = link.to_uri();
     let qr = terminal_qr(&link)?;
     let minutes = result.pairing.expires_in_s / 60;
     Ok(format!(
-        "Scan this with the Imperium phone app:\n\n{qr}\nOr enter it by hand:\n\n    \
-         address  {url}\n    key      {key}\n    code     {code}\n\nOr paste this link:\n\n    \
-         {link}\n\nThe code works once and expires in {minutes} minutes; a few wrong tries \
+        "Scan this with the Imperium phone app:\n\n{qr}\nOr paste this link into it:\n\n    \
+         {link}\n\nThe link works once and expires in {minutes} minutes; a few failed tries \
          withdraw it.\n"
     ))
 }
@@ -295,6 +300,26 @@ fn address(url: &str) -> Option<std::net::SocketAddr> {
 /// Whether the phone app's URL is on a loopback address.
 fn on_this_computer(url: &str) -> bool {
     address(url).is_some_and(|address| address.ip().is_loopback())
+}
+
+pub(crate) fn away(command: AwayCommand) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let status = match command {
+            AwayCommand::On => client.call::<RemoteEnable>(RemoteParams {}).await?,
+            AwayCommand::Off => client.call::<RemoteDisable>(RemoteParams {}).await?,
+            AwayCommand::Status => client.call::<RemoteStatus>(RemoteParams {}).await?,
+        };
+        if status.on {
+            println!(
+                "Remote access is on, through {}.",
+                status.relay.as_deref().unwrap_or("the relay")
+            );
+        } else {
+            println!("Remote access is off.");
+        }
+        Ok(())
+    })
 }
 
 pub fn devices() -> anyhow::Result<()> {
@@ -357,51 +382,15 @@ mod tests {
         }
     }
 
-    /// `imperium phone pair --qr --url wss://example.ts.net` with a fixed code and time.
-    const SNAPSHOT: &str = "\
-Scan this with the Imperium phone app:
-
-█████████████████████████████████████████████████
-█████████████████████████████████████████████████
-████ ▄▄▄▄▄ █▀▄█▄ ██▀ █▀▄█▄█▄ ▀▄▀ ▄▀▄ █ ▄▄▄▄▄ ████
-████ █   █ █▀▄ ▄ ▀█▀▀▀▀▄▀▄ █▀▀█▄ ▀ ▀ █ █   █ ████
-████ █▄▄▄█ █▀ ▄▀██ ▀█▀▀▄▀█▀▄▀█▄▀▀▀█▄▀█ █▄▄▄█ ████
-████▄▄▄▄▄▄▄█▄█▄▀ █▄▀▄█▄▀ ▀ ▀ █▄▀▄█▄▀ █▄▄▄▄▄▄▄████
-████    ▄█▄▄▄█▀▄▀▄▄█▀ ▄▀▄▀ ▀█▄▄▄▀ █▀▄ ▀ ▀▄█▄▀████
-██████▀ ▀▄▄█▄█▀ ▀██▄██ █▄ ▄██▄▀ ▄█▄█  ██ ▀█ █████
-████▄▄▀  ▄▄ ▄█ █▄▄▀▄▄▄▄▀▄▀▄▀▄ ▀▄▄▄▀▀▄▄▀▄▀█ ▄ ████
-████ ██▀▀█▄▄▄▄▀ ▄█  ▄█▀██▀██▀█▄ █▄▄▀▀▄█▀▀ ███████
-████  █ ▀ ▄▄█▄▀ ▀▄▄▄▀▄▄▀▄▀ ▀▄▄▄▄▀▄█▀ ▀▀ ▀▀▄█ ████
-████ ▀▀█  ▄ █▀▀█▄██ ▄▄ ██  ▀▄█▄ ██▄▀ ▄█ ▄ █▄▀████
-████▄█ ▀▀█▄▄▀█▄█ ▄▀▄▄▄▄▀▄▀▄ ▄▄▀█▄▄▀ ▄▄▀▀▀▄▄▀▀████
-████▀▄ █ █▄██▄ █ ▄▄  ███▀ ██▀█ ▄▀▄▄█ ▄▄   ███████
-█████▀▀ ▀█▄█▄▄▀▀▀▄▀█▀▄▄▀▄▀▄ ▄▄█▄ ▄▄▀▄█▀█▀█▄▄ ████
-████ ▀▀▄▄█▄ █▄▀▀▀██ ▄███ ▀▄▀▄█   ▄ █▄ ▀ ▄▀▄ ▀████
-████▀ ██ ▀▄██ ▄▀▀▄▀█▄▄▄ ▄▀█ ▀ ▀▄▀ ▀▀▄▄▀▀▀█▄▀▀████
-████ █ █▄ ▄▀▀▄▄▀ ██  ▄▀█ ▀▀█ ▄▄  ▄ █▀ ▀▀ ▀▄██████
-████▄██▄▄█▄▄ ▀█▀▀▄▀▄▄▄▄ ▄▀█  ▄ ▄▀▄ ▀ ▄▄▄ █ █▀████
-████ ▄▄▄▄▄ █▄▀█▀ ██ █▄▄▀▄▀▄▀▀▄▄▄ ▄▄▄ █▄█  █▄█████
-████ █   █ █ █ ▀▀▄▀█▀▄  ▄▀▄▀▀▄▀█▀ ▀█  ▄▄▄▄▄▀█████
-████ █▄▄▄█ █  ▀█▀█▀▄▀▄█▀▄▀▄▀██▄ ▀▄█▀ ▀▄   ▄ ▄████
-████▄▄▄▄▄▄▄█▄▄███▄█▄▄▄▄███▄██▄▄▄█▄▄███▄▄▄█▄██████
-█████████████████████████████████████████████████
-█████████████████████████████████████████████████
-
-Or enter it by hand:
-
-    address  wss://example.ts.net/rpc
-    key      0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-    code     40718253
-
-Or paste this link:
-
-    imperium-pair:1?u=wss://example.ts.net/rpc&k=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&c=40718253&e=1800000120
-
-The code works once and expires in 2 minutes; a few wrong tries withdraw it.
-";
+    fn offer() -> Option<NoiseOffer> {
+        Some(NoiseOffer {
+            daemon_key: [1; 32],
+            secret: [2; 32],
+        })
+    }
 
     #[test]
-    fn the_qr_output_is_the_snapshot() {
+    fn the_qr_output_is_a_noise_link_with_its_code() {
         let args = [
             "imperium",
             "phone",
@@ -412,26 +401,41 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
         ];
         assert!(Cli::try_parse_from(args).is_ok());
         let address = pair_address("wss://example.ts.net", false).unwrap();
-        let text = qr_text(&answer(None, true), Some(address), false, None, NOW).unwrap();
-        assert_eq!(text, SNAPSHOT, "\n{text}");
+        let listener = answer(None, true);
+        let text = qr_text(&listener, Some(address.clone()), false, offer(), None, NOW).unwrap();
+        let link = text
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("imperium-pair:2?"))
+            .expect("a version 2 link");
+        assert!(text.contains(&terminal_qr(link).unwrap()), "{text}");
+        assert!(
+            PairUri::parse(link, NOW).unwrap().noise().is_some(),
+            "{link}"
+        );
+        // Neither the numeric code nor a way to type the details is shown.
+        assert!(!text.contains(CODE) && !text.contains("by hand"), "{text}");
+        let refused = qr_text(&listener, Some(address), false, None, None, NOW).unwrap_err();
+        assert!(refused.to_string().contains("restart it"), "{refused}");
     }
 
     #[test]
     fn system_trust_is_marked_and_needs_no_listener_key() {
         let address = pair_address("https://pc.tail1234.ts.net/", true).unwrap();
         let listener = answer(Some("http://127.0.0.1:7681/"), false);
-        let text = qr_text(&listener, Some(address.clone()), true, None, NOW).unwrap();
-        let link = format!(
-            "imperium-pair:1?u=wss://pc.tail1234.ts.net/rpc&t=system&c={CODE}&e={}",
-            NOW + 120
-        );
-        assert!(text.contains(&link), "{text}");
+        let text = qr_text(&listener, Some(address.clone()), true, offer(), None, NOW).unwrap();
+        let link = text
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("imperium-pair:2?"))
+            .expect("a version 2 link")
+            .to_string();
         assert_eq!(
             PairUri::parse(&link, NOW).unwrap().trust(),
             PairTrust::System
         );
         // Without the flag nothing falls back to system trust.
-        let refused = qr_text(&listener, Some(address), false, None, NOW).unwrap_err();
+        let refused = qr_text(&listener, Some(address), false, offer(), None, NOW).unwrap_err();
         assert!(refused.to_string().contains("--trust system"), "{refused}");
     }
 
@@ -474,11 +478,12 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
             &answer(Some("https://192.168.1.5:9443/"), true),
             None,
             false,
+            offer(),
             None,
             NOW,
         )
         .unwrap();
-        assert!(text.contains("wss://192.168.1.5:9443/rpc"), "{text}");
+        assert!(text.contains("wss://192.168.1.5:9443/noise"), "{text}");
         for (url, tls, why) in [
             (None, true, "is off"),
             (Some("http://127.0.0.1:7681/"), false, "does not serve TLS"),
@@ -486,7 +491,7 @@ The code works once and expires in 2 minutes; a few wrong tries withdraw it.
             (Some("https://0.0.0.0:9443/"), true, "can reach"),
             (Some("https://[::]:9443/"), true, "can reach"),
         ] {
-            let refused = qr_text(&answer(url, tls), None, false, None, NOW)
+            let refused = qr_text(&answer(url, tls), None, false, offer(), None, NOW)
                 .unwrap_err()
                 .to_string();
             assert!(refused.contains(why), "{url:?}: {refused}");
