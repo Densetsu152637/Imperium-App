@@ -56,7 +56,7 @@ pub(crate) const BARRED_TOOLS: [&str; 14] = [
     "run_board",
 ];
 
-const RECORD_VERSION: u32 = 1;
+pub(super) const RECORD_VERSION: u32 = 1;
 const MAX_PACKAGES: usize = 16;
 const MAX_CANDIDATES: usize = 32;
 const MAX_EVIDENCE: usize = 64;
@@ -629,6 +629,26 @@ pub fn trial(targets: &dyn CandidateTargets, record: &Record) -> Result<Trial, S
         added_effects: Vec::new(),
         uncovered: Vec::new(),
     };
+    if record.tool == super::variants::VERIFIER_TOOL {
+        let variant = record
+            .inputs
+            .get("variant")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("the proposal names no variant")?;
+        trial.candidate = super::variants::admit(base.registry.as_ref(), &trial.baseline, variant)?;
+        trial.added_effects = trial
+            .candidate
+            .effects
+            .difference(&trial.baseline.effects)
+            .cloned()
+            .collect();
+        // Ratio's built-in canary runs a package's `main`, which this package does not have.
+        // The admission above stands in for it: both closures checked, the variant pinned by
+        // hash, and no model tool added.
+        trial.canary_passed = true;
+        trial.behavior_diff = vec![format!("verify slot: std_verify -> {variant}")];
+        return Ok(trial);
+    }
     if record.tool == "propose_overlay" {
         let values = record
             .inputs

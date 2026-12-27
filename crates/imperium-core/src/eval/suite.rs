@@ -358,4 +358,22 @@ expect = "Paris"
         assert!(import(&paths, &UnavailableSecrets, &source).is_err());
         assert!(!folder(&paths).exists());
     }
+
+    #[test]
+    fn the_shipped_aedile_suite_loads_with_its_split_and_graders() {
+        let suite = Suite::parse(include_str!("../../../../harnesses/aedile/suite.toml")).unwrap();
+        assert_eq!(suite.package, "user:aedile");
+        assert!(suite.cases.len() >= 20);
+        for prefix in ["code-", "gen-"] {
+            for split in [Split::Visible, Split::HeldOut] {
+                let found = suite
+                    .cases
+                    .iter()
+                    .filter(|case| case.id.starts_with(prefix) && case.split == split)
+                    .count();
+                assert!(found >= 4, "{prefix} {split:?}: {found}");
+            }
+        }
+        assert!(suite.cases.iter().all(|case| !case.write));
+    }
 }

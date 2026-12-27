@@ -1619,6 +1619,8 @@ pub struct SubagentRegistry {
     pub offered: Vec<String>,
     /// `[harness.settings]` of the user's own configuration.
     pub settings: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where the user's approved versions are recorded.
+    pub paths: imperium_config::Paths,
     pub base: HarnessBase,
     /// What an evaluation run chose for its subagents (`--subagent-harness`).
     pub(crate) run: Option<crate::eval::RunSubagents>,
@@ -1766,7 +1768,9 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         if let Some(trust) = &self.trust {
             trust.check(&resolved, &self.config_dir, &Sources::none())?;
         }
-        self.started(resolved.program, resolved.source, settings, notices)
+        let mut program = resolved.program;
+        crate::eval::promote::apply_program(&self.paths, &mut program, &mut notices);
+        self.started(program, resolved.source, settings, notices)
     }
 
     fn candidate_registry(
@@ -2316,6 +2320,7 @@ Take care.
         SubagentRegistry {
             evaluator: None,
             config_dir: home.to_path_buf(),
+            paths: imperium_config::Paths::in_one_folder(home),
             enabled,
             offered: offered.iter().map(|p| (*p).to_owned()).collect(),
             settings: BTreeMap::new(),

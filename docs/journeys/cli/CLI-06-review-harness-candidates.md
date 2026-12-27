@@ -29,3 +29,7 @@ Every step works from the keyboard. Model text is shown as plain text, with cont
 In the desktop app: open Settings, Harness candidates, show a candidate's evidence (behavior, source, evidence), then Promote and confirm in the native dialog and presence check. Cancel approves nothing. A model-only thought shows as kind `thought`; its evidence view and the native dialog add the behaviour diff, cases passed, baseline and canary as plain text, and a candidate changed since its evaluation is refused. The list above shows promoted versions (Revert), standing ranges (Revoke) and canaried changes.
 
 On the command line: `imperium harness promotions` lists them and `imperium harness revert <package>` goes back one version. There is no command that promotes.
+
+## Aedile's verifier variants
+
+The candidate list includes `Verifier variant defects`, `requirements` and `honest` for `user:aedile`. They are evaluated, promoted and reverted like any candidate; Revert returns the slot to `std_verify`. No evaluation of them can run yet, since Aedile has only a `@task` entry. Unwalked.

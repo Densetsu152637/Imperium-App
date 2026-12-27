@@ -93,6 +93,7 @@ mod thinking;
 mod thought;
 mod turn;
 mod typed;
+mod variants;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -167,6 +168,7 @@ pub use turn::{
     run_turn, run_turn_with,
 };
 pub use typed::{PluginFact, SessionReads, SkillFact};
+pub use variants::{VERIFIER_TOOL, verifier_records};
 
 use approvals::Pending;
 use frames::FrameRecords;

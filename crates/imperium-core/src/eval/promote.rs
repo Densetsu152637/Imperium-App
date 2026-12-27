@@ -40,6 +40,9 @@ struct Approved {
     promotion: HarnessPromotion,
     file_sha256: String,
     result_closure: String,
+    /// It selects a `Verifier` variant (HL-PILOT/2).
+    #[serde(default)]
+    slot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -316,6 +319,7 @@ pub(crate) fn persist(
         &version_file(paths.config_dir(), &package, checked.version),
         &bytes,
     )?;
+    let slot = checked.proposal.tool == imperium_engine::ratio::VERIFIER_TOOL;
     let promotion = HarnessPromotion {
         package: package.clone(),
         version: checked.version,
@@ -326,17 +330,37 @@ pub(crate) fn persist(
         },
         closure_hash: checked.closure_hash.clone(),
         author_model: author_model.to_owned(),
-        previous_version: store.active.get(&package).copied(),
+        previous_version: previous_of(&store, &package, slot),
         at_ms: now_ms,
     };
     store.records.push(Approved {
         promotion: promotion.clone(),
         file_sha256: sha(&bytes),
         result_closure: checked.closure_hash.clone(),
+        slot,
     });
     store.active.insert(package, checked.version);
     write(paths, &store)?;
     Ok(promotion)
+}
+
+/// The version a revert of a new record goes back to. One variant choice replaces another, so a
+/// single revert of any of them returns the slot to `std_verify`.
+fn previous_of(store: &Store, package: &str, slot: bool) -> Option<u64> {
+    let mut previous = store.active.get(package).copied();
+    while slot {
+        let Some(record) = store.records.iter().find(|r| {
+            r.slot && r.promotion.package == package && Some(r.promotion.version) == previous
+        }) else {
+            break;
+        };
+        // `previous_version` is always lower, so this ends.
+        previous = record
+            .promotion
+            .previous_version
+            .filter(|v| *v < record.promotion.version);
+    }
+    previous
 }
 
 /// Goes back to the previous version. Always allowed.
@@ -386,10 +410,23 @@ fn build(paths: &Paths, record: &Approved) -> Result<imperium_engine::ratio::Pro
 /// Puts the promoted version of the selected package in place of the one on disk, falling back
 /// to earlier versions with a notice.
 pub(crate) fn apply(paths: &Paths, selection: &mut Selection) {
-    let name = selection.resolved.program.name.clone();
+    apply_program(
+        paths,
+        &mut selection.resolved.program,
+        &mut selection.notices,
+    );
+}
+
+/// [`apply`] on a program, which is how a subagent's harness gets it too.
+pub(crate) fn apply_program(
+    paths: &Paths,
+    current: &mut imperium_engine::ratio::Program,
+    notices: &mut Vec<String>,
+) {
+    let name = current.name.clone();
     let store = match read(paths) {
         Ok(store) => store,
-        Err(why) => return selection.notices.push(why),
+        Err(why) => return notices.push(why),
     };
     let mut next = store.active.get(&name).copied();
     // `previous_version` is always lower, so this ends.
@@ -409,11 +446,11 @@ pub(crate) fn apply(paths: &Paths, selection: &mut Selection) {
                     program.version.as_deref(),
                     &format!("promoted {version}"),
                 ));
-                selection.resolved.program = program;
+                *current = program;
                 return;
             }
             Err(why) => {
-                selection.notices.push(format!(
+                notices.push(format!(
                     "the promoted version {version} of {name} was not applied: {why}"
                 ));
                 next = record.promotion.previous_version;

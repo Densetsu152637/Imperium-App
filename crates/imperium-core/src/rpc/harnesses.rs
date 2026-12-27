@@ -104,6 +104,7 @@ impl Connection {
                 call::<HarnessCandidates>(c.params.take(), |p: HarnessCandidatesParams| {
                     // What a model wrote about its own change is for the user to read.
                     self.user_only("see the harness candidates")?;
+                    review::offer_verifiers(self.state.paths(), p.environment_id.as_deref());
                     Ok(HarnessCandidatesResult {
                         candidates: review::candidates(
                             self.state.paths(),
