@@ -170,6 +170,8 @@ impl CullBook {
 /// TSC13's `done_with`: the calls before message `since` whose ids or keys are not in `keep`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Declared {
+    /// The calls of assistant messages from here up to `since` are declared done.
+    pub(crate) from: usize,
     pub(crate) since: usize,
     pub(crate) keep: BTreeSet<String>,
 }
@@ -240,7 +242,7 @@ impl Call {
     }
 }
 
-fn key_of(args: &Value) -> String {
+pub(crate) fn key_of(args: &Value) -> String {
     let text = |name: &str| args.get(name).and_then(Value::as_str);
     if let Some(path) =
         text("path").filter(|_| text("pattern").is_none() && text("query").is_none())
@@ -449,7 +451,8 @@ pub(crate) fn classify(
                     && own.hits.iter().any(|hit| normalise(hit) == next.key)
             });
         let declared = context.declared.is_some_and(|declared| {
-            call.assistant < declared.since
+            call.assistant >= declared.from
+                && call.assistant < declared.since
                 && !declared.keep.contains(&call.id)
                 && !declared.keep.contains(&call.key)
         });

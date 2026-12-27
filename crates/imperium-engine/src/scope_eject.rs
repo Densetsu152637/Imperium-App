@@ -228,7 +228,8 @@ fn agent_tool_label(tool: &str) -> Option<Label> {
         | "start_session"
         | crate::scope_recall::RECALL_TOOL
         | crate::scope_recall::BEGIN_TASK_TOOL
-        | crate::scope_recall::END_TASK_TOOL => Label::Trusted,
+        | crate::scope_recall::END_TASK_TOOL
+        | crate::scope_recall::DONE_WITH_TOOL => Label::Trusted,
         _ => return None,
     })
 }

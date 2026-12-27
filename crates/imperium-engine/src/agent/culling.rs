@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::breakdown::{Category, estimate_tokens};
 use crate::cull::point::{self, Cache, Point, Pressure, Sizes};
-use crate::cull::{self, Budgets, CallFacts, Candidate, Class, Context, CullBook, Provenance};
+use crate::cull::{
+    self, Budgets, CallFacts, Candidate, Class, Context, CullBook, Declared, Provenance,
+};
 use crate::scope::ScopeState;
 use crate::scope_eject::{self, Lookup};
 use crate::scope_store::{CULLED_OPEN, FORMAT_VERSION, Label, StoredMicro, StoredPart};
@@ -23,6 +25,8 @@ const INSTRUCTION_FILES: [&str; 4] = ["agents.md", "claude.md", "imperium.md", "
 
 pub(super) struct CullState {
     book: CullBook,
+    /// What `done_with` declared finished, and the note it gave.
+    declared: Option<(Declared, String)>,
     /// What tool calls reported since the last cull, taken into the book before the next.
     pending: Mutex<HashMap<String, CallFacts>>,
     /// The hit lists of searches that ran ahead of their turn.
@@ -39,6 +43,7 @@ impl Default for CullState {
     fn default() -> Self {
         CullState {
             book: CullBook::default(),
+            declared: None,
             pending: Mutex::default(),
             prefetch_hits: Arc::default(),
             pressure: Pressure::default(),
@@ -56,6 +61,7 @@ impl CullState {
     pub(super) fn forget(&mut self) {
         self.book.facts.clear();
         self.book.scope_ended();
+        self.declared = None;
         lock(&self.pending).clear();
         self.last_model_call = None;
     }
@@ -138,22 +144,8 @@ impl Agent {
             self.culling.book.scope_ended();
         }
 
-        let candidates = {
-            let kept = |index: usize| self.cull_keeps(index);
-            let scope_of = |index: usize| self.scopes.scope_of(index);
-            let provenance = |index: usize| self.provenance_of(index);
-            let context = Context {
-                window,
-                keep_calls: cull::KEEP_CALLS,
-                after_calls: cull::AFTER_CALLS,
-                scope_of: &scope_of,
-                open_scope: self.scopes.current(),
-                kept: &kept,
-                provenance: &provenance,
-                declared: None,
-            };
-            cull::classify(&self.messages, &self.culling.book, &context)
-        };
+        let declared = self.culling.declared.as_ref().map(|(declared, _)| declared);
+        let candidates = self.candidates(window, declared);
         let budgets = Budgets::of(window);
         let saving = |candidate: &Candidate| candidate.tokens.saturating_sub(budgets.call_overhead);
         let live = self.context_tokens(tools);
@@ -195,6 +187,80 @@ impl Agent {
         self.cull(batch);
     }
 
+    /// What could leave the conversation now.
+    fn candidates(&self, window: u64, declared: Option<&Declared>) -> Vec<Candidate> {
+        let kept = |index: usize| self.cull_keeps(index);
+        let scope_of = |index: usize| self.scopes.scope_of(index);
+        let provenance = |index: usize| self.provenance_of(index);
+        let context = Context {
+            window,
+            keep_calls: cull::KEEP_CALLS,
+            after_calls: cull::AFTER_CALLS,
+            scope_of: &scope_of,
+            open_scope: self.scopes.current(),
+            kept: &kept,
+            provenance: &provenance,
+            declared,
+        };
+        cull::classify(&self.messages, &self.culling.book, &context)
+    }
+
+    /// `done_with`: what was read since the previous call, or since the open task began, is
+    /// finished with. It leaves at the next cull point.
+    pub(super) fn done_with(&mut self, arguments: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Args {
+            note: String,
+            #[serde(default)]
+            keep: Vec<String>,
+        }
+        let args: Args = parse(arguments)?;
+        let note = point::note_line(&args.note);
+        if note.is_empty() {
+            return Err("done_with needs a note saying what is finished".into());
+        }
+        let nothing = || Ok("nothing would be removed from the conversation".to_string());
+        let Some(window) = self.expected_window().filter(|_| self.cull_active()) else {
+            return nothing();
+        };
+        let since = self
+            .messages
+            .iter()
+            .rposition(|message| matches!(message, ChatMessage::Assistant { .. }))
+            .unwrap_or(self.messages.len());
+        let start = self
+            .scopes
+            .open_scopes()
+            .last()
+            .map_or(0, |scope| scope.opened_at_message);
+        let mut declared = Declared {
+            from: start,
+            since,
+            keep: Default::default(),
+        };
+        if let Some((previous, _)) = &self.culling.declared {
+            // What an earlier call declared and no cull point has taken yet still counts.
+            declared.from = previous.from;
+            declared.keep = previous.keep.clone();
+        }
+        declared
+            .keep
+            .extend(args.keep.iter().map(|path| cull::normalise(path)));
+        let found = self
+            .candidates(window, Some(&declared))
+            .iter()
+            .filter(|candidate| candidate.signal == cull::Signal::S6)
+            .count();
+        if found == 0 {
+            return nothing();
+        }
+        self.culling.declared = Some((declared, note));
+        Ok(format!(
+            "noted: {found} earlier results will be replaced by one-line stubs at the next \
+             cull; recall_scope reads them back"
+        ))
+    }
+
     /// Stores the whole batch, then rewrites the conversation.
     fn cull(&mut self, batch: Vec<Candidate>) {
         let calls = self.call_count();
@@ -209,13 +275,23 @@ impl Agent {
             let id = self.culling.book.record(&candidate, calls);
             let text = match candidate.class {
                 Class::Elide => point::elide(&part.content, id),
-                Class::Drop | Class::Index => Some(point::stub(
-                    id,
-                    candidate.class,
-                    candidate.signal,
-                    &candidate.tool,
-                    &candidate.key,
-                )),
+                Class::Drop | Class::Index => {
+                    let stub = point::stub(
+                        id,
+                        candidate.class,
+                        candidate.signal,
+                        &candidate.tool,
+                        &candidate.key,
+                    );
+                    Some(match &self.culling.declared {
+                        Some((_, note)) if candidate.signal == cull::Signal::S6 => stub.replacen(
+                            ", declared done",
+                            &format!(", declared done (model's note: {note})"),
+                            1,
+                        ),
+                        _ => stub,
+                    })
+                }
             };
             let Some(text) = text else { continue };
             let micro = StoredMicro {
@@ -399,15 +475,13 @@ impl Agent {
         })
     }
 
-    /// `recall_scope(id="m<N>")`: a culled item read back as data, only when a stub in the
-    /// conversation names it with the stored tool and key.
-    pub(super) fn recall_culled(&self, id: u64, offset: usize) -> Result<String, String> {
-        let gone = || format!("m{id} is not a culled item this conversation names");
-        let micro = self.scope_store().get_micro(id).ok_or_else(gone)?;
+    /// Whether a stub in the conversation names `micro` with its stored tool and key.
+    pub(super) fn culled_named(&self, micro: &StoredMicro) -> bool {
+        let id = micro.id;
         let (tool, key) = (point::sanitise(&micro.tool), point::sanitise(&micro.key));
         let result_stub = format!("{CULLED_OPEN}{id} {tool} {key}, ");
         let body_stub = format!("{CULLED_OPEN}{id}, ");
-        let named = self.messages.iter().any(|message| match message {
+        self.messages.iter().any(|message| match message {
             ChatMessage::Tool {
                 tool_call_id,
                 content,
@@ -418,7 +492,16 @@ impl Agent {
                     && call.function.arguments.contains(&body_stub)
             }),
             _ => false,
-        });
+        })
+    }
+
+    /// `recall_scope(id="m<N>")`: a culled item read back as data, only when a stub in the
+    /// conversation names it with the stored tool and key.
+    pub(super) fn recall_culled(&self, id: u64, offset: usize) -> Result<String, String> {
+        let gone = || format!("m{id} is not a culled item this conversation names");
+        let micro = self.recall_store().get_micro(id).ok_or_else(gone)?;
+        let (tool, key) = (point::sanitise(&micro.tool), point::sanitise(&micro.key));
+        let named = self.culled_named(&micro);
         if !named {
             return Err(gone());
         }

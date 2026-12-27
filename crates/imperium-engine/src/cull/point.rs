@@ -115,6 +115,14 @@ pub(crate) fn sanitise(text: &str) -> String {
         .collect()
 }
 
+/// A `done_with` note as a stub carries it: one short line, written by the model, that can
+/// neither close the stub nor open a block.
+pub(crate) fn note_line(note: &str) -> String {
+    crate::scope_eject::clean_line(note, 200)
+        .replace(['[', '<'], "(")
+        .replace([']', '>'], ")")
+}
+
 /// The one line that replaces a culled result, computed by code.
 pub(crate) fn stub(id: u64, class: Class, signal: Signal, tool: &str, key: &str) -> String {
     let why = match signal {

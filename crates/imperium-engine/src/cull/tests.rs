@@ -298,3 +298,35 @@ fn thresholds_scale_with_the_window() {
 fn keys_ignore_separators_and_dot_segments() {
     assert_eq!(normalise(".\\src\\.\\a.rs"), "src/a.rs");
 }
+
+#[test]
+fn a_declaration_covers_only_the_calls_in_its_range() {
+    let mut s = Script::default();
+    let results: Vec<usize> = (0..7)
+        .map(|n| s.call("read_file", json!({"path": format!("f{n}.rs")})))
+        .collect();
+    let declared = Declared {
+        from: results[1] - 1,
+        since: results[3] - 1,
+        keep: ["f2.rs".to_string()].into(),
+    };
+    let scope_of = |_: usize| 0;
+    let kept = |_: usize| false;
+    let provenance = |_: usize| Provenance::default();
+    let found = classify(
+        &s.messages,
+        &s.book,
+        &Context {
+            window: 30_000,
+            keep_calls: KEEP_CALLS,
+            after_calls: AFTER_CALLS,
+            scope_of: &scope_of,
+            open_scope: 0,
+            kept: &kept,
+            provenance: &provenance,
+            declared: Some(&declared),
+        },
+    );
+    let found: Vec<(usize, Signal)> = found.iter().map(|c| (c.message, c.signal)).collect();
+    assert_eq!(found, [(results[1], Signal::S6)]);
+}

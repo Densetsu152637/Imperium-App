@@ -142,6 +142,16 @@ one-line stub replaces it; `recall_scope(id="m<N>")` reads it back only while a 
 with the stored tool and key, and a branch copies the items its stubs name. Three failed store
 writes turn it off for the session.
 
+**Declared sub-goals and search.** `done_with { note, keep? }` declares what was read since the
+previous call (or since the open task began) finished: at the next cull point those results become
+stubs that carry the note (one sanitised line, written by the model); the newest calls and the
+`keep` paths stay. A turn capped by its permissions is refused it. Besides `id`, `recall_scope`
+takes `path` (compared with the stored keys, never opened; lists the newest five matches and
+returns the newest) or `query` (searches the stored text and lists the best five with snippets),
+exactly one of the three. A model not on this machine never has local-only entries searched, and
+the result says so. A knowledge question's fork reads its source's items that its inherited
+conversation names, and writes nothing (`scope_search.rs`).
+
 **Task scopes (in progress).** `harness.task_scope` (default `off`) tags context by the unit of
 work that loaded it, and moves a finished unit's tool results out of the conversation. The engine
 keeps, per agent, the scopes opened by a plan step going in progress or a finished subagent task
@@ -255,8 +265,8 @@ isolation tier a command can still reach both folders, and any process of the sa
 key.
 
 With the setting on the agent also has three tools (with it off they are not in its list).
-`recall_scope { id, part?, range? }` reads one of the agent's own ejected scopes back from its
-own folder of the store; it is the only way in, takes an id and never a path, and needs no
+`recall_scope { id?, path?, query?, part?, range? }` reads one of the agent's own ejected scopes back from its
+own folder of the store; it is the only way in, never opens a path, and needs no
 approval (it reads what the session already held). A Ratio frame narrower than the session (its
 mode, rules, folders or tool set) refuses it, since the scope may hold what that frame could not
 have read ([05](05-tools-and-isolation.md#ratio-harness-calls-implemented-in-part)). The id is a number, which names the agent's

@@ -2249,7 +2249,10 @@ impl Agent {
     /// `announce` false it only looks: it neither stops processes under the shell lock nor
     /// reports a dropped tool's call to the watcher (the parallel reads' eligibility check).
     pub(super) fn early_refusal(&self, name: &str, announce: bool) -> Option<String> {
+        // A fork may also read back what its source stored: recall writes nothing. With task
+        // scopes off the name is an ordinary tool's, which a fork does not have.
         if self.fork.is_some()
+            && !(self.scopes.enabled() && name == crate::scope_recall::RECALL_TOOL)
             && let Some(why) = fork::refusal(name)
         {
             return Some(why);
@@ -2433,6 +2436,7 @@ impl Agent {
             crate::scope_recall::RECALL_TOOL if self.scopes.enabled() => AgentTool::RecallScope,
             crate::scope_recall::BEGIN_TASK_TOOL if self.scopes.enabled() => AgentTool::BeginTask,
             crate::scope_recall::END_TASK_TOOL if self.scopes.enabled() => AgentTool::EndTask,
+            crate::scope_recall::DONE_WITH_TOOL if self.scopes.enabled() => AgentTool::DoneWith,
             _ => {
                 return match self.provider_for(name) {
                     Some(provider) => self.run_provider(provider.as_ref(), call).await,
@@ -2472,6 +2476,7 @@ impl Agent {
             AgentTool::RecallScope => "recall finished work",
             AgentTool::BeginTask => "begin a task",
             AgentTool::EndTask => "end a task",
+            AgentTool::DoneWith => "declare a sub-goal finished",
         };
         // Deny rules first, in every mode; an ask rule's question comes after the refusals below.
         let kind = tool.kind();
@@ -2516,6 +2521,7 @@ impl Agent {
                     | AgentTool::UpdateState
                     | AgentTool::BeginTask
                     | AgentTool::EndTask
+                    | AgentTool::DoneWith
             )
         {
             return self.tool_finished(
@@ -2581,6 +2587,7 @@ impl Agent {
             AgentTool::RecallScope => self.recall_scope(arguments),
             AgentTool::BeginTask => self.begin_task(arguments),
             AgentTool::EndTask => self.end_task(arguments),
+            AgentTool::DoneWith => self.done_with(arguments),
         };
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2924,6 +2931,7 @@ pub(super) enum AgentTool {
     RecallScope,
     BeginTask,
     EndTask,
+    DoneWith,
 }
 
 impl AgentTool {
@@ -2937,6 +2945,7 @@ impl AgentTool {
             | Self::UpdateState
             | Self::BeginTask
             | Self::EndTask
+            | Self::DoneWith
             | Self::AwaitTasks
             | Self::ListAgents
             | Self::ListKnowledgeAgents
@@ -3080,6 +3089,7 @@ const HARNESS_READS: &[&str] = &[
     crate::turn_changes::TOOL,
     crate::scope_recall::BEGIN_TASK_TOOL,
     crate::scope_recall::END_TASK_TOOL,
+    crate::scope_recall::DONE_WITH_TOOL,
 ];
 
 /// The tools that run other tools (a program's calls, a subagent's, the wrapped call), or
