@@ -152,6 +152,13 @@ exactly one of the three. A model not on this machine never has local-only entri
 the result says so. A knowledge question's fork reads its source's items that its inherited
 conversation names, and writes nothing (`scope_search.rs`).
 
+**What the user sees.** With task scopes on, the engine emits `scope_opened`, `scope_closed` and
+`scope_recalled` events, which carry no ejected text and go only to clients of protocol 0.131 or
+newer. `scope.list` and `scope.read` (`task_scopes.rs`) answer from the journal and the scope store,
+so they hold after a restart; they are the user's own calls on this computer, refused to phones,
+other machines and pool clients, and add nothing to a conversation. The context breakdown counts
+summary blocks as `scope_summaries` and culled lines as `culled`.
+
 **Retiring old scopes.** The text, calls and stubs of ejected scopes may take 12 % of the window,
 and their summary blocks 8 % (half of each above 70 % full). The newest stay; an older one loses its
 own assistant and tool-result messages, only as whole call groups: user messages, pinned or needed

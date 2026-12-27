@@ -179,6 +179,10 @@ export const GATED_METHODS = [
   "files.locate",
   "files.stat",
   "harnesses.check",
+  "scope.list",
+  "scope.read",
+  "scope.pin",
+  "scope.unpin",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];
