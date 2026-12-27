@@ -436,6 +436,8 @@ pub(crate) struct Agent {
     dispatch_scope: Option<Arc<::ratio::frame::Scope>>,
     /// That frame's budget ledger, which a harness subagent it starts is carved from.
     dispatch_ledger: Option<crate::ratio::FrameLedger>,
+    /// The turn's spawn hook, and the subagents the turn has started.
+    turn_spawns: TurnSpawns,
     /// Its harness turn was cancelled: it takes no further turn.
     cancelled: bool,
     /// For a harness subagent: the cancellation of its whole run (every turn it takes before it
@@ -752,6 +754,7 @@ impl Agent {
             program_touched: Mutex::new(Vec::new()),
             labelled: 0,
             ratio: None,
+            turn_spawns: TurnSpawns::default(),
             dispatch_scope: None,
             dispatch_ledger: None,
             cancelled: false,

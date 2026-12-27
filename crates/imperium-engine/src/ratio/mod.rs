@@ -74,6 +74,7 @@ mod fit;
 mod frames;
 mod gate;
 mod harness;
+mod hooks;
 mod host_impl;
 mod models;
 mod observe;
@@ -132,6 +133,10 @@ pub use harness::{
     Carve, FrameLedger, Harness, HarnessNamer, HarnessTape, HarnessTurn, HarnessWatch, ROOT_MODEL,
     RunChoice, RunFrame, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
     within_caller,
+};
+pub use hooks::{
+    CompactChoice, EngineDefaults, HOOKS_VERSION, HookKind, HookLimits, Hooked, Hooks, PinnedHooks,
+    ProfileHook, ReviewChoice, SpawnBounds, SpawnChoice, SpawnRequest, ToolVerdict,
 };
 pub use models::{LastUsage, ModelEntry, UsageSink, chat_messages, estimate_tokens};
 pub use observe::{CallDone, Observer, SafePoints, TextSink};

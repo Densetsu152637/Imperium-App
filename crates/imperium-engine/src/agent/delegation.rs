@@ -3,11 +3,14 @@ use super::*;
 mod chunks;
 mod controls;
 mod harness;
+mod hooked;
 mod report;
 mod resume;
 mod retry;
 mod spawn;
 mod task;
+
+pub(super) use hooked::TurnSpawns;
 
 pub(crate) use resume::{cancel_subagent, resume_subagent, resume_subagent_as};
 pub(super) use retry::named_agent;

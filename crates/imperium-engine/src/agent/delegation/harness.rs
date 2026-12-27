@@ -128,13 +128,33 @@ impl Agent {
     }
 }
 
+impl SubHarness {
+    /// Gives the subagent no more than `tokens`, keeping the rest of the call's budget.
+    pub(super) fn narrow_tokens(
+        &mut self,
+        budget: Option<&SpawnBudget>,
+        tokens: u64,
+    ) -> Result<(), String> {
+        let caps = budget.map_or(::ratio::frame::Caps::NONE, SpawnBudget::caps);
+        let carve = crate::ratio::Carve::new(::ratio::frame::Caps {
+            tokens: Some(caps.tokens.map_or(tokens, |given| given.min(tokens))),
+            ..caps
+        });
+        carve
+            .check(self.frame.as_ref())
+            .map_err(|message| format!("the harness spawn hook's budget was refused: {message}"))?;
+        self.carve = carve;
+        Ok(())
+    }
+}
+
 /// `spawn_agent`'s `budget`: the most a harness subagent may spend in its life, carved from
 /// the frame that starts it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SpawnBudget {
     #[serde(default)]
-    tokens: Option<u64>,
+    pub(super) tokens: Option<u64>,
     /// In US dollars.
     #[serde(default)]
     cost_usd: Option<f64>,

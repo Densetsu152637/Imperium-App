@@ -121,6 +121,8 @@ impl Agent {
         self.budget_stopped = false;
         self.declined_turn.store(false, Ordering::SeqCst);
         self.turn_cost = TurnCost::default();
+        // A turn that goes on runs the native loop, which has no hooks.
+        self.turn_spawns = TurnSpawns::default();
         self.labelled |= self.shared.labels_of(&self.id);
         if self.labelled != 0 && !self.model.local {
             return self.fail_turn(
@@ -213,6 +215,9 @@ impl Agent {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        // Only the root delegates; its turn's harness is whose spawn hook is asked.
+        self.turn_spawns =
+            TurnSpawns::of(ratio_harness.as_deref().filter(|_| self.id == ROOT_AGENT));
         if self.can_delegate
             && self.id == ROOT_AGENT
             && let Some(harness) = ratio_harness
