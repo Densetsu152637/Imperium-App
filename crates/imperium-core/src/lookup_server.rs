@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use imperium_config::Settings;
+use imperium_config::{Cap, Settings};
 use imperium_lookup::hash::sha256_file;
 use imperium_mcp::{BUILTIN_LOOKUP, Launch, ServerSpec};
 use imperium_protocol::methods::McpBuiltinState;
@@ -140,12 +140,10 @@ pub(crate) fn add(
         });
     match started {
         Ok((program, packs)) if !packs.is_empty() => {
-            let memory = settings
-                .limits
-                .lookup
-                .memory_mb
-                .parse()
-                .unwrap_or(MEMORY_MIB);
+            let memory = match settings.limits.lookup.memory_mb {
+                Cap::Value(mib) => u32::try_from(mib).unwrap_or(MEMORY_MIB),
+                Cap::Auto => MEMORY_MIB,
+            };
             specs.push(spec(&program.to_string_lossy(), data_dir, memory, &packs));
         }
         Ok(_) => {}
