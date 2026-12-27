@@ -28,6 +28,7 @@ mod pairing;
 mod peers;
 mod presence;
 mod requests;
+mod snapshot;
 mod worker;
 
 pub(crate) use infer::register as register_models;

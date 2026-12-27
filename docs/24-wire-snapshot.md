@@ -36,3 +36,12 @@ With `Source::WorkingTree`, replay applies to HEAD, so a returned change to a fi
 uncommitted edits is refused.
 
 A folder that is not a git repository is not handled here.
+
+## Pool snapshots
+
+`pool/snapshot.rs` builds what a task takes to a paired computer. A git project goes through
+the snapshot above into a bundle whose head is under `refs/pool/`; a second one is made on the
+wire commit the worker says it holds. A plain folder is committed to a throwaway repository,
+goes through the same filters and scans and leaves as a tar of at most 200 MiB, without its
+links. A folder inside a git repository is refused. The record of what each worker was sent is
+in `<data>/pool/snapshots/`.
