@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::post;
+use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels};
 use imperium_engine::{ResolvedModel, Session, SessionConfig};
 use imperium_models::{
     ChatClients, Endpoint, PlaceAsk, Placed, PoolPlacer, RemoteAsk, RemoteFuture, RemoteOffer,
@@ -75,6 +76,20 @@ impl RemoteOffer for Offer {
     }
 }
 
+/// The parent's model is local, as a pool task's must be: its calls go to the fake server.
+#[derive(Debug)]
+struct Loaded(String);
+
+impl LocalModels for Loaded {
+    fn availability(&self, _model: &str) -> Availability {
+        Availability::Loaded
+    }
+
+    fn acquire<'a>(&'a self, _model: &'a str, _holder: &'a str) -> AcquireFuture<'a> {
+        Box::pin(async move { Ok(LocalLease::new(self.0.clone(), Some(0), None, ())) })
+    }
+}
+
 async fn until(flag: &AtomicBool) {
     let wait = async {
         while !flag.load(Ordering::SeqCst) {
@@ -107,7 +122,9 @@ async fn a_stop_drops_a_project_that_is_still_being_sent() {
     let sending = Arc::new(Sending::default());
     let mut clients = ChatClients::default();
     clients.set_placer(Arc::new(Pool(Arc::clone(&sending))));
+    let local: Arc<dyn LocalModels> = Arc::new(Loaded(base_url.clone()));
     let session = Session::spawn(SessionConfig {
+        local: Some(local),
         model: Some(ResolvedModel {
             spec: "fake:model".into(),
             endpoint: Endpoint {

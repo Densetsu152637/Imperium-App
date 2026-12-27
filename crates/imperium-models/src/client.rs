@@ -410,8 +410,8 @@ pub type ChatClientBuilder =
 ///   built as [`LlamaCpp`]; a server that refuses the tokenizer is not asked again.
 /// - `llamacpp`: a llama.cpp server, always asked for its tokenizer.
 /// - `imperium`: the Imperium Cloud gateway ([`ImperiumClient`]).
-/// - `anthropic`: Anthropic's Messages API ([`AnthropicMessages`]). Nothing uses it unless an
-///   endpoint names it: `api.anthropic.com` under `openai` still gets [`OpenAiCompatible`].
+/// - `anthropic`: Anthropic's Messages API ([`AnthropicMessages`]). An `openai` endpoint on
+///   `anthropic.com` gets it too (see [`uses_messages_api`]).
 pub struct ChatClients {
     builders: Vec<(String, ChatClientBuilder)>,
     placer: Option<Arc<dyn PoolPlacer>>,

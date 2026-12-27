@@ -325,6 +325,17 @@ async fn typing_and_key_chords_go_into_the_focused_input() {
     assert!(error.contains("not a key chord"), "{error}");
 }
 
+/// The call as the engine makes it after the user approved it: judged live, then run.
+async fn approved_call(
+    tools: &BrowserTools,
+    name: &str,
+    arguments: Value,
+) -> Result<String, String> {
+    let live = tools.check_live(name, &arguments.to_string()).await?;
+    assert!(live.fresh && live.check.ask, "{name} is asked about");
+    call(tools, name, arguments).await
+}
+
 #[tokio::test]
 async fn form_input_sets_text_checkbox_select_and_range_fields() {
     let Some((tools, _grant, _dir, _site)) = lab().await else {
@@ -355,31 +366,34 @@ async fn form_input_sets_text_checkbox_select_and_range_fields() {
     .unwrap();
     assert_state(&state(&tools).await, "name=");
 
+    // Ticking a box that agrees to something is consequential: without the user's approval of
+    // that very element it is refused, and nothing changes.
     let agree = ref_of(&tools, "Agree").await;
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": true}),
-    )
-    .await
-    .unwrap();
+    let tick = json!({"ref": agree, "value": true});
+    let error = call(&tools, "browser_form_input", tick.clone())
+        .await
+        .unwrap_err();
+    assert!(error.contains("not the one that was approved"), "{error}");
+    assert_state(&state(&tools).await, "agree=false");
+    approved_call(&tools, "browser_form_input", tick.clone())
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=true");
     // Already so: nothing to do.
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": true}),
-    )
-    .await
-    .unwrap();
+    approved_call(&tools, "browser_form_input", tick)
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=true");
-    call(
-        &tools,
-        "browser_form_input",
-        json!({"ref": agree, "value": false}),
-    )
-    .await
-    .unwrap();
+    // The approval was spent: unticking is asked about afresh.
+    let untick = json!({"ref": agree, "value": false});
+    let error = call(&tools, "browser_form_input", untick.clone())
+        .await
+        .unwrap_err();
+    assert!(error.contains("not the one that was approved"), "{error}");
+    assert_state(&state(&tools).await, "agree=true");
+    approved_call(&tools, "browser_form_input", untick)
+        .await
+        .unwrap();
     assert_state(&state(&tools).await, "agree=false");
 
     let colour = ref_of(&tools, "Colour").await;

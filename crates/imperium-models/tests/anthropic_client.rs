@@ -490,10 +490,10 @@ async fn a_refused_reply_limit_is_lowered() {
 }
 
 #[test]
-fn only_the_anthropic_kind_uses_it() {
-    let built = |kind: &str| {
+fn the_anthropic_kind_and_anthropics_own_host_use_it() {
+    let built = |kind: &str, base_url: &str| {
         let endpoint = Endpoint {
-            base_url: "https://api.anthropic.com/v1".into(),
+            base_url: base_url.into(),
             api_key: Some(KEY.into()),
         };
         let client = ChatClients::default()
@@ -501,9 +501,25 @@ fn only_the_anthropic_kind_uses_it() {
             .unwrap();
         format!("{client:?}")
     };
-    assert!(built("openai").starts_with("OpenAiCompatible"));
-    assert!(built("anthropic").starts_with("AnthropicMessages"));
-    assert!(!built("anthropic").contains(KEY));
+    let own = "https://api.anthropic.com/v1";
+    for (kind, url) in [
+        ("openai", own),
+        ("anthropic", own),
+        ("anthropic", "https://example.com/v1"),
+    ] {
+        let client = built(kind, url);
+        assert!(client.starts_with("AnthropicMessages"), "{kind} {url}");
+        assert!(!client.contains(KEY), "{kind} {url}");
+    }
+    // Another host under `openai` keeps the OpenAI-compatible client, whatever it is called.
+    for url in [
+        "https://example.com/v1",
+        "https://api.anthropic.com.example.com/v1",
+        "https://example.com/anthropic.com/v1",
+    ] {
+        let client = built("openai", url);
+        assert!(client.starts_with("OpenAiCompatible"), "{url}: {client}");
+    }
 }
 
 const LOOP: &str = include_str!("fixtures/anthropic/thinking_tool.sse");
