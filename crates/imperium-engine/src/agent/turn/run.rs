@@ -129,6 +129,7 @@ impl Agent {
         // A turn that goes on runs the native loop, which has no hooks.
         self.turn_spawns = TurnSpawns::default();
         self.labelled |= self.shared.labels_of(&self.id);
+        self.label_from_context();
         if self.labelled != 0 && !self.model.local {
             return self.fail_turn(
                 format!(
@@ -209,6 +210,7 @@ impl Agent {
         crate::session::lock(&self.profile_hidden).clear();
         // A message queued from a labelled conversation labels this agent.
         self.labelled |= self.shared.labels_of(&self.id);
+        self.label_from_context();
         if self.labelled != 0 && !self.model.local {
             return ControlFlow::Break(self.refuse_labelled(text, attachments));
         }
@@ -448,6 +450,7 @@ impl Agent {
         self.safe_point(run, step).await?;
         let (called, result) = self.call_model(run, step).await?;
         let completion = self.completed_or_failed(result, &mut run.total)?;
+        self.report_turn_state(&completion.tool_calls);
         let offered: Vec<String> = run.tools.iter().map(|tool| tool.name.clone()).collect();
         // An answer with neither text nor a tool call is asked for once more, and left out of
         // the conversation so that the same request is sent. One cut at its length limit has
