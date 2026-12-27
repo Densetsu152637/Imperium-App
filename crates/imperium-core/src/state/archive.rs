@@ -480,7 +480,9 @@ impl DaemonState {
         // Finished before the scratch folder is deleted below: a command still running in it
         // would keep the folder from being removed.
         run_blocking(|| session.stop_processes_now());
-        // Dropping the daemon's handle ends the session.
+        // Dropping the daemon's handle ends the session. Something else may still hold it, so
+        // its journal is released here: unarchiving opens the journal again.
+        session.release_journal();
         self.sessions
             .lock()
             .expect("session map lock is never poisoned by a panic while held")

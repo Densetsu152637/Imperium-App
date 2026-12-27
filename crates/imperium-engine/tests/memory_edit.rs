@@ -268,7 +268,8 @@ async fn ask_policy_asks_first_and_a_refusal_changes_nothing() {
     assert!(global(dir.path(), "tools").contains("Use pnpm."));
     assert!(!dir.path().join("data/memory/trash").exists());
 
-    // Approved, they go through.
+    // Approved, they go through. The first session ends first: a journal has one holder.
+    drop(session);
     let session = start(&url, dir.path(), None, WritePolicy::Ask);
     let events = turn(&session, PermissionDecision::Allow).await;
     assert!(finished(&events, "memory_edit")[0].0);
@@ -296,6 +297,7 @@ async fn off_policy_and_plan_mode_refuse() {
     }
     assert!(global(dir.path(), "tools").contains("Use pnpm."));
 
+    drop(session);
     let session = start(&url, dir.path(), None, WritePolicy::Auto);
     session.set_permission_mode(imperium_api::PermissionMode::Plan);
     let events = turn(&session, PermissionDecision::Allow).await;

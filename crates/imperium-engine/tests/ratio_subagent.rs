@@ -684,7 +684,8 @@ async fn a_harness_subagent_is_not_resumed_after_a_restart() {
     let id = subagent(&run);
     run.session.stop();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let Run { dirs, .. } = run;
+    let Run { dirs, session, .. } = run;
+    drop(session);
     let resumed = start_with(
         json!({}),
         Setup {
