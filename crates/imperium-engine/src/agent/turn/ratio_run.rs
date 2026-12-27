@@ -274,7 +274,7 @@ impl Agent {
             // 0 is no cap (`agents.max_steps`), but a harness reads this as a count: Ratio's
             // `model.loop` refuses 0 and `steps >= max_steps` would stop at once. No cap is the
             // largest count, which a turn never reaches.
-            max_steps: match self.shared.max_steps {
+            max_steps: match self.step_cap() {
                 0 => u32::MAX,
                 capped => capped,
             },

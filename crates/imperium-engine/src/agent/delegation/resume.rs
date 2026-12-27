@@ -1,6 +1,9 @@
 use crate::agent::*;
 
+use imperium_protocol::escalation::HandbackStatus;
+
 use super::task::{Abandonment, run_subagent};
+use crate::agent::rejections;
 
 /// Ends a paused (or otherwise finished) subagent without resuming it: it reports as cancelled
 /// and is no longer listed as paused. Its conversation stays, so it can still be resumed (by the
@@ -10,6 +13,22 @@ use super::task::{Abandonment, run_subagent};
 /// tool call in flight finishes first), it takes no further turn, and it reports as cancelled
 /// when it ends.
 pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<(), String> {
+    // A takeover is cancelled whether it runs or waits: it is handed back `cancelled`, and
+    // neither it nor the task goes on by itself.
+    if shared.escalation.cancel(agent_id) {
+        if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
+            running.token.cancel();
+        }
+        let running = shared
+            .agents
+            .summary(agent_id)
+            .is_some_and(|summary| summary.status == AgentStatus::Running);
+        if !running {
+            rejections::hand_back(shared, agent_id, HandbackStatus::Cancelled, None);
+            shared.escalation.clear_cancel(agent_id);
+        }
+        return Ok(());
+    }
     if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
         running.token.cancel();
         return Ok(());
@@ -126,7 +145,6 @@ pub(crate) fn resume_subagent_as(
             model.spec
         ));
     }
-    let spec = model.spec.clone();
     let note = tree.as_ref().map(|(_, start)| writer_prompt(start));
     let mut agent = Agent::new_in(
         agent_id.to_string(),
@@ -147,9 +165,6 @@ pub(crate) fn resume_subagent_as(
     if tree.is_some() {
         agent = agent.writing();
     }
-    if let Some(profile) = takeover {
-        agent.apply_takeover(profile);
-    }
     agent.ratio = ratio.map(|mut sub| {
         if let Some(caller) = caller {
             sub.parent = Arc::new(crate::ratio::scope_meet(&sub.parent, caller));
@@ -169,6 +184,11 @@ pub(crate) fn resume_subagent_as(
         .emitter
         .with_history(|history| agent.restore_scope_fingerprints(history));
     agent.kind = shared.agents.kind(agent_id);
+    // After the labels are known: they decide which model a takeover may run on.
+    if let Some(profile) = takeover {
+        agent.apply_takeover(profile);
+    }
+    let spec = agent.model.spec.clone();
     if before.knowledge.is_some() {
         agent.can_ask = false;
         agent.leave_task_scopes();

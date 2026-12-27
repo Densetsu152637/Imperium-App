@@ -1,5 +1,5 @@
 use super::*;
-use imperium_protocol::escalation::EscalationTakeover;
+use imperium_protocol::escalation::{EscalationCap, EscalationCapScope, EscalationTakeover};
 
 /// A ledger with the agent store it reads, and every event the session has recorded so far.
 struct Bench {
@@ -534,4 +534,79 @@ fn a_profiles_hash_follows_what_it_says() {
     assert_eq!(before.hash.len(), 64);
     profile.prompt = "Be strict.".into();
     assert_ne!(profile_identity(&profile).hash, before.hash);
+}
+
+/// Six lineages in three turns: two takeovers a turn, five a session, and the next is capped.
+#[test]
+fn takeovers_are_capped_per_turn_and_per_session_and_the_caps_replay() {
+    let config = || Some(binding(&[RejectionKind::ToolFailed], 1));
+    let mut bench = Bench::new(config());
+    for number in 3..=7 {
+        bench.spawn(ROOT_AGENT, &format!("t{number}"), &format!("work {number}"));
+    }
+    let take = |bench: &mut Bench, task: &str| {
+        let counted = bench.record(task, RejectionKind::ToolFailed).unwrap();
+        let outcome = bench.offer(&state(task, &counted.fire.unwrap()));
+        if let Offered::Takeover(profile) = &outcome {
+            bench.emit(
+                task,
+                SessionEvent::EscalationTakeover(EscalationTakeover {
+                    task_id: task.into(),
+                    lineage: counted.lineage,
+                    turn: counted.turn,
+                    rejections: vec![RejectionKind::ToolFailed],
+                    profile: profile.clone(),
+                }),
+            );
+        }
+        outcome
+    };
+    let capped = |scope, limit| {
+        Offered::Capped(EscalationCap {
+            scope,
+            limit,
+            used: limit,
+        })
+    };
+    assert!(matches!(take(&mut bench, "t1"), Offered::Takeover(_)));
+    assert!(matches!(take(&mut bench, "t2"), Offered::Takeover(_)));
+    assert_eq!(take(&mut bench, "t3"), capped(EscalationCapScope::Turn, 2));
+    bench.turn();
+    assert!(matches!(take(&mut bench, "t4"), Offered::Takeover(_)));
+    assert!(matches!(take(&mut bench, "t5"), Offered::Takeover(_)));
+    bench.turn();
+    assert!(matches!(take(&mut bench, "t6"), Offered::Takeover(_)));
+    let mut replayed = bench.replayed(config());
+    assert_eq!(
+        take(&mut bench, "t7"),
+        capped(EscalationCapScope::Session, 5)
+    );
+    assert_eq!(
+        take(&mut replayed, "t7"),
+        capped(EscalationCapScope::Session, 5)
+    );
+    // None was handed back before the restart: each is, once, as an orphan.
+    let replayed = bench.replayed(config());
+    assert_eq!(replayed.take_orphans().len(), 5);
+    assert!(replayed.take_orphans().is_empty());
+}
+
+#[test]
+fn a_takeover_is_handed_back_once_and_a_declined_call_is_remembered() {
+    let ledger = Bench::new(Some(binding(&[RejectionKind::ToolFailed], 1)));
+    assert!(!ledger.cancel("t1"), "nothing to cancel");
+    let counted = ledger.record("t1", RejectionKind::ToolFailed).unwrap();
+    ledger.offer(&state("t1", &counted.fire.unwrap()));
+    assert!(ledger.cancel("t1"));
+    assert!(ledger.is_cancelled("t1"));
+    assert!(!ledger.due("t1"), "a waiting takeover is dropped");
+    assert!(ledger.hand_back("t1").is_some());
+    assert!(ledger.hand_back("t1").is_none());
+    ledger.clear_cancel("t1");
+    assert!(!ledger.is_cancelled("t1"));
+
+    ledger.note_declined("t1", "run_command", r#"{"command": "rm -r x"}"#);
+    assert!(ledger.was_declined("t1", "run_command", r#"{"command":"rm -r x"}"#));
+    assert!(!ledger.was_declined("t1", "run_command", r#"{"command":"ls"}"#));
+    assert!(!ledger.was_declined("t2", "run_command", r#"{"command":"rm -r x"}"#));
 }

@@ -844,15 +844,24 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   clients, and `await_tasks` does not wait for it). Its tools are narrowed to the profile's list
   (the intersection, never more), kept with the task so a later resume has the same. Rejections
   of a task that was taken over never count again.
+- **Limits.** A root turn starts at most 2 takeovers and a session 5; the next one is skipped with
+  `escalation_skipped` (reason `cap`, with the `scope`, `limit` and `used`). A takeover never
+  exceeds the task's tools, permission mode or budget: a harness task stays on its harness, within
+  the spawn budget's remainder, and a native one stops after `agents.max_steps` model calls (50
+  when that is unset). It runs on the profile's `model` only when the model catalog has it and
+  nothing moves off this machine that was on it or is labelled; otherwise on the task's model.
+  A call whose approval was not given is refused during the takeover without asking again.
+- **Hand-back.** Every takeover ends in exactly one `escalation_handback`: `finished`, `failed`,
+  `cancelled` (the user cancelled the task's agent, or the task was paused) or `error` (a used-up
+  budget or `402`, or the session stopped on it). `session.agent_cancel` stops a taken-over task;
+  it is not resumed or retried by itself. The caps and takeovers are rebuilt from the journal.
 - **Not in this stage** (the Consul escalation plan's nodes): the takeover runs the task natively
   with the profile's tool list and instructions, not under the profile's Ratio harness (worker
-  harnesses as subagents are RH-6); the independent critic of the takeover's result, the caps
-  (per turn, per session, a token cap), the hand-back and question cards, and the client views.
-  Their wire types exist and nothing emits them yet: `escalation_handback` (`finished`, `failed`,
-  `unverified`, `cancelled`, `error`), `escalation_question`, and `escalation_skipped` with the
-  reasons `cap` (with the `scope`, `limit` and `used` of the limit), `disabled` and
-  `no_critic_route`. So does the `escalation` object of a run's JSON, `EscalationReport`, folded
-  from a session's events
+  harnesses as subagents are RH-6); the independent critic of the takeover's result, a token cap,
+  the question cards and the client views. Their wire types exist and nothing emits them yet: the
+  `unverified` hand-back, `escalation_question`, and `escalation_skipped` with the reasons
+  `disabled` and `no_critic_route`. So does the `escalation` object of a run's JSON,
+  `EscalationReport`, folded from a session's events
   ([schema](../crates/imperium-protocol/schemas/results/escalation-report-1.schema.json)); a
   headless run does not print it yet. Also deferred: the binding to a user-pinned policy pack (N3); the
   profile is bound by name only (`escalation_takeover` records its source and a hash of its
