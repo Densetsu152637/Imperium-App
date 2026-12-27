@@ -1,0 +1,12 @@
+archetype = "sage"
+rate = 0.9
+pitch = 0.85
+timbre = "warm"
+
+[base.kokoro]
+voice = "bm_george"
+
+[[fx]]
+stage = "reverb_small"
+decay = 0.35
+wet = 0.15

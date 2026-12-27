@@ -233,19 +233,21 @@ impl Media {
         )
     }
 
-    /// Speech for `text` as MP3 bytes; nothing is written.
+    /// Speech for `text` as MP3 bytes, or WAV with `wav`; nothing is written.
     pub async fn speech_bytes(
         &self,
         http: &reqwest::Client,
         text: &str,
         voice: Option<&str>,
         speed: f64,
+        wav: bool,
     ) -> Result<Vec<u8>, MediaError> {
         let generator = self
             .speech
             .as_ref()
             .ok_or(MediaError::NotConfigured("speech"))?;
-        Ok(generator.mp3(http, text, voice, speed).await?.bytes)
+        let voice = voice.unwrap_or_else(|| generator.default_voice());
+        generator.speak_mp3(http, text, voice, speed, wav).await
     }
 
     /// Transcribes an audio file inside `root`.

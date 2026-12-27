@@ -182,7 +182,7 @@ static REBUILD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The supervised whisper for the settings and the installed runtime as they are now. A changed
 /// binary or model stops the old server; no daemon restart is needed.
-async fn server(state: &Arc<DaemonState>) -> Result<Arc<SpeechServer>, ErrorObject> {
+async fn server(state: &Arc<DaemonState>, partial: bool) -> Result<Arc<SpeechServer>, ErrorObject> {
     let _one = REBUILD.lock().await;
     {
         let slot = state.speech_slot();
@@ -194,7 +194,12 @@ async fn server(state: &Arc<DaemonState>) -> Result<Arc<SpeechServer>, ErrorObje
     }
     let settings = state.settings();
     let local = &settings.voice.local;
-    let model = model_path(state, local).await?;
+    // A provisional pass only uses a model that is already here.
+    let model = if partial {
+        present_model(state, local)?
+    } else {
+        model_path(state, local).await?
+    };
     let (binary, can_gpu) = binary(state, local).await?;
     let config = SpeechConfig {
         binary,

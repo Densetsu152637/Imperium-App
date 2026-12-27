@@ -156,3 +156,53 @@ Piper, reviewed and not in the catalogue until the open decision on copyleft eng
   data terms (<https://huggingface.co/rhasspy/piper-voices>, checked 2026-12-27). For example
   `en_US-lessac` was trained on Blizzard 2013 data with its own licence, so each voice needs its own
   review before it could be listed.
+
+## Voice effects
+
+The daemon can put a short chain of built-in effects on read-aloud audio from Kokoro or a hosted
+speech service (`crates/imperium-core/src/voice_fx.rs`). The operating system's voices get a voice,
+rate and pitch only. The chain is data: at most four stages from a closed set, each with a `wet`
+share (0 to 1). Nothing is loaded by name and no user code runs.
+
+| `stage` | Parameters |
+| --- | --- |
+| `lowpass` | `cutoff_hz` 200 to 12000 |
+| `highpass` | `cutoff_hz` 20 to 4000 |
+| `ring_mod` | `freq_hz` 10 to 2000 |
+| `chorus` | `delay_ms` 5 to 40, `depth_ms` 0 to 4, `rate_hz` 0.1 to 5 |
+| `bitcrush` | `bits` 4 to 16, `downsample` 1 to 8 |
+| `vocoder_light` | `carrier_hz` 50 to 400 |
+| `reverb_small` | `decay` 0.1 to 0.8 |
+
+Effects apply to each sentence's clip (mono 16-bit WAV; a hosted service is asked for WAV when a
+chain applies). The output is clamped to 16 bits, tails have a fixed length, and the same input
+gives the same bytes on Windows, Linux and macOS (golden-sample test).
+
+## Personality voices
+
+A personality can have a voice profile, `<id>.voice.toml`, found in the personality lookup order
+(the config folder's `personalities/`, then workflow packs, confined to the pack), then among the
+profiles compiled into the app (`crates/imperium-core/voices/`).
+
+```toml
+archetype = "synthetic-ai"  # narrator, mentor, stoic, sage, synthetic-ai, trickster, warrior,
+                            # cheerful, cool, noble, energetic, gentle
+rate = 1.05                 # 0.5 to 2, times voice.speak.rate
+pitch = 1.0                 # 0.5 to 1.5, operating-system voices only
+timbre = "bright"           # neutral, warm, bright, dark (a description only)
+
+[base.kokoro]               # also [base.piper], [base.os]
+voice = "am_michael"        # kokoro and piper ids must be in the licence manifest
+
+[[fx]]
+stage = "highpass"
+cutoff_hz = 180.0
+```
+
+Unknown keys are refused, and there is no field for a recording or a person's name. A file over
+16 KiB or one that cannot be used is ignored with a warning. `voice.speak.personality_voice` is
+`auto` (the active personality's profile, read for every utterance), `off`, or a voice id that
+replaces the profile's voice. A profile with no voice for the engine keeps the user's own, with its
+rate and effects. `voice.speak` takes an optional `personality` for a preview, and `voice.audio`
+text chunks carry the profile's voice, rate and pitch for the operating system's voices.
+`personalities.list` reports `has_voice`.

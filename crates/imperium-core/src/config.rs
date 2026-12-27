@@ -148,9 +148,8 @@ fn local_model_result(
 /// `personalities.list`: what `policy.personality` may name, each id as the file that wins.
 pub(crate) fn personalities(state: &DaemonState) -> PersonalitiesListResult {
     let mut warnings = Vec::new();
-    let listed = state
-        .personality_sources()
-        .list_with_warnings(&mut warnings);
+    let sources = state.personality_sources();
+    let listed = sources.list_with_warnings(&mut warnings);
     // The list has nowhere to show these; the daemon log does.
     for warning in warnings {
         tracing::warn!("{warning}");
@@ -164,10 +163,10 @@ pub(crate) fn personalities(state: &DaemonState) -> PersonalitiesListResult {
                     Origin::Pack(name) => Some(name),
                     Origin::Local | Origin::BuiltIn => None,
                 },
+                has_voice: crate::voice_profile::find(&sources, &info.id).is_some(),
                 id: info.id,
                 name: info.name,
                 overrides: info.overrides,
-                has_voice: false,
             })
             .collect(),
         default: DEFAULT_PERSONALITY.into(),

@@ -14,6 +14,7 @@ import { PlanReviewView } from "./PlanReview";
 import { TranscriptMarkdown } from "./FileLink";
 import { steeredLabel } from "../sessions/queue";
 import { ModelName } from "../components/ModelName";
+import { SpeakButton } from "./SpeakButton";
 import { toolEffectsScope } from "../components/ToolEffectsNote";
 import { agentEffects, type ToolEffects } from "../sessions/toolEffects";
 
@@ -255,6 +256,7 @@ export function EntryView({
       return (
         <div className="message assistant prose" {...{ [COMMENT_TARGET]: "" }}>
           {branch("Branch from here: continue a copy of the conversation up to this reply")}
+          <SpeakButton event={entry.event} text={entry.text} />
           {rendered ? <TranscriptMarkdown>{entry.text}</TranscriptMarkdown> : <pre>{entry.text}</pre>}
         </div>
       );

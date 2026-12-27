@@ -1,6 +1,7 @@
 import type { DaemonClient } from "@imperium/client";
 
 import { comments } from "../sessions/comments";
+import { player } from "../sessions/player";
 import { useSessionComments } from "./CommentLayer";
 import { Composer } from "./Composer";
 import type { ComposerCommand, ComposerSend } from "./composerDelivery";
@@ -29,10 +30,12 @@ export function SessionComposer({ sessionId, enterSends, onSend, onCommand, onFo
       onRemoveComment={(id) => comments.remove(sessionId, id)}
       onCommentsSent={(ids) => comments.drop(sessionId, ids)}
       onSend={(text, mode, attachments) => {
+        player.stop();
         onFollow();
         return onSend(text, mode, attachments);
       }}
       onCommand={onCommand && ((command, args) => {
+        player.stop();
         onFollow();
         return onCommand(command, args);
       })}

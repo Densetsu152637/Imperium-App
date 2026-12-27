@@ -15,6 +15,20 @@
   right: 0;
 }
 
+/* Beside the branch button, and in sight for as long as it can stop something. */
+.message.assistant .message-action.speak {
+  right: calc(var(--control-h-sm) + var(--sp-1));
+}
+
+.message.assistant .message-action.speak.playing {
+  opacity: 1;
+}
+
+.speak-failed {
+  display: block;
+  font-size: var(--fs-sm);
+}
+
 .message.user .message-action {
   left: calc(-1 * (var(--control-h-sm) + var(--sp-1)));
 }

@@ -4,11 +4,14 @@
 //! which sits behind the consent gate ([`crate::voice_consent`]).
 
 use crate::state::DaemonState;
+use crate::voice_fx::{self, Stage};
+use crate::voice_profile::{self, Profile};
 use base64::Engine as _;
 use imperium_config::VoiceEngine;
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, codes};
 use imperium_protocol::methods::{
-    VOICE_AUDIO, VoiceAudio, VoiceKind, VoiceSpeakParams, VoiceSpeakResult,
+    VOICE_AUDIO, VoiceAudio, VoiceKind, VoiceOffer, VoiceSpeakParams, VoiceSpeakResult,
+    VoiceVoicesResult,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -47,12 +50,94 @@ impl SpeechEngine for OsVoices {
     }
 }
 
+/// What one utterance is spoken with: the user's voice settings and a personality's profile.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Speaking {
+    kokoro: String,
+    hosted: String,
+    /// The operating system's voice, when the profile or an override names one.
+    os: Option<String>,
+    rate: f64,
+    /// Rate and pitch for the client's own voices; `None` keeps the client's settings.
+    profiled: Option<(u32, u32)>,
+    /// Effects for the clips the daemon makes. The client's own voices get none.
+    fx: Vec<Stage>,
+}
+
+/// `setting` is `voice.speak.personality_voice`: `auto`, `off`, or a voice id that replaces the
+/// profile's voice. `profile` is the one to apply, already chosen. A profile with no voice for an
+/// engine leaves the user's own there.
+fn resolve(
+    profile: Option<Profile>,
+    setting: &str,
+    user_voice: &str,
+    user_rate: f64,
+    kokoro: &[String],
+) -> Speaking {
+    let chosen = Some(setting.trim()).filter(|id| !matches!(*id, "" | "auto" | "off"));
+    let base = profile.as_ref().map(|profile| profile.base.clone());
+    let base = base.unwrap_or_default();
+    let listed = [
+        chosen,
+        base.kokoro.as_ref().map(|base| base.voice.as_str()),
+        Some(user_voice),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|voice| kokoro.iter().any(|known| known == voice))
+    .unwrap_or(imperium_local::media_sidecar::KOKORO_VOICE);
+    let rate = (user_rate * profile.as_ref().map_or(1.0, |profile| profile.rate)).clamp(0.5, 2.0);
+    let percent = |value: f64| (value * 100.0).round() as u32;
+    Speaking {
+        kokoro: listed.to_owned(),
+        hosted: chosen.unwrap_or(user_voice).to_owned(),
+        os: chosen
+            .map(str::to_owned)
+            .or_else(|| base.os.map(|base| base.voice)),
+        rate,
+        profiled: profile
+            .as_ref()
+            .map(|profile| (percent(rate), percent(profile.pitch))),
+        fx: profile.map(|profile| profile.fx).unwrap_or_default(),
+    }
+}
+
+/// How to speak now: the active personality's profile, or `preview`'s. Read for every utterance,
+/// so a switch of personality or setting applies from the next one.
+fn speaking(state: &DaemonState, preview: Option<&str>) -> Speaking {
+    let settings = state.settings();
+    let speak = &settings.voice.speak;
+    let off = speak.personality_voice.trim() == "off";
+    let profile = if preview.is_none() && off {
+        None
+    } else {
+        let sources = state.personality_sources();
+        let id = match preview {
+            Some(id) => Some(id.to_owned()),
+            None => sources
+                .select(&settings.policy.personality)
+                .personality
+                .map(|personality| personality.info.id),
+        };
+        id.and_then(|id| voice_profile::find(&sources, &id))
+    };
+    resolve(
+        profile,
+        &speak.personality_voice,
+        &speak.voice,
+        speak.rate,
+        &kokoro_voices(),
+    )
+}
+
 /// `[media.speech]`, with the client the consent gate handed out.
 struct Hosted {
     media: Arc<imperium_media::Media>,
     http: reqwest::Client,
     voice: Option<String>,
     speed: f64,
+    /// Ask for WAV, which the effects need.
+    wav: bool,
 }
 
 impl SpeechEngine for Hosted {
@@ -62,9 +147,18 @@ impl SpeechEngine for Hosted {
     fn synthesize<'a>(&'a self, sentence: &'a str) -> Synthesis<'a> {
         Box::pin(async move {
             self.media
-                .speech_bytes(&self.http, sentence, self.voice.as_deref(), self.speed)
+                .speech_bytes(
+                    &self.http,
+                    sentence,
+                    self.voice.as_deref(),
+                    self.speed,
+                    self.wav,
+                )
                 .await
-                .map(|bytes| Some((bytes, "audio/mpeg")))
+                .map(|bytes| {
+                    let mime = if self.wav { "audio/wav" } else { "audio/mpeg" };
+                    Some((bytes, mime))
+                })
                 .map_err(|error| error.to_string())
         })
     }
@@ -127,22 +221,44 @@ pub(crate) fn kokoro_voices() -> Vec<String> {
         .collect()
 }
 
+/// What `voice.voices` answers: the manifest's Kokoro voices that pass the licence check, with
+/// their attribution.
+pub(crate) fn voices(state: &DaemonState) -> VoiceVoicesResult {
+    VoiceVoicesResult {
+        voices: kokoro_offers(),
+        kokoro_ready: imperium_local::media_sidecar::is_ready(state.data_dir()),
+    }
+}
+
+fn kokoro_offers() -> Vec<VoiceOffer> {
+    imperium_media::licenses::manifest()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.kind == "voice")
+        .filter(|entry| {
+            imperium_media::licenses::ALLOWED_LICENSES.contains(&entry.license.as_str())
+        })
+        .filter_map(|entry| {
+            Some(VoiceOffer {
+                id: entry.id.strip_prefix("kokoro-")?.to_owned(),
+                engine: "kokoro".into(),
+                license: entry.license,
+                attribution: entry.attribution,
+            })
+        })
+        .collect()
+}
+
 /// The engines on this computer: Kokoro once `imperium media setup` has finished. Nothing is
 /// downloaded from here.
-fn local_engines(state: &DaemonState) -> Vec<Box<dyn SpeechEngine>> {
+fn local_engines(state: &DaemonState, speaking: &Speaking) -> Vec<Box<dyn SpeechEngine>> {
     if !imperium_local::media_sidecar::is_ready(state.data_dir()) {
         return Vec::new();
     }
-    let speak = state.settings().voice.speak.clone();
-    let voice = if kokoro_voices().contains(&speak.voice) {
-        speak.voice.clone()
-    } else {
-        imperium_local::media_sidecar::KOKORO_VOICE.to_owned()
-    };
     vec![Box::new(Kokoro {
         sidecar: state.media_sidecar(),
-        voice,
-        speed: speak.rate.clamp(0.5, 2.0),
+        voice: speaking.kokoro.clone(),
+        speed: speaking.rate,
     })]
 }
 
@@ -155,6 +271,7 @@ fn engine(
     state: &DaemonState,
     os_voices: bool,
     local: Vec<Box<dyn SpeechEngine>>,
+    speaking: &Speaking,
 ) -> Result<Box<dyn SpeechEngine>, ErrorObject> {
     let settings = state.settings();
     let speak = &settings.voice.speak;
@@ -178,8 +295,9 @@ fn engine(
             Ok(Box::new(Hosted {
                 media,
                 http,
-                voice: Some(speak.voice.clone()).filter(|voice| !voice.is_empty()),
-                speed: speak.rate.clamp(0.5, 2.0),
+                voice: Some(speaking.hosted.clone()).filter(|voice| !voice.is_empty()),
+                speed: speaking.rate,
+                wav: !speaking.fx.is_empty(),
             }))
         }
         VoiceEngine::Auto => match local.into_iter().next() {
@@ -285,6 +403,7 @@ async fn run(
     sentences: Vec<String>,
     speak_id: String,
     outbox: Outbox,
+    speaking: Speaking,
 ) {
     let send = |chunk: VoiceAudio| {
         let value = serde_json::to_value(chunk).unwrap_or_default();
@@ -305,10 +424,20 @@ async fn run(
         };
         match made {
             Ok(Some((bytes, mime))) => {
+                let bytes = if mime == "audio/wav" {
+                    voice_fx::apply_wav(&speaking.fx, bytes)
+                } else {
+                    bytes
+                };
                 chunk.audio = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
                 chunk.mime = Some(mime.into());
             }
-            Ok(None) => chunk.text = Some(sentence.clone()),
+            Ok(None) => {
+                chunk.text = Some(sentence.clone());
+                chunk.voice = speaking.os.clone();
+                chunk.rate_percent = speaking.profiled.map(|(rate, _)| rate);
+                chunk.pitch_percent = speaking.profiled.map(|(_, pitch)| pitch);
+            }
             Err(error) => {
                 chunk.error = Some(error);
                 chunk.done = true;
@@ -340,7 +469,9 @@ pub(crate) fn speak(
         return Err(refused("the text is too long to read aloud"));
     }
     let spoken = sentences(&prose(&params.text, state.settings().voice.speak.read_code));
-    let engine = engine(state, params.os_voices, local_engines(state))?;
+    let speaking = speaking(state, params.personality.as_deref());
+    let local = local_engines(state, &speaking);
+    let engine = engine(state, params.os_voices, local, &speaking)?;
     stop(owner, None);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let speak_id = format!("speak-{}", NEXT.fetch_add(1, Ordering::Relaxed));
@@ -348,7 +479,7 @@ pub(crate) fn speak(
         speak_id: speak_id.clone(),
         engine: engine.name().into(),
     };
-    let task = tokio::spawn(run(engine, spoken, speak_id.clone(), outbox));
+    let task = tokio::spawn(run(engine, spoken, speak_id.clone(), outbox, speaking));
     jobs().insert(owner, (speak_id, task.abort_handle()));
     Ok(result)
 }
@@ -395,6 +526,7 @@ mod tests {
             vec!["One.".into(), "Two.".into()],
             "s".into(),
             outbox,
+            Speaking::default(),
         ));
         let (first, _) = frames.recv().await.unwrap();
         assert_eq!(first.method, VOICE_AUDIO);
@@ -405,6 +537,14 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn every_offered_voice_names_its_licence_and_attribution() {
+        let offers = kokoro_offers();
+        assert_eq!(offers.len(), kokoro_voices().len());
+        assert!(offers.iter().all(|voice| !voice.attribution.is_empty()
+            && imperium_media::licenses::ALLOWED_LICENSES.contains(&voice.license.as_str())));
+    }
+
     #[tokio::test]
     async fn auto_never_picks_the_hosted_engine_and_skips_to_the_system_voices() {
         let home = tempfile::tempdir().unwrap();
@@ -413,10 +553,60 @@ mod tests {
             .unwrap();
         let paths = imperium_config::Paths::under(home.path());
         let state = DaemonState::new(paths, settings, None);
-        assert_eq!(engine(&state, true, Vec::new()).unwrap().name(), "os");
-        assert!(engine(&state, false, Vec::new()).is_err());
+        let with = Speaking::default();
+        assert_eq!(
+            engine(&state, true, Vec::new(), &with).unwrap().name(),
+            "os"
+        );
+        assert!(engine(&state, false, Vec::new(), &with).is_err());
         let fake: Box<dyn SpeechEngine> = Box::new(Slow(AtomicU64::new(0)));
-        assert_eq!(engine(&state, true, vec![fake]).unwrap().name(), "fake");
+        assert_eq!(
+            engine(&state, true, vec![fake], &with).unwrap().name(),
+            "fake"
+        );
+    }
+
+    #[test]
+    fn auto_uses_the_profile_off_ignores_it_and_an_id_replaces_its_voice() {
+        let kokoro = kokoro_voices();
+        let profile = voice_profile::parse(
+            "archetype = \"sage\"\nrate = 1.5\n[base.kokoro]\nvoice = \"bm_george\"\n\
+             [[fx]]\nstage = \"lowpass\"\ncutoff_hz = 3000.0",
+        )
+        .unwrap();
+        let auto = resolve(Some(profile.clone()), "auto", "af_bella", 1.0, &kokoro);
+        assert_eq!((auto.kokoro.as_str(), auto.rate), ("bm_george", 1.5));
+        assert_eq!((auto.fx.len(), auto.hosted.as_str()), (1, "af_bella"));
+        // Off: the caller passes no profile.
+        let off = resolve(None, "off", "af_bella", 1.0, &kokoro);
+        assert_eq!((off.kokoro.as_str(), off.rate), ("af_bella", 1.0));
+        assert!(off.fx.is_empty() && off.profiled.is_none() && off.os.is_none());
+        let chosen = resolve(Some(profile), "am_adam", "af_bella", 2.0, &kokoro);
+        assert_eq!((chosen.kokoro.as_str(), chosen.rate), ("am_adam", 2.0));
+        assert_eq!(chosen.os.as_deref(), Some("am_adam"));
+        // No voice for the engine: the user's own, with what still applies.
+        let bare = voice_profile::parse("archetype = \"sage\"\nrate = 0.8").unwrap();
+        let bare = resolve(Some(bare), "auto", "af_bella", 1.0, &kokoro);
+        assert_eq!((bare.kokoro.as_str(), bare.rate), ("af_bella", 0.8));
+    }
+
+    #[tokio::test]
+    async fn switching_personality_applies_from_the_next_utterance() {
+        let home = tempfile::tempdir().unwrap();
+        let mut settings =
+            imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+                .settings()
+                .unwrap();
+        settings.policy.personality = "luxion".into();
+        let paths = imperium_config::Paths::under(home.path());
+        let state = DaemonState::new(paths.clone(), settings.clone(), None);
+        assert!(!speaking(&state, None).fx.is_empty());
+        assert!(!speaking(&state, Some("luxion")).fx.is_empty());
+        settings.policy.personality = "none".into();
+        let state = DaemonState::new(paths, settings, None);
+        assert!(speaking(&state, None).fx.is_empty());
+        // A preview of another personality applies its profile.
+        assert!(!speaking(&state, Some("luxion")).fx.is_empty());
     }
 
     #[test]
