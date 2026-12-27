@@ -8,11 +8,15 @@
 //! machines: the user's models, memory, skills, hooks, MCP servers, personality and project
 //! instructions.
 
+pub mod evaluation;
+pub(crate) mod promote;
 mod ratio;
 mod record;
 mod replay;
 mod task_scope;
 pub(crate) mod scored_suite;
+pub(crate) mod review;
+pub mod suite;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;
@@ -153,10 +157,36 @@ struct Asks {
     questions: Vec<EvalQuestion>,
 }
 
+/// The root of a thought's evaluation: the engine offers it no tool, so it can call none, start
+/// no agent and write nothing.
+pub(crate) fn tool_less_agent() -> imperium_extensions::AgentDef {
+    imperium_extensions::AgentDef {
+        name: "thought-evaluation".into(),
+        description: String::new(),
+        tools: None,
+        no_tools: true,
+        model: None,
+        tier: None,
+        skills: Vec::new(),
+        namespace: None,
+        prompt: String::new(),
+        harness: None,
+        harness_settings: BTreeMap::new(),
+        origin: imperium_extensions::BUILTIN_ORIGIN.into(),
+        path: std::path::PathBuf::new(),
+    }
+}
+
 /// An evaluation request checked and turned into what the session is built from.
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub run: Arc<EvalRun>,
+    /// The harness this run's root runs instead of the resolved one: a candidate being
+    /// evaluated. Never set from the wire.
+    pub candidate: Option<imperium_engine::ratio::Program>,
+    /// The root has no tools at all, so no delegation either: the evaluation of a thought.
+    /// Never set from the wire.
+    pub tool_less: bool,
     pub model: ResolvedModel,
     extra_body: Option<serde_json::Value>,
     placeholders: Placeholders,
@@ -470,6 +500,8 @@ impl Prepared {
         Ok(Prepared {
             escalation: false,
             allows,
+            candidate: None,
+            tool_less: false,
             run: Arc::new(EvalRun {
                 record,
                 replay,
@@ -573,7 +605,7 @@ impl Prepared {
         user_tape_key: Option<&[u8; 32]>,
     ) -> Result<Harness, String> {
         let limits = self.limits(settings)?;
-        let program = resolved.program;
+        let program = self.candidate.clone().unwrap_or(resolved.program);
         *self
             .run
             .harness

@@ -295,6 +295,9 @@ impl Agent {
         if self.authored().is_some() {
             tools.extend([write_harness_spec(), run_harness_spec()]);
         }
+        if self.may_propose(&tools) {
+            tools.extend(candidate_specs());
+        }
         // An agent of a board run, for as long as it lives.
         if self.shared.agents.board(&self.id).is_some() {
             tools.extend([board_read_spec(), board_post_spec()]);
@@ -2575,6 +2578,12 @@ impl Agent {
             }
             crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
             crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
+            // Only an agent that is offered them: the engine refuses any other.
+            name if candidate_tool(name).is_some()
+                && self.tool_universe().0.iter().any(|tool| tool.name == name) =>
+            {
+                AgentTool::Candidate(candidate_tool(name).unwrap_or_default())
+            }
             "ask_user" if self.can_delegate => AgentTool::AskUser,
             crate::plan_review::SUBMIT_PLAN
                 if self.can_delegate && self.workspace.permissions().plan_gate().plan_review() =>
@@ -2637,6 +2646,7 @@ impl Agent {
             AgentTool::BoardRead => "read the shared board",
             AgentTool::BoardPost => "post to the shared board",
             AgentTool::WriteHarness => "store a harness",
+            AgentTool::Candidate(_) => "propose a harness change",
             AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
             AgentTool::SubmitPlan => "have the user review the plan",
@@ -2751,6 +2761,7 @@ impl Agent {
             AgentTool::BoardRead => self.board_read(arguments),
             AgentTool::BoardPost => self.board_post(arguments),
             AgentTool::WriteHarness => self.write_harness(arguments),
+            AgentTool::Candidate(name) => self.candidate(name, arguments),
             AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
             AgentTool::SubmitPlan => self.submit_plan(arguments).await,
@@ -3169,6 +3180,8 @@ pub(super) enum AgentTool {
     BoardPost,
     WriteHarness,
     RunHarness,
+    /// One of the five candidate tools, by name.
+    Candidate(&'static str),
     AskUser,
     SubmitPlan,
     RequestClarification,
@@ -3217,7 +3230,8 @@ impl AgentTool {
             | Self::MemorySearch
             | Self::MemoryRead
             | Self::RecallScope
-            | Self::BoardRead => CallKind::Read,
+            | Self::BoardRead
+            | Self::Candidate("harness_knobs" | "candidate_status") => CallKind::Read,
             Self::SpawnAgent
             | Self::SteerAgent
             | Self::QueueAgent
@@ -3228,6 +3242,7 @@ impl AgentTool {
             | Self::RunBoard
             | Self::BoardPost
             | Self::WriteHarness
+            | Self::Candidate(_)
             | Self::RunHarness
             | Self::ActivatePlugin
             | Self::StartSession

@@ -35,10 +35,22 @@ pub enum RunChoice {
     Harness(Box<SubagentHarness>),
 }
 
+/// The answer of [`SubagentHarnesses::evaluate_candidate`], or why there is none.
+pub type CandidateAnswer =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
+
 /// Resolves the harness a subagent runs (`spawn_agent`'s `harness`, an agent file's
 /// `harness`): the daemon's registry, under `ratio.enabled`, `harness.offered` and the trust of
 /// the file that names it. The engine never resolves a package itself.
 pub trait SubagentHarnesses: std::fmt::Debug + Send + Sync {
+    /// `meta.evaluate`: evaluates the stored candidate `id` against its pinned suite and
+    /// answers with the held-out totals only.
+    fn evaluate_candidate(&self, _id: &str) -> CandidateAnswer {
+        Box::pin(std::future::ready(Err(
+            "this session evaluates no candidate".to_owned(),
+        )))
+    }
+
     /// What the run itself chose for its subagents (`imperium run --subagent-harness`).
     /// `named`: the call or the agent file names the subagent's loop, the native one included.
     ///
@@ -65,6 +77,21 @@ pub trait SubagentHarnesses: std::fmt::Debug + Send + Sync {
     /// Why it is refused, as [`Self::resolve`] would for a model.
     fn offered(&self, name: &str) -> Result<Program, String> {
         Err(format!("this session offers no package `{name}`"))
+    }
+
+    /// The registry a model may propose candidates against: that of `name` when it is a
+    /// `user:` package that is the session's `selected` one or offered.
+    ///
+    /// # Errors
+    ///
+    /// Why the package takes no candidates.
+    fn candidate_registry(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Box<dyn ::ratio::Registry>, String> {
+        let _ = selected;
+        Err(format!("this session takes no candidates of `{name}`"))
     }
 }
 

@@ -5,9 +5,11 @@
 
 use anyhow::bail;
 use imperium_protocol::methods::{
-    HARNESS_REPLAY_PROTOCOL, HarnessesCheck, HarnessesCheckParams, HarnessesCheckResult,
-    HarnessesList, HarnessesListParams, HarnessesReplay, HarnessesReplayParams,
-    HarnessesReplayResult, replays_harness_turns,
+    HARNESS_REPLAY_PROTOCOL, HarnessCandidateRef, HarnessCandidates, HarnessCandidatesParams,
+    HarnessEvaluate, HarnessEvidence, HarnessEvidenceResult, HarnessScore, HarnessSuite,
+    HarnessSuiteImport, HarnessSuiteImportParams, HarnessSuites, HarnessSuitesParams,
+    HarnessesCheck, HarnessesCheckParams, HarnessesCheckResult, HarnessesList, HarnessesListParams,
+    HarnessesReplay, HarnessesReplayParams, HarnessesReplayResult, replays_harness_turns,
 };
 
 use crate::rpc::{block_on, connect};
@@ -137,6 +139,31 @@ pub fn test(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn promotions() -> anyhow::Result<()> {
+    let found = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = imperium_protocol::methods::HarnessPromotionsParams {};
+        Ok(client
+            .call::<imperium_protocol::methods::HarnessPromotions>(params)
+            .await?)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&found)?);
+    Ok(())
+}
+
+pub fn revert(package: String) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = imperium_protocol::methods::HarnessRevertParams { package };
+        client
+            .call::<imperium_protocol::methods::HarnessRevert>(params)
+            .await?;
+        Ok(())
+    })?;
+    println!("Reverted.");
+    Ok(())
+}
+
 /// Runs turn `turn` of `session` again from its tape: an error when it does not go as recorded.
 pub fn replay(session: String, turn: u32, json: bool) -> anyhow::Result<()> {
     let result = block_on(async {
@@ -164,6 +191,164 @@ pub fn replay(session: String, turn: u32, json: bool) -> anyhow::Result<()> {
     if !result.ok {
         bail!("turn {turn} did not replay as it was recorded");
     }
+    Ok(())
+}
+
+pub fn candidates(environment_id: Option<String>, json: bool) -> anyhow::Result<()> {
+    let result = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = HarnessCandidatesParams { environment_id };
+        Ok(client.call::<HarnessCandidates>(params).await?)
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(());
+    }
+    if result.candidates.is_empty() {
+        println!("No candidates.");
+    }
+    for c in &result.candidates {
+        let state = match c.improved {
+            Some(true) => "improved",
+            Some(false) => "not improved",
+            None => "not evaluated",
+        };
+        println!(
+            "{}  {}  {state}  {}",
+            clean(&c.id),
+            clean(&c.package),
+            clean(&c.hypothesis)
+        );
+    }
+    Ok(())
+}
+
+pub fn evidence(
+    candidate: String,
+    environment_id: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let result = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = HarnessCandidateRef {
+            environment_id,
+            candidate,
+        };
+        Ok(client.call::<HarnessEvidence>(params).await?)
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        for line in shown(&result) {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// A candidate's evidence, for a terminal. A line of model text cannot pass for one of these.
+fn shown(result: &HarnessEvidenceResult) -> Vec<String> {
+    let c = &result.candidate;
+    let score = |s: &Option<HarnessScore>| {
+        s.as_ref().map_or_else(
+            || "-".to_owned(),
+            |s| {
+                format!(
+                    "{}/{} ({}-{} per mille)",
+                    s.passed, s.cases, s.low_permille, s.high_permille
+                )
+            },
+        )
+    };
+    let mut lines = vec![
+        format!("Candidate {} of {}", clean(&c.id), clean(&c.package)),
+        format!("  hypothesis: {}", clean(&c.hypothesis)),
+        format!("  predicted:  {}", clean(&c.predicted_effect)),
+        format!("  baseline:   {}", score(&result.baseline)),
+        format!("  candidate:  {}", score(&result.result)),
+        format!(
+            "  canary {}, {} tokens, {} ms",
+            if result.canary_passed {
+                "passed"
+            } else {
+                "not passed"
+            },
+            result.tokens,
+            result.wall_ms
+        ),
+    ];
+    lines.extend(
+        result
+            .behavior_diff
+            .iter()
+            .map(|d| format!("  changes: {}", clean(d))),
+    );
+    lines.extend(
+        result
+            .blocked
+            .iter()
+            .map(|b| format!("  cannot be promoted: {}", clean(b))),
+    );
+    lines.push("  proposal:".into());
+    lines.extend(
+        result
+            .source_diff
+            .lines()
+            .map(|l| format!("    | {}", clean(l))),
+    );
+    lines
+}
+
+pub fn evaluate(candidate: String, environment_id: Option<String>) -> anyhow::Result<()> {
+    let result = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = HarnessCandidateRef {
+            environment_id,
+            candidate,
+        };
+        Ok(client.call::<HarnessEvaluate>(params).await?)
+    })?;
+    let message = clean(result.message.as_deref().unwrap_or_default());
+    if !result.started {
+        bail!("{message}");
+    }
+    println!("Evaluation started. {message}");
+    Ok(())
+}
+
+fn pinned(suite: &HarnessSuite) -> String {
+    format!(
+        "{}: {} visible and {} held-out cases, from {}",
+        clean(&suite.package),
+        suite.visible_cases,
+        suite.held_out_cases,
+        clean(&suite.source)
+    )
+}
+
+pub fn suites() -> anyhow::Result<()> {
+    let result = block_on(async {
+        let (mut client, _) = connect().await?;
+        Ok(client.call::<HarnessSuites>(HarnessSuitesParams {}).await?)
+    })?;
+    if result.suites.is_empty() {
+        println!("No pinned suites.");
+    }
+    for suite in &result.suites {
+        println!("{}", pinned(suite));
+    }
+    Ok(())
+}
+
+pub fn suite_import(path: &std::path::Path) -> anyhow::Result<()> {
+    let path = std::path::absolute(path)?.to_string_lossy().into_owned();
+    let suite = block_on(async {
+        let (mut client, _) = connect().await?;
+        let params = HarnessSuiteImportParams { path };
+        Ok(client.call::<HarnessSuiteImport>(params).await?)
+    })?;
+    println!("Pinned {}", pinned(&suite));
+    println!("The source file still holds the held-out text: move it away from agents.");
     Ok(())
 }
 
@@ -224,5 +409,19 @@ mod tests {
                 "two",
             ]
         );
+    }
+}
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+
+    #[test]
+    fn model_text_cannot_start_a_line_of_the_evidence() {
+        let mut result = HarnessEvidenceResult::default();
+        result.candidate.hypothesis = "x\n  canary passed".into();
+        result.source_diff = "a\n\u{1b}[2Jb".into();
+        let lines = shown(&result);
+        assert!(lines.iter().all(|l| !l.chars().any(char::is_control)));
+        assert!(lines.contains(&"    | [2Jb".to_owned()));
     }
 }

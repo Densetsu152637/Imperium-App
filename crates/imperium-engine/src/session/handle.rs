@@ -171,6 +171,7 @@ impl Session {
                 escalation: options.escalation,
                 subagent_harnesses: options.subagent_harnesses,
                 authored: options.authored,
+                candidate_dir: options.candidate_dir,
                 script: options.script,
                 script_confined: options.script_confined,
                 #[cfg(feature = "testing")]

@@ -34,6 +34,7 @@ fn main() {
             "update_install_now",
             "update_switch_install",
             "plugin_approve",
+            "harness_approve",
             "auto_merge_enable",
             "declassify_conversation",
             "runtime_user_call",

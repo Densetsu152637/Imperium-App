@@ -492,6 +492,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
     config.throwaway_commands = side.throwaway_commands;
     config.workflow = side.workflow.clone();
     config.hooked = side.hooked;
+    config.evaluation = side.evaluation.clone();
     let host = RatioHost::new(config);
     let input = match side.task.clone() {
         Some(task) => EntryInput::Task(task),

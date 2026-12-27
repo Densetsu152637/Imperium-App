@@ -393,6 +393,7 @@ impl Agent {
                 imperium_tools::Sandbox::Throwaway(_)
             ),
             hooked: !self.shared.extensions.hooks.is_empty(),
+            evaluation: sub.is_none().then(|| self.candidate_evaluation()).flatten(),
         }
     }
 

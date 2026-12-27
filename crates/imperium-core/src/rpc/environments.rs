@@ -481,6 +481,7 @@ impl Connection {
                     for agent_id in &agents {
                         crate::agent_store::remove(self.state.data_dir(), agent_id);
                     }
+                    self.state.forget_candidates(&p.id);
                     self.state.sync_environment_agent(&p.id);
                     for agent in agents {
                         self.state.initiative().forget_agent(&agent);

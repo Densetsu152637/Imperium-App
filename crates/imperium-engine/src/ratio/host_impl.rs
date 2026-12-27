@@ -393,6 +393,7 @@ impl Host for RatioHost {
         match &*op.builtin {
             "context.load" => return self.load_reference(&frame, &cx, &op),
             "eval.run_tests" => return self.run_tests(&frame, &cx, &op),
+            "meta.evaluate" => return self.evaluate_candidate(&op),
             _ => {}
         }
         match OpFamily::of(&op.builtin) {
@@ -603,5 +604,24 @@ impl RatioHost {
             });
         }
         Ok(entry)
+    /// `meta.evaluate`: the held-out totals of one candidate of this session, against the
+    /// suite the user pinned. The candidate is named by its handle only.
+    fn evaluate_candidate(&self, op: &Operation) -> HostFuture<Result<Value, HostError>> {
+        let id = match ::ratio::host::Guard::evaluation_candidate(op) {
+            Ok(id) => id.unsigned_abs(),
+            Err(e) => return ready(Err(e)),
+        };
+        let Some(evaluation) = &self.evaluation else {
+            return ready(Err(HostError::unsupported(
+                "`meta.evaluate`: this session evaluates no candidate",
+            )));
+        };
+        let answer = (evaluation.0)(id);
+        self.spawn(async move {
+            match answer.await {
+                Ok(text) => Ok(Value::text(&text)),
+                Err(message) => Err(HostError::Invalid { message }),
+            }
+        })
     }
 }

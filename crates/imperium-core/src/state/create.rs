@@ -1363,7 +1363,9 @@ impl DaemonState {
         }
         // A named eval root with a workflow pack resolves from the same pack as delegation.
         // Keep the existing explicit agent lookup for evaluations without a workflow pack.
+        let tool_less = eval.as_ref().is_some_and(|eval| eval.tool_less);
         let root_agent = match eval.as_ref().and_then(|eval| eval.agent.as_deref()) {
+            _ if tool_less => Some(crate::eval::tool_less_agent()),
             Some(name) => {
                 let agent = if context.is_some() {
                     extensions.agent(name).cloned()
@@ -2068,6 +2070,9 @@ impl DaemonState {
                     base: subagent_base,
                     run: run_subagents,
                     trust: eval.as_ref().map(|eval| eval.trust(settings)),
+                    evaluator: eval
+                        .is_none()
+                        .then(|| (self.me.clone(), options.environment_id.clone())),
                 })
                     as Arc<dyn imperium_engine::ratio::SubagentHarnesses>),
                 // Harnesses the model writes (`ratio.authored`, off by default): the user's own
@@ -2087,6 +2092,28 @@ impl DaemonState {
                 // The worker is OS-confined and each of its calls goes through dispatch, so a
                 // run's programs start although its workspace starts no process here.
                 script_confined: eval.is_some(),
+                // Harness candidates, per environment, in the daemon's data folder; only where
+                // the model may write harnesses.
+                candidate_dir: (eval.is_none()
+                    && settings.ratio.enabled
+                    && self.settings().ratio.authored.enabled)
+                    .then(|| {
+                        crate::state::protect::candidates_dir(
+                            &self.paths,
+                            options.environment_id.as_deref(),
+                        )
+                    }),
+                // An evaluation session is given no runner (code mode there waits for the
+                // throwaway sandbox); for the rest, a runner exists only when code mode is on or
+                // `auto` and the worker is installed beside the daemon.
+                script: match &eval {
+                    Some(_) => None,
+                    None => crate::code_mode::runner(
+                        &self.paths,
+                        &self.workspaces_root(),
+                        &self.settings().harness,
+                    ),
+                },
                 // `read_gate` exists only with the engine's `testing` feature.
                 ..imperium_engine::SessionOptions::default()
             },

@@ -72,7 +72,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 111] = [
+const METHODS: [&str; 117] = [
     "voice.consent_grant",
     "voice.consent_revoke",
     "runtime.install",
@@ -184,6 +184,12 @@ const METHODS: [&str; 111] = [
     "scope.read",
     "scope.pin",
     "scope.unpin",
+    "harnesses.candidates",
+    "harnesses.evidence",
+    "harnesses.evaluate",
+    "harnesses.promotions",
+    "harnesses.revert",
+    "harnesses.range_revoke",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);

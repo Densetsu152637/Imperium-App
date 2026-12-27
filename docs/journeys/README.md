@@ -2,7 +2,7 @@
 
 Written 2026-12-20 (UX-JOURNEYS/map-1) from the code on `origin/experimental` at `89f6d003e`, under the Imperium Doctrine user-journeys skill rules: one journey per file, `docs/journeys/<area>/<id>-<slug>.md`, ids stable. These journeys describe the UI as it is now, so a navigator agent can walk the running app, judge each step against the expected result, and say whether the UI needs rework. None has been walked yet: every status below is "written, not walked".
 
-Counts: **74 journeys** (69 desktop-app journeys, 5 CLI journeys), **243 daemon settings** (every row of the registry table `crates/imperium-config/src/registry/table.rs`), **40 app settings** (`apps/desktop/src/settings/settings.ts`), and every other configuration group mapped (CLI-03). Settings unmapped: **0**.
+Counts: **75 journeys** (69 desktop-app journeys, 6 CLI journeys), **243 daemon settings** (every row of the registry table `crates/imperium-config/src/registry/table.rs`), **40 app settings** (`apps/desktop/src/settings/settings.ts`), and every other configuration group mapped (CLI-03). Settings unmapped: **0**.
 
 ## How to walk
 
@@ -56,6 +56,7 @@ Keyboard only: every control reachable by Tab in reading order with a visible fo
 | [CLI-05](cli/CLI-05-share-a-session-bundle.md) | Share a session as a redacted bundle | user handing a session to a colleague | preview what is replaced, make the bundle and copy it to a file, also from a remote daemon | CLI flows | written, not walked | - |
 | [CLI-06](cli/CLI-06-approve-a-pack-workflow.md) | Approve a workflow pack package | developer using bundled workflows | read the folder, hash and trust sites and approve it at a terminal | CLI flows | written, not walked | - |
 | [CLI-06](cli/CLI-06-set-up-the-exact-calculator.md) | Set up and remove the exact calculator's environment | desktop user who also opens a terminal now and then | give the exact calculator its own Python, knowing what is downloaded and where it goes | CLI flows | written, not walked | - |
+| [CLI-06](cli/CLI-06-review-harness-candidates.md) | Review harness candidates | user deciding about a model's proposed harness change | pin a suite, see the candidates and their evidence, ask for an evaluation | CLI flows | written, not walked | - |
 | [ENV-01](environments/ENV-01-create-and-edit-environment.md) | Create and edit an environment (name, colour, icon, pet, folders) | developer adding a project | create an environment for a project folder, personalise it, edit it later, and have unsaved edits protected | Environments | written, not walked | - |
 | [ENV-02](environments/ENV-02-runtime-and-worktree-overrides.md) | Runtime (this machine, Docker, WSL, SSH) and per-environment worktree settings | developer whose tools must run in a container | point an environment at a runtime, prove it is reachable, and set its worktree behaviour | Environments | written, not walked | - |
 | [ENV-03](environments/ENV-03-memory-working-folder-and-config-file.md) | Environment memory, working folder and the environment's configuration file | user curating what an environment's agents remember and how the project narrows settings | edit Memory.md, understand the working folder, and read which of the project's `.imperium/config.toml` lines are applied or refused | Environments | written, not walked | - |

@@ -148,6 +148,8 @@ struct Case {
     attended: bool,
     /// The answers to the permission requests, in order; past them the answer is no.
     answers: Vec<Answer>,
+    /// The tools the root agent's file lists; `None`: all of them.
+    tools: Option<&'static str>,
 }
 
 impl Default for Case {
@@ -163,6 +165,7 @@ impl Default for Case {
             classifier: AutoClassifier::default(),
             attended: true,
             answers: Vec::new(),
+            tools: None,
         }
     }
 }
@@ -213,6 +216,14 @@ async fn run(case: Case, rounds: Vec<Vec<(&str, Value)>>) -> Seen {
                 budget: Default::default(),
                 limits: ratio::Limits::default(),
                 provider_tools: case.provider_tools.clone(),
+            }),
+            candidate_dir: case.on.then(|| dir.path().join("candidates")),
+            root_agent: case.tools.map(|tools| {
+                let file =
+                    format!("---\nname: reader\ndescription: d\ntools: {tools}\n---\nbody\n");
+                imperium_extensions::agents::parse(&file, "user", &project.join("reader.md"))
+                    .unwrap()
+                    .0
             }),
             ..SessionOptions::default()
         },
@@ -290,6 +301,35 @@ async fn neither_tool_exists_unless_the_user_turns_them_on() {
     assert!(!seen.offered("write_harness") && !seen.offered("run_harness"));
     assert!(!seen.results("write_harness")[0].0);
     assert!(!seen.dir.path().join("s.harnesses").exists());
+}
+
+/// The root agent can run commands and start agents, so it is not offered the candidate tools,
+/// and the engine refuses a call of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_with_command_or_agent_tools_gets_no_candidate_tools() {
+    let call = ("harness_knobs", json!({"name": "user:vote"}));
+    let seen = run(Case::default(), vec![vec![call]]).await;
+    assert!(!seen.offered("harness_knobs") && !seen.offered("propose_tool"));
+    assert!(!seen.results("harness_knobs")[0].0);
+}
+
+/// An agent without them is offered the candidate tools, and what it proposes is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_without_them_proposes_a_candidate() {
+    let case = Case {
+        tools: Some("read_file, harness_knobs, propose_tool, candidate_status"),
+        ..Case::default()
+    };
+    let call = (
+        "propose_tool",
+        json!({"name": "label", "source": "pub tool label() -> Int { 1 }",
+            "hypothesis": "h", "predicted_effect": "e"}),
+    );
+    let seen = run(case, vec![vec![call]]).await;
+    assert!(seen.offered("propose_tool"));
+    assert!(seen.results("propose_tool")[0].0);
+    let stored = seen.dir.path().join("candidates").join("candidates");
+    assert_eq!(std::fs::read_dir(stored).unwrap().count(), 1);
 }
 
 /// The model's harness is stored, journalled with its source marked untrusted, and runs on the

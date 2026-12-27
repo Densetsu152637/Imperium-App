@@ -29,6 +29,7 @@
     "allow-update-install-now",
     "allow-update-switch-install",
     "allow-plugin-approve",
+    "allow-harness-approve",
     "allow-auto-merge-enable",
     "allow-declassify-conversation",
     "allow-runtime-user-call",

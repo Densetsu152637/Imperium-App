@@ -39,6 +39,7 @@ use imperium_protocol::methods::{Compaction, ContextFit};
 
 mod attachments;
 mod authored;
+mod candidates;
 pub(crate) use attachments::describing_model_for;
 mod authority;
 mod auto;
@@ -85,6 +86,7 @@ pub use auto::{
     PASSED_MODELS, PassedModel, Rate, ask_eval_model, confined_tier, evaluate_auto_mode,
     listed_model, parse_eval_cases, starting_classifier,
 };
+use candidates::*;
 use catalog::*;
 pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};
 #[cfg(test)]

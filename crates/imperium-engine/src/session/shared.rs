@@ -129,6 +129,7 @@ pub(crate) struct Shared {
     pub(crate) ratio_cancels: crate::ratio::RunEntries,
     /// The harness packages this session's model wrote; `None` when it may not write any.
     pub(crate) authored: Option<crate::ratio::AuthoredStore>,
+    pub(crate) candidates: Option<crate::ratio::Candidates>,
     /// Starts the programs of `run_script`; `None` when code mode is not available.
     pub script: Option<Arc<dyn imperium_script::ScriptRunner>>,
     /// See [`super::SessionOptions::script_confined`].

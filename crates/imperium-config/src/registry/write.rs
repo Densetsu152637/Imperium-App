@@ -86,6 +86,39 @@ pub fn set_user_settings(
         .collect())
 }
 
+/// Records the pins of an imported evaluation suite, `[eval.suites."<name>"]`, in the user's
+/// configuration. Only the user's import calls it.
+///
+/// # Errors
+///
+/// When the configuration cannot be read or written.
+pub fn set_eval_suite_pins(
+    paths: &Paths,
+    name: &str,
+    pins: &crate::EvalSuitePins,
+    env: impl IntoIterator<Item = (String, String)>,
+) -> Result<(), SetError> {
+    edit_written_keys(paths, env, &["eval.suites"], |document| {
+        let mut entry = toml_edit::Table::new();
+        entry["suite_sha256"] = toml_edit::value(pins.suite_sha256.as_str());
+        entry["split_sha256"] = toml_edit::value(pins.split_sha256.as_str());
+        entry["canary_sha256"] = toml_edit::value(pins.canary_sha256.as_str());
+        let not_a_table = || "eval.suites is not a table".to_owned();
+        let eval = document
+            .entry("eval")
+            .or_insert_with(toml_edit::table)
+            .as_table_mut()
+            .ok_or_else(not_a_table)?;
+        eval.entry("suites")
+            .or_insert_with(toml_edit::table)
+            .as_table_mut()
+            .ok_or_else(not_a_table)?
+            .insert(name, toml_edit::Item::Table(entry));
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// The checks a setting gets when it is written, whichever method writes it (`config.set`,
 /// `runtime.set_server`, `api.set`), beyond what loading validates: filesystem checks, which
 /// must not fail a start when a file goes missing later, and checks of what a value lets in.
