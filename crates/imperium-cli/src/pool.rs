@@ -247,6 +247,12 @@ fn report_lines(report: &PoolWorkerReport) -> String {
     for gpu in &report.gpus {
         text += &format!("\n    {}, {} MB", gpu.name, gpu.memory_mb);
     }
+    if !report.offered_models.is_empty() {
+        text += &format!("\n    offered: {}", report.offered_models.join(", "));
+    }
+    if let Some(free) = report.free_vram_mb {
+        text += &format!("\n    free GPU memory: {free} MB");
+    }
     if !report.models.is_empty() {
         text += &format!("\n    loaded: {}", report.models.join(", "));
     }
