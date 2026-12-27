@@ -682,3 +682,12 @@ for; only the caller sees those.
 `imperium session bundle <id>` shows the preview; `--yes` makes the bundle and `-o <file>` copies it
 to a file here, also from a `--remote` daemon, checks its hash and deletes the daemon's copy.
 Checkpoints are not part of a bundle, and a bundle cannot be imported yet.
+
+### Imperium Cloud account view
+
+`cloud.usage` with `group_by: "account"` answers the balance, spend (UTC day, week from Monday,
+month), cloud and local caps and data policy as daemon-formatted strings (`A$` or `US$`): one row
+per value, `group` being `<name>\t<text>` and `charged_micro` the amount. It is cached for 30
+seconds, answers the local caps with an `unavailable` row when the gateway cannot be reached, adds
+a `gap` row when this computer's records of the month and the gateway's differ by more than 2%, and
+is refused (`-32005`) to a paired phone.
