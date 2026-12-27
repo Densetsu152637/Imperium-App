@@ -40,7 +40,7 @@ import { serverRefusesSetting, userOnlySetting } from "./userOnlySettings";
 import { wideningCaller } from "../daemon/userCall";
 import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
-import { PermissionsSection } from "./PermissionsSection";
+import { PermissionsPane } from "./permissions/PermissionsPane";
 import { DataSection } from "./DataSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
@@ -216,8 +216,8 @@ export function SettingsWindow(props: Props) {
     );
   const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
-  const groupedRows = (pane: string) => {
-    const entries = paneEntries(config?.entries ?? [], pane);
+  const groupedRows = (pane: string, keep: (key: string) => boolean = () => true) => {
+    const entries = paneEntries(config?.entries ?? [], pane).filter((entry) => keep(entry.key));
     return (
       <>
         {entries.some(readOnly) && <ServerReadOnly />}
@@ -243,10 +243,12 @@ export function SettingsWindow(props: Props) {
     if (!paneClient) return null;
     if (id === "permissions")
       return (
-        <>
-          <PermissionsSection client={paneClient} saveOn={saveClient} />
-          {paneRows("permissions")}
-        </>
+        <PermissionsPane
+          client={paneClient}
+          saveOn={saveClient}
+          ruleRows={config && groupedRows("permissions", (key) => !key.startsWith("permissions.auto."))}
+          autoRows={config && groupedRows("permissions", (key) => key.startsWith("permissions.auto."))}
+        />
       );
     if (id === "budgets") return <BudgetsSection client={paneClient} saveOn={saveClient} />;
     if (client?.daemon?.server === true) {

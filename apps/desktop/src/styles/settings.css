@@ -548,3 +548,33 @@
   align-items: center;
   gap: var(--sp-2);
 }
+
+/* Permissions: the tabs, the rule strings and the blocked calls (PP/8b). */
+.permissions-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.permissions-tabs [aria-selected="true"] {
+  font-weight: 600;
+}
+
+.permission-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permission-lists label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.permission-blocked li,
+.permission-repository li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

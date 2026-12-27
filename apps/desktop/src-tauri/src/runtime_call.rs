@@ -27,7 +27,8 @@
 //!   permission request (`session.respond`), answering an agent's questions (`session.answer`),
 //!   approving a request (`approvals.respond`), a session's permission mode (`session.control`
 //!   `set_permission_mode`), a session in an environment whose own permissions allow more
-//!   (`session.create`), the permission rules (`permissions.set`, `permissions.add_rule`), the
+//!   (`session.create`), the permission rules (`permissions.set`, `permissions.add_rule`,
+//!   `permissions.scoped_set`, `permissions.approve_block`), the
 //!   budgets (`budgets.set`), undoing an agent's change (`config.undo`), an environment's rules
 //!   and its persistent agents (`environments.create`, `update`, `agent_create`, `agent_update`);
 //! - starting or steering a turn in a session that reaches further than a plain one (a persistent
@@ -70,7 +71,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 88] = [
+const METHODS: [&str; 90] = [
     "runtime.install",
     "runtime.update",
     "runtime.set_server",
@@ -101,6 +102,8 @@ const METHODS: [&str; 88] = [
     "session.create",
     "session.control",
     "permissions.set",
+    "permissions.scoped_set",
+    "permissions.approve_block",
     "permissions.add_rule",
     "budgets.set",
     "config.undo",
