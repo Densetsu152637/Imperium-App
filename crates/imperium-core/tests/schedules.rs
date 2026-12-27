@@ -303,7 +303,7 @@ async fn a_task_with_every_field_round_trips_and_survives_a_restart() {
 
     let daemon = daemon_in(&home, "");
     let mut app = user(&daemon);
-    // Its `on_daemon_start` is recorded as skipped: its token budget cannot be held yet.
+    // Its `on_daemon_start` is recorded as a run of its own, which the comparison leaves out.
     let unrun = |rows: Vec<Value>| -> Vec<Value> {
         rows.into_iter()
             .map(|row| with(row, &json!({"last_run": null, "last_ok": null})))

@@ -313,6 +313,7 @@ impl Scheduler {
                 Err(error) => return Outcome::new("failed", truncate(&error.to_string())),
             };
         *lock(slot) = Some(Arc::clone(&session));
+        session.restrict_allows(&task.allow);
         let session_id = session.id().to_string();
         lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
         let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));

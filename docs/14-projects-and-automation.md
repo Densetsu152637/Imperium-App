@@ -1434,9 +1434,25 @@ entry. Stored tasks are kept in `<data>/schedules/tasks.json` and listed by `sch
 the configuration's schedules. An approved, enabled task is started by its triggers and by
 `schedules.run`, in a background session of its environment with its profile, model, mode and
 permission. It is recorded as `skipped`, with the reason, when it is not approved, it names a
-workflow, it sets a token or cost budget (not enforced yet), or its `folders` are neither the
-whole environment nor one folder without a worktree. `allow` is not applied yet: a run asks for
-everything its permission mode asks for. A question the run asks is left for you to answer.
+workflow, the schedules are paused, or its `folders` are neither the whole environment nor one
+folder without a worktree.
+
+#### What a run may do (all permission modes)
+
+- Only the task's `allow` rules let a call run without asking: your saved, environment and
+  repository allow rules do not apply. Deny rules, ask rules and the protected folders do.
+- A request or question sets the run `needs_you` and waits. Nothing approves it, the wait does not
+  count toward `budget.seconds`, and after `scheduler.pause_limit` (24 h) the run ends `stopped`
+  (`nobody answered`). `dont_ask` denies instead of asking and goes on.
+- Only you answer or steer its session, not an agent, a paired phone or the session's caller key
+  (a server cannot tell these apart). It is never `full`, and it has no other sessions to start
+  or message.
+- `budget.tokens` and `budget.cost_usd` count every model call of the run, subagents included (a
+  model with no price costs nothing); the call that reaches a limit is the last and the run ends
+  `budget_exceeded`.
+- `schedules.kill_switch` (`imperium schedule pause-all` / `resume`, your own call) stops every
+  task run and holds every trigger, also after a restart. What comes due meanwhile is recorded
+  `skipped` and not caught up.
 
 #### Unattended `auto`
 

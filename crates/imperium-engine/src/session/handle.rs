@@ -633,6 +633,12 @@ impl Session {
         self.workspace.permissions().set_mode(mode);
     }
 
+    /// Lets only `allow` decide without asking, in place of every saved allow rule: a scheduled
+    /// run has its task's rules alone, under the same deny and ask rules.
+    pub fn restrict_allows(&self, allow: &[String]) {
+        self.workspace.permissions().restrict_allows(allow);
+    }
+
     /// Denies the permission requests waiting for an answer now (the calls fail as denied).
     /// Requests made later are asked as usual. For a wake the daemon gave up on: nobody is
     /// there to answer, and a late "allow" must not run a call in a session already reported
