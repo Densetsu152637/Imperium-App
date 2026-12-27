@@ -407,6 +407,7 @@ impl Connection {
     pub(super) fn fork_imported(
         &self,
         params: &SessionBranchParams,
+        picks: &[Option<String>],
     ) -> Result<SessionBranchResult, ErrorObject> {
         self.user_only("fork an imported session")?;
         let environment_id = params.environment_id.clone().ok_or_else(|| {
@@ -422,7 +423,10 @@ impl Connection {
             ..SessionCreateParams::default()
         })?;
         drop(events);
-        if let Err(error) = self.state.seed_import_fork(&created.session_id, &fork) {
+        if let Err(error) = self
+            .state
+            .seed_import_fork(&created.session_id, &fork, picks)
+        {
             let _ = self.state.delete_session(&created.session_id, true);
             return Err(invalid_params(error));
         }

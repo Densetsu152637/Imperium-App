@@ -69,7 +69,7 @@ function SharingDialogs({ app }: DialogsProps) {
       key={sharing.sessionId}
       title={sessionTitle(session)}
       environments={sortEnvironments(envs.environments)}
-      onFork={(environmentId) => app.actions.forkImported(sharing.sessionId, environmentId)}
+      onFork={(environmentId, repositories) => app.actions.forkImported(sharing.sessionId, environmentId, repositories)}
       onClose={close}
     />
   );

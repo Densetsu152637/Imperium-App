@@ -663,6 +663,17 @@ permission mode, model and harness come from the environment and the user's sett
 loaded skills, plugins and tools, permission requests, questions, subagent events, tool calls nothing
 answered and an unfinished last turn are left out. A point before the last compaction is refused.
 
+A fork can also take the bundle's checkpoint packs, so it can be rewound to them. The user picks a
+folder for each repository of the bundle (`checkpoint_repositories` on `session.branch`, a list in
+repository order with `null` to skip; the CLI's `--checkpoint-repository`). Each must be the top
+folder of a repository the fork works in. Every picked pack is checked before anything is written:
+it may name only the source session's checkpoint refs, its prerequisites must be in the repository,
+and it is unpacked with object checks into a scratch repository. It is then fetched into
+`refs/imperium/imported/<bundle hash>/<n>`; HEAD, the index and the branches do not change. The
+checkpoints appear as `rewind` checkpoints without a conversation. Deleting the fork deletes those
+refs, unless another fork of the same bundle records them. A repository without a folder, and a
+bundle without a pack, fork with a notice that rewinding is unavailable.
+
 ### Session bundles
 
 `session.bundle` writes a session as one `.imperium-session` file to hand to someone else: a ZIP

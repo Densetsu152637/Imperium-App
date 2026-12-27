@@ -23,7 +23,7 @@ Steps
 | 12 | Agree to what changes | The project allows more than now | Nothing has moved; a warning "In <project> this session can do more than now" lists each change (folders, rules that no longer ask, network, plugins); Cancel has the focus; "Allow and move" moves it |
 | 13 | Share as a bundle | Menu -> "Share as bundle…" | Dialog with the line "No finding does not mean there are no secrets. Read the session before you share it.", each replacement as plain text, a "Keep" box only on findings that merely look like secrets; unticked boxes for added memory, personal names and each binary file (ticking a file warns it is not redacted); a changed choice previews again; "Make bundle" then shows the file's path and size, and on a server "Save to this computer…" opens a save dialog. "Include checkpoints" (unticked) lists each checkpoint with its files, or why it is left out, with a box to include one's binary files (unwalked) |
 | 14 | Import a bundle | Menu -> "Import session…", "Choose file…" | The bundle is stored as a read-only archived session; a refusal shows the reason and stores nothing. Not offered on a server |
-| 15 | Fork an imported session | Its menu -> "Fork into an environment…", choose one, "Fork" | A new session opens in that environment with the conversation; "Fork" is off until an environment is chosen; a fork before a compaction is refused with the reason |
+| 15 | Fork an imported session | Its menu -> "Fork into an environment…", choose one, "Fork" | A new session opens in that environment with the conversation; "Fork" is off until an environment is chosen; a fork before a compaction is refused with the reason. With an environment chosen, one "Checkpoint repository" picker per environment folder; picked folders get the bundle's checkpoints (rewind files to them from the Checkpoints list), unpicked ones and a bundle without a pack say in the transcript that rewinding is unavailable; a folder that is not a repository of the fork is refused and no session is left |
 
 Success criteria
 
@@ -71,3 +71,4 @@ What changed
 - 2026-12-22 UIX/3/fix-r1: step 1: a session row's details (status, place, model and cost, worktrees) are in the shared tooltip, reached by keyboard focus too, not a native title.
 - 2026-12-22 UIX/3/walk-fix-r1: step 1: in a rail narrower than 16 rem a session's row drops its time and gives the room to the title (at 860 px the titles read "Wri…"); the time is the tooltip's last line ("Last active: …"). Walked at 860 px in chromium.
 - 11/6: steps 13 to 15 are new: share as a bundle, import, fork an imported session; the row menu has these items. Not walked.
+- 11/8b: step 15 takes the bundle's checkpoints into picked folders. Not walked.

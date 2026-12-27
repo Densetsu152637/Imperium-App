@@ -32,6 +32,7 @@ mod artefacts;
 mod exports;
 pub(crate) mod import;
 mod pack;
+pub(crate) mod rewind;
 #[cfg(test)]
 mod tests;
 

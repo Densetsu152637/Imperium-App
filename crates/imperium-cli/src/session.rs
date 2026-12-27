@@ -9,7 +9,7 @@ use imperium_protocol::methods::{
     SessionList, SessionListParams, SessionSummary,
 };
 use imperium_protocol::methods::{
-    SessionBranch, SessionBranchParams, SessionImport, SessionImportParams,
+    SessionBranch, SessionBranchParams, SessionBranchResult, SessionImport, SessionImportParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -119,19 +119,33 @@ pub fn import(file: &std::path::Path, searchable: bool) -> anyhow::Result<()> {
 }
 
 /// Forks an imported session into an environment.
-pub fn fork(session_id: String, environment: &str) -> anyhow::Result<()> {
+pub fn fork(session_id: String, environment: &str, repositories: &[String]) -> anyhow::Result<()> {
+    // The daemon reads the folders, so it needs the whole paths.
+    let picks = repositories
+        .iter()
+        .map(|folder| match folder.as_str() {
+            "-" => Ok(None),
+            folder => {
+                std::path::absolute(folder).map(|path| Some(path.to_string_lossy().into_owned()))
+            }
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
     block_on(async {
         let (mut client, _) = connect().await?;
         let environment = crate::env::resolve(&mut client, environment).await?;
-        let forked = client
-            .call::<SessionBranch>(SessionBranchParams {
-                session_id,
-                at: None,
-                title: None,
-                worktree: false,
-                environment_id: Some(environment.id),
-            })
-            .await?;
+        let mut params = serde_json::to_value(SessionBranchParams {
+            session_id,
+            at: None,
+            title: None,
+            worktree: false,
+            environment_id: Some(environment.id),
+        })?;
+        if !picks.is_empty() {
+            // Not a field of the typed params.
+            params["checkpoint_repositories"] = serde_json::json!(picks);
+        }
+        let forked: SessionBranchResult =
+            serde_json::from_value(client.call_value(SessionBranch::NAME, params).await?)?;
         println!("Forked into session {}", forked.session_id);
         Ok(())
     })

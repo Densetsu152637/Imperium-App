@@ -218,12 +218,15 @@ export function ForkDialog({
   onClose,
 }: {
   title: string;
-  environments: { id: string; name: string }[];
-  onFork: (environmentId: string) => Promise<void>;
+  environments: { id: string; name: string; folders?: string[] }[];
+  onFork: (environmentId: string, repositories: (string | null)[]) => Promise<void>;
   onClose: () => void;
 }) {
   const { busy, error, run } = useCall();
   const [chosen, setChosen] = useState("");
+  // The folder for each repository of the bundle's checkpoints, in the bundle's order.
+  const [picks, setPicks] = useState<string[]>([]);
+  const folders = environments.find((environment) => environment.id === chosen)?.folders ?? [];
   return (
     <Dialog
       label="Fork imported session"
@@ -241,7 +244,7 @@ export function ForkDialog({
             disabled={busy || !chosen}
             onClick={() =>
               run(async () => {
-                await onFork(chosen);
+                await onFork(chosen, folders.map((_, index) => picks[index] || null));
                 onClose();
               })
             }
@@ -257,7 +260,13 @@ export function ForkDialog({
       </p>
       <label>
         Environment{" "}
-        <select value={chosen} onChange={(event) => setChosen(event.target.value)}>
+        <select
+          value={chosen}
+          onChange={(event) => {
+            setChosen(event.target.value);
+            setPicks([]);
+          }}
+        >
           <option value="">Choose…</option>
           {environments.map((environment) => (
             <option key={environment.id} value={environment.id}>
@@ -266,6 +275,23 @@ export function ForkDialog({
           ))}
         </select>
       </label>
+      {folders.length > 0 && <p>To rewind the fork to the bundle&apos;s checkpoints, choose where each of its repositories is.</p>}
+      {folders.map((_, index) => (
+        <label key={index}>
+          Checkpoint repository {index + 1}{" "}
+          <select
+            value={picks[index] ?? ""}
+            onChange={(event) => setPicks(folders.map((_, at) => (at === index ? event.target.value : (picks[at] ?? ""))))}
+          >
+            <option value="">Do not take</option>
+            {folders.map((folder) => (
+              <option key={folder} value={folder}>
+                {folder}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
     </Dialog>
   );
 }

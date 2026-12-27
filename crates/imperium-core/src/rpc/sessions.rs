@@ -3,14 +3,12 @@ use crate::attachments::uploads::{
     UploadCancel, UploadChunk, UploadFinish, UploadLimit, UploadStart,
 };
 use imperium_protocol::jsonrpc::server_features;
+use imperium_protocol::methods::{BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke};
 use imperium_protocol::methods::{SessionImport, SessionImportParams};
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
-use imperium_protocol::methods::{
-    BrowserSitesList, BrowserSitesListResult, BrowserSitesRevoke,
-};
 use imperium_protocol::session::{
-    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify, SessionDeclassifyChallenge,
-    SessionDeclassifyChallengeResult, SessionEvent,
+    BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
+    SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
 };
 
 use super::pull_requests::forbidden;
@@ -477,31 +475,48 @@ impl Connection {
                     }
                 },
             ),
-            SessionBranch::NAME => call_later::<SessionBranch, _>(
-                c.params.take(),
-                c.later,
-                |params: SessionBranchParams| {
-                    let imported = self
-                        .state
-                        .session_marks(&params.session_id)
-                        .imported_from
-                        .is_some();
-                    let forked = imported.then(|| self.fork_imported(&params));
-                    let refused = (!imported && params.environment_id.is_some()).then(|| {
-                        invalid_params("only a fork of an imported session takes an environment")
-                    });
-                    let state = Arc::clone(&self.state);
-                    async move {
-                        if let Some(forked) = forked {
-                            return forked;
+            SessionBranch::NAME => {
+                // Not a field of the typed params: the folder picked for each repository of an
+                // imported bundle's checkpoint packs. Anything unreadable is refused.
+                let picks = c
+                    .params
+                    .as_ref()
+                    .and_then(|params| params.get("checkpoint_repositories"))
+                    .map(|picks| serde_json::from_value::<Vec<Option<String>>>(picks.clone()))
+                    .transpose();
+                call_later::<SessionBranch, _>(
+                    c.params.take(),
+                    c.later,
+                    |params: SessionBranchParams| {
+                        let imported = self
+                            .state
+                            .session_marks(&params.session_id)
+                            .imported_from
+                            .is_some();
+                        let forked = imported.then(|| match picks {
+                            Ok(picks) => self.fork_imported(&params, &picks.unwrap_or_default()),
+                            Err(error) => Err(invalid_params(format!(
+                                "checkpoint_repositories is not a list of folders: {error}"
+                            ))),
+                        });
+                        let refused = (!imported && params.environment_id.is_some()).then(|| {
+                            invalid_params(
+                                "only a fork of an imported session takes an environment",
+                            )
+                        });
+                        let state = Arc::clone(&self.state);
+                        async move {
+                            if let Some(forked) = forked {
+                                return forked;
+                            }
+                            if let Some(error) = refused {
+                                return Err(error);
+                            }
+                            blocking(move || state.branch(&params)).await
                         }
-                        if let Some(error) = refused {
-                            return Err(error);
-                        }
-                        blocking(move || state.branch(&params)).await
-                    }
-                },
-            ),
+                    },
+                )
+            }
             SessionCompare::NAME => call_later::<SessionCompare, _>(
                 c.params.take(),
                 c.later,

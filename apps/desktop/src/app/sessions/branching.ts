@@ -67,12 +67,14 @@ export const branchFrom = (ctx: SessionCtx) => (at: number) => {
 };
 
 /** Forks an imported session into an environment the user chose, and opens the fork. */
-export const forkImported = (ctx: SessionCtx) => async (sessionId: string, environmentId: string) => {
+export const forkImported = (ctx: SessionCtx) => async (sessionId: string, environmentId: string, repositories: (string | null)[] = []) => {
   const { client } = ctx;
   const source = ctx.sessionsRef.current[sessionId];
   if (!client || !source) throw notConnected();
   const params: SessionBranchParams = { session_id: sessionId, environment_id: environmentId, worktree: false };
-  const made = await wideningCaller(client).call<SessionBranchResult>("session.branch", params);
+  // `checkpoint_repositories` is not a field of the typed params: the folder for each repository of the bundle's checkpoints.
+  const picked = repositories.some(Boolean) ? { checkpoint_repositories: repositories } : {};
+  const made = await wideningCaller(client).call<SessionBranchResult>("session.branch", { ...params, ...picked });
   await adoptBranch(
     ctx,
     client,

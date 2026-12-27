@@ -21,6 +21,8 @@ pub(crate) struct ImportedFork {
     journal: String,
     messages: Vec<Value>,
     turns: String,
+    /// The bundle the source was imported from: its hash and the session it was made of.
+    bundle: (String, String),
     /// The text of the message forked before, when the point was a message.
     pub prompt: Option<String>,
 }
@@ -174,13 +176,27 @@ impl DaemonState {
             journal: lines.iter().map(|line| format!("{line}\n")).collect(),
             messages,
             turns,
+            bundle: summary
+                .imported_from
+                .map(|from| (from.bundle_sha256, from.source_id))
+                .unwrap_or_default(),
             prompt: plan.prompt,
         })
     }
 
     /// Seeds the new, still empty session `id` with `fork`: it is stopped, its conversation
     /// written and it is started again from its own record.
-    pub(crate) fn seed_import_fork(&self, id: &str, fork: &ImportedFork) -> Result<(), String> {
+    /// `picks` is the folder picked for each repository of the bundle's checkpoint packs.
+    pub(crate) fn seed_import_fork(
+        &self,
+        id: &str,
+        fork: &ImportedFork,
+        picks: &[Option<String>],
+    ) -> Result<(), String> {
+        // Known only while the new session runs.
+        let repositories = self
+            .checkpoints_of(id)
+            .map(|checkpoints| checkpoints.repositories());
         self.archive(id).map_err(|error| error.to_string())?;
         let journal = self.journal_path(id);
         let messages = serde_json::to_string(&fork.messages).map_err(|error| error.to_string())?;
@@ -188,7 +204,31 @@ impl DaemonState {
             std::fs::write(path, text).map_err(|error| format!("could not write the fork: {error}"))
         };
         // Replaces the new session's own opening events: turn marks count from the first line.
-        written(journal.clone(), &fork.journal)?;
+        let mut lines = fork.journal.clone();
+        let notices = match &repositories {
+            Some(repositories) => crate::bundle::rewind::take(&crate::bundle::rewind::Take {
+                data_dir: self.data_dir(),
+                source: &fork.source,
+                bundle: &fork.bundle.0,
+                source_id: &fork.bundle.1,
+                fork: id,
+                journal_offset: lines.len() as u64,
+                picks,
+                repositories,
+            })?,
+            None => vec!["Rewinding is unavailable: this session keeps no checkpoints.".into()],
+        };
+        // After the turn marks' events, so they count as before.
+        for message in notices {
+            let notice = AgentEvent {
+                agent_id: ROOT_AGENT.into(),
+                event: SessionEvent::Notice { message },
+            };
+            let line = serde_json::to_string(&notice).map_err(|error| error.to_string())?;
+            lines.push_str(&line);
+            lines.push('\n');
+        }
+        written(journal.clone(), &lines)?;
         written(imperium_engine::messages_path(&journal), &messages)?;
         written(imperium_engine::turns_path(&journal), &fork.turns)?;
         let path = self.meta_path(id);

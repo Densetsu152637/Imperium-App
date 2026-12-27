@@ -91,6 +91,11 @@ pub(crate) enum SessionCommand {
         /// Environment to fork into, by name or id.
         #[arg(long)]
         environment: String,
+        /// Folder for the checkpoints of the bundle's next repository, once per repository in
+        /// order; `-` skips one. It must be the top folder of one of the environment's
+        /// repositories. Without it, the fork cannot be rewound to the bundle's checkpoints.
+        #[arg(long = "checkpoint-repository", value_name = "PATH")]
+        checkpoint_repositories: Vec<String>,
     },
     /// Hand a session over to another computer connected with `imperium remote connect`.
     ContinueOn {
@@ -173,7 +178,8 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
         SessionCommand::Fork {
             session_id,
             environment,
-        } => session::fork(session_id, &environment),
+            checkpoint_repositories,
+        } => session::fork(session_id, &environment, &checkpoint_repositories),
         SessionCommand::ContinueOn {
             target,
             session_id,
