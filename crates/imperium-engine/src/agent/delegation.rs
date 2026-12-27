@@ -3,6 +3,7 @@ use super::*;
 mod chunks;
 mod controls;
 mod harness;
+mod ratio_agents;
 mod report;
 mod resume;
 mod retry;
@@ -298,3 +299,5 @@ mod label_tests {
         assert_eq!(local_first_window(None, None), None);
     }
 }
+
+pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};
