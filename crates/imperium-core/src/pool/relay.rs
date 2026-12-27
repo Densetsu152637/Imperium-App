@@ -172,15 +172,7 @@ impl Pool {
         link: Link<S>,
         desk: Option<Desk>,
     ) {
-        let id = peer.id.clone();
-        self.open_channel(peer, right, link, desk);
-        let number = lock(&self.channels)
-            .iter()
-            .find(|channel| channel.peer == id && channel.right == right)
-            .map(|channel| channel.number);
-        if let Some(number) = number {
-            lock(&self.relay.channels).insert(number);
-        }
+        self.open_channel_on(peer, right, link, desk, true);
     }
 }
 
