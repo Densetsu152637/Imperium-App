@@ -36,6 +36,7 @@ jobs:
       rust: ${{ steps.detect.outputs.rust }}
       web: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.web == 'true' }}
       python: ${{ steps.detect.outputs.python }}
+      python_media_models: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.python_media_models == 'true' }}
       python_cas: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.python_cas == 'true' }}
       presence: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.presence == 'true' }}
       server: ${{ steps.train.outputs.full == 'true' || github.base_ref == 'main' || steps.detect.outputs.server == 'true' }}
@@ -363,6 +364,34 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: bash scripts/check-python.sh
+
+  # The real Kokoro speech pipeline on CPU: the pinned weights and English voices are cached, and
+  # synthesis runs with the network blocked.
+  python-media-models:
+    needs: detect
+    if: needs.detect.outputs.python_media_models == 'true' && needs.detect.outputs.code == 'true' && needs.detect.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMPERIUM_MEDIA_MODELS: ${{ github.workspace }}/.hf-kokoro
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .hf-kokoro
+          key: kokoro-${{ hashFiles('sidecars/media/src/imperium_media/pipelines/kokoro.py') }}
+      - run: uv sync --locked --extra torch-cpu
+        working-directory: sidecars/media
+      - run: uv run --no-sync python -m imperium_media.download
+        working-directory: sidecars/media
+      - run: uv run --no-sync pytest tests/models
+        working-directory: sidecars/media
+        env:
+          HF_HUB_OFFLINE: "1"
 
   # The CAS sidecar's limits and sandbox are per OS, so its checks run on all three.
   python-cas:
@@ -823,7 +852,7 @@ jobs:
   gate:
     name: CI gate${{ (github.event_name == 'push' && startsWith(github.event.ref, 'refs/heads/train/')) && ' (staging)' || startsWith(github.base_ref, 'release/') && ' (release train)' || '' }}
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
-    needs: [detect, docs, workflows, lint, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-cas, presence-e2e, harnesses, server, source]
+    needs: [detect, docs, workflows, lint, rust, deny, remote-proto-fuzz, script-worker, limits, limits-dbus, confine-24, sandbox-noble, web, web-e2e, python, python-media-models, python-cas, presence-e2e, harnesses, server, source]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

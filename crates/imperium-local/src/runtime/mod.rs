@@ -45,6 +45,7 @@ mod tests;
 mod verdict;
 
 pub use self::builds::*;
+pub(crate) use self::download::download;
 pub use self::download::*;
 pub(crate) use self::extract::*;
 pub use self::github::REFUSED as GITHUB_REFUSED;

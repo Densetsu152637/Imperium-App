@@ -5,7 +5,7 @@ pub type Progress<'a> = &'a (dyn Fn(&str, u64, u64) + Send + Sync);
 
 /// Downloads `asset` to `file`, checking it against its digest as it arrives; `offset` is what
 /// earlier assets of the same build already downloaded.
-pub(super) async fn download(
+pub(crate) async fn download(
     http: &reqwest::Client,
     asset: &Asset,
     file: &Path,

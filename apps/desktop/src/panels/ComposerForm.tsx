@@ -12,11 +12,12 @@ import { sendKeyLabel } from "./composerSend";
 import { useId, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
 import type { useComposerVoice } from "./composerVoice";
+import { SpeechInstallCard } from "../sessions/SpeechInstallCard";
 
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, dismissNotice, mode }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notice, needs, dismissNeeds, client, dismissNotice, mode }: Voice) {
   const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
@@ -57,6 +58,7 @@ export function ComposerVoiceStatus({ ptt, now, dispatch, sentTo, consent, notic
           </button>
         </div>
       )}
+      {needs && client && <SpeechInstallCard client={client} needs={needs} onClose={dismissNeeds} />}
       {notice && (
         <div className="ptt-status" role="status">
           <span>{notice}</span>

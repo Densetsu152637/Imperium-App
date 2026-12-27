@@ -7,14 +7,17 @@ requires-python = ">=3.12,<3.13"
 dependencies = []
 
 [project.optional-dependencies]
-# Declared for P9/M3 and unused until then. Each extra pulls PyTorch from its own index
+# Kokoro speech (`kokoro-speech`): each extra pulls PyTorch from its own index
 # (`[tool.uv.sources]` below); the daemon's setup picks one from the hardware probe.
-torch-cpu = ["torch>=2.9,<3"]
-torch-cuda = ["torch>=2.9,<3"]
+torch-cpu = ["torch>=2.9,<3", "kokoro==0.9.4", "misaki[en]==0.9.4", "en-core-web-sm"]
+torch-cuda = ["torch>=2.9,<3", "kokoro==0.9.4", "misaki[en]==0.9.4", "en-core-web-sm"]
 # ROCm wheels exist for Linux only; torch needs the Triton build from the same index.
 torch-rocm = [
     "torch>=2.9,<3 ; sys_platform == 'linux'",
     "pytorch-triton-rocm ; sys_platform == 'linux'",
+    "kokoro==0.9.4 ; sys_platform == 'linux'",
+    "misaki[en]==0.9.4 ; sys_platform == 'linux'",
+    "en-core-web-sm ; sys_platform == 'linux'",
 ]
 
 [dependency-groups]
@@ -36,6 +39,8 @@ torch = [
     { index = "pytorch-rocm", extra = "torch-rocm" },
 ]
 pytorch-triton-rocm = [{ index = "pytorch-rocm", extra = "torch-rocm" }]
+# misaki's English G2P downloads this at first use unless it is installed: locked here by URL.
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

@@ -291,7 +291,7 @@ listed; edit them in the file.
 | `web.download_dir`, `web.download_max_mb` | empty, `25` | Where `browser_download` saves files (an absolute folder; empty means a `downloads` folder in the session's scratch folder) and the largest file it saves in MB (`0` turns downloads off, at most 4096); the browser itself never downloads ([05](05-tools-and-isolation.md#fetch-cache-and-robotstxt-implemented)) |
 | `media.image` | none | `backend = "openai"` with `endpoint` and `model`, or `backend = "comfyui"` with `comfyui_url` and `workflow`; see [media](09-media-generation.md) |
 | `media.speech`, `media.transcription` | none | `endpoint` (an `[endpoints]` entry) and `model`; speech also takes `voice`. `media.transcription` also serves push-to-talk in the app ([voice input](07-desktop-ui.md#attachments-and-voice-input-implemented)) |
-| `voice.transcription` | `hosted` | Where push-to-talk speech is transcribed: `hosted` (the `media.transcription` endpoint) or `local` (a whisper.cpp `whisper-server` the daemon supervises on this machine, [local whisper](07-desktop-ui.md#attachments-and-voice-input-implemented)). Needs a restart |
+| `voice.transcription` | `auto` | Where push-to-talk speech is transcribed: `auto` (see below), `hosted` (the `media.transcription` endpoint) or `local` (a whisper.cpp `whisper-server` the daemon supervises on this machine, [local whisper](07-desktop-ui.md#attachments-and-voice-input-implemented)). Needs a restart |
 | `voice.local.binary`, `voice.local.model` | none | The `whisper-server` executable (found on `PATH` when unset) and the ggml model file it loads |
 | `voice.local.download` | `false` | With no `voice.local.model`, download `voice.local.model_file` from `voice.local.model_repo` (Hugging Face, defaults `ggml-base.en.bin` from `ggerganov/whisper.cpp`) the first time local transcription is used, into the models download folder. Off: nothing is downloaded |
 | `voice.local.gpu` | `auto` | `auto` offloads whisper to the GPU when it has room beside the loaded language models, else it runs on the CPU; `off` always uses the CPU. Its memory is reserved against the language-model budget while it runs, and it stops itself, once idle, when a language model cannot load for lack of that memory |
@@ -301,7 +301,7 @@ listed; edit them in the file.
 | `phone.bind` | off | Address and port to serve paired phones on, such as `127.0.0.1:7681`; only loopback addresses unless `phone.allow_lan`. A loopback listener is plain HTTP: reach it through an encrypting proxy such as `tailscale serve`; see [mobile](15-mobile-and-remote.md). **User-only:** `config.set` of it (and `imperium config set`) is answered only to a process of the user's own on the local socket, `-32005` otherwise (a token holder over loopback TCP, a paired device, an agent's command, the app's Terminal pane, `imperium --remote`/SSH): change it from a local session on the host. |
 | `phone.allow_lan` | `false` | Accept a `phone.bind` other computers can reach, and serve HTTPS and WSS only, with a self-signed certificate (see [mobile](15-mobile-and-remote.md)). Risky on a shared network: the phone must accept the certificate warning, so compare the fingerprint `imperium phone pair` prints first. **User-only:** `config.set` of it (and `imperium config set`) is answered only to a process of the user's own on the local socket, `-32005` otherwise (a token holder over loopback TCP, a paired device, an agent's command, the app's Terminal pane, `imperium --remote`/SSH): change it from a local session on the host. |
 | `phone.public_url` | unset | The `wss://` or `https://` address phones reach this computer at, used by `imperium phone pair --qr` when `--url` is not given. Unset, the listener's own address is used. Only you can change it. |
-| `pets.enabled`, `pets.pet` | `true`, first found | The pet and which one ([16](16-pets.md)) |
+| `pets.enabled`, `pets.pet` | `true`, the mascot if installed, else first found | The pet and which one ([16](16-pets.md)) |
 | `pets.folders`, `sleep_after_minutes`, `fidget` | none, `5`, `true` | More folders of Pixel Pets v3 packages; when it sleeps; idle fidgets |
 | `isolation.tier` | unset: `os` where the OS sandbox works, else `policy` | Where agents' commands run: `policy` (tier 0), `os` (bubblewrap or Seatbelt), or `container` ([tiers](05-tools-and-isolation.md#isolation-tiers)). Unset, the daemon probes at start and uses `os` on Linux with working bubblewrap and on macOS; elsewhere (Windows, bubblewrap missing or refused its namespaces) it falls back to `policy`, and each session shows a notice naming the reason ([the default tier](05-tools-and-isolation.md#the-default-tier)). A set value is kept as written, with no probe or notice. Bubblewrap is used only as a root-owned program at `/usr/bin/bwrap`, `/bin/bwrap` or `/usr/local/bin/bwrap`, never through `PATH`: with it installed elsewhere (NixOS, Linuxbrew), an unset tier resolves to `policy` and a set `os` refuses every command, naming those paths. **User-only:** `config.set` of it is answered only to the user's own process on the local socket, `-32005` otherwise, since it widens what agents may do ([05](05-tools-and-isolation.md)); on a server it stays open. |
 | `isolation.os_backend` | `bwrap` | What the OS tier uses on Linux: `bwrap` (bubblewrap) or `landlock` ([05](05-tools-and-isolation.md#isolation-tiers)). **User-only**, like the other `isolation.` keys. |
@@ -359,6 +359,10 @@ listed; edit them in the file.
 | `limits.session.memory_mb`, `.processes`, `limits.total.memory_mb`, `.processes` | `"auto"` | Caps of every unit of one session together, and of all of them |
 | `limits.models.mode`, `limits.models.margin_mb` | `"warn"`, `2048` | Local model servers' own mode (`"enforce"`, `"warn"` or `"off"`) and the margin added to their cap, which is 1.5 times the planner's estimate plus the margin. It stays `warn` until the evidence in [resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce) exists |
 | `limits.watchdog.enabled`, `limits.watchdog.reserve_mb` | `true`, `"auto"` | The low-memory watchdog's switch and the free memory it keeps (8% of RAM, at least 2 GiB) |
+
+`profile.select` and `profile.offered` are the names of what was `harness.select` and `harness.offered`.
+The old names still work. When both are set the new one wins with a warning, and writing either
+writes `profile.*` and removes the old key. Only your own settings set them.
 
 Configuration is read when the daemon starts; restart it after editing.
 
@@ -835,3 +839,24 @@ Import, accept, decline, reading the proposals and undoing one of these changes 
 own process on this computer. The `[desktop]` section (theme, layout, notifications and similar)
 travels through the desktop app; the command line neither writes nor applies it.
 
+### Local dictation by default, and installing it
+
+With `voice.transcription` unset (`auto`), a configured `[media.transcription]` endpoint is used
+(after the consent card); otherwise dictation stays on this computer. `hosted` and `local` are
+explicit and no agent can change the setting. Nothing is downloaded by dictating, whatever
+`voice.local.download` says: with no server or model, `voice.transcribe` fails with the name,
+source and size, and the app asks before the first byte.
+
+`imperium runtime whisper install|update|status` manages `whisper-server` from
+github.com/ggml-org/whisper.cpp: the pinned release, or on update the newest one with a build for
+this computer, checked against the release's SHA-256 before it is used, in one folder per release
+under the data folder. The binary used is `voice.local.binary`, else that install, else `PATH`; a
+change needs no restart. There is no release build for macOS: install it on `PATH` there. Install
+and update are the user's own calls.
+
+The Local models page lists the catalogue whisper models with their checksums, and one row per
+voice server (whisper and Kokoro) with its state, memory and device. Both servers count their
+memory beside the language models, never evict one, and stop when idle if a model needs the room.
+Kokoro runs on the CPU; `voice.speak` uses it once `imperium media setup` has finished. The
+real-GPU test `crates/imperium-local/tests/speech_gpu.rs` is ignored: run it by hand under the
+`gpu` and `vram` hardware leases.

@@ -3623,6 +3623,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.23",
  "tokio",
+ "toml",
 ]
 
 [[package]]

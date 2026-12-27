@@ -158,7 +158,7 @@ impl Room for Supervisor {
     }
 
     fn reserve(&self, vram_bytes: u64, ram_bytes: u64) {
-        self.set_side_load(vram_bytes, ram_bytes);
+        self.set_side_load_for("whisper", vram_bytes, ram_bytes);
     }
 }
 
@@ -522,7 +522,7 @@ impl SpeechServer {
         let room: Arc<dyn Room> = supervisor.clone();
         *lock(&self.room) = Some(Arc::downgrade(&room));
         let yielder: Arc<dyn SideLoad> = self.clone();
-        supervisor.set_side_yielder(Arc::downgrade(&yielder));
+        supervisor.set_side_yielder_for("whisper", Arc::downgrade(&yielder));
         // A server already running holds its memory from before.
         let held = lock(&self.state)
             .running
@@ -569,6 +569,11 @@ impl SpeechServer {
                 last_stop: state.last_stop.clone(),
             },
         }
+    }
+
+    /// Whether a start is under way.
+    pub fn is_starting(&self) -> bool {
+        lock(&self.state).running.is_none() && self.gate.try_lock().is_err()
     }
 
     /// The server, started if it is not running, claimed until the lease is dropped.
