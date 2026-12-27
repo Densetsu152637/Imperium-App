@@ -69,7 +69,11 @@ impl Alerts {
 
     /// Schedules or cancels the background check to match the switches and the paired computers.
     pub fn sync(&self, paired: usize) {
-        (self.schedule)(self.notifier.wants_background(paired));
+        let (schedule, notifier) = (self.schedule.clone(), self.notifier.clone());
+        // Off this thread: the Android plugin answers on the main thread, which setup runs on.
+        tauri::async_runtime::spawn_blocking(move || {
+            schedule(notifier.wants_background(paired));
+        });
     }
 }
 
