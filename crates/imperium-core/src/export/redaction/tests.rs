@@ -648,3 +648,16 @@ fn a_digest_that_starts_another_is_not_replaced_inside_it() {
     assert_eq!(text.len(), "task ".len() + long.len(), "{text}");
     assert!(!text.contains(&long[16..]), "{text}");
 }
+
+/// A name that neither parses nor is reserved would be dropped without a word, its value never
+/// searched for.
+#[test]
+fn every_fixed_secret_name_is_one_that_is_loaded() {
+    for name in known::FIXED_NAMES {
+        assert!(
+            name.parse::<imperium_config::SecretName>().is_ok()
+                || imperium_config::reserved_secret(name),
+            "{name}"
+        );
+    }
+}
