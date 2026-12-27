@@ -14,6 +14,15 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// A release build takes its version from the release, and its signing key from the environment
+// (apps/phone/signing). Without them it keeps Tauri's version and stays unsigned.
+val releaseVersion = System.getenv("IMPERIUM_ANDROID_VERSION")?.takeIf { it.isNotBlank() }
+val releaseCode = releaseVersion?.substringBefore('-')?.split('.')?.map { it.toInt() }?.let {
+    require(it.size == 3 && it[1] < 1000 && it[2] < 1000) { "the version must be major.minor.patch" }
+    it[0] * 1_000_000 + it[1] * 1_000 + it[2]
+}
+val releaseKeystore = System.getenv("IMPERIUM_ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     compileSdk = 37
     namespace = "io.github.densetsu152637.imperium.phone"
@@ -22,8 +31,18 @@ android {
         applicationId = "io.github.densetsu152637.imperium.phone"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = releaseCode ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionName = releaseVersion ?: tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("IMPERIUM_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("IMPERIUM_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("IMPERIUM_ANDROID_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +58,9 @@ android {
             }
         }
         getByName("release") {
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }

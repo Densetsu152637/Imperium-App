@@ -22,3 +22,12 @@
 
 # The background check: its class and method names are the JNI names in Rust.
 -keep class io.github.densetsu152637.imperium.phone.ApprovalCheck { *; }
+
+# Loaded by name from Rust (register_android_plugin), with arguments read by reflection.
+-keep class io.github.densetsu152637.imperium.phone.TokenStore { *; }
+-keep class io.github.densetsu152637.imperium.phone.SaveArgs { *; }
+-keep class io.github.densetsu152637.imperium.phone.ComputerArgs { *; }
+-keep class io.github.densetsu152637.imperium.phone.BackgroundCheck { *; }
+-keep class io.github.densetsu152637.imperium.phone.SetArgs { *; }
+# Started by the system, and holds the external function of the background check.
+-keep class io.github.densetsu152637.imperium.phone.ApprovalJob { *; }
