@@ -128,7 +128,7 @@ impl Live {
         drop(session);
         let _ = self.state.delete_session(&id, false);
         let ledger = run.result(&folder);
-        let tokens = [ledger.root, ledger.subagents]
+        let tokens: u64 = [ledger.root, ledger.subagents]
             .iter()
             .map(|l| l.prompt_tokens.saturating_add(l.completion_tokens))
             .sum();
