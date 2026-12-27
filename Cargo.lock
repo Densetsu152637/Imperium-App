@@ -3001,12 +3001,14 @@ dependencies = [
  "imperium-client",
  "imperium-config",
  "imperium-core",
+ "imperium-engine",
  "imperium-github",
  "imperium-github-fake",
  "imperium-ipc",
  "imperium-limits",
  "imperium-local",
  "imperium-memory",
+ "imperium-models",
  "imperium-pets",
  "imperium-phone-link",
  "imperium-policy",
@@ -3085,6 +3087,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.23",
@@ -3505,6 +3508,7 @@ dependencies = [
  "imperium-workflow",
  "proptest",
  "tempfile",
+ "url",
 ]
 
 [[package]]

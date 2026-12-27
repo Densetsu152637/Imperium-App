@@ -15,6 +15,7 @@ Steps
 | 4 | For the session, or auto mode | On a file edit open "Always…" | Choices, each with its effect in a sentence under it: "Always allow <patterns>", "Allow for this session" (every file edit in the working folder), "Allow and switch to auto mode". A command, a web fetch, an MCP tool, a pull request, a media tool or a browser tool offers no "Allow for this session". Choose it; the next edit in the folder does not ask |
 | 5 | Add persistent rules | On a request for `cargo test && npm run build` choose "Always allow cargo test, npm run" | Card "Always allowed"; both rules (at most five, one per command that needed approval) appear in the environment's Permissions section (ENV-04) and are used at the next call. An interpreter, shell, wrapper or runner (`python`, `bash`, `timeout`, `npx`) gets no rule |
 | 5a | A one-time request | Ask for something the safety floor covers (`rm -rf dist`), or that an ask rule names | The card offers Allow and Deny only |
+| 5b | A website | On a browser tool call for a site with no saved answer | The card offers Allow (this call's tab, while it stays on the site), Deny (nothing saved) and, under "Always…", "Always allow <site>" and "Never allow <site>"; no rule or session allowance. Phone or program answers count once only |
 | 6 | Answer questions | When the agent asks, group "Questions from the agent" appears with options per question, a recommended answer pre-selected and a free-text field; click "Send answers" | Group shows "Answered"; the agent continues with the answers |
 | 6a | Review a plan (`plan.approval = "review"`) | Ask for a file change; the agent submits a plan | Status "Needs attention"; the conversation shows the plan with a comment field and Approve plan, Edit plan, Refuse. Nothing is written before Approve plan; an edited plan replaces the agent's; after Refuse nothing is written. Stop closes the review. `imperium chat` asks the same: y, n, `edit <plan>`, or a comment |
 | 7 | Approve from notification | With the window in the background | A system notification "needs approval" (if enabled); activating it focuses the window on the request; title gets a dot prefix if "Mark the window title" is on |
@@ -57,6 +58,7 @@ Variants
 
 What changed
 
+- 2026-12-27 BR/5a-1: step 5b, the site question for browser tools. Not yet walked.
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: an answered request names its decision: "Allowed", "Allowed for this session", "Denied", or "Withdrawn: <reason>" when the agent took it back; "Answered" only when the decision is not known (S-17). Steps 2 and 3 changed. In a browser preview the answer goes on the page's own connection (S-01).
 - 2026-12-20 UX-REWORK/shell-1/fix-r1: success criterion after reload: decisions come back from the history (deny from the denied tool result, allow from the tool start); once-or-session is not recorded, so it reads "Allowed" (S-17).

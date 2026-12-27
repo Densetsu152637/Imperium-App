@@ -321,6 +321,80 @@ impl SharedMode {
     }
 }
 
+/// A repository's `allow` rules for one session: a snapshot read from its files, with the hash of
+/// what was read, which decides only while `trusted` says the user trusted exactly that hash.
+/// Shared by every clone, so a refresh reaches the session's subagents too.
+#[derive(Clone)]
+pub struct RepositoryAllows(Arc<RepositoryAllowsInner>);
+
+/// The rules read and their hash (`None`: nothing to trust).
+pub type AllowSnapshot = (RuleSet, Option<String>);
+
+struct RepositoryAllowsInner {
+    snapshot: RwLock<(Arc<RuleSet>, Option<String>)>,
+    reload: Box<dyn Fn() -> AllowSnapshot + Send + Sync>,
+    trusted: Box<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+impl RepositoryAllows {
+    pub fn new(
+        reload: impl Fn() -> AllowSnapshot + Send + Sync + 'static,
+        trusted: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let allows = RepositoryAllows(Arc::new(RepositoryAllowsInner {
+            snapshot: RwLock::new((Arc::new(RuleSet::new(Vec::new())), None)),
+            reload: Box::new(reload),
+            trusted: Box::new(trusted),
+        }));
+        allows.refresh();
+        allows
+    }
+
+    /// Reads the rules again. Only allow rules are kept, and never one that is over-broad.
+    pub fn refresh(&self) {
+        let (rules, hash) = (self.0.reload)();
+        let kept = rules
+            .rules()
+            .iter()
+            .filter(|rule| {
+                rule.kind() == RuleKind::Allow && !suspended::inert_repository_allow(rule)
+            })
+            .cloned()
+            .collect();
+        *self
+            .0
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = (Arc::new(RuleSet::new(kept)), hash);
+    }
+
+    /// The rules that decide now: asked on every call, so a revocation applies from the next one.
+    fn rules(&self) -> Arc<RuleSet> {
+        let (rules, hash) = self
+            .0
+            .snapshot
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match hash {
+            Some(hash) if !rules.rules().is_empty() && (self.0.trusted)(&hash) => rules,
+            _ => Arc::new(RuleSet::new(Vec::new())),
+        }
+    }
+}
+
+impl Default for RepositoryAllows {
+    fn default() -> Self {
+        RepositoryAllows::new(|| (RuleSet::new(Vec::new()), None), |_| false)
+    }
+}
+
+impl std::fmt::Debug for RepositoryAllows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RepositoryAllows")
+    }
+}
+
 /// A session's rules: the user's, its environment's and its repository's, its permission mode
 /// and what the user turned on.
 #[derive(Debug, Clone, Default)]
@@ -339,6 +413,8 @@ pub struct Permissions {
     fixed_set: Arc<RuleSet>,
     /// The repository's `ask` and `deny` lists (`.imperium/config.toml`, `.claude/settings.json`).
     repository: Arc<RuleSet>,
+    /// The repository's `allow` rules, which decide only while the user trusts them.
+    repository_allows: RepositoryAllows,
     opt_ins: OptIns,
     /// Which allow rules decide while the session is in `auto` mode.
     auto_allows: AutoAllowRules,
@@ -359,6 +435,7 @@ impl PartialEq for Permissions {
             && Arc::ptr_eq(&self.mode.0, &other.mode.0)
             && self.fixed == other.fixed
             && self.repository == other.repository
+            && Arc::ptr_eq(&self.repository_allows.0, &other.repository_allows.0)
             && self.opt_ins == other.opt_ins
             && self.auto_allows == other.auto_allows
             && self.folders == other.folders
@@ -498,6 +575,20 @@ impl Permissions {
             repository: Arc::new(RuleSet::new(kept)),
             ..self
         }
+    }
+
+    /// The same rules with the repository's trusted `allow` rules. They decide like the user's
+    /// own allow rules, so every deny, ask and floor comes first.
+    pub fn with_repository_allows(self, repository_allows: RepositoryAllows) -> Self {
+        Permissions {
+            repository_allows,
+            ..self
+        }
+    }
+
+    /// Reads the repository's `allow` rules again (a turn start, after a command).
+    pub fn refresh_repository_allows(&self) {
+        self.repository_allows.refresh();
     }
 
     /// The same rules with the user's opt-in settings.
@@ -679,6 +770,10 @@ impl Permissions {
             },
             ScopeRules {
                 rules: Arc::clone(&self.repository),
+                anchor: cwd.to_string(),
+            },
+            ScopeRules {
+                rules: self.repository_allows.rules(),
                 anchor: cwd.to_string(),
             },
         ]
@@ -1820,6 +1915,11 @@ pub fn project_extension_file(absolute: &str) -> bool {
                 && ["config.toml", "config.local.toml", "harnesses"]
                     .iter()
                     .any(|want| is(name, want)))
+            // Claude Code's settings files hold permission rules the daemon reads.
+            || (is(folder, ".claude")
+                && ["settings.json", "settings.local.json"]
+                    .iter()
+                    .any(|want| is(name, want)))
     })
 }
 
@@ -2713,6 +2813,41 @@ pub fn validate_grant(grant: &PathGrant) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod repository_allow_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn repository_allows_decide_only_while_trusted_and_never_pass_a_deny() {
+        let trust = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&trust);
+        let allows = RepositoryAllows::new(
+            || {
+                let list = ["Bash(cargo test *)", "Bash(rm -r keep)", "Bash"];
+                let list: Vec<String> = list.iter().map(ToString::to_string).collect();
+                (parse_lists(&list, &[], &[]).0, Some("h".to_string()))
+            },
+            move |_| seen.load(Ordering::SeqCst),
+        );
+        let (deny, _) = parse_lists(&[], &[], &["Bash(rm -r keep)".to_string()]);
+        let permissions = Permissions::default()
+            .with_repository_rules(deny)
+            .with_repository_allows(allows)
+            .with_working_dir("/work/app", true);
+        let says =
+            |line: &str| permissions.evaluate(COMMAND_TOOL, &Target::Command(line.to_string()));
+        assert_eq!(says("cargo test -p x"), None);
+        trust.store(true, Ordering::SeqCst);
+        assert_eq!(says("cargo test -p x"), Some(RuleAction::Allow));
+        assert_eq!(says("rm -r keep"), Some(RuleAction::Deny));
+        // The bare `Bash` rule is over-broad and stays inert.
+        assert_eq!(says("rm -r build"), None);
+        trust.store(false, Ordering::SeqCst);
+        assert_eq!(says("cargo test -p x"), None);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use imperium_api::PathMode;
@@ -2987,6 +3122,8 @@ mod tests {
             "/work/app/.IMPERIUM/Harnesses/x/main.ratio",
             "/work/app/.imperium/./harnesses/x/main.ratio",
             "/work/app/.imperium/sub/../harnesses/x/main.ratio",
+            "/work/app/.claude/settings.json",
+            "C:/work/app/.Claude/Settings.local.json",
             "C:/work/app/.imperium/harnesses/x/main.ratio:stream",
         ] {
             assert!(project_extension_file(floored), "{floored}");

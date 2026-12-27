@@ -1907,6 +1907,16 @@ not run then, in the window or a frame). Every other mod keeps its sandboxed fra
 
 ## Permissions (implemented)
 
+Settings → Permissions has two tabs. **Rules** holds the user's `allow`, `ask` and `deny` rules as
+Claude Code strings, one per line, saved with `permissions.scoped_set`; a line that cannot be a rule
+is refused with the reason, and rules an older config left for review are listed until added to
+Allow. **Auto mode** holds the `permissions.auto.*` settings (version and classifier model) and
+*Recently blocked*: a session's refused calls, each approvable to run once. The auto-mode lists
+(`permissions.auto.allow`, `soft_deny`, `hard_deny`, `environment`) are edited in the configuration
+file: no daemon method returns them yet. The environment window also shows that environment's rules
+as text (the same draft as the editor, saved with the window) and its repository's rules, read-only,
+each with whether it applies or waits for trust.
+
 **Settings → Permissions** edits the global [path grants and rules](05-tools-and-isolation.md#permissions)
 (`permissions.get` / `permissions.set`, saved to `[permissions]` in the user config), and the
 **environment window** has a *Permissions* section with the same editor for that environment

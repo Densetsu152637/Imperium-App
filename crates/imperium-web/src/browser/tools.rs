@@ -8,16 +8,19 @@
 //! `browser_batch` and, where the session has a downloads folder, `browser_download`; and the
 //! handle a session holds on the daemon's [`BrowserService`], with the user's takeover.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use imperium_api::{
-    BrowserTabView, ContainedCall, ToolCheck, ToolContext, ToolEvent, ToolFuture, ToolProvider,
-    ToolSpec, parse_arguments,
+    BrowserTabView, ContainedCall, LiveCheck, SiteAnswer, SiteCheck, SiteVerdict, ToolCheck,
+    ToolContext, ToolEvent, ToolFuture, ToolProvider, ToolSpec, parse_arguments,
 };
+use imperium_policy::browser_sites::site_of;
 use imperium_policy::permissions::{CallKind, Target, safety_floor};
 use imperium_protocol::methods::BrowserAction;
+use imperium_protocol::methods::browser_sites::BrowserSiteDecision;
 use imperium_tools::plain_path;
 use serde::Deserialize;
 use serde_json::json;
@@ -29,6 +32,7 @@ use super::page_model::{self, Filter};
 use super::service::{BrowserConfig, BrowserService, ProfileMode};
 use super::session::{Browser, Reading};
 use super::shot;
+use super::sites::{SiteStore, Verdict};
 use super::{MAX_TABS, TabInfo, View};
 use crate::Web;
 use crate::tabs::one_line;
@@ -68,6 +72,10 @@ pub(crate) const BROWSER_TOOLS: [&str; 23] = [
 ];
 
 /// The tools that act on the page by input events.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn is_input(name: &str) -> bool {
     matches!(
         name,
@@ -130,6 +138,15 @@ pub struct BrowserSetup {
     /// The model `browser_find` falls back on when no element contains the query; without one
     /// the fallback is skipped and `browser_find` says to read the page.
     pub find_model: Option<Arc<dyn FindModel>>,
+    /// The per-site grants; without them (a session that is not the daemon's) navigation asks
+    /// by the allowed domains instead.
+    pub sites: Option<Arc<SiteStore>>,
+    /// `browser.blocked_sites`.
+    pub blocked_sites: Vec<String>,
+    /// The site the user just allowed once, until the next call binds it to its tab.
+    pub once_next: Arc<Mutex<Option<String>>>,
+    /// Tabs allowed once, each while it stays on that site.
+    pub once: Arc<Mutex<HashMap<String, String>>>,
 }
 
 /// What the agent's browser tools say while the user drives.
@@ -166,6 +183,10 @@ impl BrowserSetup {
             instance: Arc::default(),
             takeover: Arc::default(),
             find_model: None,
+            sites: None,
+            blocked_sites: Vec::new(),
+            once_next: Arc::default(),
+            once: Arc::default(),
         }
     }
 
@@ -181,6 +202,14 @@ impl BrowserSetup {
     pub fn private(program: PathBuf, root: PathBuf, headless: bool) -> Self {
         let service = BrowserService::new(BrowserConfig::new(program, root, headless));
         service.session("private", ProfileMode::Shared)
+    }
+
+    /// This handle, judging every site by `sites` and refusing `blocked_sites`.
+    #[must_use]
+    pub fn with_sites(mut self, sites: Arc<SiteStore>, blocked_sites: Vec<String>) -> Self {
+        self.sites = Some(sites);
+        self.blocked_sites = blocked_sites;
+        self
     }
 
     /// The running browser, started first if it is not yet.
@@ -461,6 +490,59 @@ impl BrowserTools {
         url.is_none_or(|url| !self.allows(url))
     }
 
+    /// The site `url` is on as this call would use it in tab `tab`; `None` off any site.
+    fn judge_site(&self, tab: Option<&str>, url: &str, write: bool) -> Option<SiteCheck> {
+        let sites = self.setup.sites.as_ref()?;
+        let pattern = site_of(url)?;
+        let once = tab.is_some_and(|tab| {
+            let mut once = lock(&self.setup.once);
+            // Leaving the site ends the allowance.
+            if once.get(tab).is_some_and(|site| *site != pattern) {
+                once.remove(tab);
+            }
+            once.contains_key(tab)
+        }) || lock(&self.setup.once_next).as_deref() == Some(&pattern);
+        let verdict = match sites.judge(url, write, &self.setup.blocked_sites) {
+            Verdict::Refuse(why) => SiteVerdict::Refused(why),
+            Verdict::Ask if !once => SiteVerdict::Ask,
+            Verdict::Ask | Verdict::Run => SiteVerdict::Granted,
+        };
+        Some(SiteCheck { pattern, verdict })
+    }
+
+    /// The tab a call without a navigation target acts on, and its URL.
+    async fn target_page(&self, tab: &str) -> Option<(String, String)> {
+        let mut guard = self.setup.instance.lock().await;
+        let browser = guard.as_mut()?;
+        let tab = tab.trim();
+        if tab.is_empty() {
+            browser.active_page().await.ok()
+        } else {
+            Some((tab.to_string(), browser.tab_url(tab)?))
+        }
+    }
+
+    /// Where a call goes: the URL it names, else its tab's page. A new tab is no tab yet.
+    async fn call_target(&self, name: &str, arguments: &str) -> Option<(Option<String>, String)> {
+        let args: BrowserArgs = parse_arguments(arguments).ok()?;
+        match name {
+            "browser_navigate" | "browser_tab_new" | "browser_open" => {
+                let url = args.url.trim();
+                if url.is_empty() || matches!(url.to_ascii_lowercase().as_str(), "back" | "forward")
+                {
+                    None
+                } else {
+                    Some((None, url.to_string()))
+                }
+            }
+            "browser_tabs" | "browser_close" | "browser_batch" | "browser_download" => None,
+            _ => {
+                let (tab, url) = self.target_page(&args.tab).await?;
+                Some((Some(tab), url))
+            }
+        }
+    }
+
     /// Drives the session's browser, starting it on first use. Each action is mirrored to
     /// clients as a browser view.
     async fn run_browser(
@@ -490,6 +572,28 @@ impl BrowserTools {
             return Err(USER_DRIVING.into());
         }
         let browser = setup.running(&mut guard).await?;
+        // A page may have moved since it was judged: never act on a refused one.
+        if !matches!(
+            name,
+            "browser_navigate"
+                | "browser_tab_new"
+                | "browser_open"
+                | "browser_tabs"
+                | "browser_close"
+        ) {
+            let url = if args.tab.trim().is_empty() {
+                browser.active_page().await.ok().map(|(_, url)| url)
+            } else {
+                browser.tab_url(args.tab.trim())
+            };
+            if let Some(SiteCheck {
+                verdict: SiteVerdict::Refused(why),
+                ..
+            }) = url.and_then(|url| self.judge_site(None, &url, false))
+            {
+                return Err(why);
+            }
+        }
         let result = match name {
             "browser_read_page" | "browser_find" | "browser_get_text" | "browser_read" => {
                 read_the_page(browser, name, &args, setup.find_model.as_ref()).await
@@ -531,6 +635,25 @@ impl BrowserTools {
         };
         let viewed = browser.view().await;
         browser.touch();
+        let once = lock(&setup.once_next).take();
+        let mut result = result;
+        if let Ok(view) = &viewed {
+            let site = site_of(&view.url);
+            if let Some(pattern) = once.filter(|pattern| site.as_ref() == Some(pattern)) {
+                lock(&setup.once).insert(view.tab.clone(), pattern);
+            } else {
+                lock(&setup.once)
+                    .retain(|tab, pattern| *tab != view.tab || site.as_ref() == Some(pattern));
+            }
+            // A redirect onto a refused site hands nothing of it to the agent.
+            if let Some(SiteCheck {
+                verdict: SiteVerdict::Refused(why),
+                ..
+            }) = self.judge_site(None, &view.url, false)
+            {
+                result = Err(why);
+            }
+        }
         if let Ok(view) = viewed {
             (context.emit)(ToolEvent::BrowserView {
                 url: view.url,
@@ -781,12 +904,78 @@ pub(crate) fn size_label(bytes: u64) -> String {
 }
 
 impl ToolProvider for BrowserTools {
+    fn site_gated(&self, name: &str) -> bool {
+        self.setup.sites.is_some() && name.starts_with("browser_")
+    }
+
+    fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        Box::pin(async move {
+            let mut check = self.check(name, arguments)?;
+            if !self.site_gated(name) {
+                return Ok(LiveCheck { check, site: None });
+            }
+            // A batch is asked about item by item; a download as before.
+            if name == "browser_batch" {
+                check.ask = false;
+                return Ok(LiveCheck { check, site: None });
+            }
+            let input: InputArgs = parse_arguments(arguments)?;
+            let write = is_input(name) && Action::parse(name, &input)?.asks();
+            let site = match self.call_target(name, arguments).await {
+                Some((tab, url)) => self.judge_site(tab.as_deref(), &url, write),
+                None => None,
+            };
+            // The grants replace the allowed domains: what is left to ask is a write (as
+            // before), a download, and a navigation whose destination is unknown.
+            let args: BrowserArgs = parse_arguments(arguments)?;
+            let unknown = name == "browser_navigate"
+                && matches!(
+                    args.url.trim().to_ascii_lowercase().as_str(),
+                    "back" | "forward"
+                );
+            check.ask = write || unknown || name == "browser_download";
+            Ok(LiveCheck { check, site })
+        })
+    }
+
+    fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
+        let Some(sites) = &self.setup.sites else {
+            return;
+        };
+        let decision = match answer {
+            SiteAnswer::AllowOnce => {
+                *lock(&self.setup.once_next) = Some(pattern.to_string());
+                return;
+            }
+            SiteAnswer::Always => BrowserSiteDecision::Always,
+            SiteAnswer::Never => BrowserSiteDecision::Deny,
+        };
+        // A grant that cannot be saved covers this call only.
+        if sites.record(pattern, decision).is_err() && answer == SiteAnswer::Always {
+            *lock(&self.setup.once_next) = Some(pattern.to_string());
+        }
+    }
+
+    fn batch_calls(&self, name: &str, arguments: &str) -> Option<Vec<(String, String)>> {
+        if name != "browser_batch" || !self.site_gated(name) {
+            return None;
+        }
+        let batch: BatchArgs = parse_arguments(arguments).ok()?;
+        Some(
+            batch
+                .actions
+                .iter()
+                .map(|item| (item.name.clone(), item.arguments()))
+                .collect(),
+        )
+    }
+
     /// A download and a batch are approved afresh every time: not covered by "allow for the
     /// session", allow rules, pre-approval or full mode (a deny rule or plan mode still refuses
     /// them). A download writes a file; a batch's actions differ from call to call, so allowing
     /// one batch must not let the next run unasked.
     fn always_asks(&self, name: &str) -> bool {
-        matches!(name, "browser_download" | "browser_batch")
+        name == "browser_download" || (name == "browser_batch" && self.setup.sites.is_none())
     }
 
     /// A batch's actions, so the permission rules judge each as a call of its own: a deny rule
@@ -1151,5 +1340,32 @@ mod notice_tests {
                 "{notice}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::*;
+
+    #[test]
+    fn allow_once_stays_with_its_tab_and_ends_on_leaving_the_site() {
+        let dir = std::env::temp_dir().join(format!("imp-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(SiteStore::new(dir.join("browser-sites.json")));
+        let setup = BrowserSetup::private("chrome".into(), "profile".into(), true)
+            .with_sites(store, Vec::new());
+        lock(&setup.once).insert("t1".into(), "a.test".into());
+        let tools = BrowserTools {
+            web: Web::new(None),
+            setup,
+            allow_domains: Vec::new(),
+            downloads: None,
+        };
+        let verdict =
+            |tab: &str, url: &str| tools.judge_site(Some(tab), url, true).unwrap().verdict;
+        assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Granted);
+        assert_eq!(verdict("t2", "https://a.test/x"), SiteVerdict::Ask);
+        assert_eq!(verdict("t1", "https://b.test/"), SiteVerdict::Ask);
+        assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Ask);
     }
 }

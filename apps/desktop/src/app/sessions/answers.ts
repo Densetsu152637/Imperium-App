@@ -1,6 +1,6 @@
 // On a server every answer goes to the connection that showed the request; on this computer's
 // daemon it goes on the app's own connection (`wideningCaller`).
-import type { PermissionDecision, PermissionRule } from "@imperium/protocol";
+import type { BrowserSiteChoice, PermissionDecision, PermissionRule } from "@imperium/protocol";
 import { markAnswered, markQuestionsAnswered, type DaemonClient, type SessionState } from "@imperium/client";
 
 import { isAttachedDaemon, wideningCaller } from "../../daemon/userCall";
@@ -26,13 +26,13 @@ function report(ctx: SessionCtx, client: DaemonClient, title: string, error: unk
 }
 
 /** Answers a permission request of the open session. */
-export const respond = (ctx: SessionCtx) => async (requestId: number, decision: PermissionDecision) => {
+export const respond = (ctx: SessionCtx) => async (requestId: number, decision: PermissionDecision, siteChoice?: BrowserSiteChoice) => {
   const { client, selected } = ctx;
   if (!client || !selected || !isAttachedDaemon(client)) return;
   // Denying grants nothing, so a recent switch from a mod does not hold it back.
   if (decision !== "deny" && modJustSwitched()) return;
   try {
-    await accepted(wideningCaller(client).call("session.respond", { session_id: selected, request_id: requestId, decision }));
+    await accepted(wideningCaller(client).call("session.respond", { session_id: selected, request_id: requestId, decision, ...(siteChoice ? { site_choice: siteChoice } : {}) }));
     mark(ctx, client, selected, (session) => markAnswered(session, requestId, decision));
   } catch (error) {
     report(ctx, client, "Could not send your answer", error);

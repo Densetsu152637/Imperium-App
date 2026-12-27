@@ -1,4 +1,4 @@
-//! `imperium permissions`: convert saved permission rules.
+//! `imperium permissions`: convert saved permission rules, and trust repositories' allow rules.
 
 use clap::Subcommand;
 
@@ -14,11 +14,29 @@ pub(crate) enum PermissionsCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(hide = true)]
+    /// Show a repository's allow rules and, once you agree, let them decide.
+    Trust {
+        /// The repository's folder (default: the current one).
+        folder: Option<String>,
+    },
+    #[command(hide = true)]
+    /// Stop trusting a repository's allow rules.
+    Revoke {
+        /// The repository's folder (default: the current one).
+        folder: Option<String>,
+    },
+    #[command(hide = true)]
+    /// List the repositories you trust.
+    List,
 }
 
 /// Runs one `imperium permissions` subcommand.
 pub(crate) fn run(command: PermissionsCommand) -> anyhow::Result<()> {
     match command {
         PermissionsCommand::Migrate { dry_run } => permissions::migrate(dry_run),
+        PermissionsCommand::Trust { folder } => permissions::trust(folder),
+        PermissionsCommand::Revoke { folder } => permissions::revoke(folder),
+        PermissionsCommand::List => permissions::list(),
     }
 }

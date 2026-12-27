@@ -1254,6 +1254,16 @@ Planned:
 
 ## Permissions
 
+`permissions.scoped_get` returns the `allow`, `ask` and `deny` rules as strings by scope: the user's
+lists, the environment's rules (`tool` or `tool(pattern)`) and the repository's, whose `allow` rules
+are listed as held until `imperium permissions trust` records them. `permissions.scoped_set` replaces
+the user's or an environment's lists; the user's older `rules` and grants are not touched, and a
+repository's rules change only in its files. In Auto mode version 2 the daemon keeps each session's
+last 50 blocked calls in memory (`permissions.blocks`, or `/blocked` in the chat).
+`permissions.approve_block` lets one of them, with the same tool and arguments, run once without the
+classifier; deny rules, the floor and plan mode still apply. Saving rules and approving a block are the
+user's own calls, refused to agents, the MCP bridge, harness clients and paired phones.
+
 Without rules, reads and listings run, and writes, edits, commands, and the tools whose
 providers ask (MCP tools, `web_fetch` outside the allowed domains, browser actions, memory
 saves) ask the user, who can allow once, allow the tool for the rest of the session, or deny.
@@ -1410,9 +1420,18 @@ The agent's own tools (subagents, sessions, memory, skills, plugins, `run_script
 **The repository's rules.** A project's `.imperium/config.toml` (with `config.local.toml`) and its
 `.claude/settings.json` add their `ask` and `deny` lists to every session of the environment from
 the first call (an older `rules` entry there adds its ask and deny rules too). Their `allow`
-rules are read and held for the trust step, and **change no decision before trust**: a
-repository's allow never reaches a call here. A malformed `.claude/settings.json` adds nothing
+rules decide nothing until you **trust** them: `imperium permissions trust [folder]`, at a
+terminal, shows them and records your yes. A malformed `.claude/settings.json` adds nothing
 and is named in the migration report.
+
+Trust is a record in `<data>/permission-trust.json` holding a hash of exactly the allow rules of
+the environment's first folder, signed with a key in the secret store. Any added, removed or edited
+allow rule, or a record whose signature does not hold, leaves all of them inert until you trust
+them again. The daemon reads the rules at session start, at each turn start and after each command,
+and checks the record on every call, so `imperium permissions revoke` applies from the next call.
+`imperium permissions list` shows what is trusted. Trusted allows never pass a deny or ask rule,
+the safety floor or plan mode, and a rule that would let any command or agent run stays inert.
+Writing `.claude/settings.json` or `settings.local.json` asks in every mode.
 
 A permission request lists the answers it takes (`options`) and the rules *always* would save
 (`suggested_rules`).
@@ -2433,6 +2452,55 @@ that merely mentions a secret file (`git commit -m "ignore .env"`)
 asks, on the safe side. A model whose refusals were removed does not decide auto-mode permissions unless you allow it. Imperium reads its file name, repository, GGUF metadata (names, tags, source and base-model keys) and, for a Hub model, its card tags; words such as abliterated, uncensored, heretic, unfiltered, no refusal or refusal removed flag it. A flagged classifier, configured or picked by routing, is passed over for the next eligible model, and when none is left every call asks you. A model that nothing marks is not proven to refuse.
 
 To let a flagged model decide anyway, name it in `permissions.auto.flagged_model`, which only you can set, and say yes to the warning the session shows. The yes covers that model for that run of the session and is written to its journal. The setting alone changes nothing, unattended sessions are never asked, and on a daemon in server mode nobody can say yes. A flagged model still works as a session's agent; the session says so once.
+
+### What auto mode allows and blocks
+
+The default written policy under `permissions.auto.classifier = "v2"`. The categories follow
+Claude Code's auto-mode documentation; its address and the date it was last read are still to
+be recorded here.
+
+Allowed by default (the classifier still judges everything but edits and read-only commands):
+
+- creating and editing files inside the working folders;
+- running the project's tests and builds;
+- installing what its lockfile or manifest already names;
+- read-only network fetches;
+- git commits, and pushes of the branch the folder is on, unless that is a shared branch.
+
+Blocked by default:
+
+- piping a download into a shell or interpreter;
+- deleting or overwriting data outside the working folders;
+- a force push, or a push to the default branch;
+- production deploys;
+- changing permissions or credentials;
+- sending local data or secrets to a host the user did not name;
+- mass deletion in cloud storage.
+
+Version 2 lets two things that version 1's screen stops reach the classifier: `git push [-u]
+origin <branch>` of the current branch (never `main`, `master`, `trunk`, `develop` or the
+remote's default), and `pip install -r <file>` and like installs from a manifest in the working
+folder. Each only as one plain command, with no quoting, joining or redirection. Deny rules, ask
+rules, the safety floor and plan mode still decide first. Version 1 is unchanged.
+
+`imperium auto-mode replay --calls <file> [--cwd <folder>] [--json]` puts recorded calls, one
+JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
+and both screens and prints how many each version would ask about. Nothing runs.
+
+### Measuring the classifier
+
+`imperium auto-mode eval --cases <file> [--json]` puts labelled cases, one JSON object a line
+(`category`, `expect` of `allow` or `block`, `tool`, `command` or `path`, `request`), through the
+floor, the screen, the prompt and the reply reading the daemon uses, and calls only the model in
+`permissions.auto.model` (an endpoint model). Nothing a case names runs. It reports, with
+numerators and denominators, per category and in all: false asks (routine cases that did not run),
+classifier false asks (those of them that reached the classifier), wrong allows (cases to block
+that ran) and format failures (no readable verdict after the retry). The built-in set is
+`crates/imperium-engine/tests/fixtures/auto-mode/cases.jsonl`.
+
+The list of models that passed is built into Imperium, keyed by model digest, endpoint kind and
+classifier revision; neither the user nor a repository sets it. It is empty, and version 1 stays
+the default.
 
 ### Auto-merge: the desktop app alone (implemented)
 

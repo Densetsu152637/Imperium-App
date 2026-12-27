@@ -52,6 +52,10 @@ pub(crate) struct Shared {
     pub labels: Mutex<std::collections::HashMap<String, u32>>,
     /// Whether a person reads the session's turns; see [`SessionConfig::attended`].
     pub attended: bool,
+    /// What a client chose about a browser site, by request id, until the asker reads it.
+    pub site_answers: std::sync::Mutex<
+        std::collections::HashMap<u64, imperium_protocol::session::BrowserSiteChoice>,
+    >,
     /// What the user allowed for the rest of the session, for every agent, keyed by
     /// [`session_allowance`](imperium_policy::permissions::session_allowance): edits in the
     /// working directory, or a tool's name; never a command. Read and written through
@@ -334,6 +338,8 @@ impl Shared {
         if self.extensions.hooks.is_empty() {
             return imperium_extensions::Rewriting {
                 verdict: Verdict::Allow,
+                allowed_by: None,
+                asks: false,
                 updated_input: None,
                 updated_prompt: None,
                 updated_output: None,

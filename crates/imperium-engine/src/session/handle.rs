@@ -594,6 +594,28 @@ impl Session {
         self.workspace.processes().stop_all_now();
     }
 
+    /// The calls auto mode blocked in this session, newest first. Kept in memory only.
+    pub fn blocked_calls(&self) -> Vec<imperium_protocol::permissions::BlockedCall> {
+        self.shared.0.get().map_or_else(Vec::new, |shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .blocked_calls()
+        })
+    }
+
+    /// Lets one blocked call run once. The user's own call: whoever serves it checks that.
+    pub fn approve_block(&self, id: &str) -> bool {
+        self.shared.0.get().is_some_and(|shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .approve_block(id)
+        })
+    }
+
     /// How the session's calls are approved beside the rules.
     pub fn permission_mode(&self) -> PermissionMode {
         self.workspace.permissions().stored_mode()
@@ -934,6 +956,22 @@ impl Session {
             .get()
             .ok_or("the session is still starting; try again in a moment")?;
         crate::agent::cancel_subagent(shared, agent_id)
+    }
+
+    /// Notes what a client chose about the site of request `request_id`; call it before
+    /// [`Session::respond`].
+    pub fn note_site_choice(
+        &self,
+        request_id: u64,
+        choice: imperium_protocol::session::BrowserSiteChoice,
+    ) {
+        if let Some(shared) = self.shared.0.get() {
+            shared
+                .site_answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(request_id, choice);
+        }
     }
 
     /// Answers a permission request. Answers to unknown or already-answered requests are

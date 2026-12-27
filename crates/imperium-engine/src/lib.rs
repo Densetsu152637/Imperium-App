@@ -68,6 +68,10 @@ pub mod turn_changes;
 mod turn_message;
 
 pub use agent::FLAGGED_CLASSIFIER_REQUEST;
+pub use agent::{
+    CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
+    ask_eval_model, evaluate_auto_mode, parse_eval_cases,
+};
 pub use agents::agents_dir;
 pub use branch::{BranchPlan, mark_turn, plan_branch, plan_branch_at_end, turns_path};
 pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
