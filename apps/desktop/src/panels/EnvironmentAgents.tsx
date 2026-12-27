@@ -12,7 +12,7 @@ import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { Row } from "../components/SettingsRow";
 import type { DaemonClient, SessionState } from "@imperium/client";
-import { draftOfPermissions } from "../sessions/agents";
+import { agentDraftOf } from "../sessions/agentForm";
 import { AgentForm } from "./agents/AgentForm";
 import { AgentPage } from "./agents/AgentPage";
 import { AgentList } from "./agents/AgentList";
@@ -73,6 +73,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
         models={choices}
         modelMarks={modelMarks}
         environmentId={environment.id}
+        folders={environment.folders}
         client={client}
         disabled={disabled}
         onSave={() => void save()}
@@ -93,8 +94,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
         disabled={disabled}
         onBack={() => setShown(null)}
         onEdit={() => {
-          const access = draftOfPermissions(page.permissions);
-          open({ id: page.id, name: page.name, role: page.role, model: page.model ?? "", access, initial: access });
+          open(agentDraftOf(page));
         }}
         onOpenSession={onOpenSession}
       />

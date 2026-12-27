@@ -15,7 +15,8 @@ import type {
   SessionListResult,
 } from "@imperium/protocol";
 
-import { type PermissionDraft, agentDraftDirty, nameProblem, nameTaken, notStartedNotice, openSuggestions, permissionsChanged, permissionsOfDraft } from "../../sessions/agents";
+import { agentDraftDirty, notStartedNotice, openSuggestions } from "../../sessions/agents";
+import { type AgentDraft, saveAgentDraft } from "../../sessions/agentForm";
 import { callGated, wideningCaller } from "../../daemon/userCall";
 import { statusOfNotification } from "../../sessions/agentPage";
 import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel";
@@ -23,16 +24,7 @@ import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The agent form's content. */
-export type Draft = {
-  id: string | null;
-  name: string;
-  role: string;
-  /** The chosen model; "" for the default. */
-  model: string;
-  access: PermissionDraft;
-  /** The permissions the form opened with: they are sent only when the user changed them. */
-  initial: PermissionDraft;
-};
+export type Draft = AgentDraft;
 
 /** The section's state; reports to the window when the form opens, changes or closes. */
 export function useAgentState(environment: EnvironmentInfo | null, onDraftChange?: (state: { open: boolean; dirty: boolean }) => void) {
@@ -182,50 +174,23 @@ export function useAgentActions(client: DaemonClient | null, environment: Enviro
   };
 
   const save = async () => {
-    if (!draft) return;
-    // Only spaces at the edges are dropped: a separator or a control there is refused, as the
-    // daemon refuses it, not quietly trimmed.
-    const name = draft.name.replace(/^ +| +$/g, "");
-    const problem = nameProblem(name);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    if (nameTaken(agents, name, draft.id ?? undefined)) {
-      setError(`This environment already has an agent named “${name}”.`);
-      return;
-    }
+    if (!draft || !client || !environment) return;
     setNotice(null);
-    const permissions = permissionsChanged(draft.initial, draft.access) ? permissionsOfDraft(draft.access) : undefined;
-    // Sent only when changed: "" goes back to the default model.
-    const saved = agents.find((agent) => agent.id === draft.id)?.model ?? "";
-    const model = draft.model === saved ? undefined : draft.model;
-    const outcome: { created: EnvironmentAgentCreated | null; saved: boolean } = { created: null, saved: false };
-    const done = await run(async (c, environment_id) => {
-      if (draft.id === null) {
-        outcome.created = await wideningCaller(c).call<EnvironmentAgentCreated>("environments.agent_create", {
-          environment_id,
-          name,
-          role: draft.role.trim(),
-          permissions,
-          model,
-        });
-      } else {
-        outcome.created = await wideningCaller(c).call<EnvironmentAgentCreated>("environments.agent_update", {
-          environment_id,
-          agent_id: draft.id,
-          name,
-          role: draft.role.trim(),
-          permissions,
-          model,
-        });
-        outcome.saved = true;
-      }
-    });
-    if (done) {
-      setDraft(null);
-      setNotice(notStartedNotice(outcome.created, outcome.saved ? "was saved" : "was added"));
-    }
+    setError(null);
+    setBusy(true);
+    const editing = draft.id !== null;
+    // A failed save keeps the form and its values, with the error shown.
+    await saveAgentDraft(
+      draft,
+      agents,
+      (method, params) => wideningCaller(client).call<EnvironmentAgentCreated>(method, { environment_id: environment.id, ...params }),
+      (saved) => {
+        setDraft(null);
+        setNotice(notStartedNotice(saved, editing ? "was saved" : "was added"));
+      },
+      setError,
+    );
+    setBusy(false);
   };
 
   const remove = async (agent: EnvironmentAgent) => {

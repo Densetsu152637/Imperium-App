@@ -185,13 +185,40 @@ export const permissionsChanged = (initial: PermissionDraft, current: Permission
  * typed or any permission changed; for an existing one, a name, role, model or permission that differs.
  */
 export function agentDraftDirty(
-  draft: { name: string; role: string; model?: string; access: PermissionDraft; initial: PermissionDraft },
-  saved: { name: string; role: string; model?: string } | null,
+  draft: {
+    name: string;
+    role: string;
+    model?: string;
+    access: PermissionDraft;
+    initial: PermissionDraft;
+    initiative?: Initiative;
+    mode?: string;
+    effort?: string;
+    expiry?: string;
+    firstTask?: string;
+  },
+  saved: {
+    name: string;
+    role: string;
+    model?: string;
+    initiative?: Initiative;
+    permission_mode?: string;
+    effort?: string;
+    request_expiry_minutes?: number;
+  } | null,
 ): boolean {
   const permissions = permissionsChanged(draft.initial, draft.access);
   const model = draft.model ?? "";
-  if (saved === null) return permissions || model !== "" || draft.name.trim() !== "" || draft.role.trim() !== "";
-  return permissions || model !== (saved.model ?? "") || draft.name !== saved.name || draft.role !== saved.role;
+  const expiry = saved?.request_expiry_minutes ? String(saved.request_expiry_minutes) : "";
+  const settings =
+    (draft.initiative ?? "off") !== (saved?.initiative ?? "off") ||
+    (draft.mode ?? "") !== (saved?.permission_mode ?? "") ||
+    (draft.effort ?? "") !== (saved?.effort ?? "") ||
+    (draft.expiry ?? "").trim() !== expiry;
+  if (saved === null) {
+    return permissions || settings || model !== "" || [draft.name, draft.role, draft.firstTask ?? ""].some((text) => text.trim() !== "");
+  }
+  return permissions || settings || model !== (saved.model ?? "") || draft.name !== saved.name || draft.role !== saved.role;
 }
 
 /** The badge on an agent's row for suggestions waiting for the user; null when none. */

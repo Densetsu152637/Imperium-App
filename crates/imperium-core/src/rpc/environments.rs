@@ -707,9 +707,13 @@ fn keep_first_task(state: &DaemonState, agent_id: &str, task: &str) -> Result<()
 /// when the daemon cannot tell (another runtime than this machine).
 fn with_missing_folders(state: &DaemonState, environment_id: &str, mut listed: Value) -> Value {
     let env = state.environments().get(environment_id);
-    if let Some(env) =
-        env.filter(|env| env.runtime == imperium_protocol::methods::EnvironmentRuntime::Local)
-    {
+    let local = |env: &imperium_protocol::methods::EnvironmentInfo| {
+        matches!(
+            env.runtime,
+            imperium_protocol::methods::EnvironmentRuntime::Local
+        )
+    };
+    if let Some(env) = env.filter(local) {
         let missing: Vec<&String> = env
             .folders
             .iter()

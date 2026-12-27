@@ -43,7 +43,12 @@ const defaultLabel = (choices: AgentModels): string => {
 export function agentModelOptions(choices: AgentModels, value: string, marks?: ModelMarks): SelectOption[] {
   const current = agentModelSpec(choices, value) || null;
   return [
-    { value: "", label: defaultLabel(choices), description: "Follows the default model setting" },
+    {
+      value: "",
+      label: defaultLabel(choices),
+      description:
+        "A new agent starts on the default model. A running conversation keeps its model; if that one is removed, the default takes over only when both are local or both hosted.",
+    },
     ...modelOptions(choices.models, choices.local, current, marks),
   ];
 }

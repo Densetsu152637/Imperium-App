@@ -86,10 +86,13 @@ test("a server's persistent agents are added, changed and started from their sug
   await expect.poll(() => relayed(native, "environments.agent_update")).toEqual([expect.objectContaining({ agent_id: "agent-1", role: "Review open designs" })]);
 
   await dialog.getByRole("button", { name: "Edit Planner" }).click();
-  const initiative = dialog.getByRole("region", { name: "Initiative of Planner" });
-  await choose(page, initiative, "Mode", /^Off/);
+  await choose(page, dialog, "Initiative", /^Off/);
+  expect(relayed(native, "environments.agent_update")).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Save agent" }).click();
   await expect.poll(() => relayed(native, "environments.agent_update")).toHaveLength(2);
-  expect(relayed(native, "environments.agent_update")[1]).toEqual({ environment_id: "env-demo", agent_id: "agent-1", initiative: "off" });
+  expect(relayed(native, "environments.agent_update")[1]).toEqual(expect.objectContaining({ agent_id: "agent-1", initiative: "off" }));
+  await dialog.getByRole("button", { name: "Edit Planner" }).click();
+  const initiative = dialog.getByRole("region", { name: "Initiative of Planner" });
   await initiative.getByRole("list", { name: "Suggestions from Planner" }).getByRole("button", { name: "Start" }).click();
   await expect.poll(() => relayed(native, "initiative.start")).toEqual([{ environment_id: "env-demo", agent_id: "agent-1", suggestion_id: "w1" }]);
   expectOnlyRelayed(daemon, native, ["environments.agent_create", "environments.agent_update", "initiative.start"]);

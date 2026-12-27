@@ -6,7 +6,8 @@ import type { EnvironmentAgent, PersistentAgentStatus } from "@imperium/protocol
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { IconButton } from "../../components/IconButton";
 import { Row } from "../../components/SettingsRow";
-import { describePermissions, draftOfPermissions, suggestionsLabel } from "../../sessions/agents";
+import { describePermissions, suggestionsLabel } from "../../sessions/agents";
+import { agentDraftOf } from "../../sessions/agentForm";
 import { type AgentModels, AgentModelBadge } from "./AgentModel";
 import type { Draft } from "./agentHooks";
 import { AgentStatusDisplay } from "./AgentStatusDisplay";
@@ -82,14 +83,7 @@ export function AgentRow({ agent, models, suggestions, deleting, busy, disabled,
             tooltip="Rename, or change the role, permissions or initiative"
             disabled={disabled || busy}
             onClick={() =>
-              onEdit({
-                id: agent.id,
-                name: agent.name,
-                role: agent.role,
-                model: agent.model ?? "",
-                access: draftOfPermissions(agent.permissions),
-                initial: draftOfPermissions(agent.permissions),
-              })
+              onEdit(agentDraftOf(agent))
             }
           />
           <IconButton
@@ -135,14 +129,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
         <button
           type="button"
           onClick={() =>
-            onOpen({
-              id: null,
-              name: "",
-              role: "",
-              model: "",
-              access: draftOfPermissions(undefined),
-              initial: draftOfPermissions(undefined),
-            })
+            onOpen(agentDraftOf(null))
           }
           disabled={disabled || busy}
           title="Add a persistent agent"
