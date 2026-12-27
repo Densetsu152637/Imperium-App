@@ -1061,3 +1061,41 @@ async fn a_bundle_is_open_to_a_token_holder_on_a_server() {
         assert_admitted(&admitted, method);
     }
 }
+
+/// What `imperium env agent` widens with is refused to an agent's shell (PERSIST-28); `pause` is
+/// open (above).
+#[tokio::test]
+async fn the_cli_agent_changes_that_widen_are_the_users() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let id = new_environment(&mut mine, folder.path()).await;
+    let agent = call(
+        &mut mine,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Helper"}),
+    )
+    .await
+    .expect("the user adds an agent");
+    let which = json!({"environment_id": id, "agent_id": agent["id"]});
+
+    for (method, params) in [
+        (
+            "environments.agent_update",
+            json!({"environment_id": id, "agent_id": agent["id"], "permission_mode": "full"}),
+        ),
+        (
+            "environments.agent_note_write",
+            json!({"environment_id": id, "agent_id": agent["id"], "text": "x"}),
+        ),
+        ("environments.agent_notes_clear", which.clone()),
+    ] {
+        let refused = call(&mut other(&daemon), method, params).await;
+        assert_refused(&refused, method);
+    }
+    if let Some(session_id) = agent["session_id"].as_str() {
+        let send = json!({"session_id": session_id, "text": "do it"});
+        let refused = call(&mut other(&daemon), "session.send", send).await;
+        assert_refused(&refused, "session.send");
+    }
+}
