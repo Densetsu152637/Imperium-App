@@ -42,7 +42,10 @@ impl Agent {
     ) -> TurnOutcome {
         // Taken before anything can end the turn, so that no later turn resumes it.
         let resume = self.ratio_resume.take().filter(|_| sub.is_none());
-        let resumable = attachments.is_empty() && context.is_none();
+        // Nor a turn under a cap a restart would lift: it is run again without it.
+        let permissions = self.workspace.permissions();
+        let capped_turn = permissions.is_capped() && !permissions.is_standing();
+        let resumable = attachments.is_empty() && context.is_none() && !capped_turn;
         let shown = self.shown.take().unwrap_or_else(|| text.clone());
         self.note_user_request(&text);
         let rendered = self.render_attachments(&attachments).await;
