@@ -63,6 +63,18 @@ impl Default for MediaSidecarSettings {
     }
 }
 
+impl MediaSettings {
+    /// Forgets a `[media.image]` with the `sidecar` backend, which makes no images: a file that
+    /// holds it costs image generation, not the daemon's start. Returns the warning, if any.
+    pub(crate) fn drop_unsupported_image(&mut self) -> Option<String> {
+        self.image.take_if(|image| image.backend == "sidecar")?;
+        Some(
+            "ignored [media.image]: the sidecar backend makes no images; use openai or comfyui"
+                .to_string(),
+        )
+    }
+}
+
 /// Image generation through an `[endpoints]` entry's OpenAI-compatible images API, or ComfyUI.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ImageSettings {

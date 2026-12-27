@@ -89,7 +89,9 @@ fn explain(key: &str, project: Option<PathBuf>) -> anyhow::Result<()> {
             println!("project file refused: {line}");
         }
     }
-    if let Some(team) = imperium_config::team_explain(paths.config_dir(), &config.settings()?, key)
+    // `explain` is how a refused setting is traced, so it answers when the settings are invalid too.
+    if let Ok(settings) = config.settings()
+        && let Some(team) = imperium_config::team_explain(paths.config_dir(), &settings, key)
     {
         println!("{team}");
         if config.explain(key).is_none() {

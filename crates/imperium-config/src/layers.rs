@@ -296,6 +296,13 @@ impl Config {
         settings.drop_foreign_secret_references()
     }
 
+    /// The warning for a `[media.image]` that [`Self::settings`] ignores.
+    fn media_warning(&self) -> Option<String> {
+        let settings: Settings = Value::Table(self.merged.clone()).try_into().ok()?;
+        let mut media = settings.media;
+        media.drop_unsupported_image()
+    }
+
     /// What [`Self::settings`] ignores in the worktree settings because a value would be
     /// refused (see `WorktreeSettings::drop_invalid`), one line per value. Empty when the
     /// settings do not parse.
@@ -348,6 +355,7 @@ impl Config {
         if !strict {
             let _ = settings.sessions.drop_invalid_worktree_dir();
             let _ = settings.worktrees.drop_invalid();
+            let _ = settings.media.drop_unsupported_image();
         }
         // `isolation.tier` unset anywhere: the daemon resolves the default by probing the OS tier.
         settings.isolation.tier_unset = !self
@@ -643,6 +651,7 @@ pub fn load(
     warnings.extend(config.secret_reference_warnings());
     warnings.extend(config.worktree_warnings());
     warnings.extend(config.superseded_worktree_warnings());
+    warnings.extend(config.media_warning());
     config.warnings = warnings;
     Ok(config)
 }
@@ -1689,6 +1698,42 @@ restore_profile = 2
 
     fn worktree_settings(toml: &str) -> Result<Settings, ConfigError> {
         Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), toml)]).settings()
+    }
+
+    /// Releases before the check built no generator for this backend and started, so a file
+    /// that holds it must keep starting; writing it is still refused.
+    #[test]
+    fn a_sidecar_image_backend_is_ignored_on_load_and_refused_on_write() {
+        let toml = "[media.image]\nbackend = \"sidecar\"";
+        let config =
+            Config::from_layers([Layer::defaults(), layer(Source::User("u".into()), toml)]);
+        assert!(config.settings().unwrap().media.image.is_none());
+        let warning = config.media_warning().unwrap();
+        assert!(warning.contains("media.image"), "{warning}");
+        let error = worktree_strict(toml).unwrap_err().to_string();
+        assert!(error.contains("not supported"), "{error}");
+    }
+
+    /// The server's model services hand the daemon their endpoints through the environment. The
+    /// daemon must start with them: it refuses the names it reserves for its own runtimes.
+    #[test]
+    fn the_server_compose_overrides_give_settings_the_daemon_accepts() {
+        for file in [
+            include_str!("../../../deploy/server/docker-compose.llamacpp.yml"),
+            include_str!("../../../deploy/server/docker-compose.vllm.yml"),
+        ] {
+            let variables: Vec<(String, String)> = file
+                .lines()
+                .filter_map(|line| line.trim().split_once(": "))
+                .filter(|(name, _)| name.starts_with("IMPERIUM_"))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            assert!(!variables.is_empty());
+            let mut layers = vec![Layer::defaults()];
+            layers.extend(Layer::from_env(variables));
+            let settings = Config::from_layers(layers).settings().unwrap();
+            assert!(!settings.endpoints.is_empty());
+        }
     }
 
     #[test]

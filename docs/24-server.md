@@ -121,6 +121,10 @@ LLAMACPP_MODEL=model.gguf docker compose -f docker-compose.yml -f docker-compose
 VLLM_MODEL=model-folder docker compose -f docker-compose.yml -f docker-compose.vllm.yml up -d
 ```
 
+The daemon reaches these services as the endpoints `llama_server` and `vllm_server`, so a model is
+named `llama_server:<model>` or `vllm_server:<model>`. The names `llamacpp`, `vllm` and `ncm` are
+reserved for models the daemon runs itself.
+
 `GPU_COUNT` (default 1) sets how many GPUs a service gets, and `VLLM_SHM_SIZE` (default `8gb`)
 vLLM's shared memory. `docker-compose.gpu.yml` instead gives the daemon's own container a GPU, for
 runtimes the daemon starts itself; it is not verified in CI.

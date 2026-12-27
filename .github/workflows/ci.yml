@@ -517,7 +517,7 @@ jobs:
           # Compose interpolates every file on each command, `down` included: export it for both.
           export LLAMACPP_MODEL=model.gguf
           docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml \
-            run --rm --no-deps imperium imperium config explain endpoints.llamacpp.base_url | tee /tmp/explain
+            run --rm --no-deps imperium imperium config explain endpoints.llama_server.base_url | tee /tmp/explain
           grep -q 'http://llamacpp:8080/v1' /tmp/explain
           docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml down --volumes --remove-orphans
       # The image built above, started as an operator starts it: the same smoke test a release runs

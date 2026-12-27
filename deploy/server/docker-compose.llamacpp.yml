@@ -1,5 +1,6 @@
 # A llama.cpp server for one model, as its own service beside the daemon (the GPU is the service's,
-# not the daemon's). The daemon reaches it as the endpoint `llamacpp`; the service has no published
+# not the daemon's). The daemon reaches it as the endpoint `llama_server` (`llamacpp` is reserved for the
+# models the daemon runs itself); the service has no published
 # port and no Docker socket. Name the GGUF file under the imperium-models volume:
 #   LLAMACPP_MODEL=qwen3-8b-q4_k_m.gguf docker compose -f docker-compose.yml -f docker-compose.llamacpp.yml up -d
 # Needs the NVIDIA Container Toolkit. Not run in CI (no GPU there): CI renders this file and runs
@@ -36,7 +37,7 @@ services:
   imperium:
     networks: [default, models]
     environment:
-      IMPERIUM_ENDPOINTS__LLAMACPP__BASE_URL: http://llamacpp:8080/v1
+      IMPERIUM_ENDPOINTS__LLAMA_SERVER__BASE_URL: http://llamacpp:8080/v1
 
 networks:
   # Shared only by the daemon and the model services, with no route out.
