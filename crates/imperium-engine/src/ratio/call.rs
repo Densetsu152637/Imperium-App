@@ -49,6 +49,11 @@ impl TurnRequests {
         )
     }
 
+    /// How many summary calls the turn has left.
+    pub(super) fn summaries_left(&self) -> u32 {
+        ladder::MAX_SUMMARY_CALLS.saturating_sub(self.summaries.load(Ordering::SeqCst))
+    }
+
     pub(super) fn summary_asked(&self) {
         self.summaries.fetch_add(1, Ordering::SeqCst);
     }

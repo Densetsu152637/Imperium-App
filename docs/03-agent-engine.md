@@ -1673,6 +1673,14 @@ when the session's model cannot reason. The desktop has a model picker, and an e
 beside it for models that can reason, in the session footer
 ([07](07-desktop-ui.md#environments-and-sessions-implemented)).
 
+**Summary requests.** A summary is asked in parts, each sized to the window of the model that
+reads it and each carrying the summary so far: at most the summary calls the turn has left (six
+for `/compact` and a model switch). Tool results and long messages are cut harder until the
+transcript fits. An empty reply is asked again once, counted as a call. The transcript is data:
+role headings and closing tags inside messages are escaped, and the summariser is told that a
+summary never carries approvals and must keep the user's restrictions. The stored block says a
+model wrote it; blocks written by earlier releases still read.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they

@@ -40,7 +40,7 @@ impl Agent {
     /// need no model ([`Self::fit_without_model`]). A failure is a notice, and old tool results
     /// give way instead. When it is skipped because the
     /// system prompt, tools, and current task alone take most of the trigger, one notice says
-    /// so, once for the agent's lifetime (`compact_skip_noticed`), not once per turn. Right after
+    /// so, once until compacting can help again (`compact_skip_noticed`), not once per turn. Right after
     /// a required reference was loaded it waits for one more call while the conversation is
     /// within its budget: leaving the reference out again before the write it was loaded for
     /// would hold that write for good.
@@ -113,6 +113,8 @@ impl Agent {
             }
             return;
         }
+        // The next time it would not help is told again.
+        self.compact_skip_noticed = false;
         if !compact::ladder::may_summarise(
             self.summary_calls.load(Ordering::SeqCst),
             self.summary_failures,
