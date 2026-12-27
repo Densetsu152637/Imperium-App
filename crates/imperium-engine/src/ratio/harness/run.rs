@@ -279,6 +279,7 @@ fn finish_turn(
         },
         appended,
         context_blocked: host.context_blocked(),
+        model_calls: host.model_calls(),
     }
 }
 
@@ -454,6 +455,7 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
                 usage: Usage::default(),
                 appended: false,
                 context_blocked: false,
+                model_calls: 0,
             };
         }
     };

@@ -706,6 +706,11 @@ impl RatioHost {
         self.requests.blocked()
     }
 
+    /// The `model.chat` requests of this turn.
+    pub(crate) fn model_calls(&self) -> u32 {
+        self.requests.made()
+    }
+
     /// A new turn: a fresh seed from the operating system's generator.
     pub fn new_turn(&self) {
         *lock(&self.seed) = fresh_seed();

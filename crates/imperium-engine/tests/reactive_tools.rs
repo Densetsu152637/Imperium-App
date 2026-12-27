@@ -1259,25 +1259,31 @@ async fn subagents_get_the_loaders_of_their_own_universe() {
 
 #[tokio::test]
 async fn a_catalog_of_fewer_than_three_deferred_tools_gets_no_loader() {
-    // Under a local-files-only profile a subagent has the file tools and `update_plan`: one
-    // deferred tool, so it is offered everything. The root still has plenty to defer.
+    // A named agent whose file lists one core tool and two deferred ones: one deferred tool
+    // short of a loader being worth it, so it is offered everything. The root still has plenty
+    // to defer.
+    let file = "---\nname: planner\ndescription: Plans.\n\
+                tools: read_file, update_plan, diagnostics\n---\nPlan.\n";
     let root = vec![
         Some((
             "call_tool",
-            json!({"name": "spawn_agent", "arguments": {"brief": "look"}}),
+            json!({"name": "spawn_agent", "arguments": {"brief": "look", "agent": "planner"}}),
         )),
         Some(("call_tool", json!({"name": "await_tasks", "arguments": {}}))),
         None,
     ];
     let mut setup = options(HarnessMode::On, root);
     setup.profile = locked();
+    setup.agents = vec![("planner.md", file.to_string())];
     let setup = start(setup).await;
     turn(&setup.session, "delegate").await;
     let seen = setup.seen.lock().unwrap().clone();
     let root_first = seen.iter().find(|request| !request.subagent).unwrap();
     assert!(root_first.offers("tool_search") && !root_first.offers("update_plan"));
     let sub = seen.iter().find(|request| request.subagent).unwrap();
-    assert!(sub.offers("update_plan"), "{:?}", sub.names);
+    let mut offered = sub.names.clone();
+    offered.sort();
+    assert_eq!(offered, ["diagnostics", "read_file", "update_plan"]);
     assert!(
         !sub.offers("tool_search") && !sub.offers("call_tool"),
         "{:?}",

@@ -319,20 +319,43 @@ async fn environment_memory_is_edited_and_forgotten_keeping_the_rest() {
          ## ci\n_CI notes (project)_\n\nRuns on Linux.\n",
     )
     .unwrap();
-    let steps = vec![
-        (
-            "memory_edit",
-            json!({"name": "db", "old_string": "Monday", "new_string": "Sunday"}),
-        ),
-        (
-            "memory_forget",
-            json!({"name": "ci", "scope": "environment"}),
-        ),
-    ];
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let url = model(steps, Arc::clone(&requests)).await;
+    let steps = || {
+        vec![
+            (
+                "memory_edit",
+                json!({"name": "db", "old_string": "Monday", "new_string": "Sunday"}),
+            ),
+            (
+                "memory_forget",
+                json!({"name": "ci", "scope": "environment"}),
+            ),
+        ]
+    };
+    let asked = |events: &[SessionEvent]| {
+        events
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::PermissionRequested { .. }))
+            .count()
+    };
+    // Both memories are confirmed (no field), so even `auto` asks before changing them, and a
+    // No leaves the file as it was.
+    let before = std::fs::read_to_string(&file).unwrap();
+    let url = model(steps(), Default::default()).await;
     let session = start(&url, dir.path(), Some(&file), WritePolicy::Auto);
     let events = turn(&session, PermissionDecision::Deny).await;
+    assert_eq!(asked(&events), 2);
+    for tool in ["memory_edit", "memory_forget"] {
+        let result = &finished(&events, tool)[0];
+        assert!(!result.0 && result.1.contains("declined"), "{result:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    drop(session);
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let url = model(steps(), Arc::clone(&requests)).await;
+    let session = start(&url, dir.path(), Some(&file), WritePolicy::Auto);
+    let events = turn(&session, PermissionDecision::Allow).await;
+    assert_eq!(asked(&events), 2);
     assert!(finished(&events, "memory_edit")[0].0);
     assert!(finished(&events, "memory_forget")[0].0);
     let text = std::fs::read_to_string(&file).unwrap();

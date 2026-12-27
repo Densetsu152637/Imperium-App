@@ -1480,13 +1480,16 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
         .iter()
         .map(|line| line[2..].split(':').next().unwrap().to_string())
         .collect();
-    // Every request of the run carries the same list, and the searched schema is in the
-    // conversation instead.
-    assert!(
-        requests
-            .iter()
-            .all(|request| tools_text(request) == tools_text(&requests[0]))
+    // The searched tool joins the list mid-turn, after the loaders, and nothing before it
+    // changes; the list then stays as it is. Its schema is in the conversation too.
+    let mut grown = expected.clone();
+    grown.push("update_plan".to_string());
+    assert_eq!(offered(&requests[1]), grown);
+    assert_eq!(
+        requests[1]["tools"].as_array().unwrap()[..expected.len()],
+        tools[..]
     );
+    assert_eq!(tools_text(&requests[2]), tools_text(&requests[1]));
     let found = last_result(&requests[1]);
     assert!(
         found.contains("\"update_plan\"") && found.contains("\"parameters\""),
@@ -1520,10 +1523,13 @@ async fn reactive_loading_sends_fewer_schemas_and_reaches_tools_on_demand() {
             .unwrap()
             .starts_with("sha256:")
     );
-    assert_eq!(loading["tool_list_changes"], 0);
+    // The one change is the searched tool joining the list.
+    assert_eq!(loading["tool_list_changes"], 1);
+    let grown_bytes = tools_text(&requests[1]).len();
+    assert!(grown_bytes > first_bytes);
     assert_eq!(
         loading["tool_bytes_by_call"],
-        json!([first_bytes, first_bytes, first_bytes])
+        json!([first_bytes, grown_bytes, grown_bytes])
     );
 
     // The same task with loading off: the whole list, and a list the size of today's.

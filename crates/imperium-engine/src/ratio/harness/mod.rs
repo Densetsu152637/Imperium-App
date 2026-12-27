@@ -128,6 +128,8 @@ pub(crate) struct HarnessRun {
     pub(crate) appended: bool,
     /// Whether a model call was not sent because its conversation does not fit the window.
     pub(crate) context_blocked: bool,
+    /// The turn's `model.chat` requests.
+    pub(crate) model_calls: u32,
 }
 
 /// Told how each turn of a session's harness ended.
