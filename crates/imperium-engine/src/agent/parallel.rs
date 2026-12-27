@@ -16,7 +16,8 @@
 //! dropped, and dropping a `glob` or `grep` also ends its walk on the blocking pool.
 //!
 //! A call is run ahead only when nothing in `run_tool` could stop or change it: it is a built-in
-//! file read ([`Invocation::is_file_read`]) or a provider tool that opted in with
+//! file read ([`Invocation::is_file_read`]), a foreground command of the read-only command set,
+//! a memory read, or a provider tool that opted in with
 //! [`ToolProvider::read_only`] (never by default), the permission judge lets it run without asking, no
 //! `tool.before` or `tool.after` hook applies to it, and none of the refusals `run_tool_once`
 //! checks first (a fork's, a launcher's, the agent's tool list and permission profile, a variant's
@@ -39,16 +40,20 @@ const MOST_PARALLEL_READS: usize = 8;
 /// [`authority::call`].
 pub(super) type ReadOutput = (Result<ToolOutput, String>, Duration);
 
-/// What a run ahead executes: a built-in file read, or a read-only provider tool's call.
+/// What a run ahead executes: a built-in file read or read-only command, a read-only provider
+/// tool's call, or a memory read (`private_withheld` is what it was read under).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Ran {
     File(Invocation),
     Provider { name: String, arguments: String },
+    Memory { name: String, arguments: String },
 }
 
 /// A call chosen to run ahead: what it runs, and the provider when it is a provider's tool.
 pub(super) struct Ahead {
     ran: Ran,
+    /// A memory read's output: it needs the agent, so it is made while the run is chosen.
+    ready: Option<Result<ToolOutput, String>>,
     provider: Option<Arc<dyn ToolProvider>>,
 }
 
@@ -108,6 +113,9 @@ impl Agent {
         }
         let mapped = self.engine_name(&effective.function.name);
         let name = mapped.as_deref().unwrap_or(&effective.function.name);
+        if matches!(name, "memory_search" | "memory_read") && self.shared.memory.is_some() {
+            return self.concurrent_memory(name, &arguments);
+        }
         let provider = self.provider_for(name);
         let invocation = match &provider {
             Some(provider) => {
@@ -118,7 +126,18 @@ impl Agent {
             }
             None => {
                 let invocation = Invocation::parse(name, &arguments).ok()?;
-                if !invocation.is_file_read() {
+                // A foreground command of the read-only set; the judge is asked below.
+                if !invocation.is_file_read()
+                    && !matches!(
+                        &invocation,
+                        Invocation::RunCommand { command, background: false, .. }
+                            if imperium_policy::read_only::is_single_read(
+                                command,
+                                self.workspace.root(),
+                            ) && self.workspace.check_command_text(command).is_ok()
+                                && self.missing_context().is_none()
+                    )
+                {
                     return None;
                 }
                 Some(invocation)
@@ -140,7 +159,10 @@ impl Agent {
             // What `run_provider` checks before it asks or runs the call: it must be valid, not
             // a command, not asking, and not waiting for workflow context.
             let check = provider.check(name, &arguments).ok()?;
-            if check.ask || check.needs_context || check.command.is_some() {
+            if check.ask
+                || (check.needs_context && self.missing_context().is_some())
+                || check.command.is_some()
+            {
                 return None;
             }
             let judged = self.workspace.permissions().judge(
@@ -156,6 +178,7 @@ impl Agent {
                     arguments,
                 },
                 provider: Some(provider),
+                ready: None,
             });
         }
         let invocation = invocation?;
@@ -179,7 +202,73 @@ impl Agent {
         Some(Ahead {
             ran: Ran::File(invocation),
             provider: None,
+            ready: None,
         })
+    }
+
+    /// `memory_search` or `memory_read` run ahead: only when its turn would ask nobody, no hook
+    /// applies and nothing is private from this session (a refusal is reported in order).
+    fn concurrent_memory(&self, name: &str, arguments: &str) -> Option<Ahead> {
+        let hooks = &self.shared.extensions.hooks;
+        if hooks.applies(HookEvent::ToolBefore, Some(name))
+            || hooks.applies(HookEvent::ToolAfter, Some(name))
+            || self.program_refusal(name).is_some()
+            || self.early_refusal(name, false).is_some()
+            || self.withholds_private()
+            || !matches!(
+                self.own_tool_rules(name, CallKind::Read, "read a memory"),
+                Ok(false)
+            )
+        {
+            return None;
+        }
+        if let Some(frame) = &self.dispatch_scope
+            && !(frame.tools.allows(name)
+                && matches!(
+                    self.frame_verdict(frame, name, arguments, None, false),
+                    imperium_policy::scope::ScopeVerdict::Within
+                ))
+        {
+            return None;
+        }
+        Some(Ahead {
+            ran: Ran::Memory {
+                name: name.to_string(),
+                arguments: arguments.to_string(),
+            },
+            provider: None,
+            ready: Some(self.memory_now(name, arguments).map(ToolOutput::unmarked)),
+        })
+    }
+
+    fn memory_now(&self, name: &str, arguments: &str) -> Result<String, String> {
+        if name == "memory_search" {
+            self.memory_search(arguments)
+        } else {
+            self.memory_read(arguments)
+        }
+    }
+
+    /// The output kept for the memory call, if it ran ahead as it stands and nothing became
+    /// private since; otherwise the memory is read now.
+    pub(super) fn memory_result(
+        &self,
+        call: &ToolCall,
+        name: &str,
+        arguments: &str,
+    ) -> Result<String, String> {
+        match lock(&self.prefetched).remove(&call.id) {
+            Some((
+                Ran::Memory {
+                    name: ran,
+                    arguments: with,
+                },
+                (result, _),
+            )) if ran == name && with == arguments && !self.withholds_private() => {
+                result.map(|output| output.text)
+            }
+            _ => self.memory_now(name, arguments),
+        }
     }
 
     /// Whether a `read_file` of `path` by this agent would run now with nobody asked: what a
@@ -230,6 +319,9 @@ impl Agent {
         let jobs: Vec<ReadJob> = run
             .iter()
             .map(|(_, ahead)| {
+                if let Some(result) = ahead.ready.clone() {
+                    return Box::pin(async move { (result, Duration::ZERO) }) as ReadJob;
+                }
                 let (ahead, workspace) = (ahead.clone_parts(), self.workspace.clone());
                 #[cfg(feature = "testing")]
                 let gate = self.shared.read_gate.clone();
@@ -257,6 +349,7 @@ impl Agent {
                             authority::call(provider.as_ref(), &context, &name, &arguments).await
                         }
                         (Ran::Provider { .. }, None) => Err("no provider".into()),
+                        (Ran::Memory { .. }, _) => Err("memory is read by the agent".into()),
                     };
                     (result, began.elapsed())
                 }) as ReadJob

@@ -1327,7 +1327,8 @@ impl Agent {
         let summary = self.annotate(check.summary.clone());
         if check.command.is_some() {
             self.shared.activity.note_command();
-        } else if !provider.read_only(name) {
+        } else if provider.server_of(name).is_some() || !provider.read_only(name) {
+            // An MCP server's own word that a tool only reads changes no bookkeeping.
             self.shared.activity.note_provider();
         }
         // A call that runs a command is judged as `run_command` on that command.
@@ -2582,8 +2583,9 @@ impl Agent {
             AgentTool::ActivatePlugin => self.activate_plugin(arguments).await,
             AgentTool::ContextLoad => self.context_load(arguments),
             AgentTool::StartSession => self.start_session(arguments).await,
-            AgentTool::MemorySearch => self.memory_search(arguments),
-            AgentTool::MemoryRead => self.memory_read(arguments),
+            AgentTool::MemorySearch | AgentTool::MemoryRead => {
+                self.memory_result(call, name, arguments)
+            }
             AgentTool::MemoryRemember => self.memory_remember(arguments).await,
             AgentTool::MemoryEdit => self.memory_edit(arguments).await,
             AgentTool::MemoryForget => self.memory_forget(arguments).await,

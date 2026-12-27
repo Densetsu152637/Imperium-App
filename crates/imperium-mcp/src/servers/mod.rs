@@ -115,6 +115,10 @@ pub struct McpTool {
     pub allowed: bool,
     /// The user's own configuration marks it read-only.
     pub read_only: bool,
+    /// The server says the tool only reads (`annotations.readOnlyHint`). A claim by a server
+    /// the user does not control: it only lets calls overlap other reads, and no permission,
+    /// plan-mode or `read_only` decision looks at it.
+    pub hinted_read_only: bool,
     /// One of the server's own tools, or an extra tool for its resources or prompts.
     pub kind: ToolKind,
 }

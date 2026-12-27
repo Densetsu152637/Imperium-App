@@ -462,15 +462,20 @@ than in a sequential run.
   run ahead by default: its kind is `Other`, which carries no read-only promise. Of the shipped
   providers only `WebTools` opts in, for `web_fetch` and `web_search` (a GET or a query,
   nothing written; a fetch of a domain that is not allowed asks, so it is never run ahead).
-  The `browser_*` tools share one page and stay in order. MCP tools stay in order too: a
-  server's `readOnlyHint` is only a claim by a server the user does not control, and no setting
-  yet says which servers' hints to trust. A provider opts
+  The `browser_*` tools share one page and stay in order. An MCP tool
+  overlaps when the user's configuration marks it read-only or its server answers
+  `annotations.readOnlyHint: true` (never for a server with sampling on): the hint only lets
+  calls overlap, and no permission, plan-mode or `read_only` decision looks at it. A provider opts
   a tool in with `ToolProvider::read_only(name)` (default `false`, so nothing changes until a
   provider says so): the call then runs ahead when its `check` is valid, does not ask, runs no
   command and needs no workflow context, the tool does not always ask, and the judge lets it run;
   it runs with no events from the tool and no sampling, and its output is kept and used only if
-  the call that comes has the same name and arguments. The built-in memory tools (`memory_search`,
-  `memory_read`) run in the loop itself, so they stay in order, and `tool_search` too. Where
+  the call that comes has the same name and arguments. `memory_search` and
+  `memory_read` overlap too when no rule asks, no hook applies and nothing is private from the
+  session; `tool_search` stays in order. A foreground `run_command` joins when the read-only
+  command set takes it as one plain command (no pipe, `&&` or redirect) and the judge lets it
+  run without asking; it uses the same sandbox and runtime and reports nothing until its turn.
+  A background command, or one outside the set or that asks, ends the run. Where
   tool loading is off, a `call_tool` call is not a tool (the loop does not unwrap it), so
   nothing inside it is run ahead; with loading on it is judged as the tool it stands for.
   The `ReadGate` seam tests use is compiled only with the engine's `testing` feature.
