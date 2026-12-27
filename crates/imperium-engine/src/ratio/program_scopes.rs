@@ -453,7 +453,7 @@ impl RatioHost {
                 let mark = usize::try_from(self.convs.mark(conv)?).unwrap_or(usize::MAX);
                 let title = text(op, "title").unwrap_or_default();
                 let id = scopes.open(&owner, conv, mark, title).map_err(invalid)?;
-                Ok(Value::text(&*id))
+                Ok(Value::text(&id))
             }
             "context.scope_close" => {
                 let id = text(op, "scope").unwrap_or_default();
@@ -487,7 +487,7 @@ impl RatioHost {
                     range: text(op, "range"),
                 };
                 let recalled = scopes.recall(&owner, &wanted).map_err(invalid)?;
-                Ok(Value::text(&*recalled))
+                Ok(Value::text(&recalled))
             }
         }
     }

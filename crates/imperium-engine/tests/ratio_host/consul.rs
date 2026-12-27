@@ -251,8 +251,10 @@ fn model_current_is_the_card_of_the_frames_model() {
     let current = |named: Option<&str>| {
         let mut frame = root_frame(&session_scope());
         if let Some(named) = named {
-            let mut settings = ratio::frame::Settings::default();
-            settings.model = Some(Value::text(named));
+            let settings = ratio::frame::Settings {
+                model: Some(Value::text(named)),
+                ..Default::default()
+            };
             frame.settings = Arc::new(settings);
         }
         ratio::block_on(Arc::clone(&host).operate(
