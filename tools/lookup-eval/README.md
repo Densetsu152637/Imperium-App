@@ -41,3 +41,13 @@ Latency is measured on `imperium-core lookup-serve` itself: the first call of a 
 signatures, each with the lower end of its paired 95 % bootstrap interval above 0 (fixed seed,
 10,000 resamples); `lookup` calls on at most 15 % of the control items; a warm median under 500 ms;
 the CI figure beside it; and every run completed.
+
+## The default
+
+`mcp.builtin.lookup.enabled` is off unless a file sets it. The compiled default
+(`LOOKUP_SERVER_DEFAULT`) may become on, a one-line change, only with a committed record that says
+`pass`, was measured on the pack versions and SHA-256s that `packs/lookup.lock` publishes and on the
+server's `lookup_schema`, and used sets of at least 100, 100 and 50. The `lookup_default` tests of
+`imperium-core` check this when they run; the daemon never reads the record. A value you set
+yourself, on or off, is kept either way. The default covers the core packs (`wordnet`, `rust-std`,
+`python-docs`) and has an effect only where they are installed.

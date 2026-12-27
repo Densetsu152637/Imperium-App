@@ -1685,6 +1685,9 @@ An evaluation has none of the user's extensions, so a headless run gets this ser
 of the with-and-without comparison are in
 [`tools/lookup-eval`](../tools/lookup-eval/README.md).
 
+The compiled default stays off until a committed record allows it (the `lookup_default` tests of
+`imperium-core`, described there); a value set by hand is kept either way.
+
 ### Trace contract (`lookup_schema = 1`)
 
 A trace of a `lookup` call, such as the tool calls recorded by `imperium run --headless --json`,

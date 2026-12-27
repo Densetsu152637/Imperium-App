@@ -44,3 +44,7 @@ pub use pack::{Entry, Hit, OpenOptions, Pack, PackHits, ScanGuard, Tier};
 pub use query::KindFilter;
 pub use server::{run_serve, tool_description};
 pub use text::EntryId;
+
+/// The trace contract of the reference server (docs/06-extensibility.md): raised when the call
+/// arguments or the passages of a result change. A measurement made under another number is stale.
+pub const LOOKUP_SCHEMA: u32 = 1;
