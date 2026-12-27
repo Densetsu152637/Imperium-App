@@ -65,6 +65,14 @@ async fn next(events: &mut broadcast::Receiver<AgentEvent>) -> SessionEvent {
     }
 }
 
+/// Every client is told to close an answered request before the call it was for goes on.
+async fn resolved(events: &mut broadcast::Receiver<AgentEvent>, asked: u64) {
+    let SessionEvent::PermissionResolved { request_id } = next(events).await else {
+        panic!("expected the request to be resolved");
+    };
+    assert_eq!(request_id, asked);
+}
+
 fn start(endpoint: Endpoint, dir: &std::path::Path) -> Session {
     start_in(endpoint, dir, Workspace::new(dir).unwrap())
 }
@@ -145,6 +153,7 @@ async fn an_approved_write_changes_the_file_and_the_turn_reports_cost() {
     session
         .respond(request_id, PermissionDecision::Allow)
         .unwrap();
+    resolved(&mut events, request_id).await;
 
     // The transcript shows each call with its arguments, result, and duration.
     let SessionEvent::ToolStarted { arguments, .. } = next(&mut events).await else {
@@ -192,14 +201,14 @@ async fn an_approved_write_changes_the_file_and_the_turn_reports_cost() {
     );
     let journal = std::fs::read_to_string(dir.path().join(".journal/test.jsonl")).unwrap();
     let (history, _) = session.subscribe_with_history();
-    // Eight turn events, a context breakdown after each of the two model calls, and the status
+    // Nine turn events, a context breakdown after each of the two model calls, and the status
     // changes they caused (working, needs attention while asking, working, idle).
     let count = |matches: fn(&SessionEvent) -> bool| {
         history.iter().filter(|event| matches(&event.event)).count()
     };
     let statuses = count(|event| matches!(event, SessionEvent::StatusChanged { .. }));
     let breakdowns = count(|event| matches!(event, SessionEvent::ContextBreakdown { .. }));
-    assert_eq!(history.len() - statuses - breakdowns, 8);
+    assert_eq!(history.len() - statuses - breakdowns, 9);
     assert_eq!(statuses, 4);
     assert_eq!(breakdowns, 2);
     assert_eq!(journal.lines().count(), history.len());
@@ -231,6 +240,7 @@ async fn a_denied_command_does_not_run() {
     session
         .respond(request_id, PermissionDecision::Deny)
         .unwrap();
+    resolved(&mut events, request_id).await;
     let SessionEvent::ToolFinished { ok, output, .. } = next(&mut events).await else {
         panic!("expected the denied tool to finish");
     };
@@ -601,6 +611,7 @@ async fn a_deny_rule_refuses_without_asking_and_an_ask_rule_asks_for_reads() {
     session
         .respond(request_id, PermissionDecision::Allow)
         .unwrap();
+    resolved(&mut events, request_id).await;
     assert!(matches!(
         next(&mut events).await,
         SessionEvent::ToolStarted { .. }
