@@ -7,7 +7,7 @@
 
 import { posix } from "node:path";
 
-import type { FileContent, FileEntry, FileRoot, FilesListParams, FilesListResult, FilesLocateParams, FilesLocateResult, FilesReadParams, FilesStatParams, FilesStatResult, SessionFile, SessionFilesParams, SessionFilesResult } from "@imperium/protocol";
+import type { FileContent, FileEntry, FileRoot, FilesListParams, FilesListResult, FilesLocateParams, FilesLocateResult, FilesReadParams, FilesStatParams, FilesStatResult, SessionFile, SessionFilesParams, SessionFilesResult, FilesWriteParams } from "@imperium/protocol";
 
 import { type FakeDaemon, INVALID_PARAMS, RpcFailure } from "./fake-daemon.ts";
 
@@ -35,7 +35,17 @@ export class FakeFiles {
   /** Links, by full path, with the full path each leads to. */
   private readonly links = new Map<string, string>();
 
+  /** How a save treats each file that may be edited; a file without an entry is read-only. */
+  readonly editable = new Map<string, { needs?: "secret" | "harness"; refusal?: string; baseline?: string }>();
+  /** Every `files.write` the app made, in order. */
+  readonly writes: FilesWriteParams[] = [];
+
   constructor(daemon: FakeDaemon) {
+    daemon.on("files.write", (params) => this.write(params as FilesWriteParams));
+    daemon.on("files.baseline", (params) => {
+      const text = this.editable.get((params as { path: string }).path)?.baseline;
+      return { source: text === undefined ? "none" : "head", ...(text === undefined ? {} : { text }), agent_changed_this_session: true };
+    });
     daemon.on("files.roots", () => ({ roots: this.roots }));
     daemon.on("files.read", (params) => this.read(params as FilesReadParams));
     daemon.on("files.list", (params) => this.list(params as FilesListParams));
@@ -49,6 +59,23 @@ export class FakeFiles {
     const version = (this.files.get(path)?.version ?? 0) + 1;
     this.files.set(path, { stored, version });
     return this;
+  }
+
+  /** The text the fake holds for `path`. */
+  text(path: string): string | undefined {
+    const stored = this.files.get(path)?.stored;
+    return stored?.kind === "text" ? stored.text : undefined;
+  }
+
+  private write(params: FilesWriteParams): unknown {
+    this.writes.push(params);
+    const entry = this.files.get(params.path);
+    if (params.create && entry) return { refusal: { code: -32011, message: "the file exists", data: { hash: `h${entry.version}` } } };
+    if (params.base && params.base.hash !== `h${entry?.version ?? 0}`)
+      return { refusal: { code: -32011, message: "the file changed", data: { hash: `h${entry?.version ?? 0}` } } };
+    this.set(params.path, { kind: "text", text: params.text, encoding: params.encoding });
+    const version = this.files.get(params.path)!.version;
+    return { hash: `h${version}`, file_id: params.path, size: params.text.length, modified_ms: version };
   }
 
   /** Marks a path as hidden by a `.gitignore`. */
@@ -79,7 +106,12 @@ export class FakeFiles {
   }
 
   private stat({ files }: FilesStatParams): FilesStatResult {
-    return { files: files.map(({ root, path }) => ({ root, path, exists: this.files.has(path) })) };
+    return {
+      files: files.map(({ root, path }) => {
+        const entry = this.files.get(path);
+        return { root, path, exists: entry !== undefined, ...(entry ? { hash: `h${entry.version}` } : {}) };
+      }),
+    };
   }
 
   /** A text file of `size` bytes of numbered lines. */
@@ -109,10 +141,18 @@ export class FakeFiles {
       size: stored.text.length,
       ...base,
       encoding: stored.encoding ?? "utf-8",
+      ...this.saveFields(params.path, stored.text, entry.version),
       text: stored.text.slice(base.offset, end),
       ...(end < stored.text.length ? { next_offset: end } : {}),
       ...(stored.note ? { note: stored.note } : {}),
     };
+  }
+
+  private saveFields(path: string, text: string, version: number): Partial<FileContent> {
+    const rules = this.editable.get(path);
+    if (!rules) return {};
+    if (rules.refusal) return { writable: false, write_refusal: rules.refusal };
+    return { writable: true, hash: `h${version}`, file_id: path, eol: text.includes("\r\n") ? "crlf" : "lf", ...(rules.needs ? { needs: rules.needs } : {}) };
   }
 
   private isIgnored(path: string): boolean {

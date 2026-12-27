@@ -89,6 +89,13 @@ export function installTauri(options: StandIn): void {
         const send = w.__fakeUserCall as (method: string, params: unknown) => Promise<unknown>;
         return send(String(args.method), args.params);
       }
+      case "files_write": {
+        // The save relay: the fake daemon answers, and a refusal is thrown as the app throws it.
+        const send = w.__fakeUserCall as (method: string, params: unknown) => Promise<unknown>;
+        const answer = (await send("files.write", args.params)) as { refusal?: unknown };
+        if (answer.refusal) throw answer.refusal;
+        return answer;
+      }
       default:
         if (command.startsWith("terminal_")) {
           const send = w.__fakeTerminal as (command: string, args: unknown) => Promise<unknown>;

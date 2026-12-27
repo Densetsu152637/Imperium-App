@@ -245,9 +245,9 @@ impl DaemonState {
             .get(environment_id)
             .filter(|env| !env.runtime.is_remote())
             .and_then(|env| env.folders.first().cloned());
-        let trusted = folder
-            .as_deref()
-            .is_some_and(|folder| self.settings().mcp.trusts(Path::new(folder)));
+        let trusted = folder.as_deref().is_some_and(|folder| {
+            crate::project_trust::trusts(&self.paths, &self.settings(), Path::new(folder))
+        });
         let settings = self.environment_settings(Some(environment_id));
         EnvironmentConfigResult {
             folder,
@@ -273,7 +273,13 @@ impl DaemonState {
             .filter(|env| !env.runtime.is_remote())
             .and_then(|env| env.folders.first().cloned().map(|folder| (env.id, folder)));
         match folder {
-            Some((id, folder)) => EnvironmentConfig::load(Path::new(&folder), &id).apply(&base),
+            Some((id, folder)) => {
+                let folder = Path::new(&folder);
+                let held = crate::project_trust::verified(&self.paths, &base, folder);
+                let mut out = EnvironmentConfig::load(folder, &id).apply(&held);
+                out.settings.mcp.trusted_projects = base.mcp.trusted_projects.clone();
+                out
+            }
             None => EnvironmentSettings::unchanged((*base).clone()),
         }
     }

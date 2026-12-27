@@ -166,6 +166,11 @@
   --on-danger: #0a1433;
   --ok-soft: rgb(95 211 154 / 0.14);
   --warn: #f0c264;
+  /* Problems in the editor: the status colours, so they pass the same contrast test. */
+  --diag-error: var(--danger);
+  --diag-warning: var(--warn);
+  --diag-info: var(--accent-text);
+  --diag-hint: var(--text-muted);
   --warn-soft: rgb(240 194 100 / 0.14);
 
   /* Elevation: one step lighter and more opaque per tier, with a shadow on the raised and floating ones */
@@ -249,6 +254,12 @@
   --panel: var(--surface);
   --fg: var(--text);
   --muted: var(--text-muted);
+  /* Syntax colours of the editor (D14): aliases of colours already held at 4.5:1 in every theme
+     and accent. An editor theme overrides them on the editor's own element. */
+  --syntax-keyword: var(--accent-text);
+  --syntax-string: var(--warn);
+  --syntax-comment: var(--text-muted);
+  --syntax-type: var(--text);
 
   color-scheme: dark;
 }

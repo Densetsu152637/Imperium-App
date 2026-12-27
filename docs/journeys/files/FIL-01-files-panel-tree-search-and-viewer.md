@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Open the panel | Ctrl+Shift+F, or Settings -> Panels -> "Files", or Ctrl+K "Open Files" | Panel "Files": a search box (aria "Find a file", placeholder "Find a file by name, or name:line"), a tree "Folders of the session" and a viewer area; with nothing open the viewer says "No file open - Pick a file in the tree, or find one by name, to read it here." |
 | 2 | Walk the tree | Click a folder row or press Right/Enter on it | Folder expands, listed a folder at a time ("loading" row then entries); roots are the session's folders, the first marked as the working directory; Left collapses; Up/Down move; rows are `treeitem`s with level and position |
-| 3 | Open a file | Click a file, or Enter on it | File opens in the viewer (line numbers, syntax colours, read-only, aria "Contents of <name>"); Enter from the keyboard also moves focus into the viewer; the row is selected |
+| 3 | Open a file | Click a file, or Enter on it | File opens in the viewer (line numbers, syntax colours, editable when Imperium Core allows it, else read-only with the reason, aria "Contents of <name>"); Enter from the keyboard also moves focus into the viewer; the row is selected |
 | 4 | Back to the tree | Press Esc in the viewer | Focus returns to the tree's current row |
 | 5 | Quick open | Type "main" in "Find a file" | Listbox "Matching files" with matches (and "Keep typing to narrow the list" when truncated); Up/Down move (wrapping), Enter opens, Esc clears the list (a second Esc clears the text); "No files match this search." when none |
 | 6 | Open at a line | Type "main.rs:42" and Enter | The file opens scrolled to line 42, which is marked |
@@ -23,6 +23,10 @@ Steps
 | 13 | File changed on disk | Edit the open file outside the app, use "Refresh" | New content shown; if the file vanished, "Could not read the file again" with "Try again" |
 | 14 | Comment on a selection | Select text in the viewer or in a Markdown preview | "Comment on selection" popover (textarea "Comment", placeholder "Comment on this..."); saving adds a comment above the session composer (SES-02 step 9) |
 | 15 | Present | Open a `.md` file, press F5 (or the "Present" button); Right, Left, Space, Page Down, Home, End, a number then Enter; F; Tab; Esc | A slide at a time over the whole window, announced "Slide 1 of 3"; split at `---`, `***`, `___`, or before level 1 and 2 headings when there is none; Tab stays inside; "Full screen" (desktop app) fills the screen and leaving restores it; Esc returns focus to the source with the slide's first line marked; editing the file keeps the current slide |
+| 16 | Edit and save | Open a writable text file, type, press Ctrl+S | "● Unsaved changes" shows on typing and goes on save; Ctrl+Z after a save shows it again; find and replace works; a secret file asks once, an agent configuration file asks every time and shows the diff |
+| E1 | Edit, tabs and save | Type in a writable file, Ctrl+S; switch tabs with the arrows; close an unsaved tab | A dot marks unsaved text; closing asks "Save", "Don't save" or "Cancel"; "New file" creates an empty file |
+| E2 | Change from outside | Let another program change the open file | Saved text updates with a notice; unsaved text offers "Merge", "Compare", "Use file", "Keep mine" |
+| E3 | Editor settings and theme | Settings -> Editor | Auto save, wrap, tab width; an imported VS Code theme recolours the open editor |
 
 Success criteria
 
@@ -41,6 +45,8 @@ Edge and error branches
 | 5 | Folder roots over many results | List truncated with the hint |
 | 6 | Line beyond end | Clamped to the last line |
 | 9 | Menu items disabled | "Find in file" and "Go to line" need an open text file ("Open a text file to search it."); copy items need an open file; "Reveal in folder": "Only in the desktop app."; "Refresh": "The daemon is away." |
+| 16 | File changed on disk since it was opened | "Changed on disk" with "Reload"; the typed text stays until then |
+| 16 | Not writable, over 4 MiB, a server's file, or the app refuses the save relay | Read-only with the reason; the typed text is kept |
 | any | Session remote (SSH, container) | Paths are runtime paths; Reveal unavailable |
 
 Accessibility per step
@@ -56,6 +62,33 @@ Variants
 
 What changed
 
+- 2026-12-27 66/E3a: editing and saving (step 16). Not walked.
 - 2026-12-20 UX-JOURNEYS/map-fix-r1: journey added (the critic found the Files panel had none).
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.
 - 2026-12-23 SHOWDIFF/836: *Show diff* scrolls to the first changed line, the panel a link leads to gets a usable height, and at a narrow window it opens as a sheet. Coded check `apps/desktop/e2e/links.spec.ts` at 1440x900 and 560x800. Not walked.
+- 2026-12-27 66/E8: in the desktop app, a text file of a project not yet trusted for language services shows *Trust this project?*. *Trust project* trusts the folder and reads the file again; *Not now* hides the banner for that project until the window closes. Not walked.
+
+## Problems in a file (66/E10a)
+
+1. Open a JSON file with an unclosed brace, in a trusted or untrusted project.
+2. After typing stops for half a second a wavy underline and a gutter mark show at the problem.
+3. F8 moves to the next problem, Shift-F8 to the previous one, Ctrl/Cmd-Shift-M opens the list.
+4. No language server starts for this, and no project trust is needed.
+
+
+## Paused language servers
+
+When files that decide what a language server runs change, a notice names the project and the
+files. **Resume** accepts them and starts the servers again; **Keep paused** closes the notice and
+leaves them stopped. Only the desktop app can answer.
+
+After a restart of the app, opening the Files panel of a paused project shows the notice again.
+
+## Language server problems, hover and completion (66/E11)
+
+1. With language servers enabled, open a source file in a trusted project and type an error: within
+   two seconds it is underlined, and fixing it clears it.
+2. Problems below the tree lists the problems of each file; a row opens that file at its line.
+3. Hover a name for its documentation; type `.` and choose a completion.
+4. With servers paused or stopped the last problems show as stale and editing carries on.
+5. With `editor.lang.enabled` off, none of this happens and only the built-in checks show.

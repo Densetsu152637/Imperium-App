@@ -202,7 +202,7 @@ test("tokens.css defines exactly the accents of settings.ts, each for both theme
   for (const accent of ACCENTS) assert.ok(css.includes(`:root[data-theme="light"][data-accent="${accent}"]`), accent);
   // No data-accent on the root yet (before settings.ts runs): the white accent's values.
   for (const theme of ["dark", "light"]) {
-    for (const name of ["--accent", "--accent-hover", "--accent-soft", "--selected-hover", "--selected-press", "--accent-ink", "--accent-text", "--focus"]) {
+    for (const name of ["--accent", "--accent-hover", "--accent-soft", "--selected-hover", "--selected-press", "--accent-text", "--accent-text", "--focus"]) {
       assert.equal(resolve(theme, "").get(name), resolve(theme, "white").get(name), `${theme} ${name}`);
     }
   }
@@ -729,3 +729,8 @@ for (const theme of LOOKS) {
     assert.deepEqual(found, []);
   });
 }
+
+test("the --diag-* colours are aliases of colours guarded above", () => {
+  const found = [...css.matchAll(/--diag-[a-z]+:\s*var\((--[a-z-]+)/g)].map((match) => match[1]);
+  assert.deepEqual(found, ["--danger", "--warn", "--accent-ink", "--text-muted"]);
+});

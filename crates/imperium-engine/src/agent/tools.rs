@@ -174,6 +174,9 @@ impl Agent {
         // they are called): it never adds one.
         let profile = self.shared.workspace.profile();
         let mut tools = specs_for(&self.workspace);
+        if !self.shared.harness.diagnostics_tool {
+            tools.retain(|tool| tool.name != "diagnostics");
+        }
         if !profile.allows_shell() {
             tools.retain(|tool| !SHELL_TOOLS.contains(&tool.name.as_str()));
         }
