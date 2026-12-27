@@ -277,6 +277,7 @@ impl Agent {
     pub(super) fn fit_manifest(&self, manifest: &mut imperium_workflow::LoadManifest) {
         let window = self.tool_window().unwrap_or(DEFAULT_WINDOW_TOKENS);
         manifest.fit(required_budget(window, manifest.core_tokens));
+        self.settle_fixed(Some(manifest));
         if !manifest.skipped.is_empty() || !manifest.demoted.is_empty() {
             self.emit(SessionEvent::Notice {
                 message: manifest_notice(manifest, window),

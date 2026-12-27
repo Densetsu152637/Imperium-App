@@ -25,7 +25,7 @@ impl Agent {
     /// tools, which the setting and the model decide at each turn (`auto` is on for a model
     /// that runs on this machine with a small context). A named agent whose file lists its tools is offered exactly
     /// those, and a single-call agent has no tools.
-    fn loading_mode(&self) -> bool {
+    pub(in crate::agent) fn loading_mode(&self) -> bool {
         !self.single_call
             && !self
                 .named

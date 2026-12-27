@@ -52,6 +52,7 @@ mod effort_policy;
 mod ejection;
 mod fork;
 mod guarantee;
+mod lean;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
@@ -414,6 +415,9 @@ pub(crate) struct Agent {
     /// Reactive tool loading: whether the agent's deferred
     /// tools are numerous enough to be worth a loader; decided once.
     loader_worth: std::sync::OnceLock<bool>,
+    /// Whether a persistent agent's fixed context was over its share of a small window at its
+    /// first request; unset until then ([`Agent::settle_fixed`]).
+    lean: std::sync::OnceLock<bool>,
     /// Whether `activate_plugin` stays offered for the whole session; decided once.
     plugin_loader: std::sync::OnceLock<bool>,
     /// The fixed description of `tool_search`; written once.
@@ -772,6 +776,7 @@ impl Agent {
             fork: None,
             named: None,
             loader_worth: std::sync::OnceLock::new(),
+            lean: std::sync::OnceLock::new(),
             plugin_loader: std::sync::OnceLock::new(),
             search_text: std::sync::OnceLock::new(),
             loaded_tools: Mutex::new(Vec::new()),

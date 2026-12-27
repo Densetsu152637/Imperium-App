@@ -518,6 +518,13 @@ once for each model the agent has, and follows a model switch at the turn bounda
 `on` or `off` wins on every window. With it off nothing changes: the tools sent are byte-identical
 to before and dispatch is exactly as it was.
 
+A persistent agent on a window of 65,536 tokens or fewer goes further when its system prompt,
+tools and load manifest take more than 35% of the window at its first request: `list_dir`, `glob`,
+`run_script` and `activate_plugin` are deferred too, and the manifest drops suggestions,
+documentation pointers and then the list of other rules (required rules stay). A notice says what
+changed, and a share still exceeded warns on the agent's status
+([record](journeys/environments/ENV-07-fixed-context-record.md)).
+
 **The threshold.** In a measured session with the usual integrations the full list took 10,684
 tokens, the system prompt 3,033 and loaded workflow references 9,978: 23,695 tokens before any
 work. A [compaction](#switching-models-and-compaction) aims at 60% of the budget, which is 51% of
