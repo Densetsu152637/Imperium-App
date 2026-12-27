@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lictor::win::{ControlSurface, STOP_BUTTON, STOP_HOTKEY, Uia, find_window};
-use lictor::{Ask, Engine, Gate, Refusal};
+use lictor::{Ask, Engine, Gate, Outcome, Refusal};
+use lictor_profile::tasks;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_COMMAND, WM_HOTKEY};
 
@@ -94,4 +95,42 @@ fn button_and_shortcut_stop_within_250_ms_p95() {
     }
     times.sort();
     assert!(times[times.len() * 95 / 100] <= Duration::from_millis(250));
+}
+
+#[test]
+#[ignore = "needs an interactive desktop"]
+fn recorded_tasks_reach_their_postconditions() {
+    let mut passed = 0;
+    for task in tasks::all() {
+        let (exe, title) = match task.fixture.as_str() {
+            "editor" => (
+                env!("CARGO_BIN_EXE_lictor-fixture-editor"),
+                "Lictor Fixture Editor",
+            ),
+            "settings" => (
+                env!("CARGO_BIN_EXE_lictor-fixture-settings"),
+                "Lictor Fixture Settings",
+            ),
+            _ => (
+                env!("CARGO_BIN_EXE_lictor-fixture-form"),
+                "Lictor Fixture Form",
+            ),
+        };
+        let (_app, window) = start(exe, title);
+        let gate = Arc::new(Gate::default());
+        let control = ControlSurface::start(Arc::clone(&gate)).unwrap();
+        let mut engine = Engine::new(Uia::attach(window, &control).unwrap(), gate);
+        engine.grant(&mut Yes, Duration::from_secs(60)).unwrap();
+        let done = task.steps.iter().all(|step| {
+            let seen = engine.observe().unwrap();
+            tasks::replay(step, &seen).is_some_and(|p| engine.act(&p, &mut Yes) == Outcome::Done)
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        if done && tasks::met(&task, &engine.observe().unwrap()) {
+            passed += 1;
+        } else {
+            eprintln!("missed: {}", task.id);
+        }
+    }
+    assert!(passed >= 27, "{passed} of 30");
 }

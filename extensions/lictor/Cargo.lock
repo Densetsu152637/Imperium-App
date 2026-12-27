@@ -21,7 +21,17 @@ name = "lictor-fixtures"
 version = "0.1.0"
 dependencies = [
  "lictor",
+ "lictor-profile",
  "windows",
+]
+
+[[package]]
+name = "lictor-profile"
+version = "0.1.0"
+dependencies = [
+ "lictor",
+ "ratio-lang",
+ "serde_json",
 ]
 
 [[package]]
@@ -47,6 +57,72 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "ratio-check"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-eval"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-check",
+ "ratio-ir",
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-ir"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-check",
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-lang"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-check",
+ "ratio-eval",
+ "ratio-ir",
+ "ratio-lint",
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-lint"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-check",
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-names"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
+dependencies = [
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-syntax"
+version = "0.10.0"
+source = "git+https://github.com/Densetsu152637/Ratio?rev=694384d324858c212b5753ce1b83d2ec0718858e#694384d324858c212b5753ce1b83d2ec0718858e"
 
 [[package]]
 name = "serde"

@@ -9,7 +9,7 @@ license = "LicenseRef-AGPL-3.0-No-AI"
 description = "Spike: consented, stoppable UI Automation observe and act for one Windows window"
 
 [workspace]
-members = [".", "fixtures"]
+members = [".", "fixtures", "profile"]
 
 [dependencies]
 serde_json = "1"

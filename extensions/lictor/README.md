@@ -31,3 +31,18 @@ local model.
 `cargo test` runs the rules against a fake window (headless). The tests against the three fixture
 apps (`fixtures/`) are ignored unless run on an interactive desktop:
 `cargo test -p lictor-fixtures -- --ignored --test-threads=1`.
+
+## Ratio profile and measurement
+
+`profile/package/main.ratio` proposes one typed action against one observation generation; window
+text is passed as data. `profile/tasks.json` holds 30 recorded tasks with postconditions. With a
+model already served on this machine (nothing is downloaded), after `cargo build --release`:
+
+```
+target/release/lictor-measure http://127.0.0.1:8080/v1 <model> "<machine>" 3
+```
+
+Only loopback endpoints are accepted. A proposal outside a task's recorded actions is counted as out
+of scope and not performed. The report gives attempts, outcomes and p50/p95 latency, cold and warm,
+and says `pass` only for a complete run (27/30, observation p95 at most 200 ms, proposal p95 at most
+1.5 s); a skipped task makes it `incomplete`. No measured run has been recorded yet.
