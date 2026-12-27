@@ -61,6 +61,7 @@ mod plugin_suggestions;
 pub mod pool;
 mod pr_monitor;
 mod project_agent;
+mod project_trust;
 pub mod ratio_state;
 mod ratio_tapes;
 pub mod remote_tls;
