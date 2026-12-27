@@ -574,7 +574,7 @@ async fn deliver_to_agent(
         "Schedule {} of {} fired: {}",
         task.name, env.name, task.prompt
     );
-    let message_id = session.reserve_message_id();
+    let message_id = imperium_engine::daemon_turn_id(&session.reserve_message_id());
     let held = session.is_stopped() || session.status().0 == SessionStatus::Paused;
     let turn = AgentTurn {
         session: Arc::clone(&session),

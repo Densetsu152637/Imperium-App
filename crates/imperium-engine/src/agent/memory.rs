@@ -874,7 +874,7 @@ pub(super) fn memory_instructions(memory: &SessionMemory, can_write: bool) -> St
 }
 
 /// Whether no hosted model may be sent `entry`.
-fn kept_here(entry: &imperium_memory::Entry) -> bool {
+pub(crate) fn kept_here(entry: &imperium_memory::Entry) -> bool {
     entry.private || entry.share == imperium_memory::Share::LocalOnly
 }
 
