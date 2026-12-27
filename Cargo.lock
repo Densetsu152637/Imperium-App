@@ -3939,6 +3939,7 @@ dependencies = [
  "libc",
  "regex",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "similar",

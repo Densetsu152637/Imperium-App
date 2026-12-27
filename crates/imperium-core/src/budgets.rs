@@ -1049,7 +1049,29 @@ pub(crate) fn set(
             settings.limits[index].id = new_id(&settings.limits);
         }
     }
-    keep_team_rows_out(state, &mut settings).map_err(invalid)?;
+    // The draft a client sends back holds the team's limits too; those are not the user's.
+    let own = imperium_config::load(state.paths(), None, std::env::vars())
+        .and_then(|config| config.settings())
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut under_team = own.clone();
+    let team: Vec<Budget> =
+        imperium_config::apply_team_file(state.paths().config_dir(), &mut under_team)
+            .map(|(_, outcome)| {
+                under_team
+                    .budgets
+                    .limits
+                    .iter()
+                    .filter(|limit| {
+                        outcome
+                            .applied
+                            .iter()
+                            .any(|(unit, id)| *unit == "budgets.limits" && *id == limit.id)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+    drop_team_limits(&mut settings.limits, &own.budgets.limits, &team);
     let saved = imperium_config::save_budgets(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
     // What the files now hold, under the team layer.
@@ -1063,33 +1085,19 @@ pub(crate) fn set(
     Ok(result)
 }
 
-/// The editor sends back what `budgets.get` showed, team layer included. A row that is just what
-/// the team supplies is not the user's, so the user's own row stays in the file, or none does:
-/// leaving the team or dropping the key then takes its effect away.
-fn keep_team_rows_out(state: &DaemonState, settings: &mut BudgetSettings) -> Result<(), String> {
-    let files = crate::team::files_only(state)?;
-    let mut team = files.clone();
-    if imperium_config::apply_team_file(state.paths().config_dir(), &mut team).is_none() {
-        return Ok(());
-    }
-    settings.limits = std::mem::take(&mut settings.limits)
+/// Takes each limit that is the team's out of `limits`: the user's own limit of that id takes
+/// its place, if there is one. A limit the user changed is theirs.
+fn drop_team_limits(limits: &mut Vec<Budget>, own: &[Budget], team: &[Budget]) {
+    *limits = std::mem::take(limits)
         .into_iter()
-        .filter_map(|row| {
-            let by_id =
-                |limits: &[Budget]| (limits.iter().find(|other| other.id == row.id)).cloned();
-            let Some(supplied) = by_id(&team.budgets.limits) else {
-                return Some(row);
-            };
-            let own = by_id(&files.budgets.limits);
-            let shown = budget_to_wire(&supplied);
-            if budget_to_wire(&row) == shown && own.as_ref().map(budget_to_wire) != Some(shown) {
-                own
+        .filter_map(|limit| {
+            if team.contains(&limit) {
+                own.iter().find(|mine| mine.id == limit.id).cloned()
             } else {
-                Some(row)
+                Some(limit)
             }
         })
         .collect();
-    Ok(())
 }
 
 fn new_id(limits: &[Budget]) -> String {
@@ -2177,5 +2185,18 @@ mod tests {
         .unwrap();
         assert!(row.origin().agent.is_none() && !row.origin().unattended);
         assert_eq!(row.origin().environment, Some("env"));
+    }
+
+    #[test]
+    fn saving_the_draft_back_does_not_make_the_teams_limits_the_users() {
+        let limit = |id: &str, tokens: u64| Budget {
+            id: id.into(),
+            tokens: Some(tokens),
+            ..Budget::default()
+        };
+        let mut draft = vec![limit("day", 10), limit("team", 5), limit("new", 7)];
+        let team = [limit("day", 10), limit("team", 5)];
+        drop_team_limits(&mut draft, &[limit("day", 1000)], &team);
+        assert_eq!(draft, [limit("day", 1000), limit("new", 7)]);
     }
 }

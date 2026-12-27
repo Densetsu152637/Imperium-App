@@ -890,6 +890,11 @@ impl Shared {
         self.remove_kept_turn(Kept::Running);
     }
 
+    /// The root's turn has ended but its conversation was not saved: the kept copy stays.
+    pub(crate) fn leave_running_turn(&self) {
+        *lock(&self.turn_keeping) = Keeping::default();
+    }
+
     /// The root's turn has ended and its conversation is saved: nothing is kept of it.
     pub(crate) fn end_running_turn(&self) {
         *lock(&self.turn_keeping) = Keeping::default();

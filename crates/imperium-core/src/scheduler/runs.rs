@@ -16,6 +16,13 @@ const KEEP_DAYS: i64 = 90;
 const KEEP_PER_SCHEDULE: usize = 500;
 /// Why a run that was going when the daemon stopped is `failed`.
 const DAEMON_STOPPED: &str = "daemon stopped";
+/// The reason of a run the daemon stopped before it began. It is not counted as a run of its
+/// due time, which is made up as a missed one.
+const NEVER_STARTED: &str = "daemon stopped before it started";
+
+fn never_started(run: &Run) -> bool {
+    run.status == "skipped" && run.reason.as_deref() == Some(NEVER_STARTED)
+}
 
 /// The statuses of a run that has not ended.
 const OPEN: [&str; 3] = ["deferred", "started", "needs_you"];
@@ -94,35 +101,69 @@ pub(super) struct RunLog {
     path: PathBuf,
     /// Oldest first.
     runs: Vec<Run>,
+    /// The file could not be read nor set aside, so it is not written over.
+    readonly: bool,
 }
 
 impl RunLog {
     /// Reads `path`. Without it, `history` (the earlier format) is read into it once and left as
     /// it is. A run that was still going is recorded as failed and is not started again.
     pub(super) fn load(path: PathBuf, history: &Path, now: DateTime<Local>) -> Self {
-        let runs = match std::fs::read_to_string(&path) {
-            // A line this daemon cannot read is left out.
-            Ok(text) => text
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
+        let mut readonly = false;
+        let runs = match std::fs::read(&path) {
+            // A line this daemon cannot read is left out, and only that line.
+            Ok(bytes) => bytes
+                .split(|byte| *byte == b'\n')
+                .filter_map(|line| serde_json::from_str(&String::from_utf8_lossy(line)).ok())
                 .collect(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => imported(history),
             Err(error) => {
                 tracing::warn!(%error, "the schedule run log cannot be read");
+                // Never written over: set aside, or else left alone by this daemon.
+                readonly = std::fs::rename(&path, set_aside(&path)).is_err();
                 Vec::new()
             }
         };
-        let mut log = RunLog { path, runs };
+        let mut log = RunLog {
+            path,
+            runs,
+            readonly,
+        };
         for run in &mut log.runs {
             if !run.ended() {
-                run.status = "failed".into();
-                run.reason = Some(DAEMON_STOPPED.into());
+                if run.start.is_none() {
+                    run.status = "skipped".into();
+                    run.reason = Some(NEVER_STARTED.into());
+                } else {
+                    run.status = "failed".into();
+                    run.reason = Some(DAEMON_STOPPED.into());
+                }
                 run.end = Some(now);
             }
         }
         log.retain(now);
         log.save();
         log
+    }
+
+    /// The due time of the newest run of `task_id`, when the daemon stopped before it began.
+    pub(super) fn unstarted(&self, task_id: &str) -> Option<DateTime<Local>> {
+        let newest = self.runs.iter().rev().find(|run| run.task_id == task_id)?;
+        never_started(newest).then_some(newest.due)
+    }
+
+    /// Whether a run of `task_id` due after `since` began.
+    pub(super) fn began_since(&self, task_id: &str, since: DateTime<Local>) -> bool {
+        self.runs
+            .iter()
+            .any(|run| run.task_id == task_id && run.due > since && run.start.is_some())
+    }
+
+    /// Every run's task and id.
+    pub(super) fn ids(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.runs
+            .iter()
+            .map(|run| (run.task_id.as_str(), run.run_id.as_str()))
     }
 
     fn retain(&mut self, now: DateTime<Local>) {
@@ -147,6 +188,9 @@ impl RunLog {
     }
 
     fn write(&self) -> std::io::Result<()> {
+        if self.readonly {
+            return Ok(());
+        }
         let mut text = String::new();
         for run in &self.runs {
             text.push_str(&serde_json::to_string(run).map_err(std::io::Error::other)?);
@@ -178,7 +222,7 @@ impl RunLog {
         self.runs
             .iter()
             .rev()
-            .find(|run| run.task_id == task_id && run.ended())
+            .find(|run| run.task_id == task_id && run.ended() && !never_started(run))
     }
 
     /// Newest first, of one schedule or of all.
@@ -191,6 +235,13 @@ impl RunLog {
             .cloned()
             .collect()
     }
+}
+
+/// Where an unreadable state file is kept for the user.
+fn set_aside(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".unreadable-{}", imperium_api::time::unix_ms()));
+    PathBuf::from(name)
 }
 
 fn imported(history: &Path) -> Vec<Run> {
@@ -213,6 +264,9 @@ fn imported(history: &Path) -> Vec<Run> {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mark {
     handled: Option<DateTime<Local>>,
+    /// What `handled` was before, to go back to when the run it was set for never began.
+    #[serde(default)]
+    before: Option<DateTime<Local>>,
     #[serde(default)]
     runs: u64,
 }
@@ -225,10 +279,20 @@ pub(super) struct Marks {
 
 impl Marks {
     pub(super) fn load(path: PathBuf) -> Self {
-        let marks = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let marks = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                tracing::warn!(%error, "the schedule state is damaged and set aside");
+                let _ = std::fs::rename(&path, set_aside(&path));
+                BTreeMap::new()
+            }),
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(%error, "the schedule state cannot be read");
+                    let _ = std::fs::rename(&path, set_aside(&path));
+                }
+                BTreeMap::new()
+            }
+        };
         Marks { path, marks }
     }
 
@@ -237,8 +301,36 @@ impl Marks {
     }
 
     pub(super) fn set_handled(&mut self, id: &str, at: DateTime<Local>) {
-        self.marks.entry(id.to_string()).or_default().handled = Some(at);
+        let mark = self.marks.entry(id.to_string()).or_default();
+        mark.before = mark.handled;
+        mark.handled = Some(at);
         self.save();
+    }
+
+    /// What `handled` was before its last change.
+    pub(super) fn before(&self, id: &str) -> Option<DateTime<Local>> {
+        self.marks.get(id).and_then(|mark| mark.before)
+    }
+
+    /// Takes the last change of `handled` back.
+    pub(super) fn rewind(&mut self, id: &str) {
+        if let Some(mark) = self.marks.get_mut(id)
+            && let Some(before) = mark.before.take()
+        {
+            mark.handled = Some(before);
+            self.save();
+        }
+    }
+
+    /// Numbers new runs above every run recorded, also when the state was lost.
+    pub(super) fn count_runs<'a>(&mut self, runs: impl Iterator<Item = (&'a str, &'a str)>) {
+        for (task, run_id) in runs {
+            let number = run_id.rsplit_once('-').and_then(|(_, n)| n.parse().ok());
+            if let Some(number) = number {
+                let mark = self.marks.entry(task.to_string()).or_default();
+                mark.runs = mark.runs.max(number);
+            }
+        }
     }
 
     /// The number of a new run of `id`, from 1.
@@ -257,7 +349,12 @@ impl Marks {
                 if let Some(folder) = self.path.parent() {
                     std::fs::create_dir_all(folder)?;
                 }
-                std::fs::write(&self.path, text)
+                // Whole or not at all: a cut write would lose every mark.
+                let next = self.path.with_extension("json.tmp");
+                let mut file = std::fs::File::create(&next)?;
+                std::io::Write::write_all(&mut file, text.as_bytes())?;
+                file.sync_all()?;
+                std::fs::rename(next, &self.path)
             });
         if let Err(error) = written {
             tracing::warn!(%error, "could not write the schedule state");
@@ -297,6 +394,27 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_never_began_is_not_the_last_run_and_a_bad_line_loses_only_itself() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("runs.jsonl");
+        let history = folder.path().join("history.json");
+        let now = Local::now();
+        let mut log = RunLog::load(path.clone(), &history, now);
+        log.add(run(1, now - Duration::hours(2), "completed"));
+        log.add(run(2, now - Duration::hours(1), "deferred"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"\xff\n");
+        std::fs::write(&path, bytes).unwrap();
+        let log = RunLog::load(path, &history, now);
+        assert_eq!(log.newest(None, 10).len(), 2);
+        assert_eq!(log.last("t").unwrap().run_id, "t-1");
+        assert_eq!(log.unstarted("t"), Some(now - Duration::hours(1)));
+        let mut marks = Marks::load(folder.path().join("state.json"));
+        marks.count_runs(log.ids());
+        assert_eq!(marks.next_run("t"), 3);
+    }
+
+    #[test]
     fn history_is_imported_once_and_left_alone_and_an_open_run_fails_at_restart() {
         let folder = tempfile::tempdir().unwrap();
         let history = folder.path().join("history.json");
@@ -317,7 +435,9 @@ mod tests {
             log.last("report").unwrap().session_id.as_deref(),
             Some("s1")
         );
-        log.add(run(1, now, "started"));
+        let mut going = run(1, now, "started");
+        going.start = Some(now);
+        log.add(going);
         assert!(log.last("t").is_none());
         let log = RunLog::load(path, &history, now);
         assert_eq!(log.newest(None, 10).len(), 2, "imported once");

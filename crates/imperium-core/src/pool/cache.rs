@@ -463,18 +463,43 @@ impl Cache {
             let oldest = std::fs::read_dir(&root)
                 .map_err(io)?
                 .flatten()
-                .filter(|entry| entry.file_name() != newest && entry.path().is_dir())
+                .filter(|entry| {
+                    // A project a task still reads objects from stays.
+                    entry.file_name() != newest
+                        && entry.path().is_dir()
+                        && !self.borrowed(&entry.path())
+                })
                 .min_by_key(|entry| {
                     std::fs::metadata(entry.path().join("used"))
                         .and_then(|meta| meta.modified())
                         .unwrap_or(SystemTime::UNIX_EPOCH)
                 });
             let Some(oldest) = oldest else {
-                remove(&root.join(newest))?;
+                if !self.borrowed(&root.join(newest)) {
+                    remove(&root.join(newest))?;
+                }
                 return Err("the project is over this computer's cache".to_string());
             };
             remove(&oldest.path())?;
         }
+    }
+
+    /// Whether a task's git folder reads its objects from the project folder `project`.
+    fn borrowed(&self, project: &Path) -> bool {
+        let Ok(objects) = project.join("repo.git").join("objects").canonicalize() else {
+            return false;
+        };
+        let objects = crate::safe_git::plain(&objects)
+            .to_string_lossy()
+            .replace('\\', "/");
+        std::fs::read_dir(self.pool.join("git"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|task| {
+                std::fs::read_to_string(task.path().join("objects/info/alternates"))
+                    .is_ok_and(|lines| lines.lines().any(|line| line == objects))
+            })
     }
 
     /// Removes the computer's uploads and the task folders made from them.
@@ -509,6 +534,10 @@ impl Cache {
             return Err("the workspace is not empty".to_string());
         }
         let folder = self.peer(peer).join(project);
+        // In use now, so it is not the next to be evicted.
+        if folder.is_dir() {
+            std::fs::write(folder.join("used"), "").map_err(io)?;
+        }
         let Some(commit) = commit else {
             copy(&folder.join("files"), target)?;
             return Ok(None);

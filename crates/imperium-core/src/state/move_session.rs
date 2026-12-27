@@ -534,11 +534,16 @@ impl DaemonState {
         session.notify(SessionEvent::Notice {
             message: moved_notice(from, plan.name(), widens),
         });
+        // The new session takes the journal, which one session at a time may hold.
+        session.release_journal();
         let resumed = self.resume_from_meta(&id, &after, &self.journal_path(&id), false);
         let moved = match resumed {
             Ok((moved, _)) => moved,
             Err(error) => {
                 undo();
+                if let Err(error) = session.retake_journal() {
+                    tracing::warn!(session = %id, %error, "could not take the journal back");
+                }
                 session.notify(SessionEvent::Notice {
                     message: format!("The move failed, and this session is still in {from}."),
                 });
@@ -549,6 +554,7 @@ impl DaemonState {
             }
         };
         // The old session ends here; its clients follow the new one.
+        session.close_journal();
         drop(session);
         self.forget_caller_key(&id);
         self.forget_release(&id);

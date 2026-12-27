@@ -975,3 +975,50 @@ async fn a_queue_store_holds_the_waiting_messages_and_restores_them_once() {
     assert_eq!(started_texts(&seen), ["edited"]);
     assert!(store.0.lock().unwrap().is_empty());
 }
+
+/// A durable queue store that records every queue it was given.
+#[derive(Debug, Default)]
+struct Kept(Mutex<Vec<Vec<String>>>);
+
+impl imperium_engine::QueueStore for Kept {
+    fn restore(&self, journalled: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
+        journalled
+    }
+
+    fn keep(&self, queued: &[QueuedMessage]) {
+        let texts = queued.iter().map(|message| message.text.clone()).collect();
+        self.0.lock().unwrap().push(texts);
+    }
+}
+
+/// A message sent to an idle session is stored until its turn is journalled, so a restart
+/// while the turn is being made ready does not lose it.
+#[tokio::test]
+async fn a_message_stays_in_the_durable_queue_until_its_turn_starts() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let kept = Arc::new(Kept::default());
+    let session = Session::spawn_with(
+        SessionConfig {
+            model: Some(model(&url)),
+            max_steps: 8,
+            ..common::session_config(
+                "s".into(),
+                Workspace::new(dir.path()).unwrap(),
+                dir.path().join(".sessions/s.jsonl"),
+            )
+        },
+        imperium_engine::SessionOptions {
+            queue_store: Some(Arc::clone(&kept) as Arc<dyn imperium_engine::QueueStore>),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut events = session.subscribe();
+    session.send("first".into()).unwrap();
+    until(&mut events, "root", root_turn_ended).await;
+    let kept = kept.0.lock().unwrap().clone();
+    assert_eq!(kept.first(), Some(&vec!["first".to_string()]));
+    assert_eq!(kept.last(), Some(&Vec::new()));
+}

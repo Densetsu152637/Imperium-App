@@ -330,6 +330,22 @@ impl Session {
             .map_err(|_| SessionClosed)
     }
 
+    /// Releases the journal's lock ahead of a replacement that is about to start, while this
+    /// session is idle. [`Session::close_journal`] follows when it started, and
+    /// [`Session::retake_journal`] when it did not.
+    pub fn release_journal(&self) {
+        lock(&self.emitter.journal).release_lock();
+    }
+
+    /// Takes the journal back after a replacement did not start.
+    ///
+    /// # Errors
+    ///
+    /// When another session holds the journal, or its lock file cannot be opened.
+    pub fn retake_journal(&self) -> std::io::Result<()> {
+        lock(&self.emitter.journal).retake_lock()
+    }
+
     /// Stops this session writing its journal and releases it, so that another session can
     /// continue from it while this one may still be held. Call it once the turn has ended.
     pub fn close_journal(&self) {

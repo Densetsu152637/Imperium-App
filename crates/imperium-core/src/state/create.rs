@@ -2138,7 +2138,12 @@ impl DaemonState {
                             }),
                     };
                     // A branch's writes wait in its overlay until it is merged (MG/6).
-                    if placement.branched_from.is_some()
+                    // Not without a source that can take a merge: an imported session never
+                    // runs, and one with no record is gone.
+                    if placement
+                        .branched_from
+                        .as_ref()
+                        .is_some_and(|origin| !self.never_mergeable(&origin.session_id))
                         && self.settings().memory.branch_writes
                             == imperium_config::MemoryBranchWrites::Overlay
                     {

@@ -144,6 +144,9 @@ pub struct ProjectAgents {
     /// Each environment agent's launcher, by agent id. It outlives the agent's restarts, so the
     /// limits on the sessions it starts and the reports of sessions already running carry over.
     launchers: Mutex<HashMap<String, Arc<Launcher>>>,
+    /// The `[[projects]]` agents' launchers by the folder or key a waiting brief names, once
+    /// [`start`] ran: a session resumed after that gets its brief at once.
+    project_launchers: Mutex<Option<HashMap<PathBuf, Arc<Launcher>>>>,
     /// Agents whose chosen model was cleared and whose session has not been put back on the
     /// default yet: their next start takes the default, not the model their journal recorded.
     cleared_models: Mutex<HashSet<String>>,
@@ -306,6 +309,14 @@ impl ProjectAgents {
                 .entry(environment_id.to_string())
                 .or_default(),
         )
+    }
+
+    fn lock_project_launchers(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<HashMap<PathBuf, Arc<Launcher>>>> {
+        self.project_launchers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn launchers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Launcher>>> {
@@ -510,61 +521,89 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
             }
         }
     }
-    for pending in daemon.take_pending_briefs() {
-        let owed = pending.owed;
-        // The mark is kept in memory only: without it the session would go on as attended.
-        if owed
-            .as_ref()
-            .is_some_and(|owed| owed.unattended || owed.initiative)
-        {
-            daemon.budgets().mark_self_started(pending.session.id());
+    // Held while the queued briefs are taken, so that none is queued after that and left.
+    let queued = {
+        let mut known = daemon.project_agents().lock_project_launchers();
+        *known = Some(launchers.clone());
+        daemon.take_pending_briefs()
+    };
+    for pending in queued {
+        send_pending(daemon, pending, &launchers);
+    }
+}
+
+/// Keeps a brief until [`start`], which sends it, and sends it at once when that already ran:
+/// a queued one holds its session, and so its journal, until it is sent.
+pub(crate) fn queue_pending(daemon: &DaemonState, pending: PendingBrief) {
+    let known = daemon.project_agents().lock_project_launchers();
+    match (known.clone(), daemon.me.upgrade()) {
+        (Some(launchers), Some(daemon)) => {
+            drop(known);
+            send_pending(&daemon, pending, &launchers);
         }
-        let launcher = owed
-            .as_ref()
-            .and_then(|owed| match (&owed.agent, &owed.project) {
-                (Some((environment, agent)), _) => {
-                    let env = daemon.environments().find(environment).ok()?;
-                    if !env.agents.iter().any(|known| &known.id == agent) {
-                        return None;
-                    }
-                    Some(Arc::clone(
-                        daemon
-                            .project_agents()
-                            .launchers()
-                            .entry(agent.clone())
-                            .or_insert_with(|| new_environment_launcher(daemon, &env.id, agent)),
-                    ))
+        _ => daemon.push_pending_brief(pending),
+    }
+}
+
+/// Sends one waiting brief, or waits for the report of one sent before.
+fn send_pending(
+    daemon: &Arc<DaemonState>,
+    pending: PendingBrief,
+    launchers: &HashMap<PathBuf, Arc<Launcher>>,
+) {
+    let owed = pending.owed;
+    // The mark is kept in memory only: without it the session would go on as attended.
+    if owed
+        .as_ref()
+        .is_some_and(|owed| owed.unattended || owed.initiative)
+    {
+        daemon.budgets().mark_self_started(pending.session.id());
+    }
+    let launcher = owed
+        .as_ref()
+        .and_then(|owed| match (&owed.agent, &owed.project) {
+            (Some((environment, agent)), _) => {
+                let env = daemon.environments().find(environment).ok()?;
+                if !env.agents.iter().any(|known| &known.id == agent) {
+                    return None;
                 }
-                (None, Some(project)) => launchers.get(Path::new(project)).cloned(),
-                (None, None) => None,
-            });
-        if owed.is_some() && launcher.is_none() {
-            tracing::warn!(
-                session = %pending.session.id(),
-                "the agent owed this session's report is gone"
-            );
-        }
-        let wait = pending
-            .until_unix_ms
-            .map(|until| Duration::from_millis(until.saturating_sub(unix_ms())));
-        dispatch(
-            Arc::clone(daemon),
-            pending.session,
-            pending.events,
-            pending.brief,
-            wait.is_some()
-                && launcher
-                    .as_ref()
-                    .is_none_or(|launcher| launcher.prefer_quiet),
-            wait.unwrap_or_default(),
-            launcher
-                .as_ref()
-                .map(|launcher| Arc::clone(&launcher.agent)),
-            launcher.as_ref().map(|launcher| launcher.claim()),
-            owed.filter(|_| launcher.is_some()),
-            wait.is_none(),
+                Some(Arc::clone(
+                    daemon
+                        .project_agents()
+                        .launchers()
+                        .entry(agent.clone())
+                        .or_insert_with(|| new_environment_launcher(daemon, &env.id, agent)),
+                ))
+            }
+            (None, Some(project)) => launchers.get(Path::new(project)).cloned(),
+            (None, None) => None,
+        });
+    if owed.is_some() && launcher.is_none() {
+        tracing::warn!(
+            session = %pending.session.id(),
+            "the agent owed this session's report is gone"
         );
     }
+    let wait = pending
+        .until_unix_ms
+        .map(|until| Duration::from_millis(until.saturating_sub(unix_ms())));
+    dispatch(
+        Arc::clone(daemon),
+        pending.session,
+        pending.events,
+        pending.brief,
+        wait.is_some()
+            && launcher
+                .as_ref()
+                .is_none_or(|launcher| launcher.prefer_quiet),
+        wait.unwrap_or_default(),
+        launcher
+            .as_ref()
+            .map(|launcher| Arc::clone(&launcher.agent)),
+        launcher.as_ref().map(|launcher| launcher.claim()),
+        owed.filter(|_| launcher.is_some()),
+        wait.is_none(),
+    );
 }
 
 /// Starts the agent of one `[[projects]]` entry: for its folder, or for the environment
@@ -1041,12 +1080,12 @@ fn start_environment_agent(
     // ordinary session (unarchived by hand); archived when the agent was stopped, it comes
     // back out of the archive.
     let resume_id = agent.session_id.clone().filter(|id| {
-        daemon
-            .data_dir()
-            .join("sessions")
-            .join(format!("{id}.jsonl"))
-            .is_file()
-            && daemon.session(id).is_none()
+        imperium_engine::journal_exists(
+            &daemon
+                .data_dir()
+                .join("sessions")
+                .join(format!("{id}.jsonl")),
+        ) && daemon.session(id).is_none()
     });
     let resumed = resume_id.is_some();
     let recorded = resume_id.as_ref().and_then(|id| {

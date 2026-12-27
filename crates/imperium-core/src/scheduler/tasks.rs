@@ -142,16 +142,34 @@ impl Scheduler {
             for due in dues.iter().take(skipped) {
                 self.skip(daemon, &task.id, "schedule", *due, "missed");
             }
-            if spent(&task, now)
-                && let Err(error) = self.tasks.enable(daemon.environments(), &task.id, false)
-            {
-                tracing::warn!(schedule = %task.id, %error, "could not switch off the schedule");
-            }
-            if !run.is_empty() {
-                self.start_task(daemon, task, "schedule", run, false);
+            // A spent task is switched off once its run begins (`switch_off_spent`), so that
+            // a restart while it waits still makes it up; at once when none waits.
+            let id = task.id.clone();
+            let done = spent(&task, now);
+            let started = !run.is_empty() && self.start_task(daemon, task, "schedule", run, false);
+            if done && !started {
+                self.switch_off(daemon, &id);
             }
         }
         soonest
+    }
+
+    fn switch_off(&self, daemon: &DaemonState, id: &str) {
+        if let Err(error) = self.tasks.enable(daemon.environments(), id, false) {
+            tracing::warn!(schedule = %id, %error, "could not switch off the schedule");
+        }
+    }
+
+    /// Switches off the stored task of a scheduled launch once it has no time left.
+    pub(super) fn switch_off_spent(&self, daemon: &DaemonState, launch: &super::Launch) {
+        if launch.trigger == "schedule"
+            && matches!(launch.job, super::Job::Task(_))
+            && let Some(task) = self.tasks.get(&launch.id)
+            && task.enabled
+            && spent(&task, Local::now())
+        {
+            self.switch_off(daemon, &launch.id);
+        }
     }
 
     pub(super) fn run_task_now(

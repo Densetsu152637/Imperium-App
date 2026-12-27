@@ -171,11 +171,21 @@ fn array_of(bytes: Option<&Vec<u8>>) -> Option<Vec<Value>> {
 }
 
 /// The fetched events to append: allowed kinds only, each marked with where it came from, and
-/// none that an earlier, interrupted merge already appended.
+/// none that an earlier, interrupted merge already appended, under this epoch or, from the
+/// same sent history (`base`), under an earlier one.
 fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Value> {
+    let base = crate::eval::suite::sha256(
+        far.iter()
+            .take(sent)
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+            .as_bytes(),
+    );
     let done: HashSet<u64> = have
         .iter()
-        .filter(|line| line["handover"]["epoch"] == epoch.0)
+        .filter(|line| {
+            line["handover"]["epoch"] == epoch.0 || line["handover"]["base"] == base.as_str()
+        })
         .filter_map(|line| line["handover"]["index"].as_u64())
         .collect();
     far.iter()
@@ -189,7 +199,7 @@ fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Va
         })
         .map(|(index, line)| {
             let mut line = line.clone();
-            line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index});
+            line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index, "base": base});
             line
         })
         .collect()
@@ -888,7 +898,13 @@ impl DaemonState {
         far_events.extend(lines_of(far.files.get("journal.jsonl")));
         let journal = self.journal_path(id);
         drop_torn_line(&journal).map_err(say)?;
-        let have = lines_of(std::fs::read(&journal).ok().as_ref());
+        // Every segment: what an earlier merge appended may have been rotated out.
+        let have = lines_of(
+            imperium_engine::journal_bytes(&journal)
+                .ok()
+                .map(|(bytes, _)| bytes)
+                .as_ref(),
+        );
         let added = to_append(&have, &far_events, sent_events.len(), epoch);
         let compacted = added
             .iter()
@@ -1044,8 +1060,11 @@ mod tests {
         let far = [sent[0].clone(), line("model_changed"), line("text_delta")];
         let added = to_append(&sent, &far, 1, Epoch(3));
         assert_eq!(added.len(), 1);
-        assert_eq!(added[0]["handover"], json!({"epoch": 3, "index": 2}));
+        assert_eq!(added[0]["handover"]["epoch"], json!(3));
+        assert_eq!(added[0]["handover"]["index"], json!(2));
         assert!(to_append(&added, &far, 1, Epoch(3)).is_empty());
+        // A later try under a new epoch adds nothing that is there already.
+        assert!(to_append(&added, &far, 1, Epoch(4)).is_empty());
     }
 
     #[test]

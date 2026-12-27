@@ -59,6 +59,12 @@ pub(crate) fn load(dir: &Path) -> Result<Header, String> {
 }
 
 impl Header {
+    /// Whether the run never had its turn: the tape is made when the turn starts, so without
+    /// one and with nothing spent there is nothing to continue, only to begin.
+    pub(crate) fn never_began(&self, dir: &Path) -> bool {
+        self.tokens == 0 && self.agents == 0 && matches!(tape(dir).try_exists(), Ok(false))
+    }
+
     /// Why the run cannot be continued now, `None` when it can. `package_hash` is the
     /// package's as it is now and `now_ms` the time.
     pub(crate) fn refusal(&self, dir: &Path, package_hash: &str, now_ms: u64) -> Option<String> {
@@ -68,13 +74,15 @@ impl Header {
         if self.tape_version != TAPE_VERSION {
             return Some("the run was recorded by another Ratio tape version".into());
         }
+        let began = !self.never_began(dir);
         let first = std::fs::read_to_string(tape(dir))
             .ok()
             .and_then(|text| text.lines().next().map(str::to_owned));
-        if first.is_none_or(|line| serde_json::from_str::<Value>(&line).is_err()) {
+        if began && first.is_none_or(|line| serde_json::from_str::<Value>(&line).is_err()) {
             return Some("the run's tape is missing or broken".into());
         }
-        if self.wall_left(now_ms) == 0 {
+        // A run that never began has its whole time still.
+        if began && self.wall_left(now_ms) == 0 {
             return Some("the run's time limit ran out while it was stopped".into());
         }
         None
@@ -135,6 +143,20 @@ mod tests {
             agents: 0,
             status: WorkflowStatus::Stopped,
         }
+    }
+
+    #[test]
+    fn a_run_still_waiting_for_its_turn_is_begun_not_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = header();
+        assert!(h.never_began(tmp.path()));
+        assert_eq!(h.refusal(tmp.path(), "aa", 61_000), None);
+        h.agents = 1;
+        assert!(
+            h.refusal(tmp.path(), "aa", 1000)
+                .unwrap()
+                .contains("missing")
+        );
     }
 
     #[test]

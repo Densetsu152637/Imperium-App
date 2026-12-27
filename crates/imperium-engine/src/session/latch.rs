@@ -74,21 +74,18 @@ fn path(shared: &Shared) -> std::path::PathBuf {
 
 /// Whether the root's turn since event `began` ended because the window cannot take it.
 pub(super) fn blocked_since(shared: &Shared, began: usize) -> bool {
-    shared.emitter.with_history(|history| {
-        history
-            .get(began..)
-            .unwrap_or_default()
-            .iter()
-            .any(|event| {
-                event.agent_id == ROOT_AGENT
-                    && matches!(
-                        event.event,
-                        SessionEvent::TurnFailed {
-                            reason: Some(TurnFailReason::ContextBlocked),
-                            ..
-                        }
-                    )
-            })
+    // `began` counts every event ever recorded; the history in memory drops old ones.
+    shared.emitter.with_history_since(began, |history, at| {
+        history.get(at..).unwrap_or_default().iter().any(|event| {
+            event.agent_id == ROOT_AGENT
+                && matches!(
+                    event.event,
+                    SessionEvent::TurnFailed {
+                        reason: Some(TurnFailReason::ContextBlocked),
+                        ..
+                    }
+                )
+        })
     })
 }
 

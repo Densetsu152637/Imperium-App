@@ -66,10 +66,9 @@ pub(crate) struct Since {
 /// What a bundle and the folder of bundles may hold.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
-    /// All entries of one bundle together, before compression.
+    /// All entries of one bundle together, before compression, checkpoint packs included: the
+    /// importer holds a bundle to it.
     bundle_bytes: u64,
-    /// The same, for a bundle that holds a checkpoint pack.
-    pack_bundle_bytes: u64,
     bundle_entries: usize,
     /// An entry's size over its compressed size. A reader refuses more, as a ZIP bomb.
     ratio: u64,
@@ -82,7 +81,6 @@ pub(crate) struct Limits {
 
 const LIMITS: Limits = Limits {
     bundle_bytes: 256 * 1024 * 1024,
-    pack_bundle_bytes: 2 * 1024 * 1024 * 1024,
     bundle_entries: 10_000,
     ratio: 100,
     folder_bytes: 4 * 1024 * 1024 * 1024,
@@ -472,11 +470,14 @@ fn publish(
     exports.sweep(SystemTime::now())?;
     let size = entries.iter().map(Entry::size).sum();
     let limits = exports.limits();
-    let most = match entries.iter().any(|entry| entry.pack.is_some()) {
-        true => limits.pack_bundle_bytes,
-        false => limits.bundle_bytes,
-    };
-    exports.admit(entries.len(), size, most)?;
+    // Nothing is written that could not be read back ([`import`]).
+    if size > limits.bundle_bytes && entries.iter().any(|entry| entry.pack.is_some()) {
+        return Err(BundleError::TooLarge(
+            "the session with these checkpoints (choose fewer of them)".into(),
+            limits.bundle_bytes,
+        ));
+    }
+    exports.admit(entries.len(), size, limits.bundle_bytes)?;
     let (temporary, name) = exports.start(stem)?;
     write_zip(temporary.path(), entries, &BTreeSet::new())?;
     let dense = over_ratio(temporary.path(), exports.limits().ratio)?;

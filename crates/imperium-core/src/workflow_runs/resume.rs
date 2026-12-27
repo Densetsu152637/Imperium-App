@@ -59,6 +59,11 @@ impl DaemonState {
             self.summary(&session).environment_id.as_deref(),
         )?;
         let now = imperium_api::time::unix_ms();
+        // A run that was still waiting for its turn starts afresh, its clock included.
+        let never_began = header.never_began(&dir);
+        if never_began {
+            header.started_ms = now;
+        }
         if let Some(why) = header.refusal(&dir, &hash, now) {
             return Err(why);
         }
@@ -94,7 +99,8 @@ impl DaemonState {
         guard.restore(header.tokens, header.agents);
         guard.set_journal(RunJournal {
             tape: journal::tape(&dir),
-            resume_after: Some(Duration::from_millis(now.saturating_sub(header.started_ms))),
+            resume_after: (!never_began)
+                .then(|| Duration::from_millis(now.saturating_sub(header.started_ms))),
         });
         session.set_workflow_guard(Arc::clone(&guard));
         session.keep_turns(false);
@@ -121,7 +127,7 @@ impl DaemonState {
             events,
             args: header.args.to_string(),
             runtime,
-            resume: true,
+            resume: !never_began,
         });
         Ok(())
     }

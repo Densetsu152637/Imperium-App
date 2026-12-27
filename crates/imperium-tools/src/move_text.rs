@@ -227,6 +227,11 @@ pub async fn move_text(
     }
 }
 
+/// Whether two paths reach one file, whatever the names.
+fn one_file(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+    same_file::is_same_file(a, b)
+}
+
 async fn remote(
     workspace: &Workspace,
     request: &Request<'_>,
@@ -251,15 +256,38 @@ async fn remote(
         )?
     };
     let plan = plan(request, &source_old, (!same).then_some(target_old.as_str()))?;
-    remote_files::write(workspace, target, plan.target.as_bytes()).await?;
+    // A write can fail after it cut the file short, so a failed one is written back too.
+    if let Err(error) = remote_files::write(workspace, target, plan.target.as_bytes()).await {
+        return Err(restored(workspace, &[(target, &target_old)], error).await);
+    }
     if let Some(new) = &plan.source
         && let Err(error) = remote_files::write(workspace, source, new.as_bytes()).await
     {
-        remote_files::write(workspace, source, source_old.as_bytes()).await?;
-        remote_files::write(workspace, target, target_old.as_bytes()).await?;
-        return Err(error);
+        let old = [(source, &source_old), (target, &target_old)];
+        return Err(restored(workspace, &old, error).await);
     }
     Ok(answer(request, &plan, &source_old, &target_old))
+}
+
+/// Writes each file's old text back after `error`, naming those that may now be damaged.
+async fn restored(workspace: &Workspace, old: &[(&str, &String)], error: ToolError) -> ToolError {
+    let mut damaged = Vec::new();
+    for (path, text) in old {
+        if remote_files::write(workspace, path, text.as_bytes())
+            .await
+            .is_err()
+        {
+            damaged.push(*path);
+        }
+    }
+    if damaged.is_empty() {
+        error
+    } else {
+        ToolError::Io(format!(
+            "{error}; {} may be damaged: the old text could not be written back",
+            damaged.join(", ")
+        ))
+    }
 }
 
 async fn local(
@@ -313,6 +341,13 @@ async fn local(
         Some(_) => Some(open_checked(workspace, source, &from, false).await?),
         None => None,
     };
+    // Two names of one file (hard links) would take the second write over the first, and the
+    // moved lines would be in neither.
+    if !same && plan.source.is_some() && one_file(&from, &to).map_err(io_error)? {
+        return Err(ToolError::Invalid(format!(
+            "{source} and {target} are one file; move the lines within one of the two names"
+        )));
+    }
     let mut written = replace_contents(&mut target_file, plan.target.as_bytes(), target).await;
     if written.is_ok()
         && let (Some(file), Some(new)) = (source_file.as_mut(), &plan.source)
@@ -403,6 +438,25 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.path().join("b")).unwrap(),
             "z\ntwo\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_move_between_two_names_of_one_file_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "one\ntwo\nz\n").unwrap();
+        std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).unwrap();
+        let workspace = Workspace::new(dir.path()).unwrap();
+        let call = Invocation::parse(
+            "move_text",
+            r#"{"source":"a","first_line":"one","last_line":"one","target":"b","anchor_line":"z","position":"after"}"#,
+        )
+        .unwrap();
+        let seen = Some(text_digest(b"one\ntwo\nz\n"));
+        assert!(move_text(&workspace, &call, seen, seen).await.is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "one\ntwo\nz\n"
         );
     }
 }
