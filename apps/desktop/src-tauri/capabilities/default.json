@@ -5,6 +5,7 @@
   "windows": ["main", "panel-*"],
   "permissions": [
     "allow-open-external",
+    "allow-pool-indicator",
     "allow-daemon-endpoint",
     "allow-remote-profiles",
     "allow-remote-test",

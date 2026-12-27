@@ -1,6 +1,7 @@
 // The title bar: the sidebar toggle of a narrow window, the brand and what layout applies, the
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
+import { PoolBadge } from "../../pool/PoolBadge";
 import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
@@ -141,6 +142,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         {connectionText(status)}
         {status.kind === "connected" && status.client.daemon?.server === true && <Badge>Server</Badge>}
       </span>
+      <PoolBadge client={status.kind === "connected" ? status.client : null} />
       <span className="spacer" />
       <UpdateControl updates={updates} onOpen={() => { setSettingsRequest({ section: "updates" }); setShowSettings(true); }} />
       {morePanels.length > 0 && (

@@ -14,6 +14,7 @@ mod file_write;
 mod mod_frames;
 mod mod_latch;
 mod plugin_approval;
+mod pool_indicator;
 mod remote_servers;
 mod reveal;
 mod runtime_call;
@@ -214,16 +215,19 @@ fn main() {
         .register_uri_scheme_protocol(mod_frames::SCHEME, |context, request| {
             mod_frames::serve(context.app_handle(), request)
         })
+        .manage(pool_indicator::Indicator::default())
         .setup(move |app| {
             if !background {
                 open_windows(app)?;
             }
             update::setup(app.handle());
+            pool_indicator::follow(app.handle().clone());
             Ok(())
         })
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             browser::open_external,
+            pool_indicator::pool_indicator,
             daemon::daemon_endpoint,
             remote_servers::remote_profiles,
             remote_servers::remote_test,
