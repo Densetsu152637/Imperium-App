@@ -27,7 +27,7 @@ export function ComposerChips({ chips, onRemove }: { chips: Chip[]; onRemove: (k
               ? `${chip.directory}
 A folder: its path goes in the message, its files are not attached`
               : chip.attachment
-              ? `${chip.attachment.path}\n${deliveryLabel(chip.attachment, chip.vision ?? false, chip.describe ?? false)}`
+              ? `${chip.attachment.path}\n${deliveryLabel(chip.attachment, chip.vision ?? false, chip.describe ?? false)}${chip.attachment.copied ? "\nKept with the session and deleted with it" : ""}`
               : "Uploading…";
         const note = imageNote(chip.attachment, chip.vision, chip.describe);
         return (
@@ -41,6 +41,7 @@ A folder: its path goes in the message, its files are not attached`
             )}
             <span className="attachment-name">{chip.name}</span>
             {chip.state === "uploading" && <LoaderCircle className="spin" aria-label="Uploading" />}
+            {chip.state === "uploading" && chip.progress !== undefined && <span className="attachment-size muted">{chip.progress}%</span>}
             {chip.state === "failed" && <TriangleAlert aria-label={chip.error ?? "Failed"} />}
             {chip.state === "ready" && chip.attachment && (
               <span className="attachment-size muted">

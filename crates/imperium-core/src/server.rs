@@ -212,8 +212,24 @@ impl Drop for Followed {
 /// a client that rereads often cannot multiply every event it receives.
 ///
 /// Dropping the future closes the connection.
-pub(crate) async fn run_connection(
-    mut socket: WebSocket,
+pub(crate) trait RpcSocket: Send {
+    fn receive(&mut self) -> impl Future<Output = Option<Result<Message, axum::Error>>> + Send;
+    /// Whether `message` was sent.
+    fn transmit(&mut self, message: Message) -> impl Future<Output = bool> + Send;
+}
+
+impl RpcSocket for WebSocket {
+    async fn receive(&mut self) -> Option<Result<Message, axum::Error>> {
+        self.recv().await
+    }
+
+    async fn transmit(&mut self, message: Message) -> bool {
+        self.send(message).await.is_ok()
+    }
+}
+
+pub(crate) async fn run_connection<S: RpcSocket>(
+    mut socket: S,
     mut connection: Connection,
     mut announcements: broadcast::Receiver<Notification>,
 ) {
@@ -225,7 +241,7 @@ pub(crate) async fn run_connection(
     let mut terminal_frames = connection.terminal_frames();
     loop {
         let outgoing = tokio::select! {
-            incoming = socket.recv() => {
+            incoming = socket.receive() => {
                 let Some(Ok(message)) = incoming else { break };
                 let handled = match message {
                     Message::Text(text) => connection.handle_text(text.as_str()),
@@ -281,7 +297,7 @@ pub(crate) async fn run_connection(
             std::borrow::Cow::Borrowed(_) => text,
             std::borrow::Cow::Owned(masked) => masked,
         };
-        if socket.send(Message::Text(text.into())).await.is_err() {
+        if !socket.transmit(Message::Text(text.into())).await {
             break;
         }
     }

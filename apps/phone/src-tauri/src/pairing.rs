@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use imperium_phone_link::{
-    LinkError, PairAddress, PairTrust, PairUri, Paired, PinnedTls, SpkiPin, Transport,
+    LinkError, NoiseOffer, NoiseTransport, PairAddress, PairTrust, PairUri, Paired, PinnedTls,
+    SpkiPin, Transport, hex_key,
 };
 use serde::Deserialize;
 
@@ -31,6 +32,8 @@ pub struct PairRequest {
     pub address: PairAddress,
     pub pin: SpkiPin,
     pub code: String,
+    /// From a version 2 link: pair by Noise keys, with no code.
+    pub noise: Option<NoiseOffer>,
 }
 
 impl PairingEntry {
@@ -56,6 +59,7 @@ impl PairingEntry {
                 address: uri.address().clone(),
                 pin,
                 code: uri.code().to_string(),
+                noise: uri.noise().cloned(),
             }),
             PairTrust::System => Err(invalid(
                 "this app cannot pair with a link made with --trust system yet: make one without it"
@@ -82,7 +86,13 @@ impl Dialer for PinnedDialer {
     fn transport(&self, computer: &Computer) -> Result<Arc<dyn Transport>, LinkError> {
         let pin = SpkiPin::parse(&computer.pin)
             .map_err(|error| LinkError::InvalidUrl(error.to_string()))?;
-        Ok(Arc::new(PinnedTls::new(&computer.url, pin)?))
+        let Some(daemon) = &computer.daemon_key else {
+            return Ok(Arc::new(PinnedTls::new(&computer.url, pin)?));
+        };
+        // A damaged key never falls back to sending the stored private key as a token.
+        let daemon = hex_key(daemon)
+            .ok_or_else(|| LinkError::InvalidUrl("the computer's key is damaged".into()))?;
+        Ok(Arc::new(NoiseTransport::new(&computer.url, pin, daemon)?))
     }
 
     fn pair<'a>(
@@ -91,6 +101,11 @@ impl Dialer for PinnedDialer {
         device: &'a str,
     ) -> BoxFuture<'a, Result<Paired, LinkError>> {
         Box::pin(async move {
+            if let Some(offer) = &request.noise {
+                return NoiseTransport::new(&request.address.url(), request.pin, offer.daemon_key)?
+                    .pair(&offer.secret, device)
+                    .await;
+            }
             PinnedTls::new(&request.address.url(), request.pin)?
                 .pair(&request.code, device)
                 .await
@@ -156,5 +171,19 @@ mod tests {
             assert_eq!(error.kind, ErrorKind::Invalid);
             assert!(!error.message.contains("8765"), "{}", error.message);
         }
+    }
+
+    #[test]
+    fn a_version_2_link_pairs_by_noise_keys() {
+        let uri = format!(
+            "imperium-pair:2?u=wss://10.0.0.5:7681/noise&k={}&n={}&s={}&e={}",
+            "ab".repeat(32),
+            "01".repeat(32),
+            "02".repeat(32),
+            NOW + 60
+        );
+        let request = PairingEntry::Link { uri }.check(NOW).unwrap();
+        assert_eq!(request.noise.unwrap().daemon_key, [1; 32]);
+        assert!(request.code.is_empty());
     }
 }
