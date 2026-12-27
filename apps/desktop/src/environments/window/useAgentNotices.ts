@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { NoticesListResult } from "@imperium/protocol";
 
-import { wideningCaller } from "../../daemon/userCall.js";
+import { wideningCaller } from "../../daemon/userCall";
 
 export function useAgentNotices(client: DaemonClient | null, environmentId: string | null, open: boolean): number {
   const [unread, setUnread] = useState(0);

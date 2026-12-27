@@ -385,7 +385,9 @@ fn allowed(method: &str, params: &Value) -> bool {
 fn resumes_a_run(params: &Value) -> bool {
     params.as_object().is_some_and(|fields| {
         fields.get("resume").is_some_and(Value::is_string)
-            && fields.keys().all(|key| key == "workflow" || key == "resume")
+            && fields
+                .keys()
+                .all(|key| key == "workflow" || key == "resume")
     })
 }
 
@@ -508,8 +510,14 @@ mod workflow_tests {
 
     #[test]
     fn a_run_is_stopped_and_resumed_but_not_started() {
-        assert!(allowed("workflows.stop", &serde_json::json!({"session_id": "s"})));
-        assert!(allowed("environments.agent_activity", &serde_json::json!({})));
+        assert!(allowed(
+            "workflows.stop",
+            &serde_json::json!({"session_id": "s"})
+        ));
+        assert!(allowed(
+            "environments.agent_activity",
+            &serde_json::json!({})
+        ));
         let resume = serde_json::json!({"workflow": "w", "resume": "s"});
         assert!(allowed("workflows.run", &resume));
         for params in [
