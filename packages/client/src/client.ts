@@ -16,6 +16,19 @@ export type ClientOptions = {
   createSocket?: SocketFactory;
 };
 
+/** The first protocol minor whose daemon knows `profile`. */
+const PROFILE_PROTOCOL_MINOR = 131;
+
+/** An older daemon drops `profile` and runs its default, so it is sent the old name, `harness`. */
+function forDaemon(method: string, params: unknown, daemon: HandshakeResult | null): unknown {
+  const protocol = daemon?.protocol;
+  if (!protocol || protocol.major > 0 || protocol.minor >= PROFILE_PROTOCOL_MINOR) return params;
+  if (method !== "session.create" && method !== "session.control") return params;
+  if (typeof params !== "object" || params === null || !("profile" in params)) return params;
+  const { profile, ...rest } = params;
+  return { ...rest, harness: profile };
+}
+
 export class DaemonClient {
   private readonly transport: RpcTransport;
   daemon: HandshakeResult | null = null;
@@ -39,7 +52,7 @@ export class DaemonClient {
   }
 
   call<Result>(method: string, params: unknown = {}): Promise<Result> {
-    return this.transport.call<Result>(method, params);
+    return this.transport.call<Result>(method, forDaemon(method, params, this.daemon));
   }
 
   notify(method: string, params: unknown = {}): void {

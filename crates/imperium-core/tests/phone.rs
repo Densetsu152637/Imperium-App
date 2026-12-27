@@ -125,7 +125,7 @@ async fn a_paired_phone_approves_a_queued_action() {
     .await;
     assert!(next(&mut phone, Some(1), None).await["result"].is_object());
 
-    // Phones cannot start sessions.
+    // A phone paired with the default scopes (read, approve) cannot start sessions.
     send(&mut phone, 2, "session.create", json!({"project_dir": "."})).await;
     let refused = next(&mut phone, Some(2), None).await;
     assert_eq!(refused["error"]["code"], -32005, "{refused}");
