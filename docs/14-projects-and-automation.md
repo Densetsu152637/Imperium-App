@@ -126,8 +126,13 @@ time, however long ago it was used: its session id is kept with the agent, outsi
 starts with the conversation over the model's context budget, older turns are summarised first (the
 same compaction as `/compact`), so it can run for days. Deleting an agent stops its session and
 archives it, so its history is listed with the other archived sessions. Changing an agent's name or
-role restarts it with the same conversation; changing the environment's runtime restarts all of
-them; saving an agent with the same name and role restarts nothing, and a restart keeps the
+role restarts it with the same conversation; while a turn runs, the turn goes on and the new name
+and role apply from the next one, without a restart. Changing the environment's runtime restarts all
+of them. A restart during a turn cancels the turn and answers at once: the new session starts when
+the old one has ended, so there are never two. A turn that has not ended after 30 seconds leaves the
+agent stopped with a `start_error` saying so; once it has ended, the next change to the environment's
+agents starts it. A running session holds a lock on `<session>.jsonl.lock`, so no other session
+can write the same journal; saving an agent with the same name and role restarts nothing, and a restart keeps the
 agent's limits and the reports of the sessions it already started. Deleting the environment stops
 them too. Agents have no pet in the nursery. The environment's `Memory.md` ([17](17-memory.md#environment-memory-implemented)), where project memory lives too, is
 shared by all its agents, so each agent is told to begin the names of the entries it saves with its own

@@ -21,6 +21,13 @@ fn made_spill_dir(config: &SessionConfig) -> Option<std::path::PathBuf> {
         })
 }
 
+/// A session nothing holds any more no longer keeps its journal to itself.
+impl Drop for Session {
+    fn drop(&mut self) {
+        lock(&self.emitter.journal).release_lock();
+    }
+}
+
 impl Session {
     /// Whether this session can still use its creator's explicit permission envelope.
     pub fn has_permission_envelope(&self) -> bool {
@@ -257,6 +264,32 @@ impl Session {
             .send(Command::ApplyNextModel)
             .map_err(|_| SwitchError::Closed)?;
         Ok(answer)
+    }
+
+    /// Replaces the root agent's extra instructions ([`SessionConfig::instructions`]) from its
+    /// next turn boundary, without stopping the running turn. `old` is what the system message
+    /// holds for them now, up to anything added after it, which stays; `new` takes its place.
+    /// A later call replaces one still waiting.
+    ///
+    /// # Errors
+    ///
+    /// Once the session has ended.
+    pub fn set_instructions_from_next_turn(
+        &self,
+        old: String,
+        new: String,
+    ) -> Result<(), SessionClosed> {
+        self.controls.set_next_instructions(old, new);
+        // Wakes an idle loop; a running turn takes them when it ends.
+        self.commands
+            .send(Command::ApplyNextModel)
+            .map_err(|_| SessionClosed)
+    }
+
+    /// Stops this session writing its journal and releases it, so that another session can
+    /// continue from it while this one may still be held. Call it once the turn has ended.
+    pub fn close_journal(&self) {
+        lock(&self.emitter.journal).close();
     }
 
     /// Compacts the conversation now for the session's model: the last turns stay verbatim
