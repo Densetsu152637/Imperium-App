@@ -51,6 +51,9 @@ pub(super) enum Fit {
     Stop,
 }
 
+/// How long a step before a turn may take until its message is announced as queued.
+const ANNOUNCE_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// What the loop works with between turns.
 pub(super) struct Loop<'a> {
     pub(super) shared: &'a Arc<Shared>,
@@ -75,6 +78,10 @@ impl Loop<'_> {
     ) -> Next {
         // Messages that waited for the last turn run first, in order; while the user has the
         // session stopped they keep waiting, and new ones join them.
+        // Another session has taken this one's place: it starts no more turns.
+        if self.shared.controls.is_replaced() {
+            return Next::End("closed");
+        }
         let stopped = *stop.borrow_and_update();
         // Before any turn starts: a steady queue must not put a changed model off.
         self.apply_next_model(root);
@@ -107,6 +114,9 @@ impl Loop<'_> {
             _ = retry.changed() => return Next::Again,
             command = self.commands.recv() => command,
         };
+        if self.shared.controls.is_replaced() {
+            return Next::End("closed");
+        }
         match command {
             // `stopped` was read before the wait: a stop that came in during it (and
             // raced this message in the select) counts too.
@@ -281,10 +291,7 @@ impl Loop<'_> {
         // be told: a message taken off the queue is never out of sight.
         shared.controls.set_turn_message(Some(message_id.clone()));
         root.set_turn_author(user_typed);
-        let user_waits = shared
-            .inboxes
-            .list(ROOT_AGENT)
-            .is_ok_and(|queued| queued.iter().any(|queued| queued.priority.is_user()));
+        let user_waits = shared.inboxes.open(ROOT_AGENT).user_waits();
         let priority = if shared.controls.always_unattended() {
             TurnPriority::Unattended
         } else if user_waits {
@@ -422,7 +429,10 @@ impl Loop<'_> {
             Fit::Stop => return Err("stopped"),
         }
         // From here the turn is journalled: the message is no longer one that waits.
-        shared.inboxes.open(ROOT_AGENT).taken();
+        if shared.inboxes.open(ROOT_AGENT).taken() {
+            self.drop_withdrawn();
+            return Ok(());
+        }
         if let Err(blocked) = root.could_take(&text) {
             shared.emitter.emit(
                 ROOT_AGENT,
@@ -673,12 +683,19 @@ impl Loop<'_> {
         let shared = self.shared;
         let mut cancel = shared.controls.cancel_signal();
         tokio::pin!(work);
+        let waits = tokio::time::sleep(ANNOUNCE_AFTER);
+        tokio::pin!(waits);
+        let mut announced = false;
         loop {
             if cancel.borrow_and_update().is_some() {
                 return Ok(None);
             }
             tokio::select! {
                 output = &mut work => return Ok(Some(output)),
+                () = &mut waits, if !announced => {
+                    announced = true;
+                    shared.inboxes.open(ROOT_AGENT).announce_held();
+                }
                 Ok(()) = cancel.changed() => {}
                 command = self.commands.recv(), if *handles_open => {
                     if serve_busy(command, shared, self.bridge, handles_open) {
@@ -694,7 +711,10 @@ impl Loop<'_> {
     fn cancel_unstarted(&self, text: &str, attachments: &[Attachment]) {
         let shared = self.shared;
         let cause = shared.controls.cancel_asked().unwrap_or_default();
-        shared.inboxes.open(ROOT_AGENT).taken();
+        if shared.inboxes.open(ROOT_AGENT).taken() {
+            self.drop_withdrawn();
+            return;
+        }
         shared.emitter.emit(
             ROOT_AGENT,
             SessionEvent::TurnStarted {
@@ -712,6 +732,13 @@ impl Loop<'_> {
         );
         shared.controls.set_turn_message(None);
         shared.controls.end_cancel(true);
+    }
+
+    /// Ends the preparation of a message the user removed from the queue: it leaves no turn.
+    fn drop_withdrawn(&self) {
+        let controls = &self.shared.controls;
+        controls.set_turn_message(None);
+        controls.end_cancel(true);
     }
 
     /// Cancels the turn a stop held across a daemon restart: it ends here, is not kept any

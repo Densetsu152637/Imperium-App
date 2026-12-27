@@ -362,6 +362,12 @@ impl DaemonState {
         {
             return refused("a subagent is still working: wait for it to end, then move it");
         }
+        // The status is still idle while a message's turn is prepared (a lane, hooks, a model).
+        if session.turn_message().is_some() {
+            return refused(
+                "a message is about to start its turn: wait for it to end, then move it",
+            );
+        }
         // A queue that cannot be read may hold something.
         if session.queue(None).map_or(true, |queue| !queue.is_empty()) {
             return refused("messages are queued: let them run or remove them, then move it");
