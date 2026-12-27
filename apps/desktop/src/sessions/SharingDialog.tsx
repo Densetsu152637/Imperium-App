@@ -3,12 +3,14 @@
 
 import { useEffect, useState } from "react";
 
-import type { RedactionSpan, SessionBundleResult, SessionImportResult } from "@imperium/protocol";
+import type { RedactionArtefact, RedactionSpan, SessionBundleResult, SessionImportResult } from "@imperium/protocol";
 import { Notice } from "@imperium/ui";
 
 import { Dialog } from "../components/Dialog";
 import { pickFile } from "../daemon/connection";
-import { bundleParams, canKeep, findings, NO_GUARANTEE, toggleKeep } from "./sharing";
+import { saveBytes } from "./exportSession";
+import { bundleParams, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle, type BundleChoices } from "./sharing";
+import { BinaryList, SpanList } from "./SharingLists";
 
 type Call = <Result>(method: string, params: unknown) => Promise<Result>;
 
@@ -31,35 +33,54 @@ function useCall() {
 const refusal = (error: string | null) => (error ? <Notice tone="danger">{error}</Notice> : undefined);
 
 /** The preview of what a bundle would replace, then the bundle. */
-export function ShareDialog({ title, sessionId, call, onClose }: { title: string; sessionId: string; call: Call; onClose: () => void }) {
+export function ShareDialog({
+  title,
+  sessionId,
+  remote,
+  call,
+  onClose,
+}: {
+  title: string;
+  sessionId: string;
+  /** The daemon is a server, so the bundle is written there and has to be fetched. */
+  remote: boolean;
+  call: Call;
+  onClose: () => void;
+}) {
   const { busy, error, run } = useCall();
   const [spans, setSpans] = useState<RedactionSpan[] | null>(null);
+  const [artefacts, setArtefacts] = useState<RedactionArtefact[]>([]);
   const [tooShort, setTooShort] = useState<string[]>([]);
-  const [keep, setKeep] = useState<string[]>([]);
+  const [choices, setChoices] = useState(NO_CHOICES);
   // The choices the daemon last previewed: only those can be bundled.
   const [previewed, setPreviewed] = useState<string | null>(null);
   const [made, setMade] = useState<SessionBundleResult["file"] | null>(null);
+  const [saved, setSaved] = useState(false);
+  const stale = previewed !== JSON.stringify(choices);
 
-  const preview = (kept: string[], first: boolean) =>
+  const preview = (asked: BundleChoices) =>
     run(async () => {
-      const { report } = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, kept, true));
-      if (first) {
-        setSpans(findings(report.spans));
-        setTooShort(report.too_short);
-      }
-      setPreviewed(JSON.stringify(kept));
+      const { report } = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, asked, true));
+      // A kept finding stays listed, so it can be unticked again.
+      setSpans((old) => findings([...report.spans, ...(old ?? []).filter((span) => asked.keep.includes(span.id))]));
+      setArtefacts(report.artefacts);
+      setTooShort(report.too_short);
+      setPreviewed(JSON.stringify(asked));
     });
-  useEffect(() => preview([], true), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => preview(NO_CHOICES), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const choose = (id: string) => {
-    const next = toggleKeep(keep, id);
-    setKeep(next);
-    preview(next, false);
+  const choose = (next: BundleChoices) => {
+    setChoices(next);
+    preview(next);
   };
   const make = () =>
     run(async () => {
-      const result = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, keep, false));
+      const result = await call<SessionBundleResult>("session.bundle", bundleParams(sessionId, choices, false));
       setMade(result.file ?? null);
+    });
+  const save = (file: NonNullable<SessionBundleResult["file"]>) =>
+    run(async () => {
+      if (await fetchBundle(call, file, (bytes) => saveBytes(file.name, bytes))) setSaved(true);
     });
 
   return (
@@ -73,14 +94,19 @@ export function ShareDialog({ title, sessionId, call, onClose }: { title: string
           <button type="button" className="ghost" onClick={onClose}>
             {made ? "Close" : "Cancel"}
           </button>
-          {!made && previewed !== JSON.stringify(keep) && (
-            <button type="button" className="ghost" disabled={busy} onClick={() => preview(keep, spans === null)}>
+          {!made && stale && (
+            <button type="button" className="ghost" disabled={busy} onClick={() => preview(choices)}>
               Preview again
             </button>
           )}
           {!made && (
-            <button type="button" className="primary" disabled={busy || spans === null || previewed !== JSON.stringify(keep)} onClick={make}>
+            <button type="button" className="primary" disabled={busy || spans === null || stale} onClick={make}>
               Make bundle
+            </button>
+          )}
+          {made && remote && !saved && (
+            <button type="button" className="primary" disabled={busy} onClick={() => save(made)}>
+              Save to this computer…
             </button>
           )}
         </>
@@ -88,30 +114,38 @@ export function ShareDialog({ title, sessionId, call, onClose }: { title: string
     >
       {made ? (
         <Notice>
-          Written to {made.path} ({Math.ceil(made.size / 1024)} KiB). It is deleted after a day.
+          {saved ? (
+            "Saved to this computer."
+          ) : (
+            <>
+              Written to {made.path}{remote ? " on the server" : ""} ({Math.ceil(made.size / 1024)} KiB). It is deleted after a day.
+            </>
+          )}
         </Notice>
       ) : (
         <>
           <Notice tone="warning">{NO_GUARANTEE}</Notice>
           {tooShort.length > 0 && <p>Too short to search for, so they may still be in the text: {tooShort.join(", ")}</p>}
+          <label>
+            <input type="checkbox" disabled={busy} checked={choices.memory} onChange={() => choose({ ...choices, memory: !choices.memory })} /> Include
+            added memory
+          </label>
+          <label>
+            <input type="checkbox" disabled={busy} checked={choices.personal} onChange={() => choose({ ...choices, personal: !choices.personal })} />{" "}
+            Include my name, computer name and email addresses
+          </label>
           {spans === null ? (
             <p className="muted">Looking through the session…</p>
           ) : (
-            <ul>
-              {spans.map((span) => (
-                <li key={span.id}>
-                  {span.what} in {span.place}: <code>{span.before}</code>
-                  <mark>{keep.includes(span.id) ? "kept" : "replaced"}</mark>
-                  <code>{span.after}</code>
-                  {canKeep(span) && (
-                    <label>
-                      <input type="checkbox" disabled={busy} checked={keep.includes(span.id)} onChange={() => choose(span.id)} /> Keep
-                    </label>
-                  )}
-                </li>
-              ))}
-              {spans.length === 0 && <li>Nothing was found to replace.</li>}
-            </ul>
+            <>
+              <SpanList spans={spans} keep={choices.keep} busy={busy} onKeep={(id) => choose({ ...choices, keep: toggle(choices.keep, id) })} />
+              <BinaryList
+                artefacts={artefacts}
+                chosen={choices.binary}
+                busy={busy}
+                onChoose={(name) => choose({ ...choices, binary: toggle(choices.binary, name) })}
+              />
+            </>
           )}
         </>
       )}

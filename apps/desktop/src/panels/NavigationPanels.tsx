@@ -269,6 +269,7 @@ type ProjectsPanelProps = {
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
   /** Opens the share, import or fork dialog for a session. */
   onSharing?: (sessionId: string, kind: SharingKind) => void;
+  canImport?: boolean;
   /** Searches sessions; no search box without one. */
   client?: SearchClient | null;
   /** Opens a session at a search hit's history event. */
@@ -299,6 +300,7 @@ export function ProjectsPanel({
   onRename,
   onExport,
   onSharing,
+  canImport,
   client = null,
   onOpenHit,
   connected = true,
@@ -336,6 +338,7 @@ export function ProjectsPanel({
     onRename,
     onExport,
     onSharing,
+    canImport,
   };
   const open = sessions.find((session) => session.summary.session_id === selected);
   /** The project row's move item: the open session, when it can come here. */

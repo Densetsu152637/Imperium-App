@@ -32,6 +32,8 @@ export type SessionRowActions = {
   onRename: (sessionId: string, title: string) => void;
   onExport?: (sessionId: string, format: "markdown" | "json") => void;
   onSharing?: (sessionId: string, kind: SharingKind) => void;
+  /** False on a server, whose files are not this computer's. */
+  canImport?: boolean;
 };
 
 /** What the row calls its session, and where that session works. */
@@ -95,14 +97,14 @@ const filingItems = (session: SessionState, persistent: boolean, actions: Sessio
 };
 
 /** Sharing: a bundle of a session of the user's own, or a fork of an imported one; importing from any row. */
-const sharingItems = (session: SessionState, { onSharing }: SessionRowActions): MenuItem[] => {
+const sharingItems = (session: SessionState, { onSharing, canImport = true }: SessionRowActions): MenuItem[] => {
   const id = session.summary.session_id;
   if (!onSharing) return [];
   return [
     session.summary.imported_from
       ? { label: "Fork into an environment…", icon: FolderInput, onSelect: () => onSharing(id, "fork") }
       : { label: "Share as bundle…", icon: Download, onSelect: () => onSharing(id, "share") },
-    { label: "Import session…", icon: FolderInput, onSelect: () => onSharing(id, "import") },
+    ...(canImport ? [{ label: "Import session…", icon: FolderInput, onSelect: () => onSharing(id, "import") }] : []),
   ];
 };
 

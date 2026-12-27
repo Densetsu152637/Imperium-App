@@ -103,10 +103,12 @@ fn fraction_in(dir: &std::path::Path, key: &str) -> Option<f64> {
 /// The largest transcript the shell will save.
 const EXPORT_MAX_BYTES: usize = 64 * 1024 * 1024;
 
-/// Whether `filename` is a plain `.md` or `.json` name (a suggestion for the save dialog, never
+/// Whether `filename` is a plain `.md`, `.json` or `.imperium-session` name (a suggestion for the save dialog, never
 /// a path) and `contents` is a size worth saving; returns the extension.
-fn check_export(filename: &str, contents: &str) -> Result<&'static str, String> {
-    let extension = if filename.ends_with(".md") {
+fn check_export(filename: &str, contents: &[u8]) -> Result<&'static str, String> {
+    let extension = if filename.ends_with(".imperium-session") {
+        "imperium-session"
+    } else if filename.ends_with(".md") {
         "md"
     } else if filename.ends_with(".json") {
         "json"
@@ -147,8 +149,11 @@ pub async fn save_export(
     filename: String,
     contents: String,
     warning: Option<String>,
+    // A session bundle is not text: its bytes are sent here instead of `contents`.
+    bytes: Option<Vec<u8>>,
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let contents = bytes.unwrap_or_else(|| contents.into_bytes());
     let extension = check_export(&filename, &contents)?;
     if let Some(question) = confirmation(warning.as_deref()) {
         let asker = app.clone();
@@ -170,7 +175,9 @@ pub async fn save_export(
             return Ok(false);
         }
     }
-    let label = if extension == "json" {
+    let label = if extension == "imperium-session" {
+        "Session bundle"
+    } else if extension == "json" {
         "JSON"
     } else {
         "Markdown"
@@ -291,8 +298,12 @@ mod tests {
 
     #[test]
     fn exports_take_only_plain_md_and_json_names_of_a_sane_size() {
-        assert_eq!(check_export("fix-the-parser.md", "# x"), Ok("md"));
-        assert_eq!(check_export("session.json", "{}"), Ok("json"));
+        assert_eq!(check_export("fix-the-parser.md", b"# x"), Ok("md"));
+        assert_eq!(check_export("session.json", b"{}"), Ok("json"));
+        assert_eq!(
+            check_export("s.imperium-session", b"PK"),
+            Ok("imperium-session")
+        );
         for bad in [
             "",
             "notes.txt",
@@ -304,10 +315,10 @@ mod tests {
             "bad\u{0}.md",
             "x.md.exe",
         ] {
-            assert!(check_export(bad, "x").is_err(), "{bad:?}");
+            assert!(check_export(bad, b"x").is_err(), "{bad:?}");
         }
-        assert!(check_export(&format!("{}.md", "a".repeat(200)), "x").is_err());
+        assert!(check_export(&format!("{}.md", "a".repeat(200)), b"x").is_err());
         let huge = "x".repeat(EXPORT_MAX_BYTES + 1);
-        assert!(check_export("big.md", &huge).is_err());
+        assert!(check_export("big.md", huge.as_bytes()).is_err());
     }
 }

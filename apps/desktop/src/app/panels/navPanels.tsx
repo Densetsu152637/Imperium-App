@@ -62,6 +62,7 @@ export const projectsPanel = ({ state, actions, workspace }: PanelCtx): PanelSpe
         onRename={renameSession}
         onExport={exportSessionTranscript}
         onSharing={client ? (sessionId, kind) => overlays.setSharing({ client, sessionId, kind }) : undefined}
+        canImport={client?.daemon?.server !== true}
         client={client}
         onOpenHit={openSearchHit}
         connected={!!client}

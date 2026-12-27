@@ -57,10 +57,12 @@ function SharingDialogs({ app }: DialogsProps) {
   const session = store.sessions[sharing.sessionId];
   const close = () => setSharing(null);
   const call = <Result,>(method: string, params: unknown) => wideningCaller(sharing.client).call<Result>(method, params);
-  if (sharing.kind === "import") return <ImportDialog call={call} onClose={close} />;
+  const remote = sharing.client.daemon?.server === true;
+  // A server's files are not this computer's, so a bundle cannot be picked for it here.
+  if (sharing.kind === "import") return remote ? null : <ImportDialog call={call} onClose={close} />;
   if (!session) return null;
   if (sharing.kind === "share") {
-    return <ShareDialog key={sharing.sessionId} title={sessionTitle(session)} sessionId={sharing.sessionId} call={call} onClose={close} />;
+    return <ShareDialog key={sharing.sessionId} title={sessionTitle(session)} sessionId={sharing.sessionId} remote={remote} call={call} onClose={close} />;
   }
   return (
     <ForkDialog

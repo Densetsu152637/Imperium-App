@@ -1,8 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { RedactionSpan } from "@imperium/protocol";
 
-import { bundleParams, canKeep, findings, NO_GUARANTEE, toggleKeep } from "./sharing";
+import { BINARY_WARNING, bundleParams, canKeep, fetchBundle, findings, NO_CHOICES, NO_GUARANTEE, toggle } from "./sharing";
+import { BinaryList, SpanList } from "./SharingLists";
 
 const span = (id: string, strength: RedactionSpan["strength"]): RedactionSpan => ({
   id,
@@ -24,9 +27,45 @@ describe("sharing a session", () => {
     expect(findings([span("a", "certain"), span("a", "certain")])).toHaveLength(1);
   });
 
-  it("toggles what is kept and asks for no memory, names or binary files", () => {
-    expect(toggleKeep(toggleKeep([], "b"), "b")).toEqual([]);
-    expect(bundleParams("s", ["b"], true)).toMatchObject({ dry_run: true, keep: ["b"], include_memory: false, include_personal: false, include_binary: [] });
+  it("asks for nothing extra until the user chooses it", () => {
+    expect(toggle(toggle([], "b"), "b")).toEqual([]);
+    expect(bundleParams("s", NO_CHOICES, true)).toMatchObject({ dry_run: true, keep: [], include_memory: false, include_personal: false, include_binary: [] });
+    expect(bundleParams("s", { ...NO_CHOICES, binary: ["a.png"] }, false)).toMatchObject({ dry_run: false, include_binary: ["a.png"] });
     expect(NO_GUARANTEE).toContain("does not mean");
+  });
+
+  it("draws no keep control for a certain span, and its text as plain text", () => {
+    const hostile = { ...span("a", "certain"), before: "<img src=x>", place: "**/etc/<b>" };
+    const html = renderToStaticMarkup(createElement(SpanList, { spans: [hostile], keep: [], busy: false, onKeep: () => {} }));
+    expect(html).not.toContain("checkbox");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<b>");
+    expect(html).toContain("&lt;img");
+  });
+
+  it("leaves a binary file unticked and warns once it is ticked", () => {
+    const artefacts = [{ name: "<i>.png", binary: true, included: false }];
+    const draw = (chosen: string[]) => renderToStaticMarkup(createElement(BinaryList, { artefacts, chosen, busy: false, onChoose: () => {} }));
+    expect(draw([])).not.toContain('checked=""');
+    expect(draw([])).not.toContain(BINARY_WARNING);
+    expect(draw(["<i>.png"])).toContain(BINARY_WARNING);
+    expect(draw([])).not.toContain("<i>");
+  });
+
+  it("fetches a server's bundle in pieces, saves it, then removes it", async () => {
+    const calls: string[] = [];
+    const call = async <Result,>(method: string, params: unknown) => {
+      calls.push(method);
+      const { offset } = params as { offset?: number };
+      return { data: btoa(offset === 0 ? "ab" : "c"), size: 3 } as Result;
+    };
+    let got: number[] = [];
+    const saved = await fetchBundle(call, { name: "s.imperium-session", path: "/x", size: 3, sha256: "" }, async (bytes) => {
+      got = [...bytes];
+      return true;
+    });
+    expect(saved).toBe(true);
+    expect(got).toEqual([97, 98, 99]);
+    expect(calls).toEqual(["session.bundle_read", "session.bundle_read", "session.bundle_remove"]);
   });
 });
