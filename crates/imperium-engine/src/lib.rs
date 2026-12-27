@@ -88,7 +88,7 @@ pub use model::{
     route_noted,
 };
 pub use permission_envelope::validate_permission_envelope;
-pub use queue::{QueueError, turn_capped_id};
+pub use queue::{QueueError, QueueStore, turn_capped_id};
 pub use quiet::{Background, RunNow, TurnTicket, UnattendedTurns, Waited, wait_for_quiet};
 #[cfg(feature = "testing")]
 pub use read_gate::ReadGate;
