@@ -318,6 +318,8 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     // Before a resumed session can search: stops the search server a killed daemon left running.
     daemon.sweep_local_search();
     let resumed = daemon.resume_sessions();
+    // After the sessions are open: a run goes on in its own.
+    daemon.resume_workflows();
     // Temporary environments (made for an MCP agent's task) whose sessions ended while the
     // daemon was down.
     let swept = daemon.sweep_temporary_environments();

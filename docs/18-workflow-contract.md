@@ -597,3 +597,15 @@ session.
   session id at once, and the run's end reaches the starting session as a background notice. The
   run inherits the starter's mode, read-only state, schedule mark and unattended and capped
   limits. The message flag that offers the tool is not in the protocol yet.
+
+### Run journal and resume
+
+A run writes `<data>/workflow-runs/<session>/`: `run.json` (package hash, tape version, caps,
+permission mode, folders, tokens used) and `tape.jsonl`, the Ratio tape, synced line by line. The
+folder is protected from agents. `workflows.run` with `resume = "<session>"` continues a stopped
+run from it: recorded calls are answered from the tape, an interrupted model call or join is issued
+again, any other interrupted call stays unknown and fails its branch, approvals are asked again,
+and children that were working are continued under their task ids. Caps, tokens and wall time carry
+over (time the daemon was down counts). A changed package, another tape version, a broken tape, or
+a session that now has more than the run started with refuses the resume with the reason.
+

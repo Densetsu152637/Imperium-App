@@ -1,6 +1,6 @@
 //! Workflow runs: what the daemon knows of each, built from its own session events, and the
-//! `workflow.event` notifications. A run lives in memory only: after a restart a run that was
-//! running reads as stopped and nothing starts again.
+//! `workflow.event` notifications. The tree lives in memory only; what is needed to continue
+//! a run is in its journal (see [`journal`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,6 +15,8 @@ use tokio::sync::broadcast;
 
 use crate::DaemonState;
 
+pub(crate) mod journal;
+mod resume;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,8 @@ pub(crate) struct Record {
     /// The session that started the run, told when it ends.
     pub(crate) parent: Option<String>,
     notes: usize,
+    /// The folder of the run's journal; `None` when it has none or must not be written.
+    pub(crate) journal: Option<std::path::PathBuf>,
     /// The agents waiting for a hardware lease, and who holds it (another program's text).
     waiting: HashMap<String, String>,
 }
@@ -55,6 +59,7 @@ impl Record {
             },
             parent: None,
             notes: 0,
+            journal: None,
             waiting: HashMap::new(),
         }
     }
@@ -184,6 +189,8 @@ pub(crate) struct Pending {
     pub(crate) events: broadcast::Receiver<AgentEvent>,
     pub(crate) args: String,
     pub(crate) runtime: tokio::runtime::Handle,
+    /// Continued from its journal: its interrupted children go on first.
+    pub(crate) resume: bool,
 }
 
 /// The daemon's runs.
@@ -243,6 +250,31 @@ impl Runs {
 }
 
 impl DaemonState {
+    /// Changes the header of run `id`'s journal, when it has one.
+    pub(crate) fn journal_update(&self, id: &str, change: impl FnOnce(&mut journal::Header)) {
+        let Some(record) = self.workflow_runs.get(id) else {
+            return;
+        };
+        // Held across the read and the write, so two updates cannot lose one.
+        let record = lock(&record);
+        let Some(dir) = record.journal.as_deref() else {
+            return;
+        };
+        if let Ok(mut header) = journal::load(dir) {
+            change(&mut header);
+            if journal::save(dir, &header).is_err() {
+                tracing::warn!(run = %id, "the run journal cannot be written");
+            }
+        }
+    }
+
+    /// The daemon is going: the journal keeps saying the run is running, so it is continued.
+    pub(crate) fn journal_detach(&self, id: &str) {
+        if let Some(record) = self.workflow_runs.get(id) {
+            lock(&record).journal = None;
+        }
+    }
+
     /// Records `event` of run `id` and tells the clients.
     pub(crate) fn workflow_report(&self, id: &str, event: WorkflowEvent) {
         let Some(record) = self.workflow_runs.get(id) else {
@@ -321,6 +353,10 @@ impl DaemonState {
             self.mark_workflow(&id, WorkflowStatus::Running);
             // Its wall time starts now, not when it was asked for.
             next.guard.start();
+            if next.resume {
+                let _runtime = next.runtime.enter();
+                resume::continue_children(&next.session);
+            }
             next.runtime.spawn(watch(
                 Arc::clone(&state),
                 Arc::clone(&next.session),
@@ -392,6 +428,7 @@ impl DaemonState {
                 .collect();
             (agents, record.run.workflow.clone(), record.parent.clone())
         };
+        self.journal_update(&id, |header| header.status = status);
         // Nothing starts and no call is made from here on, then the agents are reported and
         // cancelled. A completed run's agents are done with.
         if status != WorkflowStatus::Completed {
@@ -450,6 +487,7 @@ pub(crate) async fn watch(
                 return;
             }
             Err(broadcast::error::RecvError::Closed) => {
+                state.journal_detach(&id);
                 state.end_workflow(&session, WorkflowStatus::Stopped);
                 return;
             }
@@ -499,7 +537,14 @@ pub(crate) async fn watch(
                 },
             ),
             SessionEvent::ModelCallCompleted { usage, .. } => {
-                if guard.charge(usage.prompt_tokens.saturating_add(usage.completion_tokens)) {
+                let spent =
+                    guard.charge(usage.prompt_tokens.saturating_add(usage.completion_tokens));
+                let (tokens, agents) = guard.used();
+                state.journal_update(&id, |header| {
+                    header.tokens = tokens;
+                    header.agents = agents;
+                });
+                if spent {
                     state.end_workflow(&session, WorkflowStatus::BudgetExceeded);
                     return;
                 }

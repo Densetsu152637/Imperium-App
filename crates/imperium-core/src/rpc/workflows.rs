@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::DaemonState;
-use crate::workflow_runs::{Pending, Record};
+use crate::workflow_runs::{Pending, Record, journal};
 
 /// A stated cap only narrows the default.
 fn limits(asked: Option<WorkflowLimits>) -> WorkflowLimits {
@@ -90,6 +90,18 @@ impl Connection {
     }
 
     fn workflow_run(&mut self, params: WorkflowsRunParams) -> Result<String, ErrorObject> {
+        if let Some(id) = params.resume.as_deref() {
+            self.steering_gate(id, "resume this workflow run")?;
+            // What a run started with stays: a hosted run is the user's own to continue.
+            let hosted = crate::workflow_runs::journal::dir(self.state.paths().data_dir(), id)
+                .and_then(|dir| crate::workflow_runs::journal::load(&dir).ok())
+                .is_some_and(|header| header.hosted_strong);
+            if hosted {
+                self.user_only("resume a workflow run that may use hosted models")?;
+            }
+            self.state.resume_workflow(id).map_err(invalid_params)?;
+            return Ok(id.to_owned());
+        }
         // Allowing hosted models is the user's own choice, never an agent's.
         if params.hosted_strong {
             self.user_only("allow hosted models in a workflow run")?;
@@ -147,6 +159,19 @@ impl DaemonState {
         WorkflowsListResult { workflows }
     }
 
+    /// The hash of the package's source as it is now.
+    pub(crate) fn workflow_package_hash(
+        &self,
+        workflow: &str,
+        environment: Option<&str>,
+    ) -> Result<String, String> {
+        let settings = self.settings();
+        let project: Option<PathBuf> = environment.and_then(|id| self.environment_folder(id));
+        let sources = self.harness_sources(project.as_deref(), &settings, environment);
+        crate::harnesses::resolve_in(workflow, self.paths().config_dir(), &sources)
+            .map(|resolved| resolved.program.closure_hash.clone())
+    }
+
     /// Starts a run under `parent`'s authority, else the named environment's. The caller has
     /// already judged who asks.
     pub(crate) fn start_workflow(
@@ -158,11 +183,6 @@ impl DaemonState {
             return Err(invalid_params(
                 "`ratio.enabled` is off: set `[ratio] enabled = true` in your own config.toml to \
                  run a workflow",
-            ));
-        }
-        if params.resume.is_some() {
-            return Err(invalid_params(
-                "this daemon cannot resume a workflow run yet",
             ));
         }
         let parent = match parent {
@@ -231,6 +251,9 @@ impl DaemonState {
             read_only,
             ..SessionOptions::default()
         };
+        let package_hash = self
+            .workflow_package_hash(&params.workflow, Some(&environment_id))
+            .map_err(invalid_params)?;
         let (session, events) = self
             .create_in_environment(&environment_id, None, options)
             .map_err(|error| invalid_params(error.to_string()))?;
@@ -268,8 +291,37 @@ impl DaemonState {
         session.set_workflow_guard(Arc::clone(&guard));
         // The caps live in memory only, so no turn of a run goes on after a restart.
         session.keep_turns(false);
-        let mut record = Record::new(&id, &params.workflow, limits, params.hosted_strong);
+        let args = params.args.unwrap_or(Value::Null);
+        let mut record = Record::new(&id, &params.workflow, limits.clone(), params.hosted_strong);
         record.parent = parent.as_ref().map(|(session, _)| session.id().to_string());
+        // A run whose journal cannot be written still runs; it cannot be resumed.
+        if let Some(dir) = journal::dir(self.paths().data_dir(), &id) {
+            let header = journal::Header {
+                workflow: params.workflow.clone(),
+                package_hash,
+                tape_version: imperium_engine::ratio::lang::tape::TAPE_VERSION,
+                app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                args: args.clone(),
+                limits,
+                hosted_strong: params.hosted_strong,
+                read_only,
+                mode: session.permission_mode(),
+                folders: self.summary(&session).folders,
+                parent: record.parent.clone(),
+                started_ms: imperium_api::time::unix_ms(),
+                auto_resumes: 0,
+                tokens: 0,
+                agents: 0,
+                status: WorkflowStatus::Running,
+            };
+            if journal::save(&dir, &header).is_ok() {
+                guard.set_journal(imperium_engine::RunJournal {
+                    tape: journal::tape(&dir),
+                    resume_after: None,
+                });
+                record.journal = Some(dir);
+            }
+        }
         self.workflow_runs.add(record);
         self.update_session_marks(&id, |marks| {
             marks.workflow = Some(WorkflowSummary {
@@ -287,8 +339,9 @@ impl DaemonState {
             session,
             guard,
             events,
-            args: params.args.unwrap_or(Value::Null).to_string(),
+            args: args.to_string(),
             runtime,
+            resume: false,
         });
         Ok(id)
     }

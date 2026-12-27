@@ -76,6 +76,7 @@ mod gate;
 mod harness;
 mod hooks;
 mod host_impl;
+mod journal;
 mod models;
 mod observe;
 mod ops;

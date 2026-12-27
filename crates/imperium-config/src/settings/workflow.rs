@@ -203,6 +203,8 @@ pub struct WorkflowSettings {
     pub default_pack: bool,
     /// Workflow runs that execute at once; further runs queue.
     pub max_concurrent_runs: u32,
+    /// Whether a run the daemon was stopped under is continued when it starts again.
+    pub resume_on_start: bool,
     /// Whether a phrase in the user's own message may offer a workflow run.
     pub triggers: WorkflowTriggers,
 }
@@ -215,6 +217,7 @@ impl Default for WorkflowSettings {
             enforce: Enforce::Warn,
             default_pack: true,
             max_concurrent_runs: 1,
+            resume_on_start: true,
             triggers: WorkflowTriggers::On,
         }
     }

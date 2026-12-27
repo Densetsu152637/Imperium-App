@@ -313,6 +313,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("pool.worker.hours", "Pool hours", STRING, "Hours of availability, such as 22:00-07:00; empty is any hour."),
     choice("memory.consolidate", "Consolidate memories", &["off", "on"], "Consolidate memories in the background with model calls."),
     def("workflow.max_concurrent_runs", "Workflow runs at once", Integer, "Workflow runs that execute at once; further runs queue."),
+    def("workflow.resume_on_start", "Resume workflow runs", Bool, "Continue a workflow run that the daemon was stopped under when it starts again."),
     choice("workflow.triggers", "Workflow triggers", &["on", "off"], "Whether a phrase in your own message may offer a workflow run."),
     def("harness.stale_write_check", "Stale write check", Bool, "Refuse an agent's write over a file that changed since it read it."),
     def("harness.user_edit_notes", "Notes about your saves", Bool, "Tell an agent's next turn which files you saved."),

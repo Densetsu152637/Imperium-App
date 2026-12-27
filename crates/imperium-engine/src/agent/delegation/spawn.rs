@@ -49,7 +49,7 @@ impl Agent {
         let mut args: Args = parse(arguments)?;
         // A workflow run's caps, checked before anything starts. Without the user's option for
         // hosted models, a strong task is confined to a local one.
-        let workflow = self.shared.controls.workflow.get().cloned();
+        let workflow = self.shared.controls.workflow.get();
         let slot = workflow.as_ref().map(|run| run.admit()).transpose()?;
         let local_strong = workflow.as_ref().is_some_and(|run| !run.hosted_strong);
         if local_strong && args.tier.as_deref() == Some("frontier") {

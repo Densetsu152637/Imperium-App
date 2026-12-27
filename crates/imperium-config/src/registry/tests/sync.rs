@@ -198,6 +198,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "workflow.enabled",
     "workflow.enforce",
     "workflow.max_concurrent_runs",
+    "workflow.resume_on_start",
     "workflow.triggers",
 ];
 

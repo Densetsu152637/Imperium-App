@@ -460,9 +460,9 @@ impl Session {
     }
 
     /// Makes the session a workflow run held to `guard`'s caps: its root runs the package's
-    /// `@task` entry. For the daemon only, before the first message; a second call is ignored.
+    /// `@task` entry. For the daemon only, before the first message; a second call is ignored while the run it holds is not stopped.
     pub fn set_workflow_guard(&self, guard: std::sync::Arc<crate::workflow_run::WorkflowGuard>) {
-        let _ = self.controls.workflow.set(guard);
+        self.controls.workflow.set(guard);
     }
 
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
