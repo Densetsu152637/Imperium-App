@@ -2830,3 +2830,19 @@ reply, claimed only when the schema was written), so a caller never takes a drop
 applied one: a Ratio program that asked for a temperature, another sampling field or log probabilities a
 model's client does not apply is told so by a notice, once per session. A request that sets none of this is sent
 exactly as before.
+
+## Imperium Cloud hard caps
+
+Calls to `imperium:` models are held against local caps per session, per day and per month, in the
+account's currency. Confirming a sign-in writes 1, 5 and 25. Before each call is sent its worst
+case is held: the estimated prompt at the input price plus `max_tokens` (the model's largest reply
+when the caller gives none) at the dearer of the output and reasoning prices. When the gateway's
+charge arrives the hold becomes that charge; a call that ends with no usage keeps its worst case.
+A call that would pass a cap is a budget stop, never a reason to use another model. With a cap set,
+a model with no price in the cached catalogue is refused.
+
+The caps are in `<data>/cloud/limits.json`, signed with a key in the keychain
+(`imperium.cloud.limits_key`), and the spend in `<data>/cloud/spend.json`. A missing, unsigned or
+altered caps file blocks every Imperium Cloud call until the caps are set again with
+`cloud.set_limits`, which then takes the same approval as raising one. Restoring an older signed
+copy of the file is not detected; the account's caps in the cloud cover that.

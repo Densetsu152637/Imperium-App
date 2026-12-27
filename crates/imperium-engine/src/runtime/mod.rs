@@ -106,6 +106,8 @@ impl CallTicket {
 /// Makes the session's model calls: local ones through the supervised runtime, the rest to their
 /// endpoints.
 pub struct ModelRuntime {
+    /// The session's budgets, for the hard caps every Imperium Cloud call is held against.
+    gate: Option<Arc<dyn crate::BudgetGate>>,
     clients: ChatClients,
     http: reqwest::Client,
     local: Option<Arc<dyn LocalModels>>,
@@ -120,6 +122,13 @@ pub struct ModelRuntime {
 }
 
 impl ModelRuntime {
+    /// Holds the calls this runtime opens against `gate`'s hard caps.
+    #[must_use]
+    pub fn gated(mut self, gate: Option<Arc<dyn crate::BudgetGate>>) -> Self {
+        self.gate = gate;
+        self
+    }
+
     /// A runtime that builds clients with `clients` over `http`, and runs local models on
     /// `local` (none: a local model's call fails).
     pub fn new(
@@ -128,6 +137,7 @@ impl ModelRuntime {
         local: Option<Arc<dyn LocalModels>>,
     ) -> Self {
         ModelRuntime {
+            gate: None,
             clients,
             http,
             local,
@@ -153,6 +163,8 @@ impl ModelRuntime {
                 &model.kind,
                 model.endpoint.clone(),
             )?;
+            // Every call of a session gets its client here, so none can skip the hold.
+            let client = crate::capped::capped(client, self.gate.as_ref(), &model.spec);
             return Ok(CallTicket {
                 client,
                 lease: None,
