@@ -1,7 +1,7 @@
 # ENV-04: Environment permissions and persistent agents (with initiative)
 
 Persona: user who wants a persistent agent in a project that may suggest work on its own.
-Goal: add path grants and rules for one environment, create a persistent agent with narrowed tools, and set its initiative.
+Goal: add path grants and rules for one environment, create a persistent agent with narrowed tools, set its initiative, and work with it from its page: status, Pause, requests, notes, scheduled work and running unattended.
 Entry state: existing environment "Proj" saved with at least one folder; global permissions empty (POL-01).
 Preconditions: F-DEV; a usable model.
 Replaces: none.
@@ -22,6 +22,9 @@ Steps
 | 7e | Read and edit its notes | "Notes" on the page | Each note with the time and "by turn N" or "by you"; "Edit note", "Remove note", "Add note" (textarea, "Save note"); "Clear notes" asks "Clear every note?" (Clear or Keep) |
 | 7f | Decide on a proposed note | "Proposed notes" -> Accept or Dismiss | Accept adds it to the notes; either removes the proposal; the section is absent with none |
 | 7g | See what it reads | "Context" on the page | The latest model call by category with token counts ("No model call yet." before one) and "Loaded skills: ..." or "No skills loaded." |
+| 7h | Answer its requests | The "Waiting on you" list | A request of an agent's turn names the agent; a permission is approved or denied there, a question offers "Decline" and "Answer in the session" |
+| 7i | Give it recurring work | "Scheduled work" on the page: "Name", "Prompt", "Every", "Add scheduled work" | Each entry shows its trigger and last outcome ("never run", "ok", "failed", "held", "not delivered ...: why"); "Remove" deletes it; an entry from the configuration file says "set in the configuration file" and has no "Remove" |
+| 7j | Let it run unattended | "Running unattended" on the page: switch "Start the daemon at login" | Text says it works only while the daemon runs and the machine is awake; a line shows "Keep awake while agents work (initiative.keep_awake): on/off" and, when on and not possible, why |
 | 8 | Set initiative | "Initiative" in the agent form (Off, Suggest, Act), then "Save agent" | Applies on Save; on the edit form the Initiative group then has the "Review now" button (title "Ask the agent to review the environment now, without waiting for idle time") |
 | 9 | Handle a suggestion | Suggestion list "Suggestions from <agent>" -> Start or Dismiss | Start asks first when the form has unsaved changes, then opens a session told what the suggestion says (tooltip "What the new session is told"); Dismiss moves it to "Handled suggestions"; "Work left" shows the digest |
 | 10 | Delete an agent | Delete icon -> "Delete? Its history is archived." -> Delete or Keep | Agent removed, its sessions archived |
@@ -39,6 +42,18 @@ Edge and error branches
 | 6 | Unsaved agent form while environment Save pressed | Environment Save held back |
 | 8 | `notifyInitiative` on | System notification for suggestions (SHL-02) |
 | 9 | Initiative limits reached | Notice naming the limit |
+| 7 | The agent cannot start | Its row and page show "Not running" with the reason, also with an earlier conversation; "Open chat" opens that conversation and is disabled with none. One notice; the daemon tries again by itself |
+| 7 | No status received yet | "Status unknown"; three failed summaries in a row add a "Warning:" line until one succeeds; a conversation that does not fit the model shows as blocked |
+| 7b | Pause, Resume or Restart refused | A red notice on the page says why; the status stays as the daemon reports it |
+| 7b | Daemon restarted during a turn | The turn is taken up again (at most twice); if it is given up the agent shows waiting for you with the finished calls, and `imperium env agent continue` or `discard` settles it |
+| 7b | Messages or schedules while paused | They wait and run in order on Resume |
+| 7e | A note over the size limit | The save is refused naming the limit; nothing changes |
+| 7f | The note came from a turn that read outside text | It is only proposed, and reaches no prompt until accepted |
+| 7h | An unattended request is not answered | It expires after "Request expiry (minutes)": a permission is denied as "not answered", a question is answered "no answer; take no irreversible step", and the turn goes on |
+| 7h | The daemon restarts | Waiting cards are gone |
+| 7i | The agent is stopped or paused when a task fires | The run reads "held"; for a deleted or not running agent "not delivered" with the reason |
+| 7j | Server daemon, AppImage, or no installed imperium-core | The switch is disabled and the page says why |
+| 7j | The machine sleeps | Work waits; with `initiative.keep_awake` on the daemon keeps the machine awake only while a turn runs |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |
@@ -57,18 +72,16 @@ What changed
 - 2026-12-27 PERSIST-26A: steps 7 to 7d: the agent page, status, Pause and the session menu; not yet walked.
 - 2026-12-27 PERSIST-27: steps 6, 8 and 9: one form that saves only with Save; not yet walked.
 - 2026-12-27 PERSIST-26B: steps 7e to 7g: notes, proposed notes and the context list; not yet walked.
+- 2026-12-27 PERSIST-33a: steps 7h to 7j and their error branches; the unattended notes are now steps; the points to prove by walking are listed. Not yet walked.
 
-## Running unattended
+## To prove by walking
 
-An agent's page has "Running unattended": the daemon must run (switch "Start the daemon at login") and the machine must be awake. Where the daemon cannot make a login entry (server, AppImage, no daemon binary) the switch is disabled and the page says why.
+Statements of [14](../../14-projects-and-automation.md) that no coded test covers yet.
 
-An agent that cannot start shows "Not running" and the reason on its row, also when it has an
-earlier conversation; "Open chat" on the row opens that conversation and is disabled when there is
-none. A single notice announces the failed start; Imperium tries again by itself.
-
-An agent's page has "Scheduled work": the tasks that send it a prompt, each with its last outcome
-("held", "not delivered: why"), a form (name, prompt, every) and "Remove". Entries from the
-configuration file are listed without "Remove".
-
-"Running unattended" on an agent's page also shows whether the machine is kept awake while agents
-work, and why it cannot be.
+- W1: a turn's requests show the agent's name in "Waiting on you", and a turn the user started never expires.
+- W2: the daemon reviews the most overdue agent first, and only `initiative.max_parallel_reviews` at once.
+- W3: a persistent agent's queue refuses the 51st waiting message; reports and reviews are never refused.
+- W4: a review runs in its own session and leaves one short note in the conversation.
+- W5: "Start the daemon at login" brings the daemon back after a restart of the machine, and the agent goes on.
+- W6: the agent page, its form, notes and context list behave as steps 6 to 7g say.
+- W7: an agent with a role and name follows them after a long conversation on a small local model.
