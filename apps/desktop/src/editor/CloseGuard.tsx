@@ -6,7 +6,7 @@ import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 
-import { Notice } from "../components/Notice";
+import { Notice } from "@imperium/ui";
 import { insideTauri } from "../daemon/connection";
 import { emitPanelEvent, listenPanelEvents } from "../shared/panelWindows";
 import { bufferKey, dirtyFiles, getBuffer } from "./buffers.ts";
