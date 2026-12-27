@@ -218,7 +218,7 @@ async fn loopback_until_confirmation(
     let started = ok(
         connection,
         "cloud.sign_in_start",
-        json!({"flow": "loopback"}),
+        json!({"flow": "loopback", "accepted_disclosure": true}),
     )
     .await;
     let id = started["sign_in_id"].as_str().unwrap().to_string();
@@ -299,7 +299,12 @@ async fn loopback_sign_in_opens_the_system_browser_and_stores_only_after_confirm
     let endpoint = settings.endpoints.get("imperium").unwrap();
     assert_eq!(endpoint.base_url, format!("{}/v1", fake.url()));
     // A second sign-in is refused until this one signs out.
-    let again = call(&mut app, "cloud.sign_in_start", json!({})).await;
+    let again = call(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"accepted_disclosure": true}),
+    )
+    .await;
     assert_eq!(again.unwrap_err().code, codes::INVALID_PARAMS);
 }
 
@@ -313,7 +318,12 @@ async fn the_loopback_listener_ignores_a_wrong_state_and_closes_after_the_right_
     let fake = start_fake().await;
     let daemon = daemon(false);
     let mut app = daemon.app();
-    let started = ok(&mut app, "cloud.sign_in_start", json!({})).await;
+    let started = ok(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"accepted_disclosure": true}),
+    )
+    .await;
     let id = started["sign_in_id"].as_str().unwrap().to_string();
     let url = started["authorization_url"].as_str().unwrap().to_string();
     assert_eq!(started["browser_opened"], true);
@@ -379,7 +389,12 @@ async fn device_sign_in_stores_the_key_after_confirmation() {
     let daemon = daemon(false);
     let mut app = daemon.app();
     fake.script_device(DeviceOutcome::Approve);
-    let started = ok(&mut app, "cloud.sign_in_start", json!({"flow": "device"})).await;
+    let started = ok(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"flow": "device", "accepted_disclosure": true}),
+    )
+    .await;
     assert_eq!(started["flow"], "device");
     assert_eq!(started["user_code"].as_str().unwrap().len(), 8);
     assert!(started["verification_uri"].is_string());
@@ -426,7 +441,12 @@ async fn declining_revokes_the_key_and_stores_nothing() {
 
     // Device, declined.
     fake.script_device(DeviceOutcome::Approve);
-    let started = ok(&mut app, "cloud.sign_in_start", json!({"flow": "device"})).await;
+    let started = ok(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"flow": "device", "accepted_disclosure": true}),
+    )
+    .await;
     let id = started["sign_in_id"].as_str().unwrap().to_string();
     poll_until(&mut app, &id, "awaiting_confirmation").await;
     let declined = ok(
@@ -479,7 +499,12 @@ async fn an_account_without_a_passkey_gets_no_key() {
     let mut app = daemon.app();
     fake.script_authorize(AuthorizeOutcome::NoPasskey);
     daemon.browser.follow.store(true, Ordering::SeqCst);
-    let started = ok(&mut app, "cloud.sign_in_start", json!({})).await;
+    let started = ok(
+        &mut app,
+        "cloud.sign_in_start",
+        json!({"accepted_disclosure": true}),
+    )
+    .await;
     let id = started["sign_in_id"].as_str().unwrap().to_string();
     let failed = poll_until(&mut app, &id, "failed").await;
     assert!(
@@ -677,8 +702,14 @@ async fn the_write_methods_are_refused_to_everyone_but_the_user() {
     ];
     for (who, mut connection) in callers {
         for (method, params) in [
-            ("cloud.sign_in_start", json!({"flow": "loopback"})),
-            ("cloud.sign_in_start", json!({"flow": "device"})),
+            (
+                "cloud.sign_in_start",
+                json!({"flow": "loopback", "accepted_disclosure": true}),
+            ),
+            (
+                "cloud.sign_in_start",
+                json!({"flow": "device", "accepted_disclosure": true}),
+            ),
             (
                 "cloud.sign_in_poll",
                 json!({"sign_in_id": "signin-x", "confirm": true}),
@@ -743,8 +774,14 @@ async fn on_a_server_sign_in_and_raising_a_cap_are_unavailable() {
     let daemon = daemon(true);
     let mut app = daemon.app();
     for (method, params) in [
-        ("cloud.sign_in_start", json!({"flow": "loopback"})),
-        ("cloud.sign_in_start", json!({"flow": "device"})),
+        (
+            "cloud.sign_in_start",
+            json!({"flow": "loopback", "accepted_disclosure": true}),
+        ),
+        (
+            "cloud.sign_in_start",
+            json!({"flow": "device", "accepted_disclosure": true}),
+        ),
         ("cloud.sign_in_poll", json!({"sign_in_id": "signin-x"})),
         ("cloud.set_limits", json!({"allow_local_api": true})),
     ] {
@@ -859,7 +896,7 @@ async fn closing_the_connection_while_a_sign_in_starts_cancels_it() {
     let _fake = start_fake().await;
     let daemon = daemon(false);
     let mut connection = daemon.app();
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "cloud.sign_in_start", "params": {}});
+    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "cloud.sign_in_start", "params": {"accepted_disclosure": true}});
     let handled = connection.handle_text(&frame.to_string());
     let later = handled.deferred.expect("a deferred reply");
     drop(connection);
@@ -1220,4 +1257,16 @@ async fn the_account_view_shows_the_balance_and_caps_but_not_to_a_phone() {
         account_text(&view, "local_daily").as_deref(),
         Some("US$1.00")
     );
+}
+
+/// Without the accepted-disclosure flag no sign-in starts (C6).
+#[tokio::test]
+async fn sign_in_needs_the_accepted_disclosure() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _fake = start_fake().await;
+    let daemon = daemon(false);
+    let mut app = daemon.app();
+    let refused = call(&mut app, "cloud.sign_in_start", json!({"flow": "loopback"})).await;
+    assert_eq!(refused.unwrap_err().code, codes::INVALID_PARAMS);
+    assert!(daemon.browser.opened().is_empty());
 }

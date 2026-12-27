@@ -626,6 +626,11 @@ pub(crate) async fn sign_in_start(
     state: Arc<DaemonState>,
     params: CloudSignInStartParams,
 ) -> Result<CloudSignInStarted, ErrorObject> {
+    if !params.accepted_disclosure {
+        return Err(invalid(
+            "read and accept the Imperium Cloud disclosure before signing in",
+        ));
+    }
     if stored_key(&state).is_some() {
         return Err(invalid(
             "this computer is already signed in to Imperium Cloud: sign out first (`imperium \

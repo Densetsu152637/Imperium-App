@@ -22,7 +22,11 @@ use crate::rpc::{block_on, connect};
 const POLL: Duration = Duration::from_secs(1);
 
 /// `imperium cloud login [--device]`.
-pub fn login(device: bool) -> anyhow::Result<()> {
+pub fn login(device: bool, accept_disclosure: bool) -> anyhow::Result<()> {
+    println!("{DISCLOSURE}");
+    if !accept_disclosure && !disclosure_accepted()? {
+        anyhow::bail!("Not signed in: the disclosure was not accepted.");
+    }
     block_on(async {
         let (mut client, _) = connect().await?;
         let flow = if device {
@@ -33,7 +37,7 @@ pub fn login(device: bool) -> anyhow::Result<()> {
         let started = client
             .call::<CloudSignInStart>(CloudSignInStartParams {
                 flow,
-                accepted_disclosure: false,
+                accepted_disclosure: true,
             })
             .await?;
         match flow {
@@ -135,6 +139,32 @@ fn provider(name: &str) -> &str {
         "microsoft" => "Microsoft",
         _ => "another provider",
     }
+}
+
+/// What the user accepts before the first sign-in.
+const DISCLOSURE: &str = "\
+Before you sign in to Imperium Cloud:
+- Imperium Cloud is optional. Local models stay the default and never use it.
+- When you pick an `imperium:` model, everything in that conversation's context (your messages,
+  files and tool output the agent read, images) is sent to Imperium Cloud and to the provider
+  that serves the model. The route's provider is shown on the model's row.
+- Imperium Cloud does not store the content. It stores usage metadata and payment records; see the
+  privacy policy in the web portal.
+- What the provider does with it follows the data policy you choose in the web portal.
+- Spending is limited by your caps, which only you can raise.
+";
+
+/// A typed `yes`; without a terminal only `--accept-disclosure` accepts.
+fn disclosure_accepted() -> anyhow::Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        println!("No terminal to accept at: pass --accept-disclosure to accept it.");
+        return Ok(false);
+    }
+    print!("Type yes to accept: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().eq_ignore_ascii_case("yes"))
 }
 
 /// `imperium cloud logout`.
