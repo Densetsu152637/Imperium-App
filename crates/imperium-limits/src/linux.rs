@@ -305,6 +305,7 @@ impl Prepared {
             .id()
             .and_then(|pid| i32::try_from(pid).ok())
             .unwrap_or_default();
+        crate::lower_priority(self.spec.class, pid);
         let kind = match self.cgroup {
             Some(cgroup) => Kind::Cgroup(cgroup),
             None => Kind::Fallback { pgid: pid },

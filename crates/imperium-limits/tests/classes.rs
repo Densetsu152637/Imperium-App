@@ -102,6 +102,7 @@ fn notices(source: &Source) -> Vec<LimitNotice> {
 
 fn bomb_spec() -> ServerSpec {
     ServerSpec {
+        cap_class: None,
         caps: Default::default(),
         read_only: Vec::new(),
         name: "bomb".into(),

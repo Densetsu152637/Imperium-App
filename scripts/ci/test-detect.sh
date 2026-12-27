@@ -129,6 +129,13 @@ printf 'x\n' > Cargo.lock
 git add Cargo.lock
 git commit -qm lock
 expect "an edit of a watched file" true "$(presence "$(git rev-parse HEAD~1)")"
+for watched in file_write webview2_policy; do
+  mkdir -p apps/desktop/src-tauri/src
+  printf 'x\n' > "apps/desktop/src-tauri/src/$watched.rs"
+  git add apps
+  git commit -qm "$watched"
+  expect "an edit of $watched.rs" true "$(presence "$(git rev-parse HEAD~1)")"
+done
 expect "an unreadable base" true "$(presence deadbeefdeadbeefdeadbeefdeadbeefdeadbeef)"
 expect "no base" true "$(presence "")"
 
@@ -417,6 +424,10 @@ expect "a desktop shell edit runs Windows" true "$(pr_output windows "$before" p
 change scripts/ci/gate.sh x
 expect "a CI script edit runs Windows" true "$(pr_output windows "$before" pull_request experimental '[]')"
 expect "a CI script edit runs python-cas (detect.sh and ci.yml are the listed CI paths only)" false "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change sidecars/cas.lock.json x
+expect "an edit of the CAS pin runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
+change scripts/sync-cas.mjs x
+expect "an edit of the CAS sync script runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change scripts/ci/detect.sh x
 expect "an edit of detect.sh runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 expect "an edit of detect.sh runs the web job" true "$(pr_output web "$before" pull_request experimental '[]')"

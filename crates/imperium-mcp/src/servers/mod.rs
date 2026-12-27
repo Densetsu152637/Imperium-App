@@ -91,6 +91,9 @@ pub struct ServerSpec {
     pub launch: Launch,
     /// Inline resource caps from the user's own configuration.
     pub caps: imperium_tools::McpCaps,
+    /// The cap class of a stdio server's unit; `None` is the `mcp` class. Only Imperium's own
+    /// built-in servers set it, never a configuration or a project file.
+    pub cap_class: Option<imperium_tools::CapClass>,
     /// Tools that run without asking (by MCP tool name, or `*` for all).
     pub allow: Vec<String>,
     pub timeout: Duration,

@@ -3191,6 +3191,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "winreg 0.56.0",
 ]
 
 [[package]]

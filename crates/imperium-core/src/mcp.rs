@@ -199,6 +199,7 @@ pub(crate) fn configured(
         (None, None) => return Err("set command or url".into()),
     };
     Ok(ServerSpec {
+        cap_class: None,
         read_only: server.read_only_tools.clone(),
         name: name.to_string(),
         launch,

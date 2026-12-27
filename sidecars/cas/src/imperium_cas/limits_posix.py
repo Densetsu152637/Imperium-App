@@ -42,19 +42,22 @@ def clamp(kind: int, wanted: int) -> int:
     return wanted if hard == resource.RLIM_INFINITY else min(wanted, hard)
 
 
-def apply(cpu_seconds: int, memory_mib: int, on_cpu_limit) -> dict:
+def apply(cpu_seconds: int, memory_mib: int, on_cpu_limit, base: int | None = None) -> dict:
     """Set the worker's limits and return what was applied, for the ready frame.
 
-    `on_cpu_limit(signum, frame)` becomes the `SIGXCPU` handler; it must exit at once.
+    `on_cpu_limit(signum, frame)` becomes the `SIGXCPU` handler; it must exit at once. `base` is
+    the address space after warm-up, read by the caller before it loses the right to read files.
     """
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    signal.signal(signal.SIGXCPU, on_cpu_limit)
+    # macOS keeps the default action, so the kernel ends a worker stuck in C code.
+    handler = signal.SIG_DFL if sys.platform == "darwin" else on_cpu_limit
+    signal.signal(signal.SIGXCPU, handler)
     hard = clamp(resource.RLIMIT_CPU, math.ceil(cpu_used()) + cpu_seconds + 1)
     soft = hard - 1
     resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
     applied = {"core": 0, "cpu_soft": soft, "cpu_hard": hard, "address_space": None}
     if sys.platform.startswith("linux"):
-        limit = clamp(resource.RLIMIT_AS, address_space() + memory_mib * 1024 * 1024)
+        limit = clamp(resource.RLIMIT_AS, (base or address_space()) + memory_mib * 1024 * 1024)
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         applied["address_space"] = limit
     return applied

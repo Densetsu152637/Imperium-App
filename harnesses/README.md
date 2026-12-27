@@ -141,3 +141,20 @@ About one H2 task in six is clean, and a critic shown only defects finds one any
 Granularity, critical questions, warrant, defeaters, counter-model and coherence show the shots of their artifact's kind (`by: tagged`, `k: 2`, so every kind's two shots, in pool order; nothing is embedded at query time, so the artifact cannot steer the choice and no embedding failure can lose a method). Grounding, rivals, reproduce, precedent, delta review and the improvement pass show none, since their replies are not method findings. If the pool cannot be built (no embedding model), or a selection fails, Consul logs a warning, counts `consul_shots_missing` and runs without shots, as before. The `model.examples` call of each method yields before its model call, so counter-model now calls last, after grounding and rivals.
 
 Untested here: a host whose embedding fails when the pool is built (Ratio's scripted host always embeds; a failing selection is tested), and the effect on H2's scores, which H-freeze's eval set measures.
+
+## Harness-language status and engine delegation
+
+The worker and critic profiles offer no tool of their own (the engine's and MCP tools stay named), state no `obligation`, and are not Lite files: Lite cuts a frame to the read tools and forbids tool declarations. `driver/tests/profiles.rs` checks this.
+
+Aedile is subagent-only by the owner's choice: it has no `@turn` entry, and `start_session` refuses it as a root.
+
+What the engine still decides for a profile, and the plan node that hands the decision to profile code (paths under `crates/imperium-engine/src/`). Permissions, the safety floor, budgets and the loop guard stay in the engine.
+
+| Decision | Where | Node | Profiles |
+|---|---|---|---|
+| When to compact | `agent/compaction.rs` `compact_near_limit`, `compact.rs` | ENGINE-DELEGATE-2 | Aedile, Apparitor, Quaestor, Consul |
+| Whether a subagent is spawned, and on which model | `agent/delegation/spawn.rs` `spawn_agent`, `agent/delegation/retry.rs` `named_agent` | ENGINE-DELEGATE-3 | Aedile, Apparitor, Quaestor, Consul |
+| Retrying a report on a stronger route | `agent/delegation.rs` `needs_escalation`, `agent/delegation/retry.rs` `run_escalating` | ENGINE-DELEGATE-4 | Aedile, Apparitor, Quaestor, Consul |
+| Which tools an agent is offered | `agent/tools.rs` `offered_tools`, `narrow_tools` | ENGINE-DELEGATE-5 | Aedile, Apparitor, Quaestor, Consul |
+
+Consul is also the `escalation.profile` choice and keeps its `@turn` entry for headless review. The `escalation.profile` key stays guarded by the safety floor in the engine.

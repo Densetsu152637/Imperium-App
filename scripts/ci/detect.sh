@@ -47,6 +47,7 @@ remote_proto_paths+=')'
 python_cas_exists="$(has sidecars/cas/pyproject.toml)"
 python_cas_paths='^('
 python_cas_paths+='sidecars/cas/|scripts/check-python\.sh|scripts/limited\.sh|'
+python_cas_paths+='sidecars/cas\.lock\.json|scripts/sync-cas(\.test)?\.mjs|'
 python_cas_paths+='scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 python_cas_paths+=')'
 web_exists="$(has package.json)"
@@ -84,6 +85,7 @@ presence_paths+='crates/imperium-core/src/plugin_install\.rs|crates/imperium-ext
 presence_paths+='crates/imperium-ipc/|'
 presence_paths+='apps/desktop/src-tauri/src/plugin_approval\.rs|apps/desktop/src-tauri/src/main\.rs|'
 presence_paths+='apps/desktop/src-tauri/capabilities/|apps/desktop/src-tauri/tauri\.conf\.json|'
+presence_paths+='apps/desktop/src-tauri/src/(file_write|webview2_policy|mod_latch)\.rs|'
 presence_paths+='apps/desktop/src-tauri/linux/|Cargo\.lock'
 presence_paths+=')'
 # Documentation-only changes skip the build and test jobs when their base passed CI: every changed

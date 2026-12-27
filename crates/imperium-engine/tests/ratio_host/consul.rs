@@ -13,7 +13,7 @@ fn consul_reviews_the_h2_plan_on_ratio_host() {
     );
     let program = consul();
     assert_eq!(program.name, "user:consul");
-    assert_eq!(program.version.as_deref(), Some("0.1.0"));
+    assert_eq!(program.version.as_deref(), Some("0.2.0"));
     assert_eq!(program.hash.len(), 64);
     let outcome = run(&host, &program, &h2_plan_message());
     // What Consul asked for and the call went without is said, and nothing else is: its

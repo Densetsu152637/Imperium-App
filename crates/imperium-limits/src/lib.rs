@@ -86,6 +86,8 @@ pub enum Class {
     Browser,
     /// The managed local search server (SearXNG on loopback).
     Search,
+    /// The built-in reference MCP server (`lookup`): capped, at below-normal priority.
+    Lookup,
     Internal,
     Model,
 }
@@ -103,9 +105,21 @@ impl Class {
             Self::Script => "script",
             Self::Browser => "browser",
             Self::Search => "search",
+            Self::Lookup => "lookup",
             Self::Internal => "internal",
             Self::Model => "model",
         }
+    }
+}
+
+/// Lowers a `lookup` unit's main process to below-normal priority (what it starts inherits it).
+/// A refusal is ignored: priority is not a cap.
+#[cfg(unix)]
+fn lower_priority(class: Class, pid: i32) {
+    if class == Class::Lookup
+        && let Some(pid) = rustix::process::Pid::from_raw(pid)
+    {
+        let _ = rustix::process::setpriority_process(Some(pid), 10);
     }
 }
 

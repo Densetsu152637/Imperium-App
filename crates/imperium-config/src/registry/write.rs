@@ -259,7 +259,11 @@ fn to_toml(def: &SettingDef, value: &Json) -> Result<toml_edit::Value, String> {
         SettingKind::Number => value.as_f64().ok_or_else(|| expected("a number"))?.into(),
         SettingKind::String | SettingKind::Path => text()?.into(),
         SettingKind::Enum => {
-            let choice = text()?;
+            let mut choice = text()?;
+            // The older switch value, still accepted.
+            if def.key == "memory.consolidate" && choice == "on" {
+                choice = "weekly";
+            }
             if !def.options.contains(&choice) {
                 return Err(format!(
                     "{choice:?} is not one of {}",

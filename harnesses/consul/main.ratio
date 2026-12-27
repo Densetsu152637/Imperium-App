@@ -1,9 +1,12 @@
 meta {
   name: "consul",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Consul, Imperium's critic: reviews a plan, a diff or a report with separate critique methods, each in its own frame",
 }
 
+// Harness language: the package offers no tool of its own (the engine's and MCP tools stay
+// named), states no `obligation`, and no file of it is Lite (it runs methods in parallel).
+//
 // Consul is one model, Princeps, behind a harness that supplies what a critic needs: a
 // fresh frame per method, checks that rest on tools rather than the model's word, and a debate
 // against the strongest rival. The read-only critic never does the work; a takeover after
