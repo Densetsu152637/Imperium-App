@@ -429,11 +429,10 @@ fn read_layers(
     }
     let app = paths.app_models_file();
     match Layer::from_file(&app, Source::App(app.clone())) {
-        Ok(layer) => {
-            layers.extend(layer.map(|layer| {
-                without_user_only(without_environment_only(layer, warnings), warnings)
-            }))
-        }
+        Ok(layer) => layers.extend(layer.map(|layer| {
+            let layer = without_user_only(without_environment_only(layer, warnings), warnings);
+            without_schedules(layer, warnings)
+        })),
         Err(error @ ConfigError::Parse { .. }) => {
             warnings.push(format!("ignored the app settings file: {error}"));
         }
@@ -442,6 +441,10 @@ fn read_layers(
     let env: Vec<(String, String)> = env.into_iter().collect();
     let spawned = env.iter().any(|(name, _)| name == SPAWNED_MARK);
     let mut variables = without_escalation_variables(Layer::from_env(env), warnings);
+    variables = variables
+        .into_iter()
+        .map(|layer| without_schedules(layer, warnings))
+        .collect();
     if spawned {
         variables = without_user_only_variables(variables, warnings);
     }
@@ -661,6 +664,18 @@ pub(crate) const USER_ONLY_SETTINGS: &[&str] = &[
     "handover.marker_file",
     "eval.suites",
 ];
+
+/// `layer` without `[[schedules]]`: work that runs unattended is read only from the user's own
+/// configuration file.
+fn without_schedules(mut layer: Layer, warnings: &mut Vec<String>) -> Layer {
+    if layer.table.remove("schedules").is_some() {
+        warnings.push(format!(
+            "{}: ignored schedules: they are read only from your own config.toml",
+            layer.source
+        ));
+    }
+    layer
+}
 
 /// `layer` without the [`USER_ONLY_SETTINGS`], each one it held named in `warnings`.
 fn without_user_only(layer: Layer, warnings: &mut Vec<String>) -> Layer {
@@ -2093,6 +2108,18 @@ download_dir = \"models\"";
             layer(Source::User("u".into()), "[daemon]\nport = 'high'"),
         ]);
         assert!(matches!(config.settings(), Err(ConfigError::Invalid(_))));
+    }
+
+    #[test]
+    fn schedules_are_dropped_from_every_layer_but_the_users_file() {
+        let table = "[[schedules]]\nid = \"s\"\ntrigger = { every = \"1h\" }\naction = { prompt = \"p\", project = \"x\" }";
+        let mut warnings = Vec::new();
+        let app = without_schedules(layer(Source::App("a".into()), table), &mut warnings);
+        let settings = Config::from_layers([Layer::defaults(), app])
+            .settings()
+            .unwrap();
+        assert!(settings.schedules.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     #[test]

@@ -212,6 +212,8 @@ impl DaemonState {
                 self.approvals()
                     .list()
                     .into_iter()
+                    // A schedule waiting for approval keeps nothing going.
+                    .filter(|approval| approval.kind != crate::scheduler::APPROVAL_KIND)
                     .map(|approval| format!("approval {}", approval.id)),
             );
             found.extend(work(WorkKind::Approval, &waiting));
