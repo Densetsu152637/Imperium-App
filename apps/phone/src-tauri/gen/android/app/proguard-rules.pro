@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The background check: its class and method names are the JNI names in Rust.
+-keep class io.github.densetsu152637.imperium.phone.ApprovalCheck { *; }

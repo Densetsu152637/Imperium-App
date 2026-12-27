@@ -239,23 +239,45 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
-            PhonePair::NAME => call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
-                self.user_only("pair a phone")?;
-                if params.new_certificate == Some(true) {
-                    self.state
-                        .regenerate_phone_certificate()
-                        .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
-                }
-                Ok(PhonePairResult {
-                    pairing: self.state.devices().new_code(),
-                    url: self.state.phone_url(),
-                    fingerprint: self.state.phone_fingerprint(),
-                    spki_sha256: self
-                        .state
-                        .phone_spki_sha256()
-                        .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+            PhonePair::NAME => {
+                // `noise` is the CLI's own addition to the parameters: it asks for what a
+                // version 2 pairing link needs. Only that caller is told the secret.
+                let noise = c
+                    .params
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|params| params.remove("noise"))
+                    == Some(Value::Bool(true));
+                call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
+                    self.user_only("pair a phone")?;
+                    if params.new_certificate == Some(true) {
+                        self.state
+                            .regenerate_phone_certificate()
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                    }
+                    Ok(PhonePairResult {
+                        pairing: self.state.devices().new_code(),
+                        url: self.state.phone_url(),
+                        fingerprint: self.state.phone_fingerprint(),
+                        spki_sha256: self
+                            .state
+                            .phone_spki_sha256()
+                            .map(|spki| crate::tls_listener::normalise_fingerprint(&spki)),
+                    })
                 })
-            }),
+                .and_then(|mut result| {
+                    if noise {
+                        let devices = self.state.devices();
+                        let key = devices
+                            .noise_key(self.state.secrets().as_ref())
+                            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+                        result["noise_key"] =
+                            Value::String(imperium_api::encoding::hex(&key.public().0));
+                        result["pair_secret"] = Value::String(devices.new_secret());
+                    }
+                    Ok(result)
+                })
+            }
             PhoneDevices::NAME => call::<PhoneDevices>(c.params.take(), |_: PhoneDevicesParams| {
                 self.user_only("list the paired phones")?;
                 Ok(PhoneDevicesResult {
