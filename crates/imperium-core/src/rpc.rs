@@ -7,8 +7,8 @@ use std::sync::Arc;
 use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
-    AgentActivityParams, AgentFreshConversationParams, AgentItemParams, AgentNoteDecideParams,
-    AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
+    AgentActivityParams, AgentActivityResult, AgentFreshConversationParams, AgentItemParams,
+    AgentNoteDecideParams, AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
     EnvironmentAgentCreateParams, EnvironmentAgentCreated, EnvironmentAgentDelete,
     EnvironmentAgentFreshConversation, EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard,
     EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentListResult,
@@ -163,6 +163,7 @@ mod gate_tests;
 #[cfg(any(test, feature = "testing"))]
 pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
+mod cas;
 mod config;
 mod connectors;
 mod declassify;
@@ -622,6 +623,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_cas(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_environments(&mut c) {
@@ -2012,6 +2016,8 @@ mod tests {
         };
         let mut calls = vec![
             ("session.import", json!({"path": "nope.imperium-session"})),
+            ("cas.setup", json!({})),
+            ("cas.remove", json!({})),
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
