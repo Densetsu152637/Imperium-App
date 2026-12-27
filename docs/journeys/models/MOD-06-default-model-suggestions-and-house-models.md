@@ -39,6 +39,11 @@ Accessibility per step
 | 4 | Buttons in tab order | Card is a labelled group "Model download suggestion"; progress named | muted "Not yet available" 4.5:1 | stays on the card |
 | 6 | Dismiss button labelled | "Dismiss the model suggestion" | icon 3:1 | focus moves to the form |
 
+Princeps card (local models view)
+
+- Shown only when the daemon offers an approved package with a source; none is shipped yet, so the view is unchanged.
+- It names the package and its download size, lists each unmet requirement (memory, GPU, ncm-server release, context), and offers Download only when none is left. Download is the user's own call; no default model changes.
+
 Variants
 
 - 560px; light/dark.
@@ -46,4 +51,5 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-27 P-3: the Princeps card (hidden until a package is approved). Not walked.
 - 2026-12-23 LAND-547: "Use" is "Make default"; models the runtime is too old for. Not walked.

@@ -89,20 +89,35 @@ impl Drop for Claim {
     }
 }
 
-/// Waits until `need` fits, unloading idle models as `make_room` allows. `ask` is called at most
-/// once; `notice` once, when the job has to wait.
+/// The one-job-at-a-time lock, saying so when another job has it.
+async fn take_turn(
+    jobs: &Arc<tokio::sync::Mutex<()>>,
+    notice: &NoticeFn<'_>,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    if let Ok(one) = jobs.clone().try_lock_owned() {
+        return one;
+    }
+    notice("waiting for another media job to finish".into());
+    jobs.clone().lock_owned().await
+}
+
+/// Takes the media job's turn and waits until `need` fits, unloading idle models as `make_room`
+/// allows. `ask` is called at most once, without the turn held, so an unanswered card holds up no
+/// other job; `notice` when the job has to wait.
 async fn make_room<A, F>(
+    jobs: &Arc<tokio::sync::Mutex<()>>,
     planner: &dyn Planner,
     mode: MakeRoom,
     need: (u64, u64),
     ask: A,
     notice: &NoticeFn<'_>,
-) -> Result<(u64, u64), String>
+) -> Result<((u64, u64), tokio::sync::OwnedMutexGuard<()>), String>
 where
     A: FnOnce() -> F,
     F: Future<Output = bool>,
 {
-    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut one = take_turn(jobs, notice).await;
+    let mut deadline = tokio::time::Instant::now() + WAIT;
     let mut ask = Some(ask);
     let mut approved = mode == MakeRoom::Always;
     let mut told = false;
@@ -116,13 +131,14 @@ where
             (need.0.min(vram), need.1.min(ram))
         };
         if vram.saturating_sub(used_vram) >= need_vram && ram.saturating_sub(used_ram) >= need_ram {
-            return Ok((need_vram, need_ram));
+            return Ok(((need_vram, need_ram), one));
         }
         let idle = planner.idle();
         if let Some(id) = idle.first()
             && mode != MakeRoom::Never
         {
             if !approved && let Some(ask) = ask.take() {
+                drop(one);
                 if !ask().await {
                     return Err(
                         "you did not allow unloading a local model, so the media job \
@@ -131,6 +147,10 @@ where
                     );
                 }
                 approved = true;
+                // The memory may have changed while the card waited: look again.
+                one = take_turn(jobs, notice).await;
+                deadline = tokio::time::Instant::now() + WAIT;
+                continue;
             }
             if approved && planner.unload(id).await {
                 continue;
@@ -177,7 +197,6 @@ impl JobScheduler for SessionScheduler {
                 MediaJob::Speech => ("media-speech", SPEECH_NEED),
                 MediaJob::Video => ("media-video", VIDEO_NEED),
             };
-            let one = state.media_job_lock.clone().lock_owned().await;
             let (daemon, session) = (&*state, self.session_id.as_str());
             let ask = move || async move {
                 let (id, answer) = daemon.approvals().request_for_session(
@@ -190,7 +209,15 @@ impl JobScheduler for SessionScheduler {
                 let _withdraw = Withdraw { state: daemon, id };
                 answer.await.unwrap_or(false)
             };
-            let (vram, ram) = make_room(planner.as_ref(), MakeRoom::Ask, need, ask, notice).await?;
+            let ((vram, ram), one) = make_room(
+                &state.media_job_lock,
+                planner.as_ref(),
+                MakeRoom::Ask,
+                need,
+                ask,
+                notice,
+            )
+            .await?;
             // Speech is reserved by the sidecar as it loads; video runs outside the daemon.
             if job == MediaJob::Video {
                 planner.reserve(holder, vram, ram);
@@ -250,6 +277,7 @@ mod tests {
         let asked = AtomicUsize::new(0);
         let notices = Mutex::new(Vec::new());
         let result = make_room(
+            &Arc::default(),
             fake,
             mode,
             VIDEO_NEED,
@@ -281,6 +309,33 @@ mod tests {
         let (ran, asked, notices) = run(&fake, MakeRoom::Never, true).await;
         assert!(!ran && asked == 0 && notices.len() == 1);
         assert!(fake.unloaded.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unanswered_card_holds_up_no_other_job() {
+        let jobs = Arc::new(tokio::sync::Mutex::new(()));
+        let unanswered = {
+            let jobs = jobs.clone();
+            tokio::spawn(async move {
+                let fake = Fake::default();
+                make_room(
+                    &jobs,
+                    &fake,
+                    MakeRoom::Ask,
+                    VIDEO_NEED,
+                    std::future::pending::<bool>,
+                    &|_| {},
+                )
+                .await
+                .is_ok()
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(
+            jobs.try_lock().is_ok(),
+            "the card is open, the turn is free"
+        );
+        unanswered.abort();
     }
 
     #[tokio::test(start_paused = true)]

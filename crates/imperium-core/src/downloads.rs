@@ -92,6 +92,22 @@ struct Entry {
 }
 
 impl Downloads {
+    /// The bytes running jobs still have to write.
+    fn coming(&self) -> u64 {
+        self.lock()
+            .iter()
+            .filter(|entry| entry.job.state == "running")
+            .map(|entry| entry.job.total_bytes.saturating_sub(entry.job.done_bytes))
+            .sum()
+    }
+
+    /// Whether a job is downloading `repo`.
+    pub(crate) fn running(&self, repo: &str) -> bool {
+        self.lock()
+            .iter()
+            .any(|entry| entry.job.repo == repo && entry.job.state == "running")
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {
         // Every update is a single assignment, so the list stays consistent across a panic.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
@@ -437,6 +453,17 @@ pub(crate) async fn start(
     let downloads = state.downloads();
     let job = {
         let mut jobs = downloads.lock();
+        // The speech installer writes into the same folders.
+        if (state.speech_downloads.lock())
+            .unwrap_or_else(|held| held.into_inner())
+            .iter()
+            .any(|target| target.starts_with(&format!("{}/", params.repo)))
+        {
+            return Err(ErrorObject::new(
+                codes::INVALID_PARAMS,
+                format!("{} is already downloading", params.repo),
+            ));
+        }
         // Two jobs writing the same `.part` files would corrupt each other.
         if jobs
             .iter()
@@ -600,7 +627,7 @@ async fn run(
 
 /// Bytes still to fetch for `files` into `dir`: a file already there whole counts nothing, a
 /// `.part` left by an interrupted download counts what it lacks.
-fn still_to_download(dir: &std::path::Path, files: &[RepoFile]) -> u64 {
+pub(crate) fn still_to_download(dir: &std::path::Path, files: &[RepoFile]) -> u64 {
     files
         .iter()
         .map(|file| {
@@ -617,6 +644,24 @@ fn still_to_download(dir: &std::path::Path, files: &[RepoFile]) -> u64 {
                 .saturating_sub(if have > file.size { 0 } else { have })
         })
         .sum()
+}
+
+/// [`check_space`] for a download into `dir` that is not a job: `need` bytes beside what the
+/// running jobs still have to write.
+pub(crate) async fn require_space(
+    state: &DaemonState,
+    dir: &std::path::Path,
+    need: u64,
+) -> Result<(), ErrorObject> {
+    let free = {
+        let dir = dir.to_path_buf();
+        tokio::task::spawn_blocking(move || imperium_local::hardware::free_bytes_at(&dir))
+            .await
+            .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?
+    };
+    let coming = state.downloads().coming();
+    check_space(free, need, coming, dir)
+        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
 }
 
 /// Refuses a download of `need` more bytes when, with `coming` bytes still due to running

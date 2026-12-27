@@ -2,10 +2,11 @@
 // chunks to the Speaker, and stops both. Also the tracker that finds finished replies to read
 // aloud. Kept free of React so node's test runner can import it.
 
-import type { ConfigDescribeResult, SessionEvent, VoiceAudio, VoiceSpeakResult } from "@imperium/protocol";
+import type { ConfigDescribeResult, SessionEvent, VoiceAudio, VoiceSpeakResult, VoiceTargetResult } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { microphoneLive, registerPlayback } from "./capture.ts";
 import { Speaker, browserSpeech, hasOsVoices, type SpeechEnv } from "./speech.ts";
+import { sendWithConsent, type ConsentAsk, type ConsentChoice } from "./voiceConsent.ts";
 
 export type SpeechClient = Pick<DaemonClient, "call" | "onNotification">;
 
@@ -16,7 +17,12 @@ export type SpeechRequest = { key: string | null; texts: readonly string[]; pers
 export type PlayerState = {
   playing: SpeechRequest | null;
   failed: { key: string | null; message: string } | null;
+  /** The consent card of the reading `key` started, while it waits for the user's answer. */
+  consent?: { key: string | null; ask: ConsentAsk; answer: (choice: ConsentChoice) => void };
 };
+
+/** Records the user's answer to the card (`voice.consent_grant`). */
+export type GrantConsent = (params: ConsentAsk & { mode: "once" | "always" }) => Promise<unknown>;
 
 export type SpeakSettings = { autoRead: boolean; voice: string; rate: number };
 
@@ -45,6 +51,7 @@ export class Player {
   private client: SpeechClient | null = null;
   /** The session on screen, whose replies are what gets read. */
   session: string | null = null;
+  private grant: GrantConsent | null = null;
   private speakId: string | null = null;
   /** Chunks that arrived before `voice.speak` answered with the job's id. */
   private early: VoiceAudio[] | null = null;
@@ -72,8 +79,9 @@ export class Player {
   };
 
   /** Speaks through `client` from now on; the returned function stops and lets go of it. */
-  attach(client: SpeechClient): () => void {
+  attach(client: SpeechClient, grant?: GrantConsent): () => void {
     this.client = client;
+    this.grant = grant ?? null;
     // Some webviews list their voices only after the first ask.
     this.env.synthesis?.getVoices();
     const off = client.onNotification((notification) => {
@@ -96,6 +104,7 @@ export class Player {
 
   /** Stops what is playing, here and in the daemon. */
   stop(): void {
+    this.current.consent?.answer(null);
     this.generation += 1;
     this.early = null;
     const speakId = this.speakId;
@@ -114,7 +123,7 @@ export class Player {
     const generation = this.generation;
     this.set({ playing: request, failed: null });
     const settings = await this.settings(client).catch(() => speakSettings([]));
-    if (generation === this.generation) await this.speak(client, request, settings);
+    if (generation === this.generation) await this.speak(client, request, settings, true);
   }
 
   /** Reads a finished reply when `voice.speak.auto_read` is on. A stop, a new message or a
@@ -128,26 +137,51 @@ export class Player {
     this.stop();
     const request = { key: null, texts };
     this.set({ playing: request, failed: null });
-    await this.speak(client, request, settings);
+    await this.speak(client, request, settings, false);
   }
 
   private async settings(client: SpeechClient): Promise<SpeakSettings> {
     return speakSettings((await client.call<ConfigDescribeResult>("config.describe", {})).entries);
   }
 
-  private async speak(client: SpeechClient, request: SpeechRequest, settings: SpeakSettings): Promise<void> {
+  private choose(key: string | null, ask: ConsentAsk): Promise<ConsentChoice> {
+    return new Promise((resolve) => {
+      const answer = (choice: ConsentChoice) => {
+        const { consent: _answered, ...rest } = this.current;
+        this.set(rest);
+        resolve(choice);
+      };
+      this.set({ ...this.current, consent: { key, ask, answer } });
+    });
+  }
+
+  /** `asked`: the user started this reading, so hosted speech may ask for their consent. */
+  private async speak(client: SpeechClient, request: SpeechRequest, settings: SpeakSettings, asked: boolean): Promise<void> {
     const generation = this.generation;
     this.speaker.voice = settings.voice;
     this.speaker.rate = settings.rate;
     this.early = [];
     try {
-      const job = await client.call<VoiceSpeakResult>("voice.speak", {
-        message_id: request.key ?? "auto",
-        text: request.texts.join("\n\n"),
-        os_voices: hasOsVoices(this.env),
-        ...(request.personality ? { personality: request.personality } : {}),
-        ...(this.session && !request.personality ? { session_id: this.session } : {}),
+      const job = await sendWithConsent({
+        kind: "text",
+        visible: asked && (typeof document === "undefined" || document.visibilityState === "visible"),
+        send: () =>
+          client.call<VoiceSpeakResult>("voice.speak", {
+            message_id: request.key ?? "auto",
+            text: request.texts.join("\n\n"),
+            os_voices: hasOsVoices(this.env),
+            ...(request.personality ? { personality: request.personality } : {}),
+             ...(this.session && !request.personality ? { session_id: this.session } : {}),
+          }),
+        target: () => client.call<VoiceTargetResult>("voice.target", { kind: "text" }),
+        // A stop while the target was read leaves nothing to ask about.
+        choose: (ask) => (generation === this.generation ? this.choose(request.key, ask) : Promise.resolve(null)),
+        grant: this.grant ?? ((params) => client.call("voice.consent_grant", params)),
       });
+      if (job === null) {
+        if (generation === this.generation) this.stop();
+        return;
+      }
       if (generation !== this.generation) return this.cancel(job.speak_id);
       const early = this.early ?? [];
       this.early = null;

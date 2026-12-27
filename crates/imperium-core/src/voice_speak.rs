@@ -211,14 +211,9 @@ impl SpeechEngine for Kokoro {
     }
 }
 
-/// The voices the licence manifest lists for Kokoro.
+/// The ids of [`kokoro_offers`]: what a request, a setting or a profile may resolve to.
 pub(crate) fn kokoro_voices() -> Vec<String> {
-    imperium_media::licenses::manifest()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|entry| entry.kind == "voice")
-        .filter_map(|entry| entry.id.strip_prefix("kokoro-").map(str::to_owned))
-        .collect()
+    kokoro_offers().into_iter().map(|voice| voice.id).collect()
 }
 
 /// What `voice.voices` answers: the manifest's Kokoro voices that pass the licence check, with
@@ -239,8 +234,14 @@ fn kokoro_offers() -> Vec<VoiceOffer> {
             imperium_media::licenses::ALLOWED_LICENSES.contains(&entry.license.as_str())
         })
         .filter_map(|entry| {
+            // The manifest lists every Kokoro voice; setup downloads, and the sidecar runs, only
+            // these.
+            let id = entry.id.strip_prefix("kokoro-")?;
+            imperium_local::media_sidecar::KOKORO_VOICES
+                .contains(&id)
+                .then_some(())?;
             Some(VoiceOffer {
-                id: entry.id.strip_prefix("kokoro-")?.to_owned(),
+                id: id.to_owned(),
                 engine: "kokoro".into(),
                 license: entry.license,
                 attribution: entry.attribution,
@@ -654,6 +655,9 @@ mod kokoro_tests {
             .collect();
         known.sort();
         assert_eq!(listed, known);
+        // A voice the sidecar does not run falls back to the default one.
+        let other = resolve(None, "auto", "ef_dora", 1.0, &kokoro_voices());
+        assert_eq!(other.kokoro, imperium_local::media_sidecar::KOKORO_VOICE);
     }
 
     #[test]

@@ -351,6 +351,13 @@ impl Connection {
                     }
                 })
             }
+            ModelHouse::NAME => {
+                call::<ModelHouse>(c.params.take(), |_| Ok(crate::house::status(&self.state)))
+            }
+            ModelInstallHouse::NAME => call::<ModelInstallHouse>(c.params.take(), |_| {
+                self.user_only_widening(false, "install the Princeps model")?;
+                crate::house::install(Arc::clone(&self.state))
+            }),
             ModelDownloads::NAME => {
                 call::<ModelDownloads>(c.params.take(), |_: ModelDownloadsParams| {
                     Ok(ModelDownloadsResult {

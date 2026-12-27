@@ -135,20 +135,67 @@ fn swap(dir: &Path, from: &Path, aside: &Path) -> anyhow::Result<()> {
     result
 }
 
-/// An empty folder named [`PREVIOUS`]. An older one that cannot be deleted (a program in it
-/// still runs) is renamed out of the way.
-fn fresh_previous(dir: &Path) -> anyhow::Result<PathBuf> {
-    let path = dir.join(PREVIOUS);
-    if path.exists() && fs::remove_dir_all(&path).is_err() {
-        let aside = dir.join(format!("{PREVIOUS}-{}", std::process::id()));
-        fs::rename(&path, aside).context("could not set the older backup aside")?;
+/// The backup an update replaces, kept aside until the new version is in place: dropping it
+/// before [`Older::discard`] puts it back as [`PREVIOUS`].
+struct Older {
+    path: PathBuf,
+    aside: Option<PathBuf>,
+    keep: bool,
+}
+
+impl Older {
+    /// Sets an existing [`PREVIOUS`] aside and makes an empty one.
+    fn set_aside(dir: &Path) -> anyhow::Result<Self> {
+        let path = dir.join(PREVIOUS);
+        let mut aside = None;
+        if path.exists() {
+            let to = dir.join(format!("{PREVIOUS}-{}", std::process::id()));
+            // Left behind by an earlier run of this process id whose program was still in use.
+            if to.exists() {
+                fs::remove_dir_all(&to).context("could not clear an older backup")?;
+            }
+            fs::rename(&path, &to).context("could not set the older backup aside")?;
+            aside = Some(to);
+        }
+        let older = Self {
+            path,
+            aside,
+            keep: false,
+        };
+        fs::create_dir(&older.path)?;
+        Ok(older)
     }
-    fs::create_dir(&path)?;
-    Ok(path)
+
+    /// The new backup is complete, so the older one is not needed. One that cannot be deleted
+    /// (a program in it still runs) stays.
+    fn discard(mut self) {
+        self.keep = true;
+        if let Some(aside) = &self.aside {
+            let _ = fs::remove_dir_all(aside);
+        }
+    }
+}
+
+impl Drop for Older {
+    fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
+        // The new folder holds only the version file once its items are back in place; one that
+        // still holds a program or folder is left as it is, with the older backup beside it.
+        if items().any(|item| self.path.join(item).exists()) {
+            return;
+        }
+        let _ = fs::remove_dir_all(&self.path);
+        if let Some(aside) = &self.aside {
+            let _ = fs::rename(aside, &self.path);
+        }
+    }
 }
 
 /// Swaps `from` in around a daemon restart. `old` is the version being replaced, kept beside the
-/// backup. A new daemon that does not come up brings the previous files and daemon back.
+/// backup. A new daemon that does not come up brings the previous files and daemon back, and the
+/// files of `from` return to it. Any failure leaves the earlier backup as it was.
 pub(super) fn apply(
     dir: &Path,
     from: &Path,
@@ -156,7 +203,6 @@ pub(super) fn apply(
     daemon: &mut impl Daemon,
     going_back: bool,
 ) -> anyhow::Result<()> {
-    // Before the backup is touched: a daemon that will not stop leaves it as it was.
     let was_running = daemon.running();
     if was_running {
         let handed = daemon
@@ -168,12 +214,14 @@ pub(super) fn apply(
         }
         daemon.stop()?;
     }
-    let previous = fresh_previous(dir).and_then(|previous| {
+    let previous = dir.join(PREVIOUS);
+    let swapped = Older::set_aside(dir).and_then(|older| {
         fs::write(previous.join(VERSION_FILE), old.to_string())?;
-        Ok(previous)
+        swap(dir, from, &previous)?;
+        Ok(older)
     });
-    let previous = match previous {
-        Ok(previous) => previous,
+    let older = match swapped {
+        Ok(older) => older,
         Err(error) => {
             if was_running {
                 daemon.start(dir)?;
@@ -181,20 +229,15 @@ pub(super) fn apply(
             return Err(error.context("nothing is changed"));
         }
     };
-    if let Err(error) = swap(dir, from, &previous) {
-        if was_running {
-            daemon.start(dir)?;
-        }
-    };
     match daemon.start(dir) {
         Ok(()) => {
+            older.discard();
             if !was_running {
                 daemon.stop()?;
             }
             Ok(())
         }
         Err(cause) => {
-            // The new files go back where they came from, which the swap left empty.
             swap(dir, &previous, from).with_context(|| {
                 format!(
                     "the new daemon failed ({cause:#}) and the previous files, in {}, could not \
@@ -202,10 +245,7 @@ pub(super) fn apply(
                     previous.display()
                 )
             })?;
-            // Handed back to the caller, which may hold the only copy of them.
-            for item in items() {
-                let _ = fs::rename(failed.path().join(&item), from.join(&item));
-            }
+            drop(older);
             if was_running {
                 daemon
                     .start(dir)
@@ -219,7 +259,8 @@ pub(super) fn apply(
     }
 }
 
-/// Goes back to the files the last update replaced; returns their version.
+/// Goes back to the files the last update replaced; returns their version. A rollback that
+/// fails leaves them where they were, to be tried again.
 pub(super) fn rollback(dir: &Path, daemon: &mut impl Daemon) -> anyhow::Result<String> {
     let previous = dir.join(PREVIOUS);
     let version = fs::read_to_string(previous.join(VERSION_FILE))
@@ -230,46 +271,31 @@ pub(super) fn rollback(dir: &Path, daemon: &mut impl Daemon) -> anyhow::Result<S
     {
         bail!("there is no earlier version to go back to");
     }
-    let stage = Stage::create(dir)?;
     let current = super::parse_version(crate::cli::BUILD_VERSION)?;
-    let done = items()
-        .try_for_each(|item| fs::rename(previous.join(&item), stage.path().join(&item)))
-        .map_err(anyhow::Error::from)
+    let stage = Stage::create(dir)?;
+    let result = items()
+        .try_for_each(|item| {
+            fs::rename(previous.join(&item), stage.path().join(&item))
+                .with_context(|| format!("could not take {item} out of the backup"))
+        })
         .and_then(|()| apply(dir, stage.path(), &current, daemon, true));
-    if let Err(error) = done {
-        // The staged files may be the only copy of the earlier version: back where they were.
-        let mut kept = fs::create_dir_all(&previous)
-            .and_then(|()| fs::write(previous.join(VERSION_FILE), &version));
+    if let Err(error) = result {
         for item in items() {
-            let staged = stage.path().join(&item);
-            if staged.exists() {
-                kept = kept.and(fs::rename(staged, previous.join(&item)));
+            let held = stage.path().join(&item);
+            if held.exists()
+                && let Err(back) = fs::rename(&held, previous.join(&item))
+            {
+                let held = stage.path().display().to_string();
+                // The only copy: it must outlive this run.
+                std::mem::forget(stage);
+                return Err(error.context(format!(
+                    "the earlier version could not be put back ({back}); it is kept in {held}"
+                )));
             }
-        }
-        if kept.is_err() {
-            let at = stage.path().display().to_string();
-            std::mem::forget(stage);
-            return Err(error.context(format!("the earlier version is left in {at}")));
         }
         return Err(error);
     }
     Ok(version.trim().to_string())
-}
-
-/// Returns what `stage` holds of the earlier version to its backup `previous`.
-fn restore(previous: &Path, stage: &Path, version: &str) -> anyhow::Result<()> {
-    let staged: Vec<_> = items()
-        .filter(|item| stage.join(item).exists() && !previous.join(item).exists())
-        .collect();
-    if staged.is_empty() {
-        return Ok(());
-    }
-    fs::create_dir_all(previous)?;
-    for item in &staged {
-        fs::rename(stage.join(item), previous.join(item))?;
-    }
-    fs::write(previous.join(VERSION_FILE), version)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -440,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rollback_that_fails_keeps_the_earlier_version() {
+    fn a_daemon_that_cannot_hand_off_can_still_be_gone_back_from() {
         let dir = tempfile::tempdir().unwrap();
         put(dir.path(), "1.0.0");
         let stage = Stage::create(dir.path()).unwrap();
@@ -449,12 +475,67 @@ mod tests {
             running: true,
             ..Fake::default()
         };
-        apply(dir.path(), stage.path(), &version("1.0.0"), &mut daemon).unwrap();
+        apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap();
         drop(stage);
         daemon.no_handoff = true;
-        assert!(rollback(dir.path(), &mut daemon).is_err());
-        assert!(all(dir.path(), "1.1.0"));
+        assert_eq!(rollback(dir.path(), &mut daemon).unwrap(), "1.0.0");
+        assert!(all(dir.path(), "1.0.0"));
+    }
+
+    #[test]
+    fn a_failed_update_or_rollback_keeps_the_earlier_version() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "1.0.0");
+        let mut daemon = Fake {
+            running: true,
+            ..Fake::default()
+        };
+        let stage = Stage::create(dir.path()).unwrap();
+        put(stage.path(), "1.1.0");
+        apply(
+            dir.path(),
+            stage.path(),
+            &version("1.0.0"),
+            &mut daemon,
+            false,
+        )
+        .unwrap();
+        let kept = dir.path().join(PREVIOUS);
+        daemon.no_handoff = true;
+        let stage = Stage::create(dir.path()).unwrap();
+        put(stage.path(), "1.2.0");
+        assert!(
+            apply(
+                dir.path(),
+                stage.path(),
+                &version("1.1.0"),
+                &mut daemon,
+                false
+            )
+            .is_err()
+        );
+        assert!(all(&kept, "1.0.0"));
         daemon.no_handoff = false;
+        put(stage.path(), "broken");
+        assert!(
+            apply(
+                dir.path(),
+                stage.path(),
+                &version("1.1.0"),
+                &mut daemon,
+                false
+            )
+            .is_err()
+        );
+        assert!(all(&kept, "1.0.0") && all(dir.path(), "1.1.0"));
+        drop(stage);
         assert_eq!(rollback(dir.path(), &mut daemon).unwrap(), "1.0.0");
         assert!(all(dir.path(), "1.0.0"));
     }

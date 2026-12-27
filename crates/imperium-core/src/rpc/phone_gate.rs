@@ -171,4 +171,38 @@ mod tests {
         ];
         assert_eq!(scopes(&admitted), imperium_protocol::methods::PHONE_SCOPES);
     }
+
+    #[test]
+    fn a_phone_cannot_consent_to_the_media_download() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let state = DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        );
+        let (id, _answer) = state.approvals().request_with_id(
+            &state,
+            crate::media_sidecar::APPROVAL_KIND,
+            "download".into(),
+        );
+        let mut phone = Connection::restricted(
+            Arc::clone(&state),
+            vec!["system.handshake", "approvals.respond"],
+        );
+        call(
+            &mut phone,
+            "system.handshake",
+            json!({"client": {"name": "phone", "version": "0"},
+                   "protocol": imperium_protocol::PROTOCOL_VERSION}),
+        );
+        let (code, _) = call(
+            &mut phone,
+            "approvals.respond",
+            json!({"id": id, "approve": true}),
+        );
+        assert_eq!(code, Some(codes::FORBIDDEN));
+        assert!(state.approvals().list().iter().any(|card| card.id == id));
+    }
 }

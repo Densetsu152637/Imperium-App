@@ -210,6 +210,7 @@ const METHODS: [&str; 179] = [
     "models.remove_folder",
     "models.add_endpoint",
     "models.remove",
+    "models.install_house",
     "worktrees.list",
     "worktrees.remove",
     "worktrees.merge",
@@ -269,6 +270,8 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// wait on the operating system's prompt, gets the same, as do adding a marketplace and updating
 /// a plugin (both fetch), a model test (it loads the model) and a file rewind.
 const REVIEW_LIMIT: Duration = Duration::from_secs(600);
+/// An approved speech runtime or model download answers when it is done: hundreds of MB.
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(6 * 3600);
 
 /// How long `method` with `params` may take to answer. Moving the working folders
 /// (`workspaces.move`, or `config.set` of `workspaces.root`) answers when the files are moved.
@@ -276,7 +279,11 @@ fn limit(method: &str, params: &Value) -> Duration {
     let moves_folders = method == "workspaces.move"
         || (method == "config.set"
             && params.get("key").and_then(Value::as_str) == Some("workspaces.root"));
-    if moves_folders
+    let downloads = matches!(method, "runtime.whisper_install" | "runtime.whisper_update")
+        && params.get("approved").and_then(Value::as_bool) == Some(true);
+    if downloads {
+        DOWNLOAD_LIMIT
+    } else if moves_folders
         || matches!(
             method,
             "session.review_commit"
@@ -574,6 +581,11 @@ mod tests {
         for method in ["plugins.marketplace_add", "models.test", "session.rewind"] {
             assert_eq!(limit(method, &serde_json::json!({})), REVIEW_LIMIT);
         }
+        for method in ["runtime.whisper_install", "runtime.whisper_update"] {
+            let approved = serde_json::json!({"approved": true});
+            assert_eq!(limit(method, &approved), DOWNLOAD_LIMIT);
+            assert_eq!(limit(method, &serde_json::json!({})), LIMIT);
+        }
     }
 
     /// `config.set` goes through the app's connection for every key but the agents', and a key
@@ -607,6 +619,7 @@ mod tests {
             "models.remove_folder",
             "models.add_endpoint",
             "models.remove",
+            "models.install_house",
         ] {
             assert!(allowed(method, &serde_json::json!({})), "{method}");
         }

@@ -26,6 +26,31 @@ fn internal(message: impl Into<String>) -> ErrorObject {
     ErrorObject::new(codes::INTERNAL_ERROR, message.into())
 }
 
+/// One speech download under way; a second one of the same target is refused until it drops.
+struct Claim<'a> {
+    state: &'a DaemonState,
+    target: String,
+}
+
+impl<'a> Claim<'a> {
+    fn take(state: &'a DaemonState, target: String) -> Result<Self, ErrorObject> {
+        let mut running = (state.speech_downloads.lock()).unwrap_or_else(|held| held.into_inner());
+        if !running.insert(target.clone()) {
+            return Err(invalid(format!("{target} is already downloading")));
+        }
+        drop(running);
+        Ok(Self { state, target })
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        (self.state.speech_downloads.lock())
+            .unwrap_or_else(|held| held.into_inner())
+            .remove(&self.target);
+    }
+}
+
 /// Where a catalogue model comes from.
 struct Source {
     repo: String,
@@ -225,11 +250,15 @@ pub(crate) async fn install(
     result.available = Some(found.tag.clone());
     result.bytes = Some(found.asset.size);
     if params.approved {
+        let _one = Claim::take(&state, "the speech server".into())?;
+        // The archive, and its unpacked copy beside it.
+        let need = found.asset.size.saturating_mul(2);
+        crate::downloads::require_space(&state, state.data_dir(), need).await?;
         let installed =
             whisper_runtime::install(&reqwest::Client::new(), "", state.data_dir(), &found)
                 .await
                 .map_err(|error| internal(error.to_string()))?;
-        result = status(state).await?;
+        result = status(Arc::clone(&state)).await?;
         result.installed = Some(installed.tag);
     }
     Ok(result)
@@ -245,7 +274,16 @@ async fn install_model(
         .find(|(entry, _)| entry.id == id)
         .ok_or_else(|| invalid(format!("{id} is not a speech model of the catalogue")))?;
     let listed = listed(&state, &from).await;
+    let claim = if approved {
+        Some(Claim::take(&state, format!("{}/{}", from.repo, from.file))?)
+    } else {
+        None
+    };
     if approved && !destination(&state, &from).is_file() {
+        // `models.download` of the same repository would write the same `.part` file.
+        if state.downloads().running(&from.repo) {
+            return Err(invalid(format!("{} is already downloading", from.repo)));
+        }
         // The catalogue's checksum is the one checked, not the hub's.
         let file = RepoFile {
             path: from.file.clone(),
@@ -256,6 +294,8 @@ async fn install_model(
             sha256: Some(entry.sha256.clone()),
         };
         let dir = crate::downloads::destination(&state, &from.repo);
+        let need = crate::downloads::still_to_download(&dir, std::slice::from_ref(&file));
+        crate::downloads::require_space(&state, &dir, need).await?;
         state
             .hub()
             .download(
@@ -268,6 +308,7 @@ async fn install_model(
             .await
             .map_err(|error| internal(format!("could not download {id}: {error}")))?;
     }
+    drop(claim);
     let mut result = status(state).await?;
     result.source = Some(entry.source_url);
     result.bytes = listed.map(|file| file.size);
@@ -289,6 +330,20 @@ mod tests {
             assert_eq!(entry.sha256.len(), 64);
             assert_eq!(from.repo, "ggerganov/whisper.cpp");
         }
+    }
+
+    #[test]
+    fn a_second_download_of_one_target_is_refused_until_the_first_ends() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let first = Claim::take(&state, "a".into()).unwrap();
+        assert!(Claim::take(&state, "a".into()).is_err());
+        assert!(Claim::take(&state, "b".into()).is_ok());
+        drop(first);
+        assert!(Claim::take(&state, "a".into()).is_ok());
     }
 
     #[test]
