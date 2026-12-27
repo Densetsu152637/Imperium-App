@@ -177,6 +177,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_browser_grants_are_a_daemon_credential() {
+        let paths = Paths::under(Path::new("/opt/imperium"));
+        assert!(
+            paths
+                .daemon_credential_paths()
+                .iter()
+                .any(|path| path.ends_with("browser-sites.json"))
+        );
+    }
+
+    #[test]
     fn a_self_contained_home_has_no_machine_folder() {
         let dir = Path::new("/srv/imperium-home");
         assert_eq!(Paths::under(dir).machine_dir(), None);

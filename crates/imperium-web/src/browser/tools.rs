@@ -1342,3 +1342,30 @@ mod notice_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod site_tests {
+    use super::*;
+
+    #[test]
+    fn allow_once_stays_with_its_tab_and_ends_on_leaving_the_site() {
+        let dir = std::env::temp_dir().join(format!("imp-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(SiteStore::new(dir.join("browser-sites.json")));
+        let setup = BrowserSetup::private("chrome".into(), "profile".into(), true)
+            .with_sites(store, Vec::new());
+        lock(&setup.once).insert("t1".into(), "a.test".into());
+        let tools = BrowserTools {
+            web: Web::new(None),
+            setup,
+            allow_domains: Vec::new(),
+            downloads: None,
+        };
+        let verdict =
+            |tab: &str, url: &str| tools.judge_site(Some(tab), url, true).unwrap().verdict;
+        assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Granted);
+        assert_eq!(verdict("t2", "https://a.test/x"), SiteVerdict::Ask);
+        assert_eq!(verdict("t1", "https://b.test/"), SiteVerdict::Ask);
+        assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Ask);
+    }
+}

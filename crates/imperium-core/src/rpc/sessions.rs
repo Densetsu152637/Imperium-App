@@ -815,11 +815,7 @@ impl Connection {
                 && self
                     .user_only_widening(false, "save a browser site grant")
                     .is_ok();
-            match choice {
-                BrowserSiteChoice::Always if !own => BrowserSiteChoice::AllowOnce,
-                BrowserSiteChoice::Never if !own => BrowserSiteChoice::DenyOnce,
-                choice => choice,
-            }
+            answered_by(choice, own)
         });
         let lasting = matches!(
             decision,
@@ -1613,6 +1609,15 @@ fn history_after<T>(mut history: Vec<T>, after: Option<u64>) -> Vec<T> {
     history
 }
 
+/// A site answer as its giver may make it: only the user's own call saves one.
+fn answered_by(choice: BrowserSiteChoice, own: bool) -> BrowserSiteChoice {
+    match choice {
+        BrowserSiteChoice::Always if !own => BrowserSiteChoice::AllowOnce,
+        BrowserSiteChoice::Never if !own => BrowserSiteChoice::DenyOnce,
+        choice => choice,
+    }
+}
+
 #[cfg(test)]
 mod history_after_tests {
     use super::history_after;
@@ -1625,5 +1630,19 @@ mod history_after_tests {
         assert_eq!(history_after(all.clone(), Some(3)), vec![4]);
         assert_eq!(history_after(all.clone(), Some(4)), Vec::<i32>::new());
         assert_eq!(history_after(all, Some(u64::MAX)), Vec::<i32>::new());
+    }
+}
+
+#[cfg(test)]
+mod site_choice_tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_or_program_saves_no_site_grant() {
+        use BrowserSiteChoice::{AllowOnce, Always, DenyOnce, Never};
+        assert_eq!(answered_by(Always, false), AllowOnce);
+        assert_eq!(answered_by(Never, false), DenyOnce);
+        assert_eq!(answered_by(Always, true), Always);
+        assert_eq!(answered_by(Never, true), Never);
     }
 }
