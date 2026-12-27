@@ -101,9 +101,11 @@ pub use journal::{
 pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
 pub use loop_guard::LoopGuardConfig;
+#[cfg(feature = "pool")]
+pub use model::pool_counts_as_local;
 pub use model::{
-    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, pool_counts_as_local,
-    resolve_model, route, route_noted,
+    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, resolve_model, route,
+    route_noted,
 };
 pub use permission_envelope::validate_permission_envelope;
 pub use queue::{QueueError, QueueStore, daemon_turn_id, is_daemon_turn, turn_capped_id};

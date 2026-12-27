@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(feature = "pool")]
 use imperium_config::PoolCountsAsLocal;
+#[cfg(feature = "pool")]
 use imperium_protocol::methods::PoolPath;
 
 /// A model chosen for a session: where to call it, its id, and its prices.
@@ -105,10 +107,12 @@ pub(crate) fn local_model(
 
 /// Whether a conversation confined to local models may use a pool worker reached over `path`:
 /// only on the user's own network, and only when the user said so.
+#[cfg(feature = "pool")]
 pub fn pool_counts_as_local(setting: PoolCountsAsLocal, path: PoolPath) -> bool {
     setting == PoolCountsAsLocal::Lan && path == PoolPath::Lan
 }
 
+#[cfg(feature = "pool")]
 fn pool_model(settings: &Settings, spec: &str, rest: &str) -> Result<ResolvedModel, ModelError> {
     let (worker, model) = rest
         .split_once('/')
@@ -143,6 +147,7 @@ pub fn resolve_model(
         .or(settings.models.default.as_deref())
         .ok_or(ModelError::NoDefault)?;
     // `pool/<worker>/<model>`: a model call a paired computer runs.
+    #[cfg(feature = "pool")]
     if let Some(rest) = spec.strip_prefix("pool/") {
         return pool_model(settings, spec, rest);
     }
@@ -207,7 +212,7 @@ pub fn resolve_model(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "pool"))]
 mod pool_tests {
     use super::*;
 

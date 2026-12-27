@@ -39,6 +39,9 @@ tracing = "0.1.44"
 [features]
 # Test seams (a gate the parallel reads wait for); never enabled in a release build.
 testing = []
+# Model calls on a paired computer (`pool/<worker>/<model>`). Off in release builds; imperium-core's
+# `pool` turns it on.
+pool = ["imperium-protocol/pool"]
 
 [lints]
 workspace = true
@@ -50,7 +53,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
 imperium-config = { path = "../imperium-config" }
-imperium-engine = { path = ".", features = ["testing"] }
+imperium-engine = { path = ".", features = ["testing", "pool"] }
 imperium-extensions = { path = "../imperium-extensions" }
 # The reference server's real tool description, for the tool-search recall test.
 imperium-lookup = { path = "../imperium-lookup" }
