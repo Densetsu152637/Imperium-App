@@ -699,7 +699,7 @@ pub(super) async fn run(cx: EffectCtx, req: StreamRequest, tx: mpsc::UnboundedSe
     let item = with_spent(item, &spent);
     if let Some(mut overflow) = overflow {
         if let StreamItem::Failed(_, Some(usage)) = &item {
-            overflow.usage = usage.clone();
+            overflow.usage = *usage;
         }
         lock(&req.extras).overflow = Some(overflow);
     }
