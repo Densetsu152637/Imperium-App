@@ -1,5 +1,35 @@
-"""Pipelines. `fake` is always present; real ones arrive with P9/M3 and register here."""
+"""The pipeline registry: `fake` (standard library only, for tests) and `kokoro-speech`."""
+
+import threading
 
 from imperium_media.pipelines.fake import Cancelled, FakePipelines
+from imperium_media.pipelines.kokoro import KokoroPipelines
 
-__all__ = ["Cancelled", "FakePipelines"]
+
+class Pipelines:
+    def __init__(self, device: str):
+        self._fake = FakePipelines()
+        self._kokoro = KokoroPipelines(device)
+
+    def _owner(self, name: str):
+        return self._kokoro if name == "kokoro-speech" else self._fake
+
+    def list(self) -> list[dict]:
+        return self._fake.list() + self._kokoro.list()
+
+    def load(self, name: str) -> None:
+        if name == "kokoro-speech":
+            self._kokoro.load(name)
+
+    def unload(self, name: str) -> None:
+        if name == "kokoro-speech":
+            self._kokoro.unload(name)
+
+    def run(self, name: str, params: dict, cancel: threading.Event, progress, log) -> tuple:
+        """Return `(bytes, mime)`. `progress(fraction, stage)`, `log(level, message)`."""
+        if name == "kokoro-speech":
+            return self._kokoro.run(name, params, cancel, progress, log)
+        return self._owner(name).run(name, params, cancel, progress)
+
+
+__all__ = ["Cancelled", "Pipelines"]

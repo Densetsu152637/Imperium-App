@@ -11,8 +11,8 @@
 mod ratio;
 mod record;
 mod replay;
-mod task_scope;
 pub(crate) mod suite;
+mod task_scope;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;

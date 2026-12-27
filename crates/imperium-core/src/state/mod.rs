@@ -15,7 +15,9 @@ use imperium_engine::{
 use imperium_extensions::{ConfiguredHook, Extensions, Sources};
 use imperium_local::supervisor::SwapDirection;
 use imperium_mcp::McpTools;
-use imperium_media::{ImageConfig, ImageGenerators, Media, MediaTools, Service};
+use imperium_media::{
+    ImageConfig, ImageGenerators, Media, MediaTools, OpenAiSpeech, Service, SpeechGenerator,
+};
 use imperium_memory::Store;
 use imperium_policy::packs;
 use imperium_protocol::jsonrpc::Notification;
@@ -322,6 +324,10 @@ pub struct DaemonState {
     /// The supervised local whisper, created the first time local transcription is used
     /// ([`crate::voice`]).
     speech: OnceLock<Arc<imperium_local::speech::SpeechServer>>,
+    pub(crate) media_sidecar: OnceLock<Arc<imperium_local::media_sidecar::MediaSidecar>>,
+    pub(crate) media_setup_lock: tokio::sync::Mutex<()>,
+    /// One scheduled media job at a time.
+    pub(crate) media_job_lock: Arc<tokio::sync::Mutex<()>>,
     /// The `gh` to use instead of the one on the PATH (for tests).
     gh: OnceLock<PathBuf>,
     /// Notifications for every connected client, such as schedule runs.
@@ -553,6 +559,9 @@ impl DaemonState {
             runtime_update: Mutex::new(None),
             hub: OnceLock::new(),
             speech: OnceLock::new(),
+            media_sidecar: OnceLock::new(),
+            media_setup_lock: Default::default(),
+            media_job_lock: Default::default(),
             gh: OnceLock::new(),
             announcements: broadcast::channel(256).0,
             workflow_runs: Default::default(),
