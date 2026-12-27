@@ -108,6 +108,13 @@ On Android a periodic job, every 15 minutes and kept across restarts, also check
 approvals with the app closed; it lists them and never answers. Two switches in Settings turn
 notifications and that check off. iOS notifies only while the app is open.
 
+**App lock.** On by default. Before the app answers an approval or a question, sends to a session,
+starts or controls one, or asks an agent, its native side asks for the phone's fingerprint, face or
+screen lock (`apps/phone/src-tauri/src/lock.rs`); the gate is in the command layer, so the page
+cannot skip it. One success counts for five minutes, and ends sooner with a clock set backwards or
+a restart. With no screen lock or biometric set up, or a cancelled prompt, nothing is sent.
+Turning the lock off in Settings asks too. The end-to-end test build, debug only, always passes.
+
 ### The app pairs by keys
 
 The link of `imperium phone pair --qr` is version 2: the address of `/noise`, the certificate key to

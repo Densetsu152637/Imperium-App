@@ -36,6 +36,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 # Reads the pairing QR code; the page may only scan (capabilities/mobile.json).
 tauri-plugin-barcode-scanner = "2"
+# The app lock's prompt. Called from Rust only: the page has no permission for it.
+tauri-plugin-biometric = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"

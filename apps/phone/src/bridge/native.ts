@@ -29,6 +29,12 @@ export interface Native {
 /** The notification switches (`NotifySettings` in `src-tauri/src/notify.rs`). */
 export type NotifySettings = { notifications: boolean; background: boolean; background_supported: boolean };
 
+/** Whether calls that act on a computer wait for the app lock (`src-tauri/src/lock.rs`). */
+export const getLock = (): Promise<boolean> => command("get_lock");
+
+/** Turning the lock off asks the user to authenticate, and rejects when they do not. */
+export const setLock = (enabled: boolean): Promise<void> => command("set_lock", { enabled });
+
 export const notifySettings = (): Promise<NotifySettings> => command("notify_settings");
 
 export const setNotifySettings = ({ notifications, background }: NotifySettings): Promise<void> =>
