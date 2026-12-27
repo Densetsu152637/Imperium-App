@@ -40,6 +40,8 @@ fn main() {
             "browser_control",
             "browser_act",
             "browser_pane",
+            "browser_cookies_opt_out",
+            "browser_clear_data",
             "terminal_open",
             "terminal_attach",
             "terminal_detach",

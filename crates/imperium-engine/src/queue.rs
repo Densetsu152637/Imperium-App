@@ -494,6 +494,14 @@ mod tests {
     }
 
     #[test]
+    fn a_message_the_daemon_sent_is_told_from_a_typed_one() {
+        assert!(is_daemon_turn(&daemon_turn_id("q3")));
+        assert!(is_daemon_turn(&turn_capped_id("q4")));
+        assert!(!is_daemon_turn("q5"));
+        assert_eq!(id_number(&daemon_turn_id("q3")), 3);
+    }
+
+    #[test]
     fn steering_text_wraps_the_message_with_its_exact_wording() {
         assert_eq!(
             steering_text("use tabs"),

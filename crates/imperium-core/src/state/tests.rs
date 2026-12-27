@@ -595,3 +595,17 @@ fn tls_keys_and_transcripts_are_hidden_from_sandboxed_commands() {
     }
     imperium_tools::forget_daemon_paths(private.into_iter().chain(owned));
 }
+
+#[test]
+fn a_browser_opt_out_is_kept_in_the_session_record() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state_with(home.path(), "");
+    let record = state.meta_path("s1");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, r#"{"model":"m"}"#).unwrap();
+    state.record_browser_opt_out("s1").unwrap();
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(meta["browser_off"], true);
+    assert_eq!(meta["model"], "m");
+}

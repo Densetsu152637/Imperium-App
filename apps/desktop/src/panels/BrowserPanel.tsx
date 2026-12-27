@@ -19,7 +19,7 @@ import { type TabItem, Tabs, tabPanelProps } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
 import { type DaemonClient, browserAddress, clickFraction, keyAction, shownTab, type SessionState } from "@imperium/client";
 import { withAttachedDaemon } from "../daemon/userCall";
-import { actInBrowser, controlBrowser, watchPane } from "../sessions/browserTakeover";
+import { actInBrowser, clearBrowsingData, controlBrowser, optOutOfCookies, watchPane } from "../sessions/browserTakeover";
 
 /** How long typed characters are gathered before they are sent as one action. */
 const TYPE_DELAY_MS = 200;
@@ -63,6 +63,11 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   const [working, setWorking] = useState(false);
   // Actions go to the browser one at a time, in the order the user made them.
   const queue = useRef<Promise<void>>(Promise.resolve());
+  // From the last answer to the user's own calls; domain names only.
+  const [cookies, setCookies] = useState<{ session: string; shared: boolean; sites: string[] } | null>(null);
+  const noteCookies = useCallback((id: string, page?: { shared_cookies?: boolean; cookie_sites?: string[] } | null) => {
+    if (page) setCookies({ session: id, shared: !!page.shared_cookies, sites: page.cookie_sites ?? [] });
+  }, []);
   const typing = useRef({ text: "", timer: 0 });
   const image = useRef<HTMLImageElement | null>(null);
   const tabsBase = useId();
@@ -72,14 +77,14 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
       if (!canControl || !sessionId) return;
       queue.current = queue.current.then(async () => {
         try {
-          await actInBrowser(appInvoke, sessionId, action);
+          noteCookies(sessionId, (await actInBrowser(appInvoke, sessionId, action)).view);
           setError(null);
         } catch (failure) {
           setError(message(failure));
         }
       });
     },
-    [canControl, sessionId],
+    [canControl, sessionId, noteCookies],
   );
 
   const flushTyping = useCallback(() => {
@@ -126,7 +131,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
     if (!canControl || !sessionId) return;
     setWorking(true);
     try {
-      await controlBrowser(appInvoke, sessionId, user);
+      noteCookies(sessionId, (await controlBrowser(appInvoke, sessionId, user)).view);
       setError(null);
     } catch (failure) {
       setError(message(failure));
@@ -266,6 +271,35 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
               </button>
             )}
           </>
+        )}
+        {canControl && sessionId && (
+          <details className="browser-cookies">
+            <summary>
+              {cookies?.session === sessionId ? `${cookies.sites.length} site${cookies.sites.length === 1 ? "" : "s"} with cookies` : "Cookies"}
+            </summary>
+            {cookies?.session === sessionId && (
+              <ul>
+                {cookies.sites.map((site) => (
+                  <li key={site}>{site}</li>
+                ))}
+              </ul>
+            )}
+            <button
+              className="ghost small"
+              onClick={() => void optOutOfCookies(appInvoke, sessionId).then(() => setCookies(null), (failure) => setError(message(failure)))}
+            >
+              Stop using saved sign-ins in this session
+            </button>
+            <button
+              className="ghost small"
+              onClick={() => {
+                if (!window.confirm("Delete all saved browser sign-ins and site data?")) return;
+                void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
+              }}
+            >
+              Clear browsing data
+            </button>
+          </details>
         )}
       </div>
       {tabs.length > 0 && (
