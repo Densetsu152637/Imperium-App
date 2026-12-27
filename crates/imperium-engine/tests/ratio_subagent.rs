@@ -950,14 +950,14 @@ fn said(r: Result<Untrusted<ToolResult>>) -> Untrusted<Str> {
   }
 }
 
-@task
-pub harness task(task: TaskInput) -> Report
+@turn
+pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {
   let conv = context.main()
-  context.append_task(conv, task)
-  let started = said(result(|| tools.call_tool("spawn_agent", json.parse(r"""{"brief": "count", "harness": "limits"}"""))))
-  { text: "{started}", ok: true }
+  context.append_turn(conv, turn)
+  let started = said(result(|| tools.call_tool("spawn_agent", json.parse(r"""{"brief": "count", "harness": "user:limits"}"""))))
+  { text: "{started}", status: ReplyStatus.done }
 }
 "###;
     compile_one("hooked", &source.replace("ANSWER", answer))

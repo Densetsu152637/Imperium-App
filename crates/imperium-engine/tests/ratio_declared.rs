@@ -177,7 +177,11 @@ async fn run(name: &str, on: bool, writes: &[Option<&str>]) -> Vec<String> {
                 event.event,
                 SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
             );
-            said.push_str(&format!("{:?}\n", event.event));
+            // Streamed text is joined: the key mask splits one reply over several deltas.
+            match &event.event {
+                SessionEvent::TextDelta { text } => said.push_str(text),
+                other => said.push_str(&format!("\n{other:?}\n")),
+            }
             if done {
                 break;
             }

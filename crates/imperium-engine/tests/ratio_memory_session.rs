@@ -963,8 +963,15 @@ async fn declassify_asks_the_user_every_time() {
     assert_eq!(seen.asked, [("declassify".to_string(), true)], "{seen:?}");
     assert_eq!(seen.reply, "token-1");
     assert!(seen.labels.is_empty(), "the label is off: {seen:?}");
-    assert!(
-        !seen.shown.iter().any(|text| text.contains("token-1")),
+    // The reply the program composed is the one thing that shows it, once.
+    let showing: Vec<&String> = seen
+        .shown
+        .iter()
+        .filter(|text| text.contains("token-1"))
+        .collect();
+    assert_eq!(
+        showing,
+        [&seen.reply],
         "the answer is in no tool's output: {seen:?}"
     );
 
