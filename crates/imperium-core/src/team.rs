@@ -659,4 +659,44 @@ mod tests {
             assert!(!call.contains("://") || call.contains(URL), "{call}");
         }
     }
+
+    /// A template waits as a proposal, is bound only after acceptance and with every slot
+    /// filled, and a changed image is proposed again.
+    #[tokio::test]
+    async fn a_template_becomes_an_environment_only_after_yes_and_binding() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, _) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+        let repository = |image: &str| {
+            let text = format!(
+                "[[template]]\nname = \"web\"\nslots = [\"code\"]\n\
+                 runtime = {{ kind = \"docker\", image = \"{image}\" }}\n"
+            );
+            [manifest(), ("environments.toml", "100644", text)]
+        };
+        let code = home.path().join("code");
+        std::fs::create_dir_all(&code).unwrap();
+        let given =
+            std::collections::BTreeMap::from([("code".to_string(), code.display().to_string())]);
+
+        join(&double(&repository("rust:1"), &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+        assert!(crate::team_content::bind(&state, "web", &given).is_err());
+        let waiting = crate::sync::proposals(&state).unwrap();
+        crate::team_content::accept(&state, &waiting[0].id)
+            .await
+            .unwrap();
+        assert!(crate::team_content::bind(&state, "web", &Default::default()).is_err());
+        let id = crate::team_content::bind(&state, "web", &given).unwrap();
+        assert!(state.environments().get(&id).is_some());
+
+        pull(&double(&repository("rust:2"), &calls), &folders).unwrap();
+        refresh(&state).unwrap();
+        let waiting = crate::sync::proposals(&state).unwrap();
+        assert!(waiting.iter().any(|proposal| {
+            proposal.entry_id == "web"
+                && proposal.state == imperium_protocol::methods::ProposalState::Pending
+        }));
+    }
 }
