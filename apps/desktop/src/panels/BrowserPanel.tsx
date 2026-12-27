@@ -65,6 +65,8 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   const queue = useRef<Promise<void>>(Promise.resolve());
   // From the last answer to the user's own calls; domain names only.
   const [cookies, setCookies] = useState<{ session: string; shared: boolean; sites: string[] } | null>(null);
+  // The menu's buttons exist only while it is open: a closed disclosure holds nothing the panel has to fit.
+  const [cookiesOpen, setCookiesOpen] = useState(false);
   const noteCookies = useCallback((id: string, page?: { shared_cookies?: boolean; cookie_sites?: string[] } | null) => {
     if (page) setCookies({ session: id, shared: !!page.shared_cookies, sites: page.cookie_sites ?? [] });
   }, []);
@@ -286,33 +288,37 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
           </>
         )}
         {canControl && sessionId && (
-          <details className="browser-cookies">
+          <details className="browser-cookies" onToggle={(event) => setCookiesOpen(event.currentTarget.open)}>
             <summary>
               {cookies?.session === sessionId ? `${cookies.sites.length} site${cookies.sites.length === 1 ? "" : "s"} with cookies` : "Cookies"}
             </summary>
-            {cookies?.session === sessionId && (
-              <ul>
-                {cookies.sites.map((site) => (
-                  <li key={site}>{site}</li>
-                ))}
-              </ul>
+            {cookiesOpen && (
+              <>
+                {cookies?.session === sessionId && (
+                  <ul>
+                    {cookies.sites.map((site) => (
+                      <li key={site}>{site}</li>
+                    ))}
+                  </ul>
+                )}
+                <button
+                  className="ghost small"
+                  onClick={() => void optOutOfCookies(appInvoke, sessionId).then(() => setCookies(null), (failure) => setError(message(failure)))}
+                >
+                  Stop using saved sign-ins in this session
+                </button>
+                <button
+                  className="ghost small"
+                  onClick={() => {
+                    void confirm({ title: "Clear browsing data", body: "Delete all saved browser sign-ins and site data?", confirmLabel: "Delete", tone: "danger" }).then((yes) => {
+                      if (yes) void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
+                    });
+                  }}
+                >
+                  Clear browsing data
+                </button>
+              </>
             )}
-            <button
-              className="ghost small"
-              onClick={() => void optOutOfCookies(appInvoke, sessionId).then(() => setCookies(null), (failure) => setError(message(failure)))}
-            >
-              Stop using saved sign-ins in this session
-            </button>
-            <button
-              className="ghost small"
-              onClick={() => {
-                void confirm({ title: "Clear browsing data", body: "Delete all saved browser sign-ins and site data?", confirmLabel: "Delete", tone: "danger" }).then((yes) => {
-                  if (yes) void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
-                });
-              }}
-            >
-              Clear browsing data
-            </button>
           </details>
         )}
       </div>

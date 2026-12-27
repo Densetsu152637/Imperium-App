@@ -98,9 +98,9 @@ export const sidePanels = (ctx: PanelCtx): PanelSpec[] => {
     agentsPanel(ctx),
     { id: "review", title: "Review", body: <ReviewPanel session={session} client={client} onOpenSession={ctx.actions.selectSession} /> },
     ...daemonPanels(ctx),
-    { id: "schedules", title: "Schedules", body: <SchedulesPanel client={client} environments={ctx.state.envs.environments} approvals={ctx.state.data.approvals} onOpenSession={ctx.actions.selectSession} /> },
     { id: "preview", title: "Preview", body: <PreviewPanel session={session} /> },
     { id: "browser", title: "Browser", body: <BrowserPanel session={session} client={client} /> },
+    { id: "schedules", title: "Schedules", body: <SchedulesPanel client={client} environments={ctx.state.envs.environments} approvals={ctx.state.data.approvals} onOpenSession={ctx.actions.selectSession} /> },
     { id: "files", title: "Files", body: <FilesPanel model={files} client={client} onNewSession={ctx.actions.newSessionView} />, menu: filesMenu(files) },
     { id: "terminal", title: "Terminal", body: <TerminalPanel sessionId={selected} client={client} onNewSession={ctx.actions.newSessionView} /> },
   ];
