@@ -9,8 +9,9 @@ import type { RefObject } from "react";
 import type { Chip } from "../sessions/attachments";
 import type { Next } from "../sessions/keptDrafts";
 import { sequence } from "../shared/cell.ts";
+import { cancelChosen, chooseFiles, droppedFiles, sendChosen, takesUploads, uploadBlob, type Offer } from "../sessions/upload";
 
-/** The most a browser uploads in one `session.attach` (the daemon connection takes about 16 MiB per message). */
+/** The most uploaded in one `session.attach`, for a daemon without chunked uploads (a message takes about 16 MiB). */
 const UPLOAD_LIMIT = 12 * 1024 * 1024;
 
 const nextKey = sequence();
@@ -40,8 +41,11 @@ type AttachmentInputs = {
 
 /** Stages, uploads and drops files into the current session's attachments. */
 export function useComposerAttachments({ sessionId, client, setChips, hidden, setDragging, root, picker, onRefused }: AttachmentInputs) {
-  // A browser uploads the content, which a server takes; the app hands over a path of this computer.
-  const blocked = insideTauri() && client?.daemon?.server === true ? ATTACH_ON_SERVER : null;
+  // In a window on a server the app's paths mean nothing there: Rust uploads the files' bytes,
+  // and a server too old for that keeps the refusal.
+  const remote = insideTauri() && client?.daemon?.server === true;
+  const chunked = takesUploads(client);
+  const blocked = remote && !chunked ? ATTACH_ON_SERVER : null;
   const stage = useCallback(
     async (key: string, params: AttachmentParams, preview?: string) => {
       if (!client) {
@@ -59,12 +63,54 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
     [client, sessionId, setChips],
   );
 
+  // Runs one chunked upload into a chip; removing the chip cancels it.
+  const track = useCallback(
+    async (
+      key: string,
+      run: (progress: (percent: number) => void) => Promise<SessionAttachResult>,
+      preview?: string,
+    ) => {
+      try {
+        const result = await run((percent) => setChips((all) => all.map((chip) => (chip.key === key ? { ...chip, progress: percent } : chip))));
+        const drawn = preview ?? (result.image_data ? await thumbnail(result.image_data) : undefined);
+        setChips((all) => markReady(all, key, result, drawn));
+      } catch (error) {
+        setChips((all) => markFailed(all, key, message(error)));
+      }
+    },
+    [setChips],
+  );
+
+  const attachChosen = useCallback(
+    (offers: Offer[]) => {
+      for (const offer of offers) {
+        const key = chipKey();
+        const cancel = () => cancelChosen(offer.id);
+        setChips((all) => addUploading(all, key, offer.name).map((chip) => (chip.key === key ? { ...chip, cancel } : chip)));
+        void track(key, (progress) => sendChosen(sessionId, offer.id, progress));
+      }
+    },
+    [sessionId, setChips, track],
+  );
+
   const attachFiles = useCallback(
     (files: File[]) => {
       files.forEach((file, index) => {
         const key = chipKey();
         const name = file.name && file.name !== "image.png" ? file.name : pastedName(file.type || "image/png", index);
         setChips((all) => addUploading(all, key, name));
+        if (client && chunked) {
+          let stopped = false;
+          const cancel = () => {
+            stopped = true;
+          };
+          setChips((all) => all.map((chip) => (chip.key === key ? { ...chip, cancel } : chip)));
+          void (async () => {
+            const preview = file.type.startsWith("image/") ? await thumbnail(file) : undefined;
+            await track(key, (progress) => uploadBlob(client, sessionId, name, file, () => stopped, progress), preview);
+          })();
+          return;
+        }
         if (file.size > UPLOAD_LIMIT) {
           setChips((all) =>
             markFailed(all, key, "Too large to upload from here (12 MB); put it in one of the session's folders and drop it from there."),
@@ -82,7 +128,7 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
         })();
       });
     },
-    [stage, setChips],
+    [stage, setChips, client, chunked, sessionId, track],
   );
 
   const attachPaths = useCallback(
@@ -98,7 +144,9 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
 
   const choose = async () => {
     if (blocked !== null) return;
-    if (insideTauri()) {
+    if (remote) {
+      attachChosen(await chooseFiles());
+    } else if (insideTauri()) {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const chosen = await open({ multiple: true, directory: false, title: "Attach files" });
       if (chosen) attachPaths(Array.isArray(chosen) ? chosen : [chosen]);
@@ -108,7 +156,16 @@ export function useComposerAttachments({ sessionId, client, setChips, hidden, se
   };
 
 
-  useComposerDrop({ attachPaths, hidden, root, setDragging, refuse: blocked === null ? null : onRefused });
+  // The dropped paths the page hears of are not used on a server: Rust recorded them itself.
+  const takeDrop = useCallback(
+    (paths: string[]) => {
+      if (remote) void droppedFiles().then(attachChosen);
+      else attachPaths(paths);
+    },
+    [remote, attachPaths, attachChosen],
+  );
+
+  useComposerDrop({ attachPaths: takeDrop, hidden, root, setDragging, refuse: blocked === null ? null : onRefused });
   return { stage, attachFiles, choose, blocked };
 }
 

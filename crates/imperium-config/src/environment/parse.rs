@@ -50,6 +50,14 @@ impl EnvironmentConfig {
                 "ignored; harness settings come only from your own config",
             );
         }
+        // Their new names, `[profile]`, are the user's alone for the same reason.
+        if let Some(profile) = self.section(&mut table, "profile") {
+            self.leftovers(
+                "profile",
+                profile,
+                "ignored; harness settings come only from your own config",
+            );
+        }
         for key in table.keys() {
             let why = match key.as_str() {
                 "hooks" => {
