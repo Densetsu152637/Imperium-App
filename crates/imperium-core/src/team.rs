@@ -140,7 +140,7 @@ pub(crate) fn folders(state: &DaemonState) -> Folders {
 }
 
 /// The settings the files give, without the team layer.
-fn files_only(state: &DaemonState) -> Result<imperium_config::Settings, String> {
+pub(crate) fn files_only(state: &DaemonState) -> Result<imperium_config::Settings, String> {
     imperium_config::load(state.paths(), None, std::env::vars())
         .and_then(|config| config.settings())
         .map_err(|error| error.to_string())
@@ -829,5 +829,23 @@ mod tests {
             proposal.entry_id == "web"
                 && proposal.state == imperium_protocol::methods::ProposalState::Pending
         }));
+    }
+
+    #[test]
+    fn saving_the_shown_budgets_leaves_the_team_rows_out_of_the_users_file() {
+        let home = tempfile::tempdir().unwrap();
+        let (state, user) = daemon(home.path());
+        let folders = super::folders(&state);
+        let calls = RefCell::default();
+        join(&double(&repository(10), &calls), &folders, URL).unwrap();
+        refresh(&state).unwrap();
+
+        let shown = crate::budgets::get(&state).unwrap().settings;
+        crate::budgets::set(&state, shown).unwrap();
+        let written = std::fs::read_to_string(&user).unwrap();
+        assert!(written.contains("1000"), "{written}");
+        leave(&folders).unwrap();
+        refresh(&state).unwrap();
+        assert_eq!(tokens(&state), Some(1000));
     }
 }

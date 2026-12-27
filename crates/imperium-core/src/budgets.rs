@@ -1005,6 +1005,7 @@ pub(crate) fn set(
             settings.limits[index].id = new_id(&settings.limits);
         }
     }
+    keep_team_rows_out(state, &mut settings).map_err(invalid)?;
     let saved = imperium_config::save_budgets(state.paths(), &settings, std::env::vars())
         .map_err(|error| invalid(error.to_string()))?;
     // What the files now hold, under the team layer.
@@ -1016,6 +1017,36 @@ pub(crate) fn set(
     let result = result(state);
     state.announce(wire::BUDGETS_CHANGED, result.clone());
     Ok(result)
+}
+
+/// The editor sends back what `budgets.get` showed, team layer included. A row that is just what
+/// the team supplies is not the user's, so the user's own row stays in the file, or none does:
+/// leaving the team or dropping the key then takes its effect away.
+fn keep_team_rows_out(state: &DaemonState, settings: &mut BudgetSettings) -> Result<(), String> {
+    let files = crate::team::files_only(state)?;
+    let mut team = files.clone();
+    if imperium_config::apply_team_file(state.paths().config_dir(), &mut team).is_none() {
+        return Ok(());
+    }
+    settings.limits = std::mem::take(&mut settings.limits)
+        .into_iter()
+        .filter_map(|row| {
+            let by_id = |limits: &[Budget]| {
+                (limits.iter().find(|other| other.id == row.id)).cloned()
+            };
+            let Some(supplied) = by_id(&team.budgets.limits) else {
+                return Some(row);
+            };
+            let own = by_id(&files.budgets.limits);
+            let shown = budget_to_wire(&supplied);
+            if budget_to_wire(&row) == shown && own.as_ref().map(budget_to_wire) != Some(shown) {
+                own
+            } else {
+                Some(row)
+            }
+        })
+        .collect();
+    Ok(())
 }
 
 fn new_id(limits: &[Budget]) -> String {
