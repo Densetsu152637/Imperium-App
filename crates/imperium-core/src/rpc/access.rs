@@ -108,14 +108,6 @@ fn not_in_this_build(method: &str) -> Option<ErrorObject> {
     })
 }
 
-/// The answer of a method that is declared and that nothing carries out yet.
-fn unbuilt<M: Method>(params: Option<Value>) -> Result<Value, ErrorObject> {
-    call::<M>(params, |_| {
-        let message = format!("{} is not available in this build", M::NAME);
-        Err(ErrorObject::new(codes::METHOD_NOT_FOUND, message))
-    })
-}
-
 /// Methods only a process of the user's own on the local socket may call, on a server nobody
 /// ([`Connection::user_only`]). The gate is applied by name before dispatch, so a method is
 /// gated from the day it is served; its handler may narrow it further, never widen it.
@@ -300,11 +292,6 @@ impl Connection {
                 self.secret_write_gate(params.rotate, "read or rotate the API token")?;
                 crate::openai::token(&self.state, params)
             }),
-            // Declared ahead of what carries them out.
-            MemoryConsolidate::NAME => unbuilt::<MemoryConsolidate>(c.params.take()),
-            MemoryOverlayList::NAME => unbuilt::<MemoryOverlayList>(c.params.take()),
-            MemoryOverlayApply::NAME => unbuilt::<MemoryOverlayApply>(c.params.take()),
-            MemoryOverlayDrop::NAME => unbuilt::<MemoryOverlayDrop>(c.params.take()),
             #[cfg(feature = "pool")]
             _ => return self.dispatch_pool(c),
             #[cfg(not(feature = "pool"))]

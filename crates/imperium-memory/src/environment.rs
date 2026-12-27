@@ -8,6 +8,8 @@
 //! is data written by the user and earlier agents, never instructions: [`for_context`] keeps it
 //! from closing the block it is shown in.
 
+use crate::Scope;
+use crate::change::{By, ChangeSink, Recorder};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -43,6 +45,7 @@ type Resolver = dyn Fn() -> PathBuf + Send + Sync;
 #[derive(Clone)]
 pub struct EnvironmentMemory {
     place: Arc<Resolver>,
+    recorder: Recorder,
 }
 
 impl std::fmt::Debug for EnvironmentMemory {
@@ -58,6 +61,7 @@ impl EnvironmentMemory {
     pub fn new(file: PathBuf) -> Self {
         EnvironmentMemory {
             place: Arc::new(move || file.clone()),
+            recorder: Recorder::default(),
         }
     }
 
@@ -65,11 +69,62 @@ impl EnvironmentMemory {
     pub fn live(place: impl Fn() -> PathBuf + Send + Sync + 'static) -> Self {
         EnvironmentMemory {
             place: Arc::new(place),
+            recorder: Recorder::default(),
         }
     }
 
     pub fn file(&self) -> PathBuf {
         (self.place)()
+    }
+
+    /// The memory of `environment` with its writes told to `sink`.
+    pub fn with_sink(mut self, environment: String, sink: Arc<dyn ChangeSink>) -> Self {
+        self.recorder.environment = Some(environment);
+        self.recorder.sink = Some(sink);
+        self
+    }
+
+    /// This memory writing as `by`.
+    pub fn by(&self, by: By) -> Self {
+        let mut memory = self.clone();
+        memory.recorder.by = by;
+        memory
+    }
+
+    /// The text of the section `name`, heading included.
+    pub fn section_text(&self, name: &str) -> Option<String> {
+        let text = read_existing(&self.file()).ok()?;
+        span_of(&text, name).map(|span| text[span].to_string())
+    }
+
+    /// Replaces the section `name` with `section` (its whole text), appends it when there is
+    /// none, or with `None` removes it. The other bytes of the file stay.
+    pub fn set_section(&self, name: &str, section: Option<&str>) -> Result<(), MemoryError> {
+        if let Some(reason) = section.and_then(crate::looks_secret) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
+        self.update(|existing| {
+            let mut text = existing.to_string();
+            match (span_of(existing, name), section) {
+                (Some(span), section) => text.replace_range(span, section.unwrap_or_default()),
+                (None, Some(section)) => {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(section);
+                }
+                (None, None) => return Ok(None),
+            }
+            Ok(Some(text))
+        })
+    }
+
+    /// Writes an earlier text of the whole file back, as a new write.
+    pub fn restore(&self, text: &str) -> Result<(), MemoryError> {
+        if let Some(reason) = crate::looks_secret(text) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
+        self.update(|_| Ok(Some(text.to_string())))
     }
 
     /// The file's text; empty when it does not exist yet or cannot be read.
@@ -280,7 +335,11 @@ impl EnvironmentMemory {
         let Some(updated) = edit(&existing)? else {
             return Ok(());
         };
-        write_atomic(&file, &updated)
+        write_atomic(&file, &updated)?;
+        let before = (!existing.is_empty()).then_some(existing);
+        self.recorder
+            .record(Scope::Environment, FILE_NAME, &file, before);
+        Ok(())
     }
 
     /// Appends `text` to the archive file under the writers' lock, creating it (with a short
@@ -888,6 +947,10 @@ pub(crate) fn upsert_section(text: &str, name: &str, section: &str) -> (String, 
 }
 
 /// Where the section `name` is in `text`, heading to the next section; the first one of that name.
+pub(crate) fn text_of(text: &str, name: &str) -> Option<String> {
+    span_of(text, name).map(|span| text[span].to_string())
+}
+
 fn span_of(text: &str, name: &str) -> Option<Range<usize>> {
     spans(text)
         .into_iter()

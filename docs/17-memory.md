@@ -19,7 +19,7 @@ works on the folders directly. Earlier sessions are searchable too, by clients a
 ([session search](#session-search-implemented)), on retrieval primitives memory search shares
 (`imperium_memory::retrieval`: one tokenizer, the embedding interface, vector similarity, rank
 fusion, and snippets). Not yet: embeddings for memory entries, `[[links]]` traversal,
-stale-reference checks, consolidation, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
+stale-reference checks, import/export, applying `memory.cloud` to what a cloud chat model is shown, the desktop Memory panel,
 and the `memory.*` protocol methods.
 
 ## Scopes
@@ -421,7 +421,7 @@ max_pointer_tokens = 800       # budget for documentation pointers per manifest
 
 ## Maintenance
 
-- A **consolidation** job (a built-in schedule, weekly by default, or on demand) merges
+- A **consolidation** job (off by default; `memory.consolidate`) merges
   duplicates, fixes contradictions, marks references that no longer resolve, and prunes the
   index. It runs as a normal session whose changes are proposed, not applied silently.
 - Entries are plain files, so users can edit, delete, review in Git (an environment's Memory.md can be kept in a repository), or sync
@@ -457,7 +457,7 @@ max_index_tokens = 1500
 max_recall_tokens = 1500
 embedding_model = ""          # a model table id or <endpoint>:<model>; empty means keyword search only
 cloud = "allow"               # allow | index-only | deny
-consolidate = "weekly"        # weekly | monthly | off
+consolidate = "off"           # off | weekly | monthly
 ```
 
 ## Links, validity and keywords
@@ -515,3 +515,62 @@ Session search also indexes the file names and `camelCase` parts of each chunk, 
 user's message with the replies to it. The index rebuilds itself from the journals once.
 
 `search_sessions` takes `since`, `until` and `as_of` too; a bad date is an error.
+
+## History (MG/5)
+
+Every write, edit, forget and restore that goes through Imperium's memory tools is committed to a
+bare git repository under `<data>/memory/history/`: `global`, and `env-<environment id>` for each
+environment's `Memory.md`. Commits carry the tool, time, session and agent. Text the history does
+not know yet (written by hand, by `imperium memory forget`, or before this existed) is committed as
+`external edit` the next time the daemon writes or reads that history. Nothing is added to the
+folder that holds a `Memory.md`, and line endings are not rewritten.
+
+- `imperium memory history <name> [--env <id>]`, `imperium memory show <name> --at <rev>`,
+  `imperium memory restore <name> <rev> [--env <id>]` need the daemon (`memory.history`,
+  `memory.show`, `memory.restore`). Phone and remote clients are refused.
+- With `--env`, `<name>` is `Memory.md` or a section name (history and show). Restore and purge
+  work on the whole `Memory.md`.
+- `imperium memory history <name> --purge` rewrites the history without that entry.
+- The history stays on this computer: it is not sent to a model, exported or synced, agent file
+  tools and sandboxed commands cannot reach it, and a command that names it asks.
+- Without git, or if a commit fails, the write still happens; the daemon logs one warning and
+  `memory.history` returns it.
+
+## Branch overlays (MG/6)
+
+A branched session writes memory to its own overlay (`<data>/sessions/<id>.memory/`), and reads the
+shared memory with its changes on top. Its subagents share it. Other sessions see only the shared
+memory. File tools and commands are refused the folder.
+
+`session.merge` applies the overlay, also for a branch that changed no file, works in its source's
+folders or whose source keeps no checkpoints; undo those with memory history. A file conflict or
+uncommitted files stop the whole merge and the overlay stays. A dry run names the changes. An entry
+changed in the shared memory since the branch read it is left waiting, not overwritten. Deleting the
+branch drops the overlay; archiving keeps it.
+
+`memory.branch_writes = shared` (user only) turns overlays off: a branch then writes straight into
+memory. The user can look at what waits and decide it without merging: `imperium memory overlay
+list <session>`, then `apply <session> [id]` or `drop <session> [id]` (all changes without an id).
+A change whose shared text moved since the branch read it stays waiting. These calls
+(`memory.overlay_*`) are refused for phone and remote clients, and an agent's command line naming
+`overlay apply` or `drop` is refused.
+
+## Consolidation as proposals (MG/8)
+
+A model reads entries and proposes links, keywords, descriptions and stale flags. It gets no tools,
+entry text is given to it as data, private entries are never shown to it, and a hosted model sees
+only what `memory.cloud` and `share: local-only` allow. Bodies are never rewritten.
+
+Nothing it proposes is written to memory. The proposals wait as an overlay named `consolidation`:
+`imperium memory overlay list consolidation`, then `apply` or `drop`. An applied proposal is
+recorded in the history, so it can be restored.
+
+`imperium memory consolidate` (`memory.consolidate`) runs it once with the default model; an agent
+may not call it. `memory.consolidate = off` (default) `| weekly | monthly` (`on` means weekly) also
+runs it on that cadence while the daemon runs. A scheduled run never loads a local model, and a
+used-up budget stops a hosted one. In the reply, `applied` names the entries with a proposal
+waiting.
+
+## PageRank experiment (MG/7)
+
+`fused::retrieve_with(.., Spread::PageRank)` spreads the fused scores by personalized PageRank (damping 0.5, 20 iterations, seeds the top fused hits, edges the typed links and shared mention keys). It is not a setting: the product uses one hop, and the evaluation decides whether this is kept.

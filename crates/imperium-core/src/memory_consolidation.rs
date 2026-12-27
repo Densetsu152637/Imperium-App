@@ -1,0 +1,244 @@
+//! Memory consolidation in the daemon (MG/8): the job of [`imperium_memory::consolidate`] run on
+//! the user's own request (`memory.consolidate`) or on the `memory.consolidate` cadence. Nothing
+//! it proposes is written to memory: each proposal waits as an overlay named [`PROPOSALS`] until
+//! the user applies or drops it, as a branch's changes do.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use imperium_api::{ChatMessage, LocalRequest, Priority, Usage};
+use imperium_config::{MemoryCloud, MemoryConsolidate};
+use imperium_engine::{ChatClients, ChatRequest, Endpoint, ResolvedModel};
+use imperium_memory::consolidate::{self, Reach};
+use imperium_memory::policy::Cloud;
+use imperium_protocol::methods::MemoryConsolidateResult;
+
+use crate::state::DaemonState;
+
+/// The overlay the proposals wait in, named to `memory.overlay_list` as a session id.
+pub(crate) const PROPOSALS: &str = "consolidation";
+const REPLY_TOKENS: u32 = 2048;
+/// How often the cadence is looked at.
+const CHECK: Duration = Duration::from_secs(60 * 60);
+const DAY: u64 = 24 * 60 * 60;
+
+/// Runs consolidation once. `unattended` is a run nobody asked for just now: it never loads a
+/// local model.
+pub(crate) async fn run(
+    state: Arc<DaemonState>,
+    unattended: bool,
+) -> Result<MemoryConsolidateResult, String> {
+    let settings = state.settings().memory.clone();
+    if !settings.enabled {
+        return Err("memory is turned off (memory.enabled)".to_string());
+    }
+    let model = state
+        .resolve_usable_model(None)
+        .map_err(|error| error.to_string())?;
+    let reach = Reach {
+        off_machine: !model.local,
+        cloud: match settings.cloud {
+            MemoryCloud::Allow => Cloud::Allow,
+            MemoryCloud::IndexOnly => Cloud::IndexOnly,
+            MemoryCloud::Deny => Cloud::Deny,
+        },
+    };
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        // A branch of memory: what the job writes lands in the overlay, not in memory.
+        let (store, _) =
+            imperium_memory::overlay::branch(state.paths().data_dir(), PROPOSALS, None);
+        let done = consolidate::run(
+            &store,
+            true,
+            reach,
+            |prompt| runtime.block_on(complete(&state, &model, prompt, unattended)),
+            |_| true,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(MemoryConsolidateResult {
+            calls: u32::try_from(done.calls).unwrap_or(u32::MAX),
+            applied: done.applied,
+            declined: done.declined,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// One reply to `prompt`, with no tools, booked and budgeted like any other call.
+async fn complete(
+    state: &DaemonState,
+    model: &ResolvedModel,
+    prompt: &str,
+    unattended: bool,
+) -> Result<String, String> {
+    if !model.local && !crate::budgets::stops_for(state, None, Some(&model.spec)).is_empty() {
+        return Err("a budget is used up".to_string());
+    }
+    let holder = format!("{PROPOSALS}:memory");
+    let (endpoint, lease) = if model.local {
+        let local = state
+            .local_models_handle()
+            .ok_or("the local runtime is off")?;
+        let request = LocalRequest {
+            priority: Priority::Background,
+            prompt_tokens: u32::try_from(prompt.len() / 3).ok(),
+            uncapped: false,
+            extra_reply: 0,
+            expected_prompt: None,
+        };
+        let lease = if unattended {
+            local
+                .acquire_loaded(&model.model, &holder, request)
+                .await
+                .map_err(|error| error.to_string())?
+        } else {
+            local
+                .acquire_with(&model.model, &holder, request)
+                .await
+                .map_err(|error| error.to_string())?
+        };
+        let endpoint = Endpoint {
+            base_url: lease.base_url.clone(),
+            api_key: None,
+        };
+        (endpoint, Some(lease))
+    } else {
+        (model.endpoint.clone(), None)
+    };
+    let client = ChatClients::default()
+        .build(&model.kind, &reqwest::Client::new(), endpoint)
+        .ok_or("no client for this kind of model")?;
+    let messages = [ChatMessage::user(prompt.to_string())];
+    let max_tokens = lease
+        .as_ref()
+        .and_then(|lease| lease.max_tokens)
+        .map_or(REPLY_TOKENS, |cap| cap.min(REPLY_TOKENS));
+    let request = ChatRequest {
+        model: &model.model,
+        messages: &messages,
+        tools: &[],
+        slot: lease.as_ref().and_then(|lease| lease.slot),
+        max_tokens: Some(max_tokens),
+        effort: None,
+    };
+    let seam = imperium_models::RequestSeam {
+        thinking_off: model.local,
+        ..imperium_models::RequestSeam::default()
+    };
+    let completion = client
+        .stream_seam(request, &seam, &mut |_| {})
+        .await
+        .map(|sent| sent.completion);
+    drop(lease);
+    if !model.local {
+        let (usage, unknown) = match &completion {
+            Ok(done) => (done.usage.unwrap_or_default(), false),
+            Err(error) => (
+                Usage {
+                    charged: error.charged(),
+                    ..Usage::default()
+                },
+                error.cost_unknown(),
+            ),
+        };
+        if usage.charged.is_some() || unknown || usage.prompt_tokens > 0 {
+            crate::budgets::record(
+                state,
+                &crate::budgets::CallUsage {
+                    environment_id: None,
+                    source: state.budgets().source_of(PROPOSALS),
+                    spec: model.spec.clone(),
+                    tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                    cost_usd: usage.cost(None),
+                    currency: usage.charged.map(|c| c.currency.code().to_string()),
+                },
+                None,
+            );
+        }
+    }
+    completion
+        .map(|done| done.text)
+        .map_err(|error| error.to_string())
+}
+
+/// Whether the cadence is due, `last` and `now` in seconds since 1970.
+fn due(cadence: MemoryConsolidate, last: u64, now: u64) -> bool {
+    let days = match cadence {
+        MemoryConsolidate::Off => return false,
+        MemoryConsolidate::Weekly => 7,
+        MemoryConsolidate::Monthly => 30,
+    };
+    now.saturating_sub(last) >= days * DAY
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Records a run's start, so a failing run waits for the next period like any other.
+fn stamp(file: &Path, at: u64) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, at.to_string())
+}
+
+impl DaemonState {
+    /// Consolidates memory on the `memory.consolidate` cadence; off (the default) does nothing.
+    /// Call once.
+    pub fn start_memory_consolidation(self: &Arc<Self>) {
+        let state = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(CHECK).await;
+                let Some(state) = state.upgrade() else { return };
+                let (enabled, cadence) = {
+                    let settings = state.settings();
+                    (settings.memory.enabled, settings.memory.consolidate)
+                };
+                if !enabled {
+                    continue;
+                }
+                let file = state.paths().data_dir().join("memory").join("consolidated");
+                let last = std::fs::read_to_string(&file)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok())
+                    .unwrap_or(0);
+                let at = now();
+                if !due(cadence, last, at) {
+                    continue;
+                }
+                if let Err(error) = stamp(&file, at) {
+                    tracing::warn!(%error, "memory consolidation is off: its time cannot be kept");
+                    continue;
+                }
+                match run(state, true).await {
+                    Ok(done) => tracing::info!(
+                        proposals = done.applied.len(),
+                        "memory consolidation proposals wait for the user"
+                    ),
+                    Err(error) => tracing::info!(%error, "memory consolidation did not run"),
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cadence_decides_when_a_run_is_due_and_off_never_is() {
+        assert!(!due(MemoryConsolidate::Off, 0, u64::MAX));
+        assert!(!due(MemoryConsolidate::Weekly, 100 * DAY, 106 * DAY));
+        assert!(due(MemoryConsolidate::Weekly, 100 * DAY, 107 * DAY));
+        assert!(!due(MemoryConsolidate::Monthly, 100 * DAY, 129 * DAY));
+        assert!(due(MemoryConsolidate::Monthly, 100 * DAY, 130 * DAY));
+    }
+}

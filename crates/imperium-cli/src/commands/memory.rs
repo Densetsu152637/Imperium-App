@@ -3,6 +3,7 @@
 use clap::Subcommand;
 
 use crate::memory;
+use crate::rpc::block_on;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum MemoryCommand {
@@ -69,11 +70,18 @@ pub(crate) fn run(command: MemoryCommand) -> anyhow::Result<()> {
         MemoryCommand::List => memory::list(),
         MemoryCommand::Search { query } => memory::search(&query),
         MemoryCommand::Show { name, at: None } => memory::show(&name),
-        MemoryCommand::Show { .. }
-        | MemoryCommand::History { .. }
-        | MemoryCommand::Restore { .. }
-        | MemoryCommand::Consolidate
-        | MemoryCommand::Overlay { .. } => super::not_available("memory"),
+        MemoryCommand::Show {
+            name,
+            at: Some(rev),
+        } => block_on(memory::show_at(name, rev)),
+        MemoryCommand::History { name, env, purge } => block_on(memory::history(name, env, purge)),
+        MemoryCommand::Restore { name, rev, env } => block_on(memory::restore(name, rev, env)),
+        MemoryCommand::Consolidate => block_on(memory::consolidate()),
+        MemoryCommand::Overlay { command } => match command {
+            OverlayCommand::List { session } => block_on(memory::overlay_list(session)),
+            OverlayCommand::Apply { session, id } => block_on(memory::overlay_apply(session, id)),
+            OverlayCommand::Drop { session, id } => block_on(memory::overlay_drop(session, id)),
+        },
         MemoryCommand::Forget { name, scope } => memory::forget(&name, scope),
     }
 }

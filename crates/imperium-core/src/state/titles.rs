@@ -181,7 +181,7 @@ impl DaemonState {
     }
 
     /// The local runtime, as models are asked through it.
-    fn local_models_handle(&self) -> Option<Arc<dyn LocalModels>> {
+    pub(crate) fn local_models_handle(&self) -> Option<Arc<dyn LocalModels>> {
         self.local.get().map(|local| {
             let supervisor: Arc<dyn LocalModels> = local.supervisor.clone();
             supervisor

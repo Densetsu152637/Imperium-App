@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps (apply the Settings row protocol, README SRP, to every row in the table)
 | # | Intent | Action | Expected visible result |
-| 1 | Find the rows | Ctrl+, then "Memory", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control. There is no memory browser in the desktop UI beyond Memory.md (gap G-5); `imperium memory` lists and edits memories. |
+| 1 | Find the rows | Ctrl+, then "Memory", or type a row label in "Search settings" | Each row shows its label, a plain description (no key), a "Needs restart" badge when a change applies only after imperium-core restarts, and its control. There is no memory browser in the desktop UI beyond Memory.md (gap G-5); `imperium memory` lists and edits memories; `imperium memory history <name>`, `show <name> --at <rev>` and `restore <name> <rev>` (daemon running) read and undo earlier texts; `imperium memory consolidate` asks a model for tidy-ups, which wait like a branch's changes until `imperium memory overlay apply|drop consolidation`. |
 | 2 | Change a value | Edit each row in the table below by its control type | Saved without a button: toggles and selects at once, text/number/list on Enter, on blur, or when Esc closes Settings. No error notice. A "Reset" button appears and, for a row marked "Needs restart", the warn notice "Restart to apply" with "Restart now" (desktop app running imperium-core) or the words "Restart it from the desktop app or where it runs" |
 | 3 | Prove the effect | Do the proof for each group (see "Effects to confirm") | The behaviour changes as described |
 | 4 | Reset | Click "Reset" on each changed row | The row returns to its default (shown as placeholder or "Default" in a select) and the button disappears |
@@ -36,6 +36,8 @@ Settings in this journey
 | `memory.session_search_scope` | Agents search sessions in | select | environment, all | user only |
 | `memory.embedding_model` | Embedding model | text | Model table id or <endpoint>:<model> of an embedding model for search by meaning; empty searches by keyword only. | user only |
 | `memory.cloud` | Memories in hosted services | select | allow, index-only, deny | user only |
+| `memory.consolidate` | (as shown) | select | off, weekly, monthly; off by default | user only |
+| `memory.branch_writes` | (as shown) | select | overlay (default), shared | user only |
 
 Success criteria
 
@@ -62,3 +64,5 @@ What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
 - 2026-12-20 UX-REWORK/settings-1: step 1: descriptions no longer end in the key (S-20) and rows that apply after a restart carry a "Needs restart" badge (F-03); step 2 notice is "Restart to apply" and Esc saves a typed value; step 4 button reads "Reset"; the config file row is "Config file". Not walked.
+- 2026-12-27 MG/5: step 1: the CLI history, show and restore commands; merging a branch also applies its memory changes. Not walked.
+- 2026-12-27 MG/8, MG/6: the consolidate and overlay commands and their two settings. Not walked.

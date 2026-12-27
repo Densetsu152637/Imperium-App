@@ -26,11 +26,10 @@ use imperium_protocol::jsonrpc::{ErrorObject, Request, RequestId, Response, code
 use imperium_protocol::methods::{
     Accepted, ApprovalList, ApprovalListParams, ApprovalListResult, ApprovalRespond,
     ApprovalRespondParams, ApprovalRespondResult, BridgedToolInfo, Handshake, HandshakeParams,
-    HandshakeResult, LocalModelList, LocalModelListParams, MemoryConsolidate, MemoryOverlayApply,
-    MemoryOverlayDrop, MemoryOverlayList, Method, ModInspect, ModInspectParams, ModInstall,
-    ModInstallParams, ModList, ModListParams, ModelList, ModelListParams, Peer, PetInteract,
-    PetInteractParams, PetInteractResult, PetList, PetListParams, PetListResult, PetStrip,
-    PetStripParams, PetStripResult, PhoneDevices, PhoneDevicesParams, PhoneDevicesResult,
+    HandshakeResult, LocalModelList, LocalModelListParams, Method, ModInspect, ModInspectParams,
+    ModInstall, ModInstallParams, ModList, ModListParams, ModelList, ModelListParams, Peer,
+    PetInteract, PetInteractParams, PetInteractResult, PetList, PetListParams, PetListResult,
+    PetStrip, PetStripParams, PetStripResult, PhoneDevices, PhoneDevicesParams, PhoneDevicesResult,
     PhonePair, PhonePairParams, PhonePairResult, PhoneRevoke, PhoneRevokeParams, PhoneRevokeResult,
     Ping, PingParams, PingResult, ProjectAgentRow, ProjectList, ProjectListParams,
     ProjectListResult, ProjectMessage, ProjectMessageParams, ProjectMessageResult, ScheduleList,
@@ -178,6 +177,7 @@ mod files;
 mod harnesses;
 mod lang;
 mod local_search;
+mod memory;
 mod models;
 mod pets;
 mod policy;
@@ -602,6 +602,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_cloud(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_memory(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_config(&mut c) {

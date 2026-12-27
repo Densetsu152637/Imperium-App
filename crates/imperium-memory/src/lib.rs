@@ -7,12 +7,15 @@
 
 #![warn(unreachable_pub)]
 
+pub mod change;
+pub mod consolidate;
 pub mod environment;
 pub mod fused;
 pub mod graph;
 pub mod lessons;
 pub mod migrate;
 pub mod models;
+pub mod overlay;
 pub mod policy;
 pub mod retrieval;
 pub mod rules;
@@ -444,6 +447,9 @@ pub enum MemoryError {
 #[derive(Debug, Clone)]
 pub struct Store {
     global: PathBuf,
+    recorder: change::Recorder,
+    /// Set for a branch's store (MG/6).
+    branch: Option<std::sync::Arc<overlay::Branch>>,
 }
 
 impl Store {
@@ -451,7 +457,51 @@ impl Store {
     pub fn new(data_dir: &Path) -> Self {
         Store {
             global: data_dir.join("memory").join("global"),
+            recorder: change::Recorder::default(),
+            branch: None,
         }
+    }
+
+    /// The store with its writes told to `sink`.
+    /// Brings a branch's files up to the shared memory; nothing for any other store.
+    pub fn refresh(&self) {
+        if let Some(branch) = &self.branch {
+            branch.refresh();
+        }
+    }
+
+    pub fn with_sink(mut self, sink: std::sync::Arc<dyn change::ChangeSink>) -> Self {
+        self.recorder.sink = Some(sink);
+        self
+    }
+
+    /// This store writing as `by`.
+    pub fn by(&self, by: change::By) -> Self {
+        let mut store = self.clone();
+        store.recorder.by = by;
+        store
+    }
+
+    /// Writes back the text the entry `name` had at an earlier time, as a new write: the same
+    /// checks of the name and against secrets hold as for any other.
+    pub fn restore(&self, name: &str, text: &str) -> Result<(), MemoryError> {
+        let invalid = |why: &str| MemoryError::Edit(why.to_string());
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            return Err(invalid("not a memory name"));
+        }
+        if let Some(reason) = looks_secret(text) {
+            return Err(MemoryError::LooksSecret(reason));
+        }
+        std::fs::create_dir_all(&self.global).map_err(|error| io(&self.global, error))?;
+        let path = self.global.join(format!("{name}.md"));
+        let before = self.recorder.before(&path);
+        std::fs::write(&path, text).map_err(|error| io(&path, error))?;
+        self.recorder.record(Scope::Global, name, &path, before);
+        self.write_index(Scope::Global)
     }
 
     pub fn dir(&self, scope: Scope) -> Option<&Path> {
@@ -569,7 +619,10 @@ impl Store {
         document.set_fields(&entry);
         document.set_meta(meta);
         document.set_body(&entry.body);
+        let before = self.recorder.before(&path);
         std::fs::write(&path, document.to_text()).map_err(|error| io(&path, error))?;
+        self.recorder
+            .record(entry.scope, &entry.name, &path, before);
         self.write_index(entry.scope)?;
         Ok(entry)
     }
@@ -580,8 +633,10 @@ impl Store {
             return Ok(false);
         };
         let path = dir.join(format!("{name}.md"));
+        let before = self.recorder.before(&path);
         match std::fs::remove_file(&path) {
             Ok(()) => {
+                self.recorder.record(scope, name, &path, before);
                 self.write_index(scope)?;
                 Ok(true)
             }
@@ -623,7 +678,10 @@ impl Store {
             entry.confidence = Confidence::Inferred;
         }
         document.set_fields(&entry);
+        let before = self.recorder.before(&entry.path);
         std::fs::write(&entry.path, document.to_text()).map_err(|error| io(&entry.path, error))?;
+        self.recorder
+            .record(entry.scope, &entry.name, &entry.path, before);
         self.write_index(entry.scope)?;
         Ok(entry)
     }
@@ -672,7 +730,9 @@ impl Store {
             target = trash.join(format!("{stem}.{date}-{n}.md"));
             n += 1;
         }
+        let before = self.recorder.before(&entry.path);
         std::fs::rename(&entry.path, &target).map_err(|error| io(&entry.path, error))?;
+        self.recorder.record(scope, name, &entry.path, before);
         self.write_index(scope)?;
         Ok(Some(target))
     }

@@ -380,6 +380,7 @@ async fn run(log: &DaemonLog) -> anyhow::Result<()> {
     // After the agents started, so their sessions are known.
     daemon.sweep_orphan_scratch();
     daemon.start_scheduler();
+    daemon.start_memory_consolidation();
     daemon.start_cloud();
     // Pull-request data over the API with `gh`'s token; failed-check logs still through `gh`.
     match imperium_core::daemon_github(

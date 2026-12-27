@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use imperium_core::{Connection, DaemonState};
+use imperium_memory::overlay::{Overlay, Waiting};
 use imperium_protocol::jsonrpc::{Outcome, Response};
 use imperium_protocol::methods::{SessionBranchResult, SessionMergeResult};
 use imperium_protocol::session::{SessionEvent, SessionStatus};
@@ -605,4 +606,197 @@ async fn a_branch_with_uncommitted_changes_is_refused_until_they_are_committed()
     assert_eq!(merged.repos[0].changed, ["a.txt", "b.txt", "new.txt"]);
     assert_eq!(text(&source_dir, "b.txt"), "b staged\n");
     assert_eq!(text(&source_dir, "new.txt"), "untracked\n");
+}
+
+/// The shared text of the global memory `name`, if there is one.
+fn shared(world: &World, name: &str) -> Option<String> {
+    std::fs::read_to_string(shared_path(world, name)).ok()
+}
+
+fn shared_path(world: &World, name: &str) -> PathBuf {
+    let data = world.home.path().join("data");
+    data.join("memory")
+        .join("global")
+        .join(format!("{name}.md"))
+}
+
+fn overlay(world: &World, session: &str) -> Overlay {
+    Overlay::new(&world.home.path().join("data"), session)
+}
+
+/// Leaves a new global memory waiting with `session`.
+fn wait(world: &World, session: &str) {
+    overlay(world, session)
+        .put(Waiting {
+            section: false,
+            name: "shell".into(),
+            base: None,
+            text: Some("the branch's\n".into()),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_merge_applies_waiting_memory_with_the_files_and_a_dry_run_does_not() {
+    let mut world = world().await;
+    std::fs::write(world.branch_dir.join("a.txt"), "a branch\n").unwrap();
+    commit(&world.branch_dir);
+    wait(&world, &world.branch);
+
+    let dry = world.merge_branch(json!({"dry_run": true})).await.unwrap();
+    assert!(!dry.merged, "{dry:?}");
+    assert_eq!(shared(&world, "shell"), None);
+    assert_eq!(overlay(&world, &world.branch).list().len(), 1);
+
+    assert!(world.merge_branch(json!({})).await.unwrap().merged);
+    assert_eq!(shared(&world, "shell").as_deref(), Some("the branch's\n"));
+    assert!(overlay(&world, &world.branch).list().is_empty());
+}
+
+#[tokio::test]
+async fn a_conflicting_blocked_or_uncommitted_merge_leaves_memory_waiting() {
+    for (name, source, branch, committed) in [
+        ("a.txt", Some("source\n"), "branch\n", true),
+        (".env", None, "TOKEN=branch\n", true),
+        ("a.txt", None, "branch\n", false),
+    ] {
+        let mut world = world().await;
+        if let Some(source) = source {
+            std::fs::write(world.source_dir.join(name), source).unwrap();
+        }
+        std::fs::write(world.branch_dir.join(name), branch).unwrap();
+        if committed {
+            commit(&world.branch_dir);
+        }
+        wait(&world, &world.branch);
+
+        let result = world.merge_branch(json!({})).await;
+        assert!(!result.is_ok_and(|result| result.merged), "{name}");
+        assert_eq!(shared(&world, "shell"), None, "{name}");
+        assert_eq!(overlay(&world, &world.branch).list().len(), 1, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn memory_alone_is_merged_with_no_changed_file_or_no_folder_of_its_own() {
+    // A worktree of its own with no changed file.
+    let mut world = world().await;
+    wait(&world, &world.branch);
+    assert!(world.merge_branch(json!({})).await.unwrap().merged);
+    assert_eq!(shared(&world, "shell").as_deref(), Some("the branch's\n"));
+
+    // The source's folders.
+    std::fs::remove_file(shared_path(&world, "shell")).unwrap();
+    let branched: SessionBranchResult = serde_json::from_value(
+        call(
+            &mut world.connection,
+            "session.branch",
+            json!({"session_id": world.source}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    wait(&world, &branched.session_id);
+    let result = world
+        .merge(json!({"session_id": branched.session_id}))
+        .await
+        .unwrap();
+    assert!(result.merged, "{result:?}");
+    assert_eq!(shared(&world, "shell").as_deref(), Some("the branch's\n"));
+}
+
+#[tokio::test]
+async fn memory_changed_since_the_branch_read_it_is_left_as_it_is() {
+    let mut world = world().await;
+    wait(&world, &world.branch);
+    let path = shared_path(&world, "shell");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "someone else's\n").unwrap();
+
+    assert!(!world.merge_branch(json!({})).await.unwrap().merged);
+    assert_eq!(shared(&world, "shell").as_deref(), Some("someone else's\n"));
+    assert_eq!(overlay(&world, &world.branch).list().len(), 1);
+}
+
+#[tokio::test]
+async fn archiving_a_branch_keeps_its_waiting_memory_and_deleting_it_drops_it() {
+    let world = world().await;
+    wait(&world, &world.branch);
+    world.state.archive(&world.branch).unwrap();
+    assert_eq!(overlay(&world, &world.branch).list().len(), 1);
+    world.state.delete_session(&world.branch, true).unwrap();
+    assert!(overlay(&world, &world.branch).list().is_empty());
+    assert_eq!(shared(&world, "shell"), None);
+}
+
+#[tokio::test]
+async fn waiting_changes_are_listed_then_applied_or_dropped_by_the_user() {
+    let mut world = world().await;
+    let branch = world.branch.clone();
+    wait(&world, &branch);
+    let listed = call(
+        &mut world.connection,
+        "memory.overlay_list",
+        json!({"session_id": branch}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["changes"][0]["id"], "entry:shell");
+
+    let missing = json!({"session_id": branch, "id": "entry:other"});
+    for method in ["memory.overlay_apply", "memory.overlay_drop"] {
+        assert!(
+            call(&mut world.connection, method, missing.clone())
+                .await
+                .is_err()
+        );
+    }
+    let escaping = json!({"session_id": "../x"});
+    assert!(
+        call(&mut world.connection, "memory.overlay_list", escaping)
+            .await
+            .is_err()
+    );
+
+    let one = json!({"session_id": branch, "id": "entry:shell"});
+    let done = call(&mut world.connection, "memory.overlay_apply", one)
+        .await
+        .unwrap();
+    assert_eq!(done["applied"], json!(["shell"]));
+    assert_eq!(shared(&world, "shell").as_deref(), Some("the branch's\n"));
+
+    wait(&world, "consolidation");
+    let all = json!({"session_id": "consolidation"});
+    call(&mut world.connection, "memory.overlay_drop", all)
+        .await
+        .unwrap();
+    assert!(overlay(&world, "consolidation").list().is_empty());
+}
+
+#[tokio::test]
+async fn an_entrys_history_is_shown_and_an_earlier_text_restored() {
+    let mut world = world().await;
+    let path = shared_path(&world, "shell");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let target = json!({"name": "shell"});
+    let mut revisions = Vec::new();
+    for text in ["first\n", "second\n"] {
+        std::fs::write(&path, text).unwrap();
+        let history = call(&mut world.connection, "memory.history", target.clone())
+            .await
+            .unwrap();
+        // Newest first.
+        revisions.push(history["changes"][0]["rev"].as_str().unwrap().to_string());
+    }
+
+    let old = json!({"target": target, "rev": revisions[0]});
+    let shown = call(&mut world.connection, "memory.show", old.clone())
+        .await
+        .unwrap();
+    assert_eq!(shown["text"], "first\n");
+    call(&mut world.connection, "memory.restore", old)
+        .await
+        .unwrap();
+    assert_eq!(shared(&world, "shell").as_deref(), Some("first\n"));
 }

@@ -15,10 +15,23 @@ const MAX_FOUND: usize = 8;
 
 impl Agent {
     pub(super) fn memory(&self) -> Result<&SessionMemory, String> {
-        self.shared
+        let memory = self
+            .shared
             .memory
             .as_ref()
-            .ok_or_else(|| "memory is disabled".to_string())
+            .ok_or_else(|| "memory is disabled".to_string())?;
+        // A branch sees what the shared memory holds now, under its own changes.
+        memory.store.refresh();
+        Ok(memory)
+    }
+
+    /// Who the history of memory names for a write by this agent's `tool`.
+    fn memory_by(&self, tool: &str) -> imperium_memory::change::By {
+        imperium_memory::change::By {
+            tool: tool.to_string(),
+            session: Some(self.shared.session_id.clone()),
+            agent: Some(self.id.clone()),
+        }
     }
 
     /// Whether this agent's memory tools keep private memories to themselves: the session has
@@ -341,6 +354,7 @@ impl Agent {
         };
         let entry = memory
             .store
+            .by(self.memory_by("memory_remember"))
             .save_with(new, confidence, &meta)
             .map_err(|error| error.to_string())?;
         self.emit(SessionEvent::MemorySaved {
@@ -412,6 +426,7 @@ impl Agent {
             _ => {
                 memory
                     .store
+                    .by(self.memory_by("memory_edit"))
                     .edit_as(
                         &args.name,
                         &args.old_string,
@@ -452,6 +467,7 @@ impl Agent {
         let mut done = match (scope, &memory.environment) {
             (Scope::Environment, Some(environment)) => {
                 if !environment
+                    .by(self.memory_by("memory_forget"))
                     .forget(&args.name)
                     .map_err(|error| error.to_string())?
                 {
@@ -465,6 +481,7 @@ impl Agent {
             _ => {
                 let moved = memory
                     .store
+                    .by(self.memory_by("memory_forget"))
                     .trash(&args.name, scope)
                     .map_err(|error| error.to_string())?
                     .ok_or_else(|| format!("no memory named {:?}", args.name))?;
@@ -601,6 +618,7 @@ impl Agent {
             WritePolicy::Auto => Confidence::Inferred,
         };
         let replaced = environment
+            .by(self.memory_by("memory_remember"))
             .remember_with(
                 &args.name,
                 &args.description,

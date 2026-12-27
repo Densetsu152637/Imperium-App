@@ -1825,10 +1825,11 @@ impl DaemonState {
                     load: self.load_view(),
                 }),
                 memory: (self.settings().memory.enabled && eval.is_none()).then(|| {
-                    SessionMemory {
+                    let mut memory = SessionMemory {
                         // The global store only; an environment's Memory.md lives in its working folder,
                         // outside the project, so a read-only session may write it (under the policy).
-                        store: Store::new(self.paths.data_dir()),
+                        store: Store::new(self.paths.data_dir())
+                            .with_sink(crate::memory_history::sink(self.paths.data_dir())),
                         settings: self.settings().memory.clone(),
                         embedder: self.embedder().map(|embedder| {
                             embedder as std::sync::Arc<dyn imperium_memory::retrieval::Embedder>
@@ -1841,6 +1842,8 @@ impl DaemonState {
                             // Sessions outside every project share no memory.
                             .filter(|environment| environment != UNSORTED_ENVIRONMENT)
                             .map(|environment| {
+                                let place = environment.clone();
+                                let history = crate::memory_history::sink(self.paths.data_dir());
                                 let me = self.me.clone();
                                 let fallback = self.workspaces_root();
                                 imperium_memory::environment::EnvironmentMemory::live(move || {
@@ -1848,11 +1851,26 @@ impl DaemonState {
                                         || fallback.clone(),
                                         |state| state.workspaces_root(),
                                     );
-                                    crate::workspaces::memory_file(&root, &environment)
+                                    crate::workspaces::memory_file(&root, &place)
                                         .unwrap_or_default()
                                 })
+                                .with_sink(environment, history)
                             }),
+                    };
+                    // A branch's writes wait in its overlay until it is merged (MG/6).
+                    if placement.branched_from.is_some()
+                        && self.settings().memory.branch_writes
+                            == imperium_config::MemoryBranchWrites::Overlay
+                    {
+                        let (store, environment) = imperium_memory::overlay::branch(
+                            self.paths.data_dir(),
+                            &id,
+                            memory.environment.take(),
+                        );
+                        memory.store = store;
+                        memory.environment = environment;
                     }
+                    memory
                 }),
                 max_steps: eval_flags
                     .as_ref()
