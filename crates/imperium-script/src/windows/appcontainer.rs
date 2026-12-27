@@ -15,13 +15,17 @@
 //!
 //! The profile is made once per user with `CreateAppContainerProfile` (it records the name under
 //! the user's registry and makes a folder under `%LOCALAPPDATA%\Packages`); a later start finds it
-//! there and derives the same SID.
+//! there and derives the same SID. Two calls that make or delete a profile at the same time, from
+//! any of the user's processes, can delete one that exists (`CreateAppContainerProfile` rolls back
+//! what it could not make), and every launch in it then fails with "file not found": all of them
+//! therefore hold one lock ([`profile_lock`]).
 //!
 //! The throwaway sandbox (`imperium-sandbox`) runs its commands in AppContainers of its own through
 //! the same calls ([`make_profile`], [`capability_sid`], [`set_protected`]); nothing it does names
 //! the worker's package SID.
 
 use std::{
+    fs::File,
     io,
     path::{Path, PathBuf},
     ptr,
@@ -145,11 +149,33 @@ pub fn package_sid() -> Result<&'static Sid, String> {
         .map_err(Clone::clone)
 }
 
+/// The file, in the user's local application data, that is locked while a profile is made or
+/// deleted.
+const PROFILE_LOCK: &str = "imperium-appcontainer-profile.lock";
+
+/// Waits for the user's one lock on making and deleting profiles; it is released when the file
+/// is dropped, or with the process that holds it.
+fn profile_lock() -> io::Result<File> {
+    let data = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
+    let path = Path::new(&data).join(PROFILE_LOCK);
+    let named = |err: io::Error| io::Error::new(err.kind(), format!("{}: {err}", path.display()));
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(named)?;
+    file.lock().map_err(named)?;
+    Ok(file)
+}
+
 /// Makes the AppContainer profile `name` (or finds it) and returns its package SID.
 pub fn make_profile(name: &str, display: &str) -> io::Result<Sid> {
     let wide_name = wide(name);
     let display = wide(display);
     let mut sid: PSID = ptr::null_mut();
+    let _lock = profile_lock()?;
     // SAFETY: NUL-terminated strings, no capabilities, and a valid out-pointer.
     let created = unsafe {
         CreateAppContainerProfile(
@@ -212,6 +238,7 @@ pub fn profile_folder(package: &Sid) -> io::Result<PathBuf> {
 /// not there counts as deleted.
 pub fn delete_profile(name: &str) -> io::Result<()> {
     let wide_name = wide(name);
+    let _lock = profile_lock()?;
     // SAFETY: a NUL-terminated name.
     let result = unsafe { DeleteAppContainerProfile(wide_name.as_ptr()) };
     if result >= 0 {
