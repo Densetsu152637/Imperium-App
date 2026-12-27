@@ -142,6 +142,7 @@ impl DaemonState {
     /// the retries of revocations queued by an offline sign-out.
     pub fn start_cloud(self: &Arc<Self>) {
         crate::cloud::start(self);
+        crate::remote::link::start(self);
     }
 
     /// Model download suggestions and the live `models.suggest_downloads` switch.
@@ -219,6 +220,10 @@ impl DaemonState {
     /// Starts running `[[schedules]]`. Call once, inside the Tokio runtime.
     pub fn start_scheduler(self: &Arc<Self>) -> Arc<Scheduler> {
         Arc::clone(self.scheduler.get_or_init(|| Scheduler::start(self)))
+    }
+
+    pub fn remote(&self) -> &crate::remote::Remote {
+        &self.remote
     }
 
     pub fn devices(&self) -> &Devices {

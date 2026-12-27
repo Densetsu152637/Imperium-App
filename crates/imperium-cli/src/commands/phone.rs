@@ -35,10 +35,25 @@ pub(crate) enum PhoneCommand {
         #[arg(long, value_delimiter = ',')]
         scopes: Vec<String>,
     },
+    /// Remote access through the relay: off unless you turn it on.
+    Away {
+        #[command(subcommand)]
+        command: AwayCommand,
+    },
     /// List paired phones.
     Devices,
     /// Unpair a phone.
     Revoke { id: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub(crate) enum AwayCommand {
+    /// Let paired phones reach this computer through the relay.
+    On,
+    /// Close the relay link.
+    Off,
+    /// Say whether remote access is on.
+    Status,
 }
 
 /// Runs one `imperium phone` subcommand.
@@ -58,6 +73,7 @@ pub(crate) fn run(command: PhoneCommand) -> anyhow::Result<()> {
             }),
             scopes,
         ),
+        PhoneCommand::Away { command } => phone::away(command),
         PhoneCommand::Devices => phone::devices(),
         PhoneCommand::Revoke { id } => phone::revoke(id),
     }
