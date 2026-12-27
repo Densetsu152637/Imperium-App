@@ -1,8 +1,8 @@
 //! Memory consolidation as proposals (MG/8): a model reads entries and proposes links, keywords,
 //! descriptions and stale flags; each one is put to the user before it is written. The model gets
 //! no tools, so nothing an entry says can act. Bodies are never rewritten, and every write goes
-//! through the store, whose history can revert it. Nothing here runs by itself: the daemon has no
-//! method or command that calls it yet.
+//! through the store, whose history can revert it. The daemon runs it
+//! over a branch of memory, so what is approved here waits for the user in an overlay.
 
 use serde::{Deserialize, Serialize};
 
