@@ -1681,6 +1681,12 @@ role headings and closing tags inside messages are escaped, and the summariser i
 summary never carries approvals and must keep the user's restrictions. The stored block says a
 model wrote it; blocks written by earlier releases still read.
 
+**Unknown windows and hosted refusals.** A model with no known window is given an assumed one
+(32k tokens, or the largest prompt it has accepted) that can only start a summary, never trim,
+drop or block. A hosted provider's context-length refusal (OpenAI-compatible or Anthropic wording)
+is recovered like a local one: the reported window, if at least 4096 tokens, is kept for the
+session, the conversation is shrunk and the call is sent once more.
+
 ## Queueing and steering
 
 **Implemented:** messages sent while an agent is busy are never rejected or interleaved; they

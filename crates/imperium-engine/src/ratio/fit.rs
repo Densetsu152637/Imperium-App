@@ -216,9 +216,12 @@ fn window_of(call: &ChatCall) -> Option<u64> {
         Some(runtime.window(&entry.model, None))
     } else {
         entry.card.window
-    }?;
-    let learned = call.host.fits.limit(&entry.spec);
-    Some(learned.map_or(window, |learned| learned.min(window)))
+    };
+    // A hosted model without a table value is planned with what its refusal reported.
+    match (window, call.host.fits.limit(&entry.spec)) {
+        (Some(window), Some(learned)) => Some(window.min(learned)),
+        (window, learned) => window.or(learned),
+    }
 }
 
 /// The conversation size above which the call's request is compacted, in the units of
