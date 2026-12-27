@@ -189,11 +189,14 @@ impl Supervisor {
         // A model that does not fit only because of what is held beside the models (the local
         // whisper) neither waits for room nor swaps another model out: the holder is asked to
         // give the memory back, and the call plans again once it has.
-        if !settles(&decision)
-            && let Some(yielder) = self.side_yielder_for(&*decider, &ask, settles)
-        {
-            yielder.yield_now();
-            return Ok(Verdict::Done(Plan::Wait { yielded: false }));
+        if !settles(&decision) {
+            let yielders = self.side_yielders_for(&*decider, &ask, settles);
+            if !yielders.is_empty() {
+                for yielder in yielders {
+                    yielder.yield_now();
+                }
+                return Ok(Verdict::Done(Plan::Wait { yielded: false }));
+            }
         }
         let (evict, placement, why) = match decision {
             Decision::TooBig => return Err(no_room()),
