@@ -234,6 +234,8 @@ fn build_shared(
             ),
         );
     }
+    let hosted = Arc::clone(&emitter.controls.hosted);
+    let _ = hosted.journal.set(config.journal_path.clone());
     let shared = Arc::new(Shared {
         session_id: config.id.clone(),
         controls: Arc::clone(&emitter.controls),
@@ -245,7 +247,8 @@ fn build_shared(
                 reqwest::Client::new(),
                 config.local.clone(),
             )
-            .gated(config.budget_gate.clone()),
+            .gated(config.budget_gate.clone())
+            .hosted(Arc::clone(&hosted)),
         ),
         workspace: config.workspace,
         spill_dir,

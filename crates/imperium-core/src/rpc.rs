@@ -2292,6 +2292,11 @@ mod tests {
         let file = connection.state.paths().user_config_file();
         let before = std::fs::read_to_string(&file).ok();
         for (id, (method, params)) in (10..).zip(user_only_calls()) {
+            // A server's operator may pair, list and unpair phones from its own shell; whether
+            // this process is one depends on the machine. Other callers are tested below.
+            if who == "server" && method.starts_with("phone.") {
+                continue;
+            }
             let handled = settle(connection.handle_text(&request(id, method, params))).await;
             let response = handled.response.expect("a reply");
             let Outcome::Error(error) = response.outcome else {
@@ -2308,6 +2313,30 @@ mod tests {
         assert!(connection.state.devices().list().is_empty(), "{who}");
         assert!(!crate::openai::status(&connection.state).enabled, "{who}");
         assert!(!connection.state.data_dir().join("pool").exists(), "{who}");
+    }
+
+    #[tokio::test]
+    async fn a_server_pairs_no_phone_for_a_caller_without_its_shell() {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        settings.daemon.server = true;
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings, None);
+        // A token holder with no local process behind it: loopback TCP or the remote listener.
+        let mut caller = Connection::new(state);
+        caller.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        for (id, method) in (2..).zip(["phone.pair", "phone.devices", "phone.revoke"]) {
+            let handled =
+                settle(caller.handle_text(&request(id, method, json!({"id": "p"})))).await;
+            let Outcome::Error(error) = handled.response.expect("a reply").outcome else {
+                panic!("{method} was answered");
+            };
+            assert_eq!(error.code, codes::FORBIDDEN, "{method}");
+        }
+        assert!(caller.state.devices().list().is_empty());
     }
 
     /// Binding, changing or unbinding escalation (`escalation.*`, set or unset with a null value)

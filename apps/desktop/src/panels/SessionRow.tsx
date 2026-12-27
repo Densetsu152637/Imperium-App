@@ -7,6 +7,7 @@
 import { Archive, ArchiveRestore, Download, FolderInput, Pencil, Pin, PinOff, Settings, Trash } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
+import { plain } from "../shared/plainText";
 import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { formatCost, sessionTitle, totals, type SessionState } from "@imperium/client";
@@ -68,6 +69,7 @@ const hoverLines = (
   [
     title,
     statusText(session),
+    session.summary.away ? `Runs on ${plain(session.summary.away.computer)}` : null,
     place,
     `${session.summary.model ? modelName(modelAliases(), session.summary.model) : "No model"} · ${formatCost(totals(session.calls).costUsd)}`,
     persistent ? "Persistent: always available, keeps its conversation across restarts" : null,

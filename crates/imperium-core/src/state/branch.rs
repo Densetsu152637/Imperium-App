@@ -126,6 +126,7 @@ impl DaemonState {
             let _ = std::fs::remove_file(&new_journal);
             let _ = std::fs::remove_file(imperium_engine::messages_path(&new_journal));
             let _ = std::fs::remove_file(imperium_engine::turns_path(&new_journal));
+            let _ = std::fs::remove_file(imperium_engine::sent_file(&new_journal));
             let _ = std::fs::remove_file(state.meta_path(&new_id));
             state.forget_saved_results(&new_id);
         };
@@ -137,6 +138,9 @@ impl DaemonState {
             self.inherit_saved_results(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
             // So are the ejected scopes it names, with the paths in them pointing at the copies.
             self.inherit_saved_scopes(source, &new_id, &[messages.as_str(), prefix.as_str()])?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(&journal, &new_journal)
+                .map_err(|error| error.to_string())?;
             let messages = rewrite_results_prefix(&messages, source, &new_id);
             std::fs::write(imperium_engine::messages_path(&new_journal), messages)
                 .map_err(|error| error.to_string())?;
@@ -384,6 +388,19 @@ impl DaemonState {
             self.check_selectable(&model)
                 .map_err(|error| format!("{spec}: {error}"))?;
             resolved.push(model);
+        }
+        // A branch cannot carry a preview's token, so no comparison takes a local conversation
+        // to a hosted model: the user picks that model in the session first.
+        if let Some(session) = self.session(&params.session_id) {
+            for model in &resolved {
+                if self.hosted_pick(&session, model)?.is_some() {
+                    return Err(format!(
+                        "{} is hosted and this session is local: switch the session to it \
+                         first, which shows what would be sent",
+                        model.spec
+                    ));
+                }
+            }
         }
         let comparison_id = imperium_engine::new_session_id().map_err(|error| error.to_string())?;
         let source_title = self

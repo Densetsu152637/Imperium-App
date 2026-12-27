@@ -1,7 +1,7 @@
 // `session.control` and what the session's header and list rows ask of it: pin, rename, archive,
 // stop and resume, and the model, effort and permission mode of the open session.
 
-import type { ResumePolicy, SessionControlParams, SessionControlResult } from "@imperium/protocol";
+import type { HostedPreview, ResumePolicy, SessionControlParams, SessionControlResult } from "@imperium/protocol";
 
 import { callGated, wideningCaller } from "../../daemon/userCall";
 import type { Effort, PermissionMode } from "../../panels/ModelSelect";
@@ -77,10 +77,14 @@ export const stopSession = (ctx: SessionCtx) => (stop: boolean) => {
  * compacts the conversation first if it does not fit.
  * Rejects with the daemon's reason, which the model selector shows beside itself.
  */
-export const setModel = (ctx: SessionCtx) => async (model: string): Promise<SessionControlResult> => {
+export const setModel = (ctx: SessionCtx) => async (model: string, ask?: (preview: HostedPreview) => Promise<boolean>): Promise<SessionControlResult> => {
   if (!ctx.selected) throw new Error("No session is open.");
   const id = ctx.selected;
-  const result = await control(ctx)(id, { action: "set_model", model });
+  // A hosted model picked for a local session is shown first; the pick carries that preview's token.
+  const preview = (await control(ctx)(id, { action: "set_model", model, dry_run: true })).hosted_preview;
+  if (preview && !ask) throw new Error("This session is local: pick the hosted model in the model selector, which shows what would be sent.");
+  if (preview && !(await ask!(preview))) throw new Error("Stayed local.");
+  const result = await control(ctx)(id, { action: "set_model", model, ...(preview ? { preview_token: preview.token } : {}) });
   patchSummary(ctx, id, { model: result.model ?? model, reasoning: result.reasoning ?? false, effort_sent: result.effort_sent });
   return result;
 };

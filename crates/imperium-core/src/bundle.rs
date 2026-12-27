@@ -49,6 +49,16 @@ const PACK: &str = "pack";
 
 const MANIFEST: &str = "manifest.json";
 
+/// The entry that makes a bundle of the `since` form: it holds only the events after the first
+/// `events` of the bundle whose hash is `base_sha256`.
+pub(crate) const SINCE: &str = "since.json";
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Since {
+    pub(crate) events: u64,
+    pub(crate) base_sha256: String,
+}
+
 /// What a bundle and the folder of bundles may hold.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
@@ -203,6 +213,21 @@ impl DaemonState {
         params: &SessionBundleParams,
     ) -> Result<SessionBundleResult, BundleError> {
         bundle(self, params, LIMITS)
+    }
+
+    /// The `since` form of a bundle: what came after `base`. No preview is needed: the caller
+    /// sends it back to the computer the base came from.
+    pub(crate) fn bundle_since(&self, id: &str, base: &Since) -> Result<BundleFile, BundleError> {
+        let options = RedactionOptions::default();
+        let since = usize::try_from(base.events).unwrap_or(usize::MAX);
+        let artefacts = artefacts::collect(self, id, &[], LIMITS.bundle_bytes)?;
+        let (session, scan) = redaction::redact_since(self, id, artefacts, &options, false, since)?;
+        let stem = crate::export::slug(&session.title, id);
+        let created_at = redaction::summary_of(self, id).and_then(|summary| summary.created_at);
+        let extra = Entry::new(SINCE, TEXT, serde_json::to_vec(base)?);
+        let (_, entries) = entries(id, created_at, session, vec![extra])?;
+        let _changing = self.bundles.folder();
+        publish(&self.exports(LIMITS), &scan, &stem, &entries)
     }
 
     /// `session.bundle_read`.

@@ -14,6 +14,7 @@ export function Sessions({
   client,
   interact = false,
   onRefresh,
+  elsewhere,
 }: {
   sessions: SessionSummary[] | null;
   /** Whether the last listing failed. */
@@ -22,10 +23,23 @@ export function Sessions({
   /** Whether this phone was paired to drive agents. */
   interact?: boolean;
   onRefresh: () => void;
+  /** For a session handed away: how the paired computer that runs it shows it. */
+  elsewhere?: (session: SessionSummary) => { session: SessionSummary; client: DaemonClient | null; interact: boolean } | null;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
   const shown = sessions?.find(({ session_id }) => session_id === opened);
-  if (shown) return <SessionView key={shown.session_id} summary={shown} client={client} interact={interact} onBack={() => setOpened(null)} />;
+  if (shown) {
+    const there = elsewhere?.(shown);
+    return (
+      <SessionView
+        key={shown.session_id}
+        summary={there?.session ?? shown}
+        client={there ? there.client : client}
+        interact={there ? there.interact : interact}
+        onBack={() => setOpened(null)}
+      />
+    );
+  }
 
   const refresh = (
     <button type="button" className="small" onClick={onRefresh}>
@@ -40,7 +54,8 @@ export function Sessions({
     <>
       <ul className="list" aria-label="Sessions">
         {active.map((session) => {
-          const { label, tone } = sessionStatus(session.status);
+          // One entry for the lineage: the running side's status under this computer's row.
+          const { label, tone } = sessionStatus(elsewhere?.(session)?.session.status ?? session.status);
           return (
             <li key={session.session_id}>
               <button type="button" className="card row" onClick={() => setOpened(session.session_id)}>
@@ -48,7 +63,7 @@ export function Sessions({
                 <Badge tone={tone} focusable={false}>
                   {label}
                 </Badge>
-                <span className="row-detail">{[session.model, session.status_detail].filter(Boolean).join(" · ") || session.project_dir}</span>
+                <span className="row-detail">{session.away ? `Runs on ${session.away.computer}` : [session.model, session.status_detail].filter(Boolean).join(" · ") || session.project_dir}</span>
               </button>
             </li>
           );

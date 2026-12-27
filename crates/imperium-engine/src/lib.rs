@@ -42,6 +42,7 @@ mod read_gate;
 mod replay;
 mod report_inbox;
 mod review;
+mod hosted;
 mod runtime;
 mod sampling_summary;
 #[allow(
@@ -86,6 +87,10 @@ pub use branch::{BranchPlan, mark_turn, plan_branch, plan_branch_at_end, turns_p
 pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
+pub use hosted::{
+    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, record_sent,
+    sent_file, sent_records, switch_preview,
+};
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};
 pub use journal::{

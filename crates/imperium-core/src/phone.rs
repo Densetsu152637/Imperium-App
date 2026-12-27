@@ -864,6 +864,13 @@ mod tests {
     }
 
     #[test]
+    fn no_phone_scope_can_move_a_session() {
+        for list in [READ_METHODS, APPROVE_METHODS, INTERACT_METHODS] {
+            assert!(list.iter().all(|method| !method.starts_with("handover.")));
+        }
+    }
+
+    #[test]
     fn only_known_scopes_with_read_are_granted() {
         assert_eq!(pairing_scopes(None).unwrap(), ["read", "approve"]);
         assert!(pairing_scopes(Some(&scopes(&["read", "admin"]))).is_err());

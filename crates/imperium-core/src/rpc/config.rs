@@ -236,6 +236,13 @@ impl Connection {
                 // Ways into this machine and settings that widen what agents may do: setting or
                 // unsetting one is the user's own call (`access::USER_ONLY_SETTINGS`, judged on
                 // the decoded key; `workspaces.root`, routed above, is none of them).
+                // Taking hand-overs is the operator's choice in the file alone.
+                if params.key == "handover.accept" {
+                    return Err(ErrorObject::new(
+                        codes::INVALID_PARAMS,
+                        "handover.accept can only be set in this daemon's configuration file",
+                    ));
+                }
                 if super::access::user_only_setting(&params.key) {
                     self.user_only(&format!("change {}", params.key))?;
                 }

@@ -482,13 +482,23 @@ impl DaemonState {
         id: &str,
         remove_worktrees: bool,
     ) -> Result<SessionDeleteResult, String> {
+        if let Some(why) = self.handover_refusal(id) {
+            return Err(why);
+        }
+        self.delete_session_frozen(id, remove_worktrees)
+    }
+
+    /// [`Self::delete_session`] without the hand-over freeze: only for the erasing that
+    /// `handover.close` and the operator's `erase` do, of a session a hand-over made.
+    pub(super) fn delete_session_frozen(
+        &self,
+        id: &str,
+        remove_worktrees: bool,
+    ) -> Result<SessionDeleteResult, String> {
         let workspaces = self
             .workspaces_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = self.handover_refusal(id) {
-            return Err(why);
-        }
         if self.is_moving(id) {
             return Err(format!(
                 "session {id} is being moved to another project; try again in a moment"
@@ -741,6 +751,7 @@ impl DaemonState {
         // session keeps none of them.
         let mut files = vec![journal.clone(), sessions.join(format!("{id}.turns.jsonl"))];
         files.extend(imperium_engine::conversation_files(&journal));
+        files.push(imperium_engine::sent_file(&journal));
         for path in files {
             note(&path, std::fs::remove_file(&path));
         }
@@ -1140,6 +1151,54 @@ impl DaemonState {
         .map_err(|error| format!("could not copy the session's ejected scopes: {error}"))
     }
 
+    /// The preview `session` must have been shown before it goes to `model`: `None` when none
+    /// is needed (the model is local, the session is already hosted, or it holds no message
+    /// from the user yet). Its token holds for this session, model and conversation only.
+    pub(crate) fn hosted_pick(
+        &self,
+        session: &imperium_engine::Session,
+        model: &imperium_engine::ResolvedModel,
+    ) -> Result<Option<imperium_protocol::methods::HostedPreview>, String> {
+        // A session whose model cannot be told apart is taken to be local.
+        let local = session.model().is_some_and(|spec| {
+            self.resolve_model(Some(&spec))
+                .map_or(true, |current| current.local)
+        });
+        if model.local || !local {
+            return Ok(None);
+        }
+        let secrets = crate::export::redaction::SessionSecrets {
+            state: self.me.clone(),
+            session_id: session.id().to_string(),
+        };
+        let preview = imperium_engine::switch_preview(&self.journal_path(session.id()), &secrets)?;
+        if !preview.has_user_message {
+            return Ok(None);
+        }
+        let (provider, name) = model.spec.split_once(':').unwrap_or(("", &model.spec));
+        let bound = format!(
+            "{}\n{}\n{}",
+            session.id(),
+            model.spec,
+            session.recorded_events()
+        );
+        let mut lines = vec![format!("Provider {provider}, model {name}.")];
+        lines.extend(preview.lines);
+        Ok(Some(imperium_protocol::methods::HostedPreview {
+            token: imperium_api::encoding::hex(
+                &<sha2::Sha256 as sha2::Digest>::digest(bound.as_bytes())[..16],
+            ),
+            provider: provider.to_string(),
+            model: name.to_string(),
+            lines,
+        }))
+    }
+
+    /// What hosted models were sent of session `id` so far.
+    pub(crate) fn hosted_sent(&self, id: &str) -> Vec<imperium_protocol::methods::SentRecord> {
+        imperium_engine::sent_records(&self.journal_path(id))
+    }
+
     /// Deletes the folders of the tool results and the ejected scopes a session saved.
     pub(crate) fn forget_saved_results(&self, id: &str) {
         let journal = self
@@ -1205,6 +1264,12 @@ impl DaemonState {
             }
             self.inherit_saved_results(id, &new_id, &referenced)?;
             self.inherit_saved_scopes(id, &new_id, &referenced)?;
+            // What hosted models were sent of the parent stays true of the branch.
+            imperium_engine::inherit_sent(
+                &self.paths.data_dir().join(format!("sessions/{id}.jsonl")),
+                &new_journal,
+            )
+            .map_err(|error| error.to_string())?;
             if let Some(messages) = messages {
                 let messages = match String::from_utf8(messages) {
                     Ok(text) => rewrite_results_prefix(&text, id, &new_id).into_bytes(),
