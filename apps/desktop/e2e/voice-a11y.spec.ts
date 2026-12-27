@@ -214,7 +214,7 @@ test("the Voice and personality settings pass axe, and a preview is announced on
 
   await sections.getByRole("button", { name: "Personality" }).click();
   await settings.getByRole("button", { name: "Preview the personality voice" }).press("Enter");
-  await expect(settings.getByRole("button", { name: "Preview the personality voice" })).toHaveText("Stop preview");
+  await expect(settings.getByRole("button", { name: "Stop preview of the personality voice", exact: true })).toHaveText("Stop preview");
   await expect.poll(() => times(page, "Reading aloud")).toBe(1);
   await expectAccessible(page, "personality voice");
 });

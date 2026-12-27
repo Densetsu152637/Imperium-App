@@ -165,7 +165,8 @@ function PersonalityVoiceRow({
       <button
         type="button"
         disabled={!personality}
-        aria-label="Preview the personality voice"
+        // The name keeps the visible words (WCAG 2.5.3), so it follows the state with them.
+        aria-label={playing ? "Stop preview of the personality voice" : "Preview the personality voice"}
         onClick={() => (playing ? player.stop() : void player.play({ key: PERSONALITY_PREVIEW, texts: [PREVIEW_SENTENCE], personality: personality ?? undefined }))}
       >
         {playing ? "Stop preview" : "Preview"}
