@@ -1,9 +1,10 @@
 // The session's browser: the page after the agent's latest action, which the user can take over.
 // While the user drives, clicks on the page, typing, scrolling, and the address bar act in the
 // agent's browser (`session.browser_act`) and the agent's browser tools are refused; *Give back
-// to the agent* returns it. Both go through the app's own commands (sessions/browserTakeover.ts):
+// to the agent* returns it. While the panel is on screen the active tab also streams to it
+// (`session.browser_pane`, pulled a frame at a time). All go through the app's own commands (sessions/browserTakeover.ts):
 // the daemon answers them only to the desktop app's process, never to the webview's connection. Each action returns a fresh screenshot, so the page updates on
-// interaction rather than streaming. Each open tab shows in a strip above the page with its own
+// interaction too. Each open tab shows in a strip above the page with its own
 // latest screenshot; the user can look at any tab, and while driving can open, switch, and close
 // tabs (the page the agent's tools work on is the active one).
 
@@ -18,7 +19,7 @@ import { type TabItem, Tabs, tabPanelProps } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
 import { type DaemonClient, browserAddress, clickFraction, keyAction, shownTab, type SessionState } from "@imperium/client";
 import { withAttachedDaemon } from "../daemon/userCall";
-import { actInBrowser, controlBrowser } from "../sessions/browserTakeover";
+import { actInBrowser, controlBrowser, watchPane } from "../sessions/browserTakeover";
 
 /** How long typed characters are gathered before they are sent as one action. */
 const TYPE_DELAY_MS = 200;
@@ -40,6 +41,24 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   const view = (shown ? mirror?.pages[shown] : undefined) ?? session?.browser;
   const tabs = mirror?.tabs ?? [];
   const hasView = Boolean(view);
+  // The live picture, only of the active tab and only while this panel is on screen. It is kept
+  // with its session and tab, so it is never drawn over another's page.
+  const active = mirror?.tabs.find((tab) => tab.active)?.id ?? null;
+  const live = canControl && hasView && (shown === null || shown === active);
+  const liveKey = `${sessionId}/${active}`;
+  const [frame, setFrame] = useState<{ key: string; data: string } | null>(null);
+  const [onScreen, setOnScreen] = useState(() => !document.hidden);
+  useEffect(() => {
+    const changed = () => setOnScreen(!document.hidden);
+    document.addEventListener("visibilitychange", changed);
+    return () => document.removeEventListener("visibilitychange", changed);
+  }, []);
+  useEffect(() => {
+    setFrame(null);
+    if (!live || !onScreen || !sessionId || !isTauri()) return;
+    return watchPane(appInvoke, sessionId, (data) => setFrame({ key: liveKey, data }));
+  }, [live, onScreen, sessionId, liveKey]);
+  const picture = live && frame?.key === liveKey ? frame.data : view?.screenshot;
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   // Actions go to the browser one at a time, in the order the user made them.
@@ -152,6 +171,14 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
     flushTyping();
     act({ type: "click", ...target });
     event.currentTarget.closest<HTMLElement>(".browser-page")?.focus();
+  };
+
+  // While the agent drives, a click on its page takes the browser over. The click itself is not
+  // passed on: the picture may be older than the page. Focus moves into the page.
+  const takeOverByClick = (event: MouseEvent<HTMLImageElement>) => {
+    if (working) return;
+    const page = event.currentTarget.closest<HTMLElement>(".browser-page");
+    void control(true).then(() => page?.focus());
   };
 
   const press = (event: KeyboardEvent<HTMLElement>) => {
@@ -279,9 +306,10 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
             <img
               ref={image}
               className={driving ? "driving" : undefined}
-              src={`data:image/jpeg;base64,${view.screenshot}`}
+              src={`data:image/jpeg;base64,${picture}`}
               alt={`Screenshot of ${view.title || view.url}`}
-              onClick={driving ? click : undefined}
+              onClick={driving ? click : canControl ? takeOverByClick : undefined}
+              title={!driving && canControl ? "Click to take over" : undefined}
               draggable={false}
             />
           </div>

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::log_tail;
+use super::screencast::Slot;
 use crate::cdp::{Pipe, PipeSender};
 
 /// Downloads the browser reported and nobody has taken yet; the oldest go first when a page
@@ -57,6 +58,10 @@ struct Shared {
     /// which debugger session, the numeric id, the frame, the world's name and the id that is
     /// never reused.
     contexts: Mutex<Vec<Context>>,
+    /// The screencasts that are running, by the tab's debugger session.
+    casts: Mutex<Vec<(String, Arc<Slot>)>>,
+    /// Frames taken in for a running screencast.
+    frames: AtomicU64,
 }
 
 /// An execution context a tab reported.
@@ -156,6 +161,36 @@ impl Conn {
     /// under it are ignored.
     pub(crate) fn forget_attached(&self, session: &str) {
         locked(&self.shared.attached).retain(|(known, _)| known != session);
+    }
+
+    /// Where the screencast frames of a tab go from now on; one already there is ended.
+    pub(crate) fn cast(&self, session: &str) -> Arc<Slot> {
+        let slot = Arc::new(Slot::default());
+        let mut casts = locked(&self.shared.casts);
+        casts.retain(|(known, old)| {
+            if known == session {
+                old.end();
+            }
+            known != session
+        });
+        casts.push((session.to_string(), Arc::clone(&slot)));
+        if self.closed() {
+            slot.end();
+        }
+        slot
+    }
+
+    /// Forgets a screencast; false if another one has taken its tab over.
+    pub(crate) fn uncast(&self, session: &str, slot: &Arc<Slot>) -> bool {
+        let mut casts = locked(&self.shared.casts);
+        let before = casts.len();
+        casts.retain(|(known, other)| known != session || !Arc::ptr_eq(other, slot));
+        casts.len() < before
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames_taken_in(&self) -> u64 {
+        self.shared.frames.load(Ordering::SeqCst)
     }
 
     /// Whether the browser closed the pipe.
@@ -322,6 +357,15 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
                 };
                 let _ = waiter.reply.send(answer);
             }
+        } else if value["method"] == "Page.screencastFrame" {
+            let casts = locked(&shared.casts);
+            let slot = casts
+                .iter()
+                .find(|(known, _)| value["sessionId"].as_str() == Some(known.as_str()));
+            if let Some((_, slot)) = slot {
+                slot.push(&value["params"]);
+                shared.frames.fetch_add(1, Ordering::SeqCst);
+            }
         } else if value["method"] == "Target.attachedToTarget" {
             if let (Some(parent), Some(target)) = (
                 value["sessionId"].as_str(),
@@ -383,6 +427,9 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         }
     }
     shared.closed.store(true, Ordering::SeqCst);
+    for (_, slot) in locked(&shared.casts).iter() {
+        slot.end();
+    }
     let waiting: Vec<Waiter> = locked(&shared.pending).drain().map(|(_, w)| w).collect();
     for waiter in waiting {
         let _ = waiter.reply.send(Err("the browser closed".into()));

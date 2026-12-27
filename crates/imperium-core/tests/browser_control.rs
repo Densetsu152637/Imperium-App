@@ -77,11 +77,15 @@ async fn refusal(connection: &mut Connection, method: &str, params: Value) -> (i
 }
 
 /// The takeover calls a refused caller might send: take the browser, reload it, navigate it.
-fn takeover_calls(session_id: &str) -> [(&'static str, Value); 3] {
+fn takeover_calls(session_id: &str) -> [(&'static str, Value); 4] {
     [
         (
             "session.browser_control",
             json!({"session_id": session_id, "user": true}),
+        ),
+        (
+            "session.browser_pane",
+            json!({"session_id": session_id, "show": true}),
         ),
         (
             "session.browser_act",
@@ -110,7 +114,11 @@ async fn only_the_desktop_app_may_take_the_browser_over_or_drive_it() {
     // A paired device, even one whose scopes listed the methods.
     let mut device = shake(Connection::restricted(
         Arc::clone(&state),
-        vec!["session.browser_control", "session.browser_act"],
+        vec![
+            "session.browser_control",
+            "session.browser_act",
+            "session.browser_pane",
+        ],
     ));
     for connection in [&mut plain, &mut device] {
         for (method, params) in takeover_calls(session.id()) {
@@ -244,6 +252,24 @@ async fn the_user_takes_the_browser_over_drives_it_and_gives_it_back() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let page = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
+    // The pane's frames are the answer to its own call, never an event.
+    let show = json!({"session_id": id, "show": true});
+    let mut frame = None;
+    for _ in 0..50 {
+        let shown = call(&mut connection, "session.browser_pane", show.clone())
+            .await
+            .unwrap();
+        frame = shown["frame"].as_str().map(str::to_string);
+        if frame.is_some() {
+            break;
+        }
+    }
+    assert!(frame.is_some(), "a shown pane gets a frame");
+    let hide = json!({"session_id": id, "show": false});
+    assert_eq!(
+        call(&mut connection, "session.browser_pane", hide).await,
+        Ok(json!({}))
+    );
     // Only web pages can be opened, not data: or file: URLs.
     let local =
         json!({"session_id": id, "action": {"type": "navigate", "url": "file:///etc/passwd"}});

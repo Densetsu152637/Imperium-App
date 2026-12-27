@@ -10,6 +10,7 @@ use imperium_protocol::session::{
 };
 
 use super::pull_requests::forbidden;
+use crate::browser_control::SessionBrowserPane;
 
 use super::*;
 
@@ -604,6 +605,16 @@ impl Connection {
                     async move {
                         gate?;
                         crate::browser_control::act(state, params).await
+                    }
+                })
+            }
+            SessionBrowserPane::NAME => {
+                call_later::<SessionBrowserPane, _>(c.params.take(), c.later, |params| {
+                    let gate = self.browser_takeover_gate();
+                    let state = Arc::clone(&self.state);
+                    async move {
+                        gate?;
+                        crate::browser_control::pane(state, params).await
                     }
                 })
             }

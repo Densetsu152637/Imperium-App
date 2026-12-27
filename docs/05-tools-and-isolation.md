@@ -404,7 +404,7 @@ Browser tools (the readers above, `browser_open`, `browser_navigate`, the input 
 `browser_batch`) drive Chrome,
 Chromium, or Edge over the DevTools Protocol, found in the usual install locations or set with
 `web.browser_path`. The browser runs with its own profile under `<data>/browser` (never the
-user's profile, so no saved logins), headless by default (`web.headless`), started on first use
+user's profile, so no saved logins), always headless, started on first use
 and shared by a session's agents. Starting it waits for the browser's own start-up to finish (a
 fresh profile can take it 10 to 45 s on a slow machine; the wait is up to 90 s) so that the first
 page opens at normal speed. Opening a page follows the `web_fetch` domain rule; every input that does something on the page
@@ -419,6 +419,14 @@ any approval with a message saying so (a call already waiting for the browser re
 holds it). Giving the browser back restores the agent's tools. Screenshots for vision models are
 later work.
 
+The panel's live picture is `session.browser_pane` (`show`, and while the user drives `input`:
+a mouse press, move or release, or the page's size). It is behind the same check as the takeover,
+so phones, mods, servers and other processes are refused. It is pulled, never pushed: a frame goes
+only to the caller that asked, the daemon holds only the newest one, it never starts the browser,
+and it stops the screencast 3 seconds after the last request. Frames are not blacked out, so they
+are never events and never reach agent tools. The method is declared by the daemon and the desktop
+app alone, not by the protocol crate.
+
 **The browser service (implemented, browser stage 1).** The daemon owns one browser service. It
 runs one browser process per profile (the shared profile is `<data>/browser/shared`; a profile that older versions kept straight under `<data>/browser` moves
 there once, sign-ins included) and gives
@@ -431,7 +439,7 @@ mode a profile folder and process of its own that end with the session: the proc
 included, is ended and waited for (a process group on Unix, a job object on Windows), and the
 folder is removed after that, when the session is archived or deleted. A start also removes the
 folders no one can be using (a throwaway one left by a daemon that stopped, a per-session one of a
-deleted session). Changing `web.headless` or `web.browser_path` ends the running browsers the
+deleted session). Changing `web.browser_path` ends the running browsers the
 same way, and they start again under the new settings on their next use. At most four sessions
 share a process and two processes run at once; a session that finds the limit is told so, and a
 session's context closes after ten idle minutes (the next browser tool starts a new one). The
@@ -3822,4 +3830,36 @@ named by its exact full text and must be unique in its file; the model never sen
 - The answer shows both paths, the line count and the lines around both places (not to an agent
   that may not read the files). Imports, indentation and references are not changed.
 - It works through a remote runtime, and is not a core tool, so tool loading defers it.
+#### What the agent's input may not do (implemented)
+
+Before an input is approved, and again before it runs, the element it lands on (by ref, by point
+or the focused one) is read from the page.
+
+- Nothing is typed, set or pasted into a password, one-time code, card, CVC, IBAN or SSN field;
+  the refusal points to `browser_handoff`.
+- Clicks, typing and keys in a reCAPTCHA, hCaptcha, Turnstile or Arkose frame or challenge page
+  are refused.
+- A consequential step (buy, pay, order, checkout, subscribe, send, post, publish, delete,
+  remove, confirm, transfer, accept, agree, sign up, create account; or submitting a form that
+  holds a credential or payment field) asks every time, also on an always-allowed site, under
+  allow rules and in full mode, and is refused in an unattended run. So does an input into a
+  frame that cannot be read. If the element changes after the approval, the call is refused.
+
+The words are English only. A batch in a session without site grants is approved as a whole. A
+page script that moves the focus while text is being typed is not caught.
+
+#### Handing the browser to the user (implemented)
+
+`browser_handoff` (`reason`, `timeout` 30 to 1800 seconds, default 600) asks, gives the browser to
+the user and waits for *Give back* without holding the browser. On timeout or cancel, control
+returns to the agent unless the user had started using the browser. It is refused inside
+`browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
+always headless.
+
+#### Screencast of a tab (daemon side only)
+
+`Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
+1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
+frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
+No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
 

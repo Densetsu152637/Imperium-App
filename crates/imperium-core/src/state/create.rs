@@ -316,7 +316,9 @@ impl DaemonState {
             .flatten()
             .map(|program| {
                 // Shared cookies until the cookie modes have a setting (browser stage 8).
-                self.browser_service(program, web.headless)
+                // `web.headless` is read and ignored: the browser is always headless, and
+                // the user watches it in the Browser panel.
+                self.browser_service(program, true)
                     .session(session_id, ProfileMode::Shared)
                     .with_sites(
                         Arc::new(self.browser_sites()),

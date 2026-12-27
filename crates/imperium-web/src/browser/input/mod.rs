@@ -23,7 +23,7 @@ mod keys;
 mod run;
 mod summary;
 
-pub(crate) use action::{Action, InputArgs};
+pub(crate) use action::{Action, InputArgs, Spot};
 
 /// The most characters one `browser_type` call types.
 const MAX_TYPED: usize = 4_096;

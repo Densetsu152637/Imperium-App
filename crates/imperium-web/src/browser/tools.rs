@@ -27,6 +27,7 @@ use serde_json::json;
 use url::Url;
 
 use super::find::{FIND_TIMEOUT, FindModel};
+use super::guards;
 use super::input::{Action, InputArgs};
 use super::page_model::{self, Filter};
 use super::service::{BrowserConfig, BrowserService, ProfileMode};
@@ -45,7 +46,7 @@ const RESTARTED_NOTICE: &str = "the browser was restarted (its settings changed 
 const PROTECTION_LOST_NOTICE: &str = "the browser's download protection failed, so the browser was closed: the next \
      browser tool starts a new one, and the open pages are gone";
 
-pub(crate) const BROWSER_TOOLS: [&str; 23] = [
+pub(crate) const BROWSER_TOOLS: [&str; 24] = [
     "browser_read_page",
     "browser_find",
     "browser_get_text",
@@ -69,6 +70,7 @@ pub(crate) const BROWSER_TOOLS: [&str; 23] = [
     "browser_switch",
     "browser_close",
     "browser_download",
+    "browser_handoff",
 ];
 
 /// The tools that act on the page by input events.
@@ -118,10 +120,14 @@ impl BatchItem {
     }
 }
 
-/// The tools a batch may run: every browser tool but a batch and the download, which has its
-/// own approval.
+/// The tools a batch may run: every browser tool but a batch, the download, which has its own
+/// approval, and the handoff, which waits for the user.
 fn batchable(name: &str) -> bool {
-    BROWSER_TOOLS.contains(&name) && !matches!(name, "browser_batch" | "browser_download")
+    BROWSER_TOOLS.contains(&name)
+        && !matches!(
+            name,
+            "browser_batch" | "browser_download" | "browser_handoff"
+        )
 }
 
 /// A session's hold on the browser service: its browser (started on first use and shared by the
@@ -147,6 +153,8 @@ pub struct BrowserSetup {
     pub once_next: Arc<Mutex<Option<String>>>,
     /// Tabs allowed once, each while it stays on that site.
     pub once: Arc<Mutex<HashMap<String, String>>>,
+    /// The element each consequential call was asked about, until the call runs.
+    approved: Arc<Mutex<HashMap<String, String>>>,
 }
 
 /// What the agent's browser tools say while the user drives.
@@ -161,6 +169,57 @@ pub const USER_DRIVING: &str = "the user is driving the browser right now (they 
 #[derive(Debug, Default)]
 pub struct Takeover {
     user: AtomicBool,
+    /// Whether the user has acted since the agent last handed the browser over.
+    touched: AtomicBool,
+    returned: tokio::sync::Notify,
+    /// The user's live pane.
+    pub(super) pane: super::pane::Pane,
+}
+
+impl Takeover {
+    /// The user did something in the browser, so a handoff no longer returns by itself.
+    pub(super) fn touch_by_user(&self) {
+        self.touched.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Returns control to the agent when a handoff ends, is cancelled or times out without the user
+/// having touched the browser.
+struct Handoff<'a> {
+    takeover: &'a Takeover,
+    context: &'a ToolContext<'a>,
+}
+
+impl Drop for Handoff<'_> {
+    fn drop(&mut self) {
+        if !self.takeover.touched.load(Ordering::SeqCst) && self.takeover.set_user(false) {
+            (self.context.emit)(ToolEvent::BrowserControl { user: false });
+        }
+    }
+}
+
+const HANDOFF_SECONDS: u64 = 600;
+const HANDOFF_REASON: usize = 300;
+
+#[derive(Deserialize)]
+struct HandoffArgs {
+    #[serde(default)]
+    reason: String,
+    timeout: Option<u64>,
+}
+
+/// The reason, as the agent's text on one line, and how long to wait.
+fn handoff_args(arguments: &str) -> Result<(String, u64), String> {
+    let args: HandoffArgs = parse_arguments(arguments)?;
+    let reason: String = one_line(&page_model::flatten(&args.reason))
+        .chars()
+        .take(HANDOFF_REASON)
+        .collect();
+    if reason.trim().is_empty() {
+        return Err("reason is empty: say what the user needs to do".into());
+    }
+    let seconds = args.timeout.unwrap_or(HANDOFF_SECONDS).clamp(30, 1800);
+    Ok((reason, seconds))
 }
 
 impl Takeover {
@@ -170,7 +229,24 @@ impl Takeover {
 
     /// Sets who drives; true when that changed it.
     pub fn set_user(&self, user: bool) -> bool {
-        self.user.swap(user, Ordering::SeqCst) != user
+        let changed = self.user.swap(user, Ordering::SeqCst) != user;
+        if !user {
+            self.returned.notify_waiters();
+        }
+        changed
+    }
+
+    /// Waits until the agent has the browser again.
+    async fn returned(&self) {
+        loop {
+            let notified = self.returned.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.user_driving() {
+                return;
+            }
+            notified.await;
+        }
     }
 }
 
@@ -187,6 +263,7 @@ impl BrowserSetup {
             blocked_sites: Vec::new(),
             once_next: Arc::default(),
             once: Arc::default(),
+            approved: Arc::default(),
         }
     }
 
@@ -231,6 +308,7 @@ impl BrowserSetup {
     /// over what the user already drives changes nothing. Fails, leaving the agent in
     /// control, if the browser cannot start.
     pub async fn take_over(&self) -> Result<View, String> {
+        self.takeover.touched.store(true, Ordering::SeqCst);
         let changed = self.takeover.set_user(true);
         let result = async {
             let mut guard = self.instance.lock().await;
@@ -257,6 +335,7 @@ impl BrowserSetup {
         if !self.takeover.user_driving() {
             return Err("take the browser over before driving it".into());
         }
+        self.takeover.touched.store(true, Ordering::SeqCst);
         let mut guard = self.instance.lock().await;
         let browser = self.running(&mut guard).await?;
         let view = match browser.act(action).await {
@@ -550,6 +629,8 @@ impl BrowserTools {
         context: &ToolContext<'_>,
         name: &str,
         arguments: &str,
+        // Part of a batch the user approved as a whole.
+        batched: bool,
     ) -> Result<String, String> {
         let setup = &self.setup;
         // First, whatever the arguments: while the user drives, no browser tool runs or is
@@ -616,7 +697,13 @@ impl BrowserTools {
                 Err(error) => Err(error),
             },
             _ if is_input(name) => match &action {
-                Some(action) => browser.input(action).await,
+                Some(action) => match self
+                    .guard_input(browser, name, arguments, action, batched)
+                    .await
+                {
+                    Ok(()) => browser.input(action).await,
+                    Err(why) => Err(why),
+                },
                 None => Err(format!("{name} is not a browser tool")),
             },
             "browser_tabs" => browser.tabs().await.map(|tabs| render_tabs(&tabs)),
@@ -754,7 +841,10 @@ impl BrowserTools {
             let number = index + 1;
             let arguments = item.arguments();
             let outcome = match self.check(&item.name, &arguments) {
-                Ok(_) => self.run_browser(context, &item.name, &arguments).await,
+                Ok(_) => {
+                    self.run_browser(context, &item.name, &arguments, true)
+                        .await
+                }
                 Err(error) => Err(error),
             };
             match outcome {
@@ -777,6 +867,109 @@ impl BrowserTools {
     /// Saves a file a page offered into the session's downloads folder (see
     /// [`Web::download`]). The browser is not held while the file arrives. The URL is the one the
     /// user was shown when they approved the call.
+    /// Why an input may not run on the element it lands on now.
+    async fn guard_input(
+        &self,
+        browser: &mut Browser,
+        name: &str,
+        arguments: &str,
+        action: &Action,
+        batched: bool,
+    ) -> Result<(), String> {
+        let approved = lock(&self.setup.approved).remove(&format!("{name} {arguments}"));
+        let seen = browser.seen_by(action).await?;
+        let verdict = seen
+            .as_ref()
+            .map(|seen| guards::judge(action, seen))
+            .unwrap_or_default();
+        if let Some(why) = verdict.refuse {
+            return Err(why);
+        }
+        let now = verdict
+            .consequential
+            .and_then(|_| seen.map(|seen| seen.fingerprint()));
+        if batched || now == approved {
+            Ok(())
+        } else {
+            Err(
+                "the element this would act on is not the one that was approved; read the page \
+                 again and retry"
+                    .into(),
+            )
+        }
+    }
+
+    /// Judges an input on the live page before the user is asked: a refusal, or true when the
+    /// call must be asked about afresh.
+    async fn judge_input(
+        &self,
+        name: &str,
+        arguments: &str,
+        check: &mut ToolCheck,
+    ) -> Result<bool, String> {
+        let input: InputArgs = parse_arguments(arguments)?;
+        let action = Action::parse(name, &input)?;
+        let seen = {
+            let mut guard = self.setup.instance.lock().await;
+            match guard.as_mut() {
+                Some(browser) => browser.seen_by(&action).await,
+                None => return Ok(false),
+            }
+        };
+        let why = match &seen {
+            Ok(Some(seen)) => {
+                let verdict = guards::judge(&action, seen);
+                if let Some(why) = verdict.refuse {
+                    return Err(why);
+                }
+                if verdict.consequential.is_some() {
+                    lock(&self.setup.approved)
+                        .entry(format!("{name} {arguments}"))
+                        .or_insert_with(|| seen.fingerprint());
+                }
+                verdict.consequential
+            }
+            Ok(None) => None,
+            Err(_) => Some("what it would act on could not be read".into()),
+        };
+        let Some(why) = why else {
+            return Ok(false);
+        };
+        check.ask = true;
+        check.summary.push_str(&guards::note(&why));
+        Ok(true)
+    }
+
+    /// Gives the browser to the user and waits, without holding the browser, until they give it
+    /// back or the time is up.
+    async fn run_handoff(
+        &self,
+        context: &ToolContext<'_>,
+        arguments: &str,
+    ) -> Result<String, String> {
+        let takeover = &*self.setup.takeover;
+        if takeover.user_driving() {
+            return Err(USER_DRIVING.into());
+        }
+        let (reason, seconds) = handoff_args(arguments)?;
+        takeover.touched.store(false, Ordering::SeqCst);
+        takeover.set_user(true);
+        let _handoff = Handoff { takeover, context };
+        (context.emit)(ToolEvent::BrowserHandoff { reason });
+        (context.emit)(ToolEvent::BrowserControl { user: true });
+        match tokio::time::timeout(Duration::from_secs(seconds), takeover.returned()).await {
+            Ok(()) => {
+                Ok("The user gave the browser back. Read the page to see what changed.".into())
+            }
+            Err(_) if takeover.touched.load(Ordering::SeqCst) => Err(format!(
+                "no give-back after {seconds} seconds; the user is still driving the browser"
+            )),
+            Err(_) => Err(format!(
+                "the user did not take the browser within {seconds} seconds; it is yours again"
+            )),
+        }
+    }
+
     async fn run_download(&self, arguments: &str) -> Result<String, String> {
         let setup = &self.setup;
         if setup.takeover.user_driving() {
@@ -911,13 +1104,26 @@ impl ToolProvider for BrowserTools {
     fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
         Box::pin(async move {
             let mut check = self.check(name, arguments)?;
+            let fresh = if is_input(name) {
+                self.judge_input(name, arguments, &mut check).await?
+            } else {
+                name == "browser_handoff"
+            };
             if !self.site_gated(name) {
-                return Ok(LiveCheck { check, site: None });
+                return Ok(LiveCheck {
+                    check,
+                    site: None,
+                    fresh,
+                });
             }
             // A batch is asked about item by item; a download as before.
             if name == "browser_batch" {
                 check.ask = false;
-                return Ok(LiveCheck { check, site: None });
+                return Ok(LiveCheck {
+                    check,
+                    site: None,
+                    fresh,
+                });
             }
             let input: InputArgs = parse_arguments(arguments)?;
             let write = is_input(name) && Action::parse(name, &input)?.asks();
@@ -933,8 +1139,8 @@ impl ToolProvider for BrowserTools {
                     args.url.trim().to_ascii_lowercase().as_str(),
                     "back" | "forward"
                 );
-            check.ask = write || unknown || name == "browser_download";
-            Ok(LiveCheck { check, site })
+            check.ask = fresh || write || unknown || name == "browser_download";
+            Ok(LiveCheck { check, site, fresh })
         })
     }
 
@@ -1116,6 +1322,13 @@ impl ToolProvider for BrowserTools {
                     true,
                 )
             }
+            "browser_handoff" => (
+                format!(
+                    "hand the browser to you; the agent says: {}",
+                    escaped(&handoff_args(arguments)?.0)
+                ),
+                true,
+            ),
             _ => ("read the browser page".into(), false),
         };
         Ok(ToolCheck {
@@ -1135,10 +1348,12 @@ impl ToolProvider for BrowserTools {
         Box::pin(async move {
             if name == "browser_download" {
                 self.run_download(arguments).await
+            } else if name == "browser_handoff" {
+                self.run_handoff(context, arguments).await
             } else if name == "browser_batch" {
                 self.run_batch(context, arguments).await
             } else {
-                self.run_browser(context, name, arguments).await
+                self.run_browser(context, name, arguments, false).await
             }
         })
     }
@@ -1314,6 +1529,14 @@ fn browser_specs(downloads: bool) -> Vec<ToolSpec> {
             json!({"type": "object", "properties": {"tab": {"type": "string"}}, "required": ["tab"]}),
         ),
     ];
+    specs.push(spec(
+            "browser_handoff",
+            "Hand the browser to the user for a step you may not do (a password, a one-time code, payment details, a CAPTCHA) and wait until they give it back. reason says in one line what they need to do. Not available in unattended runs or inside browser_batch.",
+            json!({"type": "object", "properties": {
+                "reason": {"type": "string", "maxLength": 300},
+                "timeout": {"type": "integer", "minimum": 30, "maximum": 1800}
+            }, "required": ["reason"]}),
+        ));
     if downloads {
         specs.push(spec(
             "browser_download",
@@ -1367,5 +1590,117 @@ mod site_tests {
         assert_eq!(verdict("t2", "https://a.test/x"), SiteVerdict::Ask);
         assert_eq!(verdict("t1", "https://b.test/"), SiteVerdict::Ask);
         assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Ask);
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+
+    fn context<'a>(emit: &'a (dyn Fn(ToolEvent) + Send + Sync)) -> ToolContext<'a> {
+        ToolContext {
+            root: std::path::Path::new("."),
+            emit,
+            sampler: None,
+        }
+    }
+
+    #[test]
+    fn a_handoff_is_not_batched_and_bounds_its_arguments() {
+        assert!(!batchable("browser_handoff"));
+        assert!(handoff_args(r#"{"reason":"  "}"#).is_err());
+        let long = json!({"reason": format!("sign\nin {}", "x".repeat(400)), "timeout": 5});
+        let (reason, seconds) = handoff_args(&long.to_string()).unwrap();
+        assert!(!reason.contains('\n') && reason.chars().count() <= 300);
+        assert_eq!(seconds, 30);
+        assert_eq!(handoff_args(r#"{"reason":"log in"}"#).unwrap().1, 600);
+    }
+
+    #[test]
+    fn an_untouched_handoff_returns_control_when_dropped() {
+        let emit = |_: ToolEvent| {};
+        let context = context(&emit);
+        let takeover = Takeover::default();
+        takeover.set_user(true);
+        drop(Handoff {
+            takeover: &takeover,
+            context: &context,
+        });
+        assert!(!takeover.user_driving());
+        takeover.set_user(true);
+        takeover.touched.store(true, Ordering::SeqCst);
+        drop(Handoff {
+            takeover: &takeover,
+            context: &context,
+        });
+        assert!(takeover.user_driving());
+    }
+
+    #[tokio::test]
+    async fn giving_the_browser_back_ends_the_wait() {
+        let takeover = Arc::new(Takeover::default());
+        takeover.set_user(true);
+        let waiting = tokio::spawn({
+            let takeover = Arc::clone(&takeover);
+            async move { takeover.returned().await }
+        });
+        tokio::task::yield_now().await;
+        takeover.set_user(false);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod handoff_call_tests {
+    use super::*;
+
+    fn tools() -> BrowserTools {
+        BrowserTools {
+            web: Web::new(None),
+            allow_domains: Vec::new(),
+            setup: BrowserSetup::private(PathBuf::from("chrome"), PathBuf::from("profile"), true),
+            downloads: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handoff_times_out_and_the_agent_has_the_browser_again() {
+        let tools = tools();
+        let seen = Mutex::new(Vec::new());
+        let emit = |event: ToolEvent| lock(&seen).push(event);
+        let context = ToolContext {
+            root: std::path::Path::new("."),
+            emit: &emit,
+            sampler: None,
+        };
+        let error = tools
+            .run_handoff(&context, r#"{"reason":"log in","timeout":30}"#)
+            .await
+            .unwrap_err();
+        assert!(error.contains("yours again"), "{error}");
+        assert!(!tools.setup.takeover.user_driving());
+        assert_eq!(lock(&seen).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_handoff_is_asked_afresh_and_a_batch_holding_it_is_refused() {
+        let tools = tools();
+        let live = tools
+            .check_live("browser_handoff", r#"{"reason":"log in"}"#)
+            .await
+            .unwrap();
+        // Asked every time, so an unattended session refuses it at once.
+        assert!(live.fresh && live.check.ask);
+        let batch = json!({"actions": [
+            {"name": "browser_wait", "arguments": {"seconds": 1}},
+            {"name": "browser_handoff", "arguments": {"reason": "log in"}}
+        ]});
+        let error = tools
+            .check("browser_batch", &batch.to_string())
+            .unwrap_err();
+        assert!(error.starts_with("action 2:"), "{error}");
     }
 }

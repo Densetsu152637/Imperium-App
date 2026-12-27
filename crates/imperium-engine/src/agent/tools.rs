@@ -1392,7 +1392,7 @@ impl Agent {
         let arguments = call.function.arguments.as_str();
         let finish = |ok: bool, output: String| self.tool_finished(call, name, ok, output, None);
         let gated = provider.site_gated(name);
-        let LiveCheck { check, site } = match provider.check_live(name, arguments).await {
+        let LiveCheck { check, site, fresh } = match provider.check_live(name, arguments).await {
             Ok(live) => live,
             Err(error) => {
                 self.call_args_failed.store(true, Ordering::SeqCst);
@@ -1420,7 +1420,7 @@ impl Agent {
                 name,
                 Target::Other,
                 CallKind::Other { asks: check.ask },
-                Some(provider.always_asks(name)),
+                Some(fresh || provider.always_asks(name)),
             ),
         };
         let Judgement {
@@ -1688,14 +1688,14 @@ impl Agent {
         name: &str,
         arguments: &str,
     ) -> Result<(), String> {
-        let LiveCheck { check, site } = provider.check_live(name, arguments).await?;
+        let LiveCheck { check, site, fresh } = provider.check_live(name, arguments).await?;
         let summary = self.annotate(check.summary.clone());
         let judged = self.workspace.permissions().judge(
             self.caller(),
             name,
             &Target::Other,
             CallKind::Other { asks: check.ask },
-            Some(provider.always_asks(name)),
+            Some(fresh || provider.always_asks(name)),
         );
         let (mut decision, mut floored) = (judged.decision, judged.floored);
         if let Decision::Refuse(why) = decision {
@@ -3602,6 +3602,8 @@ pub(super) fn wire_rule(rule: PermissionRule) -> imperium_protocol::permissions:
 /// A provider's event as the session reports it; `None` for kinds it does not report.
 pub(super) fn tool_event(event: ToolEvent) -> Option<SessionEvent> {
     Some(match event {
+        ToolEvent::BrowserHandoff { reason } => SessionEvent::BrowserHandoff { reason },
+        ToolEvent::BrowserControl { user } => SessionEvent::BrowserControl { user },
         ToolEvent::MediaCreated { path, kind, prompt } => {
             SessionEvent::MediaCreated { path, kind, prompt }
         }
