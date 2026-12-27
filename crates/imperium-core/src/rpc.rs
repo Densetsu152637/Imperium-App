@@ -126,6 +126,7 @@ use imperium_protocol::methods::{
 use imperium_protocol::methods::{
     ModelConfig, ModelConfigParams, ModelSetConfig, ModelSetConfigParams,
 };
+use imperium_protocol::methods::{ModelHouse, ModelInstallHouse};
 use imperium_protocol::methods::{
     ModelTune, ModelTuneCancel, ModelTuneCancelParams, ModelTuneCancelResult, ModelTuneStatus,
 };

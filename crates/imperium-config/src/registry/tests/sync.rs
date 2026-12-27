@@ -155,6 +155,7 @@ const UNCLASSIFIED_KEYS: &[&str] = &[
     "runtime.ncm.context",
     "runtime.ncm.device",
     "runtime.ncm.extra_args",
+    "runtime.ncm.update",
     "runtime.vllm.command",
     "runtime.vllm.docker_image",
     "runtime.vllm.extra_args",

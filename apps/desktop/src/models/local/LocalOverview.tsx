@@ -27,6 +27,7 @@ import { LOCAL_OFF_NOTE, localEnabled, offReason, rowIsOff, runRescan, setLocalE
 import { arrangeModels, markOf, type ModelMark } from "../modelPrefs";
 import { HfDownload } from "./HfDownload";
 import { ModelCheck } from "./ModelCheck";
+import { PrincepsCard } from "./PrincepsCard";
 import { DefaultBlockedRow, MakeDefault } from "./MakeDefault";
 import { RuntimeCard } from "./RuntimeCard";
 import { SpeechCard } from "./SpeechCard";
@@ -178,6 +179,7 @@ export function LocalOverview({
       </div>
       {rescan.kind === "failed" && <Notice tone="danger">{rescan.message}</Notice>}
       {listing.default_notice && <Notice tone="warn">{listing.default_notice}</Notice>}
+      <PrincepsCard client={client} onInstalled={onRefresh} />
       <FolderList listing={listing} client={client} onChanged={onRefresh} />
       <ModelTable listing={listing} client={client} onChanged={onRefresh} onConfigure={onConfigure} onSwitched={onModelSwitched} />
       {listing.skipped.length > 0 && (

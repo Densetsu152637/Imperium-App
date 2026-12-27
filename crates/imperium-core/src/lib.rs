@@ -40,6 +40,7 @@ mod github_token;
 mod handoff;
 pub mod handover;
 pub mod harnesses;
+mod house;
 mod hub_tags;
 mod initiative;
 mod knowledge;

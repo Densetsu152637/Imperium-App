@@ -29,6 +29,9 @@ pub struct NcmSettings {
     pub context: ContextLimit,
     /// Extra arguments passed to every `ncm-server`; `--host` and `--port` are refused.
     pub extra_args: Vec<String>,
+    /// `ask` (say that a newer release is pinned, and wait for `runtime ncm update`) or `off`.
+    /// Neither installs anything by itself.
+    pub update: String,
 }
 
 /// `runtime.ncm.context` by default: 32k tokens per call.
@@ -41,6 +44,7 @@ impl Default for NcmSettings {
             device: "auto".into(),
             context: ContextLimit::Tokens(NCM_DEFAULT_CONTEXT),
             extra_args: Vec::new(),
+            update: "ask".into(),
         }
     }
 }

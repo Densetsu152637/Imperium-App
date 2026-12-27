@@ -9,9 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::bail;
 use imperium_config::Paths;
 use imperium_local::caller::Verdict;
-use imperium_local::ncm_runtime;
+use imperium_local::{ncm_release, ncm_runtime};
 use imperium_protocol::methods::EnvironmentInfo;
 
+use crate::rpc::block_on;
 use crate::vllm::confirm;
 
 /// Why an approval cannot happen here: only a person at a terminal approves an `ncm-server`
@@ -150,11 +151,116 @@ fn use_server_with(
     Ok(())
 }
 
+/// `imperium runtime ncm install` and `update`: downloads the release Imperium pins and installs
+/// it, once the user confirms at a terminal (there is no --yes). Without a pin it refuses before
+/// anything is asked or fetched.
+pub fn install(update: bool) -> anyhow::Result<()> {
+    let caller = crate::local::refuse_for_agents("installing ncm-server")?;
+    let paths = Paths::from_env()?;
+    let file = ncm_release::pin_file();
+    let platform = imperium_local::hardware::platform();
+    let (pin, assets) = file.select(&platform).map_err(anyhow::Error::msg)?;
+    let current = ncm_release::installed(paths.data_dir()).map_err(anyhow::Error::msg)?;
+    if update {
+        match &current {
+            None => bail!("no release is installed; run `imperium runtime ncm install`"),
+            Some(current) if current.tag == pin.tag => {
+                println!("ncm-server {} is already installed.", pin.tag);
+                return Ok(());
+            }
+            Some(_) => {}
+        }
+    }
+    if !std::io::stdin().is_terminal() {
+        bail!("installing ncm-server needs you at a terminal; nothing changed");
+    }
+    let question = format!(
+        "Download ncm-server {} from github.com/{} and install it?",
+        pin.tag, pin.repository
+    );
+    if !confirm(&question, false)? {
+        bail!("not approved; nothing changed");
+    }
+    let (release, (_downloads, archives)) = block_on(async {
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        let release = ncm_release::fetch(&http, imperium_local::runtime::GITHUB_API, pin)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let archives = ncm_release::download(&http, &release, &assets)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok((release, archives))
+    })?;
+    let installed = ncm_release::place(
+        paths.data_dir(),
+        &file,
+        &platform,
+        &release,
+        &archives,
+        unix_now(),
+        caller,
+    )
+    .map_err(anyhow::Error::msg)?;
+    println!(
+        "Installed ncm-server {}. NCM models load with it from their next load.",
+        installed.tag
+    );
+    Ok(())
+}
+
+/// `imperium runtime ncm remove`: removes the installed release, at a terminal. A build approved
+/// with `runtime ncm use` stays.
+pub fn remove() -> anyhow::Result<()> {
+    crate::local::refuse_for_agents("removing ncm-server")?;
+    if !std::io::stdin().is_terminal() {
+        bail!("removing ncm-server needs you at a terminal; nothing changed");
+    }
+    let paths = Paths::from_env()?;
+    if !confirm("Remove the installed ncm-server release?", false)? {
+        bail!("not approved; nothing changed");
+    }
+    match ncm_release::remove(paths.data_dir()).map_err(anyhow::Error::msg)? {
+        Some(tag) => println!("Removed ncm-server {tag}."),
+        None => println!("No ncm-server release is installed."),
+    }
+    Ok(())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// The lines `status` adds about an installed release and a newer pinned one.
+fn release_status(paths: &Paths) -> anyhow::Result<()> {
+    let Some(current) = ncm_release::installed(paths.data_dir()).map_err(anyhow::Error::msg)?
+    else {
+        return Ok(());
+    };
+    println!("Installed ncm-server release: {}", current.tag);
+    let update = imperium_config::load(paths, None, std::env::vars())?
+        .settings()?
+        .runtime
+        .ncm
+        .update;
+    if let Some(tag) = ncm_release::waiting(&ncm_release::pin_file(), Some(&current), &update) {
+        println!("Release {tag} is pinned: run `imperium runtime ncm update` to install it.");
+    }
+    Ok(())
+}
+
 /// `imperium runtime ncm status`: the approved build, and whether its copy is intact.
 pub fn status() -> anyhow::Result<()> {
     let paths = Paths::from_env()?;
+    release_status(&paths)?;
     match ncm_runtime::approved(paths.data_dir()).map_err(anyhow::Error::msg)? {
-        None => println!("{}.", ncm_runtime::HOW_TO_INSTALL),
+        None => match ncm_runtime::verify(paths.data_dir()) {
+            Ok(verified) => println!("  runs from: {}", verified.program.display()),
+            Err(problem) => println!("{problem}."),
+        },
         Some(approval) => {
             println!("Approved ncm-server: {}", approval.source.display());
             println!("  SHA-256: {}", approval.sha256);

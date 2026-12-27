@@ -29,7 +29,7 @@ pub enum InstallError {
     Io(String, std::io::Error),
 }
 
-pub(super) fn io(context: impl Into<String>) -> impl FnOnce(std::io::Error) -> InstallError {
+pub(crate) fn io(context: impl Into<String>) -> impl FnOnce(std::io::Error) -> InstallError {
     let context = context.into();
     move |error| InstallError::Io(context, error)
 }
