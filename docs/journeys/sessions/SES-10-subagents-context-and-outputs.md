@@ -50,3 +50,11 @@ What changed
 - 2026-12-26 APP-638 makes context and tool output details available on keyboard focus in step 7.
 - 2026-12-22 UIX/5: an Agents row keeps its model, cost and task id in a second line where the panel has room and in a tooltip on hover and keyboard focus (no native title); a knowledge agent's topic is in that tooltip. In the agent view a paused subagent's Resume button reads "Working…" while its action runs, and Cancel in its menu gives the reason while disabled. Not yet walked.
 - 2026-12-22 UIX/5: steps 4 to 6: Keep and Ask show why they cannot run in words under their form (also the button's description); "Keep as knowledge" and Retire explain themselves in a tooltip on hover and keyboard focus, and the buttons say what they are doing while they work. Not yet walked.
+
+## The Agents panel
+
+| Intent | Action | Expected visible result |
+|---|---|---|
+| See what is running | Open the Agents panel | Header totals (cost, tokens, elapsed, running/done/failed), the main agent's row, a card per running or paused subagent and one line per finished one. Unknown values are a dash. Each subagent has a placeholder mark with its profile |
+| Make room | "Collapse agents" (Enter or click) | A strip of marks; choosing one opens its log. The panel stays collapsed after a restart until "Expand agents" |
+| Narrow panel | Narrow the column | Card lines wrap; nothing is cut off sideways and nothing moves |

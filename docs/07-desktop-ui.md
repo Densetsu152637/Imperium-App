@@ -3172,3 +3172,17 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+## The Agents panel (implemented)
+
+Top to bottom: totals (cost, tokens, elapsed, running, done, failed), the main agent (model, effort,
+context, cost, model time of the current or latest turn), a card per running or paused subagent
+(title, profile, plan steps or context fill, its three most used tools, and why it waits), and one
+line per finished or failed one. Opening a log, resuming, cancelling, keeping as knowledge and
+retiring stay on each row. Collapsed it is a strip of marks, and the choice is remembered. A dash
+stands for an unknown value. The marks are placeholders with the profile's name until the helmet-bot
+art is approved.
+
+Checked against [the design principles](22-ui-design-principles.md): the existing row, menu, tooltip
+and status patterns; every control is a button reachable by keyboard; nothing animates; lines wrap in
+a narrow column.
