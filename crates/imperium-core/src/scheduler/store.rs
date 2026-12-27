@@ -17,7 +17,7 @@ use imperium_protocol::methods::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::lock;
+use super::{gate, lock};
 use crate::environments::{Environments, narrowed_folder};
 
 /// The version of `tasks.json` this daemon reads and writes. A field that limits what a run may
@@ -47,6 +47,9 @@ pub(crate) enum TaskError {
     Config { id: String, file: String },
     #[error("{0}")]
     Invalid(String),
+    /// A caller that is not the user may only propose.
+    #[error("only you, from your own app or terminal, can {0}")]
+    Proposal(&'static str),
     /// The saved tasks could not be read at start, so nothing is saved over them.
     #[error("{0}")]
     ReadOnly(String),
@@ -114,34 +117,61 @@ impl TaskStore {
         origin: ScheduleOrigin,
     ) -> Result<ScheduleTask, TaskError> {
         let id = new_id().map_err(|error| invalid(error.to_string()))?;
-        let task = checked(merged(blank(id, origin), fields), environments)?;
+        let mut task = checked(merged(blank(id, origin), fields), environments)?;
+        task.approved_hash = (origin == ScheduleOrigin::User).then(|| gate::task_hash(&task));
         self.change(|tasks| {
             if tasks.len() >= MAX_TASKS {
                 return Err(invalid(format!("at most {MAX_TASKS} tasks are stored")));
             }
             tasks.push(task.clone());
+            if origin != ScheduleOrigin::User {
+                proposals_fit(tasks)?;
+            }
             Ok(task)
         })
     }
 
-    /// Changes the fields given and checks the whole task again. Any change ends an approval. A
-    /// task changed by a caller that is not the user counts as an agent's from then on.
+    /// Changes the fields given and checks the whole task again. A change by a caller that is
+    /// not the user ends the approval, and the task counts as an agent's from then on. The
+    /// user's own change approves again only a task that was approved before it. A `proposal`
+    /// may not touch a task the user made.
     pub(super) fn update(
         &self,
         environments: &Environments,
         id: &str,
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
+        proposal: bool,
     ) -> Result<ScheduleTask, TaskError> {
         self.change(|tasks| {
             let stored = find(tasks, id)?;
+            if proposal && stored.origin == ScheduleOrigin::User {
+                return Err(TaskError::Proposal("change a task the user made"));
+            }
+            let approved = gate::may_start(stored).is_ok();
             let mut task = checked(merged(stored.clone(), fields), environments)?;
-            task.approved_hash = None;
+            task.approved_hash =
+                (by == ScheduleOrigin::User && approved).then(|| gate::task_hash(&task));
             if by != ScheduleOrigin::User {
                 task.origin = by;
             }
             *stored = task.clone();
+            if by != ScheduleOrigin::User {
+                proposals_fit(tasks)?;
+            }
             Ok(task)
+        })
+    }
+
+    /// The user's approval of the task whose run fields `hash` stands for.
+    pub(super) fn approve(&self, id: &str, hash: &str) -> Result<ScheduleTask, TaskError> {
+        self.change(|tasks| {
+            let stored = find(tasks, id)?;
+            if gate::task_hash(stored) != hash {
+                return Err(changed());
+            }
+            stored.approved_hash = Some(hash.to_string());
+            Ok(stored.clone())
         })
     }
 
@@ -163,9 +193,16 @@ impl TaskStore {
         })
     }
 
-    pub(super) fn delete(&self, id: &str) -> Result<(), TaskError> {
+    pub(super) fn delete(&self, id: &str, proposal: bool) -> Result<(), TaskError> {
         self.change(|tasks| {
-            find(tasks, id)?;
+            let stored = find(tasks, id)?;
+            if proposal
+                && (stored.origin == ScheduleOrigin::User || gate::may_start(stored).is_ok())
+            {
+                return Err(TaskError::Proposal(
+                    "delete a task the user made or approved",
+                ));
+            }
             tasks.retain(|task| task.id != id);
             Ok(())
         })
@@ -214,7 +251,14 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         last_ok: None,
         running: false,
         deferred: None,
-        problem: Some(held(&task)),
+        problem: Some(match gate::may_start(&task) {
+            Ok(()) => held(&task),
+            Err(reason) => format!(
+                "{reason} (hash {}); {}",
+                gate::task_hash(&task),
+                held(&task)
+            ),
+        }),
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),
@@ -234,6 +278,26 @@ fn shown(trigger: &ScheduleTrigger) -> String {
         ScheduleTrigger::At { time } => format!("at {time}"),
         ScheduleTrigger::OnDaemonStart => "on daemon start".into(),
     }
+}
+
+/// Most tasks of agents that may wait for the user's approval at once.
+const MAX_PROPOSALS: usize = 20;
+
+fn proposals_fit(tasks: &[ScheduleTask]) -> Result<(), TaskError> {
+    let waiting = tasks
+        .iter()
+        .filter(|task| task.origin == ScheduleOrigin::Agent && gate::may_start(task).is_err())
+        .count();
+    if waiting > MAX_PROPOSALS {
+        return Err(invalid(format!(
+            "at most {MAX_PROPOSALS} tasks made by agents may wait for approval"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn changed() -> TaskError {
+    invalid("the schedule is not the one that was shown: read it again and approve it".into())
 }
 
 // ---- the file ----
@@ -643,7 +707,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             let store = TaskStore::load(path.clone());
             assert!(store.list().is_empty());
-            let refused = store.delete("x").unwrap_err();
+            let refused = store.delete("x", false).unwrap_err();
             assert!(
                 matches!(&refused, TaskError::ReadOnly(why) if why.contains(name)),
                 "{refused}"
@@ -690,7 +754,7 @@ mod tests {
         assert_eq!(store.list(), std::slice::from_ref(&approved));
         // A folder where the temporary file goes makes the save fail.
         std::fs::create_dir(path.with_extension("json.tmp")).unwrap();
-        assert!(matches!(store.delete("a"), Err(TaskError::Save(_))));
+        assert!(matches!(store.delete("a", false), Err(TaskError::Save(_))));
         assert_eq!(store.list(), std::slice::from_ref(&approved));
         assert_eq!(TaskStore::load(path).list(), [approved]);
     }

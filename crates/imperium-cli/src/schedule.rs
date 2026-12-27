@@ -1,7 +1,8 @@
-//! `imperium schedule list` and `imperium schedule run`.
+//! `imperium schedule list`, `run` and `approve`.
 
 use imperium_protocol::methods::{
-    ScheduleList, ScheduleListParams, ScheduleRun, ScheduleRunParams,
+    ScheduleList, ScheduleListParams, ScheduleRun, ScheduleRunParams, SchedulesApprove,
+    SchedulesApproveParams,
 };
 
 use crate::rpc::{block_on, connect};
@@ -60,4 +61,56 @@ pub fn run(id: String) -> anyhow::Result<()> {
         }
         Ok(())
     })
+}
+
+/// The hash an unapproved schedule's row carries for what it would run.
+fn shown_hash(problem: &str) -> Option<&str> {
+    let (_, rest) = problem.split_once("(hash ")?;
+    rest.split_once(')').map(|(hash, _)| hash)
+}
+
+/// Shows what a schedule would run and, on a yes, approves exactly that.
+pub fn approve(id: String) -> anyhow::Result<()> {
+    block_on(async {
+        let (mut client, _) = connect().await?;
+        let listing = client.call::<ScheduleList>(ScheduleListParams {}).await?;
+        let row = listing
+            .schedules
+            .into_iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no schedule named {id:?}"))?;
+        let Some(hash) = row.problem.as_deref().and_then(shown_hash) else {
+            println!("{id} is not waiting for approval");
+            return Ok(());
+        };
+        // As JSON, so that no text of a task can write to the terminal.
+        println!("{}", serde_json::to_string_pretty(&row.task)?);
+        println!("Approve {id} to run this unattended? [y/N]");
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("not approved");
+            return Ok(());
+        }
+        client
+            .call::<SchedulesApprove>(SchedulesApproveParams {
+                id: id.clone(),
+                hash: Some(hash.to_string()),
+            })
+            .await?;
+        println!("approved {id}");
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_hash_is_read_from_an_unapproved_row_only() {
+        assert_eq!(
+            super::shown_hash("not approved (hash ab12); kept"),
+            Some("ab12")
+        );
+        assert_eq!(super::shown_hash("cron is wrong"), None);
+    }
 }

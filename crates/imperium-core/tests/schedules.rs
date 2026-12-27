@@ -569,25 +569,73 @@ async fn only_the_user_changes_stored_tasks_and_a_phone_sees_no_prompt() {
         Arc::clone(&daemon),
         methods.to_vec(),
     ));
-    for connection in [&mut token_holder, &mut phone] {
-        for (method, params) in [
-            ("schedules.create", create.clone()),
-            (
-                "schedules.update",
-                json!({"id": id, "task": {"prompt": "x"}}),
-            ),
-            ("schedules.enable", json!({"id": id, "enabled": false})),
-            ("schedules.delete", json!({"id": id})),
-        ] {
-            let (code, message) = call(connection, method, params).unwrap_err();
-            assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
-        }
+    let changes = [
+        ("schedules.create", create.clone()),
+        (
+            "schedules.update",
+            json!({"id": id, "task": {"prompt": "x"}}),
+        ),
+        ("schedules.enable", json!({"id": id, "enabled": false})),
+        ("schedules.delete", json!({"id": id})),
+    ];
+    for (method, params) in changes.clone() {
+        let (code, message) = call(&mut phone, method, params).unwrap_err();
+        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
+    }
+    // The other caller may only propose: a new task, never the user's own.
+    for (method, params) in changes.into_iter().skip(1) {
+        let (code, message) = call(&mut token_holder, method, params).unwrap_err();
+        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
     }
     let seen = rows(&mut phone);
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[1]["id"], id);
     assert!(seen[1].get("task").is_none(), "{}", seen[1]);
     assert_eq!(rows(&mut user(&daemon))[1]["task"], created["task"]);
+    let proposed = call(&mut token_holder, "schedules.create", create).unwrap();
+    assert_eq!(proposed["task"]["origin"], "agent");
+    assert!(proposed["task"].get("approved_hash").is_none());
+}
+
+/// An agent's task, and one stored `as_agent`, wait for the user's approval of exactly what was
+/// shown; a change to what a run does ends it.
+#[tokio::test]
+async fn an_unapproved_task_never_starts_until_the_user_approves_what_was_shown() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let given = json!({"task": task_in(&env.id), "as_agent": true});
+    let created = call(&mut app, "schedules.create", given).unwrap();
+    assert_eq!(created["task"]["origin"], "agent");
+    assert!(created["task"].get("approved_hash").is_none());
+    let id = created["task"]["id"].clone();
+    let (_, message) = call(&mut app, "schedules.run", json!({"id": id})).unwrap_err();
+    assert!(message.contains("not approved"), "{message}");
+    let problem = rows(&mut app)[1]["problem"].as_str().unwrap().to_string();
+    let hash = problem
+        .split("(hash ")
+        .nth(1)
+        .unwrap()
+        .split(')')
+        .next()
+        .unwrap();
+    for wrong in [json!({"id": id}), json!({"id": id, "hash": "0"})] {
+        let (code, message) = call(&mut app, "schedules.approve", wrong).unwrap_err();
+        assert_eq!(code, codes::INVALID_PARAMS, "{message}");
+    }
+    let mut agent = shake_hands(Connection::new(Arc::clone(&daemon)));
+    let given = json!({"id": id, "hash": hash});
+    let (code, _) = call(&mut agent, "schedules.approve", given.clone()).unwrap_err();
+    assert_eq!(code, codes::FORBIDDEN);
+    let approved = call(&mut app, "schedules.approve", given).unwrap();
+    assert_eq!(approved["task"]["approved_hash"], hash);
+    let renamed = json!({"id": id, "task": {"name": "other"}});
+    let renamed = call(&mut app, "schedules.update", renamed).unwrap();
+    assert_eq!(renamed["task"]["approved_hash"], hash);
+    let changed = json!({"id": id, "task": {"name": "third"}, "as_agent": true});
+    let changed = call(&mut app, "schedules.update", changed).unwrap();
+    assert!(changed["task"].get("approved_hash").is_none());
 }
 
 /// On a server nobody can be told from the user, so what is stored there is an agent's.
@@ -600,4 +648,47 @@ async fn a_task_stored_on_a_server_counts_as_an_agents() {
     let task = json!({"task": task_in(&env.id)});
     let created = call(&mut caller, "schedules.create", task).unwrap();
     assert_eq!(created["task"]["origin"], "agent");
+}
+
+/// A scheduled run's process looks like any other agent's to the daemon, so while one runs every
+/// schedule method is refused to all but the user. A changed entry waits in the approvals queue.
+#[tokio::test]
+async fn a_caller_in_a_scheduled_run_is_refused_every_schedule_method() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().display().to_string().replace('\\', "/");
+    let long = format!(
+        r#"[[schedules]]
+        id = "long"
+        trigger = {{ every = "24h" }}
+        action = {{ command = "sleep 5", project = "{folder}" }}"#
+    );
+    let daemon = daemon_in(&home, &long);
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    call(&mut app, "schedules.run", json!({"id": "long"})).unwrap();
+    let mut agent = shake_hands(Connection::new(Arc::clone(&daemon)));
+    for (method, params) in [
+        ("schedules.list", json!({})),
+        ("schedules.create", json!({"task": task_in(&env.id)})),
+        ("schedules.update", json!({"id": "long", "task": {}})),
+        ("schedules.enable", json!({"id": "long", "enabled": false})),
+        ("schedules.delete", json!({"id": "long"})),
+        ("schedules.run", json!({"id": "long"})),
+        ("schedules.approve", json!({"id": "long", "hash": "0"})),
+    ] {
+        let (code, message) = call(&mut agent, method, params).unwrap_err();
+        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
+    }
+    drop(agent);
+    drop(app);
+    drop(daemon);
+
+    // The entry changed while the daemon was down: it waits, and asks in the queue.
+    let daemon = daemon_in(&home, &long.replace("sleep 5", "sleep 6"));
+    let mut app = user(&daemon);
+    let queue = call(&mut app, "approvals.list", json!({})).unwrap();
+    assert_eq!(queue["approvals"].as_array().unwrap().len(), 1, "{queue}");
+    assert_eq!(queue["approvals"][0]["kind"], "schedule");
+    let (_, message) = call(&mut app, "schedules.run", json!({"id": "long"})).unwrap_err();
+    assert!(message.contains("not approved"), "{message}");
 }

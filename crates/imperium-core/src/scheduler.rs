@@ -7,6 +7,8 @@
 //! takes. A person can run a waiting schedule at once. Prompt runs are background sessions: they
 //! rank below the user's sessions and pause while the machine is busy.
 //!
+//! Nothing starts unapproved: see [`gate`].
+//!
 //! The tasks clients store ([`store`]) are listed beside the `[[schedules]]` and none is started
 //! yet: the loop below only ever sees the configuration's entries.
 
@@ -28,10 +30,15 @@ use tokio::sync::Notify;
 
 use crate::{DaemonState, SessionOptions};
 
+pub(crate) mod gate;
 mod store;
 
+use gate::ConfigApprovals;
 pub(crate) use store::TaskError;
 use store::TaskStore;
+
+/// The kind of the approval-queue card that asks for a schedule's approval.
+pub(crate) const APPROVAL_KIND: &str = "schedule";
 
 /// Longest a run may take unless the schedule says otherwise.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3600);
@@ -77,6 +84,10 @@ pub struct Scheduler {
     /// Runs waiting for a quiet machine, by schedule id.
     deferred: Mutex<HashMap<String, Deferred>>,
     wake: Notify,
+    /// The approvals of the `[[schedules]]` entries.
+    approvals: ConfigApprovals,
+    /// The approval-queue card of each unapproved schedule.
+    cards: Mutex<HashMap<String, u64>>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -149,7 +160,13 @@ impl Scheduler {
                 ))
             })
             .collect();
+        let approvals = ConfigApprovals::load(
+            folder.join("approvals.json"),
+            entries.iter().map(|entry| &entry.settings),
+        );
         let scheduler = Arc::new(Scheduler {
+            approvals,
+            cards: Mutex::default(),
             entries,
             tasks,
             history: Mutex::new(history),
@@ -158,6 +175,15 @@ impl Scheduler {
             deferred: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         });
+        let ids: Vec<String> = scheduler
+            .list()
+            .schedules
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        for id in ids {
+            scheduler.ask_approval(daemon, &id);
+        }
         tokio::spawn(run_loop(Arc::clone(&scheduler), Arc::downgrade(daemon)));
         scheduler
     }
@@ -198,10 +224,21 @@ impl Scheduler {
                     last_ok: last.map(|record| record.ok),
                     running: running.contains(id),
                     deferred: deferred.get(id).map(|run| run.reason.clone()),
-                    problem: entry.trigger.as_ref().err().cloned(),
+                    problem: match self.approvals.may_start(&entry.settings) {
+                        Ok(()) => entry.trigger.as_ref().err().cloned(),
+                        Err(reason) => Some(match gate::entry_hash(&entry.settings) {
+                            Some(hash) => format!("{reason} (hash {hash})"),
+                            None => reason.to_string(),
+                        }),
+                    },
                     name: None,
                     origin: Some(ScheduleOrigin::Config),
-                    task: None,
+                    // Shown only so that the user can read what there is to approve.
+                    task: self
+                        .approvals
+                        .may_start(&entry.settings)
+                        .err()
+                        .map(|_| gate::entry_task(&entry.settings)),
                     last_outcome: Default::default(),
                     last_outcome_reason: Default::default(),
                 }
@@ -211,24 +248,32 @@ impl Scheduler {
         ScheduleListResult { schedules }
     }
 
+    /// Stores a task; only one the user made themselves (`origin` is theirs) is approved.
     pub(crate) fn create_task(
-        &self,
-        daemon: &DaemonState,
+        self: &Arc<Self>,
+        daemon: &Arc<DaemonState>,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
     ) -> Result<ScheduleTask, TaskError> {
-        self.tasks.create(daemon.environments(), fields, origin)
+        let task = self.tasks.create(daemon.environments(), fields, origin)?;
+        self.ask_approval(daemon, &task.id);
+        Ok(task)
     }
 
     pub(crate) fn update_task(
-        &self,
-        daemon: &DaemonState,
+        self: &Arc<Self>,
+        daemon: &Arc<DaemonState>,
         id: &str,
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
+        proposal: bool,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
-        self.tasks.update(daemon.environments(), id, fields, by)
+        let task = self
+            .tasks
+            .update(daemon.environments(), id, fields, by, proposal)?;
+        self.ask_approval(daemon, id);
+        Ok(task)
     }
 
     pub(crate) fn enable_task(
@@ -241,9 +286,16 @@ impl Scheduler {
         self.tasks.enable(daemon.environments(), id, enabled)
     }
 
-    pub(crate) fn delete_task(&self, daemon: &DaemonState, id: &str) -> Result<(), TaskError> {
+    pub(crate) fn delete_task(
+        &self,
+        daemon: &DaemonState,
+        id: &str,
+        proposal: bool,
+    ) -> Result<(), TaskError> {
         self.refuse_config(daemon, id)?;
-        self.tasks.delete(id)
+        self.tasks.delete(id, proposal)?;
+        self.withdraw_card(daemon, id, "the schedule was deleted");
+        Ok(())
     }
 
     /// Refuses `id` when it is a `[[schedules]]` entry, which only its file changes.
@@ -261,19 +313,127 @@ impl Scheduler {
     /// instead. False when it is already running and does not allow overlap. A stored task is
     /// refused with the reason it is held.
     pub fn run_now(self: &Arc<Self>, daemon: &Arc<DaemonState>, id: &str) -> Result<bool, String> {
-        let entry = self
+        let Some(entry) = self
             .entries
             .iter()
             .position(|entry| entry.settings.id == id)
-            .ok_or_else(|| match self.tasks.get(id) {
-                Some(task) => format!("{id} is {}", store::held(&task)),
-                None => format!("no schedule named {id:?}"),
-            })?;
+        else {
+            let task = self
+                .tasks
+                .get(id)
+                .ok_or_else(|| format!("no schedule named {id:?}"))?;
+            if let Err(reason) = gate::may_start(&task) {
+                self.skip(daemon, id, reason);
+                return Err(format!("{id} is {reason}"));
+            }
+            return Err(format!("{id} is {}", store::held(&task)));
+        };
+        if let Err(reason) = self.approvals.may_start(&self.entries[entry].settings) {
+            self.skip(daemon, id, reason);
+            return Err(format!("{id} is {reason}"));
+        }
         if let Some(waiting) = lock(&self.deferred).get(id) {
             waiting.run_now.release();
             return Ok(true);
         }
         Ok(self.spawn_run(daemon, entry, true))
+    }
+
+    /// Records and announces a start that was refused.
+    fn skip(&self, daemon: &DaemonState, id: &str, reason: gate::SkipReason) {
+        let record = RunRecord {
+            at: Local::now(),
+            ok: false,
+            summary: format!("skipped: {reason}"),
+            session_id: None,
+        };
+        if let Err(error) = lock(&self.history).record(id, record) {
+            tracing::warn!(schedule = %id, %error, "could not record the skipped run");
+        }
+        announce(daemon, id, "skipped", None, reason.to_string());
+    }
+
+    /// Whether a run is going now (one still waiting for a quiet machine is not).
+    pub(crate) fn run_going(&self) -> bool {
+        let running = lock(&self.running);
+        let deferred = lock(&self.deferred);
+        running.iter().any(|id| !deferred.contains_key(id))
+    }
+
+    /// The user's approval of `id`, for the fields that `hash` stands for: refused when they are
+    /// not the current ones. Answers with those fields.
+    pub(crate) fn approve(
+        &self,
+        daemon: &DaemonState,
+        id: &str,
+        hash: &str,
+    ) -> Result<ScheduleTask, TaskError> {
+        let task = match self.entries.iter().find(|entry| entry.settings.id == id) {
+            Some(entry) => {
+                if gate::entry_hash(&entry.settings).as_deref() != Some(hash) {
+                    return Err(store::changed());
+                }
+                self.approvals.record(id, hash).map_err(TaskError::Save)?;
+                ScheduleTask {
+                    approved_hash: Some(hash.to_string()),
+                    ..gate::entry_task(&entry.settings)
+                }
+            }
+            None => self.tasks.approve(id, hash)?,
+        };
+        self.withdraw_card(daemon, id, "the schedule was approved");
+        Ok(task)
+    }
+
+    fn withdraw_card(&self, daemon: &DaemonState, id: &str, reason: &str) {
+        if let Some(card) = lock(&self.cards).remove(id) {
+            daemon.approvals().withdraw(daemon, card, reason);
+        }
+    }
+
+    /// Replaces the approval-queue card of `id`: one that shows what it would run and approves
+    /// exactly that, or none when it is approved or gone. Cards live in memory only, so they are
+    /// made again at every start.
+    fn ask_approval(self: &Arc<Self>, daemon: &Arc<DaemonState>, id: &str) {
+        self.withdraw_card(daemon, id, "the schedule changed");
+        let entry = self.entries.iter().find(|entry| entry.settings.id == id);
+        let unapproved = match entry {
+            Some(entry) => self
+                .approvals
+                .may_start(&entry.settings)
+                .err()
+                .and_then(|_| {
+                    Some((
+                        gate::entry_hash(&entry.settings)?,
+                        gate::entry_fields(&entry.settings)?,
+                    ))
+                }),
+            None => self.tasks.get(id).and_then(|task| {
+                gate::may_start(&task)
+                    .err()
+                    .map(|_| (gate::task_hash(&task), gate::run_fields(&task)))
+            }),
+        };
+        let Some((hash, fields)) = unapproved else {
+            return;
+        };
+        let summary = format!("Approve the schedule {id} so it may start? It would run: {fields}");
+        let (card, answer) = daemon
+            .approvals()
+            .request_with_id(daemon, APPROVAL_KIND, summary);
+        lock(&self.cards).insert(id.to_string(), card);
+        let (scheduler, daemon, id) = (Arc::clone(self), Arc::downgrade(daemon), id.to_string());
+        tokio::spawn(async move {
+            if answer.await != Ok(true) {
+                return;
+            }
+            let Some(daemon) = daemon.upgrade() else {
+                return;
+            };
+            if let Err(error) = scheduler.approve(&daemon, &id, &hash) {
+                tracing::warn!(schedule = %id, %error, "could not approve the schedule");
+            }
+        });
     }
 
     /// Marks a run of the schedule at `index` as waiting for a quiet machine, if the schedule
@@ -325,6 +485,10 @@ impl Scheduler {
     fn spawn_run(self: &Arc<Self>, daemon: &Arc<DaemonState>, index: usize, manual: bool) -> bool {
         let entry = &self.entries[index];
         let id = entry.settings.id.clone();
+        if let Err(reason) = self.approvals.may_start(&entry.settings) {
+            self.skip(daemon, &id, reason);
+            return false;
+        }
         let wait = {
             let mut running = lock(&self.running);
             let mut deferred = lock(&self.deferred);
