@@ -396,7 +396,7 @@ impl Agent {
                 }
                 _ => None,
             })?;
-        saved_copy_read(&effective_call(call), dir)
+        saved_copy_read(call, dir)
     }
 
     /// Saves the whole of a result that is about to be cut, in the session's results folder.
@@ -430,6 +430,7 @@ impl Agent {
 
 /// The file under `dir` that a `read_file` call names.
 fn saved_copy_read(call: &ToolCall, dir: &Path) -> Option<PathBuf> {
+    let call = effective_call(call);
     if call.function.name != "read_file" {
         return None;
     }

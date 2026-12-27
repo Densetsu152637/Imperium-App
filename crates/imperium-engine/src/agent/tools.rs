@@ -3099,7 +3099,7 @@ impl Agent {
         ) && (!start_allowed || self.workspace.permissions().plan_gate().plan_held())
             && self.workspace.permissions().mode() == PermissionMode::Plan
         {
-            let text = self.refusal(Refusal::Plan, refused(Refusal::Plan, summary));
+            let text = self.refusal(Refusal::Plan, name, summary);
             return self.tool_finished(call, name, false, text, None);
         }
         // A turn the daemon woke from text other people wrote asks before anything that changes

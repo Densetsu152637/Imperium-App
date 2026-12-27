@@ -881,7 +881,14 @@ async fn only_the_users_own_process_lets_an_evaluation_escalate() {
         let code = refused.as_ref().err().map(|error| error.code);
         assert_eq!(code, Some(codes::USER_ONLY_SETTING), "{refused:?}");
     }
-    let _machine = pretend(FakeMachine::over_ssh(REMOTE));
+    {
+        // The SSH exception of an evaluation's options does not cover it.
+        let _machine = pretend(FakeMachine::over_ssh(REMOTE));
+        let refused = call(&mut command(&daemon), "session.eval_create", params.clone()).await;
+        let code = refused.as_ref().err().map(|error| error.code);
+        assert_eq!(code, Some(codes::USER_ONLY_SETTING), "{refused:?}");
+    }
+    let _machine = pretend(FakeMachine::at_the_terminal());
     let created = call(&mut command(&daemon), "session.eval_create", params).await;
     assert!(created.is_ok(), "{created:?}");
 }

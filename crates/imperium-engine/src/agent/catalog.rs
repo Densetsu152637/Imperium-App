@@ -24,8 +24,8 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use call::{effective_call, sent_arguments, set_sent_arguments};
 use call::inner_arguments;
+pub(crate) use call::{effective_call, sent_arguments, set_sent_arguments};
 pub(in crate::agent) use loaded::*;
 pub(in crate::agent) use offered::*;
 pub(crate) use search::*;

@@ -4,3 +4,4 @@
 - A headless run lists the calls `dont_ask` refused under `permission_requests` again.
 - `done_with` now also covers recently read files.
 - Settings saves the push-to-talk transcription setting again.
+- A known key or token followed by a `.` (the end of a sentence, a file's extension) is now found as certain, so a pool snapshot no longer sends a file named after one.
