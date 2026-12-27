@@ -49,6 +49,24 @@ CI runs the same steps in the `harnesses` job of `.github/workflows/ci.yml`, whi
 
 Consul's own alias for its critique type is now `Review`, so it no longer shadows Ratio's `Critique`.
 
+**A different model for Consul (setting `consul_model`).** Emperor and Consul both name the model `princeps`, and `--model-alias` maps a name, so an alias of `princeps` moves both. To give Emperor's Consul calls (the plan and diff gates, the improvement pass, report reviews and grounding) a model of their own, name it in your own configuration:
+
+```toml
+[harness.settings."user:emperor"]
+consul_model = "critic"
+```
+
+Unset, they ask for `princeps`. In a headless run `--model-alias critic=<run base URL>#<model id>` resolves the name. A name the session does not know fails the review, which Emperor reports as not done. What sharing one model costs (eval H3) is not measured here.
+
+**Leaving one method out (setting `skip_method`).** To measure what a method adds, name it in your own configuration:
+
+```toml
+[harness.settings."user:consul"]
+skip_method = "rivals"
+```
+
+A headless Consul review (the `@turn` entry) then runs every triaged method but that one, and the critique's `methods` shows what ran. The names are `critical_questions`, `warrant`, `defeaters`, `counter_model`, `reproduce`, `grounding`, `rivals`, `coherence`, `granularity` and `precedent`; delta review cannot be skipped, and any other name fails the run. Reviews that gate work, such as Emperor's, never read it.
+
 **Arithmetic through an MCP tool (setting `calculator`).** Consul's reproduce method and Quaestor both recompute arithmetic. To use an MCP calculator instead, name the tool in the user or environment configuration:
 
 ```toml

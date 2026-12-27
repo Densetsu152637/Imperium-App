@@ -2505,6 +2505,118 @@ async fn ratio_consul_reviews_the_h2_plan_headless() {
     assert_eq!(out["exit_reason"], "completed");
 }
 
+/// Runs Emperor headless with the user's `config`, through one plan update and Consul's review of
+/// it, with `critic` aliased to another model of the endpoint. The model ids asked of Emperor's own
+/// loop, and the requests of Consul's calls (the ones that offer no tool).
+async fn emperor_reviewing_a_plan(config: &str) -> (Vec<String>, Vec<Value>) {
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{config}")).await;
+    let (url, seen) = endpoint_with(|_, body| {
+        if body["tools"].as_array().is_none_or(|t| t.is_empty()) {
+            return consul_reply(body);
+        }
+        if paired_results(body).is_empty() {
+            let plan = json!({"goal": "Tidy the shelf", "steps": [
+                {"title": "1. Sort the books", "status": "in_progress"}
+            ]});
+            return tool_call_body("update_plan", &plan);
+        }
+        text_body("Done.")
+    })
+    .await;
+    let workspace = tempfile::tempdir().unwrap();
+    let alias = format!("critic={url}#critic-model");
+    let mut extra: Vec<&str> = refusing(&[
+        "--json",
+        "--context-tokens",
+        "32768",
+        "--harness",
+        "emperor",
+        "--model-alias",
+        "princeps=root",
+    ]);
+    extra.extend(["--model-alias", &alias]);
+    let outcome = daemon
+        .run(&run_args("Tidy the shelf.", workspace.path(), &url, &extra))
+        .await;
+    assert_eq!(outcome.json["final_reply"], "Done.", "{:#}", outcome.json);
+    let (consul, own): (Vec<Value>, Vec<Value>) = seen
+        .lock()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .partition(|body| body["tools"].as_array().is_none_or(|t| t.is_empty()));
+    assert!(!consul.is_empty(), "Consul reviewed the plan");
+    let own = own
+        .iter()
+        .map(|b| b["model"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (own, consul)
+}
+
+/// Emperor's `consul_model` setting names the model of every Consul call, resolved by
+/// `--model-alias`; unset, Consul asks for `princeps`, here the run's own model.
+#[tokio::test]
+async fn emperors_consul_calls_ask_for_the_consul_model_setting() {
+    let (own, consul) = emperor_reviewing_a_plan("").await;
+    assert!(consul.iter().all(|b| b["model"] == own[0].as_str()));
+
+    let setting = "[harness.settings.\"user:emperor\"]\nconsul_model = \"critic\"";
+    let (own, consul) = emperor_reviewing_a_plan(setting).await;
+    assert!(own.iter().all(|m| m != "critic-model"), "{own:?}");
+    assert!(consul.iter().all(|b| b["model"] == "critic-model"));
+}
+
+/// Consul's `skip_method` setting leaves one method out of a headless review, and only there.
+#[tokio::test]
+async fn consuls_skip_method_setting_leaves_one_method_out_of_a_headless_review() {
+    let setting =
+        |name: &str| format!("[harness.settings.\"user:consul\"]\nskip_method = \"{name}\"");
+    let rivals = "Name the strongest alternative";
+    let task = harnesses_dir().join("consul/fixtures/h2-plan.json");
+    let task = task.display().to_string();
+    let workspace = tempfile::tempdir().unwrap();
+    let review = |url: &str| {
+        run_args(
+            &task,
+            workspace.path(),
+            url,
+            &[
+                "--json",
+                "--context-tokens",
+                "32768",
+                "--harness",
+                "consul",
+                "--model-alias",
+                "princeps=root",
+            ],
+        )
+    };
+
+    let daemon = Daemon::start(&format!("{RATIO_ON}\n{}", setting("rivals"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let out = try_run(&daemon, &review(&url)).await.expect("runs").json;
+    let reply = out["final_reply"].as_str().expect("Consul's reply");
+    let critique: Value = serde_json::from_str(reply).expect("a JSON critique");
+    let methods = critique["methods"].as_array().unwrap();
+    assert_eq!(methods.len(), 6, "{critique}");
+    assert!(!methods.iter().any(|m| m == "rivals"), "{critique}");
+    let asked = seen.lock().unwrap().clone();
+    assert!(!asked.iter().any(|b| b.to_string().contains(rivals)));
+
+    let wrong = Daemon::start(&format!("{RATIO_ON}\n{}", setting("nope"))).await;
+    let (url, seen) = endpoint_with(|_, body| consul_reply(body)).await;
+    let said = match try_run(&wrong, &review(&url)).await {
+        Ok(outcome) => outcome.json.to_string(),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(said.contains("names no method of Consul"), "{said}");
+    assert!(seen.lock().unwrap().is_empty(), "no model was called");
+
+    // Emperor's calls still run every method.
+    let (_, consul) = emperor_reviewing_a_plan(&setting("rivals")).await;
+    assert!(consul.iter().any(|b| b.to_string().contains(rivals)));
+}
+
 /// The run's harness refused: `ratio.enabled` off in the user's configuration, or on in an
 /// environment's configuration only, or turned off by the environment's.
 #[tokio::test]
