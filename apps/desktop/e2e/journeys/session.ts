@@ -17,7 +17,7 @@ import type {
 import { MODEL_TABLE } from "../fake-data.ts";
 import { fakeSession } from "../fake-daemon.ts";
 import { expect } from "../fixtures.ts";
-import { KNOWN_GAPS, choose, knownGap, messageBox, openApp, panel, type Journey } from "./journey.ts";
+import { choose, messageBox, openApp, panel, type Journey } from "./journey.ts";
 import { standInAudio } from "../voice-standin.ts";
 
 /** J3. New session: pick a model, type, send. End: the first reply streams. */
@@ -439,9 +439,9 @@ export const J16: Journey = {
     await page.keyboard.press("Escape");
     await expect(session.getByRole("heading", { name: "Fix the parser" })).toBeVisible();
     await expect(session.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
-    // Today the view returns to the end and follows again.
-    await knownGap(KNOWN_GAPS.subagentScroll, () => expect.poll(inView, { timeout: 2_000 }).toEqual(before));
-    await expect(session.getByText("Finding 60 of the audit.")).toBeInViewport();
+    // The transcript is where it was left, and still not following.
+    await expect.poll(inView).toEqual(before);
+    await expect(session.getByRole("button", { name: /Jump to latest/ })).toBeVisible();
   },
 };
 

@@ -53,13 +53,7 @@ export type Gap = { id: string; stage: string; what: string };
  * (and the run is annotated); once it passes the journey fails until the entry is removed here,
  * so the list cannot go stale.
  */
-export const KNOWN_GAPS = {
-  subagentScroll: {
-    id: "J16-scroll-kept",
-    stage: "UIX/4",
-    what: "going back from a subagent's view returns to the end of the root transcript, not to where it was scrolled",
-  },
-} satisfies Record<string, Gap>;
+export const KNOWN_GAPS = {} satisfies Record<string, Gap>;
 
 /** Whether `error` is an assertion that did not hold (Playwright's `expect`), not a broken check. */
 function isFailedExpectation(error: unknown): boolean {

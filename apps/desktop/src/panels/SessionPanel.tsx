@@ -160,6 +160,7 @@ export function SessionPanel(props: SessionPanelProps) {
     activity: `${entryCount}:${lastLength}`,
     enabled: settings.autoScroll,
     resetKey: sessionId,
+    keepPlace: true,
   });
   const conversation = follow.ref;
 

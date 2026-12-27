@@ -85,6 +85,22 @@ test("a mod switches once per press, and the unsent message stays with its sessi
   await expect(messageBox(page)).toHaveValue("half-written");
 });
 
+test("a mod's frame is built with every theme token of the contract, its colours opaque", async ({ page }) => {
+  await openApp(page);
+  const mod = page.frameLocator('iframe[title="Picker: main"]');
+  await expect(mod.getByText("unasked false")).toBeVisible();
+  const tokens = await mod.locator(":root").evaluate((root) => {
+    const names = ["--bg", "--panel", "--fg", "--muted", "--border", "--accent", "--ok", "--danger", "--space", "--radius"];
+    const style = getComputedStyle(root);
+    return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name).trim()]));
+  });
+  for (const [name, value] of Object.entries(tokens)) expect(value, name).not.toBe("");
+  // The border is a tint of the surface it lies on, by design; every other colour is solid.
+  for (const name of ["--bg", "--panel", "--fg", "--muted", "--accent", "--ok", "--danger"]) {
+    expect(tokens[name], name).toMatch(/^#(?:[0-9a-f]{3}){1,2}$|^rgb\([^/]*\)$/i);
+  }
+});
+
 test("Allow ignores a click made just after a mod's switch", async ({ page, daemon }) => {
   await openApp(page);
   const mod = page.frameLocator('iframe[title="Picker: main"]');

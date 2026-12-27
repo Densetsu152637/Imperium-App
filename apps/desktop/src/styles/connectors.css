@@ -23,6 +23,8 @@
 }
 
 .connectors-toolbar .tabs-list {
+  flex-wrap: wrap;
+  min-width: 0;
   border-bottom: none;
 }
 

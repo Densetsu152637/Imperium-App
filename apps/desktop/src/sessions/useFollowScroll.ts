@@ -34,7 +34,15 @@ type Options = {
   enabled: boolean;
   /** Another transcript (session or subagent): follow it from its end. */
   resetKey: string;
+  /**
+   * Keeps the reader's place when this view closes and opens it there again for the same
+   * `resetKey`: the session's transcript, which a subagent's view takes the place of.
+   */
+  keepPlace?: boolean;
 };
+
+/** The place the last closed `keepPlace` view was scrolled to, if it was not following. */
+let keptPlace: { key: string; state: FollowState; scrollTop: number } | null = null;
 
 export type FollowScroll = {
   /** Goes on the scrolling element. */
@@ -80,7 +88,7 @@ function movesUp(transcript: HTMLElement, target: EventTarget | null, lastTop: n
   return true;
 }
 
-export function useFollowScroll({ count, activity, enabled, resetKey }: Options): FollowScroll {
+export function useFollowScroll({ count, activity, enabled, resetKey, keepPlace = false }: Options): FollowScroll {
   const ref = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<FollowState>(FOLLOWING);
   const [bottom, setBottom] = useState(true);
@@ -122,11 +130,25 @@ export function useFollowScroll({ count, activity, enabled, resetKey }: Options)
     setBottom(atBottom(metrics));
   }, [snap]);
 
-  // Another transcript starts followed, at its end.
+  // Another transcript starts followed, at its end, unless its place was kept.
   useLayoutEffect(() => {
-    dispatch({ type: "resume" });
-    snap();
-  }, [resetKey, dispatch, snap]);
+    const element = ref.current;
+    const place = keepPlace && keptPlace?.key === resetKey ? keptPlace : null;
+    if (keepPlace) keptPlace = null;
+    if (element && place) {
+      follow.current = place.state;
+      setState(place.state);
+      element.scrollTop = place.scrollTop;
+      last.current = metricsOf(element);
+      setBottom(atBottom(last.current));
+    } else {
+      dispatch({ type: "resume" });
+      snap();
+    }
+    return () => {
+      if (keepPlace && element && !follow.current.following) keptPlace = { key: resetKey, state: follow.current, scrollTop: element.scrollTop };
+    };
+  }, [resetKey, keepPlace, dispatch, snap]);
 
   // When the items, the output, the setting or the follow state change: pinned views stay at the
   // end; others keep their place. Growth without a render is the size observer's (below).

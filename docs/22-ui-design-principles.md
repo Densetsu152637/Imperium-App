@@ -468,8 +468,8 @@ tagged; the 2.2 floor itself is `[new]` (the plan says WCAG AA, and its checks r
   tokens take their opaque values) and `glass.css` (no `backdrop-filter`). Each state must differ
   from its neighbour. `[07 Accessibility]` `[C apps/desktop/e2e/forced-colours.spec.ts]`
 - **Scale.** Nothing clips or overlaps at 200 % UI scale with compact density, or at 75 % with
-  spacious. The screenshot matrix does not cover scale, so a change adds these two screenshots
-  by hand until J17 is automated (UIX/8). `[P J17]`
+  spacious. `e2e/density-scale.spec.ts` (journey J17) checks the main window, the command
+  palette, Settings and Extensions at both, at the three window sizes. `[P J17]`
 
 ## Copy and tone
 
@@ -724,9 +724,7 @@ stage; new work follows the rule above, not today's behaviour.
 | Blur cost coverage | measured on one discrete GPU in headless Edge ([07](07-desktop-ui.md#theming), Blur cost); not on an integrated GPU, and not on WebKitGTK, where it is also unverified that `backdrop-filter` renders | the budget holds on every supported web view | UIX/8, or the first Linux check |
 | Phone app | the shared tokens and components are used, but `apps/phone/src/styles/` has its own rules for the shared components' classes, because `@imperium/ui` ships no component styles | component styles from the shared package | UIX/7 |
 | Phone page palette | the served `phone.html` has its own amber palette | the shared values | UIX/7 |
-| Scale screenshots | the matrix covers three sizes, not UI scale; J17 is not automated | 200 % compact and 75 % spacious checked | UIX/8 |
 | axe and WCAG 2.2 | `a11y.ts` runs the 2.0 and 2.1 tags | 2.2 AA; adding `wcag22aa` is a follow-up to UIX/0 | follow-up |
-| Forced colours note | [07](07-desktop-ui.md#accessibility-implemented) says the rules were never run | J18 runs them under emulation; 07's note is stale | UIX/8 |
 
 Three points where the plan's text differs from the tree, for whoever next edits the plan:
 `--opacity-rest` is 75 %, not the 55 % of finding X7; it says `packages/ui` does not exist (it does, since PH/1b), and it says the command

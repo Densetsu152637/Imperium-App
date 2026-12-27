@@ -1690,17 +1690,17 @@ Esc in the composer or a menu keeps its own meaning. Tips are declarative (`FIRS
   border or inset outline; shapes drawn only by a background (dots, a bar's fill, a switch's knob,
   the check in a checkbox, panel-editor handles) take system colours; data colours (context
   categories, the accent and project colour pickers) keep their own. Text, icons and borders need
-  nothing. The rules were reviewed against the markup but not run: no tool used in this work
-  emulates forced colours, so they have not been seen in a contrast theme: after changing any of them,
-  check the switches, checkboxes, selected rows, meters, dots and the panel editor under a
-  Windows contrast theme (Settings → Accessibility → Contrast themes).
+  nothing. `e2e/forced-colours.spec.ts` (journey J18) runs these rules under Chromium's emulation
+  of forced colours and checks that each state differs from its neighbour. An emulation is not a
+  Windows contrast theme, so a look under one (Settings → Accessibility → Contrast themes) is still
+  worth having after a change to them.
 
 ## Connectors (implemented)
 
 The Connectors and Plugins windows are now one **Extensions** window (title bar, the command **Open Extensions**, or Settings -> Connectors), with tabs Connectors, Plugins, Skills, Marketplaces and Trust. Opened from Settings it sits over it, and closing returns there with focus on the button.
 
-**Connectors** (the plug icon in the title bar, the command palette, or Settings → Connectors) opens a window like Claude's and
-ChatGPT's connector directories. It is the shared `Dialog` (one column, a header, the scrolling body; below
+**Connectors** (the Extensions button in the title bar, the command palette, or Settings → Connectors) is a tab laid out like Claude's and
+ChatGPT's connector directories. The window is the shared `Dialog` (one column, a header, the scrolling body; below
 600 px wide it is the full-screen sheet, with no rule of its own for narrow windows), with `Tabs` (*Installed*
 with its count, *Browse* and *Agents*) and a search box between the header and the body. Escape steps back from a form,
 then closes the window. Failures show as a `Notice`; empty and loading states are the shared `EmptyState` and

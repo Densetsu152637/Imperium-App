@@ -33,6 +33,9 @@ After a journey's last step, in reduced-transparency mode:
    (`extraSizes`): J13 adds 860 × 900, the window that exactly fits the column minimums. CI keeps
    them as the `e2e-matrix-<part>` artefacts. Nothing compares them with a baseline.
 
+`density-scale.spec.ts` is J17: the main window and its overlays at 200 % compact and 75 %
+spacious, where nothing may be clipped or covered.
+
 `forced-colours.spec.ts` is J18: J3, J5, J10 and J13 again under emulated forced colours
 (Chromium only), with computed-style checks that each state differs from its neighbour.
 
