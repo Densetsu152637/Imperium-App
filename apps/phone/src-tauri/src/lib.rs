@@ -6,6 +6,7 @@
 //! - `bridge`: the command layer, one link per paired computer, tested without Tauri;
 //! - `pairing`: what the user entered to pair, and the pinned TLS behind the bridge;
 //! - `computers`: the list of paired computers;
+//! - `lock`: the app lock in front of calls that act on a computer;
 //! - `credential`: the device tokens, in the Android Keystore and the iOS Keychain;
 //! - `links`: links open in the system browser, never in the web view.
 
@@ -20,6 +21,7 @@ mod credential;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod links;
+mod lock;
 mod notify;
 mod pairing;
 
@@ -35,6 +37,7 @@ use tauri::{AppHandle, Manager, State, Wry};
 use alerts::{Alerts, Schedule};
 use bridge::{Bridge, BridgeError, BridgeEvent, ComputerView};
 use computers::ComputerStore;
+use lock::{AppLock, Authenticator};
 use notify::{Notifier, NotifySettings};
 use pairing::{PairingEntry, PinnedDialer};
 
@@ -221,6 +224,33 @@ fn schedule(_api: &PluginApi<Wry, ()>) -> Result<Schedule, Box<dyn std::error::E
     Ok(Arc::new(|_| {}))
 }
 
+/// Whether calls that act on a computer wait for the app lock.
+#[tauri::command]
+async fn get_lock(bridge: State<'_, Bridge>) -> Result<bool, BridgeError> {
+    Ok(bridge.lock().enabled())
+}
+
+/// Turns the app lock on or off; turning it off asks the user to authenticate.
+#[tauri::command]
+async fn set_lock(bridge: State<'_, Bridge>, enabled: bool) -> Result<(), BridgeError> {
+    bridge.lock().set(enabled).await
+}
+
+#[cfg(all(mobile, not(feature = "e2e")))]
+fn authenticator(app: &AppHandle) -> Arc<dyn Authenticator> {
+    Arc::new(lock::Device(app.clone()))
+}
+
+#[cfg(all(desktop, not(feature = "e2e")))]
+fn authenticator(_app: &AppHandle) -> Arc<dyn Authenticator> {
+    Arc::new(lock::Device)
+}
+
+#[cfg(feature = "e2e")]
+fn authenticator(_app: &AppHandle) -> Arc<dyn Authenticator> {
+    Arc::new(lock::AlwaysYes)
+}
+
 /// Makes the bridge, before any window exists that could call it, and keeps the web view on the
 /// app's own page.
 fn shell() -> TauriPlugin<Wry> {
@@ -235,6 +265,7 @@ fn shell() -> TauriPlugin<Wry> {
                 Arc::new(PinnedDialer),
                 credentials(api)?,
                 computers,
+                Arc::new(AppLock::open(&dir, authenticator(app))),
             ));
             let alerts = Alerts::start(app.clone(), Notifier::new(&dir), schedule);
             alerts.sync(paired);
@@ -258,6 +289,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    // Asked from Rust only: the page has no permission for it.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_biometric::init());
     #[cfg(mobile)]
     let builder = builder.plugin(
         tauri_plugin_opener::Builder::new()
@@ -273,12 +307,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_ready,
             computers,
+            get_lock,
             notify_settings,
             open_link,
             pair,
             reconnect,
             rpc_call,
             rpc_subscribe,
+            set_lock,
             set_notify_settings,
             unpair
         ])

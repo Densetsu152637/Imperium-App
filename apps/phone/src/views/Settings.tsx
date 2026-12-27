@@ -2,7 +2,7 @@ import { Badge, Notice, useConfirm } from "@imperium/ui";
 import { useEffect, useState } from "react";
 
 import { describe } from "../bridge/errors.ts";
-import { notifySettings, setNotifySettings, type ComputerView, type NotifySettings } from "../bridge/native.ts";
+import { getLock, notifySettings, setLock, setNotifySettings, type ComputerView, type NotifySettings } from "../bridge/native.ts";
 import { PairingForm, type PairingEntry } from "../pairing.tsx";
 import { LINK_STATUS } from "./status.ts";
 
@@ -36,6 +36,7 @@ export function Settings({
           {failure}
         </Notice>
       )}
+      {computers.length > 0 && <AppLock />}
       {computers.length > 0 && <Notifications />}
       {computers.length > 0 && (
         <section className="stack">
@@ -59,6 +60,38 @@ export function Settings({
         <PairingForm onPair={onPair} />
       </section>
     </>
+  );
+}
+
+/** The app lock switch, kept by the native side. */
+function AppLock() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    getLock().then(setEnabled, (reason: unknown) => setFailure(describe(reason)));
+  }, []);
+  const change = (next: boolean) => {
+    setFailure(null);
+    setLock(next).then(
+      () => setEnabled(next),
+      (reason: unknown) => setFailure(describe(reason)),
+    );
+  };
+  return (
+    <section className="stack">
+      <h2>App lock</h2>
+      {failure !== null && (
+        <Notice tone="danger" title="The app lock could not be changed">
+          {failure}
+        </Notice>
+      )}
+      {enabled !== null && (
+        <label className="row">
+          <input type="checkbox" checked={enabled} onChange={(event) => change(event.target.checked)} />
+          <span>Ask to unlock before answering or controlling</span>
+        </label>
+      )}
+    </section>
   );
 }
 

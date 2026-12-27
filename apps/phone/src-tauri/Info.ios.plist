@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSFaceIDUsageDescription</key>
+  <string>Face ID unlocks the app before it answers an approval or controls a session.</string>
   <key>NSCameraUsageDescription</key>
   <string>The camera reads the QR code that pairs this phone with your computer.</string>
 </dict>
