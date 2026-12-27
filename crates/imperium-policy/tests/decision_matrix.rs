@@ -62,7 +62,14 @@ fn table(mode: PermissionMode) -> [Row; 5] {
             [A, E, R, E, E, E, D, D],
             [R, E, R, E, E, E, D, D],
         ],
-        PermissionMode::Plan | PermissionMode::DontAsk => [
+        // What `default` would ask is refused.
+        PermissionMode::DontAsk => table(PermissionMode::Default).map(|row| {
+            row.map(|cell| match cell {
+                Decision::Ask { .. } => Decision::Refuse(Refusal::DontAsk),
+                other => other,
+            })
+        }),
+        PermissionMode::Plan => [
             read,
             [P, P, P, P, P, P, D, D],
             [P, P, P, P, P, P, D, D],

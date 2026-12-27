@@ -161,6 +161,7 @@ export function SessionFooter({ session, models, localModels, localRuntime = nul
           key={`mode-${session.summary.session_id}`}
           current={session.summary.permission_mode}
           disabled={archived}
+          client={client}
           onChange={onSetPermissionMode}
         />
       )}

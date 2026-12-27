@@ -406,7 +406,20 @@ impl EnvironmentConfig {
                     .position(|known| *known == mode)
                     .unwrap_or(usize::MAX)
             };
-            if strictness(mode) < strictness(base.permissions.mode) {
+            if let Some(setting) = base.permissions.disabled_by(mode) {
+                out.refused.push(format!(
+                    "permissions.mode = {mode} is turned off by {setting}"
+                ));
+            } else if strictness(mode) < strictness(base.permissions.mode) {
+                // `ask` asks for allow-listed calls and `dont_ask` runs them: only `plan` is
+                // within both.
+                let mode = if (base.permissions.mode, mode)
+                    == (PermissionMode::Ask, PermissionMode::DontAsk)
+                {
+                    PermissionMode::Plan
+                } else {
+                    mode
+                };
                 out.settings.permissions.mode = mode;
                 out.applied.push(format!("permissions.mode = {mode}"));
             } else if mode != base.permissions.mode {
@@ -1156,6 +1169,21 @@ tier = "strong"
         assert!(!out.settings.isolation.network);
         assert!(out.applied.is_empty(), "{:?}", out.applied);
         assert_eq!(out.refused.len(), 2, "{:?}", out.refused);
+    }
+
+    #[test]
+    fn a_file_cannot_pick_a_disabled_mode_or_let_an_asking_user_run_without_asking() {
+        let dir = project(&[("config.toml", "[permissions]\nmode = \"dont_ask\"")]);
+        let out = applied(&dir, "[permissions]\nmode = \"ask\"");
+        assert_eq!(out.settings.permissions.mode, PermissionMode::Plan);
+
+        let auto = project(&[("config.toml", "[permissions]\nmode = \"auto\"")]);
+        let out = applied(
+            &auto,
+            "[permissions]\nmode = \"full\"\ndisable_auto_mode = true",
+        );
+        assert_eq!(out.settings.permissions.mode, PermissionMode::Full);
+        assert_eq!(out.refused.len(), 1, "{:?}", out.refused);
     }
 
     #[test]

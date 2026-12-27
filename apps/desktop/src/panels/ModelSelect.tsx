@@ -5,7 +5,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
-import type { LocalModelRow, ModelRow, RuntimeInfo, SessionControlResult } from "@imperium/protocol";
+import type { ConfigDescribeResult, LocalModelRow, ModelRow, RuntimeInfo, SessionControlResult } from "@imperium/protocol";
 
 import { IconButton } from "../components/IconButton";
 import { Tooltip } from "../components/Tooltip";
@@ -13,9 +13,9 @@ import { Select, type SelectOption } from "../components/Select";
 import { modelOptions } from "../models/modelOptions";
 import { effortHint, effortToSend, optionsWithSent } from "../sessions/effort";
 import { modeLockedHint, modeToSend, type SessionMode } from "../sessions/sessionMode";
-import { formatTokens } from "@imperium/client";
+import { formatTokens, type DaemonClient } from "@imperium/client";
 import { useSettings } from "../settings/settings";
-import { DONT_ASK_MODE, PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
+import { PERMISSION_MODES, type PermissionMode } from "../settings/permissionModes";
 
 export { asSpec, localDescription, localSpec, memoryPlan, modelOptions, sizeShort, tokensShort } from "../models/modelOptions";
 
@@ -276,8 +276,11 @@ const MODE_OPTIONS: SelectOption[] = PERMISSION_MODES.map((mode) => ({ ...mode }
 export function PermissionModeSelect({
   current,
   disabled,
+  client,
   onChange,
 }: {
+  /** Asked which modes are turned off; the daemon refuses those whatever is listed here. */
+  client?: DaemonClient | null;
   /** The session's mode; daemons before protocol 0.17 send none, shown as default. */
   current: PermissionMode | undefined;
   disabled?: boolean;
@@ -286,6 +289,20 @@ export function PermissionModeSelect({
 }) {
   const [pending, setPending] = useState<PermissionMode | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<readonly string[]>([]);
+  useEffect(() => {
+    let live = true;
+    client
+      ?.call<ConfigDescribeResult>("config.describe", {})
+      .then(({ entries }) => {
+        const offered = entries.find((entry) => entry.key === "permissions.mode")?.options;
+        if (live && offered) setHidden(["auto", "full"].filter((mode) => !offered.includes(mode)));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [client]);
   const choose = (value: string) => {
     const mode = value as PermissionMode;
     if (mode === current) return;
@@ -301,7 +318,7 @@ export function PermissionModeSelect({
         aria-label="Permission mode"
         className="mode-select-button"
         value={pending ?? current ?? "default"}
-        options={current === "dont_ask" ? [...MODE_OPTIONS, { ...DONT_ASK_MODE }] : MODE_OPTIONS}
+        options={MODE_OPTIONS.filter((option) => option.value === current || !hidden.includes(option.value))}
         disabled={disabled || pending !== null}
         onChange={choose}
       />

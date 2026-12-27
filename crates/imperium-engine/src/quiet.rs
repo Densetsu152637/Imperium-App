@@ -129,10 +129,16 @@ pub trait UnattendedTurns: Send + Sync {
     /// The load an unattended turn waits out between its model calls.
     fn load(&self) -> std::sync::Arc<dyn LoadView>;
 
-    /// Waits for a turn's place on the local model `model`, which has `slots` slots.
+    /// Whether the session's turns wait for a permit on a remote model too (a schedule's).
+    fn deferrable(&self) -> bool {
+        false
+    }
+
+    /// Waits for a turn's permit on `lane`; a local model has `slots` slots. `None`: the turn
+    /// is refused and must not run.
     fn admit(
         &self,
-        model: String,
+        lane: imperium_api::Lane,
         slots: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TurnTicket> + Send>>;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>>;
 }

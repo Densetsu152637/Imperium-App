@@ -77,6 +77,7 @@ impl DaemonState {
                 read_only_commands: settings.permissions.read_only_commands,
                 check_redirect_targets: settings.permissions.check_redirect_targets,
             })
+            .with_accept_edits_commands(settings.permissions.accept_edits_commands)
             .with_auto_allows(auto_allows(&settings.permissions.auto))
             .with_config_dir(&self.paths.config_dir().to_string_lossy())
             .with_subagent_push(settings.permissions.subagent_push);
@@ -761,6 +762,44 @@ impl DaemonState {
             repository_rules,
         )?;
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // The repository's allow rules, which decide only while the user's signed record holds
+        // their hash. Read from the environment's first folder; never for an evaluation run.
+        if eval.is_none()
+            && let Some(environment) = options
+                .environment_id
+                .as_deref()
+                .and_then(|id| self.environments.get(id))
+            && !environment.runtime.is_remote()
+            && let Some(folder) = environment.folders.first()
+        {
+            let allows = imperium_config::repository_trust::session_allows(
+                self.paths.data_dir().to_path_buf(),
+                Arc::clone(self.secrets()),
+                std::path::PathBuf::from(folder),
+                environment.id.clone(),
+            );
+            let held = &env_config.repository_permissions.held_allow;
+            if let Some(hash) =
+                imperium_config::repository_trust::rules_hash(std::path::Path::new(folder), held)
+                && !imperium_config::repository_trust::is_trusted(
+                    self.paths.data_dir(),
+                    self.secrets().as_ref(),
+                    std::path::Path::new(folder),
+                    &hash,
+                )
+            {
+                notices.push(
+                    "This repository's allow rules are not trusted, so they decide nothing. To \
+                     review and trust them, run `imperium permissions trust` in its folder."
+                        .to_string(),
+                );
+            }
+            let permissions = workspace
+                .permissions()
+                .clone()
+                .with_repository_allows(allows);
+            workspace = workspace.with_permissions(permissions);
+        }
         // An evaluation session (a headless run) never starts a process on this machine, in any
         // permission mode and any tier: its commands run only in a throwaway sandbox, and none
         // exists yet. The flag is on the workspace, so every
@@ -885,6 +924,8 @@ impl DaemonState {
         } else {
             settings.permissions.mode
         });
+        // A mode the user turned off since (a resumed session, a saved default) is `default`.
+        let permission_mode = self.settings().permissions.allowed_mode(permission_mode);
         workspace.permissions().set_mode(permission_mode);
         // `plan.approval = "review"`: writes are refused until the user approves a plan. A
         // session nobody watches has nobody to ask, and is left as it was.
@@ -1788,6 +1829,9 @@ impl DaemonState {
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),
+            session_id: id.clone(),
+            schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
+            run_now: options.run_now,
         }));
         if scheduled {
             session.set_always_unattended();

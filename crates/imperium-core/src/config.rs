@@ -187,6 +187,17 @@ fn applied_entry(daemon: &DaemonState, state: &SettingState) -> ConfigEntry {
     {
         entry.description = format!("{} {reason}", entry.description);
     }
+    // A mode the user turned off is offered by no picker.
+    if state.def.key == "permissions.mode" {
+        let settings = daemon.settings();
+        entry.options.retain(|option| {
+            option
+                .parse::<imperium_api::PermissionMode>()
+                .map_or(true, |mode| {
+                    settings.permissions.disabled_by(mode).is_none()
+                })
+        });
+    }
     entry
 }
 
