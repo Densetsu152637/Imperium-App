@@ -46,6 +46,7 @@ mod background;
 pub(crate) mod call_repair;
 mod catalog;
 mod compaction;
+mod culling;
 mod delegation;
 mod edits;
 mod effort_policy;
@@ -364,6 +365,8 @@ pub(crate) struct Agent {
     /// material (`harness.task_scope`; bookkeeping only, off by default).
     plan_ids: crate::plan::PlanIds,
     scopes: crate::scope::ScopeBook,
+    /// What is known of each call, what was culled, and when the model was last called.
+    culling: culling::CullState,
     /// Subagent tasks `await_tasks` collected in the round running, for their scopes.
     finished_tasks: Vec<String>,
     /// The harness paragraph in the system prompt, for the model the agent has now: it is
@@ -693,6 +696,7 @@ impl Agent {
             skills_left_out: Mutex::new(HashSet::new()),
             small_context: Mutex::new(None),
             inline_pending: Mutex::new(Vec::new()),
+            culling: culling::CullState::default(),
             last_call: None,
             last_reported: None,
             single_call: false,
@@ -995,6 +999,7 @@ impl Agent {
             self.state = harness::latest_state(&self.messages);
         }
         *lock(&self.plan) = crate::plan::latest_plan(&self.messages);
+        self.culling.forget();
         self.restore_scopes();
     }
 

@@ -2093,6 +2093,7 @@ impl Agent {
         started: Option<Instant>,
     ) -> String {
         self.last_tool_ok.store(ok, Ordering::SeqCst);
+        self.note_outcome(&call.id, ok, declined);
         if ok && let Some(fork) = &self.fork {
             fork.note_tool(tool);
         }
@@ -2207,7 +2208,8 @@ impl Agent {
             return denied;
         }
         self.report_call(&effective.function.name, proxied);
-        let output = self.run_effective(&effective).await;
+        let (output, hits) = imperium_tools::hits::collect(self.run_effective(&effective)).await;
+        self.note_hits(&effective.id, hits);
         self.with_schema_advice(&effective, proxied, output)
     }
 

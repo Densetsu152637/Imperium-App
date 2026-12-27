@@ -1,1 +1,1 @@
-- Context cull (first part): a pure cull book and classifier that names tool results no longer needed (superseded, retried, duplicate, consumed, aged). Nothing is rewritten yet.
+- Context cull: a cull book and classifier that names tool results no longer needed (superseded, retried, duplicate, consumed, aged).

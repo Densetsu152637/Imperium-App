@@ -294,6 +294,15 @@ fn calls_of(messages: &[ChatMessage]) -> Vec<Call> {
     calls
 }
 
+/// Tells the thrash guard about calls made since the last cull: a culled key fetched again.
+pub(crate) fn note_refetches(book: &mut CullBook, messages: &[ChatMessage], new: &[String]) {
+    for (at, call) in calls_of(messages).iter().enumerate() {
+        if new.contains(&call.id) {
+            book.fetched_again(&call.key, at + 1, AFTER_CALLS);
+        }
+    }
+}
+
 const SEARCHES: [&str; 4] = ["grep", "glob", "list_dir", "web_search"];
 const LOADERS: [&str; 5] = [
     "update_plan",

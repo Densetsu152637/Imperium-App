@@ -229,35 +229,43 @@ impl Agent {
         let window = self.tool_window();
         let jobs: Vec<ReadJob> = run
             .iter()
-            .map(|(_, ahead)| {
+            .map(|(ahead_id, ahead)| {
                 let (ahead, workspace) = (ahead.clone_parts(), self.workspace.clone());
                 #[cfg(feature = "testing")]
                 let gate = self.shared.read_gate.clone();
+                let (id, found) = (ahead_id.clone(), self.culling.prefetch_hits.clone());
                 Box::pin(async move {
                     let began = Instant::now();
                     #[cfg(feature = "testing")]
                     if let (Some(gate), Ran::File(invocation)) = (gate, &ahead.0) {
                         gate.before(invocation).await;
                     }
-                    let result = match ahead {
-                        (Ran::File(invocation), _) => invocation
-                            .execute_in(&workspace, window)
-                            .await
-                            .map(ToolOutput::unmarked)
-                            .map_err(|error| error.to_string()),
-                        (Ran::Provider { name, arguments }, Some(provider)) => {
-                            // No events and no sampling while it runs ahead: the call's own
-                            // turn in the order is where the session reports it.
-                            let emit = |_: ToolEvent| {};
-                            let context = ToolContext {
-                                root: workspace.root(),
-                                emit: &emit,
-                                sampler: None,
-                            };
-                            authority::call(provider.as_ref(), &context, &name, &arguments).await
+                    let (result, hits) = imperium_tools::hits::collect(async {
+                        match ahead {
+                            (Ran::File(invocation), _) => invocation
+                                .execute_in(&workspace, window)
+                                .await
+                                .map(ToolOutput::unmarked)
+                                .map_err(|error| error.to_string()),
+                            (Ran::Provider { name, arguments }, Some(provider)) => {
+                                // No events and no sampling while it runs ahead: the call's own
+                                // turn in the order is where the session reports it.
+                                let emit = |_: ToolEvent| {};
+                                let context = ToolContext {
+                                    root: workspace.root(),
+                                    emit: &emit,
+                                    sampler: None,
+                                };
+                                authority::call(provider.as_ref(), &context, &name, &arguments)
+                                    .await
+                            }
+                            (Ran::Provider { .. }, None) => Err("no provider".into()),
                         }
-                        (Ran::Provider { .. }, None) => Err("no provider".into()),
-                    };
+                    })
+                    .await;
+                    if !hits.is_empty() {
+                        lock(&found).insert(id, hits);
+                    }
                     (result, began.elapsed())
                 }) as ReadJob
             })
@@ -309,11 +317,20 @@ impl Agent {
     ) -> (Result<String, String>, Instant) {
         let kept = lock(&self.prefetched).remove(&call.id);
         match kept {
-            Some((Ran::File(ran), (result, took))) if ran == *invocation => (
-                result.map(|output| output.text),
-                started.checked_sub(took).unwrap_or(started),
-            ),
+            Some((Ran::File(ran), (result, took))) if ran == *invocation => {
+                self.record_prefetched_hits(&call.id);
+                (
+                    result.map(|output| output.text),
+                    started.checked_sub(took).unwrap_or(started),
+                )
+            }
             _ => (self.execute_until_stopped(invocation).await, started),
+        }
+    }
+
+    fn record_prefetched_hits(&self, id: &str) {
+        if let Some(hits) = lock(&self.culling.prefetch_hits).remove(id) {
+            imperium_tools::hits::record(hits);
         }
     }
 
@@ -358,7 +375,10 @@ impl Agent {
                     arguments: with,
                 },
                 (Ok(output), took),
-            )) if ran == name && with == arguments => Some((output, took)),
+            )) if ran == name && with == arguments => {
+                self.record_prefetched_hits(&call.id);
+                Some((output, took))
+            }
             _ => None,
         }
     }

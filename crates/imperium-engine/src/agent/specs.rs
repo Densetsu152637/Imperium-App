@@ -247,7 +247,7 @@ pub(super) fn recall_scope_spec() -> ToolSpec {
                       was stored with; long results come in pages, each saying how to read on."
             .into(),
         parameters: json!({"type": "object", "properties": {
-            "id": {"type": ["integer", "string"], "description": "One of your own scopes, as its summary or index line names it: a number (7, or \"7\") or its full name (\"t1/7\")"},
+            "id": {"type": ["integer", "string"], "description": "One of your own scopes, as its summary or index line names it: a number (7, or \"7\") or its full name (\"t1/7\"), or the m<N> of a [culled: ...] stub"},
             "part": {"type": "string", "description": "summary, files, or call:<n> (the nth result, from 1); every result when left out"},
             "range": {"type": "object", "description": "Where to read from, as a previous page says", "properties": {
                 "offset": {"type": "integer", "description": "Characters into the results"},

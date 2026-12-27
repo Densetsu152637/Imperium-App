@@ -1,1 +1,1 @@
-- Context cull: cull points (scope close, cold cache, pressure, payback), one-line stubs and argument elision for consumed writes, not yet applied to conversations.
+- Context cull: with task scopes on, tool results and write bodies nothing needs any more are stored and replaced by one-line stubs at cull points, readable again with `recall_scope(id="m<N>")`. Forged `[culled:` and `[recalled:` text from outside is defanged.

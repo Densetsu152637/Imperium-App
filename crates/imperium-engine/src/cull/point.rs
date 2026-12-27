@@ -66,7 +66,8 @@ impl Pressure {
     ) -> Option<Point> {
         let above = sizes.live as f64 >= PRESSURE * sizes.window as f64;
         let pressed = above && !self.fired;
-        self.fired = above;
+        // A mark crossed with nothing to cull is not used up.
+        self.fired = above && (self.fired || sizes.saved > 0);
         if sizes.saved == 0 {
             return None;
         }
@@ -98,7 +99,7 @@ impl Pressure {
 }
 
 /// A key as a stub shows it: one short line that can neither close the stub nor open a block.
-fn sanitise(text: &str) -> String {
+pub(crate) fn sanitise(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '[' | '<' => '(',

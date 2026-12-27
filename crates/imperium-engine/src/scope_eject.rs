@@ -139,7 +139,13 @@ const FILE_TOOLS: [&str; 6] = [
 
 /// The openings of the blocks and stubs ejection writes, matched in any ASCII case by
 /// [`defang`].
-const MARKERS: [&str; 3] = ["<scope-summary", "[ejected: scope", "<scope-index"];
+const MARKERS: [&str; 5] = [
+    "<scope-summary",
+    "[ejected: scope",
+    "<scope-index",
+    "[culled:",
+    "[recalled:",
+];
 
 /// The stub that stands in for every result of scope `id` but the first.
 pub(crate) fn stub(id: &ScopeRef) -> String {

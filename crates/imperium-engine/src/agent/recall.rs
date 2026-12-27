@@ -42,6 +42,15 @@ impl Agent {
             range: Option<Range>,
         }
         let args: Args = parse(arguments)?;
+        if let Some(id) = args
+            .id
+            .as_str()
+            .and_then(|id| id.strip_prefix('m'))
+            .and_then(|id| id.parse::<u64>().ok())
+        {
+            let offset = args.range.map_or(0, |range| range.offset);
+            return self.recall_culled(id, offset);
+        }
         let scope = scope_recall::requested(&args.id, &self.scope_agent())?;
         let selection = Selection::parse(args.part.as_deref())?;
         let found = scope_recall::find(&self.scope_store(), &self.scopes, &self.messages, scope)?;

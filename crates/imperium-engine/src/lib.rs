@@ -17,7 +17,10 @@ pub mod bridge;
 mod budget_gate;
 mod checkpoints;
 mod compact;
-#[allow(dead_code, reason = "the apply stage is the classifier's caller")]
+#[allow(
+    dead_code,
+    reason = "declared-done culling and budgets have no caller yet"
+)]
 mod cull;
 mod durable;
 pub mod escalation;

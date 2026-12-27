@@ -135,6 +135,13 @@ ambiguity. They live in the harness, not in the model, and apply to the root age
 aids: it shrinks the tool list of an agent on a small model, see [reactive tool
 loading](#reactive-tool-loading-implemented).
 
+**Culling.** With task scopes on, the native loop also removes, at cull points, single results and
+write bodies that are superseded, retried, duplicated, consumed or aged (`cull.rs`,
+`cull/point.rs`, `agent/culling.rs`). Each is stored as `m<N>.json` in the scope store before a
+one-line stub replaces it; `recall_scope(id="m<N>")` reads it back only while a stub names it
+with the stored tool and key, and a branch copies the items its stubs name. Three failed store
+writes turn it off for the session.
+
 **Task scopes (in progress).** `harness.task_scope` (default `off`) tags context by the unit of
 work that loaded it, and moves a finished unit's tool results out of the conversation. The engine
 keeps, per agent, the scopes opened by a plan step going in progress or a finished subagent task
