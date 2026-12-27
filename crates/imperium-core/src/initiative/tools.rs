@@ -33,6 +33,8 @@ const INSTRUCTIONS: &str = "Initiative: when the daemon sends an \"Initiative re
 pub(crate) struct InitiativeTools {
     pub(crate) daemon: Weak<DaemonState>,
     pub(crate) agent_id: String,
+    /// The session these tools belong to.
+    pub(crate) session_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,7 +211,7 @@ impl ToolProvider for InitiativeTools {
                                 .to_string(),
                         );
                     }
-                    book.read_back(&self.agent_id, &found.id);
+                    book.read_back(&self.agent_id, &found.id, &self.session_id);
                     // It was written from text the review read: later turns only propose notes.
                     if let Some(chat) = daemon.project_agents().agent(&self.agent_id) {
                         crate::agent_store::notes::taint(

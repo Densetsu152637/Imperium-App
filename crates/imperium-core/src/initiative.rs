@@ -134,9 +134,13 @@ struct AgentBook {
     /// one kept from before this list included, counts as written from it.
     #[serde(default)]
     own_suggestions: std::collections::BTreeSet<String>,
-    /// Ids of the suggestions recorded by a review that was shown issues or pull requests.
+    /// Whether the kept digest was recorded with no forge text in front of the agent.
     #[serde(default)]
-    from_forge: Vec<String>,
+    own_digest: bool,
+    /// Sessions that read back a suggestion written from forge text. The text stays in the
+    /// conversation, so the mark does too, across reviews and restarts.
+    #[serde(default)]
+    read_forge_sessions: Vec<String>,
     /// Notes the agent proposed; none reaches a prompt until the user accepts it.
     #[serde(default)]
     note_proposals: Vec<PendingNote>,
@@ -237,9 +241,6 @@ struct Live {
     /// The issues and pull requests (`owner/name#12`) a running review was shown, by agent: the
     /// only ones it may cite as a source.
     forge: HashMap<String, HashSet<String>>,
-    /// Agents that read back a suggestion written from forge text, until their next review
-    /// begins or ends.
-    read_forge: HashSet<String>,
 }
 
 #[derive(Debug)]

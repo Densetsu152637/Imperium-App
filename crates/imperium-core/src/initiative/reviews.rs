@@ -8,6 +8,9 @@ use std::collections::HashSet;
 use super::Taken;
 use super::{InitiativeBook, REPORT_GRACE_MS, Report, Review, lock};
 
+/// Marked conversations kept per agent; an agent has one chat and one review session at a time.
+const MAX_MARKED_SESSIONS: usize = 32;
+
 impl InitiativeBook {
     /// Starts a review; false when one is already running.
     pub(crate) fn begin_review(&self, agent_id: &str, review: Review) -> bool {
@@ -15,7 +18,6 @@ impl InitiativeBook {
         if live.reviews.contains_key(agent_id) {
             return false;
         }
-        live.read_forge.remove(agent_id);
         live.reviews.insert(agent_id.to_string(), review);
         true
     }
@@ -36,7 +38,6 @@ impl InitiativeBook {
     pub(crate) fn take_review(&self, agent_id: &str) -> Option<Review> {
         let mut live = lock(&self.inner.live);
         live.forge.remove(agent_id);
-        live.read_forge.remove(agent_id);
         live.reviews.remove(agent_id)
     }
 
@@ -49,20 +50,44 @@ impl InitiativeBook {
     }
 
     /// Whether the running review was shown issues or pull requests (even none that passed the
-    /// filters): text other people wrote is then in its context.
+    /// filters), or read back a suggestion written from them: text other people wrote is then
+    /// in its context.
     pub(crate) fn forge_shown(&self, agent_id: &str) -> bool {
-        let live = lock(&self.inner.live);
-        live.forge.contains_key(agent_id) || live.read_forge.contains(agent_id)
+        if lock(&self.inner.live).forge.contains_key(agent_id) {
+            return true;
+        }
+        self.read(agent_id, |agent| {
+            agent
+                .review_session
+                .as_ref()
+                .is_some_and(|session| agent.read_forge_sessions.contains(session))
+        })
     }
 
-    /// Notes that the agent is reading suggestion `id` back: one that may have been written
-    /// from forge text puts that text in front of it again.
-    pub(crate) fn read_back(&self, agent_id: &str, id: &str) {
-        if !self.snapshot(agent_id).own_suggestions.contains(id) {
-            lock(&self.inner.live)
-                .read_forge
-                .insert(agent_id.to_string());
+    /// Whether `session`'s conversation has read back a suggestion written from forge text.
+    pub(crate) fn session_read_forge(&self, agent_id: &str, session: &str) -> bool {
+        self.read(agent_id, |agent| {
+            agent
+                .read_forge_sessions
+                .iter()
+                .any(|known| known == session)
+        })
+    }
+
+    /// Notes that `session` is reading suggestion `id` back: one that may have been written
+    /// from forge text puts that text in front of it.
+    pub(crate) fn read_back(&self, agent_id: &str, id: &str, session: &str) {
+        if !self.suggested_from_forge(agent_id, id) || self.session_read_forge(agent_id, session) {
+            return;
         }
+        self.change(agent_id, |agent| {
+            agent.read_forge_sessions.push(session.to_string());
+            let extra = agent
+                .read_forge_sessions
+                .len()
+                .saturating_sub(MAX_MARKED_SESSIONS);
+            agent.read_forge_sessions.drain(..extra);
+        });
     }
 
     /// Whether `source` is an issue or pull request the running review showed the agent

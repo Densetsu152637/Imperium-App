@@ -474,7 +474,14 @@ pub(super) fn facts(
         data.suggestions
             .iter()
             .filter(|s| status(s.status))
-            .map(|s| s.title.clone())
+            // A title written from forge text is other people's words: the id stands for it.
+            .map(|s| {
+                if book.suggested_from_forge(&agent.id, &s.id) {
+                    format!("suggestion {} (from an issue or pull request)", s.id)
+                } else {
+                    s.title.clone()
+                }
+            })
             .collect()
     };
     let local = Local::now();
@@ -486,7 +493,10 @@ pub(super) fn facts(
         sessions,
         open: titles(&|s| s == SuggestionStatus::Open),
         closed: titles(&|s| s != SuggestionStatus::Open),
-        last_digest: data.digest.map(|digest| digest.summary),
+        last_digest: data
+            .digest
+            .filter(|_| data.own_digest)
+            .map(|digest| digest.summary),
         running: book.running(&agent.id),
         max_concurrent: settings.initiative.max_concurrent,
         started_today: book.started_today(&agent.id),

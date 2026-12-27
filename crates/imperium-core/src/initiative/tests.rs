@@ -393,17 +393,27 @@ fn a_proposed_note_waits_for_the_user_and_survives_a_reload() {
 }
 
 #[test]
-fn reading_back_a_forge_suggestion_counts_as_reading_the_forge_text() {
+fn a_forge_suggestion_read_back_marks_that_conversation_for_good() {
     let book = book();
-    review(&book, 2);
+    review(&book, 3);
     let own = suggest(&book, "From a file").unwrap();
+    book.set_digest("e", "tidy up".into(), Vec::new()).unwrap();
+    assert!(book.snapshot("e").own_digest);
     book.set_forge_refs("e", Default::default());
     let theirs = suggest(&book, "From an issue").unwrap();
+    book.set_digest("e", "as the issue says".into(), Vec::new())
+        .unwrap();
+    assert!(!book.snapshot("e").own_digest);
+    assert!(book.suggested_from_forge("e", &theirs.id));
+    assert!(!book.suggested_from_forge("e", &own.id));
     book.take_review("e");
-    book.read_back("e", &own.id);
-    assert!(!book.forge_shown("e"));
-    book.read_back("e", &theirs.id);
-    assert!(book.forge_shown("e"));
-    review(&book, 2);
+    book.read_back("e", &own.id, "chat");
+    assert!(!book.session_read_forge("e", "chat"));
+    book.read_back("e", &theirs.id, "chat");
+    review(&book, 3);
+    book.take_review("e");
+    assert!(book.session_read_forge("e", "chat"));
+    // A review runs in a session of its own, which has not read it.
+    review(&book, 3);
     assert!(!book.forge_shown("e"));
 }
