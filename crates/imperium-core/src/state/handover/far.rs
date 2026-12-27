@@ -138,6 +138,7 @@ impl DaemonState {
             computer,
             unreturned: Vec::new(),
             question: None,
+            start_unavailable: false,
         }
     }
 

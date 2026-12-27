@@ -83,6 +83,10 @@ pub struct HandoverParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct HandoverStatusResult {
+    /// This build cannot hand a session over, so the start is not offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub start_unavailable: bool,
     #[serde(default)]
     pub state: HandoverState,
     #[serde(default, skip_serializing_if = "Option::is_none")]

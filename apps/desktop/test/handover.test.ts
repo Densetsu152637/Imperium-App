@@ -17,6 +17,10 @@ const whileAway = ["open_there", "bring_back", "branch_here"];
 describe("what a hand-over offers (failures)", () => {
   const offers = (...args: Parameters<typeof handoverView>) => handoverView(...args).offers;
 
+  it("offers no start where the daemon cannot hand a session over", () => {
+    assert.deepEqual(offers(null, result("none", { start_unavailable: true })), []);
+  });
+
   it("offers only a start for a session that stayed home, a cancelled attempt included", () => {
     for (const status of [null, result("none"), result("cancelled")]) {
       assert.deepEqual(offers(null, status), ["start"]);

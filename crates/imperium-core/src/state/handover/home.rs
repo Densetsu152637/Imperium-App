@@ -609,6 +609,7 @@ impl DaemonState {
             computer: Some(record.peer),
             unreturned,
             question: None,
+            start_unavailable: false,
         })
     }
 
@@ -793,6 +794,7 @@ impl DaemonState {
             computer: Some(record.peer),
             unreturned: list,
             question: None,
+            start_unavailable: false,
         })
     }
 }
@@ -803,6 +805,7 @@ fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
         computer: Some(computer.to_string()),
         unreturned: Vec::new(),
         question: None,
+        start_unavailable: false,
     }
 }
 
