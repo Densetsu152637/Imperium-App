@@ -1686,6 +1686,7 @@ impl DaemonState {
             tools.push(Arc::new(crate::initiative::InitiativeTools {
                 daemon: self.me.clone(),
                 agent_id: agent_id.clone(),
+                session_id: id.clone(),
             }));
             tools.push(Arc::new(crate::agent_store::notes::NotesTool::new(
                 self.me.clone(),

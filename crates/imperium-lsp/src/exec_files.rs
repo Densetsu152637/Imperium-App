@@ -93,6 +93,107 @@ pub fn scan(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The folders, relative to `root`, whose Rust source runs while the project is built: a
+/// procedural macro's whole package, and what a build script can take in as modules.
+fn build_source_folders(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    for manifest in files {
+        let is_manifest = manifest
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("cargo.toml"));
+        if !is_manifest {
+            continue;
+        }
+        let package = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
+        let text = std::fs::read_to_string(root.join(manifest)).unwrap_or_default();
+        let Ok(parsed) = text.parse::<toml::Table>() else {
+            continue;
+        };
+        let lib = parsed.get("lib").and_then(toml::Value::as_table);
+        let is_macro = lib.is_some_and(|lib| {
+            ["proc-macro", "proc_macro"]
+                .iter()
+                .any(|key| lib.get(*key).and_then(toml::Value::as_bool) == Some(true))
+        });
+        if is_macro {
+            folders.push(package.clone());
+        }
+        let script = parsed
+            .get("package")
+            .and_then(|package| package.get("build"));
+        match script {
+            Some(toml::Value::String(script)) => {
+                let folder = Path::new(script).parent().unwrap_or(Path::new(""));
+                folders.push(clean(&package.join(folder)));
+            }
+            Some(toml::Value::Boolean(false)) => {}
+            _ if root.join(&package).join("build.rs").is_file() => {
+                // The default script's modules sit beside it or under `build`.
+                folders.push(package.join("build"));
+            }
+            _ => {}
+        }
+    }
+    folders
+}
+
+/// `path` without its `.` parts.
+fn clean(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .collect()
+}
+
+fn is_rust(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+}
+
+/// The Rust sources of `root` that run while it is built, relative to it: they count like build
+/// files once the project's build code is allowed to run.
+#[must_use]
+pub fn build_sources(root: &Path) -> Vec<PathBuf> {
+    let folders = build_source_folders(root, &scan(root));
+    if folders.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut walk = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(folder) = walk.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return found;
+            }
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !SKIPPED.iter().any(|name| entry.file_name() == *name) {
+                    walk.push(path);
+                }
+            } else if is_rust(&path)
+                && let Ok(relative) = path.strip_prefix(root)
+                && folders.iter().any(|folder| relative.starts_with(folder))
+            {
+                found.push(relative.to_path_buf());
+            }
+        }
+    }
+    found
+}
+
+/// Whether `relative` is one of those sources, one not written yet included.
+#[must_use]
+pub fn is_build_source(root: &Path, relative: &Path) -> bool {
+    is_rust(relative)
+        && build_source_folders(root, &scan(root))
+            .iter()
+            .any(|folder| relative.starts_with(folder))
+}
+
 /// The names under `plugins` in a `tsconfig.json`, which may hold comments.
 fn plugin_names(config: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(config).unwrap_or_default();
@@ -168,6 +269,29 @@ mod tests {
             assert!(found.iter().any(|file| file == Path::new(path)), "{path}");
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn macro_and_build_script_sources_are_build_code_and_ordinary_ones_are_not() {
+        let dir = std::env::temp_dir().join(format!("lsp-sources-{}", std::process::id()));
+        for folder in ["macros/src", "app/src", "app/build"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+        write("macros/Cargo.toml", "[lib]\nproc-macro = true\n");
+        write("app/Cargo.toml", "[package]\nname = \"app\"\n");
+        write("app/build.rs", "mod build;");
+        for path in ["macros/src/lib.rs", "app/src/lib.rs", "app/build/gen.rs"] {
+            write(path, "");
+        }
+        let found = build_sources(&dir);
+        for path in ["macros/src/lib.rs", "app/build/gen.rs"] {
+            assert!(found.iter().any(|file| file == Path::new(path)), "{path}");
+            assert!(is_build_source(&dir, Path::new(path)), "{path}");
+        }
+        assert!(!found.iter().any(|file| file == Path::new("app/src/lib.rs")));
+        assert!(!is_build_source(&dir, Path::new("app/src/lib.rs")));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

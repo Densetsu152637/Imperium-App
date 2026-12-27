@@ -695,6 +695,15 @@ mod tests {
     }
 
     #[test]
+    fn a_hooks_file_cannot_hold_a_call_longer_than_any_hook_may_run() {
+        let text = r#"{"hooks":{"PreToolUse":[{"hooks":[
+            {"type":"command","command":"x","timeout":86400}]}]}}"#;
+        let (hooks, _) =
+            parse_hooks_json(text, std::path::Path::new("/plugins/p"), "plugin:p").unwrap();
+        assert_eq!(hooks[0].timeout, MAX_TIMEOUT);
+    }
+
+    #[test]
     fn claude_code_hooks_json_loads() {
         let text = r#"{"hooks": {
             "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/check.sh", "timeout": 5}]}],

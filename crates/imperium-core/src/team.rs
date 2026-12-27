@@ -361,23 +361,59 @@ pub(crate) fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
     std::fs::rename(&temporary, &folders.file).map_err(failed)
 }
 
-/// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
-/// git would read as an option or as a transport helper.
+/// The path with its percent escapes decoded; `None` for a broken escape.
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.bytes();
+    while let Some(byte) = rest.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let hex = [rest.next()?, rest.next()?];
+        if !hex.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Whether what follows `file://` is plainly a path on this computer: `/path` or a drive,
-/// with no server, no second leading separator and nothing escaped.
+/// with no server and no second leading separator, escaped or not.
 fn local_file(rest: &str) -> bool {
+    let Some(rest) = percent_decoded(rest) else {
+        return false;
+    };
     let drive = |path: &str| {
         let mut chars = path.chars();
         chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':')
     };
     let path = match rest.strip_prefix('/') {
         Some(path) => path,
-        None if drive(rest) => rest,
+        None if drive(&rest) => rest.as_str(),
         None => return false,
     };
-    !path.starts_with(['/', '\\']) && !rest.contains('%') && !rest.starts_with("\\")
+    !path.starts_with(['/', '\\']) && !rest.starts_with('\\') && !rest.chars().any(char::is_control)
 }
 
+/// [`check_url`] for an address the team repository lists, which the user did not type: a
+/// file URL there must also name a folder on this computer, as git reads some of them as a
+/// path on another one (`file:////server/share`).
+pub(crate) fn check_listed_url(url: &str) -> Result<(), String> {
+    check_url(url)?;
+    match url.split_once("://") {
+        Some(("file", rest)) if !local_file(rest) => Err(
+            "this is not a repository URL the app will use: a file URL must name a folder on \
+             this computer"
+                .to_string(),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Only `https://`, `ssh://`, `file://` and `user@host:path`, with no password in it and nothing
+/// git would read as an option or as a transport helper.
 pub(crate) fn check_url(url: &str) -> Result<(), String> {
     let refused = |why: &str| {
         Err(format!(
@@ -389,10 +425,6 @@ pub(crate) fn check_url(url: &str) -> Result<(), String> {
         return refused("it starts with '-' or holds '::', spaces or control characters");
     }
     if let Some((scheme, rest)) = url.split_once("://") {
-        // git reads some file URLs as a path on another computer (`file:////server/share`).
-        if scheme == "file" && !local_file(rest) {
-            return refused("a file URL must name a folder on this computer");
-        }
         let authority = rest.split('/').next().unwrap_or_default();
         return match (scheme, authority.rsplit_once('@')) {
             ("https", Some(_)) => refused("do not put a user or password in an https URL"),
@@ -717,6 +749,23 @@ mod tests {
         ] {
             assert!(check_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_listed_file_url_stays_on_this_computer_and_the_users_own_is_free() {
+        for url in ["file:///C:/a%20b/team.git", "file:///srv/a%20b"] {
+            assert!(check_url(url).is_ok(), "{url}");
+            assert!(check_listed_url(url).is_ok(), "{url}");
+        }
+        for url in [
+            "file:////server/share/x.git",
+            "file:///%2Fserver/share",
+            "file:///%5C%5Cserver/x",
+            "file://server/share",
+        ] {
+            assert!(check_listed_url(url).is_err(), "{url}");
+        }
+        assert!(check_url("file:////server/share/team.git").is_ok());
     }
 
     #[test]

@@ -403,6 +403,22 @@ impl Client {
     /// # Errors
     /// When the server does not answer.
     pub async fn initialize_with(&self, options: Value) -> Result<Value, LspError> {
+        let result = self.initialize_held(options).await?;
+        self.initialized();
+        Ok(result)
+    }
+
+    /// Tells the server it may begin: it loads the project after this.
+    pub fn initialized(&self) {
+        self.notify("initialized", json!({}));
+    }
+
+    /// The `initialize` request alone, so the caller can check again before
+    /// [`Self::initialized`] lets the server load the project.
+    ///
+    /// # Errors
+    /// When the server does not answer.
+    pub async fn initialize_held(&self, options: Value) -> Result<Value, LspError> {
         let uri = to_uri(&self.shared.root);
         let name = self.shared.root.file_name().map_or_else(
             || "project".to_owned(),
@@ -456,7 +472,6 @@ impl Client {
             state.incremental = kind == Some(2);
             state.capabilities = result["capabilities"].clone();
         }
-        self.notify("initialized", json!({}));
         Ok(result)
     }
 

@@ -132,30 +132,82 @@ fn from_stdin(write: impl FnOnce(&[u8], &mut dyn Write) -> std::io::Result<()>) 
     i32::from(write(&bytes, &mut std::io::stdout().lock()).is_err())
 }
 
-/// The page count (`u32::MAX` when unknown), then 1 and the text, or 0 when extraction failed.
-/// The count is sent first, so it survives an extraction that never ends.
+/// Ends the text when every page wanted was read; UTF-8 never holds it.
+const TEXT_END: u8 = 0xFF;
+
+/// The page count (`u32::MAX` when unknown), then 1, the text and [`TEXT_END`], or 0 when no
+/// page could be read. The count and each page's text are sent as they are ready, so they
+/// survive a later page that never ends.
 fn write_text(bytes: &[u8], out: &mut dyn Write) -> std::io::Result<()> {
-    let pages = std::panic::catch_unwind(|| {
-        pdf_extract::Document::load_mem(bytes)
-            .ok()
-            .map(|document| document.get_pages().len())
+    let document = std::panic::catch_unwind(|| {
+        let mut document = pdf_extract::Document::load_mem(bytes).ok()?;
+        // As `extract_text_from_mem` does: many files are encrypted with an empty password.
+        if document.is_encrypted() {
+            document.decrypt("").ok()?;
+        }
+        Some(document)
     })
     .ok()
-    .flatten()
-    .and_then(|pages| u32::try_from(pages).ok());
+    .flatten();
+    let numbers: Vec<u32> = document
+        .as_ref()
+        .and_then(|document| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                document.get_pages().into_keys().collect()
+            }))
+            .ok()
+        })
+        .unwrap_or_default();
+    let pages = document
+        .as_ref()
+        .and_then(|_| u32::try_from(numbers.len()).ok());
     out.write_all(&pages.unwrap_or(u32::MAX).to_le_bytes())?;
     out.flush()?;
-    let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
-        .ok()
-        .and_then(Result::ok);
-    match text {
-        Some(text) => {
-            out.write_all(&[1])?;
-            out.write_all(&text.as_bytes()[..text.floor_char_boundary(TEXT_BYTES)])?;
+    let Some(document) = document else {
+        out.write_all(&[0])?;
+        return out.flush();
+    };
+    let mut started = false;
+    let mut left = TEXT_BYTES;
+    for number in &numbers {
+        if left == 0 {
+            break;
         }
-        None => out.write_all(&[0])?,
+        let Some(text) = page_text(&document, *number) else {
+            continue;
+        };
+        if !started {
+            out.write_all(&[1])?;
+            started = true;
+        }
+        let cut = text.floor_char_boundary(left);
+        // A page that does not fit ends the text.
+        left = if cut < text.len() { 0 } else { left - cut };
+        out.write_all(&text.as_bytes()[..cut])?;
+        out.flush()?;
+    }
+    if started || numbers.is_empty() {
+        if !started {
+            out.write_all(&[1])?;
+        }
+        out.write_all(&[TEXT_END])?;
+    } else {
+        out.write_all(&[0])?;
     }
     out.flush()
+}
+
+/// The text of one page; `None` when it cannot be read.
+fn page_text(document: &pdf_extract::Document, number: u32) -> Option<String> {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut text = String::new();
+        let mut output = pdf_extract::PlainTextOutput::new(&mut text);
+        pdf_extract::output_doc_page(document, &mut output, number)
+            .ok()
+            .map(|()| text)
+    }))
+    .ok()
+    .flatten()
 }
 
 /// Up to `limit` frames in page order, each a page number, a length and a JPEG embedded in the
@@ -191,13 +243,7 @@ fn write_scan(bytes: &[u8], limit: usize, out: &mut dyn Write) -> std::io::Resul
 /// Whether text can be extracted from a page (numbered from 1). The extractor panics on some
 /// malformed pages; those count as having none.
 fn has_text(document: &pdf_extract::Document, number: u32) -> bool {
-    std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let mut text = String::new();
-        let mut output = pdf_extract::PlainTextOutput::new(&mut text);
-        pdf_extract::output_doc_page(document, &mut output, number).is_ok()
-            && !text.trim().is_empty()
-    }))
-    .unwrap_or(false)
+    page_text(document, number).is_some_and(|text| !text.trim().is_empty())
 }
 
 /// Up to `limit` JPEG images of one page. Images in other encodings are left to the drawing.
@@ -225,7 +271,7 @@ fn jpeg_images<'a>(
 /// The text and page count of a PDF, as `write_text` sends them.
 pub(crate) fn read_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
     let arguments = [TEXT_ARGUMENT.to_string()];
-    let Ok((output, _)) = exchange(&arguments, bytes, TEXT_BYTES + 5, write_text) else {
+    let Ok((output, in_time)) = exchange(&arguments, bytes, TEXT_BYTES + 6, write_text) else {
         return (None, None);
     };
     let Some((pages, rest)) = output.split_first_chunk::<4>() else {
@@ -233,7 +279,23 @@ pub(crate) fn read_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
     };
     let pages = u32::from_le_bytes(*pages);
     let text = match rest.split_first() {
-        Some((1, text)) => Some(String::from_utf8_lossy(text).into_owned()),
+        Some((1, sent)) => match sent.split_last() {
+            Some((&TEXT_END, text)) => Some(String::from_utf8_lossy(text).into_owned()),
+            // Cut short: what was read is kept and the reader is told. Nothing but blank
+            // pages is not a PDF without text.
+            _ => {
+                let mut text = String::from_utf8_lossy(sent).into_owned();
+                let why = if in_time {
+                    "a later page could not be read".to_string()
+                } else {
+                    format!("reading took longer than {} seconds", TIME_LIMIT.as_secs())
+                };
+                (!text.trim().is_empty()).then(|| {
+                    text.push_str(&format!("\n[The text stops here: {why}.]"));
+                    text
+                })
+            }
+        },
         _ => None,
     };
     (text, (pages != u32::MAX).then_some(pages as usize))

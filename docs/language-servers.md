@@ -60,6 +60,8 @@ Build files (`build.rs`, Cargo manifests and configuration, `rust-analyzer.toml`
 difference that is not your own save pauses the project's servers, across restarts, until
 `lang.resume`. It is checked before anything is sent to a server and after an agent's command; an
 agent's file tool writing one stops the servers before the write.
+While build code is on, the Rust sources that run during a build count too: a procedural macro
+package's, and a build script's modules beside it or under `build`.
 
 While an agent's foreground command runs, servers that can execute project code (TypeScript, and
 any with build code on) are suspended, and run again when the last such command ends and the build

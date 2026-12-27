@@ -249,7 +249,9 @@ pub fn parse_hooks_json(
                         .map(|args| args.iter().map(|arg| expand(arg)).collect()),
                     http: None,
                     may_rewrite: false,
-                    timeout: entry.timeout.map_or(DEFAULT_TIMEOUT, Duration::from_secs),
+                    timeout: entry
+                        .timeout
+                        .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(s).min(MAX_TIMEOUT)),
                     cwd: None,
                     origin: origin.to_string(),
                     plugin_env_root: None,

@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 struct Gated {
     ran: Mutex<Vec<String>>,
     answers: Mutex<Vec<(String, SiteAnswer)>>,
+    /// How often a call was judged for a question (`check_live`).
+    judged: AtomicUsize,
 }
 
 fn site_in(arguments: &str) -> String {
@@ -63,6 +65,7 @@ impl ToolProvider for Gated {
     }
 
     fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        self.judged.fetch_add(1, Ordering::SeqCst);
         let check = self.check(name, arguments);
         let site = site_in(arguments);
         let allowed_already = !self.answers.lock().unwrap().is_empty();
@@ -85,6 +88,19 @@ impl ToolProvider for Gated {
                 fresh: name == "web_act" && site_is_shop,
             })
         })
+    }
+
+    fn check_site<'a>(
+        &'a self,
+        _name: &'a str,
+        arguments: &'a str,
+    ) -> ToolFuture<'a, Option<SiteCheck>> {
+        let pattern = site_in(arguments);
+        let verdict = match pattern.as_str() {
+            "blocked.test" => SiteVerdict::Refused("blocked.test is blocked".into()),
+            _ => SiteVerdict::Granted,
+        };
+        Box::pin(async move { Ok((!pattern.is_empty()).then_some(SiteCheck { pattern, verdict })) })
     }
 
     fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
@@ -137,6 +153,18 @@ async fn run(
     attended: bool,
     answer: (PermissionDecision, BrowserSiteChoice),
 ) -> Run {
+    run_with_hooks(name, site, mode, attended, answer, Vec::new()).await
+}
+
+/// [`run`] with these `[[hooks]]` from the user's configuration.
+async fn run_with_hooks(
+    name: &str,
+    site: &str,
+    mode: PermissionMode,
+    attended: bool,
+    answer: (PermissionDecision, BrowserSiteChoice),
+    hooks: Vec<imperium_extensions::ConfiguredHook>,
+) -> Run {
     let bodies = [
         call_body(name, site),
         common::sse(json!({"choices":[{"delta":{"content":"Done."}}]})),
@@ -168,7 +196,22 @@ async fn run(
         ));
     workspace.permissions().set_mode(mode);
     let tools = Arc::new(Gated::default());
+    let extensions = imperium_extensions::load(&imperium_extensions::Sources {
+        config_dir: dir.path().join("config"),
+        project_dir: dir.path().to_path_buf(),
+        plugin_dirs: Vec::new(),
+        user_plugin_dirs: Vec::new(),
+        disabled_plugins: Vec::new(),
+        hooks,
+        server_timeout: Duration::from_secs(5),
+        lazy: true,
+        eager: Vec::new(),
+        downloaded: Vec::new(),
+        allowed: None,
+        skill_gate: imperium_extensions::SkillGate::default(),
+    });
     let session = Session::spawn(SessionConfig {
+        extensions,
         model: Some(common::openai_model("model", base_url)),
         tools: vec![Arc::clone(&tools) as Arc<dyn ToolProvider>],
         max_steps: 5,
@@ -274,6 +317,46 @@ async fn a_batch_judges_each_action_and_stops_at_the_refused_one() {
         !ok && output.contains("blocked.test is blocked"),
         "{output}"
     );
+}
+
+/// What was approved is what the first judgement saw: looking at the site again after the
+/// question does not judge the element again.
+#[tokio::test]
+async fn an_approved_call_is_judged_once() {
+    let run = run(
+        "web_act",
+        "a.test",
+        PermissionMode::Default,
+        true,
+        allow(BrowserSiteChoice::AllowOnce),
+    )
+    .await;
+    assert_eq!(*run.tools.ran.lock().unwrap(), ["a.test"]);
+    assert_eq!(run.tools.judged.load(Ordering::SeqCst), 1);
+}
+
+/// A hook names the tool an action is, so putting the action in a batch does not pass it.
+#[tokio::test]
+async fn a_hook_on_the_action_judges_it_inside_a_batch() {
+    let hook = imperium_extensions::ConfiguredHook {
+        event: "tool.before".into(),
+        matcher: "web_act".into(),
+        command: "exit 2".into(),
+        url: None,
+        headers: Default::default(),
+        timeout_s: Some(30),
+    };
+    let run = run_with_hooks(
+        "web_batch",
+        "",
+        PermissionMode::Default,
+        true,
+        allow(BrowserSiteChoice::AllowOnce),
+        vec![hook],
+    )
+    .await;
+    assert!(run.tools.ran.lock().unwrap().is_empty());
+    assert!(!run.finished[0].0, "{}", run.finished[0].1);
 }
 
 /// A scripted model following a page's "buy now" instruction stops at the question, in full

@@ -330,3 +330,31 @@ fn a_form_that_draws_itself_ends_only_the_reading_child() {
     assert!(text.is_none_or(|text| text.trim().is_empty()));
     assert!(started.elapsed() < TIME_LIMIT * 3);
 }
+
+#[test]
+fn the_text_of_earlier_pages_is_kept_when_a_later_one_never_ends() {
+    helper();
+    let bytes = pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+           /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_vec(),
+        stream("", b"BT /F1 12 Tf 10 50 Td (Some words) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 7 0 R \
+           /Resources << /XObject << /F 8 0 R >> >> >>"
+            .to_vec(),
+        stream("", b"/F Do"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
+             /Resources << /XObject << /F 8 0 R >> >>",
+            b"/F Do",
+        ),
+    ]);
+    let (text, pages) = pdf_text(&bytes);
+    assert_eq!(pages, Some(2));
+    let text = text.expect("the first page's text");
+    assert!(text.contains("Some words"), "{text}");
+    assert!(text.contains("The text stops here"), "{text}");
+}

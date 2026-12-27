@@ -1566,12 +1566,17 @@ impl Launcher {
                     .map(str::trim)
                     .filter(|reason| !reason.is_empty());
                 if initiative {
+                    // A review's own session is judged by the review; a follow-up is the chat's.
+                    let chat = (!review)
+                        .then(|| self.agent.get().map(|chat| chat.id().to_string()))
+                        .flatten();
                     ticket = Some(crate::initiative::permit_start(
                         &daemon,
                         &env,
                         &definition,
                         request.reason,
                         request.source,
+                        chat.as_deref(),
                     )?);
                     brief = crate::initiative::with_source(&brief, request.source);
                     // The agent does not choose the model of work it starts on its own: it

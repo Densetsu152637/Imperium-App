@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use imperium_lsp::exec_files;
 use imperium_protocol::methods::*;
 use imperium_tools::ProjectHook;
 
@@ -110,12 +109,15 @@ fn unpark(state: &Arc<DaemonState>, root: &Path) {
 }
 
 fn pause(state: &DaemonState, root: &Path, reason: &str, files: Vec<String>) {
-    halt(state, |key| key.0 == root);
     let paused = guard::Paused {
         reason: reason.to_owned(),
         files,
     };
-    if guard::pause(&data(state), root, paused.clone()).is_ok() {
+    // On record before the halt: a server that finishes starting meanwhile is either seen by
+    // the halt or finds the pause when it checks again.
+    let kept = guard::pause(&data(state), root, paused.clone()).is_ok();
+    halt(state, |key| key.0 == root);
+    if kept {
         notify(LANG_PAUSED, &shown(root, paused));
     }
 }
@@ -249,7 +251,7 @@ impl ProjectHook for Hook {
         roots.dedup();
         for root in roots {
             if let Ok(relative) = path.strip_prefix(&root)
-                && exec_files::affects_build(relative)
+                && guard::runs(&data(&state), &root, relative)
             {
                 let file = relative.to_string_lossy().replace('\\', "/");
                 pause(

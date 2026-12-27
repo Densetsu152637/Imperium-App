@@ -1125,6 +1125,9 @@ impl BrowserTools {
 
     async fn run_download(&self, arguments: &str) -> Result<String, String> {
         let setup = &self.setup;
+        // An "allow once" answered for this file is not an allowance to browse the site: it
+        // goes with this call, however the call ends.
+        let _once = SpendOnce(Arc::clone(&setup.once_next));
         if setup.takeover.user_driving() {
             return Err(USER_DRIVING.into());
         }
@@ -1307,6 +1310,15 @@ pub(crate) fn size_label(bytes: u64) -> String {
     }
 }
 
+/// Drops the pending "allow once" when the call it was answered for is over.
+struct SpendOnce(Arc<Mutex<Option<String>>>);
+
+impl Drop for SpendOnce {
+    fn drop(&mut self) {
+        lock(&self.0).take();
+    }
+}
+
 impl ToolProvider for BrowserTools {
     fn site_gated(&self, name: &str) -> bool {
         self.setup.sites.is_some() && name.starts_with("browser_")
@@ -1314,6 +1326,9 @@ impl ToolProvider for BrowserTools {
 
     fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
         Box::pin(async move {
+            // This judges a new call: an answer left by one that never ran is not its answer.
+            // The judgement after the question is `check_site`, which keeps it.
+            lock(&self.setup.once_next).take();
             let mut check = self.check(name, arguments)?;
             let fresh = if is_input(name) {
                 self.judge_input(name, arguments, &mut check).await?
@@ -2064,6 +2079,29 @@ mod site_tests {
         assert_eq!(verdict("t2", "https://a.test/x"), SiteVerdict::Ask);
         assert_eq!(verdict("t1", "https://b.test/"), SiteVerdict::Ask);
         assert_eq!(verdict("t1", "https://a.test/x"), SiteVerdict::Ask);
+    }
+
+    #[tokio::test]
+    async fn allow_once_for_a_download_ends_with_the_download() {
+        let dir = std::env::temp_dir().join(format!("imp-once-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(SiteStore::new(dir.join("browser-sites.json")));
+        let setup = BrowserSetup::private("chrome".into(), "profile".into(), true)
+            .with_sites(store, Vec::new());
+        let tools = BrowserTools {
+            web: Web::new(None),
+            setup,
+            allow_domains: Vec::new(),
+            downloads: None,
+        };
+        tools.site_answered("a.test", SiteAnswer::AllowOnce);
+        // The download may fail; the answer is spent either way.
+        let _ = tools.run_download(r#"{"url":"https://a.test/f"}"#).await;
+        let verdict = tools
+            .judge_site(None, "https://a.test/", false)
+            .unwrap()
+            .verdict;
+        assert_eq!(verdict, SiteVerdict::Ask);
     }
 }
 

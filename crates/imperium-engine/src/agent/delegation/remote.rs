@@ -210,6 +210,7 @@ impl Agent {
             .agents
             .save_conversation(&self.id, &checkpoint(&brief, &name, &calls));
         let mut reported = 0_usize;
+        let mut refusals = 0_usize;
         loop {
             let event = {
                 let next = task.next();
@@ -257,6 +258,16 @@ impl Agent {
                 } => {
                     let allow = match refused {
                         Some(why) => {
+                            // Each refusal is written down, so a worker that keeps asking
+                            // loses the task, which also tells it to stop.
+                            refusals += 1;
+                            if refusals + reported.min(MAX_REPORTED_CALLS) > MAX_REPORTED_CALLS {
+                                self.shared.agents.end_pool_task(&self.id);
+                                return Err(format!(
+                                    "the pool worker {name} failed the task: it sent too many \
+                                     requests"
+                                ));
+                            }
                             self.emit(SessionEvent::Notice {
                                 message: format!(
                                     "a request of the pool worker {name} was denied: {why}"

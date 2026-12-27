@@ -155,12 +155,10 @@ struct Scenario {
     access: &'static str,
     /// The weak model is a local one, served by a fake runtime.
     weak_local: bool,
-<<<<<<< ours
     /// The weak model's calls were placed on a pool worker that does not count as local.
-=======
-    /// The weak model is a local one placed on a paired worker: its row says `local = false`.
->>>>>>> theirs
     weak_pooled: bool,
+    /// The weak model is a local one placed on a paired worker: its row says `local = false`.
+    weak_pool_local: bool,
     gate: Gate,
     /// The session runs an initiative turn.
     initiative: bool,
@@ -196,11 +194,10 @@ async fn run(scenario: Scenario) -> (usize, usize, Vec<String>) {
         let mut model = model(spec, endpoint);
         model.local = local;
         if scenario.weak_pooled && id == "weak" {
-<<<<<<< ours
             model.kind = "pool".into();
-=======
+        }
+        if scenario.weak_pool_local && id == "weak" {
             model.kind = "pool-local".into();
->>>>>>> theirs
         }
         CatalogModel {
             id: id.into(),

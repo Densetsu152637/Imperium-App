@@ -151,3 +151,25 @@ mod tests {
         assert!(policy.unattended_turn());
     }
 }
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_scheduled_delivery_is_marked_as_a_turn_nobody_typed() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        let state = DaemonState::new(paths, imperium_config::Settings::default(), None);
+        let (session, _events) = state
+            .create_session(&project.path().display().to_string(), None)
+            .unwrap();
+        // Held, so that the message is still waiting when it is looked at.
+        session.stop();
+        state.send_unattended(&session, "go".into(), "schedule:x");
+        let queued = session.queue(None).unwrap();
+        assert_eq!(queued.len(), 1);
+        assert!(imperium_engine::is_daemon_turn(&queued[0].id));
+    }
+}

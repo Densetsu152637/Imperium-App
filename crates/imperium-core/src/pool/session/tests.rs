@@ -331,3 +331,28 @@ async fn a_task_cancelled_while_it_was_prepared_does_not_start() {
     assert!(replies.try_recv().is_err(), "no event was sent");
     drop(preparing);
 }
+
+#[test]
+fn tasks_being_prepared_count_towards_the_most_it_takes() {
+    let sessions = Arc::new(Sessions::default());
+    let (out, _replies) = mpsc::unbounded_channel();
+    let attach = Attach {
+        id: 1,
+        out,
+        heard: Arc::new(Mutex::new(Instant::now())),
+    };
+    // All noted first, as their frames arrive before any of them is looked at.
+    let preparing: Vec<_> = (0..MAX_TASKS + 5)
+        .map(|n| sessions.prepare("peer", &n.to_string(), 1))
+        .collect();
+    let taken = (0..preparing.len())
+        .filter(|n| {
+            let start = PoolSessionStart {
+                task_id: n.to_string(),
+                ..PoolSessionStart::default()
+            };
+            sessions.reattach("peer", &start, &attach) == Ok(false)
+        })
+        .count();
+    assert_eq!(taken, MAX_TASKS);
+}
