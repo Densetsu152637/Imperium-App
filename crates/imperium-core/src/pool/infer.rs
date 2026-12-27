@@ -22,9 +22,16 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use super::availability;
 use super::requests::{CANCEL, PART, REPLY, Requester};
 use super::{Pool, lock};
 use crate::DaemonState;
+
+/// Starts the reply of a worker whose user is using it; the sender then runs the call itself.
+const IN_USE: &str = "this computer takes no pool work now: ";
+
+/// How often a running call looks whether the user wants the computer back.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// Most requests one channel may have arriving or running at once.
 const MAX_HELD: usize = 32;
@@ -287,13 +294,33 @@ async fn run_offered(
     }
     let call: Call = serde_json::from_value(infer.request)
         .map_err(|_| "the request cannot be read".to_string())?;
-    run_local(&daemon, &infer.model, &call, "pool", move |delta| {
+    // Each model call is a step: none starts while the user wants the computer.
+    if let Some(why) = availability::yields(&daemon) {
+        return Err(format!("{IN_USE}{why}"));
+    }
+    let running = run_local(&daemon, &infer.model, &call, "pool", move |delta| {
         let _ = deltas.send(match delta {
             StreamDelta::Text(text) => (false, text.to_string()),
             StreamDelta::Thinking(text) => (true, text.to_string()),
         });
-    })
-    .await
+    });
+    let wanted = async {
+        loop {
+            tokio::time::sleep(LOOK_EVERY).await;
+            if let Some(why) = availability::yields(&daemon) {
+                break why;
+            }
+        }
+    };
+    let why = tokio::select! {
+        done = running => return done,
+        why = wanted => why,
+    };
+    // The call is dropped by now. The model goes too, unless something else is using it.
+    if let Some(local) = daemon.local_runtime() {
+        let _ = local.supervisor.unload(&infer.model).await;
+    }
+    Err(format!("{IN_USE}{why}"))
 }
 
 /// One call on a local model of this computer, at background priority.
@@ -397,7 +424,12 @@ async fn ask(
         } else if let Some(error) = text("error") {
             let error = super::plain(error, 400);
             pending.finished();
-            return Err(Failed::Refused(error));
+            // A worker in use is as good as lost for this call.
+            return Err(if error.starts_with(IN_USE) {
+                Failed::Lost
+            } else {
+                Failed::Refused(error)
+            });
         } else {
             let done = reply.get("done").cloned().unwrap_or_default();
             pending.finished();
@@ -468,7 +500,7 @@ impl ChatClient for PoolClient {
                         failed("it was lost and no local model can take over".into())
                     })?;
                     on_delta(StreamDelta::Thinking(
-                        "\n(The pool worker was lost; this computer's model takes over.)\n",
+                        "\n(The pool worker was lost or is in use; this computer's model takes over.)\n",
                     ));
                     run_local(&daemon, &model, &call, "pool-fallback", on_delta)
                         .await
@@ -504,6 +536,7 @@ pub(crate) fn register(clients: &mut ChatClients, daemon: &Arc<DaemonState>) {
         return;
     };
     let pool = Arc::downgrade(&pool);
+    clients.set_placer(Arc::new(super::placement::Placer::new(pool.clone())));
     for kind in ["pool", "pool-local"] {
         let pool = pool.clone();
         clients.register(kind, move |_http, endpoint| {
