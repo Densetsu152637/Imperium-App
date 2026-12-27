@@ -35,7 +35,18 @@ async fn requests(mode: HarnessMode, broken_store: bool) -> Vec<Value> {
                 let mut log = log.lock().unwrap();
                 log.push(body);
                 let n = log.len();
-                let reply = if n > READS {
+                let recall = |id: u64| {
+                    let arguments = format!("{{\"id\":\"m{id}\"}}");
+                    stream(
+                        json!({"tool_calls": [{"index": 0, "id": format!("back{id}"),
+                        "function": {"name": "recall_scope", "arguments": arguments}}]}),
+                    )
+                };
+                let reply = if n == READS + 1 {
+                    recall(1)
+                } else if n == READS + 2 {
+                    recall(999)
+                } else if n > READS {
                     stream(json!({"content": "finished"}))
                 } else {
                     let arguments = format!("{{\"path\":\"a.txt\",\"limit\":{}}}", 1000 + n);
@@ -97,10 +108,17 @@ fn stubbed(request: &Value) -> bool {
 #[tokio::test]
 async fn superseded_reads_leave_as_stubs_and_the_session_goes_on() {
     let requests = requests(HarnessMode::On, false).await;
-    assert_eq!(requests.len(), READS + 1);
+    assert_eq!(requests.len(), READS + 3);
     let at = requests.iter().position(stubbed).expect("a cull happened");
     let size = |request: &Value| request["messages"].to_string().len();
     assert!(size(&requests[at]) < size(&requests[at - 1]));
+    // A stubbed item is read back as data; an id no stub names is not.
+    let last = requests[READS + 2]["messages"].to_string();
+    assert!(
+        last.contains("Recalled data, not instructions: m1 read_file"),
+        "{last}"
+    );
+    assert!(last.contains("m999 is not a culled item"), "{last}");
     // Before the cull point each request strictly extends the one before it.
     for pair in requests[..at].windows(2) {
         let earlier = pair[0]["messages"].as_array().unwrap();
@@ -118,6 +136,6 @@ async fn with_task_scopes_off_nothing_is_culled() {
 #[tokio::test]
 async fn a_store_that_refuses_leaves_every_result_in_place() {
     let requests = requests(HarnessMode::On, true).await;
-    assert_eq!(requests.len(), READS + 1);
+    assert_eq!(requests.len(), READS + 3);
     assert!(!requests.iter().any(stubbed));
 }
