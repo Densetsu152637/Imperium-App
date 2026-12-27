@@ -198,6 +198,8 @@ pub(crate) struct Pending {
 pub(crate) struct Runs {
     records: Mutex<HashMap<String, Arc<Mutex<Record>>>>,
     queue: Mutex<VecDeque<Pending>>,
+    /// Held over a whole resume, so two requests for one run do not both pass its checks.
+    resuming: Mutex<()>,
 }
 
 impl std::fmt::Debug for Runs {
@@ -377,19 +379,52 @@ impl DaemonState {
             self.mark_workflow(&id, WorkflowStatus::Running);
             // Its wall time starts now, not when it was asked for.
             next.guard.start();
-            if next.resume {
-                let _runtime = next.runtime.enter();
-                resume::continue_children(&next.session);
+            // The journal counts from the same moment, so a later resume is not charged for the
+            // time spent in the queue.
+            if !next.resume {
+                self.journal_update(&id, |header| {
+                    header.started_ms = imperium_api::time::unix_ms();
+                });
             }
-            next.runtime.spawn(watch(
-                Arc::clone(&state),
-                Arc::clone(&next.session),
-                next.events,
-                next.guard,
-            ));
-            if next.session.send(next.args).is_err() {
-                self.end_workflow(&next.session, WorkflowStatus::Failed);
+            let runtime = next.runtime.clone();
+            if next.session.is_ready() {
+                let _runtime = runtime.enter();
+                state.begin_workflow(next);
+                continue;
             }
+            // A session still starting (a run resumed with the daemon) has not yet marked the
+            // children the restart cut off, and reports the turn it cut off: both come first.
+            let state = Arc::clone(&state);
+            runtime.spawn(async move {
+                let mut next = next;
+                if !next.session.ready().await {
+                    state.journal_detach(next.session.id());
+                    state.end_workflow(&next.session, WorkflowStatus::Stopped);
+                } else if !next.guard.halted() {
+                    next.events = next.session.subscribe();
+                    if next.session.is_stopped() {
+                        next.session.resume_work();
+                    }
+                    state.begin_workflow(next);
+                }
+            });
+        }
+    }
+
+    /// Takes up the run's children, watches it and sends it its arguments. On a runtime, and
+    /// only for a session that has started.
+    fn begin_workflow(self: &Arc<Self>, next: Pending) {
+        if next.resume {
+            resume::continue_children(&next.session);
+        }
+        next.runtime.spawn(watch(
+            Arc::clone(self),
+            Arc::clone(&next.session),
+            next.events,
+            next.guard,
+        ));
+        if next.session.send(next.args).is_err() {
+            self.end_workflow(&next.session, WorkflowStatus::Failed);
         }
     }
 
@@ -469,7 +504,7 @@ impl DaemonState {
             WorkflowStatus::Stopped
         } else {
             lock(&self.workflow_runs.queue).retain(|pending| pending.session.id() != id);
-            session.cancel_workflow();
+            session.cancel_workflow(status == WorkflowStatus::Stopped);
             status
         };
         for agent in agents {

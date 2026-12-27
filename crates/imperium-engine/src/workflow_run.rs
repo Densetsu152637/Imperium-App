@@ -179,6 +179,19 @@ impl WorkflowGuard {
 
     /// Counts one agent start, or says which cap refuses it.
     pub fn admit(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
+        let slot = self.admit_continued()?;
+        let max = self.max_agents;
+        self.started
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .map_err(|_| format!("the workflow run has started its {max} agents"))?;
+        Ok(slot)
+    }
+
+    /// Takes a place among the agents at once for one that was counted as a start already (a
+    /// child of a resumed run): every cap holds but the one on starts.
+    pub(crate) fn admit_continued(self: &Arc<Self>) -> Result<WorkflowSlot, String> {
         if let Some(why) = self.refusal() {
             return Err(why);
         }
@@ -188,14 +201,7 @@ impl WorkflowGuard {
                 (n < limit).then_some(n + 1)
             })
             .map_err(|_| format!("the workflow run already has {limit} agents running at once"))?;
-        let slot = WorkflowSlot(Arc::clone(self));
-        let max = self.max_agents;
-        self.started
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < max).then_some(n + 1)
-            })
-            .map_err(|_| format!("the workflow run has started its {max} agents"))?;
-        Ok(slot)
+        Ok(WorkflowSlot(Arc::clone(self)))
     }
 
     /// Adds a model call's tokens; true once the budget is used up.
@@ -273,6 +279,15 @@ mod tests {
         let _c = g.admit().unwrap();
         drop(_c);
         assert!(g.admit().unwrap_err().contains("started its 3"));
+    }
+
+    #[test]
+    fn a_resumed_child_takes_no_second_start() {
+        let g = guard(8, 1, 100, 60);
+        g.restore(0, 1);
+        let _child = g.admit_continued().unwrap();
+        assert!(g.admit().unwrap_err().contains("started its 1"));
+        assert_eq!(g.used().1, 1);
     }
 
     #[test]

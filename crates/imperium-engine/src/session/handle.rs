@@ -547,13 +547,17 @@ impl Session {
 
     /// Stops a workflow run for good: no agent starts after this, and every agent of the
     /// session is cancelled, whatever it does or waits for. Unlike [`Self::stop`], nothing of
-    /// them goes on later.
-    pub fn cancel_workflow(&self) {
+    /// them goes on later. With `resumable` (a run the user may resume from its journal) the
+    /// subagents cut off are marked interrupted, so the resumed run takes them up again.
+    pub fn cancel_workflow(&self, resumable: bool) {
         if let Some(run) = self.controls.workflow.get() {
             run.halt();
         }
         self.stop_for(StopCause::User);
-        self.abandon_subagents("Cancelled: the workflow run was stopped.");
+        let cut = self.abandon_subagents("Cancelled: the workflow run was stopped.");
+        if resumable {
+            self.agents.mark_interrupted(&cut);
+        }
     }
 
     /// Ends what a completed workflow run left running: no agent starts after this and every
@@ -565,9 +569,11 @@ impl Session {
         self.abandon_subagents("Cancelled: the workflow run ended.");
     }
 
-    fn abandon_subagents(&self, report: &str) {
+    /// Ends every subagent still working, and returns their ids.
+    fn abandon_subagents(&self, report: &str) -> Vec<String> {
+        let mut cut = Vec::new();
         let Some(shared) = self.shared.0.get() else {
-            return;
+            return cut;
         };
         for agent in self.agents.list() {
             if agent.agent_id == imperium_protocol::session::ROOT_AGENT
@@ -588,7 +594,9 @@ impl Session {
                 },
             );
             shared.controls.abandon(&agent.agent_id);
+            cut.push(agent.agent_id);
         }
+        cut
     }
 
     /// Released when a person says to run the session now, whatever the load.
@@ -1182,6 +1190,24 @@ impl Session {
         Ok(model)
     }
 
+    /// Whether the session has started: its conversation is restored and the subagents a
+    /// restart cut off are marked interrupted.
+    pub fn is_ready(&self) -> bool {
+        *self.controls.ready_signal().borrow()
+    }
+
+    /// Waits until the session has started (see [`Self::is_ready`]); `false` when it ended
+    /// without.
+    pub async fn ready(&self) -> bool {
+        let mut ready = self.controls.ready_signal();
+        let mut over = self.controls.over_signal();
+        tokio::select! {
+            biased;
+            started = ready.wait_for(|&started| started) => started.is_ok(),
+            _ = over.wait_for(|&over| over) => false,
+        }
+    }
+
     /// Takes up a child the daemon stopped under, for a resumed workflow run: it counts
     /// against the run's `limit`, and its report is the root's to collect.
     pub fn continue_agent(&self, agent_id: &str, text: String) -> Result<(), String> {
@@ -1191,7 +1217,7 @@ impl Session {
             .get()
             .ok_or("the session is still starting; try again in a moment")?;
         let slot = match shared.controls.workflow.get() {
-            Some(run) => Some(run.admit()?),
+            Some(run) => Some(run.admit_continued()?),
             None => None,
         };
         let (handle, _) =

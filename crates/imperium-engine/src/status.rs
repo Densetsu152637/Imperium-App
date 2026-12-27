@@ -105,6 +105,8 @@ pub(crate) struct Controls {
     stops: Mutex<(u64, StopCause)>,
     /// Whether the session's own task has ended: a stop still set then is never lifted.
     over: watch::Sender<bool>,
+    /// Set once the session has started (see `Session::ready`).
+    ready: watch::Sender<bool>,
     /// Agents that wait for the resume of a stopped session that is over.
     abandoned: watch::Sender<HashSet<String>>,
     /// Who the session's turns are for. Only the daemon sets it; it never changes the
@@ -168,6 +170,7 @@ impl Controls {
             stop: watch::Sender::new(false),
             stops: Mutex::default(),
             over: watch::Sender::new(false),
+            ready: watch::Sender::new(false),
             abandoned: watch::Sender::default(),
             turn_priority: Default::default(),
             always_unattended: Default::default(),
@@ -334,6 +337,14 @@ impl Controls {
 
     pub(crate) fn stop_signal(&self) -> watch::Receiver<bool> {
         self.stop.subscribe()
+    }
+
+    pub(crate) fn set_ready(&self) {
+        self.ready.send_replace(true);
+    }
+
+    pub(crate) fn ready_signal(&self) -> watch::Receiver<bool> {
+        self.ready.subscribe()
     }
 
     /// The session's own task has ended: nobody can resume the session any more.
