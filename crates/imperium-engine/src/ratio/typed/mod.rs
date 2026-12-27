@@ -100,7 +100,7 @@ fn invalid(message: impl Into<String>) -> HostError {
 }
 
 /// JSON as a value: an object is a record, a list a list.
-fn value_of(json: &Json) -> Result<Value, HostError> {
+pub(super) fn value_of(json: &Json) -> Result<Value, HostError> {
     let large = |fault| invalid(format!("the result is too large to return ({fault:?})"));
     Ok(match json {
         Json::Null => Value::none(),
@@ -478,7 +478,7 @@ impl RatioHost {
         })
     }
 
-    fn enum_value(
+    pub(super) fn enum_value(
         &self,
         name: &str,
         variant: &str,

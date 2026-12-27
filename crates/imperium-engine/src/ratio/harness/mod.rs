@@ -223,6 +223,8 @@ pub(crate) struct AgentSide {
     pub(crate) classes: crate::ratio::ClassTable,
     /// Whether commands run in a throwaway sandbox.
     pub(crate) throwaway_commands: bool,
+    /// The caps of a workflow run, which takes the program's phase and log lines.
+    pub(crate) workflow: Option<std::sync::Arc<crate::workflow_run::WorkflowGuard>>,
     /// Whether the session has hooks.
     pub(crate) hooked: bool,
 }

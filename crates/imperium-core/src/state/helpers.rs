@@ -41,7 +41,7 @@ pub(super) fn bundled_packs() -> Vec<PathBuf> {
 /// The bundled default workflow pack: `policy/imperium-doctrine` in the app's resource
 /// folder, beside the daemon (or one level up, as archives lay it out), or in the source tree for
 /// development builds.
-pub(super) fn bundled_pack() -> Option<PathBuf> {
+pub(crate) fn bundled_pack() -> Option<PathBuf> {
     let mut candidates = bundled_dirs("policy/imperium-doctrine");
     candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policy/imperium-doctrine"));
     candidates

@@ -85,6 +85,7 @@ mod replay;
 mod requests;
 mod resend;
 mod store;
+mod subagents;
 mod thinking;
 mod turn;
 mod typed;
@@ -270,6 +271,8 @@ pub struct HostConfig {
     /// Whether the session's commands run in a throwaway sandbox: a headless run's
     /// `eval.run_tests` runs nowhere else.
     pub throwaway_commands: bool,
+    /// Set in a workflow run: where `session.emit("workflow", ...)` goes.
+    pub workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     /// Whether the session has hooks, which may rewrite a call after the host classed it.
     pub hooked: bool,
     /// The testing host that answers a suite run's `eval.task` and `eval.fixture`: a task's
@@ -337,6 +340,7 @@ impl HostConfig {
             queued: None,
             session: None,
             throwaway_commands: false,
+            workflow: None,
             hooked: false,
             suite_task: None,
         }
@@ -390,6 +394,8 @@ pub struct RatioHost {
     stopped: Arc<AtomicBool>,
     /// Numbers a program's own calls (`ratio-<n>`).
     calls: AtomicU64,
+    /// The subagents the program started, by task id.
+    subagents: Mutex<std::collections::BTreeMap<String, subagents::SubagentTask>>,
     redact_key: [u8; 32],
     tool_specs: Vec<imperium_api::ToolSpec>,
     context_accounting: Option<ContextAccounting>,
@@ -417,6 +423,7 @@ pub struct RatioHost {
     throwaway_commands: bool,
     hooked: bool,
     suite_task: Option<Arc<::ratio::interp::testing::TestingHost>>,
+    workflow: Option<Arc<crate::workflow_run::WorkflowGuard>>,
     /// The artefacts this turn stored: how many, and their characters.
     stored: Mutex<(usize, usize)>,
 }
@@ -572,6 +579,7 @@ impl RatioHost {
             classes: config.classes,
             stopped: Arc::new(AtomicBool::new(false)),
             calls: AtomicU64::new(0),
+            subagents: Mutex::default(),
             redact_key: config.redact_key.unwrap_or_else(fresh_seed),
             tool_specs: config.tool_specs,
             context_accounting: config.context_accounting,
@@ -593,6 +601,7 @@ impl RatioHost {
             turn_input: Mutex::new(None),
             session: config.session,
             throwaway_commands: config.throwaway_commands,
+            workflow: config.workflow,
             hooked: config.hooked,
             suite_task: config.suite_task,
             stored: Mutex::new((0, 0)),

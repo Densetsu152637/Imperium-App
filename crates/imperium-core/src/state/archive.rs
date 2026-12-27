@@ -197,7 +197,7 @@ impl DaemonState {
                     .and_then(|env| self.environments().get(env))
                     .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions)),
             kind: marks.kind,
-            workflow: marks.workflow,
+            workflow: self.workflow_runs.shown(id, marks.workflow),
             imported_from: marks.imported_from,
             away: marks.away,
         };

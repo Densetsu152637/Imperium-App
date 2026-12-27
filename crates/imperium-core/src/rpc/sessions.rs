@@ -1648,6 +1648,15 @@ impl Connection {
             self.state.release_run_now(&session);
         }
         let attachments = crate::attachments::verify(&self.state, &session, &params.attachments)?;
+        if !steering
+            && self.may_trigger_workflow(&params)
+            && let Some(offer) = self.state.workflow_offer(&params.session_id, &params.text)
+        {
+            let id = session
+                .send_with_offer(params.text, attachments, offer)
+                .map_err(|_| queue_error(QueueError::Closed))?;
+            return Ok(SessionSendResult { id });
+        }
         let id = session
             .send_with_attachments(
                 params.text,
@@ -1661,6 +1670,19 @@ impl Connection {
             )
             .map_err(queue_error)?;
         Ok(SessionSendResult { id })
+    }
+
+    /// Whether this message's words may offer a workflow run: a person typed it, to the root
+    /// agent, and the caller is that person (their own client or a paired device). An agent's
+    /// process fails the second test whatever it claims; `mcp-serve`, a mod, a schedule and an
+    /// agent's message never set `typed`.
+    pub(super) fn may_trigger_workflow(&self, params: &SessionSendParams) -> bool {
+        params.typed
+            && params
+                .agent_id
+                .as_deref()
+                .is_none_or(|id| id == imperium_protocol::session::ROOT_AGENT)
+            && self.user_or_phone(true, "start a workflow run").is_ok()
     }
 
     pub(super) fn session(&self, id: &str) -> Result<Arc<Session>, ErrorObject> {

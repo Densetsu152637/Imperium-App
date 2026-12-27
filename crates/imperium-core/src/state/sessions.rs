@@ -835,7 +835,7 @@ impl DaemonState {
             .store(branches, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub(super) fn meta_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn meta_path(&self, id: &str) -> PathBuf {
         self.paths
             .data_dir()
             .join("sessions")
@@ -962,7 +962,9 @@ impl DaemonState {
             read_only: placement.read_only,
             started_by: placement.started_by,
             kind: placement.marks.kind,
-            workflow: placement.marks.workflow,
+            workflow: self
+                .workflow_runs
+                .shown(session.id(), placement.marks.workflow),
             imported_from: placement.marks.imported_from,
             away: placement.marks.away,
             pull_request_url: self.pr_monitor.url_of(session.id()),

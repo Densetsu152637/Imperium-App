@@ -240,6 +240,9 @@ impl Agent {
         if self.can_delegate && self.shared.launcher.is_some() {
             tools.push(start_session_spec());
         }
+        if self.offers_workflow() {
+            tools.push(run_workflow_spec());
+        }
         if profile.allows_provider_tools() {
             for provider in self.providers(ToolGroup::Builtin) {
                 tools.extend(provider.specs());
@@ -642,6 +645,29 @@ impl Agent {
             self.emit(SessionEvent::ContextLoaded { references: loaded });
         }
         Ok(out)
+    }
+
+    /// Starts a workflow run in a turn a user client offered it to.
+    pub(super) async fn run_workflow(&self, arguments: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Args {
+            workflow: String,
+            #[serde(default)]
+            args: serde_json::Value,
+        }
+        let starter = self
+            .workflow_offer
+            .as_ref()
+            .filter(|_| self.offers_workflow())
+            .ok_or(
+                "no run was started: a workflow runs only when your user asks for one in their \
+                 own message",
+            )?;
+        let args: Args = parse(arguments)?;
+        let id = starter(args.workflow, args.args).await?;
+        Ok(format!(
+            "started workflow run {id}; a notice will say when it ends"
+        ))
     }
 
     /// Hands a brief to the daemon as a new session (project agents only).
@@ -1824,6 +1850,7 @@ impl Agent {
         // A subagent this call starts is never wider than the frame it was made in.
         self.dispatch_scope = Some(Arc::clone(&call.scope));
         self.dispatch_ledger = Some(call.ledger.clone());
+        self.ratio_collected = call.agents.then(Vec::new);
         let done = match verdict {
             _ if missing.is_some() => missing.map(|(text, outcome)| crate::ratio::Dispatched {
                 text: self.tool_finished(&tool_call, &name, false, text, None),
@@ -1932,6 +1959,10 @@ impl Agent {
             } else {
                 watch.record(name, arguments, &done.text);
             }
+            if call.agents && done.outcome == crate::ratio::CallOutcome::Ok {
+                done.text = self.ratio_agent_result(name, arguments, &done.text);
+            }
+            self.ratio_collected = None;
             let _ = reply.send(done);
         }
     }
@@ -2472,6 +2503,8 @@ impl Agent {
             {
                 AgentTool::SubmitPlan
             }
+            // Always known, so a call without the offer is refused in so many words.
+            "run_workflow" => AgentTool::RunWorkflow,
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
             {
@@ -2534,6 +2567,7 @@ impl Agent {
             AgentTool::ActivatePlugin => "activate a plugin",
             AgentTool::ContextLoad => "load workflow context",
             AgentTool::StartSession => "start a session",
+            AgentTool::RunWorkflow => "run a workflow",
             AgentTool::MemorySearch => "search memory",
             AgentTool::MemoryRead => "read a memory",
             AgentTool::MemoryRemember => "save a memory",
@@ -2560,6 +2594,7 @@ impl Agent {
         if matches!(
             tool,
             AgentTool::StartSession
+                | AgentTool::RunWorkflow
                 | AgentTool::MemoryRemember
                 | AgentTool::MemoryEdit
                 | AgentTool::MemoryForget
@@ -2644,6 +2679,7 @@ impl Agent {
             AgentTool::ActivatePlugin => self.activate_plugin(arguments).await,
             AgentTool::ContextLoad => self.context_load(arguments),
             AgentTool::StartSession => self.start_session(arguments).await,
+            AgentTool::RunWorkflow => self.run_workflow(arguments).await,
             AgentTool::MemorySearch | AgentTool::MemoryRead => {
                 self.memory_result(call, name, arguments)
             }
@@ -3036,6 +3072,7 @@ pub(super) enum AgentTool {
     MemoryForget,
     ContextLoad,
     StartSession,
+    RunWorkflow,
     ListAgents,
     ResumeAgent,
     KeepAsKnowledge,
@@ -3082,6 +3119,7 @@ impl AgentTool {
             | Self::RunHarness
             | Self::ActivatePlugin
             | Self::StartSession
+            | Self::RunWorkflow
             | Self::MemoryRemember
             | Self::MemoryEdit
             | Self::MemoryForget => CallKind::Other { asks: false },
@@ -3221,6 +3259,7 @@ const FAN_OUT: &[&str] = &[
     "ask_agent",
     "keep_as_knowledge",
     "start_session",
+    "run_workflow",
     ACTIVATE_PLUGIN,
     // They add or remove MCP servers, whose tools the frame never listed.
     "install_extension",

@@ -1077,6 +1077,9 @@ impl DaemonState {
         };
         if let Some(index) = &context {
             super::extensions::with_pack_agents(&mut extensions, index);
+            if settings.ratio.enabled {
+                notices.extend(crate::harnesses::pack::problems(index.packs()));
+            }
         }
         // A named eval root with a workflow pack resolves from the same pack as delegation.
         // Keep the existing explicit agent lookup for evaluations without a workflow pack.

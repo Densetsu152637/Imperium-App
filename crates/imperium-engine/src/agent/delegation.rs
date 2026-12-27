@@ -4,6 +4,7 @@ mod chunks;
 mod controls;
 mod harness;
 mod hooked;
+mod ratio_agents;
 mod report;
 mod resume;
 mod retry;
@@ -81,11 +82,17 @@ impl Agent {
         brief: String,
         task_id: &str,
         retry: Option<Retry>,
+        slot: Option<crate::workflow_run::WorkflowSlot>,
     ) {
         let spawned = json!({"task_id": task_id, "brief": brief, "model": agent.model.spec});
         // Each subagent is its own task, so subagents run in parallel across the runtime's threads.
         let end = Abandonment::of(&agent);
-        let handle = tokio::spawn(end.or(run_escalating(agent, brief, spawned, retry)));
+        let run = end.or(run_escalating(agent, brief, spawned, retry));
+        let handle = tokio::spawn(async move {
+            // A workflow run's agent counts against its cap for as long as it runs.
+            let _slot = slot;
+            run.await
+        });
         self.tasks.insert(task_id.to_string(), handle);
         self.pausable_tasks.insert(task_id.to_string());
     }
@@ -302,3 +309,5 @@ mod label_tests {
         assert_eq!(local_first_window(None, None), None);
     }
 }
+
+pub(crate) use ratio_agents::{report_schema_supported, unmatched_report};

@@ -228,7 +228,7 @@ impl Loop<'_> {
         );
         // From here until the message's turn ends (or is given up on), the message it answers can
         // be told: a message taken off the queue is never out of sight.
-        shared.controls.set_turn_message(Some(message_id));
+        shared.controls.set_turn_message(Some(message_id.clone()));
         root.set_turn_author(user_typed);
         let user_waits = shared
             .inboxes
@@ -242,6 +242,15 @@ impl Loop<'_> {
             message.priority
         };
         shared.controls.set_turn_priority(priority);
+        let offered = shared
+            .controls
+            .workflow_offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&message_id)
+            // Only a message still marked as typed takes its offer.
+            .filter(|_| user_typed);
+        root.set_workflow_offer(None);
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
@@ -293,6 +302,24 @@ impl Loop<'_> {
             }
             return Ok(());
         };
+        // A borderline match is put to the user before the turn's first model call.
+        if let Some(offer) = offered {
+            let agreed = match offer.ask {
+                None => true,
+                Some(question) => match self
+                    .before_turn(root.confirm_workflow(question), &mut handles_open)
+                    .await
+                {
+                    Ok(Some(agreed)) => agreed,
+                    Ok(None) => {
+                        self.cancel_unstarted(&text, &attachments);
+                        return Ok(());
+                    }
+                    Err(()) => return Err("stopped"),
+                },
+            };
+            root.set_workflow_offer(agreed.then_some(offer.starter));
+        }
         shared.observe_in(
             &shared.workspace,
             HookEvent::TurnStart,

@@ -13,6 +13,7 @@ pub mod pack;
 pub mod personality;
 mod refusal;
 mod text;
+pub mod trigger;
 pub mod update;
 
 use std::collections::BTreeSet;

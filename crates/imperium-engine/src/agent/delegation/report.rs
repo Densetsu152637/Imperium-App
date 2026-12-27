@@ -16,7 +16,7 @@ use super::*;
 use crate::agents::ReportTask;
 
 /// What a task whose report never matched its schema fails with.
-const SCHEMA_MISMATCH: &str = "SchemaMismatch";
+pub(super) const SCHEMA_MISMATCH: &str = "SchemaMismatch";
 /// Repairs a task gets when its call does not say, and the most it may ask for (Ratio's limits).
 const DEFAULT_REPAIRS: u32 = 2;
 const MAX_REPAIRS: u32 = 8;
@@ -273,7 +273,7 @@ pub(super) fn mismatched(shared: &Shared, id: &str) -> bool {
 }
 
 /// The report in a `submit_report` call's arguments, or what is wrong with it.
-fn read_report(schema: &Value, arguments: &str) -> Result<Value, String> {
+pub(super) fn read_report(schema: &Value, arguments: &str) -> Result<Value, String> {
     if arguments.len() as u64 > MAX_REPORT_BYTES {
         return Err(format!(
             "the report is {} bytes, over the limit of {} KiB; submit a shorter one",

@@ -1,5 +1,24 @@
 use super::*;
 
+pub(super) fn run_workflow_spec() -> ToolSpec {
+    ToolSpec {
+        name: "run_workflow".into(),
+        description: "Start a workflow run the user asked for, as a linked session under this \
+                      session's authority. Returns its session id at once; its end arrives later \
+                      as a notice. Do not wait for it."
+            .into(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "workflow": {"type": "string", "description": "The workflow package's name."},
+                "args": {"type": "object", "description": "The workflow's arguments."}
+            },
+            "required": ["workflow"],
+            "additionalProperties": false
+        }),
+    }
+}
+
 pub(super) fn start_session_spec() -> ToolSpec {
     ToolSpec {
         name: "start_session".into(),

@@ -327,6 +327,7 @@ impl Agent {
             classes: self.ratio_classes(),
             tool_specs,
             secrecy: self.workspace.permissions().secrecy().cloned(),
+            workflow: self.shared.controls.workflow.get().cloned(),
             throwaway_commands: matches!(
                 self.workspace.sandbox(),
                 imperium_tools::Sandbox::Throwaway(_)

@@ -85,7 +85,7 @@ mod sessions;
 mod titles;
 mod workspaces;
 mod worktree_pane;
-pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, created_at};
+pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, bundled_pack, created_at};
 use helpers::{
     bundled_packs, environment_text, idle_ms, lock_pending, recorded_unattended, same_path,
     sandbox_for, session_attended, summary,
@@ -319,6 +319,8 @@ pub struct DaemonState {
     gh: OnceLock<PathBuf>,
     /// Notifications for every connected client, such as schedule runs.
     announcements: broadcast::Sender<Notification>,
+    /// The workflow runs this daemon started.
+    pub(crate) workflow_runs: crate::workflow_runs::Runs,
     scheduler: OnceLock<Arc<Scheduler>>,
     approvals: Approvals,
     /// The OS confirmation behind a mod's main-window trust: `None` is the operating system's
@@ -543,6 +545,7 @@ impl DaemonState {
             speech: OnceLock::new(),
             gh: OnceLock::new(),
             announcements: broadcast::channel(256).0,
+            workflow_runs: Default::default(),
             scheduler: OnceLock::new(),
             approvals,
             trust_presence: RwLock::new(None),
