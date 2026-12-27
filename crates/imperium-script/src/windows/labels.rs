@@ -167,6 +167,10 @@ pub fn status() -> Result<(), String> {
 /// Labels each folder (made first if it does not exist) and records the outcome for
 /// [`status`]. A failure stays recorded until the daemon restarts, even if a later call
 /// succeeds for other folders.
+///
+/// A folder that kept changing while it was checked is left unmarked. It counts as passed for
+/// this start and is checked again at the next one. The closed access list, not the label, is
+/// what stops the worker.
 pub fn apply(folders: &[PathBuf]) -> Result<Vec<(PathBuf, Labelled)>, String> {
     let result = appcontainer::Closing::current().and_then(|closing| {
         folders

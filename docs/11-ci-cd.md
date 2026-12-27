@@ -168,8 +168,11 @@ its full conditions are in Doctrine's merge evidence rule
 which these pull requests do not start. A check that has already failed on that head blocks the
 merge. A failure reported after the merge is fixed forward or reverted on the train.
 
-Security pull requests and a train's own pull request are not covered: they wait for their hosted
-gates on the exact head.
+A pull request into a release train starts no hosted gates, a security change included. A security
+change therefore enters the train only after an independent review and local proof on its exact
+head; the hosted gates run on the train's own pull request, which does not merge until they are
+read. A security change outside a train targets `experimental` and waits for its own gates on the
+exact head.
 
 The train's pull request also runs **the protocol check**, `bash scripts/check-rust.sh protocol`, a
 step of the `lint` job: it removes `packages/protocol/src/generated`, runs the tests of the

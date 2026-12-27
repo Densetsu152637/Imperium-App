@@ -11,7 +11,7 @@ Fixes #
 
 ## Kind
 
-<!-- Tick one box and delete the other. Release-train policy: a node pull request into `release/<version>` starts no hosted CI, so under `merge_evidence: local-proof` it merges on a verified local-proof receipt plus a converged critic, both on the exact head; a security PR still waits for its hosted gates. The train's own pull request runs the full tests; a push of a release branch starts and publishes nothing. A train PR into the integration branch `experimental` needs the full suite green on the train head (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`). -->
+<!-- Tick one box and delete the other. Release-train policy: a node pull request into `release/<version>` starts no hosted CI, so under `merge_evidence: local-proof` it merges on a verified local-proof receipt plus a converged critic, both on the exact head; a security change enters the train only after an independent review and local proof on its exact head, and a security change outside a train targets `experimental` and waits for its own hosted gates. The hosted gates run on the train's own pull request, which does not merge until they are read. The train's own pull request runs the full tests; a push of a release branch starts and publishes nothing. A train PR into the integration branch `experimental` needs the full suite green on the train head (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`). -->
 
 - [ ] Node PR into the current `release/<version>` train
 - [ ] Train PR into the integration branch `experimental`
@@ -26,7 +26,7 @@ Fixes #
 
 ## Validation
 
-<!-- Release-train policy. Ordinary node PR (no hosted CI starts on it): under `merge_evidence: local-proof` a verified local-proof receipt plus a converged critic on the exact head; an already failed check on that head blocks. Security PR: its hosted gates must be green. Train PR: the full suite (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`) must be green on the train head. List the jobs that ran and their result, or the receipt's head and verification result. -->
+<!-- Release-train policy. Ordinary node PR (no hosted CI starts on it): under `merge_evidence: local-proof` a verified local-proof receipt plus a converged critic on the exact head; an already failed check on that head blocks. Security PR into a train: an independent review and local proof on its exact head (no hosted gate starts). Security PR into `experimental`: its own hosted gates must be green. Train PR: the full suite (`rust`, `web`, `python`, `server` and `deny` in `ci.yml`) must be green on the train head. List the jobs that ran and their result, or the receipt's head and verification result. -->
 
 <!-- Checks not run, and why: name each one and the reason. -->
 
