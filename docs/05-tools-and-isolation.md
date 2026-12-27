@@ -3252,7 +3252,7 @@ so the process and task caps are enforced only with a delegated cgroup (the memo
 imperium sandbox exec [--workspace <dir>] [--network off|on] [--read <path>]... [--env <NAME>]...
                       [--exclude <glob>]... [--include-secret <path>]... [--max-copy-mb <N>]
                       [--disk-mb <N>] [--memory-mb <N>] [--processes <N>] [--timeout-s <N>]
-                      [--backend auto|bwrap] [--apply] -- <program> [<arg>...]
+                      [--backend auto|bwrap|container] [--apply] -- <program> [<arg>...]
 imperium sandbox status [--json]
 ```
 
@@ -3277,6 +3277,24 @@ the copy and never falls back to an unconfined one; see docs/03-agent-engine.md,
 start no process on the host". Every evaluation session works in the copy unless it asked for
 `--sandbox none`; an ordinary session never does, whatever its harness reads from
 `eval.is_headless`.
+
+**Container backend** (Linux and macOS; only with `--backend container`, `auto` never picks it).
+The command runs in `<runtime> run --rm --pull never` with `isolation.container_runtime` and
+`isolation.container_image` from your own configuration, never the project's. It mounts only the
+run's `workspace/`, `home/` and `tmp/` (at their host paths), gets the built environment alone, runs
+as you with `--cap-drop ALL` and `no-new-privileges`, takes the memory, process and CPU caps as the
+container's own limits, and has `--network none` unless `--network on`, which puts it on the
+runtime's default network (an outside address is reachable, the host's loopback is not). It refuses,
+and never runs on the host, without a runtime, without `isolation.container_image` set by you (the
+built-in default does not count), with an image that is not present locally (nothing is pulled),
+with a `--read` grant, on Windows, or on a server (`daemon.server`). A timeout, a disk-cap stop or
+Ctrl+C removes the container by name (`rm -f`); a killed `imperium` process (SIGKILL, SIGTERM) does
+not. A memory cap reached inside the container shows as the program's exit code (137), not 99.
+`--network on` differs by backend: bubblewrap and Seatbelt share the host's network, loopback
+included; on Windows an outside address is no longer refused but the host's loopback stays
+unreachable. The tests are `crates/imperium-sandbox/tests/container.rs` and
+`crates/imperium-cli/tests/sandbox_container.rs`; CI's Linux job sets
+`IMPERIUM_REQUIRE_CONTAINER=1`.
 
 The crate also has a macOS backend (Seatbelt) and a Windows one (AppContainer). **Neither is
 switched on**: `imperium sandbox exec`, `status` and headless runs use neither until its tests

@@ -108,4 +108,8 @@ pub trait Backend: Send + Sync {
     ///
     /// A spec the backend cannot confine (a grant it cannot express, for example).
     fn command(&self, spec: &SandboxSpec) -> Result<Command, SandboxError>;
+
+    /// Removes what [`Self::command`] started outside its own process tree (a container). Called
+    /// once that tree is gone, however it ended, and after an interrupt.
+    fn stop(&self, _spec: &SandboxSpec) {}
 }

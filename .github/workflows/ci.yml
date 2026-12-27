@@ -219,6 +219,9 @@ jobs:
       # seccomp profile must let its calls through (see scripts/ci/landlock-docker-probe.sh).
       - if: runner.os == 'Linux'
         run: bash scripts/ci/landlock-docker-probe.sh
+      # The container sandbox's tests use this image and never pull one themselves.
+      - if: runner.os == 'Linux'
+        run: docker pull debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
       - shell: bash
         env:
           # The OS isolation tier's tests must run here (bubblewrap, Seatbelt), not skip.
@@ -229,6 +232,8 @@ jobs:
           # The throwaway sandbox's escape suite must run where it has a backend (bubblewrap,
           # Seatbelt), not skip.
           IMPERIUM_REQUIRE_THROWAWAY: ${{ runner.os == 'Windows' && '0' || '1' }}
+          # The container sandbox's tests must run where CI has Docker, not skip.
+          IMPERIUM_REQUIRE_CONTAINER: ${{ runner.os == 'Linux' && '1' || '0' }}
           # The real-browser tests (the proxy's, an `off` context's own proxy among them) use the
           # Chrome the hosted runners have installed, and fail rather than skip without it.
           IMPERIUM_REQUIRE_BROWSER: '1'

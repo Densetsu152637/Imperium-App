@@ -26,6 +26,7 @@
 #![warn(unreachable_pub)]
 
 mod backend;
+mod container;
 mod copy;
 mod disk;
 mod env;
@@ -48,6 +49,7 @@ mod walk;
 mod windows;
 
 pub use backend::{Backend, Probe, ProbeReason, SandboxSpec};
+pub use container::Container;
 pub use copy::{
     CopyOptions, CopyReport, ExcludeReason, Excluded, HardLink, LinkNote, Skipped, copy_workspace,
 };
