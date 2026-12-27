@@ -217,7 +217,7 @@ export type SettingsPage = { label: string; group: string; parts: string[] };
 
 /** The sidebar, in order. A page's first part names it (its icon and what choosing it shows). */
 export const SETTINGS_PAGES: SettingsPage[] = [
-  { label: "General", group: "App", parts: ["general", "chat", "notifications"] },
+  { label: "General", group: "App", parts: ["general", "chat", "notifications", "editor"] },
   { label: "Appearance", group: "App", parts: ["appearance", "panels", "mods", "config:pets"] },
   { label: "Keyboard", group: "App", parts: ["shortcuts"] },
   { label: "Media and voice", group: "App", parts: ["config:media"] },
@@ -228,7 +228,8 @@ export const SETTINGS_PAGES: SettingsPage[] = [
   { label: "Permissions and budgets", group: "Agents", parts: ["permissions", "budgets", "config:isolation"] },
   { label: "Connectors", group: "Connections", parts: ["connectors"] },
   { label: "Web and GitHub", group: "Connections", parts: ["config:web", "config:github"] },
-  { label: "Phone, servers and API", group: "Connections", parts: ["config:phone", "servers", "api"] },
+  { label: "Phone, servers and API", group: "Connections", parts: ["config:phone", "remote", "servers", "api"] },
+  { label: "Imperium Cloud", group: "Connections", parts: ["cloud"] },
   { label: "Machine pool", group: "Connections", parts: ["pool"] },
   { label: "Daemon", group: "System", parts: ["daemon"] },
   { label: "Sessions and worktrees", group: "System", parts: ["config:sessions", "config:worktrees"] },
