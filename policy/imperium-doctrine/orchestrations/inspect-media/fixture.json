@@ -3,9 +3,10 @@
     "artifacts": [
       { "path": "shots/a.png", "kind": "image" },
       { "path": "shots/b.png", "kind": "image" },
-      { "path": "talk.wav", "kind": "audio" }
+      { "path": "talk.wav", "kind": "audio" },
+      { "path": "preview.mp4", "kind": "video", "visualOnly": { "revision": "r1", "audioStreamCount": 0, "probe": "fixture-parser inventory #17" } }
     ],
-    "acceptance": "The dialog is readable and the audio is clear.",
+    "acceptance": "Check dialog readability in screenshots, audio clarity in the narration, and smooth motion in the preview.",
     "revision": "r1",
     "capabilities": { "vision": true, "audio": true }
   },
@@ -16,7 +17,8 @@
         { "path": "shots/a.png", "kind": "image", "range": "whole" },
         { "path": "shots/b.png", "kind": "image", "range": "whole" },
         { "path": "talk.wav", "kind": "audio", "range": "0-300" },
-        { "path": "talk.wav", "kind": "audio", "range": "290-600" }
+        { "path": "talk.wav", "kind": "audio", "range": "290-600" },
+        { "path": "preview.mp4", "kind": "video", "range": "0-30" }
       ],
       "notes": ["audio split into two segments with a 10 second overlap"]
     },
@@ -42,6 +44,13 @@
       "inspected": ["talk.wav 290-600"],
       "notInspected": []
     },
+    "inspect:4": {
+      "items": [
+        { "verdict": "pass", "locator": "preview.mp4 0-30", "severity": "none", "evidence": "motion is smooth", "correction": "" }
+      ],
+      "inspected": ["preview.mp4 0-30"],
+      "notInspected": []
+    },
     "verify:1": {
       "verdicts": [
         { "id": "i1", "verdict": "pass", "evidence": "the dialog text is legible" },
@@ -49,30 +58,49 @@
         { "id": "i3", "verdict": "pass", "evidence": "speech is clear" },
         { "id": "i4", "verdict": "pass", "evidence": "speech is clear" }
       ]
-    }
+    },
+    "verify:2": { "verdicts": [{ "id": "i5", "verdict": "pass", "evidence": "the preview motion is smooth", "locator": "preview.mp4 0-30" }] }
   },
   "workflows": {},
   "failures": {
     "inspector-failed": {
       "tier": 2,
       "agents": { "inspect:1": null },
-      "expect": { "labels": ["select", "inspect:1", "inspect:2", "inspect:3"], "return": { "verified": false } }
+      "expect": { "labels": ["select", "inspect:1", "inspect:2", "inspect:3", "inspect:4"], "return": { "verified": false } }
     },
     "verifier-failed": {
       "tier": 2,
       "agents": { "verify:1": null },
-      "expect": { "labels": ["select", "inspect:1", "inspect:2", "inspect:3", "verify:1"], "return": { "verified": false } }
+      "expect": { "labels": ["select", "inspect:1", "inspect:2", "inspect:3", "inspect:4", "verify:1"], "return": { "verified": false } }
     },
     "select-failed": {
       "tier": 2,
-      "agents": { "select": null },
-      "expect": { "labels": ["select", "inspect:1", "inspect:2", "verify:1"], "return": { "verified": false, "revision": "r1" } }
+      "agents": {
+        "select": null,
+        "inspect:3": {
+          "items": [
+            { "verdict": "pass", "locator": "preview.mp4 whole", "severity": "none", "evidence": "motion is smooth", "correction": "" }
+          ],
+          "inspected": ["preview.mp4 whole"],
+          "notInspected": []
+        }
+      },
+      "expect": { "labels": ["select", "inspect:1", "inspect:2", "inspect:3", "verify:1"], "return": { "verified": false, "revision": "r1" } }
     },
     "text-only": {
       "tier": 2,
       "args": { "capabilities": { "vision": true, "audio": false } },
-      "agents": { "verify:1": { "verdicts": [{ "id": "i4", "verdict": "fail", "evidence": "the OK button is clipped" }] } },
-      "expect": { "labels": ["select", "inspect:1", "verify:1"], "return": { "transcriptOnly": true, "verified": false } }
+      "agents": {
+        "inspect:2": {
+          "items": [
+            { "verdict": "pass", "locator": "preview.mp4 0-30", "severity": "none", "evidence": "motion is smooth", "correction": "" }
+          ],
+          "inspected": ["preview.mp4 0-30"],
+          "notInspected": []
+        },
+        "verify:1": { "verdicts": [{ "id": "i4", "verdict": "fail", "evidence": "the OK button is clipped" }] }
+      },
+      "expect": { "labels": ["select", "inspect:1", "inspect:2", "verify:1"], "return": { "transcriptOnly": true, "verified": false } }
     },
     "no-artifacts": {
       "tier": 1,

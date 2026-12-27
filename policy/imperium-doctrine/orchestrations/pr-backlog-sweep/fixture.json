@@ -1,7 +1,7 @@
 {
   "args": { "repos": [{ "name": "app", "slug": "example/app", "path": "/app" }], "mode": "deps" },
   "agents": {
-    "facts:app": {
+    "facts:example/app": {
       "prs": [
         {
           "labels": [],
@@ -53,10 +53,10 @@
   "failures": {
     "facts-failed": {
       "tier": 2,
-      "agents": { "facts:app": null },
+      "agents": { "facts:example/app": null },
       "expect": {
-        "labels": ["facts:app"],
-        "return": { "prs": [], "verified": false, "unverified": ["app: the facts explorer failed; no PR of it was swept"] }
+        "labels": ["facts:example/app"],
+        "return": { "prs": [], "verified": false, "unverified": ["example/app: the facts explorer failed; no PR of it was swept"] }
       }
     }
   }

@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Scala code.
 
 ## Paradigm
 
-- FP-first with algebraic modelling and explicit effects, plus idiomatic JVM interop, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
+- FP-first with algebraic modelling and explicit effects, plus idiomatic JVM interop, per the [language defaults](../conventions.md#language-defaults).
 - Case classes and `enum` or sealed traits for data, exhaustive `match`, `Option` and `Either` for absence and failure, immutable collections; effects in the project's effect system (Cats Effect, ZIO) or `Future` at the edges.
 
 ## Conventions

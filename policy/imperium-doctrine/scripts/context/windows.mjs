@@ -4,7 +4,8 @@ import { tryCatch } from '../pursue/result.mjs';
 
 const WINDOWS_RUNTIME = /^[a-z]:\\.*\\(?:System32|SysWOW64|SysArm32)\\ntdll\.dll$/i;
 const LOCAL_DIRECTORY = /^[a-z]:[\\/][^\x00-\x1f:]+$/i;
-const ACL_TIMEOUT_MS = 4000;
+// Leave time inside the host's 10-second hook budget to store evidence or report failure.
+const ACL_TIMEOUT_MS = 7000;
 const ACL_STATUS = new Map([
   [10, 'private'],
   [11, 'directory'],

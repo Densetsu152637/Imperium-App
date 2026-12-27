@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
+import { withoutGitLocation } from '../hooks/lib/hook-io.mjs'
 
 const exec = promisify(execFile)
 async function git(cwd, ...args) {
-  const { stdout } = await exec('git', args, { cwd, windowsHide: true, maxBuffer: 8388608 })
+  const { stdout } = await exec('git', args, { cwd, env: withoutGitLocation(), windowsHide: true, maxBuffer: 8388608 })
   return stdout.trimEnd()
 }
 

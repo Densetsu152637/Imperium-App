@@ -4,8 +4,8 @@ Role: shared. Lane: core. Load when: writing or reviewing C code.
 
 ## Paradigm
 
-- Data-oriented, procedural and structured, with explicit data ownership, lifetimes and cleanup, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
-- Apply the [data-oriented rules for C](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/data-oriented.md#c): plain structs, arrays over linked structures, functions that transform batches.
+- Data-oriented, procedural and structured, with explicit data ownership, lifetimes and cleanup, per the [language defaults](../conventions.md#language-defaults).
+- Apply the [data-oriented rules for C](../patterns/data-oriented.md#c): plain structs, arrays over linked structures, functions that transform batches.
 
 ## Conventions
 

@@ -4,8 +4,8 @@ Role: shared. Lane: core. Load when: writing or reviewing Java code.
 
 ## Paradigm
 
-- Object-oriented with cohesive types, interfaces at boundaries and composition, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
-- Apply the [functional rules for Java](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md#java) for data: records, sealed interfaces, pattern-matching `switch`, unmodifiable collections.
+- Object-oriented with cohesive types, interfaces at boundaries and composition, per the [language defaults](../conventions.md#language-defaults).
+- Apply the [functional rules for Java](../patterns/functional.md#java) for data: records, sealed interfaces, pattern-matching `switch`, unmodifiable collections.
 
 ## Conventions
 

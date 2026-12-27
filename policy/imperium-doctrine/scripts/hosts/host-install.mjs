@@ -3,8 +3,8 @@
 //   node scripts/hosts/host-install.mjs --pack <dir> --target <dir> [--host <id>] [--overwrite] [--dry-run]
 // Exit 0 installed or nothing to do, 1 refused (nothing written), 2 usage.
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { InstallRefusal, install } from './lib/install.mjs';
+import { isMain } from '../hooks/lib/hook-io.mjs';
 
 const flag = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && i + 1 < argv.length && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
 
@@ -18,6 +18,7 @@ export function run(argv) {
     const head = r.dryRun ? 'dry run' : 'installed';
     const lines = [`${head}: ${r.host}: ${r.written.length} written, ${r.unchanged.length} unchanged, ${r.backedUp.length} backed up`];
     if (r.backupDir) lines.push(`backups: ${r.backupDir}`);
+    if (r.inventory) lines.push(`install inventory: ${JSON.stringify(r.inventory)}`);
     return { code: 0, out: `${lines.join('\n')}\n` };
   } catch (err) {
     // Fail closed: any error, expected or not, is a refusal with nothing more written.
@@ -25,7 +26,7 @@ export function run(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { code, out } = run(process.argv.slice(2));
   process.stdout.write(out);
   process.exitCode = code;

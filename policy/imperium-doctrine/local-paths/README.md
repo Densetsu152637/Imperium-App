@@ -12,8 +12,8 @@ Per-user, machine-specific paths the workflow resolves. Everything in this folde
 
 | File | Read by | Placeholders | Without the file |
 | --- | --- | --- | --- |
-| `worktrees.md` | [Worktrees](../guides/git-worktrees.md#parallel-work-and-worktrees), when creating a worktree | `<repository-name>` (basename of the repository's top-level directory), `<branch>` (as-is, slashes included) | `<worktree root>/Git-Worktrees/<repository-name>/<branch>` outside every other checkout, or the host's managed-worktree path |
-| `plan.md` | [Agent pool](../skills/dispatch/pool.md), when setting the session cap | none | Default subagent peak of 8 |
+| `worktrees.md` | [Worktrees](../skills/worktrees/SKILL.md#parallel-work-and-worktrees), when creating a worktree | `<repository-name>` (basename of the repository's top-level directory), `<branch>` (as-is, slashes included) | `<worktree root>/Git-Worktrees/<repository-name>/<branch>` outside every other checkout, or the host's managed-worktree path |
+| `plan.md` | [Agent pool](../skills/dispatch/pool.md), when checking an explicit owner concurrency limit | none | No owner concurrency limit |
 | `storage.md` | [Worktrees](../skills/worktrees/SKILL.md#parallel-work-and-worktrees) and [build output](../skills/ci-and-hardware/SKILL.md#build-output), when creating a worktree or building | `<repository-name>`, `<branch>` | Each missing line takes its default: worktrees at `worktrees.md`'s path, build output in the checkout, free-space floor 50 GB, build-cache cap 20 GB |
 
 | `imperium.md` | [Imperium sessions](../skills/dispatch/imperium.md), when starting or steering a session from Claude Code | none | Use the environment already named in the local models file, or leave the session unstarted if the user has named no environment |
@@ -43,7 +43,7 @@ Bash:
 printf '# Worktree location\n\n`%s`\n' 'D:/Git-Worktrees/<repository-name>/<branch>' > local-paths/worktrees.md
 ```
 
-Plan, for example `plan.md` (the subagent peak, as `Subagent peak: N`):
+Plan, for example `plan.md` (an optional explicit limit on concurrent assignments, as `Subagent peak: N`):
 
 ```markdown
 # Plan

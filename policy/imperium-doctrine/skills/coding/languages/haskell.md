@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Haskell code.
 
 ## Paradigm
 
-- FP with pure transformations, algebraic data types and explicit effects, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults) and the [functional rules for Haskell](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md#haskell).
+- FP with pure transformations, algebraic data types and explicit effects, per the [language defaults](../conventions.md#language-defaults) and the [functional rules for Haskell](../patterns/functional.md#haskell).
 
 ## Conventions
 

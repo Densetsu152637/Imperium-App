@@ -2,7 +2,7 @@
 
 Role: shared. Lane: core. Load when: creating files or modules, adding substantial code, or reviewing code for size, splitting and change hygiene.
 
-Load under the [coding standards loading rule](${CLAUDE_PLUGIN_ROOT}/skills/coding/SKILL.md#apply-these-rules). This guide sets checkable limits, splitting and change-hygiene rules and the review classification; the [design and readability guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/design.md) holds the decoupling, dispatch, readability and documentation rules, and [function and class structure](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/structure.md) holds the design rules both build on. Project configuration (lint thresholds, layout conventions) wins over these numbers; a surrounding file's size or style is not a project convention.
+Load under the [coding standards loading rule](SKILL.md#apply-these-rules). This guide sets checkable limits, splitting and change-hygiene rules and the review classification; the [design and readability guide](design.md) holds the decoupling, dispatch, readability and documentation rules, and [function and class structure](patterns/structure.md) holds the design rules both build on. Project configuration (lint thresholds, layout conventions) wins over these numbers; a surrounding file's size or style is not a project convention.
 
 ## Limits
 
@@ -20,7 +20,7 @@ Counts are physical lines of non-test source, including comments and blank lines
 - Rationale: a 400-line file still fits a reader's working memory and one review sitting; past 800 lines a file almost always holds several responsibilities. 50 lines is about one screen, and complexity 10 is McCabe's original threshold, which most linters offer as a rule (`complexity` in ESLint, `C901` in Ruff, `gocognit` in golangci-lint, `clippy::cognitive_complexity` in Rust).
 - Exempt kinds, the only exceptions to the file and function limits for non-test code: generated code, large data tables, and a single cohesive state machine (such as a parser whose states read best together) with a written justification in its file header.
 - Test files and inline test modules (Rust `#[cfg(test)] mod tests`, Python doctests, and similar) do not count toward the limits; when a count with inline tests is near a limit, judge it with them excluded. Each test still follows the function limits apart from inline fixture data.
-- Numbers are triggers, not targets: never split a cohesive unit or merge unrelated ones to hit a count ([function structure](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/structure.md#function-structure)).
+- Numbers are triggers, not targets: never split a cohesive unit or merge unrelated ones to hit a count ([function structure](patterns/structure.md#function-structure)).
 
 ### Large dispatch
 
@@ -30,25 +30,25 @@ A large `match` or `switch` dispatch is a design smell in its own right, not onl
 - its arms hold logic rather than a one-line delegation or a value;
 - the same match on a type or kind is repeated in several places.
 
-Fix it as the [large dispatch fix](${CLAUDE_PLUGIN_ROOT}/skills/coding/design.md#large-dispatch-fix) describes.
+Fix it as the [large dispatch fix](design.md#large-dispatch-fix) describes.
 
 Legitimate exceptions:
 
 - An exhaustive match on a closed sum type where each arm is a one-line delegation or a pure value mapping (such as a Rust enum, where exhaustiveness checking is the point).
 - A parser, lexer or state machine, with a written justification.
-- A hosted-loader switch: in a host whose loader refuses `$` unless it is passed a named function declaration, as hooks modules of some hosts do ([hosted-loader exception](${CLAUDE_PLUGIN_ROOT}/skills/coding/design.md#hosted-loader-exception)), a `switch` of one-line delegations to named function declarations, with no logic in any arm. Review does not flag it.
+- A hosted-loader switch: in a host whose loader refuses `$` unless it is passed a named function declaration, as hooks modules of some hosts do ([hosted-loader exception](design.md#hosted-loader-exception)), a `switch` of one-line delegations to named function declarations, with no logic in any arm. Review does not flag it.
 
 ## Splitting files and modules
 
 Split by what changes together, not by line count alone. Pick the first cut that applies:
 
 1. **Responsibility or reason to change**: each file answers to one stakeholder, feature or concern (parsing, persistence, presentation, policy).
-2. **Pure logic versus I/O adapters**: keep business rules, calculations and transformations in modules with no file, network, clock or database access; put adapters for those at the edge ([functional core, imperative shell](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md#functional-core-imperative-shell)).
+2. **Pure logic versus I/O adapters**: keep business rules, calculations and transformations in modules with no file, network, clock or database access; put adapters for those at the edge ([functional core, imperative shell](patterns/functional.md#functional-core-imperative-shell)).
 3. **Types and models versus behaviour**: shared data types, schemas and error types go in their own module when several modules use them; behaviour that belongs to one type stays with it.
 4. **Per feature**: group a feature's types, logic and adapters together (`orders/`, `billing/`) rather than program-wide `models/` and `services/` directories.
 5. **Tests**: put tests where the language expects them (beside the code or in `tests/`); never keep tests inside a production file just to avoid a new file, except where the language idiom puts unit tests there (Rust `#[cfg(test)] mod tests`).
 
-A split keeps the public API stable: callers import the same names from the same place, and internals move behind it. Language idioms (check the [language guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/README.md) for the rest):
+A split keeps the public API stable: callers import the same names from the same place, and internals move behind it. Language idioms (check the [language guide](languages/README.md) for the rest):
 
 - **Rust**: a file is a module; turn `foo.rs` into `foo.rs` plus a `foo/` directory of submodules (or `foo/mod.rs` where the project uses that style), keep items `pub(crate)` or private, and re-export the public surface with `pub use`.
 - **Go**: the package is the unit; split a large file into several files of the same package by responsibility, and move a separable concern into its own package (under `internal/` when private).
@@ -63,11 +63,11 @@ A split keeps the public API stable: callers import the same names from the same
 - A change that touches a file over the review trigger brings that file under the trigger in the same pull request, whatever the size of the edit; past oversights are not grandfathered, and only the exempt kinds are excused. Plan the split before the behaviour change, split by responsibility ([splitting files and modules](#splitting-files-and-modules)), and keep the public API stable, re-exporting from the original module path where callers import it.
 - The same applies to functions: a change that touches a function over the function review trigger extracts it into named helpers until it is under the trigger, in the same pull request.
 - Put the split in its own commit before the behaviour change, so the move is reviewed apart from the behaviour. When another open pull request also changes that file, coordinate with its owner: land the split first in its own pull request, then rebase the behaviour change onto it.
-- Restyling stays out of scope: working code is not rewritten to another style or paradigm unless the task touches it materially ([language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults)). Splitting a touched file over the review trigger is not restyling; it is required. A file over the soft limit but under the trigger is split only when the split serves the task or in a refactor task; otherwise record it for the refactor backlog.
+- Restyling stays out of scope: working code is not rewritten to another style or paradigm unless the task touches it materially ([language defaults](conventions.md#language-defaults)). Splitting a touched file over the review trigger is not restyling; it is required. A file over the soft limit but under the trigger is split only when the split serves the task or in a refactor task; otherwise record it for the refactor backlog.
 
 ## Review
 
-- Acceptance-changing defects (rules for the last five items are in the [design and readability guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/design.md)):
+- Acceptance-changing defects (rules for the last five items are in the [design and readability guide](design.md)):
   - a new file over the file review trigger (800 lines);
   - a change that pushes a file past 800 lines;
   - a change that touches a file already over 800 lines and leaves it over 800, unless it is an exempt kind with its written justification;
@@ -92,7 +92,7 @@ git ls-files | grep -Ev "$skip" | while IFS= read -r f; do
 done | sort -rn
 ```
 
-Enforce [doc comments](${CLAUDE_PLUGIN_ROOT}/skills/coding/design.md#readability) with a linter where available: `#![warn(missing_docs)]` with Clippy's `missing_errors_doc` and `missing_panics_doc` (Rust), `eslint-plugin-jsdoc` on exported APIs (TypeScript), Ruff's `D` rules (Python), revive's `exported` rule (Go).
+Enforce [doc comments](design.md#readability) with a linter where available: `#![warn(missing_docs)]` with Clippy's `missing_errors_doc` and `missing_panics_doc` (Rust), `eslint-plugin-jsdoc` on exported APIs (TypeScript), Ruff's `D` rules (Python), revive's `exported` rule (Go).
 
 List files this branch added or changed that are over the soft limit, with old and new counts (`skip` as above; set `BASE` to the pull request's base branch, such as the parent feature branch of a stacked branch; a renamed file shows an old count of 0); a new count over 800 is acceptance-changing under [Review](#review) unless the file is an exempt kind:
 

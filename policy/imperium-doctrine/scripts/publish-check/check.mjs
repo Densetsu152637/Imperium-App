@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { withoutGitLocation } from '../hooks/lib/hook-io.mjs';
 import { countVerdicts, parsePointer, pointerTaskId, readResultFile, slashed } from '../hooks/lib/report-inbox.mjs';
 
 /** Longest path list returned in one field. */
@@ -12,11 +13,12 @@ export const BODY_MAX_BYTES = 65536;
 
 const ok = (value) => ({ ok: true, value });
 const err = (error) => ({ ok: false, error });
-const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+// Read per call, without the variables that would send Git to another repository than `repo`.
+const gitEnv = () => ({ ...withoutGitLocation(), GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' });
 
 function git(repo, args) {
   try {
-    return ok(execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: repo, env: GIT_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim());
+    return ok(execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: repo, env: gitEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim());
   } catch (e) {
     return err(String(e.stderr || e.message).trim().split('\n')[0]);
   }

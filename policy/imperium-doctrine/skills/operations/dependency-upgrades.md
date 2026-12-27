@@ -2,7 +2,7 @@
 
 Role: shared. Lane: core. Load when: upgrading libraries, toolchains, base images or lockfiles.
 
-Apply the [operations shared rules](${CLAUDE_PLUGIN_ROOT}/skills/operations/SKILL.md#shared-rules).
+Apply the [operations shared rules](SKILL.md#shared-rules).
 
 For this procedure, run `workflow upgrade-deps`. If no runner is available or execution is not permitted, follow the steps below.
 

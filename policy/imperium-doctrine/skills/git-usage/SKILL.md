@@ -21,6 +21,13 @@ Before edits or Git mutations:
 4. If the folder is not a repository, report that and do the file work; do not initialize a repository unless requested.
 5. When the brief or the worktree record names a `base_sha`, run the fresh-base check given in the Fresh-base check (Claude lane) section at the end of this file, with `--path <worktree> --base-sha <sha>`, which only reads Git state. A warning that `base_sha` is not an ancestor of HEAD goes into the report to root; the work goes on. Never deny the work or rebase over it because of the warning.
 
+## Repository edit locations
+
+- Keep every primary checkout on `main` or `experimental`. The primary checkout holding the roadmap stays on `main`. Use a separate assigned Git worktree on a named branch other than `main` for repository edits, including new files intended for Git. This applies even to one writer. Keep feature, PR and release branches and detached HEAD out of primary checkouts.
+- Identify the primary checkout from the first entry in `git worktree list --porcelain`. Before checkout recovery, inspect its branch, index, working files, Git operations in progress and ahead/behind state against the intended ref. If it is on an incorrect ref, preserve its local work and confirm nobody is using it before taking action. Leave a dirty, divergent or in-use checkout untouched and report it to the coordinating owner. Continue unrelated work in its assigned worktree.
+- The only exceptions are the canonical roadmap on primary `main` and genuinely Git-ignored files. Before editing an ignored file in place, verify the resolved path is owned and in the intended checkout, has no tracked entry in `git ls-files` and matches `git check-ignore`. Apply this to each affected file. Leave those files untracked. New unignored files, tracked files hidden by index flags, ignore-rule edits and forced adds do not qualify. Both exceptions retain task scope and host filesystem restrictions.
+- The canonical roadmap uses one synchronous writer across callers. Root coordinates the write slot and has standing permission for scoped local roadmap commits. Publication requires separate owner authority. Implementers use their [assigned claims](../../guides/plan-claim.md) from isolated worktrees.
+
 ## Branches and commits
 
 | Change         | Branch prefix | Commit type               |
@@ -52,11 +59,11 @@ Parallel leaves share a temp folder, so a common file name lets one publish anot
 
 Every agent, root and leaves alike, must commit its intended task-owned repository changes (including docs and tests) before normal completion, termination, handoff, replacement, or cancellation when it controls that transition. Read-only work needs no commit; no empty commits, except the commit that opens a draft PR (skill `doctrine:git-publication`, Feature PR lifecycle). Explicit user no-commit instructions and higher-priority restrictions take precedence. Non-Git work follows [scope and preflight](#scope-and-preflight).
 
-Authorization to work in an assigned checkout includes scoped local commits on its assigned branch and root's session-end push (`doctrine:git-publication`). Leaves commit locally and report the SHA to root; only an implementer also pushes, under [leaf push and draft PR](#leaf-push-and-draft-pr). PR merges follow the git-publication skill, and committing on unrelated branches remains separately authorized.
+Authorization to work in an assigned checkout includes scoped local commits on its assigned branch and root's session-end push (`doctrine:git-publication`). The [canonical roadmap exception](#repository-edit-locations) grants only its scoped local commits. Leaves commit locally and report the SHA to root; only an implementer also pushes, under [leaf push and draft PR](#leaf-push-and-draft-pr). PR merges follow the git-publication skill, and committing on unrelated branches remains separately authorized.
 
-1. Review the owned changes and run checks under [validation](${CLAUDE_PLUGIN_ROOT}/guides/validation.md#shared-validation-rules). Stage only owned paths or hunks. If existing staging cannot be safely separated, stop the commit and report the ownership blocker.
+1. Review the owned changes and run checks under [validation](../../guides/validation.md#shared-validation-rules). Stage only owned paths or hunks. If existing staging cannot be safely separated, stop the commit and report the ownership blocker.
 2. Inspect the staged diff, run `git diff --cached --check`, and make a focused commit under [branches and commits](#branches-and-commits). Before a controlled interruption of incomplete work, make a recoverable checkpoint commit where possible, labelled incomplete with validation limitations; it does not establish acceptance.
-3. Verify the commit SHA and remaining status. Commit intended residual changes; report the SHA, validation evidence, and residuals with ownership and reason through the [leaf return](${CLAUDE_PLUGIN_ROOT}/workflows/AGENTS.leaf.md#execution-and-return), or directly to the user for root.
+3. Verify the commit SHA and remaining status. Commit intended residual changes; report the SHA, validation evidence, and residuals with ownership and reason through the [leaf return](../../workflows/AGENTS.leaf.md#execution-and-return), or directly to the user for root.
 4. If identity, hooks, permissions, conflicting ownership, or another blocker prevents committing, preserve the work and report the blocker and recovery owner. Do not bypass hooks or permissions, change Git configuration to force a commit, or claim finalization succeeded.
 
 ## Leaf push and draft PR

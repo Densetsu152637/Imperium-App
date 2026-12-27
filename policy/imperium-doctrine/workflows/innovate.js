@@ -12,6 +12,24 @@ export const meta = {
 const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","specialist":"sonnet","frontier":"opus"}
 // doctrine:tiers:end
 
+// doctrine:reply-schemas:begin
+const STRICT_REPLIES = {
+  Ideas: {"type":"object","properties":{"ideas":{"type":"array","items":{"type":"object","properties":{"experiment":{"type":"string"},"idea":{"type":"string"},"title":{"type":"string"}},"required":["experiment","idea","title"],"additionalProperties":false}}},"required":["ideas"],"additionalProperties":false},
+  Judgment: {"type":"object","properties":{"ideas":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"idea":{"type":"string"},"lens":{"type":"string"},"reason":{"type":"string"},"score":{"type":"number"},"tier":{"type":"string","enum":["promising","speculative","reject"]},"title":{"type":"string"}},"required":["id","idea","lens","reason","tier","title"],"additionalProperties":false}},"next":{"type":"array","items":{"type":"string"}},"synthesis":{"type":"string"}},"required":["ideas","next","synthesis"],"additionalProperties":false},
+}
+// doctrine:reply-schemas:end
+const strictReplies = args?.replyFormat === 'ratio-strict-v1'
+const replySchema = (legacy, report) => strictReplies ? STRICT_REPLIES[report] : legacy
+
+// Prompt text comes from orchestrations/innovate/prompts.json (.github/ratio-parity.mjs --write).
+// doctrine:prompts:begin
+const PROMPTS = {
+  context: (v) => `\nContext: ${v.context}`,
+  ideate: (v) => `Innovation panel, lens "${v.name}": ${v.lean}.\nProblem: ${v.problem}${v.context}\nPropose up to ${v.count} distinct ideas that come from this lens only; the other panelists cover ${v.others}, so do not drift into their directions. For each, give a title, the idea and the cheapest test that would prove or kill it. Propose only: edit, commit and push nothing.`,
+  judge: (v) => `Judge an innovation panel for the problem: ${v.problem}${v.context}\nMerge duplicates across lenses, then tier every idea (promising, speculative, reject) with a 0-10 score and a reason grounded in feasibility, novelty and the cost of its test. Synthesize the strongest direction, grafting the best parts of runners-up, and list concrete next steps. Edit, commit and push nothing.\nIdeas:\n${v.ideas}`,
+}
+// doctrine:prompts:end
+
 /*
  * Imperium Doctrine built-in workflow: innovate. Proposes only; edits, pushes and merges nothing. Swarm size: a fixed
  * Class: feature swarm (needs its trigger word). Nesting: none (no child workflows).
@@ -55,7 +73,7 @@ const asked = (a.lenses || DEFAULT_LENSES.slice(0, size)).map((l) => (typeof l =
 const lenses = TIER <= 1 ? asked.slice(0, 2) : asked
 if (lenses.length < asked.length) log(`tier 1 cap: lenses not run: ${asked.slice(2).map((l) => l.name).join(', ')}`)
 const PER = a.ideas || 4
-const ctx = a.context ? `\nContext: ${a.context}` : ''
+const ctx = a.context ? PROMPTS.context({ context: a.context }) : ''
 
 const IDEAS = {
   type: 'object',
@@ -76,22 +94,17 @@ log(`innovate (tier ${TIER}): ${lenses.length} lenses -> ${lenses.length} innova
 phase('Ideate')
 const others = (l) => lenses.filter((x) => x !== l).map((x) => x.name).join(', ')
 const raw = await parallel(lenses.map((l) => () => agent(
-  `Innovation panel, lens "${l.name}": ${l.lean}.
-Problem: ${a.problem || ''}${ctx}
-Propose up to ${PER} distinct ideas that come from this lens only; the other panelists cover ${others(l)}, so do not drift into their directions. For each, give a title, the idea and the cheapest test that would prove or kill it. Propose only: edit, commit and push nothing.`,
-  { label: `ideate:${l.name}`, phase: 'Ideate', schema: IDEAS, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:innovator' }
+  PROMPTS.ideate({ name: l.name, lean: l.lean, problem: a.problem || '', context: ctx, count: PER, others: others(l) }),
+  { label: `ideate:${l.name}`, phase: 'Ideate', schema: replySchema(IDEAS, 'Ideas'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:innovator' }
 )))
 const failedLenses = lenses.filter((l, i) => !raw[i]).map((l) => l.name)
 if (failedLenses.length) log(`Lenses with no ideas (agent failed): ${failedLenses.join(', ')}`)
-const pool = raw.flatMap((r, i) => (r?.ideas || []).map((x, j) => ({ id: `L${i + 1}-${j + 1}`, lens: lenses[i].name, ...x })))
+const pool = raw.flatMap((r, i) => (r?.ideas || []).map((x, j) => ({ id: `L${i + 1}-${j + 1}`, lens: lenses[i].name, ...(strictReplies ? { title: x.title, idea: x.idea, test: x.experiment } : x) })))
 
 phase('Judge')
 const judged = pool.length ? await agent(
-  `Judge an innovation panel for the problem: ${a.problem || ''}${ctx}
-Merge duplicates across lenses, then tier every idea (promising, speculative, reject) with a 0-10 score and a reason grounded in feasibility, novelty and the cost of its test. Synthesize the strongest direction, grafting the best parts of runners-up, and list concrete next steps. Edit, commit and push nothing.
-Ideas:
-${JSON.stringify(pool, null, 1)}`,
-  { label: 'judge', phase: 'Judge', schema: JUDGED, model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
+  PROMPTS.judge({ problem: a.problem || '', context: ctx, ideas: JSON.stringify(pool, null, 1) }),
+  { label: 'judge', phase: 'Judge', schema: replySchema(JUDGED, 'Judgment'), model: SPEC.model, effort: SPEC.effort, agentType: 'doctrine:critic' }
 ) : null
 
 return {

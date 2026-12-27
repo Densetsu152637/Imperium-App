@@ -92,25 +92,27 @@ function shellEvidence(response, input) {
 
 /**
  * Index eligible PostToolUse evidence and return host-specific feedback.
- * Null leaves the original result visible, including on storage failure.
+ * A permissions warning accompanies the original result. Null omits hook feedback.
  */
 export function handleContext(input, env = process.env, host = 'codex') {
   if (input?.hook_event_name !== EVENT || !['codex', 'claude'].includes(host)) return null;
 
   const { tool_name: tool, tool_response: response } = input;
-  if (host === 'codex' && SHELL_TOOLS.has(tool)) {
-    const evidence = shellEvidence(response, input);
-    if (!evidence) return null;
-    const result = capture(input, evidence.text, env, host);
-    return result ? { continue: false, stopReason: `${evidence.metadata}\n\n${result.preview}` } : null;
-  }
-  if (!MCP_TOOLS.has(tool)) return null;
-
-  const text = mcpText(response, host);
+  const shell = host === 'codex' && SHELL_TOOLS.has(tool);
+  if (!shell && !MCP_TOOLS.has(tool)) return null;
+  const evidence = shell ? shellEvidence(response, input) : null;
+  const text = shell ? evidence?.text : mcpText(response, host);
   if (!text) return null;
-  const result = capture(input, text, env, host);
-  if (!result) return null;
-  if (host === 'codex') return { continue: false, stopReason: result.preview };
+
+  let systemMessage;
+  const result = capture(input, text, env, host, {
+    reportPermissionFailure: (warning) => { systemMessage = warning; },
+  });
+  if (!result) return systemMessage ? { systemMessage } : null;
+  if (host === 'codex') {
+    const stopReason = evidence ? `${evidence.metadata}\n\n${result.preview}` : result.preview;
+    return { continue: false, stopReason };
+  }
 
   return {
     hookSpecificOutput: {
@@ -120,7 +122,7 @@ export function handleContext(input, env = process.env, host = 'codex') {
   };
 }
 
-/** Read one hook input from stdin and emit feedback only when capture succeeds. */
+/** Read one hook input from stdin and emit a durable preview or a permissions warning. */
 export async function runContextHook(host = 'codex') {
   await runHook('context-output', (input, env) => handleContext(input, env, host), process.env, host);
 }

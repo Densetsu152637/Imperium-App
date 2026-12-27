@@ -8,8 +8,9 @@ Assignment fields under the [coordination contract](../skills/dispatch/coordinat
 
 ```text
 Task ID; tag line `Role: leaf; Profile: <name>` (mandatory for every child: exact lowercase file stem of a [catalogue profile](../profiles/README.md), e.g. `implementer`; if none fits exactly, use the closest, e.g. `explorer` for read-only discovery, `implementer` for changes, never omit it or invent a name); goal width (narrow or wide); acceptance owner (root):
-Deliverable; direction (settled decisions, approach, order of work for a wide goal, what is left to the leaf); scope/non-goals; checks/expected outcomes (assigned subset of root's boolean goals, each with its verifying command/check); stopping milestone:
-Absolute workspace; file context (paths, symbols/ranges/sections, revisions, why each matters, or stated gaps); known facts (settled findings, results, environment facts); owned writes/resources (or read-only):
+Deliverable; direction (settled decisions, approach, order of work for a wide goal, what is left to the leaf); scope/non-goals; checks/expected outcomes (assigned subset of root's boolean goals, each with its verifying command/check, written before the code); stopping milestone:
+For a rule that refuses (or a threat-model step): purpose; one legitimate case per target system; measured frequency or `not measured`; `if this blocks the goal, stop and report`:
+Absolute workspace; file context (paths, symbols/ranges/sections, revisions, why each matters, or stated gaps); known facts (settled findings, results, environment facts); owned writes/resources (or read-only); plan claim, only with a [live plan](../guides/plan-tool.md#live-plan) (node ID and absolute worktree path, never the claim's token):
 Peers (optional): name or ID, profile and owned scope of each agent this leaf may message (its swarm or work group), plus any review loop and its round limit:
 Model/effort; preset and effective ceiling; user restrictions:
 Instruction manifest (guides): exact owner paths/sections, absolute or relative to a stated absolute workflow-repository root:

@@ -110,6 +110,7 @@
         "required": ["signature", "cause", "check"]
       },
       "pushed": { "type": "boolean" },
+      "needsProof": { "type": "array", "items": { "type": "string" } },
       "handoff": { "type": "object" }
     },
     "required": ["kind", "class", "status", "commit", "head", "worktree", "rounds", "open", "rerun", "registerEntry", "ciMustCover", "pushed"]

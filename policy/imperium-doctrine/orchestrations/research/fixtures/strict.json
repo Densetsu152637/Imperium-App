@@ -1,0 +1,1021 @@
+{
+ "args": {
+  "question": "Which lock format is safest for worktrees shared between Windows and Linux hosts?",
+  "context": "Two hosts write to one checkout; a crash must not leave a stale lock that blocks the other host.",
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "sweep+read": {
+   "sources": [
+    {
+     "url": "https://docs.example.org/locks",
+     "date": "2026-03-02",
+     "claims": [
+      {
+       "claim": "Lock files are advisory on both hosts.",
+       "quote": "advisory locks only",
+       "strength": "strong"
+      }
+     ]
+    },
+    {
+     "url": "https://issues.example.org/101",
+     "date": "2025-11-14",
+     "claims": [
+      {
+       "claim": "A crash can leave a lock behind.",
+       "quote": "stale lock after crash",
+       "strength": "moderate"
+      }
+     ]
+    }
+   ]
+  },
+  "sweep:1": {
+   "sources": [
+    {
+     "url": "https://docs.example.org/locks",
+     "title": "Lock file reference",
+     "why": "Official description of lock semantics.",
+     "relevance": 0.9
+    },
+    {
+     "url": "https://docs.example.org/worktrees",
+     "title": "Worktree guide",
+     "why": "Explains shared lock state.",
+     "relevance": 0.7
+    }
+   ]
+  },
+  "sweep:2": {
+   "sources": [
+    {
+     "url": "https://papers.example.org/locks-2024",
+     "title": "Advisory locks survey",
+     "why": "Compares advisory and mandatory locking.",
+     "relevance": 0.6
+    }
+   ]
+  },
+  "sweep:3": {
+   "sources": [
+    {
+     "url": "https://code.example.org/lockfile",
+     "title": "Lockfile implementation",
+     "why": "Reference implementation.",
+     "relevance": 0.8
+    },
+    {
+     "url": "https://docs.example.org/locks/",
+     "title": "Lock file reference, trailing slash",
+     "why": "The same reference with a trailing slash.",
+     "relevance": 0.5
+    }
+   ]
+  },
+  "sweep:4": {
+   "sources": [
+    {
+     "url": "https://issues.example.org/101",
+     "title": "Stale lock after crash",
+     "why": "A real failure mode on shared checkouts.",
+     "relevance": 0.65
+    }
+   ]
+  },
+  "sweep:5": {
+   "sources": [
+    {
+     "url": "https://blog.example.org/locks",
+     "title": "Lessons from shared worktrees",
+     "why": "A post-mortem of lock contention.",
+     "relevance": 0.55
+    }
+   ]
+  },
+  "read:Lock file reference": {
+   "claims": [
+    {
+     "claim": "Lock files are advisory on both hosts.",
+     "quote": "advisory locks only",
+     "strength": "strong"
+    }
+   ],
+   "date": "2026-03-02"
+  },
+  "read:Lockfile implementation": {
+   "claims": [
+    {
+     "claim": "The reference implementation removes a lock only after its owner exits.",
+     "quote": "removes after owner exits",
+     "strength": "moderate"
+    }
+   ],
+   "date": "2026-01-20"
+  },
+  "read:Worktree guide": {
+   "claims": [
+    {
+     "claim": "Each worktree keeps its own lock file.",
+     "quote": "one lock per worktree",
+     "strength": "moderate"
+    }
+   ],
+   "date": "2025-09-08"
+  },
+  "read:Stale lock after crash": {
+   "claims": [
+    {
+     "claim": "A crash can leave a lock behind.",
+     "quote": "stale lock after crash",
+     "strength": "moderate"
+    }
+   ],
+   "date": "2025-11-14"
+  },
+  "read:Advisory locks survey": {
+   "claims": [
+    {
+     "claim": "Mandatory locks differ across platforms.",
+     "quote": "platform-specific mandatory locks",
+     "strength": "weak"
+    }
+   ],
+   "date": "2024-06-30"
+  },
+  "read:Lessons from shared worktrees": {
+   "claims": [
+    {
+     "claim": "Lock timeouts reduce deadlocks between hosts.",
+     "quote": "timeouts reduced deadlocks",
+     "strength": "weak"
+    }
+   ],
+   "date": "2025-04-12"
+  },
+  "completeness:1": {
+   "gaps": [
+    {
+     "gap": "No source on Windows file-locking semantics",
+     "search": "windows file locking semantics"
+    }
+   ]
+  },
+  "gap:1.1": {
+   "sources": [
+    {
+     "url": "https://learn.example.org/windows-locks",
+     "title": "Windows file locking",
+     "why": "Covers the Windows semantics the list lacked.",
+     "relevance": 0.7
+    }
+   ]
+  },
+  "read:Windows file locking": {
+   "claims": [
+    {
+     "claim": "Windows mandatory locks hold until the handle closes.",
+     "quote": "held until handle closes",
+     "strength": "strong"
+    }
+   ],
+   "date": "2026-02-11"
+  },
+  "completeness:2": {
+   "gaps": []
+  },
+  "synthesize": {
+   "answer": "Advisory lock files are the safest shared format when each host clears a lock only after its owner exits and a timeout guards against crashes.",
+   "confidence": "medium",
+   "claims": [
+    {
+     "claim": "Lock files are advisory on both hosts.",
+     "sources": [
+      "https://docs.example.org/locks"
+     ],
+     "strength": "strong"
+    },
+    {
+     "claim": "A crash can leave a lock behind.",
+     "sources": [
+      "https://issues.example.org/101"
+     ],
+     "strength": "moderate"
+    }
+   ],
+   "gaps": [
+    "No measured comparison of lock timeouts across hosts"
+   ]
+  },
+  "draft-critic": {
+   "disagreements": [
+    "The evidence applies only to one shared checkout."
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:1"
+  },
+  {
+   "when": {
+    "path": "label:sweep+read"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|sweep+read|doctrine:researcher|-|standard|978e3ed67c267755|deb554fdd7b5"
+   },
+   "ok": true,
+   "text": "PARITY:Read|sweep+read|doctrine:researcher|-|standard|978e3ed67c267755|deb554fdd7b5"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:researcher|-|standard|7a717426f5845778|ebd5e6e6c863"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:researcher|-|standard|7a717426f5845778|ebd5e6e6c863"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:2"
+  },
+  {
+   "when": {
+    "path": "label:sweep:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:3"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:4"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:5"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:read:Advisory locks survey"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lessons from shared worktrees"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lock file reference"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lockfile implementation"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Stale lock after crash"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Worktree guide"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:completeness:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557"
+   },
+   "ok": true,
+   "text": "PARITY:Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557"
+  },
+  {
+   "when": {
+    "path": "label:gap:1.1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:read:Windows file locking"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:researcher|-|standard|89c987f3cd2cdc36|ebd5e6e6c863"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:researcher|-|standard|89c987f3cd2cdc36|ebd5e6e6c863"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:3"
+  },
+  {
+   "when": {
+    "path": "label:sweep:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:3"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:4"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:sweep:5"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:read:Advisory locks survey"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lessons from shared worktrees"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lock file reference"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Lockfile implementation"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Stale lock after crash"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:read:Worktree guide"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:completeness:1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557"
+   },
+   "ok": true,
+   "text": "PARITY:Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557"
+  },
+  {
+   "when": {
+    "path": "label:gap:1.1"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af"
+   },
+   "ok": true,
+   "text": "PARITY:Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af"
+  },
+  {
+   "when": {
+    "path": "label:read:Windows file locking"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39"
+   },
+   "ok": true,
+   "text": "PARITY:Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39"
+  },
+  {
+   "when": {
+    "path": "label:completeness:2"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Check|completeness:2|doctrine:critic|-|standard|5eb767b8bf6f3e06|4833112ef557"
+   },
+   "ok": true,
+   "text": "PARITY:Check|completeness:2|doctrine:critic|-|standard|5eb767b8bf6f3e06|4833112ef557"
+  },
+  {
+   "when": {
+    "path": "label:synthesize"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Synthesize|synthesize|doctrine:researcher|-|standard|7450552bd9c4292d|ebd5e6e6c863"
+   },
+   "ok": true,
+   "text": "PARITY:Synthesize|synthesize|doctrine:researcher|-|standard|7450552bd9c4292d|ebd5e6e6c863"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Read|sweep+read|doctrine:researcher|-|standard|978e3ed67c267755|deb554fdd7b5",
+     "label": "sweep+read",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:researcher|-|standard|7a717426f5845778|ebd5e6e6c863",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "question": "Which lock format is safest for worktrees shared between Windows and Linux hosts?",
+    "answer": "Advisory lock files are the safest shared format when each host clears a lock only after its owner exits and a timeout guards against crashes.",
+    "confidence": "medium",
+    "claims": [
+     {
+      "claim": "Lock files are advisory on both hosts.",
+      "sources": [
+       "https://docs.example.org/locks"
+      ],
+      "strength": "strong"
+     },
+     {
+      "claim": "A crash can leave a lock behind.",
+      "sources": [
+       "https://issues.example.org/101"
+      ],
+      "strength": "moderate"
+     }
+    ],
+    "gaps": [
+     "No measured comparison of lock timeouts across hosts"
+    ],
+    "coverage": {
+     "modalities": [
+      "primary sources and official documentation",
+      "academic papers and preprints"
+     ],
+     "failedModalities": [],
+     "sources": 2,
+     "read": 2,
+     "dropped": 0
+    }
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af",
+     "label": "sweep:1",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af",
+     "label": "sweep:2",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af",
+     "label": "sweep:3",
+     "barrier": 1,
+     "branch": 2
+    },
+    {
+     "id": "Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af",
+     "label": "sweep:4",
+     "barrier": 1,
+     "branch": 3
+    },
+    {
+     "id": "Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af",
+     "label": "sweep:5",
+     "barrier": 1,
+     "branch": 4
+    },
+    {
+     "id": "Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39",
+     "label": "read:Advisory locks survey",
+     "barrier": 2,
+     "branch": 4
+    },
+    {
+     "id": "Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39",
+     "label": "read:Lessons from shared worktrees",
+     "barrier": 2,
+     "branch": 5
+    },
+    {
+     "id": "Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39",
+     "label": "read:Lock file reference",
+     "barrier": 2,
+     "branch": 0
+    },
+    {
+     "id": "Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39",
+     "label": "read:Lockfile implementation",
+     "barrier": 2,
+     "branch": 1
+    },
+    {
+     "id": "Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39",
+     "label": "read:Stale lock after crash",
+     "barrier": 2,
+     "branch": 3
+    },
+    {
+     "id": "Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39",
+     "label": "read:Worktree guide",
+     "barrier": 2,
+     "branch": 2
+    },
+    {
+     "id": "Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557",
+     "label": "completeness:1",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af",
+     "label": "gap:1.1",
+     "barrier": 3,
+     "branch": 0
+    },
+    {
+     "id": "Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39",
+     "label": "read:Windows file locking",
+     "barrier": 4,
+     "branch": 0
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:researcher|-|standard|89c987f3cd2cdc36|ebd5e6e6c863",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "question": "Which lock format is safest for worktrees shared between Windows and Linux hosts?",
+    "answer": "Advisory lock files are the safest shared format when each host clears a lock only after its owner exits and a timeout guards against crashes.",
+    "confidence": "medium",
+    "claims": [
+     {
+      "claim": "Lock files are advisory on both hosts.",
+      "sources": [
+       "https://docs.example.org/locks"
+      ],
+      "strength": "strong"
+     },
+     {
+      "claim": "A crash can leave a lock behind.",
+      "sources": [
+       "https://issues.example.org/101"
+      ],
+      "strength": "moderate"
+     }
+    ],
+    "gaps": [
+     "No measured comparison of lock timeouts across hosts"
+    ],
+    "coverage": {
+     "modalities": [
+      "primary sources and official documentation",
+      "academic papers and preprints",
+      "code, repositories and reference implementations",
+      "issue trackers, changelogs and release notes",
+      "practitioner reports, benchmarks and post-mortems"
+     ],
+     "failedModalities": [],
+     "sources": 6,
+     "read": 7,
+     "dropped": 0
+    }
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Sweep|sweep:1|doctrine:researcher|-|basic|e2b3115ed1f3613d|ba4d2c72a4af",
+     "label": "sweep:1",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Sweep|sweep:2|doctrine:researcher|-|basic|688613300844b869|ba4d2c72a4af",
+     "label": "sweep:2",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Sweep|sweep:3|doctrine:researcher|-|basic|355fdfa99bb9f6cc|ba4d2c72a4af",
+     "label": "sweep:3",
+     "barrier": 1,
+     "branch": 2
+    },
+    {
+     "id": "Sweep|sweep:4|doctrine:researcher|-|basic|b7296606ce682f6e|ba4d2c72a4af",
+     "label": "sweep:4",
+     "barrier": 1,
+     "branch": 3
+    },
+    {
+     "id": "Sweep|sweep:5|doctrine:researcher|-|basic|0ead1f7d1015431f|ba4d2c72a4af",
+     "label": "sweep:5",
+     "barrier": 1,
+     "branch": 4
+    },
+    {
+     "id": "Read|read:Advisory locks survey|doctrine:researcher|-|standard|087cd9d40866b9a6|76cb1494de39",
+     "label": "read:Advisory locks survey",
+     "barrier": 2,
+     "branch": 4
+    },
+    {
+     "id": "Read|read:Lessons from shared worktrees|doctrine:researcher|-|standard|b3f6665c3ef4f277|76cb1494de39",
+     "label": "read:Lessons from shared worktrees",
+     "barrier": 2,
+     "branch": 5
+    },
+    {
+     "id": "Read|read:Lock file reference|doctrine:researcher|-|standard|8ba6b61425976c44|76cb1494de39",
+     "label": "read:Lock file reference",
+     "barrier": 2,
+     "branch": 0
+    },
+    {
+     "id": "Read|read:Lockfile implementation|doctrine:researcher|-|standard|9c8733b53e8bfa1f|76cb1494de39",
+     "label": "read:Lockfile implementation",
+     "barrier": 2,
+     "branch": 1
+    },
+    {
+     "id": "Read|read:Stale lock after crash|doctrine:researcher|-|standard|f9e22f0eddcd4e87|76cb1494de39",
+     "label": "read:Stale lock after crash",
+     "barrier": 2,
+     "branch": 3
+    },
+    {
+     "id": "Read|read:Worktree guide|doctrine:researcher|-|standard|a7cb39ec980ccf12|76cb1494de39",
+     "label": "read:Worktree guide",
+     "barrier": 2,
+     "branch": 2
+    },
+    {
+     "id": "Check|completeness:1|doctrine:critic|-|standard|831229e93807b228|4833112ef557",
+     "label": "completeness:1",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Sweep|gap:1.1|doctrine:researcher|-|basic|85c2df672e0cc901|ba4d2c72a4af",
+     "label": "gap:1.1",
+     "barrier": 3,
+     "branch": 0
+    },
+    {
+     "id": "Read|read:Windows file locking|doctrine:researcher|-|standard|f7aee1febc2aa0c6|76cb1494de39",
+     "label": "read:Windows file locking",
+     "barrier": 4,
+     "branch": 0
+    },
+    {
+     "id": "Check|completeness:2|doctrine:critic|-|standard|5eb767b8bf6f3e06|4833112ef557",
+     "label": "completeness:2",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Synthesize|synthesize|doctrine:researcher|-|standard|7450552bd9c4292d|ebd5e6e6c863",
+     "label": "synthesize",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "question": "Which lock format is safest for worktrees shared between Windows and Linux hosts?",
+    "answer": "Advisory lock files are the safest shared format when each host clears a lock only after its owner exits and a timeout guards against crashes.",
+    "confidence": "medium",
+    "claims": [
+     {
+      "claim": "Lock files are advisory on both hosts.",
+      "sources": [
+       "https://docs.example.org/locks"
+      ],
+      "strength": "strong"
+     },
+     {
+      "claim": "A crash can leave a lock behind.",
+      "sources": [
+       "https://issues.example.org/101"
+      ],
+      "strength": "moderate"
+     }
+    ],
+    "gaps": [
+     "No measured comparison of lock timeouts across hosts"
+    ],
+    "coverage": {
+     "modalities": [
+      "primary sources and official documentation",
+      "academic papers and preprints",
+      "code, repositories and reference implementations",
+      "issue trackers, changelogs and release notes",
+      "practitioner reports, benchmarks and post-mortems"
+     ],
+     "failedModalities": [],
+     "sources": 6,
+     "read": 7,
+     "dropped": 0
+    }
+   }
+  }
+ }
+}

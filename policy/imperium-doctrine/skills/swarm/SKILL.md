@@ -54,33 +54,35 @@ The words set a tier, and the tier caps the size. The task's shape ([swarm sizin
 
 The size comes from the task's shape, never from a fixed number. Before launching, state the tier and the computed size with its reason in one line, for example "mega cook → tier 2: 5 ready nodes across 3 repos → 5 implementers".
 
-- Dependency work (a roadmap or plan): width = the ready nodes (pending, every input done, not gated, acceptance written), capped by the writers per repository ([agent pool](../dispatch/pool.md)), the tier and the hardware lock. Never spawn for a blocked node. Re-plan as nodes finish (a dynamic wave, not one blast). Workflow: `swarm-roadmap`.
+- Dependency work (a roadmap or plan): width = the ready nodes (pending, every input done, not gated, acceptance written), subject to ownership, [task admission](../dispatch/pool.md), the selected workflow scope and any needed hardware leases. Never spawn for a blocked node. Re-plan as nodes finish (a dynamic wave, not one blast). Workflow: `swarm-roadmap`.
 - Exploration or innovation: a small fixed panel of N directions, each with an explicitly different lens (default 4-6; tier 1: 3), named in the pre-launch line, plus one judge or synthesis step; no duplicate lenses. Workflow: `innovate` (a related iterative pattern: [innovation loop](../review-gates/critic-rounds.md#innovation-loop)), or `research` for external evidence.
 - Review or audit: partitions = the code size divided by one reviewer's reading budget (default about 6,000 lines); specialists only on security boundaries; verification batched per partition, never per finding. Workflow: `swarm-review`, or `review-changes` for one diff. To fix the confirmed findings afterwards: run `workflow review-fix` (if no runner or not permitted, dispatch one implementer per file-ownership group under `doctrine:implement-node` by hand); root still accepts or rejects each finding first and publishes the commits.
 - Bulk transform: one agent per independent file set, each with worktree isolation.
+
+Before a roadmap or review-fix workflow, reconcile open PRs and shared resources. For `swarm-roadmap`, supply exact repository-relative `paths`, including on in-progress nodes. Unspecified or broad paths reserve the whole repository. For `review-fix`, pass external reservations in `ownedElsewhere` using paths with any parent segments and symlinks already resolved. Map equivalent checkout aliases to the same stable `repoKeys` identifier. Resolve conflicting checkout bindings before scheduling. Checkout comparison folds case for Windows paths and preserves it for POSIX paths. Set `writers` or `maxWriters` only for an explicit owner limit.
 - Loop-until-dry only where discovery is open-ended, and only at tier 3 (or when the owner asks). Log anything a cap drops.
 
 ## Machine load
 
-A swarm must not overload the owner's machine; three swarms at once (about 35 agents with builds) did.
+Schedule work according to the resources it uses.
 
-- At most one swarm runs at a time. A second opt-in queues behind the running swarm, or root folds it into that swarm.
-- Agents that build, test or run local models count against the normal [agent pool](../dispatch/pool.md) cap, including its writer cap, and each takes a hardware lock lease (CPU, RAM and disk; GPU and VRAM for local models) for the run. On refusal it queues and retries when told; it never bypasses the lock or the queue. No unbounded parallel builds.
-- Read-only agents (review, scouting, research) may go wider, but stay within the workflow's concurrency cap and the machine's CPU headroom.
+- Admit independent swarm tasks under [task admission](../dispatch/pool.md). Serialize tasks that share an exclusive resource.
+- Each local build, test or model run takes a hardware lock lease (CPU, RAM and disk; GPU and VRAM for local models) for the run. On refusal it queues and retries when told; it never bypasses the lock or the queue. No unbounded parallel builds.
+- Read-only work follows the same task admission rules and uses shared-hardware capacity when it runs locally.
 - Without a trigger, work runs at the normal pace it had before swarms existed: no fan-out. An owner's "stop cooking" ends the running swarm and returns work to that pace.
-- Before launch, check the machine's load (the lock status and current CPU use) and lower the width when headroom is short. The pre-launch line states the planned concurrency, for example "swarm → tier 2: 12 partitions → 12 critics, at most 6 at once, no builds (CPU at 70%)".
+- For work that runs locally, check the machine's load and hardware lock before launch. The pre-launch line states the planned concurrency, for example "swarm → tier 2: 12 partitions → 12 critics, at most 6 at once, no builds (CPU at 70%)".
 
 ## Efficient-swarm policy
 
 1. Scout inline first: list the files, read the plan's node table or scope the diff, so the workflow gets a real work list. Hand an open-ended scope to a scout agent only when listing it inline would cost more than a scout.
 2. Partition by reading budget, along module boundaries, so each agent's scope fits one context.
-3. Specialists by role, as Doctrine agent types: `doctrine:critic` or `doctrine:auditor` for review, `doctrine:implementer` with worktree isolation for writes, `doctrine:explorer` for scouting, `doctrine:researcher` for evidence, `doctrine:debugger` for failures, `doctrine:innovator` for ideas, `doctrine:architect` for synthesis into plans. Model per stage follows the [minimum-capable rule](../dispatch/model-and-effort.md#tier-selection): Economy for scouting, partitioning and other mechanical stages, higher only for a stage that names why Economy cannot do it, and Frontier also needs a closed-list trigger. The library scripts set no `model`, so pass a tier where the host allows.
+3. Specialists by role, as Doctrine agent types: `doctrine:critic` or `doctrine:auditor` for review, `doctrine:implementer` with worktree isolation for writes, `doctrine:explorer` for scouting, `doctrine:researcher` for evidence, `doctrine:debugger` for failures, `doctrine:innovator` for ideas, `doctrine:architect` for synthesis into plans. Model per stage follows the [minimum-capable rule](../dispatch/model-and-effort.md#tier-selection): Economy for scouting, partitioning and other mechanical stages, higher only for a stage that names why Economy cannot do it, and Frontier also needs a closed-list trigger. The library scripts set a tier per stage; where a script takes a model or ceiling argument, its header comment names it.
 4. Auditors on security boundaries: untrusted input, permissions, sandboxing, IPC or network surfaces, secrets, process spawning.
 5. Two-lens verification batched per partition (for example correctness and reachability, plus security and exploitability on a boundary), with an arbiter only when the lenses disagree.
 6. A completeness critic per repository looks for cross-partition gaps (protocol versus client, spec versus implementation), verified the same way.
 7. Synthesize into nodes under the [plan node rule](../implementation-planning/SKILL.md): one node is one PR, sized as a minor set of related fixes, a few medium features or one large feature (collate small findings into one minor set, never one node per finding), with boolean acceptance checks.
 8. Pipeline by default: each item flows through its stages without waiting for the others. Use a barrier only for a cross-item need: deduplication before expensive verification, an early exit on zero results, or grouping by shared cause.
-9. Hardware: no builds while the machine is CPU-bound (reviewers read and reason; implementers rely on CI and say so); builds, tests and local-model runs that do run hold a hardware lock lease, as [machine load](#machine-load) requires.
+9. Hardware: no builds while the machine is CPU-bound (reviewers read and reason; implementers run quick checks only, rely on CI and say so); builds, tests and local-model runs that do run hold a hardware lock lease, as [machine load](#machine-load) requires.
 10. Honest coverage: every workflow returns what it covered, what failed and what it skipped. Never cap silently, and never report a partial run as complete.
 
 After a run, root reads the result, triages the findings or nodes under `doctrine:review-gates`, and publishes any commits itself.
@@ -97,20 +99,20 @@ Agents of one swarm may message each other under [peer messaging](../../guides/p
 
 ## Workflow library
 
-Each script states its args and return shape in a header comment, so ports to other hosts keep the same contract. All of them return structured results, use Doctrine agent types, and never merge or mark a PR ready; only `implement-node` (and `swarm-roadmap` through it) pushes, and only each implementer's own feature branch as a draft PR.
+Each script states its args and return shape in a header comment, so ports to other hosts keep the same contract. All of them return structured results, use Doctrine agent types, and never merge or mark a PR ready; only `implement-node` pushes, also when `swarm-roadmap` or `review-fix` runs it, and only each implementer's own feature branch as a draft PR (`capture-rule` runs it commit-only).
 
 | Workflow | Shape | Use |
 | -------- | ----- | --- |
 | [swarm-review](../../workflows/swarm-review.js) | review or audit | Whole-repo or multi-repo review: scout partitions, critics plus auditors, two-lens verify, completeness, fix nodes |
 | [review-changes](../../workflows/review-changes.js) | review | The critic gate on one diff range: dimensions, find, dedupe, adversarial verify, verdict |
-| [implement-node](../../workflows/implement-node.js) | one node | One implementer and one initial critic. Root resumes the recorded pair with any outstanding work. |
-| [swarm-roadmap](../../workflows/swarm-roadmap.js) | dependency work | The plan's ready set, one implement-node per ready node within the writer caps, re-planned as nodes finish |
+| [implement-node](../../workflows/implement-node.js) | one node, or `chains` of nodes | Root resumes the recorded pair using the chain checkpoint and verified transitions. |
+| [swarm-roadmap](../../workflows/swarm-roadmap.js) | dependency work | The plan's ready set, one implement-node per admitted ready node, re-planned as nodes finish |
 | [research](../../workflows/research.js) | exploration | Multi-modal sweep, deep read, completeness check, cited synthesis |
 | [innovate](../../workflows/innovate.js) | innovation | A fixed panel of named lenses plus one judge |
 | [debug-failure](../../workflows/debug-failure.js) | per hypothesis family | Reproduce a failure, test hypotheses with a ledger, refute the leading cause, prove it on the old and repaired revision and propose the smallest repair |
 | [fix-round](../../workflows/fix-round.js) | one failing check or conflict | Classify, fix in the PR worktree, gate the fix diff with a critic; returns the reviewed commit, never pushes |
 | [capture-rule](../../workflows/capture-rule.js) | one owner rule | Locate the owner file, classify, edit through implement-node without removing any rule not named in replaces, pick the next free version slot, return the memory line for root to write |
-| [review-fix](../../workflows/review-fix.js) | per fix group | Group verified review findings by repo and path, one implement-node per group within the writer caps; returns commits for root to publish |
+| [review-fix](../../workflows/review-fix.js) | per fix group | Group verified review findings by repo and path, one implement-node per admitted group; returns commits for root to publish |
 | [triage-ci](../../workflows/triage-ci.js) | per failing check | Classify each failing check as flake, infra or real, verify, group by cause and propose fix routing |
 | [pr-backlog-sweep](../../workflows/pr-backlog-sweep.js) | per repository | Read every open PR, triage all failing checks once through `triage-ci`, route each PR to one action; deps mode adds a verdict per bump |
 | [release-gates](../../workflows/release-gates.js) | per package | Release gates 1 to 4 before and 6 and 7 after a release, one evidence row per gate and package decided in code; a critic reads only unverified rows; never publishes or tags |
@@ -122,7 +124,7 @@ Each script states its args and return shape in a header comment, so ports to ot
 | [upgrade-deps](../../workflows/upgrade-deps.js) | per independent file set via migrate | Review release notes and baseline, delegate changes to migrate, then verify lockfile and suite evidence |
 | [plan-check](../../workflows/plan-check.js) | per plan | Pickup computes the ready set and critical path in code and checks in-progress rows; gate lints the graph and runs one critic; consolidate drafts one merged plan and gates it; writes nothing |
 | [land-chain](../../workflows/land-chain.js) | per PR in a chain | Read each PR for the slots it claims and their derived mentions, give each the next free slot in merge order, resolve it through `fix-round` (one PR per wave by default), and verify no old slot string is left; root merges between waves |
-| [roadmap-sync](../../workflows/roadmap-sync.js) | plan node table | Reads the node table and each PR cell's state, moves rows forward from those facts, recounts and commits one verified edit in the roadmap worktree; never pushes |
+| [roadmap-sync](../../workflows/roadmap-sync.js) | Markdown node table | Reads the node table and PR states and proposes updates. The workflow never writes or publishes. Root reviews and applies changes in the [canonical write slot](../../guides/plan-tool.md#canonical-roadmap). |
 | [walk-journeys](../../workflows/walk-journeys.js) | per journey set | Map a diff to its journeys, walk each in the running app with one navigator (variants inside), verify only failing and friction steps; returns verdicts, findings and unverified external-effect steps |
 | [salvage-leaf](../../workflows/salvage-leaf.js) | one stalled leaf | Preserves the stalled worktree's diff outside the repository, classifies the stall, debugs only an unknown cause, and drafts the replacement brief for root to dispatch |
 | [security-assess](../../workflows/security-assess.js) | per surface or component | A threat review (model, trace per surface, two-lens verify) or an agent-tooling vetting with a verdict and evidence per component; installs and enables nothing |
@@ -131,7 +133,7 @@ No script fits: write one for the task under the same policy, or chain several (
 
 ## Other hosts
 
-Where the host has no workflow runner, run the same policy by hand: root dispatches the scout, partition and verifier leaves in parallel under `doctrine:dispatch` (pool cap, briefs, result contracts), keeps the per-item flow without barriers where the host allows, and applies the same sizing line, verification and coverage rules. The script header comments are the contract for ports.
+Where the host has no workflow runner, run the same policy by hand: root dispatches the scout, partition and verifier leaves in parallel under `doctrine:dispatch` (task admission, briefs, result contracts), keeps the per-item flow without barriers where the host allows, and applies the same sizing line, verification and coverage rules. The script header comments are the contract for ports.
 
 ## Mechanics (Claude lane)
 

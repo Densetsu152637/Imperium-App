@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Visual Basic .NET code
 
 ## Paradigm
 
-- Object-oriented with cohesive types and interfaces at boundaries, as for [C#](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/csharp.md); LINQ for data transformation.
+- Object-oriented with cohesive types and interfaces at boundaries, as for [C#](csharp.md); LINQ for data transformation.
 
 ## Conventions
 
@@ -25,7 +25,7 @@ Role: shared. Lane: core. Load when: writing or reviewing Visual Basic .NET code
 - Prefer `AndAlso`/`OrElse` over `And`/`Or` in conditions, because they skip needless evaluation.
 - Prefer `StringBuilder` over `&=` string building in loops.
 - Prefer typed generic collections (`List(Of T)`, `Dictionary(Of TKey, TValue)`) over `ArrayList`, `Collection` and `Object`, because they avoid boxing and late binding.
-- Prefer the other .NET performance items in the [C# guide](${CLAUDE_PLUGIN_ROOT}/skills/coding/languages/csharp.md#performance), which apply equally.
+- Prefer the other .NET performance items in the [C# guide](csharp.md#performance), which apply equally.
 
 ## Workloads
 

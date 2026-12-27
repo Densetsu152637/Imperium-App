@@ -1,7 +1,7 @@
 {
   "name": "review-fix",
   "source": "workflows/review-fix.js",
-  "description": "Group verified findings by file ownership and delegate independent groups within writer limits.",
+  "description": "Group verified findings by file ownership and delegate independent groups within explicit owner concurrency limits.",
   "tiers": [1, 2, 3],
   "phases": ["Group", "Implement", "Collect"],
   "roles": { "explorer": { "profile": "doctrine:explorer", "phases": ["Group"] } },
@@ -30,8 +30,8 @@
       "reportPaths": { "type": "array", "items": { "type": "string" } },
       "repoKeys": { "type": "object", "description": "stable writer-cap identifiers keyed by repository name" },
       "repos": { "type": "object", "properties": {}, "required": [] },
-      "writers": { "type": "object", "properties": { "default": { "type": "integer" } }, "required": [] },
-      "maxWriters": { "type": "integer" },
+      "writers": { "type": "object", "properties": { "default": { "type": "integer" } }, "required": [], "description": "explicit owner concurrency limits by repo, with an optional default" },
+      "maxWriters": { "type": "integer", "description": "explicit owner concurrency limit across repos" },
       "ownedElsewhere": {
         "type": "array",
         "items": {

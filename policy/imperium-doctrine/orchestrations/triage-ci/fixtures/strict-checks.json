@@ -1,0 +1,537 @@
+{
+ "args": {
+  "checks": [
+   {
+    "name": "unit",
+    "os": "ubuntu-latest",
+    "log": "not ok 14 - lock is released after a crash\n  AssertionError: lock still held after 30000ms"
+   },
+   {
+    "name": "lint",
+    "os": "windows-latest",
+    "log": "npm ERR! network request to registry.example.org failed: ETIMEDOUT"
+   }
+  ],
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "triage": {
+   "checks": [
+    {
+     "name": "unit",
+     "class": "real",
+     "confidence": "high",
+     "cause": "The lock is not released after the thrown error.",
+     "signature": "AssertionError: lock still held",
+     "evidence": "The assertion fails on every run of the ubuntu job."
+    },
+    {
+     "name": "lint",
+     "class": "infra",
+     "confidence": "high",
+     "cause": "The package registry timed out on the runner.",
+     "signature": "ETIMEDOUT registry.example.org",
+     "evidence": "The failure is a network timeout before any code runs."
+    }
+   ],
+   "groups": [
+    {
+     "signature": "lock still held after a crash",
+     "class": "real",
+     "checks": [
+      "unit"
+     ],
+     "route": {
+      "action": "fix",
+      "profile": "doctrine:implementer",
+      "brief": "Release the lock in a finally block in the lock module.",
+      "test": "a test that throws inside the locked section and then acquires the lock again"
+     }
+    },
+    {
+     "signature": "ETIMEDOUT registry.example.org",
+     "class": "infra",
+     "checks": [
+      "lint"
+     ],
+     "route": {
+      "action": "rerun after the runner's network recovers",
+      "profile": "doctrine:debugger",
+      "brief": "Check the runner's route to the registry before rerunning the lint job.",
+      "test": "the lint job passes on a rerun"
+     }
+    }
+   ]
+  },
+  "classify:unit": {
+   "class": "real",
+   "confidence": "high",
+   "cause": "The lock is not released after the thrown error.",
+   "signature": "AssertionError: lock still held",
+   "evidence": "The assertion fails on every run of the ubuntu job."
+  },
+  "verify:unit": {
+   "agree": true,
+   "class": "real",
+   "reason": "The same assertion fails deterministically on each run."
+  },
+  "classify:lint": {
+   "class": "flake",
+   "confidence": "low",
+   "cause": "The registry request timed out, which may be intermittent.",
+   "signature": "ETIMEDOUT registry.example.org",
+   "evidence": "One timeout in the log, no code was reached."
+  },
+  "verify:lint": {
+   "agree": false,
+   "class": "infra",
+   "reason": "The timeout happens before any code runs, so it is runner trouble, not a flake in the tests."
+  },
+  "route": {
+   "groups": [
+    {
+     "signature": "lock still held after a crash",
+     "class": "real",
+     "checks": [
+      "unit"
+     ],
+     "route": {
+      "action": "fix",
+      "profile": "doctrine:implementer",
+      "brief": "Release the lock in a finally block in the lock module.",
+      "test": "a test that throws inside the locked section and then acquires the lock again"
+     }
+    },
+    {
+     "signature": "ETIMEDOUT registry.example.org",
+     "class": "unknown",
+     "checks": [
+      "lint"
+     ],
+     "route": {
+      "action": "rerun after the runner's network recovers",
+      "profile": "doctrine:debugger",
+      "brief": "Check the runner's route to the registry before rerunning the lint job.",
+      "test": "the lint job passes on a rerun"
+     }
+    }
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict-checks:1"
+  },
+  {
+   "when": {
+    "path": "label:triage"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Route|triage|doctrine:debugger|-|standard|f3d0eea4fde2dd9e|778d3f5aa3a7"
+   },
+   "ok": true,
+   "text": "PARITY:Route|triage|doctrine:debugger|-|standard|f3d0eea4fde2dd9e|778d3f5aa3a7"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict-checks:2"
+  },
+  {
+   "when": {
+    "path": "label:classify:lint"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f"
+   },
+   "ok": true,
+   "text": "PARITY:Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f"
+  },
+  {
+   "when": {
+    "path": "label:verify:lint"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c"
+  },
+  {
+   "when": {
+    "path": "label:classify:unit"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f"
+   },
+   "ok": true,
+   "text": "PARITY:Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f"
+  },
+  {
+   "when": {
+    "path": "label:verify:unit"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c"
+  },
+  {
+   "when": {
+    "path": "label:route"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018"
+   },
+   "ok": true,
+   "text": "PARITY:Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict-checks:3"
+  },
+  {
+   "when": {
+    "path": "label:classify:lint"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f"
+   },
+   "ok": true,
+   "text": "PARITY:Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f"
+  },
+  {
+   "when": {
+    "path": "label:verify:lint"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c"
+  },
+  {
+   "when": {
+    "path": "label:classify:unit"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f"
+   },
+   "ok": true,
+   "text": "PARITY:Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f"
+  },
+  {
+   "when": {
+    "path": "label:verify:unit"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c"
+  },
+  {
+   "when": {
+    "path": "label:route"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018"
+   },
+   "ok": true,
+   "text": "PARITY:Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Route|triage|doctrine:debugger|-|standard|f3d0eea4fde2dd9e|778d3f5aa3a7",
+     "label": "triage",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "checks": [
+     {
+      "os": "ubuntu-latest",
+      "name": "unit",
+      "class": "real",
+      "confidence": "high",
+      "cause": "The lock is not released after the thrown error.",
+      "signature": "AssertionError: lock still held",
+      "evidence": "The assertion fails on every run of the ubuntu job.",
+      "disputed": false
+     },
+     {
+      "os": "windows-latest",
+      "name": "lint",
+      "class": "infra",
+      "confidence": "high",
+      "cause": "The package registry timed out on the runner.",
+      "signature": "ETIMEDOUT registry.example.org",
+      "evidence": "The failure is a network timeout before any code runs.",
+      "disputed": false
+     }
+    ],
+    "groups": [
+     {
+      "signature": "lock still held after a crash",
+      "class": "real",
+      "checks": [
+       "unit"
+      ],
+      "route": {
+       "action": "fix",
+       "profile": "doctrine:implementer",
+       "brief": "Release the lock in a finally block in the lock module.",
+       "test": "a test that throws inside the locked section and then acquires the lock again"
+      }
+     },
+     {
+      "signature": "ETIMEDOUT registry.example.org",
+      "class": "infra",
+      "checks": [
+       "lint"
+      ],
+      "route": {
+       "action": "rerun after the runner's network recovers",
+       "profile": "doctrine:debugger",
+       "brief": "Check the runner's route to the registry before rerunning the lint job.",
+       "test": "the lint job passes on a rerun"
+      }
+     }
+    ],
+    "failed": []
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f",
+     "label": "classify:lint",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c",
+     "label": "verify:lint",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f",
+     "label": "classify:unit",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c",
+     "label": "verify:unit",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018",
+     "label": "route",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "checks": [
+     {
+      "name": "unit",
+      "os": "ubuntu-latest",
+      "class": "real",
+      "confidence": "high",
+      "cause": "The lock is not released after the thrown error.",
+      "signature": "AssertionError: lock still held",
+      "evidence": "The assertion fails on every run of the ubuntu job.",
+      "disputed": false
+     },
+     {
+      "name": "lint",
+      "os": "windows-latest",
+      "class": "unknown",
+      "confidence": "low",
+      "cause": "The registry request timed out, which may be intermittent. | disputed: The timeout happens before any code runs, so it is runner trouble, not a flake in the tests.",
+      "signature": "ETIMEDOUT registry.example.org",
+      "evidence": "One timeout in the log, no code was reached.",
+      "disputed": true
+     }
+    ],
+    "groups": [
+     {
+      "signature": "lock still held after a crash",
+      "class": "real",
+      "checks": [
+       "unit"
+      ],
+      "route": {
+       "action": "fix",
+       "profile": "doctrine:implementer",
+       "brief": "Release the lock in a finally block in the lock module.",
+       "test": "a test that throws inside the locked section and then acquires the lock again"
+      }
+     },
+     {
+      "signature": "ETIMEDOUT registry.example.org",
+      "class": "unknown",
+      "checks": [
+       "lint"
+      ],
+      "route": {
+       "action": "rerun after the runner's network recovers",
+       "profile": "doctrine:debugger",
+       "brief": "Check the runner's route to the registry before rerunning the lint job.",
+       "test": "the lint job passes on a rerun"
+      }
+     }
+    ],
+    "failed": []
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Classify|classify:lint|doctrine:debugger|-|standard|d385571006ddf989|b25a63027c3f",
+     "label": "classify:lint",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Verify|verify:lint|doctrine:critic|-|standard|4de1f087ae9aeabd|312465a3352c",
+     "label": "verify:lint",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Classify|classify:unit|doctrine:debugger|-|standard|871d09e8dd1cb07c|b25a63027c3f",
+     "label": "classify:unit",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Verify|verify:unit|doctrine:critic|-|standard|82c64a0f47e87baa|312465a3352c",
+     "label": "verify:unit",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Route|route|doctrine:debugger|-|standard|6ac424ec8aff9c03|edcd595f3018",
+     "label": "route",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "checks": [
+     {
+      "name": "unit",
+      "os": "ubuntu-latest",
+      "class": "real",
+      "confidence": "high",
+      "cause": "The lock is not released after the thrown error.",
+      "signature": "AssertionError: lock still held",
+      "evidence": "The assertion fails on every run of the ubuntu job.",
+      "disputed": false
+     },
+     {
+      "name": "lint",
+      "os": "windows-latest",
+      "class": "unknown",
+      "confidence": "low",
+      "cause": "The registry request timed out, which may be intermittent. | disputed: The timeout happens before any code runs, so it is runner trouble, not a flake in the tests.",
+      "signature": "ETIMEDOUT registry.example.org",
+      "evidence": "One timeout in the log, no code was reached.",
+      "disputed": true
+     }
+    ],
+    "groups": [
+     {
+      "signature": "lock still held after a crash",
+      "class": "real",
+      "checks": [
+       "unit"
+      ],
+      "route": {
+       "action": "fix",
+       "profile": "doctrine:implementer",
+       "brief": "Release the lock in a finally block in the lock module.",
+       "test": "a test that throws inside the locked section and then acquires the lock again"
+      }
+     },
+     {
+      "signature": "ETIMEDOUT registry.example.org",
+      "class": "unknown",
+      "checks": [
+       "lint"
+      ],
+      "route": {
+       "action": "rerun after the runner's network recovers",
+       "profile": "doctrine:debugger",
+       "brief": "Check the runner's route to the registry before rerunning the lint job.",
+       "test": "the lint job passes on a rerun"
+      }
+     }
+    ],
+    "failed": []
+   }
+  }
+ }
+}

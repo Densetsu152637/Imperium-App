@@ -27,6 +27,16 @@
                 "required": ["start", "end"]
               },
               "description": "a sample of ranges; a sampled inspection is never complete coverage"
+            },
+            "visualOnly": {
+              "type": "object",
+              "properties": {
+                "revision": { "type": "string", "description": "the immutable rendition that the inventory checked" },
+                "audioStreamCount": { "type": "integer", "description": "total audio streams in the complete container inventory; only zero enables visual-only routing" },
+                "probe": { "type": "string", "description": "locator identifying the independent parser and its retained inventory" }
+              },
+              "required": ["revision", "audioStreamCount", "probe"],
+              "description": "trusted caller evidence for visual-only review of a video at the exact return revision"
             }
           },
           "required": ["path", "kind"]
@@ -75,7 +85,7 @@
         },
         "required": ["inspected", "notInspected", "complete"]
       },
-      "transcriptOnly": { "type": "boolean" },
+      "transcriptOnly": { "type": "boolean", "description": "a unit requires audio and the host has not verified audio capability" },
       "verified": { "type": "boolean" },
       "unverified": { "type": "array", "items": { "type": "string" } },
       "pushed": { "type": "boolean" }

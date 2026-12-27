@@ -1,17 +1,23 @@
 // Plan directory I/O: layout, stable serialisation, the plan lock, all-or-nothing commits and loading.
 //   <plan>/plan.json                 the plan document
 //   <plan>/nodes/<id-slug>.json      one file per node, so parallel PRs rarely conflict
-//   <plan>/.plan.lock                serialises readers and writers, including render
-// Every function returns a Result and none throws. A write goes to a temp file and is renamed; a command that changes
-// several files stages all of them first and restores the originals if a later step fails.
+//   <plan>/.plan.lock                serialises writers; readers may prove that none was active (snapshot.mjs)
+//   <plan>/.plan.txn.json            a change of several files that is under way or was interrupted (transaction.mjs)
+// Every function returns a Result and none throws.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { attempt, err, ok } from './result.mjs';
+import { nodeRevision } from './revision.mjs';
 import { normalizeNode, renameNodeRepos, renamePlanRepos, validateNode, validatePlanDoc } from './schema.mjs';
+import { commitChanges, hasTransaction, pidGone, repairTransaction, sleep, whenFree } from './transaction.mjs';
+
+export { commitChanges };
 
 const LOCK_STALE_MS = 30000;
-const LOCK_WAIT_MS = 5000;
+// Longer than the recovery of a dead owner's lock, so a crash elsewhere delays a command but does not fail it.
+const LOCK_WAIT_MS = 45000;
+const LOCK_NEWS_MS = 2000;
 
 export const planPaths = (dir) => ({
   dir,
@@ -41,22 +47,7 @@ export function planRevision({ plan, nodes }) {
   return createHash('sha256').update(stringify({ plan, nodes: [...nodes.values()] })).digest('hex');
 }
 
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 const OWNER_RE = /^(\d+)(?:-[a-z0-9]+)?\n?$/;
-
-/** True when pid names a process that is no longer running. A pid that cannot name a process is not treated as gone. */
-function pidGone(pid) {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (e) {
-    return e.code === 'ESRCH';
-  }
-}
 
 /**
  * True when a lock or recovery guard may be removed: it is older than the stale window and its owner is gone. A file
@@ -134,14 +125,31 @@ function reclaimStaleLock(lock) {
  * A lock older than 30 s is recovered only after confirming its holder is dead under an exclusive recovery guard;
  * a guard or lock left empty or orphaned by a dead process is recovered the same way, so no leftover blocks recovery.
  * A live lock holds a unique token and is removed only by its owner when fn ends or on normal process exit.
- * opts.lockWaitMs: how long to wait for a busy lock (default 5 s).
+ * A change that a dead process left unfinished is repaired first, or fn does not run (exit code 8).
+ * opts.lockWaitMs: how long to wait for a busy lock (default 45 s). opts.progress gets one line after 2 s of waiting;
+ * opts.onRepair gets a note about a repair. opts.keepTransaction runs fn beside an unfinished change (command repair).
  */
 export function withLock(dir, fn, opts = {}) {
-  const lock = planPaths(dir).lock;
+  if (!fs.existsSync(dir)) return err(`no plan directory ${dir}`);
+  return holdLock(planPaths(dir).lock, () => {
+    if (!opts.keepTransaction && hasTransaction(dir)) {
+      const repaired = repairTransaction(dir);
+      if (!repaired.ok) return repaired;
+      opts.onRepair?.(repaired.value);
+    }
+    return fn();
+  }, opts);
+}
+
+/**
+ * Hold any lock file that follows the rules of the plan lock while fn runs. opts.busy(process ID or null) words the
+ * refusal when it stays busy.
+ */
+export function holdLock(lock, fn, opts = {}) {
   const waitMs = opts.lockWaitMs ?? LOCK_WAIT_MS;
   if (!Number.isFinite(waitMs) || waitMs < 0) return err('lock wait must be a finite non-negative number');
   const token = `${process.pid}-${Math.random().toString(36).slice(2)}\n`;
-  if (!fs.existsSync(dir)) return err(`no plan directory ${dir}`);
+  let isTold = false;
   const got = attempt(() => {
     const start = Date.now();
     for (;;) {
@@ -151,7 +159,13 @@ export function withLock(dir, fn, opts = {}) {
       } catch (e) {
         if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code)) throw e;
         if (reclaimStaleLock(lock)) continue;
-        if (Date.now() - start >= waitMs) throw new Error(`another writer holds ${lock}; try again, or delete the file if no plan command is running`);
+        const owner = () => OWNER_RE.exec(attempt(() => fs.readFileSync(lock, 'utf8')).value ?? '')?.[1] ?? null;
+        if (Date.now() - start >= waitMs) throw new Error(opts.busy?.(owner()) ?? `another writer holds ${lock}; try again, or delete the file if no plan command is running`);
+        if (!isTold && Date.now() - start >= LOCK_NEWS_MS) {
+          isTold = true;
+          const pid = owner();
+          opts.progress?.(`waiting: ${pid ? `process ${pid}` : 'another process'} holds the plan`);
+        }
         sleep(15 + Math.floor(Math.random() * 25));
       }
     }
@@ -159,7 +173,7 @@ export function withLock(dir, fn, opts = {}) {
   if (!got.ok) return got;
   const release = () => {
     try {
-      if (fs.readFileSync(lock, 'utf8') === token) fs.unlinkSync(lock);
+      if (fs.readFileSync(lock, 'utf8') === token) whenFree(() => fs.unlinkSync(lock));
     } catch {
       /* already gone or not ours */
     }
@@ -176,108 +190,51 @@ export function withLock(dir, fn, opts = {}) {
   }
 }
 
-const REAL_IO = {
-  writeFileSync: fs.writeFileSync,
-  renameSync: fs.renameSync,
-  unlinkSync: fs.unlinkSync,
-  mkdirSync: fs.mkdirSync,
-};
-
-/**
- * Apply file changes all or nothing. changes: [{ file, content }] where content is the new text, or null to delete.
- * Every new file is first written to a temp file next to it; only when all temps exist are they renamed into place
- * and the deletions made. A failure at any step restores the originals and removes the temps.
- * io: the fs functions used (tests inject failures); default is node:fs.
- */
-export function commitChanges(changes, io = REAL_IO) {
-  const writes = changes.filter((c) => c.content !== null);
-  const deletes = changes.filter((c) => c.content === null);
-  const temps = [];
-  const undo = [];
-  const cleanup = () => {
-    for (const t of temps) {
-      try {
-        fs.unlinkSync(t);
-      } catch {
-        /* never created or already renamed */
-      }
-    }
-  };
-  const rollback = () => {
-    for (const u of undo.reverse()) {
-      try {
-        if (u.before === null) fs.unlinkSync(u.file);
-        else fs.writeFileSync(u.file, u.before);
-      } catch {
-        /* best effort */
-      }
-    }
-    cleanup();
-  };
-  const before = (file) => {
-    try {
-      return fs.readFileSync(file, 'utf8');
-    } catch {
-      return null;
-    }
-  };
-  try {
-    writes.forEach((c, i) => {
-      io.mkdirSync(path.dirname(c.file), { recursive: true });
-      const temp = `${c.file}.${process.pid}.${i}.tmp`;
-      temps.push(temp);
-      io.writeFileSync(temp, c.content);
-    });
-    writes.forEach((c, i) => {
-      const prev = before(c.file);
-      io.renameSync(temps[i], c.file);
-      undo.push({ file: c.file, before: prev });
-    });
-    for (const c of deletes) {
-      const prev = before(c.file);
-      io.unlinkSync(c.file);
-      undo.push({ file: c.file, before: prev });
-    }
-  } catch (e) {
-    rollback();
-    return err(`write failed, nothing was changed: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  cleanup();
-  return ok(changes.length);
-}
-
-const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\p{Cf}/u, ''));
-
-/**
- * Read a plan directory without judging it: { plan, nodes: [node], problems: [{ code, message }] }.
- * An unreadable plan.json is an error; every other fault (bad node file, duplicate ID, wrong file name) is a problem.
- */
-export function readPlanDir(dir) {
+const onDisk = (dir) => {
   const p = planPaths(dir);
-  if (!fs.existsSync(p.plan)) return err(`no plan in ${dir} (run: plan.mjs init --plan ${dir})`);
+  return { hasPlan: () => fs.existsSync(p.plan), plan: () => fs.readFileSync(p.plan), nodeNames: () => fs.readdirSync(p.nodes), node: (f) => fs.readFileSync(path.join(p.nodes, f)) };
+};
+const parseJson = (bytes) => JSON.parse(bytes.toString('utf8').replace(/^\p{Cf}/u, ''));
+
+/**
+ * Read a plan directory without judging it: { plan, nodes: [node], problems: [{ code, message }], revisions: Map<id, rev> }.
+ * An unreadable plan.json is an error; every other fault (bad node file, duplicate ID, wrong file name) is a problem.
+ * onUnreadable is called for each file that is missing, blocked or no JSON: without the lock, that may be a passing state.
+ * source replaces the files on disk, to judge a plan before it is written: { hasPlan, plan, nodeNames, node(file) }.
+ */
+export function readPlanDir(dir, { onUnreadable = () => {}, source = onDisk(dir) } = {}) {
+  const p = planPaths(dir);
+  if (!source.hasPlan()) onUnreadable();
+  if (!source.hasPlan()) return err(`no plan in ${dir} (run: plan.mjs init --plan ${dir})`);
   const problems = [];
   const bad = (code, message) => problems.push({ code, message });
   let plan;
   try {
-    plan = readJson(p.plan);
+    plan = parseJson(source.plan());
   } catch (e) {
+    onUnreadable();
     return err(`plan.json is not readable: ${e.message}`);
   }
   if (plan === null || typeof plan !== 'object' || Array.isArray(plan)) return err('plan.json must hold an object');
   for (const m of validatePlanDoc(plan)) bad('schema', `plan.json: ${m}`);
   let names = [];
   try {
-    names = fs.readdirSync(p.nodes).filter((f) => f.endsWith('.json')).sort();
+    names = source.nodeNames().filter((f) => f.endsWith('.json')).sort();
   } catch (e) {
+    onUnreadable();
     if (e.code !== 'ENOENT') return err(`cannot read ${p.nodes}: ${e.message}`);
   }
   const files = new Map();
   const nodes = [];
+  const revisions = new Map();
   for (const f of names) {
     let raw;
+    let bytes;
     try {
-      raw = readJson(path.join(p.nodes, f));
+      bytes = source.node(f);
+      raw = parseJson(bytes);
     } catch (e) {
+      onUnreadable();
       bad('schema', `nodes/${f}: not valid JSON (${e.message})`);
       continue;
     }
@@ -291,30 +248,47 @@ export function readPlanDir(dir) {
     }
     files.set(raw.id, f);
     nodes.push(renameNodeRepos(raw));
+    revisions.set(raw.id, nodeRevision(bytes));
   }
-  return ok({ plan: renamePlanRepos(plan), nodes, problems });
+  return ok({ plan: renamePlanRepos(plan), nodes, problems, revisions });
 }
 
-/** Load a plan that must be sound: { plan, nodes: Map<id, node> }. Any problem is an error pointing at check. */
-export function loadPlan(dir) {
-  const read = readPlanDir(dir);
+/** Load a plan that must be sound: { plan, nodes: Map<id, node>, revisions: Map<id, rev> }. Any problem is an error pointing at check. */
+export function loadPlan(dir, options) {
+  const read = readPlanDir(dir, options);
   if (!read.ok) return read;
-  const { plan, nodes, problems } = read.value;
+  const { plan, nodes, problems, revisions } = read.value;
   if (problems.length) return err(`the plan has ${problems.length} problem(s); run check. First: ${problems[0].message}`);
-  return ok({ plan, nodes: new Map(nodes.map((n) => [n.id, n])) });
+  return ok({ plan, nodes: new Map(nodes.map((n) => [n.id, n])), revisions });
+}
+
+/** One node from its own file: { node, revision }, or null when the file is missing, unsound or holds another ID. */
+export function readNodeFile(dir, id) {
+  const read = attempt(() => whenFree(() => fs.readFileSync(nodeFile(dir, id))));
+  const raw = read.ok ? attempt(() => parseJson(read.value)) : read;
+  if (!raw.ok || validateNode(raw.value).length || raw.value.id !== id) return null;
+  return { node: renameNodeRepos(raw.value), revision: nodeRevision(read.value) };
+}
+
+/** plan.json alone, or null when it is missing or unsound. */
+export function readPlanDoc(dir) {
+  const read = attempt(() => parseJson(whenFree(() => fs.readFileSync(planPaths(dir).plan))));
+  return read.ok && validatePlanDoc(read.value).length === 0 ? renamePlanRepos(read.value) : null;
 }
 
 export const cloneState = (s) => ({ plan: structuredClone(s.plan), nodes: new Map([...s.nodes].map(([k, v]) => [k, structuredClone(v)])) });
 
 /**
  * Write the difference between two states: changed and new node files, deleted node files and plan.json.
- * Validates every node and the plan document first; nothing is written when anything is invalid.
+ * Validates every node and the plan document first; nothing is written when anything is invalid. The states may hold only
+ * some nodes. Returns the IDs whose files were written: { written }.
  */
 export function saveState(dir, before, after, io) {
   const planMsgs = validatePlanDoc(after.plan);
   if (planMsgs.length) return err(`plan.json would be invalid: ${planMsgs[0]}`);
   const slugs = new Map();
   const changes = [];
+  const written = [];
   for (const [id, raw] of after.nodes) {
     const node = normalizeNode(raw);
     const msgs = validateNode(node);
@@ -325,10 +299,14 @@ export function saveState(dir, before, after, io) {
     slugs.set(s, id);
     const text = stringify(node);
     const old = before.nodes.get(id);
-    if (!old || stringify(normalizeNode(old)) !== text) changes.push({ file: nodeFile(dir, id), content: text });
+    if (!old || stringify(normalizeNode(old)) !== text) {
+      changes.push({ file: nodeFile(dir, id), content: text });
+      written.push(id);
+    }
   }
   for (const id of before.nodes.keys()) if (!after.nodes.has(id)) changes.push({ file: nodeFile(dir, id), content: null });
   const planText = stringify(after.plan);
   if (stringify(before.plan) !== planText) changes.push({ file: planPaths(dir).plan, content: planText });
-  return commitChanges(changes, io);
+  const saved = commitChanges(changes, io, dir);
+  return saved.ok ? ok({ written }) : saved;
 }

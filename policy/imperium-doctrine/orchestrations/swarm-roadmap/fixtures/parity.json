@@ -1,0 +1,466 @@
+{
+ "args": {
+  "plan": "/example/plan.md",
+  "repos": {
+   "example": "/example/checkout"
+  },
+  "noBuilds": true,
+  "repoKeys": {
+   "example": "example/project"
+  },
+  "implementNode": "implement-node"
+ },
+ "agents": {
+  "plan": {
+   "nodes": [
+    {
+     "id": "EX/1",
+     "title": "First node",
+     "repo": "example",
+     "status": "pending",
+     "deps": [],
+     "gated": false,
+     "gate": "",
+     "acceptance": [
+      "the first check passes"
+     ],
+     "brief": "Do the first thing."
+    },
+    {
+     "id": "EX/2",
+     "title": "Second node",
+     "repo": "example",
+     "status": "pending",
+     "deps": [
+      "EX/1"
+     ],
+     "gated": false,
+     "gate": "",
+     "acceptance": [
+      "the second check passes"
+     ],
+     "brief": "Do the second thing after the first."
+    },
+    {
+     "id": "EX/3",
+     "title": "Gated node",
+     "repo": "example",
+     "status": "pending",
+     "deps": [],
+     "gated": true,
+     "gate": "owner decision on the format",
+     "acceptance": [
+      "the gated check passes"
+     ],
+     "brief": "Wait for the decision."
+    },
+    {
+     "id": "EX/4",
+     "title": "Third node",
+     "repo": "example",
+     "status": "pending",
+     "deps": [],
+     "gated": false,
+     "gate": "",
+     "acceptance": [
+      "the third check passes"
+     ],
+     "brief": "Do the third thing."
+    },
+    {
+     "id": "EX/5",
+     "title": "Merged node",
+     "repo": "example",
+     "status": "done",
+     "deps": [],
+     "gated": false,
+     "gate": "",
+     "acceptance": [],
+     "brief": "Already merged."
+    }
+   ]
+  }
+ },
+ "workflowReplies": {
+  "implement-node": {
+   "EX/1": {
+    "id": "EX/1",
+    "status": "converged",
+    "branch": "node/ex-1",
+    "worktree": "/example/worktrees/ex-1",
+    "commit": "eeeeeee",
+    "acceptance": [
+     {
+      "check": "the first check passes",
+      "pass": true
+     }
+    ],
+    "rounds": [],
+    "open": [],
+    "fixedUnreviewed": false,
+    "pushed": false
+   },
+   "EX/4": {
+    "id": "EX/4",
+    "status": "converged",
+    "branch": "node/ex-4",
+    "worktree": "/example/worktrees/ex-4",
+    "commit": "fffffff",
+    "acceptance": [
+     {
+      "check": "the third check passes",
+      "pass": true
+     }
+    ],
+    "rounds": [],
+    "open": [],
+    "fixedUnreviewed": false,
+    "pushed": false
+   }
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:1"
+  },
+  {
+   "when": {
+    "path": "label:plan"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+   },
+   "ok": true,
+   "text": "PARITY:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+  },
+  {
+   "when": {
+    "path": "label:workflow:implement-node"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:child|Deliver|workflow:implement-node|96f98214a949e2fd"
+   },
+   "ok": true,
+   "text": "PARITY:child|Deliver|workflow:implement-node|96f98214a949e2fd"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:2"
+  },
+  {
+   "when": {
+    "path": "label:plan"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+   },
+   "ok": true,
+   "text": "PARITY:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+  },
+  {
+   "when": {
+    "path": "label:workflow:implement-node"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:child|Deliver|workflow:implement-node|32dbf9d53f0c76e7"
+   },
+   "ok": true,
+   "text": "PARITY:child|Deliver|workflow:implement-node|32dbf9d53f0c76e7"
+  },
+  {
+   "when": {
+    "path": "label:workflow:implement-node"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:child|Deliver|workflow:implement-node|f4d9075e23d70b57"
+   },
+   "ok": true,
+   "text": "PARITY:child|Deliver|workflow:implement-node|f4d9075e23d70b57"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:3"
+  },
+  {
+   "when": {
+    "path": "label:plan"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+   },
+   "ok": true,
+   "text": "PARITY:Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7"
+  },
+  {
+   "when": {
+    "path": "label:workflow:implement-node"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:child|Deliver|workflow:implement-node|8ca4d01f64cfece6"
+   },
+   "ok": true,
+   "text": "PARITY:child|Deliver|workflow:implement-node|8ca4d01f64cfece6"
+  },
+  {
+   "when": {
+    "path": "label:workflow:implement-node"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:child|Deliver|workflow:implement-node|3066af77ff3c7c5c"
+   },
+   "ok": true,
+   "text": "PARITY:child|Deliver|workflow:implement-node|3066af77ff3c7c5c"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7",
+     "label": "plan",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "child|Deliver|workflow:implement-node|96f98214a949e2fd",
+     "label": "workflow:implement-node",
+     "barrier": "child-1",
+     "branch": 0
+    }
+   ],
+   "result": {
+    "size": {
+     "ready": 2,
+     "dispatched": 1,
+     "cap": 1
+    },
+    "delivered": [
+     {
+      "id": "EX/1",
+      "status": "converged",
+      "branch": "node/ex-1",
+      "worktree": "/example/worktrees/ex-1",
+      "commit": "eeeeeee",
+      "acceptance": [
+       {
+        "check": "the first check passes",
+        "pass": true
+       }
+      ],
+      "rounds": [],
+      "open": [],
+      "fixedUnreviewed": false,
+      "pushed": false
+     }
+    ],
+    "failed": [],
+    "readyAfterMerge": [
+     "EX/2"
+    ],
+    "blocked": [
+     {
+      "id": "EX/3",
+      "reason": "gated: owner decision on the format"
+     }
+    ],
+    "skippedByCap": [
+     "EX/4"
+    ]
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7",
+     "label": "plan",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "child|Deliver|workflow:implement-node|32dbf9d53f0c76e7",
+     "label": "workflow:implement-node",
+     "barrier": "child-1",
+     "branch": 0
+    },
+    {
+     "id": "child|Deliver|workflow:implement-node|f4d9075e23d70b57",
+     "label": "workflow:implement-node",
+     "barrier": "child-2",
+     "branch": 0
+    }
+   ],
+   "result": {
+    "size": {
+     "ready": 2,
+     "dispatched": 2,
+     "cap": 1
+    },
+    "delivered": [
+     {
+      "id": "EX/1",
+      "status": "converged",
+      "branch": "node/ex-1",
+      "worktree": "/example/worktrees/ex-1",
+      "commit": "eeeeeee",
+      "acceptance": [
+       {
+        "check": "the first check passes",
+        "pass": true
+       }
+      ],
+      "rounds": [],
+      "open": [],
+      "fixedUnreviewed": false,
+      "pushed": false
+     },
+     {
+      "id": "EX/4",
+      "status": "converged",
+      "branch": "node/ex-4",
+      "worktree": "/example/worktrees/ex-4",
+      "commit": "fffffff",
+      "acceptance": [
+       {
+        "check": "the third check passes",
+        "pass": true
+       }
+      ],
+      "rounds": [],
+      "open": [],
+      "fixedUnreviewed": false,
+      "pushed": false
+     }
+    ],
+    "failed": [],
+    "readyAfterMerge": [
+     "EX/2"
+    ],
+    "blocked": [
+     {
+      "id": "EX/3",
+      "reason": "gated: owner decision on the format"
+     }
+    ],
+    "skippedByCap": []
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Plan|plan|doctrine:explorer|-|basic|d3b829233e2012f7",
+     "label": "plan",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "child|Deliver|workflow:implement-node|8ca4d01f64cfece6",
+     "label": "workflow:implement-node",
+     "barrier": "child-1",
+     "branch": 0
+    },
+    {
+     "id": "child|Deliver|workflow:implement-node|3066af77ff3c7c5c",
+     "label": "workflow:implement-node",
+     "barrier": "child-2",
+     "branch": 0
+    }
+   ],
+   "result": {
+    "size": {
+     "ready": 2,
+     "dispatched": 2,
+     "cap": 1
+    },
+    "delivered": [
+     {
+      "id": "EX/1",
+      "status": "converged",
+      "branch": "node/ex-1",
+      "worktree": "/example/worktrees/ex-1",
+      "commit": "eeeeeee",
+      "acceptance": [
+       {
+        "check": "the first check passes",
+        "pass": true
+       }
+      ],
+      "rounds": [],
+      "open": [],
+      "fixedUnreviewed": false,
+      "pushed": false
+     },
+     {
+      "id": "EX/4",
+      "status": "converged",
+      "branch": "node/ex-4",
+      "worktree": "/example/worktrees/ex-4",
+      "commit": "fffffff",
+      "acceptance": [
+       {
+        "check": "the third check passes",
+        "pass": true
+       }
+      ],
+      "rounds": [],
+      "open": [],
+      "fixedUnreviewed": false,
+      "pushed": false
+     }
+    ],
+    "failed": [],
+    "readyAfterMerge": [
+     "EX/2"
+    ],
+    "blocked": [
+     {
+      "id": "EX/3",
+      "reason": "gated: owner decision on the format"
+     }
+    ],
+    "skippedByCap": []
+   }
+  }
+ }
+}

@@ -4,13 +4,6 @@ import { err, ok, uniqSorted } from './result.mjs';
 function readInputs(id, checklist) {
   const ordinary = checklist.find(({ text }) => text.startsWith('every input is done: '));
   if (ordinary) return ok(ordinary.text.slice('every input is done: '.length).split(/,\s*/));
-  // PV2-ENTRY describes its prerequisites in three prose checks rather than a single input list.
-  if (id === 'PV2-ENTRY') {
-    const wave = /^Ratio is finished for profile work: .+ \((\S+)\) is merged$/.exec(checklist[0]?.text);
-    const slices = /^the harness-language slices the profiles need are done: (.+) \(/.exec(checklist[1]?.text);
-    const review = /^(\S+) is done: /.exec(checklist[2]?.text);
-    if (wave && slices && review) return ok([wave[1], ...slices[1].split(/,\s*/), review[1]]);
-  }
   return err('gate ' + id + ': missing or unrecognised input checklist');
 }
 

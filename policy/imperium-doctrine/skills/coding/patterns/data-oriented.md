@@ -2,7 +2,7 @@
 
 Role: shared. Lane: core. Load when: designing, implementing or reviewing the structure of non-trivial code.
 
-Load under the [coding standards loading rule](${CLAUDE_PLUGIN_ROOT}/skills/coding/SKILL.md#apply-these-rules) when choosing, implementing or reviewing these patterns in non-trivial code. Existing project/framework conventions win over this guide, which refines the [coding conventions](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults) defaults. Apply [function and class structure](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/structure.md) alongside. Do not change working code's paradigm merely to follow it. Per [measure before claiming performance gains](${CLAUDE_PLUGIN_ROOT}/skills/coding/SKILL.md#validation-and-completion), layout changes need profiling evidence.
+Load under the [coding standards loading rule](../SKILL.md#apply-these-rules) when choosing, implementing or reviewing these patterns in non-trivial code. Existing project/framework conventions win over this guide, which refines the [coding conventions](../conventions.md#language-defaults) defaults. Apply [function and class structure](structure.md) alongside. Do not change working code's paradigm merely to follow it. Per [measure before claiming performance gains](../SKILL.md#validation-and-completion), layout changes need profiling evidence.
 
 ## Use when / avoid when
 
@@ -14,7 +14,7 @@ Use when:
 
 Avoid when:
 
-- Low-volume business logic, where domain modeling clarity outweighs layout: see [object-oriented](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/object-oriented.md) or [functional](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/functional.md).
+- Low-volume business logic, where domain modeling clarity outweighs layout: see [object-oriented](object-oriented.md) or [functional](functional.md).
 - I/O-bound or latency-dominated code, where memory layout is not the bottleneck.
 - No profile shows the data access pattern as a cost.
 

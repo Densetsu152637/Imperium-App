@@ -1,0 +1,24 @@
+{
+  "1": [
+    {"phase":"Find","label":"find:all","profile":"doctrine:critic","tier":1,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"a4df1f21f35ee4ac"},
+    {"phase":"Verify","label":"verify","profile":"doctrine:critic","tier":1,"isolation":null,"schema":"096a5174d3be","promptHash":"7afa73b39fb7d957"}
+  ],
+  "2": [
+    {"phase":"Scope","label":"scope","profile":"doctrine:explorer","tier":2,"isolation":null,"schema":"ed0a158d7bc3","promptHash":"ad72769611c63926"},
+    {"phase":"Find","label":"find:correctness","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"9c09120096067106"},
+    {"phase":"Find","label":"find:security","profile":"doctrine:auditor","tier":2,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"413e6aff1f6bb8c8"},
+    {"phase":"Find","label":"find:tests","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"d4d3ad02cbca4630"},
+    {"phase":"Verify","label":"verify-correctness","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"096a5174d3be","promptHash":"dcc917cc5c604c1b"},
+    {"phase":"Verify","label":"verify-security","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"096a5174d3be","promptHash":"97f65073d14756c5"},
+    {"phase":"Verify","label":"arbiter","profile":"doctrine:critic","tier":2,"isolation":null,"schema":"096a5174d3be","promptHash":"c77a0a3a4f830b14"}
+  ],
+  "3": [
+    {"phase":"Scope","label":"scope","profile":"doctrine:explorer","tier":3,"isolation":null,"schema":"ed0a158d7bc3","promptHash":"ad72769611c63926"},
+    {"phase":"Find","label":"find:correctness","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"9c09120096067106"},
+    {"phase":"Find","label":"find:security","profile":"doctrine:auditor","tier":3,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"413e6aff1f6bb8c8"},
+    {"phase":"Find","label":"find:tests","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"a7820cbfa6e4","promptHash":"d4d3ad02cbca4630"},
+    {"phase":"Verify","label":"verify-correctness","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"096a5174d3be","promptHash":"dcc917cc5c604c1b"},
+    {"phase":"Verify","label":"verify-does","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"096a5174d3be","promptHash":"544e1e94e47b4905"},
+    {"phase":"Verify","label":"verify-security","profile":"doctrine:critic","tier":3,"isolation":null,"schema":"096a5174d3be","promptHash":"97f65073d14756c5"}
+  ]
+}

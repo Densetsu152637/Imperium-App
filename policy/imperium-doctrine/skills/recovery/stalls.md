@@ -30,3 +30,7 @@ When a trigger fires, the agent writes a short status: task, approaches tried wi
 - Replan when the cause is a wrong hypothesis. Root or the owning agent restates the problem, names the discriminating check, and picks a different approach before any new run.
 
 Either way, the agent keeps the evidence it already has so the next agent does not repeat the same runs.
+
+## Resume dependencies
+
+For [task-local resumption](../operations/loops.md#task-local-resumption), retain the binding, verified effects and attempt ledger. If the named writer is unavailable or current scope differs, hold the affected action and its dependents. Root must confirm any material scope change before restart. Keep independent authorized actions moving.

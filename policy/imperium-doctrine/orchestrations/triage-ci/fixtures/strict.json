@@ -1,0 +1,287 @@
+{
+ "args": {
+  "checks": [
+   {
+    "name": "unit",
+    "os": "ubuntu-latest",
+    "log": "not ok 14 - lock is released after a crash\n  AssertionError: lock still held after 30000ms"
+   },
+   {
+    "name": "lint",
+    "os": "windows-latest",
+    "log": "npm ERR! network request to registry.example.org failed: ETIMEDOUT"
+   }
+  ],
+  "pr": "#123",
+  "head": "1111111111111111111111111111111111111111",
+  "headBranch": "release/0.17.1",
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "triage": {
+   "checks": [
+    {
+     "name": "unit",
+     "class": "real",
+     "confidence": "high",
+     "cause": "The lock is not released after the thrown error.",
+     "signature": "AssertionError: lock still held",
+     "evidence": "The assertion fails on every run of the ubuntu job."
+    },
+    {
+     "name": "lint",
+     "class": "infra",
+     "confidence": "high",
+     "cause": "The package registry timed out on the runner.",
+     "signature": "ETIMEDOUT registry.example.org",
+     "evidence": "The failure is a network timeout before any code runs."
+    }
+   ],
+   "groups": [
+    {
+     "signature": "lock still held after a crash",
+     "class": "real",
+     "checks": [
+      "unit"
+     ],
+     "route": {
+      "action": "fix",
+      "profile": "doctrine:implementer",
+      "brief": "Release the lock in a finally block in the lock module.",
+      "test": "a test that throws inside the locked section and then acquires the lock again"
+     }
+    },
+    {
+     "signature": "ETIMEDOUT registry.example.org",
+     "class": "infra",
+     "checks": [
+      "lint"
+     ],
+     "route": {
+      "action": "rerun after the runner's network recovers",
+      "profile": "doctrine:debugger",
+      "brief": "Check the runner's route to the registry before rerunning the lint job.",
+      "test": "the lint job passes on a rerun"
+     }
+    }
+   ]
+  },
+  "classify:unit": {
+   "class": "real",
+   "confidence": "high",
+   "cause": "The lock is not released after the thrown error.",
+   "signature": "AssertionError: lock still held",
+   "evidence": "The assertion fails on every run of the ubuntu job."
+  },
+  "verify:unit": {
+   "agree": true,
+   "class": "real",
+   "reason": "The same assertion fails deterministically on each run."
+  },
+  "classify:lint": {
+   "class": "flake",
+   "confidence": "low",
+   "cause": "The registry request timed out, which may be intermittent.",
+   "signature": "ETIMEDOUT registry.example.org",
+   "evidence": "One timeout in the log, no code was reached."
+  },
+  "verify:lint": {
+   "agree": false,
+   "class": "infra",
+   "reason": "The timeout happens before any code runs, so it is runner trouble, not a flake in the tests."
+  },
+  "route": {
+   "groups": [
+    {
+     "signature": "lock still held after a crash",
+     "class": "real",
+     "checks": [
+      "unit"
+     ],
+     "route": {
+      "action": "fix",
+      "profile": "doctrine:implementer",
+      "brief": "Release the lock in a finally block in the lock module.",
+      "test": "a test that throws inside the locked section and then acquires the lock again"
+     }
+    },
+    {
+     "signature": "ETIMEDOUT registry.example.org",
+     "class": "unknown",
+     "checks": [
+      "lint"
+     ],
+     "route": {
+      "action": "rerun after the runner's network recovers",
+      "profile": "doctrine:debugger",
+      "brief": "Check the runner's route to the registry before rerunning the lint job.",
+      "test": "the lint job passes on a rerun"
+     }
+    }
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:1"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:2"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:3"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [],
+   "result": {
+    "checks": [],
+    "groups": [],
+    "failed": [
+     "[\"unit\",\"ubuntu-latest\",\"\"]",
+     "[\"lint\",\"windows-latest\",\"\"]"
+    ],
+    "handoffs": [
+     {
+      "action": "bind-pr-owners",
+      "train": true,
+      "repo": null,
+      "pr": "#123",
+      "head": "1111111111111111111111111111111111111111",
+      "headBranch": "release/0.17.1",
+      "base": null,
+      "implementer": null,
+      "critic": null,
+      "prImplementer": null,
+      "trainImplementer": null,
+      "classified": [],
+      "unresolved": [
+       "[\"unit\",\"ubuntu-latest\",\"\"]",
+       "[\"lint\",\"windows-latest\",\"\"]"
+      ],
+      "checks": [
+       {
+        "name": "unit",
+        "checkId": "[\"unit\",\"ubuntu-latest\",\"\"]",
+        "os": "ubuntu-latest",
+        "excerpt": "not ok 14 - lock is released after a crash\n  AssertionError: lock still held after 30000ms"
+       },
+       {
+        "name": "lint",
+        "checkId": "[\"lint\",\"windows-latest\",\"\"]",
+        "os": "windows-latest",
+        "excerpt": "npm ERR! network request to registry.example.org failed: ETIMEDOUT"
+       }
+      ],
+      "next": "Root checks the exact PR head. Resolve missing or unknown diagnoses before fixes and reuse the recorded critic to confirm the full classification set."
+     }
+    ]
+   }
+  },
+  "2": {
+   "calls": [],
+   "result": {
+    "checks": [],
+    "groups": [],
+    "failed": [
+     "[\"unit\",\"ubuntu-latest\",\"\"]",
+     "[\"lint\",\"windows-latest\",\"\"]"
+    ],
+    "handoffs": [
+     {
+      "action": "bind-pr-owners",
+      "train": true,
+      "repo": null,
+      "pr": "#123",
+      "head": "1111111111111111111111111111111111111111",
+      "headBranch": "release/0.17.1",
+      "base": null,
+      "implementer": null,
+      "critic": null,
+      "prImplementer": null,
+      "trainImplementer": null,
+      "classified": [],
+      "unresolved": [
+       "[\"unit\",\"ubuntu-latest\",\"\"]",
+       "[\"lint\",\"windows-latest\",\"\"]"
+      ],
+      "checks": [
+       {
+        "name": "unit",
+        "checkId": "[\"unit\",\"ubuntu-latest\",\"\"]",
+        "os": "ubuntu-latest",
+        "excerpt": "not ok 14 - lock is released after a crash\n  AssertionError: lock still held after 30000ms"
+       },
+       {
+        "name": "lint",
+        "checkId": "[\"lint\",\"windows-latest\",\"\"]",
+        "os": "windows-latest",
+        "excerpt": "npm ERR! network request to registry.example.org failed: ETIMEDOUT"
+       }
+      ],
+      "next": "Root checks the exact PR head. Resolve missing or unknown diagnoses before fixes and reuse the recorded critic to confirm the full classification set."
+     }
+    ]
+   }
+  },
+  "3": {
+   "calls": [],
+   "result": {
+    "checks": [],
+    "groups": [],
+    "failed": [
+     "[\"unit\",\"ubuntu-latest\",\"\"]",
+     "[\"lint\",\"windows-latest\",\"\"]"
+    ],
+    "handoffs": [
+     {
+      "action": "bind-pr-owners",
+      "train": true,
+      "repo": null,
+      "pr": "#123",
+      "head": "1111111111111111111111111111111111111111",
+      "headBranch": "release/0.17.1",
+      "base": null,
+      "implementer": null,
+      "critic": null,
+      "prImplementer": null,
+      "trainImplementer": null,
+      "classified": [],
+      "unresolved": [
+       "[\"unit\",\"ubuntu-latest\",\"\"]",
+       "[\"lint\",\"windows-latest\",\"\"]"
+      ],
+      "checks": [
+       {
+        "name": "unit",
+        "checkId": "[\"unit\",\"ubuntu-latest\",\"\"]",
+        "os": "ubuntu-latest",
+        "excerpt": "not ok 14 - lock is released after a crash\n  AssertionError: lock still held after 30000ms"
+       },
+       {
+        "name": "lint",
+        "checkId": "[\"lint\",\"windows-latest\",\"\"]",
+        "os": "windows-latest",
+        "excerpt": "npm ERR! network request to registry.example.org failed: ETIMEDOUT"
+       }
+      ],
+      "next": "Root checks the exact PR head. Resolve missing or unknown diagnoses before fixes and reuse the recorded critic to confirm the full classification set."
+     }
+    ]
+   }
+  }
+ }
+}

@@ -20,7 +20,7 @@ const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","spe
  * One explorer reads each repository. CI and dependency verdicts stay with the recorded PR pair.
  * Tier 1 sweeps one repository in at most 2 agents, including any standalone child allowance.
  *
- * `class` is green | stale-green | pending | flake | infra | real | unknown | conflicting. Actions: merge-train,
+ * `class` is proof | green | stale-green | pending | flake | infra | real | unknown | conflicting. Actions: merge-local-proof, merge-train,
  * update-branch (to the update-branch node or fix-round), fix-round, resume-train-fixer, close, park, wait, rerun, hand-merge-security,
  * act-fallback. act-fallback (Local act fallback rule): every failing check is on the current head, has a recorded
  * cause outside the revision (runner outage, billing, quota), none is required by branch protection, and no local
@@ -29,10 +29,15 @@ const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","spe
  * explorer's reads of the forge, not from a leaf's opinion; routing and ordering are computed here.
  *
  * args (object):
- *   repos           [{ name, slug, base, path }]   repositories to sweep (slug is owner/name, path an absolute checkout)
- *   prs             [number | { repo, n }]         optional: only these PRs (a bare number applies to every repo)
+ *   repos           [{ name, slug, base, path, mergeEvidence }]   repositories to sweep (slug is owner/name, path an absolute
+ *                                                  checkout; mergeEvidence 'local-proof' only when that is the stricter of the
+ *                                                  session-start value and `local-proof.mjs setting` there, else hosted-ci)
+ *   prs             [number | { repo, n }]         optional: only these PRs (a bare number applies to every repo). Here and
+ *                                                  in actRehearsals repo is owner/name; a bare name counts only when unique
  *   mode            string                         default 'backlog'. 'deps' adds a verdict per dependency bump
- *   triageRecords   { ... }                         optional recorded workers, CI and dependency verdicts keyed by owner/repo#PR
+ *   triageRecords   { ... }                         optional recorded workers, CI and dependency verdicts keyed by owner/repo#PR;
+ *                                                  localProof { head, critic, receiptVerified, converged, ordinary } is what root
+ *                                                  verified for merge evidence; without ordinary: true the PR is security work
  *   register        string                         optional flake or failure-signature register path (passed to triage-ci)
  *   securityLabels  [string]                       optional labels that make a PR security-boundary: root hand-merges it
  *   macosCancelHours number                        optional: a macOS cancellation older than this is infra (default 6)
@@ -42,7 +47,7 @@ const TIERS = (typeof tiers !== 'undefined' && tiers) || {"economy":"haiku","spe
  *   tier            number                         optional intensity 1-3 (default 2)
  *
  * returns {
- *   prs: [{ repo, n, class, evidence, action, after }],
+ *   prs: [{ repo (owner/name), n, class, evidence, action, after }],
  *   chains: [[{ repo, n }]],        (PRs that touch a common file, in merge order)
  *   closeCandidates: [{ repo, n, reason }],
  *   ownerDecisions: [string],
@@ -61,9 +66,22 @@ const RANK = { economy: 0, specialist: 1, frontier: 2 }
 const MODELS = [TIERS.economy, TIERS.specialist, TIERS.frontier]
 const CAP = RANK[a.ceiling] ?? 2
 const modelFor = (want) => MODELS[Math.min(RANK[want] ?? 1, CAP)]
-const allRepos = a.repos || []
+// GitHub ignores case in owner/name. A repository listed twice is one, under the stricter setting.
+const lower = (value) => String(value).toLowerCase()
+const listed = new Map()
+for (const r of a.repos || []) {
+  const first = listed.get(lower(r.slug))
+  listed.set(lower(r.slug), first ? { ...first, mergeEvidence: first.mergeEvidence === r.mergeEvidence ? r.mergeEvidence : 'hosted-ci' } : r)
+}
+const allRepos = [...listed.values()]
 const repos = TIER <= 1 ? allRepos.slice(0, 1) : allRepos
-const only = (a.prs || []).map((p) => (typeof p === 'object' ? p : { n: p }))
+// A repository is identified by owner/name everywhere; a bare name is read only when no other repository has it.
+const namedBy = (id) => [...new Set((a.repos || []).filter((r) => r.name === id).map((r) => lower(r.slug)))]
+const slugOf = (id) => {
+  const key = listed.has(lower(id)) ? lower(id) : namedBy(id).length === 1 ? namedBy(id)[0] : null
+  return key ? listed.get(key).slug : id
+}
+const only = (a.prs || []).map((p) => (typeof p === 'object' ? { ...p, repo: p.repo && slugOf(p.repo) } : { n: p }))
 const RULES = 'Read-only: do not rerun jobs, update branches, comment, close, push or merge. Use the forge CLI for reads only. End the separate leaf report with a valid doctrine-result/1 fenced JSON block. Return only the supplied stage schema in the structured response.'
 
 const PR_FACTS = {
@@ -76,6 +94,7 @@ const PR_FACTS = {
     behind: { type: 'number' },
     headSha: { type: 'string' },
     headBranch: { type: 'string' },
+    baseBranch: { type: 'string' },
     lastRunHeadSha: { type: 'string' },
     files: { type: 'array', items: { type: 'string' } },
     dependency: { type: 'boolean' },
@@ -106,7 +125,10 @@ const FACTS = { type: 'object', properties: { prs: { type: 'array', items: PR_FA
 const ACTION_OF = { merge: 'merge-train', 'merge-after-rerun': 'rerun', fix: 'fix-round', close: 'close' }
 
 const unverified = []
-if (TIER <= 1 && allRepos.length > 1) unverified.push(`tier 1 swept ${repos[0]?.name}; not swept: ${allRepos.slice(1).map((r) => r.name).join(', ')}`)
+for (const id of new Set(only.map((p) => p.repo).filter(Boolean))) {
+  if (namedBy(id).length > 1) unverified.push(`"${id}" names more than one repository; give owner/name`)
+}
+if (TIER <= 1 && allRepos.length > 1) unverified.push(`tier 1 swept ${repos[0]?.slug}; not swept: ${allRepos.slice(1).map((r) => r.slug).join(', ')}`)
 
 // Stage 1: facts, one Economy explorer per repository.
 phase('Facts')
@@ -115,18 +137,18 @@ const filter = only.length ? ` Only these PRs: ${only.map((p) => (p.repo ? `${p.
 const read = await pipeline(
   repos,
   (r) => agent(
-    `Read the open pull requests of ${r.slug} (checkout ${r.path}, base ${r.base || 'main'}).${filter} For each PR give: number, title, labels, mergeable (CONFLICTING when the forge says so), how many commits it is behind the base, the head branch and current head SHA, the head SHA of the latest check run (a CONFLICTING PR has no pull_request run: use an empty string), the changed file paths, every check with its forge check-run identifier as checkId when available, its OS (when the name shows one), state, and for a cancelled check its age in hours, a saved log path or run URL for each failure, for each failing check the cause the run or job records when it did not run for a reason outside the code (runner outage, billing, quota; empty when none is recorded), whether each check is required by branch protection, whether it is a dependency bump (dependabot or renovate) with its bump size (patch, minor, major, none) and whether the bump changes a data or file format. Report what the forge shows; do not judge. ${RULES}`,
-    { label: `facts:${r.name}`, phase: 'Facts', schema: FACTS, agentType: 'doctrine:explorer', model: modelFor('economy'), effort: 'low' }
+    `Read the open pull requests of ${r.slug} (checkout ${r.path}, base ${r.base || 'main'}).${filter} For each PR give: number, title, labels, mergeable (CONFLICTING when the forge says so), how many commits it is behind the base, the head branch and current head SHA, the base branch, the head SHA of the latest check run (a CONFLICTING PR has no pull_request run: use an empty string), the changed file paths, every check with its forge check-run identifier as checkId when available, its OS (when the name shows one), state, and for a cancelled check its age in hours, a saved log path or run URL for each failure, for each failing check the cause the run or job records when it did not run for a reason outside the code (runner outage, billing, quota; empty when none is recorded), whether each check is required by branch protection, whether it is a dependency bump (dependabot or renovate) with its bump size (patch, minor, major, none) and whether the bump changes a data or file format. Report what the forge shows; do not judge. ${RULES}`,
+    { label: `facts:${r.slug}`, phase: 'Facts', schema: FACTS, agentType: 'doctrine:explorer', model: modelFor('economy'), effort: 'low' }
   )
 )
 
 const prs = []
 repos.forEach((r, i) => {
   for (const p of read[i]?.prs || []) {
-    if (only.length && !only.some((o) => (!o.repo || o.repo === r.name) && o.n === p.n)) continue
-    prs.push({ repo: r.name, slug: r.slug, path: r.path, ...p })
+    if (only.length && !only.some((o) => (!o.repo || o.repo === r.slug) && o.n === p.n)) continue
+    prs.push({ repo: r.slug, slug: r.slug, path: r.path, ...p })
   }
-  if (!read[i]) unverified.push(`${r.name}: the facts explorer failed; no PR of it was swept`)
+  if (!read[i]) unverified.push(`${r.slug}: the facts explorer failed; no PR of it was swept`)
 })
 
 // Code decides which failures need triage: a macOS cancellation older than the threshold is infra by rule; a
@@ -146,7 +168,16 @@ for (const p of prs) {
 const keyOf = (p) => `${p.slug}#${p.n}`
 const checkKey = (pr, check) => JSON.stringify([keyOf(pr), typeof check.checkId === 'string' && check.checkId.trim()
   ? check.checkId : [check.name, check.os || '', check.url || check.logPath || '']])
-const observed = (p) => a.triageRecords?.[keyOf(p)]
+// Records under keys that differ only in case are one pull request: a doubtful merge-evidence record wins, and any
+// other field counts only where they all agree.
+const observed = (p) => {
+  const found = Object.entries(a.triageRecords || {}).filter(([key]) => lower(key) === lower(keyOf(p))).map(([, record]) => record)
+  if (found.length < 2) return found[0]
+  const same = (field) => new Set(found.map((r) => JSON.stringify(r?.[field]))).size === 1 ? found[0]?.[field] : undefined
+  const doubt = found.find((r) => r?.localProof != null && r.localProof.ordinary !== true)
+  return { ...Object.fromEntries(['owners', 'classifications', 'review', 'dependencyReview'].map((f) => [f, same(f)])),
+    localProof: doubt ? doubt.localProof : same('localProof') }
+}
 const sha = (value) => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value)
 phase('Classify')
 let triage = null
@@ -198,15 +229,30 @@ const actFallback = (p) => {
   const broken = p.checks.filter((c) => c.state === 'failure' || c.state === 'cancelled')
   if (!broken.length || !p.fresh) return null
   if (!broken.every((c) => c.outageCause && c.required === false)) return null
-  const rehearsal = actRehearsals.find((x) => x.repo === p.repo && x.n === p.n && x.head === p.headSha)
-  if (rehearsal && rehearsal.passed !== true) return null
+  const rehearsals = actRehearsals.filter((x) => slugOf(x.repo) === p.slug && x.n === p.n && x.head === p.headSha)
+  if (rehearsals.some((x) => x.passed !== true)) return null
   const causes = [...new Set(broken.map((c) => c.outageCause))].join(', ')
-  const state = rehearsal ? `local act rehearsal of ${p.headSha} passed` : `local act rehearsal of ${p.headSha} not yet run`
+  const state = rehearsals.length ? `local act rehearsal of ${p.headSha} passed` : `local act rehearsal of ${p.headSha} not yet run`
   return `hosted checks did not run (${causes}); ${state}`
+}
+// Merge evidence local-proof (skill git-publication): an ordinary pull request into a release train that root has
+// verified on this head does not wait for hosted checks. Anything short of that is routed as under hosted-ci.
+const TRAIN = /^(?:refs\/heads\/)?release\/.+$/
+const proven = (p, secure) => {
+  const record = observed(p)?.localProof
+  const owners = observed(p)?.owners
+  return !secure && allRepos.find((repo) => repo.slug === p.slug)?.mergeEvidence === 'local-proof'
+    && TRAIN.test(p.baseBranch || '') && !TRAIN.test(p.headBranch || '')
+    && sha(p.headSha) && record?.head === p.headSha
+    && record.receiptVerified === true && record.converged === true
+    && Boolean(owners?.critic) && record.critic === owners.critic && owners.critic !== owners.implementer
+    && !p.checks.some((c) => c.required && c.state !== 'success')
 }
 const rows = prs.map((p) => {
   const labels = (p.labels || []).map((l) => String(l).toLowerCase())
-  const secure = SEC.length > 0 && labels.some((l) => SEC.includes(l))
+  const record = observed(p)?.localProof
+  // Doubt means security: a merge-evidence record that does not confirm the change ordinary.
+  const secure = labels.some((l) => SEC.includes(l)) || (record != null && record.ordinary !== true)
   const out = { repo: p.repo, n: p.n, class: 'green', evidence: '', action: 'merge-train', after: [] }
   if (p.mergeable === 'CONFLICTING') {
     return { ...out, class: 'conflicting', evidence: `CONFLICTING with ${p.behind} commits behind; no pull_request run exists, so no checks were read`, action: 'update-branch' }
@@ -232,7 +278,7 @@ const rows = prs.map((p) => {
   }
   const bad = worst(verdicts)
   if (bad) {
-    const train = /^(?:refs\/heads\/)?release\/.+$/.test(p.headBranch || '')
+    const train = TRAIN.test(p.headBranch || '')
     if (bad === 'real' && !p.headBranch?.trim()) {
       unverified.push(`${p.repo}#${p.n}: confirm the PR head branch before routing a CI fix`)
       return { ...out, class: bad, evidence: notes.join('; '), action: 'park' }
@@ -250,6 +296,7 @@ const rows = prs.map((p) => {
     const action = bad === 'real' ? 'fix-round' : bad === 'unknown' ? 'park' : 'rerun'
     return { ...out, class: bad, evidence: notes.join('; '), action }
   }
+  if (proven(p, secure)) return { ...out, class: 'proof', evidence: `local-proof receipt verified and critic converged on ${p.headSha}; hosted checks not waited for`, action: 'merge-local-proof' }
   if (p.checks.some((c) => c.state === 'pending')) return { ...out, class: 'pending', evidence: 'checks still running', action: 'wait' }
   if (!p.fresh) {
     unverified.push(`${p.repo}#${p.n}: green is on a stale head (run head ${p.lastRunHeadSha || 'none'}, current ${p.headSha})`)
@@ -277,7 +324,7 @@ if (MODE === 'deps') {
     if (!sha(p.headSha) || !critic || v?.critic !== critic || v.head !== p.headSha
       || !Object.hasOwn(ACTION_OF, v.verdict) || (TIER >= 3 && finalDecision && v.rootConfirmed !== true)) {
       unverified.push(`${p.repo}#${p.n}: no current dependency verdict from the recorded critic`)
-      if (row.action === 'merge-train') row.action = 'park'
+      if (['merge-train', 'merge-local-proof'].includes(row.action)) row.action = 'park'
       triageHandoffs.push({
         action: 'review-dependency', repo: p.slug, pr: String(p.n), head: p.headSha,
         headBranch: p.headBranch || null, critic: critic || null, bump: p.bump,
@@ -290,12 +337,17 @@ if (MODE === 'deps') {
     if (v.verdict === 'close') {
       row.action = 'close'
       closeCandidates.push({ repo: p.repo, n: p.n, reason: v.reason })
-    } else if (row.action === 'merge-train') {
+    } else if (row.action === 'merge-train' || (row.action === 'merge-local-proof' && v.verdict !== 'merge')) {
       row.action = ACTION_OF[v.verdict]
     }
     row.evidence += ` | bump verdict ${v.verdict}: ${v.reason}`
   }
 }
+
+// A record root made for a pull request that was not listed here is said, not dropped.
+const swept = new Set(prs.map((p) => lower(keyOf(p))))
+const recorded = [...Object.keys(a.triageRecords || {}), ...actRehearsals.map((x) => `${slugOf(x.repo)}#${x.n}`)]
+for (const key of new Set(recorded)) if (!swept.has(lower(key))) unverified.push(`${key}: recorded, but matches no listed pull request`)
 
 // Order: PRs that touch the same file merge one after the other, lowest number first.
 const fileOwners = new Map()

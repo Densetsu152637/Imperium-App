@@ -1,14 +1,18 @@
 #!/usr/bin/env node
-// PreToolUse (Bash|PowerShell): best-effort git guard. Denies force pushes, hook bypasses and history
+// PreToolUse (Bash|PowerShell, and Monitor for the plan check alone): best-effort git guard. Denies force pushes, hook bypasses and history
 // rewrites of pushed commits for everyone, subagent pushes other than their own feature branch (and the git config,
 // -c, remote and low-level push forms that could retarget one), and git commit/push by root before intake (see
 // intake-gate.mjs). Ask-level rules (remote ref deletion, publish, tag-push and infrastructure
 // apply) deny subagents and never prompt root, so an unattended session does not halt. Fails CLOSED for a command it
 // received: an analysis error, or a command past the guard's limits (nesting, unwrap steps, size), is denied with a
 // reason instead of being allowed unanalysed. Input that is not a Bash or PowerShell command is not its business.
-import { isMain, isSubagent, preToolDecision, runHook, str } from './lib/hook-io.mjs';
+import { isMain, isSubagent, planDecision, preToolDecision, runHook, str } from './lib/hook-io.mjs';
 import { evaluateGitCommand } from './lib/git-rules.mjs';
 import { denyBody, intakeState, logFailOpen, unknownReason } from './lib/intake-state.mjs';
+
+/** Rules whose refusal reminds the caller that the whole call was refused, not only the named command. */
+const WHOLE_CALL_RULES = new Set(['leaf-push', 'leaf-pr', 'analysis-limit']);
+const NOTHING_RAN = ' Nothing in this call ran, its other commands included.';
 
 /** Reason shown when the analysis itself failed. */
 const ANALYSIS_ERROR = 'git-guard could not analyse this command safely';
@@ -49,15 +53,17 @@ function decide(input, env, overrides, tool, command) {
     ...contextOverrides,
   });
   if (!finding) return null;
-  if (finding.level === 'deny' || isSubagent(input)) return preToolDecision('deny', `DOCTRINE-DENY:${finding.rule}: ${finding.message}`);
+  if (finding.level === 'deny' || isSubagent(input)) return preToolDecision('deny', `DOCTRINE-DENY:${finding.rule}: ${finding.message}${WHOLE_CALL_RULES.has(finding.rule) ? NOTHING_RAN : ''}`);
   // Ask-level rules (delete-ref, publish, infra-apply) deny subagents but never prompt root: a
   // prompt halts an unattended session, so root's own authorization rules govern these commands.
   return null;
 }
 
 /** Run from a plugin launcher or directly, with an explicit host taking precedence. */
-export async function runGitGuard(host) {
-  await runHook('git-guard', handle, process.env, host);
+export async function runGitGuard(host, loadPlan = () => import('./plan-guard.mjs')) {
+  // Only the Claude hosts reach this handler; the others have their own adapters and no plan check.
+  const guard = async (input, env) => handle(input, env) ?? planDecision(input, env, loadPlan);
+  await runHook('git-guard', guard, process.env, host);
 }
 
 if (isMain(import.meta.url)) await runGitGuard(process.argv[2] === '--host' ? process.argv[3] : undefined);

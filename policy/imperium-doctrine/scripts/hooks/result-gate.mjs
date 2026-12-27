@@ -14,7 +14,7 @@ import {
   isMain, isSubagent, preToolDecision, runHook, str,
 } from './lib/hook-io.mjs';
 import {
-  captureLessons, gateReason, isWorkflowLeaf, loadSchema, logGateMiss, readState, schemaId, validateResultText, writeState,
+  captureLessons, gateReason, isWorkflowLeaf, loadSchema, logGateMiss, readState, resultExample, schemaId, validateResultText, writeState,
 } from './lib/result-block.mjs';
 import {
   checkPointer, formatPointer, inboxDir, isMarkedInvalid, looksLikePointer, pointerReason, retireStub, saveReport, slashed,
@@ -32,7 +32,8 @@ const deny = (text) => preToolDecision('deny', `DOCTRINE-DENY:result-gate: ${tex
 
 function inlineReason(input, errors, env) {
   const hint = ` Preferred: write the report to your inbox ${slashed(inboxDir(input.session_id, env))}/<task-id>.r<N>.md and hand back the one-line pointer (leaf return rules).`;
-  return gateReason(errors, schemaId(loadSchema(env))) + hint;
+  const id = schemaId(loadSchema(env));
+  return gateReason(errors, id) + hint + resultExample(id);
 }
 
 /** The path of this agent's INVALID stub, or null (state.stub holds it once written). */

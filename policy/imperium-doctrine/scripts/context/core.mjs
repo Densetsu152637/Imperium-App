@@ -118,12 +118,12 @@ function makePreview(chunks, bytes, id, key, host) {
   return shownBytes > 0 && Buffer.byteLength(preview) <= previewLimit ? { preview, shownBytes } : null;
 }
 
-function captureOutput(input, text, env, host) {
+function captureOutput(input, text, env, host, scopeOptions) {
   if (text.length > MAX_SOURCE_BYTES || !shouldCapture(text, env)) return null;
   const bytes = Buffer.byteLength(text);
   if (bytes > MAX_SOURCE_BYTES || !text.isWellFormed() || !allowCapture(input, text, env)) return null;
 
-  const scope = resolveScope(input, env, host);
+  const scope = resolveScope(input, env, host, scopeOptions);
   if (!scope) return null;
   const id = createHash('sha256').update(JSON.stringify(input.tool_use_id) + '\n').update(text).digest('hex');
   const chunks = chunkText(text);
@@ -138,11 +138,14 @@ function captureOutput(input, text, env, host) {
   }
 }
 
-/** Index eligible tool text and return a bounded preview after durable storage. */
-export function capture(input, text, env = process.env, host = 'codex') {
+/**
+ * Index eligible tool text and return a bounded preview after durable storage.
+ * The optional reporter receives a fixed warning when Windows permissions cannot be verified.
+ */
+export function capture(input, text, env = process.env, host = 'codex', { reportPermissionFailure } = {}) {
   if (!isObject(input) || typeof text !== 'string' || !isText(input.tool_use_id)) return null;
   if (typeof input.tool_name !== 'string' || !TOOL_NAME.test(input.tool_name)) return null;
   if ((host !== 'codex' && host !== 'claude') || isRetrieval(input)) return null;
-  const result = tryCatch(() => captureOutput(input, text, env, host));
+  const result = tryCatch(() => captureOutput(input, text, env, host, { reportPermissionFailure }));
   return result.ok ? result.value : null;
 }

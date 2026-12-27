@@ -45,7 +45,11 @@ function workerState(facts, plan, ledger) {
       writers.set(repo, (writers.get(repo) ?? 0) + 1);
     }
   }
-  const free = Math.max(0, Math.min(facts.pool.cap - occupied, facts.pool.writerCap - activeWriters));
+  const limits = [
+    facts.pool.cap === null ? null : facts.pool.cap - occupied,
+    facts.pool.writerCap === null ? null : facts.pool.writerCap - activeWriters,
+  ].filter((limit) => limit !== null);
+  const free = limits.length ? Math.max(0, Math.min(...limits)) : null;
   return ok({ pulls, joins, nodeWriters, writers, reservations, free });
 }
 
@@ -54,7 +58,7 @@ function overlaps(write, other) {
 }
 
 function hasCapacity(candidate, workers, repoCap) {
-  return candidate.writes.every((write) => (workers.writers.get(write.repo) ?? 0) < repoCap &&
+  return candidate.writes.every((write) => (repoCap === undefined || (workers.writers.get(write.repo) ?? 0) < repoCap) &&
     !workers.reservations.some((other) => overlaps(write, other)));
 }
 
@@ -138,7 +142,7 @@ function chooseOffers(decisions, initialWorkers, repoCap) {
   const usedSlots = new Set();
   let workers = initialWorkers;
   for (const { candidate, assignment, reason } of [...decisions.cleared, ...decisions.proposals]) {
-    if (offers.length >= workers.free) break;
+    if (workers.free !== null && offers.length >= workers.free) break;
     if (!hasCapacity(candidate, workers, repoCap)) continue;
     if (assignment && usedSlots.has(assignment.slot)) continue;
     if (assignment) usedSlots.add(assignment.slot);

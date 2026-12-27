@@ -4,8 +4,8 @@ Role: shared. Lane: core. Load when: writing or reviewing C++ code.
 
 ## Paradigm
 
-- Object-oriented and data-oriented with value semantics, RAII, composition, and generic algorithms and templates, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
-- Use the [object-oriented](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/object-oriented.md) guide for types with identity or lifecycle and the [data-oriented rules for C++](${CLAUDE_PLUGIN_ROOT}/skills/coding/patterns/data-oriented.md#c-1) for hot loops.
+- Object-oriented and data-oriented with value semantics, RAII, composition, and generic algorithms and templates, per the [language defaults](../conventions.md#language-defaults).
+- Use the [object-oriented](../patterns/object-oriented.md) guide for types with identity or lifecycle and the [data-oriented rules for C++](../patterns/data-oriented.md#c-1) for hot loops.
 
 ## Conventions
 

@@ -68,7 +68,7 @@ function isDraftCreate(args) {
 function leafPr(verb, rest) {
   if (verb === 'merge') return [D('leaf-pr', 'A subagent never merges a pull request. Report it to root, which merges under the default merge rule.')];
   if (verb === 'ready') return [D('leaf-pr', 'A subagent never marks a pull request ready. Root does that after the critic gate; leave the PR a draft.')];
-  if (verb === 'create' && !isDraftCreate(rest)) return [D('leaf-pr', 'A subagent opens its pull request as a draft only: add --draft to gh pr create.')];
+  if (verb === 'create' && !isDraftCreate(rest)) return [D('leaf-pr', 'A subagent opens its pull request as a draft only: use gh pr create --draft --base <base> --title "<title>" --body-file <file>.')];
   return [];
 }
 

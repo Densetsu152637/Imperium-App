@@ -18,10 +18,37 @@ Role: shared. Lane: core. Load when: writing or reviewing Solidity smart contrac
 
 - Reentrancy: follow checks-effects-interactions and use a reentrancy guard on functions that make external calls.
 - Never use `tx.origin` for authorisation; use `msg.sender` with explicit access control.
-- Validate external call results; low-level `call` returns `false` instead of reverting.
+- Validate external call results. A low-level `call` returns `false` instead of reverting. A token balance display must preserve a precision lookup failure and withhold the scaled amount until the scale for that chain and token has been verified.
 - Unbounded loops over growing arrays can exceed the block gas limit and lock funds.
 - Upgradeable contracts: preserve storage layout across versions; initialise implementation contracts.
 - Oracle and price manipulation, front-running and signature replay (use nonces and chain IDs) are design-level risks; review them explicitly.
+
+### Token balance display
+
+Use the validated precision for the matching chain and token. This offline TypeScript example takes a decoded unsigned balance and a precision lookup result. Callers can keep the raw amount from their inputs while display waits for verified metadata.
+
+```typescript
+export type PrecisionLookup =
+  | { ok: true; decimals: number }
+  | { ok: false; failure: Error };
+
+export type TokenDisplay =
+  | { status: 'available'; display: string }
+  | { status: 'withheld'; failure: Error };
+
+export function formatTokenBalance(raw: bigint, precision: PrecisionLookup): TokenDisplay {
+  if (!precision.ok) return { status: 'withheld', failure: precision.failure };
+
+  const scale = precision.decimals;
+  if (!Number.isInteger(scale) || scale < 0 || scale > 255) {
+    return { status: 'withheld', failure: new RangeError('Invalid token precision') };
+  }
+
+  const digits = raw.toString().padStart(scale + 1, '0');
+  const display = scale === 0 ? digits : digits.slice(0, -scale) + '.' + digits.slice(-scale);
+  return { status: 'available', display };
+}
+```
 
 ## Performance
 

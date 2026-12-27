@@ -71,8 +71,10 @@ export const hashText = (text) => createHash('sha256').update(String(text)).dige
 
 /** One check's outcome from a finished command run: pass, and a reason when false. */
 export function judge(check, run) {
-  if (run.timedOut) return { pass: false, reason: 'timeout' };
-  if (run.startError) return { pass: false, reason: `cannot start: ${run.startError}` };
+  const cleanup = run.cleanupError ? ' (cleanup unconfirmed: ' + run.cleanupError + ')' : '';
+  if (run.timedOut) return { pass: false, reason: 'timeout' + cleanup };
+  if (run.startError) return { pass: false, reason: 'cannot start: ' + run.startError + cleanup };
+  if (run.cleanupError) return { pass: false, reason: 'check failed' + cleanup };
   const { expect } = check;
   if (run.exit !== expect.exit) return { pass: false, reason: `exit ${run.exit ?? 'none'} (expected ${expect.exit})` };
   const out = run.stdout.trim();
@@ -81,15 +83,21 @@ export function judge(check, run) {
   return { pass: true, reason: '' };
 }
 
-/** Run every check in order (deps.run defaults to runCommand); each result is { id, pass, reason, ms, at }. */
+/** Run checks in order, recording later checks as skipped if cleanup cannot be confirmed. */
 export async function runChecks(goal, deps = {}) {
   const run = deps.run ?? runCommand;
   const now = deps.now ?? (() => new Date());
   const results = [];
+  let cleanupFailed = null;
   for (const check of goal.checks) {
     const start = Date.now();
     const at = now().toISOString();
+    if (cleanupFailed) {
+      results.push({ id: check.id, pass: false, reason: 'skipped after unconfirmed cleanup of ' + cleanupFailed, ms: 0, at });
+      continue;
+    }
     const r = await run(check.cmd, { timeoutMs: check.timeoutSec * 1000, cwd: deps.cwd });
+    if (r.cleanupError) cleanupFailed = check.id;
     results.push({ id: check.id, ...judge(check, r), ms: Date.now() - start, at });
   }
   return results;

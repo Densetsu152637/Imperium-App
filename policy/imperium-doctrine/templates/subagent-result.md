@@ -17,7 +17,7 @@ Fields (required unless optional; see the [example](#example)):
 - `schema`: the constant `doctrine-result/1`.
 - `task_id`: the assigned task ID.
 - `status`: `ready for review` or `blocked`.
-- `verdicts`: one `{goal, pass, evidence}` per assigned goal or check (at least one); `pass` is `true`, `false` or `null` (unverified); `evidence` names the check, exit status and decisive output or locator.
+- `verdicts`: one `{goal, pass, evidence}` per assigned goal or check (at least one); `pass` is `true`, `false` or `null` (unverified); `evidence` names the check, exit status and decisive output or locator, seen failing.
 - `commits`: commit SHAs (7 to 40 hex characters); `[]` for read-only work.
 - `paths`: artifact paths changed or produced.
 - `next_action`: `{action, owner}` with `owner` one of `root`, `leaf`, `user`, `none`.

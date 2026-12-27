@@ -1,0 +1,758 @@
+{
+ "args": {
+  "repo": "/example/checkout",
+  "range": "origin/main...HEAD",
+  "brief": "Remove a stale lock before a merge, and cover the crash path with a test.",
+  "replyFormat": "ratio-strict-v1"
+ },
+ "agents": {
+  "find:all": {
+   "reviewedRange": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+   "analyzerEvidence": {
+    "checks": [
+     {
+      "analyzer": "project analyzer",
+      "scope": "changed lock helper",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "complete",
+      "evidence": "Authorized analyzer ran on the reviewed revision."
+     }
+    ],
+    "noApplicable": ""
+   },
+   "findings": [
+    {
+     "id": "D1-1",
+     "severity": "high",
+     "title": "Stale lock is not removed after a crash",
+     "location": "example/lock.mjs:40",
+     "evidence": "The release call sits after the throw, so a crash skips it.",
+     "fix": "Release the lock in a finally block."
+    },
+    {
+     "id": "D1-2",
+     "severity": "low",
+     "title": "Lock message is unclear",
+     "location": "example/lock.mjs:55",
+     "evidence": "The message names no path.",
+     "fix": "Include the lock path in the message."
+    }
+   ]
+  },
+  "verify": {
+   "verdicts": [
+    {
+     "id": "D1-1",
+     "real": true,
+     "severity": "high",
+     "reason": "The release is skipped on throw."
+    },
+    {
+     "id": "D1-2",
+     "real": false,
+     "severity": "low",
+     "reason": "The message does include the path."
+    }
+   ]
+  },
+  "scope": {
+   "files": 4,
+   "reviewedRange": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+   "analyzerEvidence": {
+    "checks": [
+     {
+      "analyzer": "project analyzer",
+      "scope": "changed lock helper",
+      "head": "2222222222222222222222222222222222222222",
+      "status": "complete",
+      "evidence": "Reused an analyzer result bound to the reviewed revision."
+     }
+    ],
+    "noApplicable": ""
+   },
+   "summary": "Adds a lock helper and a test for the release path.",
+   "securityBoundary": true,
+   "dimensions": [
+    {
+     "name": "correctness",
+     "focus": "whether the release runs on every path"
+    },
+    {
+     "name": "tests",
+     "focus": "whether the tests cover the crash path"
+    }
+   ]
+  },
+  "find:correctness": {
+   "findings": [
+    {
+     "id": "C-1",
+     "severity": "high",
+     "title": "Stale lock is not removed on crash",
+     "location": "example/lock.mjs:40",
+     "evidence": "The release call sits after the throw.",
+     "fix": "Release the lock in a finally block."
+    }
+   ]
+  },
+  "find:tests": {
+   "findings": [
+    {
+     "id": "T-1",
+     "severity": "low",
+     "title": "Test does not cover the crash path",
+     "location": "tests/lock.test.mjs:9",
+     "evidence": "The only test succeeds, so the throw is never exercised.",
+     "fix": "Add a test that throws inside the locked section."
+    },
+    {
+     "id": "T-2",
+     "severity": "high",
+     "title": "stale lock is not removed on crash",
+     "location": "example/lock.mjs:40",
+     "evidence": "The same defect reported again by the tests dimension.",
+     "fix": "Release the lock in a finally block."
+    }
+   ]
+  },
+  "find:security": {
+   "findings": [
+    {
+     "id": "S-1",
+     "severity": "medium",
+     "title": "Lock path follows a symlink",
+     "location": "example/lock.mjs:12",
+     "evidence": "The path is opened without a symlink check.",
+     "fix": "Reject a symlinked lock path."
+    }
+   ]
+  },
+  "verify-correctness": {
+   "verdicts": [
+    {
+     "id": "C-1",
+     "real": true,
+     "severity": "high",
+     "reason": "The release is skipped on throw."
+    },
+    {
+     "id": "T-1",
+     "real": true,
+     "severity": "low",
+     "reason": "No test throws inside the lock."
+    },
+    {
+     "id": "S-1",
+     "real": false,
+     "severity": "medium",
+     "reason": "Nothing here reaches the symlink path."
+    }
+   ]
+  },
+  "verify-security": {
+   "verdicts": [
+    {
+     "id": "C-1",
+     "real": true,
+     "severity": "high",
+     "reason": "A crash leaves the lock held."
+    },
+    {
+     "id": "T-1",
+     "real": false,
+     "severity": "low",
+     "reason": "The gap is a test-coverage note, not a security issue."
+    },
+    {
+     "id": "S-1",
+     "real": true,
+     "severity": "medium",
+     "reason": "The path is followed without a check."
+    }
+   ]
+  },
+  "verify-does": {
+   "verdicts": [
+    {
+     "id": "C-1",
+     "real": true,
+     "severity": "high",
+     "reason": "The throw path is reachable from the caller."
+    },
+    {
+     "id": "T-1",
+     "real": true,
+     "severity": "low",
+     "reason": "The test file has no throwing case."
+    },
+    {
+     "id": "S-1",
+     "real": false,
+     "severity": "medium",
+     "reason": "The symlink case is not reached from the diff."
+    }
+   ]
+  },
+  "arbiter": {
+   "verdicts": [
+    {
+     "id": "T-1",
+     "real": true,
+     "severity": "low",
+     "reason": "The missing crash test is a real gap in this diff."
+    },
+    {
+     "id": "S-1",
+     "real": false,
+     "severity": "medium",
+     "reason": "The symlink path is outside the diff."
+    }
+   ]
+  }
+ },
+ "script": [
+  {
+   "when": {
+    "path": "tier:1"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:1"
+  },
+  {
+   "when": {
+    "path": "label:find:all"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:all|doctrine:critic|-|standard|a4df1f21f35ee4ac|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:all|doctrine:critic|-|standard|a4df1f21f35ee4ac|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:verify"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify|doctrine:critic|-|standard|7afa73b39fb7d957|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify|doctrine:critic|-|standard|7afa73b39fb7d957|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "tier:2"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:2"
+  },
+  {
+   "when": {
+    "path": "label:scope"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3"
+   },
+   "ok": true,
+   "text": "PARITY:Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3"
+  },
+  {
+   "when": {
+    "path": "label:find:correctness"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:find:security"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:find:tests"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:arbiter"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|arbiter|doctrine:critic|-|standard|c77a0a3a4f830b14|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|arbiter|doctrine:critic|-|standard|c77a0a3a4f830b14|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "tier:3"
+   },
+   "ok": true,
+   "text": "PARITY-TIER:strict:3"
+  },
+  {
+   "when": {
+    "path": "label:scope"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3"
+   },
+   "ok": true,
+   "text": "PARITY:Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3"
+  },
+  {
+   "when": {
+    "path": "label:find:correctness"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:find:security"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:find:tests"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4"
+   },
+   "ok": true,
+   "text": "PARITY:Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4"
+  },
+  {
+   "when": {
+    "path": "label:verify-correctness"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-does"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-does|doctrine:critic|-|standard|544e1e94e47b4905|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-does|doctrine:critic|-|standard|544e1e94e47b4905|096a5174d3be"
+  },
+  {
+   "when": {
+    "path": "label:verify-security"
+   },
+   "ok": true,
+   "text": "seen"
+  },
+  {
+   "when": {
+    "path": "call:Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be"
+   },
+   "ok": true,
+   "text": "PARITY:Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be"
+  }
+ ],
+ "tiers": {
+  "1": {
+   "calls": [
+    {
+     "id": "Find|find:all|doctrine:critic|-|standard|a4df1f21f35ee4ac|a7820cbfa6e4",
+     "label": "find:all",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Verify|verify|doctrine:critic|-|standard|7afa73b39fb7d957|096a5174d3be",
+     "label": "verify",
+     "barrier": null,
+     "branch": null
+    }
+   ],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "analyzerEvidence": {
+     "checks": [
+      {
+       "analyzer": "project analyzer",
+       "scope": "changed lock helper",
+       "head": "2222222222222222222222222222222222222222",
+       "status": "complete",
+       "evidence": "Authorized analyzer ran on the reviewed revision."
+      }
+     ],
+     "noApplicable": ""
+    },
+    "dimensions": [
+     "all"
+    ],
+    "securityBoundary": null,
+    "verdict": "findings",
+    "findings": [
+     {
+      "id": "D1-1",
+      "severity": "high",
+      "title": "Stale lock is not removed after a crash",
+      "location": "example/lock.mjs:40",
+      "evidence": "The release call sits after the throw, so a crash skips it.",
+      "fix": "Release the lock in a finally block.",
+      "dimension": "all",
+      "verify": "The release is skipped on throw."
+     }
+    ],
+    "rejected": 1,
+    "coverage": {
+     "files": null,
+     "failedDimensions": [],
+     "unverifiedBatches": 0
+    }
+   }
+  },
+  "2": {
+   "calls": [
+    {
+     "id": "Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3",
+     "label": "scope",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4",
+     "label": "find:correctness",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4",
+     "label": "find:security",
+     "barrier": 1,
+     "branch": 2
+    },
+    {
+     "id": "Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4",
+     "label": "find:tests",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be",
+     "label": "verify-correctness",
+     "barrier": 3,
+     "branch": 0,
+     "path": [
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be",
+     "label": "verify-security",
+     "barrier": 3,
+     "branch": 0,
+     "path": [
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       1
+      ]
+     ]
+    },
+    {
+     "id": "Verify|arbiter|doctrine:critic|-|standard|c77a0a3a4f830b14|096a5174d3be",
+     "label": "arbiter",
+     "barrier": 3,
+     "branch": 0
+    }
+   ],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "analyzerEvidence": {
+     "checks": [
+      {
+       "analyzer": "project analyzer",
+       "scope": "changed lock helper",
+       "head": "2222222222222222222222222222222222222222",
+       "status": "complete",
+       "evidence": "Reused an analyzer result bound to the reviewed revision."
+      }
+     ],
+     "noApplicable": ""
+    },
+    "dimensions": [
+     "correctness",
+     "tests",
+     "security"
+    ],
+    "securityBoundary": true,
+    "verdict": "findings",
+    "findings": [
+     {
+      "id": "C-1",
+      "severity": "high",
+      "title": "Stale lock is not removed on crash",
+      "location": "example/lock.mjs:40",
+      "evidence": "The release call sits after the throw.",
+      "fix": "Release the lock in a finally block.",
+      "dimension": "correctness",
+      "verify": "The release is skipped on throw. | A crash leaves the lock held."
+     },
+     {
+      "id": "T-1",
+      "severity": "low",
+      "title": "Test does not cover the crash path",
+      "location": "tests/lock.test.mjs:9",
+      "evidence": "The only test succeeds, so the throw is never exercised.",
+      "fix": "Add a test that throws inside the locked section.",
+      "dimension": "tests",
+      "verify": "arbiter: The missing crash test is a real gap in this diff."
+     }
+    ],
+    "rejected": 1,
+    "coverage": {
+     "files": 4,
+     "failedDimensions": [],
+     "unverifiedBatches": 0
+    }
+   }
+  },
+  "3": {
+   "calls": [
+    {
+     "id": "Scope|scope|doctrine:explorer|-|basic|ad72769611c63926|ed0a158d7bc3",
+     "label": "scope",
+     "barrier": null,
+     "branch": null
+    },
+    {
+     "id": "Find|find:correctness|doctrine:critic|-|standard|9c09120096067106|a7820cbfa6e4",
+     "label": "find:correctness",
+     "barrier": 1,
+     "branch": 0
+    },
+    {
+     "id": "Find|find:security|doctrine:auditor|-|frontier|413e6aff1f6bb8c8|a7820cbfa6e4",
+     "label": "find:security",
+     "barrier": 1,
+     "branch": 2
+    },
+    {
+     "id": "Find|find:tests|doctrine:critic|-|standard|d4d3ad02cbca4630|a7820cbfa6e4",
+     "label": "find:tests",
+     "barrier": 1,
+     "branch": 1
+    },
+    {
+     "id": "Verify|verify-correctness|doctrine:critic|-|standard|dcc917cc5c604c1b|096a5174d3be",
+     "label": "verify-correctness",
+     "barrier": 3,
+     "branch": 0,
+     "path": [
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-does|doctrine:critic|-|standard|544e1e94e47b4905|096a5174d3be",
+     "label": "verify-does",
+     "barrier": 3,
+     "branch": 0,
+     "path": [
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       2
+      ]
+     ]
+    },
+    {
+     "id": "Verify|verify-security|doctrine:critic|-|standard|97f65073d14756c5|096a5174d3be",
+     "label": "verify-security",
+     "barrier": 3,
+     "branch": 0,
+     "path": [
+      [
+       3,
+       0
+      ],
+      [
+       2,
+       1
+      ]
+     ]
+    }
+   ],
+   "result": {
+    "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+    "analyzerEvidence": {
+     "checks": [
+      {
+       "analyzer": "project analyzer",
+       "scope": "changed lock helper",
+       "head": "2222222222222222222222222222222222222222",
+       "status": "complete",
+       "evidence": "Reused an analyzer result bound to the reviewed revision."
+      }
+     ],
+     "noApplicable": ""
+    },
+    "dimensions": [
+     "correctness",
+     "tests",
+     "security"
+    ],
+    "securityBoundary": true,
+    "verdict": "findings",
+    "findings": [
+     {
+      "id": "C-1",
+      "severity": "high",
+      "title": "Stale lock is not removed on crash",
+      "location": "example/lock.mjs:40",
+      "evidence": "The release call sits after the throw.",
+      "fix": "Release the lock in a finally block.",
+      "dimension": "correctness",
+      "verify": "The release is skipped on throw. | A crash leaves the lock held. | The throw path is reachable from the caller."
+     },
+     {
+      "id": "T-1",
+      "severity": "low",
+      "title": "Test does not cover the crash path",
+      "location": "tests/lock.test.mjs:9",
+      "evidence": "The only test succeeds, so the throw is never exercised.",
+      "fix": "Add a test that throws inside the locked section.",
+      "dimension": "tests",
+      "verify": "No test throws inside the lock. | The test file has no throwing case."
+     }
+    ],
+    "rejected": 1,
+    "coverage": {
+     "files": 4,
+     "failedDimensions": [],
+     "unverifiedBatches": 0
+    }
+   }
+  }
+ }
+}

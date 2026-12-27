@@ -6,6 +6,17 @@
   },
   "agents": {
     "find:all": {
+      "reviewedRange": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+      "analyzerEvidence": {
+        "checks": [{
+          "analyzer": "project analyzer",
+          "scope": "changed lock helper",
+          "head": "2222222222222222222222222222222222222222",
+          "status": "complete",
+          "evidence": "Authorized analyzer ran on the reviewed revision."
+        }],
+        "noApplicable": ""
+      },
       "findings": [
         {
           "id": "D1-1",
@@ -33,6 +44,17 @@
     },
     "scope": {
       "files": 4,
+      "reviewedRange": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222",
+      "analyzerEvidence": {
+        "checks": [{
+          "analyzer": "project analyzer",
+          "scope": "changed lock helper",
+          "head": "2222222222222222222222222222222222222222",
+          "status": "complete",
+          "evidence": "Reused an analyzer result bound to the reviewed revision."
+        }],
+        "noApplicable": ""
+      },
       "summary": "Adds a lock helper and a test for the release path.",
       "securityBoundary": true,
       "dimensions": [
@@ -124,7 +146,7 @@
       "agents": { "verify": null },
       "expect": {
         "labels": ["find:all", "verify"],
-        "return": { "range": "origin/main...HEAD", "verdict": "incomplete", "coverage": { "files": null, "failedDimensions": [], "unverifiedBatches": 1 } }
+        "return": { "range": "1111111111111111111111111111111111111111...2222222222222222222222222222222222222222", "verdict": "incomplete", "coverage": { "files": null, "failedDimensions": [], "unverifiedBatches": 1 } }
       }
     },
     "scope-failed": {

@@ -1,4 +1,5 @@
 // Graph reads over a plan: cycles, gates, the ready set and oversplit proposals. All pure; none changes a node.
+import { reach } from './reach.mjs';
 import { idCompare } from './result.mjs';
 
 /** The first dependency cycle as a list of IDs that starts and ends on the same node, or null. */
@@ -28,8 +29,41 @@ export function findCycle(nodes) {
   return null;
 }
 
+/** The open gates that name the node or its group. */
+export const gatesHolding = (plan, node) => plan.gates.filter((g) => g.open && (g.nodes.includes(node.id) || g.groups.includes(node.group)));
+
 /** True when an open gate names the node or its group. */
-export const isGated = (plan, node) => plan.gates.some((g) => g.open && (g.nodes.includes(node.id) || g.groups.includes(node.group)));
+export const isGated = (plan, node) => gatesHolding(plan, node).length > 0;
+
+/**
+ * What each open node waits for now: Map<id, [{ id, gate }]>. An entry is an open dependency (gate null) or an open input
+ * of an open gate that holds the node, also through prerequisite gates (gate is the ID of the gate that names the node).
+ */
+export function openWaits(plan, nodes) {
+  const isOpen = (id) => nodes.has(id) && nodes.get(id).status !== 'done';
+  const openGates = new Map(plan.gates.filter((g) => g.open).map((g) => [g.id, g]));
+  const gateInputs = new Map([...openGates.keys()].map((id) => {
+    const chain = [id, ...reach(id, (g) => (openGates.get(g).dependsOnGates ?? []).filter((x) => openGates.has(x)))];
+    return [id, chain.flatMap((g) => openGates.get(g).dependsOnNodes ?? []).filter(isOpen)];
+  }));
+  return new Map([...nodes.values()].filter((n) => isOpen(n.id)).map((n) => {
+    const waits = new Map(n.depends.filter(isOpen).sort(idCompare).map((id) => [id, null]));
+    for (const gate of gatesHolding(plan, n)) {
+      for (const id of [...gateInputs.get(gate.id)].sort(idCompare)) if (id !== n.id && !waits.has(id)) waits.set(id, gate.id);
+    }
+    return [n.id, [...waits].map(([id, gate]) => ({ id, gate }))];
+  }));
+}
+
+/** How many open nodes wait for each node, directly or through other open nodes: Map<id, count>. A done node holds none. */
+export function holdCounts(plan, nodes) {
+  const heldBy = new Map([...nodes.keys()].map((id) => [id, []]));
+  for (const [id, waits] of openWaits(plan, nodes)) for (const w of waits) heldBy.get(w.id).push(id);
+  return new Map([...nodes.keys()].map((id) => [id, reach(id, (x) => heldBy.get(x)).length]));
+}
+
+/** Comparator: the nodes that hold up the most open nodes first, then ID order. */
+export const byHolds = (holds) => (a, b) => holds.get(b.id) - holds.get(a.id) || idCompare(a.id, b.id);
 
 /** Check the combined node and gate schedule, independently of the hard-edge graph. */
 export function findGateCycle(nodes, gates) {
@@ -49,7 +83,7 @@ const holdsForDemand = (node) => {
   return qualifier?.split(',').some((part) => /^(?:optional|deferred|candidate|only[- ]when[- ]measured)$/i.test(part.trim())) ?? false;
 };
 
-function roadmapReady(pending, nodes) {
+function roadmapReady(pending, nodes, isMet) {
   const eligible = new Map(pending.filter((node) => node.kind !== 'input').map((node) => [node.id, node]));
   const qualified = new Set([...eligible.values()].filter(holdsForDemand).map(({ id }) => id));
   const required = new Set([...eligible.keys()].filter((id) => !qualified.has(id)));
@@ -57,19 +91,22 @@ function roadmapReady(pending, nodes) {
   // A Set iterator visits newly required inputs once, including when chains converge.
   for (const id of required) {
     const node = eligible.get(id);
-    const unfinished = node.depends.filter((dep) => nodes.get(dep)?.status !== 'done');
+    const unfinished = node.depends.filter((dep) => !(nodes.has(dep) && isMet(nodes.get(dep), node)));
     if (unfinished.length === 0) ready.push(node);
     else if (unfinished.length === 1 && qualified.has(unfinished[0])) required.add(unfinished[0]);
   }
   return ready;
 }
 
-/** Pending nodes with finished inputs and no open gates, in ID order, applying roadmap scheduling rules. */
-export function readyNodes(plan, nodes) {
+/**
+ * Pending nodes with finished inputs and no open gates, in ID order, applying roadmap scheduling rules.
+ * `isMet(dependency, node)` says whether a dependency counts as finished; by default only `done` does.
+ */
+export function readyNodes(plan, nodes, isMet = (dep) => dep.status === 'done') {
   const pending = [...nodes.values()].filter((n) => n.status === 'pending' && n.kind !== 'unrefined' && !isGated(plan, n));
   const ready = plan.source
-    ? roadmapReady(pending, nodes)
-    : pending.filter((n) => n.depends.every((d) => nodes.get(d)?.status === 'done'));
+    ? roadmapReady(pending, nodes, isMet)
+    : pending.filter((n) => n.depends.every((d) => nodes.has(d) && isMet(nodes.get(d), n)));
   return ready.sort((a, b) => idCompare(a.id, b.id));
 }
 

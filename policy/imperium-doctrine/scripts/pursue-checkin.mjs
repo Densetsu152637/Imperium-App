@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { dataDir } from './hooks/lib/data-dir.mjs';
 import { BACKLOG_DEFAULTS, BACKLOG_QUEUED_MAX } from './pursue/check-in/backlog-runs.mjs';
@@ -9,6 +8,7 @@ import { isPathId, localPath } from './pursue/check-in/files.mjs';
 import { isRepository } from './pursue/check-in/records.mjs';
 import { report } from './pursue/check-in/report.mjs';
 import { err, ok, tryCatch } from './pursue/result.mjs';
+import { isMain } from './hooks/lib/hook-io.mjs';
 
 const USAGE = [
   'node scripts/pursue-checkin.mjs collect --session <id> [--data-dir <absolute path>]',
@@ -89,7 +89,7 @@ export async function main(argv, env = process.env, dependencies = {}) {
     : { code: 1, out: 'Pursue check-in snapshot: ' + saved.error };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const { code, out } = await main(process.argv.slice(2));
   (code === 0 ? process.stdout : process.stderr).write(out + '\n');
   process.exitCode = code;

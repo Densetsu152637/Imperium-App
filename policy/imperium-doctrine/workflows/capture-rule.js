@@ -235,7 +235,7 @@ if (checkpoint && JSON.stringify(checkpoint.acceptance) !== JSON.stringify(accep
 const selection = checkpoint || { repo: a.repo, rule, base, branch, replaces, locate: found,
   currentVersion, initialClaims: claims, version, acceptance }
 const childArgs = {
-  id: 'capture-rule', brief, acceptance, repo: a.repo, ...(a.repoKey ? { repoKey: a.repoKey } : {}), base, branch, tier: TIER, ceiling,
+  id: 'capture-rule', brief, acceptance, commitOnly: true, repo: a.repo, ...(a.repoKey ? { repoKey: a.repoKey } : {}), base, branch, tier: TIER, ceiling,
   ...(a.worktree ? { worktree: a.worktree } : {}),
   ...(a.handoffOnly ? { handoffOnly: true } : {}),
   ...(a.assignment?.owners ? { owners: a.assignment.owners } : {}),

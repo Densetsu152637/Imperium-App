@@ -4,17 +4,19 @@ Role: shared. Lane: core. Load when: writing or reviewing Kotlin code (JVM, Andr
 
 ## Paradigm
 
-- Object-oriented plus functional, value-oriented design with idiomatic framework conventions, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
+- Object-oriented plus functional, value-oriented design with idiomatic framework conventions, per the [language defaults](../conventions.md#language-defaults).
 - Model data with `data class`, closed variants with `sealed` interfaces and exhaustive `when`; prefer `val` and read-only collections; keep side effects at the edges.
 
 ## Conventions
 
 - Follow the Kotlin coding conventions (and the Android Kotlin style guide on Android): `camelCase` functions and properties, `PascalCase` types, `UPPER_SNAKE_CASE` for `const val`.
 - Format and lint with ktlint (or the IDE formatter with the official style); static analysis with detekt.
-- Null safety: non-null types by default; avoid `!!`; use `?.`, `?:`, `requireNotNull` with a message, or early returns.
+- Null safety: non-null types by default. Prefer `?.`, `?:`, `requireNotNull` with a message, or an early return. Allow `!!` only when a proven invariant guarantees that value is non-null at the assertion and the code explains the guarantee. A nullable platform input or mutable value that can change after a check lacks that proof.
 - Errors: exceptions for exceptional cases; `Result` or sealed result types for expected failures; `runCatching` must not swallow `CancellationException`.
 - Coroutines: structured concurrency (scopes owned by a lifecycle), no `GlobalScope`, `suspend` functions main-safe, inject dispatchers.
 - Use `object` for singletons sparingly; prefer constructor injection.
+
+At a platform boundary, use `requireNotNull` with context if a missing value violates the contract. A legacy lookup whose fixed, non-null table contains every validated key can justify the assertion when that guarantee is documented beside it. Treat a pre-suspension check as stale when the value can change before the assertion. After resumption, a fresh proof about the exact stable local value can justify the assertion.
 
 ## Safety
 

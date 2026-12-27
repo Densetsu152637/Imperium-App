@@ -4,7 +4,7 @@ Role: shared. Lane: core. Load when: writing or reviewing PowerShell scripts or 
 
 ## Paradigm
 
-- Procedural orchestration with small advanced functions passing objects through the pipeline, quoted paths and explicit failure handling, per the [language defaults](${CLAUDE_PLUGIN_ROOT}/skills/coding/conventions.md#language-defaults).
+- Procedural orchestration with small advanced functions passing objects through the pipeline, quoted paths and explicit failure handling, per the [language defaults](../conventions.md#language-defaults).
 
 ## Conventions
 

@@ -12,13 +12,13 @@ The user selects `light`, `balanced`, or `heavy` (default **heavy**; lasts for t
 | balanced | Specialist |
 | heavy | Frontier |
 
-- The ceiling is a maximum, not a target: under heavy, Frontier is permitted, not presumed. It constrains subagents only, not the root model, effort or budget; agent count follows the [agent pool](${CLAUDE_PLUGIN_ROOT}/skills/dispatch/pool.md).
+- The ceiling is a maximum, not a target: under heavy, Frontier is permitted, not presumed. It constrains subagents only, not the root model, effort or budget; parallel work follows [task admission](pool.md).
 - Explicit user caps and model requests win, honored within the strictest cap. A workflow may declare a different cap or a capability requirement (such as vision or audio input) in one line; it applies only to the assignments it names, never to unrelated subagents.
 - Pass each leaf the preset and effective ceiling. If a ceiling drops, replace above-cap assignments under skill `doctrine:recovery`.
 
 ## Model and effort selection
 
-Pick from available models/roles using the user's tier mapping or the [host adapter](${CLAUDE_PLUGIN_ROOT}/guides/host-adapters.md); never infer capability, modality, or ranking from a model's name. A profile or workflow name alone selects no tier.
+Pick from available models/roles using the user's tier mapping or the [host adapter](../../guides/host-adapters.md); never infer capability, modality, or ranking from a model's name. A profile or workflow name alone selects no tier.
 
 ### Tier selection
 

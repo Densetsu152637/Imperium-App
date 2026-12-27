@@ -93,15 +93,17 @@
             "version",
             "tag"
           ]
-        }
+        },
+        "description": "Use an empty array in evidence mode."
       },
       "mode": {
         "type": "string",
         "enum": [
           "pre",
-          "post"
+          "post",
+          "evidence"
         ],
-        "description": "pre (gates 1 to 4, default) or post (gates 6 and 7)"
+        "description": "pre (gates 1 to 4, default), post (gates 6 and 7), or evidence (compare a supplied destination packet)"
       },
       "cores": {
         "type": "integer",
@@ -122,6 +124,10 @@
       "tier": {
         "type": "integer",
         "description": "intensity 1 to 3, default 2"
+      },
+      "packet": {
+        "type": "object",
+        "description": "Optional destination evidence packet. Evidence mode validates candidate, approval and read-back records and holds missing or malformed facts."
       }
     },
     "required": [
@@ -135,7 +141,8 @@
         "type": "string",
         "enum": [
           "pre",
-          "post"
+          "post",
+          "evidence"
         ]
       },
       "order": {
@@ -254,6 +261,54 @@
       },
       "authorizes": {
         "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "hold",
+          "match"
+        ],
+        "description": "Packet comparison only. Present in evidence mode."
+      },
+      "reasons": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "approval",
+                "readback"
+              ]
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "destination",
+                "version",
+                "revision",
+                "artifactDigest",
+                "url",
+                "copy"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ]
+        },
+        "description": "Evidence-mode hold reasons. No caller-supplied values are echoed."
+      },
+      "authorized": {
+        "type": "boolean",
+        "enum": [
+          false
+        ],
+        "description": "Evidence mode grants no authority."
       }
     },
     "required": [

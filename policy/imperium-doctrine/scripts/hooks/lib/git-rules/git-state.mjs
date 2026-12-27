@@ -3,6 +3,17 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
+// These Git calls inherit the whole environment, GIT_DIR and the like included: the guard must see the repository that
+// the guarded command sees.
+
+/** Longest a single repository query may take. A caller with a deadline of its own passes a shorter budget. */
+const QUERY_TIMEOUT_MS = 5000;
+const fullBudget = () => QUERY_TIMEOUT_MS;
+
+/** Run one read-only Git query, ended after `budget()` milliseconds. */
+const runQuery = (args, cwd, budget) =>
+  spawnSync('git', args, { cwd, encoding: 'utf8', timeout: Math.min(QUERY_TIMEOUT_MS, budget()), windowsHide: true });
+
 /** Split `git <globals> <sub> <rest>`: the global options seen, the subcommand and its arguments. */
 export function parseGitGlobals(args) {
   const g = { dirs: [], gitDir: null, workTree: null, configKeys: [] };
@@ -45,7 +56,7 @@ export function parseGitGlobals(args) {
  * True when HEAD is an ancestor of target (moving there is a fast-forward and rewrites nothing).
  * Unknown (git error, unresolvable target) counts as true: the guard fails open.
  */
-export function headIsAncestorOf(globals, cwd, target) {
+export function headIsAncestorOf(globals, cwd, target, budget = fullBudget) {
   try {
     let dir = cwd || process.cwd();
     for (const d of globals.dirs) if (d) dir = path.resolve(dir, d);
@@ -53,7 +64,7 @@ export function headIsAncestorOf(globals, cwd, target) {
     if (globals.gitDir) args.push('--git-dir', globals.gitDir);
     if (globals.workTree) args.push('--work-tree', globals.workTree);
     args.push('merge-base', '--is-ancestor', 'HEAD', target);
-    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const r = runQuery(args, dir, budget);
     return r.status !== 1;
   } catch {
     return true;
@@ -61,14 +72,14 @@ export function headIsAncestorOf(globals, cwd, target) {
 }
 
 /** Default "is <name> a local tag" check: `git show-ref --verify --quiet refs/tags/<name>`. An error counts as false. */
-export function refIsTag(globals, cwd, name) {
+export function refIsTag(globals, cwd, name, budget = fullBudget) {
   try {
     let dir = cwd || process.cwd();
     for (const d of globals.dirs) if (d) dir = path.resolve(dir, d);
     const args = [];
     if (globals.gitDir) args.push('--git-dir', globals.gitDir);
     args.push('show-ref', '--verify', '--quiet', `refs/tags/${name}`);
-    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const r = runQuery(args, dir, budget);
     return r.status === 0;
   } catch {
     return false;
@@ -76,7 +87,7 @@ export function refIsTag(globals, cwd, name) {
 }
 
 /** Default "is HEAD on a remote-tracking branch" check: `git branch -r --contains HEAD` non-empty. */
-export function headIsPushed(globals, cwd) {
+export function headIsPushed(globals, cwd, budget = fullBudget) {
   try {
     let dir = cwd || process.cwd();
     for (const d of globals.dirs) if (d) dir = path.resolve(dir, d);
@@ -84,7 +95,7 @@ export function headIsPushed(globals, cwd) {
     if (globals.gitDir) args.push('--git-dir', globals.gitDir);
     if (globals.workTree) args.push('--work-tree', globals.workTree);
     args.push('branch', '-r', '--contains', 'HEAD');
-    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const r = runQuery(args, dir, budget);
     return r.status === 0 && String(r.stdout ?? '').trim() !== '';
   } catch {
     return false;
@@ -96,14 +107,14 @@ export function headIsPushed(globals, cwd) {
  * `init.defaultBranch`) and the comma-separated `DOCTRINE_INTEGRATION_BRANCH` environment variable. Returns lower-case
  * names. A failed query contributes nothing; the fixed list in the push rule still applies.
  */
-export function protectedBranchNames(globals, cwd, remote, env = process.env) {
+export function protectedBranchNames(globals, cwd, remote, budget = fullBudget, env = process.env) {
   const names = new Set(String(env.DOCTRINE_INTEGRATION_BRANCH ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
   let dir = cwd || process.cwd();
   for (const d of globals.dirs) if (d) dir = path.resolve(dir, d);
   const base = globals.gitDir ? ['--git-dir', globals.gitDir] : [];
   const query = (args) => {
     try {
-      const r = spawnSync('git', [...base, ...args], { cwd: dir, encoding: 'utf8', timeout: 5000, windowsHide: true });
+      const r = runQuery([...base, ...args], dir, budget);
       return r.status === 0 ? String(r.stdout ?? '').trim() : '';
     } catch {
       return '';

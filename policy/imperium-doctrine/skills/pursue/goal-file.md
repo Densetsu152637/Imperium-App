@@ -21,7 +21,7 @@ A goal file is Markdown with exactly one fenced `json` block, so a person can re
 
 ## Verdict
 
-- A check is true only when its command finished in time and met every `expect` key. A check that times out is false with reason `timeout`; one that cannot start is false with reason `cannot start: <error>`. Its process tree is killed at the timeout.
+- A check is true only when its command finished in time and met every `expect` key. A check that times out is false with reason `timeout`; one that cannot start is false with reason `cannot start: <error>`. A timeout remains a failure if the command later exits successfully. Pursue allows up to one second for cleanup. When it cannot confirm cleanup, it records the reason and skips the remaining checks in that run. Windows allows up to 15 seconds to prepare the Job Object launcher before the command deadline starts. The recorded duration includes setup and cleanup.
 - A goal is `done` only when it has at least one check and every check is true. Otherwise the verdict is `not done: <failing ids>` (or `not done: the goal has no checks`). A malformed goal file is an error, never a verdict.
 - Each run records its time, the goal file's hash and every check's result.
 

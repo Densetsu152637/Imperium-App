@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../hooks/lib/hook-io.mjs';
 
 /** Tools whose arguments are plain file paths; each maps to its rule and the argument keys that carry paths. */
 export const FILE_TOOLS = {
@@ -198,6 +198,6 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)))}\n`);
 }

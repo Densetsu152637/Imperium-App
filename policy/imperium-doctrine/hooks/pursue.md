@@ -9,7 +9,7 @@ Role: shared. Lane: claude. Mechanics of pursued goals (the root-only `skills/pu
 | Command | Effect |
 | --- | --- |
 | `goal init --id <id> --text "<text>" [--file <path>]` | Writes a goal file with no checks (refuses to overwrite) |
-| `goal check <id>` or `goal check --file <path>` `[--cwd <dir>]` | Runs every check in order, prints `true` or `false` per check with its reason and time, then `done` or `not done: <ids>`; records the run |
+| `goal check <id>` or `goal check --file <path>` `[--cwd <dir>]` | Runs checks in order, prints `true` or `false` per check with its reason and time, then `done` or `not done: <ids>`; records the run |
 | `goal status <id>` or `--file <path>` | Prints the last recorded run and whether the goal file changed since |
 | `goal close <id>` or `--file <path>` | Closes only when the last run said `done` and the file hash is unchanged; else prints `refused: <reason>` |
 | `sig add --id <id> --repo <owner/name> --pr <n> [--label "<text>"]` with `--test <name> --file-line <path:line>` or `--log-pattern "<line>"` | Appends a live signature stamped `checked` now; the label defaults to `waits on #<n>` |
@@ -26,7 +26,7 @@ Role: shared. Lane: claude. Mechanics of pursued goals (the root-only `skills/pu
 Run `node scripts/pursue-ledger.mjs seed --data-dir <absolute path> --file <absolute path>`
 in a portable package to import a private batch into the specified Pursue state directory.
 
-Check commands run through the system shell (`cmd.exe` on Windows, `/bin/sh` elsewhere) in `--cwd` or the current folder. At its timeout the whole process tree is killed (`taskkill /T /F` on Windows, the process group elsewhere). The first 64 KiB of stdout are judged.
+Check commands run through the system shell in the supplied working directory or the current folder. The first 64 KiB of stdout are judged. On Windows, the inbox Windows PowerShell launcher prepares a private Job Object before starting the command. Windows must allow the job and the in-process Windows API bindings. Windows checks reject command lines that exceed the shell or Win32 limit, counting the shell executable, switches and quoting. On POSIX, cleanup signals the launch-created process group while its leader is still owned by Pursue. Processes that create separate groups are outside that scope.
 
 ## Data
 
