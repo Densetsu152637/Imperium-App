@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use super::far::say;
 use super::*;
 use crate::bundle::{Since, import};
-use crate::handover::{Epoch, Far, Home, HomeSide, Status};
+use crate::handover::{Ended, Epoch, Far, Home, HomeSide, Status};
 
 /// How long one call to the other computer may take.
 const CALL_LIMIT: Duration = Duration::from_secs(600);
@@ -441,7 +441,8 @@ impl DaemonState {
         let _busy = Busy::take(&id)?;
         if let Some((record, mut side)) = self.home_record(&id)? {
             match side.state {
-                Home::Here => {}
+                // A copy that was brought back and not closed yet would be orphaned.
+                Home::Here => self.copy_is_closed(&id, &record.peer).await?,
                 // Nothing was told to run it: give up that attempt and start anew.
                 Home::Preparing => {
                     side.cancel();
@@ -451,10 +452,23 @@ impl DaemonState {
                     let (mut client, _) = self.connect_remote(&record.peer).await?;
                     let answer =
                         ask::<HandoverStateCall>(&mut client, about(&id, side.epoch)).await?;
-                    if answer.state == HandoverState::Receiving {
-                        ask::<HandoverActivate>(&mut client, about(&id, side.epoch)).await?;
-                    }
-                    return Ok(away(&record.peer, HandoverState::Active));
+                    let answer = match answer.state {
+                        // Staged, or frozen because a release was lost: tell it to run.
+                        HandoverState::Receiving | HandoverState::Frozen => {
+                            ask::<HandoverActivate>(&mut client, about(&id, side.epoch)).await?
+                        }
+                        _ => answer,
+                    };
+                    return match answer.state {
+                        HandoverState::Active => Ok(away(&record.peer, HandoverState::Active)),
+                        HandoverState::Cancelled => self.never_ran(&id, &record, side),
+                        HandoverState::Frozen => {
+                            Err("it is frozen on the other computer: bring it back".into())
+                        }
+                        _ => Err("the other computer does not run it: continue it here as a \
+                                  branch"
+                            .into()),
+                    };
                 }
                 Home::Returning => return Err("it is on its way back: bring it back".into()),
             }
@@ -475,6 +489,20 @@ impl DaemonState {
         let (record, mut side) = self
             .home_record(&id)?
             .ok_or("the record of this hand-over is gone")?;
+        // The calls above take time, and a turn or a message may have come meanwhile. The
+        // freeze is in place now, so what this look finds is final.
+        let still = self.may_leave(&id).and_then(|()| {
+            if params.token.as_deref() == Some(self.handover_token(&id, &remote)?.as_str()) {
+                Ok(())
+            } else {
+                Err("look at the preview again: the session or the remote changed".into())
+            }
+        });
+        if let Err(why) = still {
+            side.cancel();
+            self.set_home(&id, &record, side, "cancelled")?;
+            return Err(why);
+        }
         match self
             .send_bundle(&mut client, &id, &record, side.epoch)
             .await
@@ -498,6 +526,40 @@ impl DaemonState {
                 Err(why)
             }
         }
+    }
+
+    /// Refuses a new hand-over while the copy of the last one is still on `peer`: its record
+    /// is what `close` needs.
+    async fn copy_is_closed(self: &Arc<Self>, id: &str, peer: &str) -> Result<(), String> {
+        let list = self.stage_dir(id).join("unreturned.json");
+        if !list.is_file() {
+            return Ok(());
+        }
+        let refused = || format!("close the copy on {peer} first");
+        let (mut client, _) = self.connect_remote(peer).await.map_err(|_| refused())?;
+        let answer = ask::<HandoverStateCall>(&mut client, about(id, Epoch::default()))
+            .await
+            .map_err(|_| refused())?;
+        if !no_copy(answer.state) {
+            return Err(refused());
+        }
+        std::fs::remove_file(list).map_err(say)
+    }
+
+    /// The other computer dropped the copy before it ever ran: the session is here again.
+    fn never_ran(
+        &self,
+        id: &str,
+        record: &Record,
+        mut side: HomeSide,
+    ) -> Result<HandoverStatusResult, String> {
+        side.answered(Status {
+            far: Far::Tombstone(Ended::NeverActivated),
+            epoch: side.epoch,
+        });
+        self.set_home(id, record, side, "cancelled")?;
+        self.load_returned(id);
+        Ok(away(&record.peer, HandoverState::Cancelled))
     }
 
     /// Builds the bundle of the frozen session, keeps a copy to compare with, and uploads it.
@@ -570,6 +632,9 @@ impl DaemonState {
         }
         let (mut client, _) = self.connect_remote(&record.peer).await?;
         let answer = ask::<HandoverFreeze>(&mut client, about(&id, side.epoch)).await?;
+        if side.state == Home::Away && answer.state == HandoverState::Cancelled {
+            return self.never_ran(&id, &record, side);
+        }
         if answer.state != HandoverState::Frozen {
             return Err("the other computer could not freeze it: wait for its turn to end".into());
         }
@@ -601,9 +666,7 @@ impl DaemonState {
         side.finish_return();
         self.set_home(&id, &record, side, "returned")?;
         // The work is home either way: after a restart the session may not be loaded yet.
-        if let Err(error) = self.unarchive(&id) {
-            tracing::info!(%error, "the returned session stays closed until it is resumed");
-        }
+        self.load_returned(&id);
         Ok(HandoverStatusResult {
             state: HandoverState::Returned,
             computer: Some(record.peer),
@@ -646,11 +709,14 @@ impl DaemonState {
         off_thread(move || {
             let path = state.stage_dir(&session).join("returned.zip");
             write_flushed(&path, &bytes).map_err(say)?;
-            // Stops it here before its files change.
-            if state.session(&session).is_some() {
-                state.archive(&session).map_err(say)?;
+            // Stops it here before its files change. Not the archive: the session is frozen,
+            // and archiving would also remove its worktrees.
+            let unloaded = state.unload_for_return(&session)?;
+            let merged = state.merge_returned(&session, &path, &computer, epoch);
+            if unloaded {
+                state.load_returned(&session);
             }
-            state.merge_returned(&session, &path, &computer, epoch)
+            merged
         })
         .await
     }
@@ -783,10 +849,16 @@ impl DaemonState {
             "epoch": side.epoch.0 - 1,
             "list_sha256": far::list_sha256(&list),
         });
-        tokio::time::timeout(CALL_LIMIT, client.call_value("handover.close", params))
+        let closed = tokio::time::timeout(CALL_LIMIT, client.call_value("handover.close", params))
             .await
-            .map_err(|_| "the other computer did not answer in time".to_string())?
-            .map_err(|error| format!("the other computer: {error}"))?;
+            .map_err(|_| "the other computer did not answer in time".to_string())?;
+        if let Err(error) = closed {
+            // Its operator may have erased the copy already.
+            let answer = ask::<HandoverStateCall>(&mut client, about(&id, side.epoch)).await?;
+            if !no_copy(answer.state) {
+                return Err(format!("the other computer: {error}"));
+            }
+        }
         let _ = std::fs::remove_dir_all(self.stage_dir(&id));
         Ok(HandoverStatusResult {
             state: HandoverState::Closed,
@@ -795,6 +867,17 @@ impl DaemonState {
             question: None,
         })
     }
+}
+
+/// Whether an answer says that the other computer holds no copy of the session.
+fn no_copy(state: HandoverState) -> bool {
+    matches!(
+        state,
+        HandoverState::None
+            | HandoverState::Cancelled
+            | HandoverState::Returned
+            | HandoverState::Closed
+    )
 }
 
 fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {

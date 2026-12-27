@@ -81,7 +81,9 @@ impl DaemonState {
             if meta.as_ref().is_some_and(|meta| meta["persistent"] == true) {
                 continue;
             }
-            let (Some(meta), true) = (meta, recent) else {
+            // One that a hand-over holds is loaded however old: nothing else can end it.
+            let handed = super::handover::held(&self.handover_record(&id));
+            let (Some(meta), true) = (meta, recent || handed) else {
                 continue;
             };
             match self.resume_from_meta(&id, &meta, &journal, false) {
