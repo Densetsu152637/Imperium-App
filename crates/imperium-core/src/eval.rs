@@ -161,6 +161,9 @@ pub(crate) struct Prepared {
     pub permission_mode: PermissionMode,
     pub effort: Option<Effort>,
     pub agent: Option<String>,
+    /// `--escalation std:consul_escalation`: bind the fixed Consul escalation for this run. Off
+    /// unless the request asked; the user's config never turns it on for an evaluation.
+    pub escalation: bool,
     /// `--plugin-dir`: the plugin folders whose skills (and nothing else) the session has.
     pub plugin_dirs: Vec<std::path::PathBuf>,
     /// The single explicit workflow pack for this run, loaded before session creation.
@@ -421,6 +424,7 @@ impl Prepared {
             ..flags
         };
         Ok(Prepared {
+            escalation: false,
             run: Arc::new(EvalRun {
                 record,
                 replay,

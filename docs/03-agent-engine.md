@@ -868,6 +868,16 @@ is the Consul escalation workflow, whose content is the harnesses', not the engi
   harness name, tools and instructions, not of the harness package). `spawn_agent` offers
   its `critiques` argument only while escalation is bound.
 
+**Modes and the headless flag.** Only a work-mode session (a Ratio harness) escalates; a chat
+session with a bound profile gets no takeover and one notice (a mode switched mid-session does
+not rebind). Sessions, schedules and environment agents take the binding from the user's own
+config only. `imperium run` is bound only by `--escalation`, never by config:
+`std:default` (the default) binds nothing and `std:consul_escalation` binds the built-in
+`consul`, all three kinds, threshold 2. The flag travels as `escalation: true` beside
+`session.eval_create`'s params, needs protocol 0.131 and is the user's own call. The run's JSON
+always has the `escalation` object (`enabled: false` unbound or in chat mode).
+
+
 ### Knowledge agents (implemented)
 
 A finished subagent the root (or the user) keeps as a **knowledge agent** answers questions from

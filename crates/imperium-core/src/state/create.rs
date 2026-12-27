@@ -42,6 +42,34 @@ fn auto_allows(
     }
 }
 
+/// Told once to a chat session whose user bound escalation.
+pub(crate) const CHAT_ESCALATION_NOTICE: &str =
+    "escalation to Consul applies in work mode only: this chat session does not escalate";
+
+/// Escalation in work mode; in chat nothing is bound and a bound user is told once.
+fn work_mode_only<T>(bound: Option<T>, work: bool, notices: &mut Vec<String>) -> Option<T> {
+    if bound.is_some() && !work {
+        notices.push(CHAT_ESCALATION_NOTICE.into());
+        return None;
+    }
+    bound
+}
+
+#[cfg(test)]
+mod escalation_mode_tests {
+    use super::*;
+
+    #[test]
+    fn chat_gets_no_takeover_and_one_notice_and_work_mode_gets_it() {
+        let mut notices = Vec::new();
+        assert_eq!(work_mode_only(Some(1), false, &mut notices), None);
+        assert_eq!(notices, [CHAT_ESCALATION_NOTICE]);
+        assert_eq!(work_mode_only(Some(1), true, &mut notices), Some(1));
+        assert_eq!(work_mode_only(None::<u8>, false, &mut notices), None);
+        assert_eq!(notices.len(), 1);
+    }
+}
+
 impl DaemonState {
     /// The workspace for a session in `project_dir` (plus `folders`) under `runtime`, with the
     /// path grants and permission rules of `environment_id` and the global ones. A remote
@@ -1354,6 +1382,19 @@ impl DaemonState {
             }),
         });
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // Escalation: the user's own config for a session (schedules and environment agents
+        // included); a headless run only by its `--escalation` flag, never by config. Only work
+        // mode (a Ratio harness) escalates: chat gets no takeover and one notice.
+        let escalation = match &eval {
+            Some(eval) => eval
+                .escalation
+                .then(|| crate::harnesses::flag_escalation(self.paths.config_dir()))
+                .flatten(),
+            None => {
+                crate::harnesses::escalation(&self.settings().escalation, self.paths.config_dir())
+            }
+        };
+        let escalation = work_mode_only(escalation, ratio_harness.is_some(), &mut notices);
         let session = Session::spawn_with(
             SessionConfig {
                 attended,
@@ -1529,15 +1570,7 @@ impl DaemonState {
                 // An evaluation answers every permission request with a deny (nobody is there).
                 headless: eval.is_some(),
                 ratio_harness,
-                // Escalation, bound only by the user's own config (nothing by default); an
-                // evaluation run is unbound.
-                escalation: match &eval {
-                    Some(_) => None,
-                    None => crate::harnesses::escalation(
-                        &self.settings().escalation,
-                        self.paths.config_dir(),
-                    ),
-                },
+                escalation,
                 // The harnesses subagents may run (RatioHost stage 6): `ratio.enabled` and
                 // `harness.offered` as the session has them, the user's own harness settings.
                 subagent_harnesses: Some(Arc::new(crate::harnesses::SubagentRegistry {
