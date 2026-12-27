@@ -33,7 +33,7 @@ use crate::{DaemonState, SessionOptions};
 
 mod admit;
 pub(crate) mod gate;
-mod lease;
+pub(crate) mod lease;
 mod runs;
 mod store;
 mod tasks;
@@ -147,7 +147,7 @@ pub struct Scheduler {
     /// The scheduled runs that hold one of the `scheduler.max_running` slots.
     slots: admit::Slots,
     /// The machine-wide hardware leases.
-    lease: lease::Lease,
+    lease: Arc<lease::Lease>,
     /// The turn gate, whose queue says why a run's turn waits.
     turns: Arc<crate::unattended::UnattendedGate>,
     /// The approvals of the `[[schedules]]` entries.
@@ -244,7 +244,7 @@ impl Scheduler {
             deferred: Mutex::new(HashMap::new()),
             wake: Notify::new(),
             slots: admit::Slots::default(),
-            lease: lease::Lease::from_env(),
+            lease: Arc::clone(&turns.lease),
             turns: Arc::clone(&daemon.load_monitor().unattended),
         });
         let ids: Vec<String> = scheduler

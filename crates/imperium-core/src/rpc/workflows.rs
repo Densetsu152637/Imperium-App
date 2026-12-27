@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use imperium_engine::{Session, WorkflowGuard, WorkflowStarter};
 use imperium_protocol::methods::{
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::DaemonState;
-use crate::workflow_runs::{Record, watch};
+use crate::workflow_runs::{Pending, Record};
 
 /// A stated cap only narrows the default.
 fn limits(asked: Option<WorkflowLimits>) -> WorkflowLimits {
@@ -258,8 +258,7 @@ impl DaemonState {
             limits
                 .budget_tokens
                 .unwrap_or(WORKFLOW_DEFAULT_BUDGET_TOKENS),
-            Instant::now()
-                + Duration::from_secs(limits.wall_seconds.unwrap_or(WORKFLOW_DEFAULT_WALL_SECONDS)),
+            Duration::from_secs(limits.wall_seconds.unwrap_or(WORKFLOW_DEFAULT_WALL_SECONDS)),
             Box::new(move |note| {
                 if let Some(state) = state.upgrade() {
                     state.workflow_note(&note_id, note);
@@ -284,12 +283,13 @@ impl DaemonState {
                 workflow: params.workflow.clone(),
             },
         );
-        runtime.spawn(watch(Arc::clone(self), Arc::clone(&session), events, guard));
-        let args = params.args.unwrap_or(Value::Null).to_string();
-        if session.send(args).is_err() {
-            self.end_workflow(&session, WorkflowStatus::Failed);
-            return Err(invalid_params("the run's session ended before it started"));
-        }
+        self.queue_workflow(Pending {
+            session,
+            guard,
+            events,
+            args: params.args.unwrap_or(Value::Null).to_string(),
+            runtime,
+        });
         Ok(id)
     }
 

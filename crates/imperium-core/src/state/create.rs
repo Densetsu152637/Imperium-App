@@ -1886,6 +1886,9 @@ impl DaemonState {
             session_id: id.clone(),
             schedule: options.schedule.as_ref().map(|run| run.task_id.clone()),
             run_now: options.run_now,
+            workflow: (options.kind.as_deref()
+                == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND))
+            .then(|| self.me.clone()),
         }));
         if scheduled {
             session.set_always_unattended();

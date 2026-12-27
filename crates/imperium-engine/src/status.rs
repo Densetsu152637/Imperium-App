@@ -318,6 +318,13 @@ impl Controls {
         std::future::pending::<()>().await;
     }
 
+    /// Ends `agent`'s task where it stands: its future is dropped, and with it whatever it
+    /// held or waited for.
+    pub(crate) fn abandon(&self, agent: &str) {
+        self.abandoned
+            .send_if_modified(|agents| agents.insert(agent.to_string()));
+    }
+
     /// Resolves once `agent` waits for a resume that cannot come any more.
     pub(crate) async fn abandoned(&self, agent: &str) {
         let mut agents = self.abandoned.subscribe();

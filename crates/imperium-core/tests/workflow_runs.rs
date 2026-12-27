@@ -129,3 +129,47 @@ async fn a_run_is_a_linked_session_that_cannot_start_another_and_stops() {
         .unwrap();
     assert_ne!(got["run"]["status"], "running");
 }
+
+#[tokio::test]
+async fn a_second_run_queues_and_can_be_stopped_while_queued() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), true);
+    let mut connection = connect(&state);
+    let parent = rpc(
+        &mut connection,
+        "session.create",
+        json!({"project_dir": project.path()}),
+    )
+    .await
+    .unwrap()["session_id"]
+        .clone();
+    let listed = rpc(&mut connection, "workflows.list", json!({}))
+        .await
+        .unwrap();
+    let start = json!({"workflow": listed["workflows"][0]["name"], "session_id": parent});
+    let first = rpc(&mut connection, "workflows.run", start.clone())
+        .await
+        .unwrap()["session_id"]
+        .clone();
+    let second = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"].clone();
+    let get = |id: &Value| json!({"session_id": id});
+    let one = rpc(&mut connection, "workflows.get", get(&first))
+        .await
+        .unwrap();
+    let two = rpc(&mut connection, "workflows.get", get(&second))
+        .await
+        .unwrap();
+    // The default is one run at once; without a model the first may already be over.
+    if one["run"]["status"] == "running" {
+        assert_eq!(two["run"]["status"], "queued");
+        let stopped = rpc(&mut connection, "workflows.stop", get(&second))
+            .await
+            .unwrap();
+        assert_eq!(stopped["stopped"], true);
+        let two = rpc(&mut connection, "workflows.get", get(&second))
+            .await
+            .unwrap();
+        assert_eq!(two["run"]["status"], "stopped");
+    }
+}

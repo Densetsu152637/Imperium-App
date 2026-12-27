@@ -5,12 +5,18 @@
 //! with the turns that use it side by side while it has free slots.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TicketState, TurnGate, TurnRequest};
 use imperium_engine::{TurnTicket, UnattendedTurns};
 
+use crate::DaemonState;
 use crate::admission::{Env, Gate, LaneSpec, Machine, Policy, SystemClock};
+use crate::scheduler::lease::Lease;
+
+/// How often an agent refused a lease, or a place, asks again.
+const RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 struct Figures {
@@ -79,6 +85,8 @@ fn local_spec(slots: u32, placement: Option<Placement>) -> LaneSpec {
 pub(crate) struct UnattendedGate {
     gate: Gate,
     machine: Arc<DaemonMachine>,
+    /// The one client of the machine-wide lease ledger, shared with the scheduler.
+    pub(crate) lease: Arc<Lease>,
 }
 
 impl Default for UnattendedGate {
@@ -91,6 +99,7 @@ impl Default for UnattendedGate {
                 Arc::new(SystemClock),
             ),
             machine,
+            lease: Arc::new(Lease::from_env()),
         }
     }
 }
@@ -178,6 +187,8 @@ pub(crate) struct SessionTurns {
     pub(crate) schedule: Option<String>,
     /// A person said to run it now: the load does not hold it back.
     pub(crate) run_now: bool,
+    /// The daemon, when the session is a workflow run: its agents are admitted one by one.
+    pub(crate) workflow: Option<Weak<DaemonState>>,
 }
 
 impl SessionTurns {
@@ -204,6 +215,54 @@ impl UnattendedTurns for SessionTurns {
 
     fn deferrable(&self) -> bool {
         self.schedule.is_some()
+    }
+
+    fn admit_agent(
+        &self,
+        agent_id: &str,
+        lane: Lane,
+        slots: u32,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        let Some(state) = self.workflow.clone() else {
+            return self.admit(lane, slots);
+        };
+        let gate = Arc::clone(&self.gate);
+        gate.machine
+            .figures()
+            .view
+            .get_or_insert_with(|| Arc::clone(&self.load));
+        let run = self.session_id.clone();
+        let agent = agent_id.to_string();
+        Box::pin(async move {
+            let mut waited: Option<String> = None;
+            loop {
+                let request =
+                    TurnRequest::new(format!("workflow:{run}"), run.clone(), lane.clone());
+                // Lane first, then the lease; a refused lease gives the lane back.
+                let Some(permit) = gate.admit(request, slots).await else {
+                    tokio::time::sleep(RETRY).await;
+                    continue;
+                };
+                let state = state.upgrade()?;
+                match gate.lease.agent(state.settings().scheduler.hardware_lock) {
+                    Ok(lease) => {
+                        if waited.is_some() {
+                            state.workflow_agent_waits(&run, &agent, None);
+                        }
+                        return Some(Box::new((permit, lease)) as TurnTicket);
+                    }
+                    Err(holder) => {
+                        drop(permit);
+                        if waited.as_ref() != Some(&holder) {
+                            state.workflow_agent_waits(&run, &agent, Some(&holder));
+                            waited = Some(holder);
+                        }
+                    }
+                }
+                drop(state);
+                tokio::time::sleep(RETRY).await;
+            }
+        })
     }
 
     fn admit(
@@ -233,8 +292,10 @@ mod tests {
             load: ManualLoad::new(Load::Quiet),
             gate: Arc::clone(gate),
             session_id: id.into(),
+            workflow: None,
             schedule: schedule.map(str::to_string),
             run_now: false,
+            workflow: None,
         }
     }
 
