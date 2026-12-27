@@ -142,13 +142,14 @@ pub(crate) async fn entries(
     let full = workspace.resolve_remote(path, false)?;
     let quoted = sh_quote(&full);
     let script = format!(
-        "if [ -d {quoted} ] && [ ! -L {quoted} ]; then cd -- {quoted} && find . -mindepth 1 -print0; else exit 3; fi"
+        "if [ -d {quoted} ] && [ ! -L {quoted} ]; then cd -- {quoted} && find . -mindepth 1 -print0 && printf '/end\\0'; else exit 3; fi"
     );
     let output = run(workspace, remote, &script, None, FILE_TIMEOUT).await?;
-    if output.status == Some(3) {
+    if output.code == Some(3) {
         return Ok(None);
     }
-    if !output.success() || output.truncated {
+    // The mark says the listing is whole.
+    if !output.success() || !output.stdout.ends_with(b"/end\0") {
         return Err(ToolError::Io(format!(
             "{path}: its contents could not be listed; not moved"
         )));
@@ -156,7 +157,7 @@ pub(crate) async fn entries(
     let found: Vec<String> = output
         .stdout
         .split(|byte| *byte == 0)
-        .filter(|entry| !entry.is_empty())
+        .filter(|entry| !entry.is_empty() && *entry != b"/end")
         .map(|entry| {
             String::from_utf8_lossy(entry)
                 .trim_start_matches("./")

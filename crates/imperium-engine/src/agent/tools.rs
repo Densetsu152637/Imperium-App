@@ -1362,6 +1362,9 @@ impl Agent {
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
         }
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
+        }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
         }
@@ -1661,6 +1664,14 @@ impl Agent {
                     Access::Write => CallKind::Edit,
                     Access::Execute => CallKind::Execute,
                 };
+                if let Invocation::MoveFile { source, .. } = &invocation {
+                    // A frame's path limits hold for the source too.
+                    let from = self.workspace.rule_target(source);
+                    let verdict = decide_scope(&scope, name, kind, &from);
+                    if !matches!(verdict, ScopeVerdict::Within) {
+                        return verdict;
+                    }
+                }
                 (kind, self.target_of(&invocation))
             }
             // Any other tool asks unless it only reads or plans, here.
@@ -2604,6 +2615,14 @@ impl Agent {
         invocation: &Invocation,
         target: &Target,
     ) -> Result<(Decision, bool), Unrun> {
+        if let Invocation::MoveFile {
+            source,
+            destination,
+            ..
+        } = invocation
+        {
+            return self.move_check(name, source, destination);
+        }
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
         }
@@ -2720,9 +2739,10 @@ impl Agent {
                 });
                 AutoGate::Allowed
             } else {
+                // A move takes a file from one place too: the classifier does not settle it.
                 self.auto_gate(
                     decision,
-                    floored,
+                    floored || matches!(invocation, Invocation::MoveFile { .. }),
                     tool,
                     &target,
                     tool,
@@ -2743,7 +2763,12 @@ impl Agent {
                         tool,
                         &target,
                         &gate.question(&summary),
-                        self.workspace.permissions().suggest_rules(tool, &target),
+                        // No rule saved for `move_file` would stop it asking.
+                        if matches!(invocation, Invocation::MoveFile { .. }) {
+                            Vec::new()
+                        } else {
+                            self.workspace.permissions().suggest_rules(tool, &target)
+                        },
                         sticky,
                         floored,
                         // The floor's own judgement, on the path as it resolves (`target`), not
@@ -2760,6 +2785,10 @@ impl Agent {
             {
                 return self.denied_approval(call, &call.function.name, &approval);
             }
+        }
+        // What the folder holds may have changed while the question waited.
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
         }
         if invocation.access() == Access::Execute {
             self.shared.activity.note_command();

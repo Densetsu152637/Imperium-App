@@ -4,7 +4,7 @@
 
 | Tool group  | Tools                                                     | Notes                                            |
 | ----------- | --------------------------------------------------------- | ------------------------------------------------ |
-| Files       | `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep` (implemented) | Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
+| Files       | `read_file`, `write_file`, `edit_file`, `move_file`, `list_dir`, `glob`, `grep` (implemented) | `move_file` moves or renames a file or folder ([rules](#move_file)); Exact-match edits (`old_string` must be unique, or `replace_all` changes every occurrence); reads numbered, capped at 2,000 lines and a window-sized character budget by default and paged with `offset`/`limit`; `list_dir` capped at 500 entries and paged with `offset`; [searches](#glob-and-grep-implemented) honour `.gitignore` and page with `offset` |
 | Execution   | `run_command`, `command_output`, `command_stop` (implemented) | Runs in the project root via `cmd /C` (the line passed verbatim) or `sh -c`; the tool's description and the system prompt name the shell of the session's workspace (`sh` in a sandbox, container or remote runtime) and send searches to `grep` and `glob`; default timeout 120 s; returns exit code, stdout, stderr; `background: true` [returns a process id at once](#background-commands-implemented) |
 | Web         | `web.search`, `web.fetch`                                 | Search providers: [local search](#local-search-implemented) (the default), SearXNG (self-hosted), Brave, Tavily, Kagi, Exa; pluggable. Pages are [cached](#fetch-cache-and-robotstxt-implemented) and `robots.txt` is honoured |
 | Browser     | `browser.open`, `browser.read`, `browser.act`, `browser.screenshot` | Chromium over CDP; visible or headless |
@@ -3568,3 +3568,20 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## move_file
+
+`move_file(source, destination, overwrite=false)` moves or renames a file or folder.
+
+- It is judged as reading and editing `source` and as writing `destination`, so rules for
+  `read_file` hold for the source and rules written as `Edit` hold for both, as do deny and ask
+  rules that name `move_file`. One approval shows both paths. It asks in `auto` mode wherever a
+  write would ask, and no rule is saved from that approval. Plan mode refuses it.
+- A folder is not moved when anything in it is refused or asks under the rules or the safety floor,
+  or when it holds more than 20,000 entries.
+- Links are moved as links and never followed. The destination must not exist unless `overwrite`
+  is true, and a folder is never replaced. A rename that changes only letter case works.
+- Across volumes it copies, compares and only then removes the source; a failed copy is removed
+  and the source stays.
+- It is not offered to external harnesses through the tool bridge.
+
