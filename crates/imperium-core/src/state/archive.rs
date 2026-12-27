@@ -933,7 +933,10 @@ fn record_stop_over(id: &str, journal: &Path) {
 /// journal. Until then the journal stays its own, so no second session writes beside it.
 fn close_once_withdrawn(session: Arc<Session>) {
     let asking = session.is_asking();
-    let Some(runtime) = tokio::runtime::Handle::try_current().ok().filter(|_| asking) else {
+    let Some(runtime) = tokio::runtime::Handle::try_current()
+        .ok()
+        .filter(|_| asking)
+    else {
         session.close_journal();
         return;
     };
