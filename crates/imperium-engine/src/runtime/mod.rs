@@ -385,6 +385,38 @@ impl ModelRuntime {
         client.tokenizer()?.count_tokens(text).await.ok()
     }
 
+    /// The tokens `model`'s server reads for `messages` (OpenAI wire shapes), images included;
+    /// `Ok(None)` where it has no such count, never an estimate. A local model's server has to
+    /// be running to say, so this takes a slot for the request, loading the model if needed.
+    pub(crate) async fn input_tokens(
+        &self,
+        spec: CallSpec<'_>,
+        messages: &serde_json::Value,
+        emit: &(dyn Fn(SessionEvent) + Send + Sync),
+    ) -> Result<Option<u64>, CallError> {
+        let model = spec.model;
+        let (client, _lease) = if model.local {
+            let local = self.local.as_deref().ok_or_else(|| {
+                CallError(
+                    "local models are not available: no llama.cpp runtime is configured".into(),
+                )
+            })?;
+            let lease = local::acquire(local, &spec, emit).await?;
+            let endpoint = imperium_models::Endpoint {
+                base_url: lease.base_url.clone(),
+                api_key: None,
+            };
+            let client = endpoint::client(&self.clients, &self.http, &model.kind, endpoint)?;
+            (client, Some(lease))
+        } else {
+            (self.endpoint_client(model)?, None)
+        };
+        let Some(tokenizer) = client.tokenizer() else {
+            return Ok(None);
+        };
+        Ok(tokenizer.input_tokens(messages).await.ok())
+    }
+
     /// The tokens `model`'s chat template renders for `messages` (OpenAI wire shapes) and its
     /// tokenizer counts; `None` where either is missing. Never takes a slot or loads a model.
     pub(crate) async fn template_tokens(

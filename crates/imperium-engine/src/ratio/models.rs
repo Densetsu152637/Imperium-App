@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 
 use super::observe::{CallDone, Observer};
 use crate::ResolvedModel;
-use crate::runtime::{ModelRuntime, Route, TurnHolders};
+use crate::runtime::{CallSpec, Held, ModelRuntime, Route, TurnHolders};
 
 /// Where the session hears of what a model call did: the runtime's events (a local call's wait,
 /// a finished call's telemetry, the booking of a charged failure), as the agent's.
@@ -208,6 +208,38 @@ impl ModelEntry {
     /// The tokens the model's own tokenizer counts in `text`, when it has one that answers.
     pub(super) async fn count_tokens(&self, text: &str) -> Option<u64> {
         self.calls.runtime.count_tokens(&self.model, text).await
+    }
+
+    /// The tokens the model's server reads for `messages`, images included, when it can say
+    /// exactly. A local model is asked under the holder its calls are made under.
+    pub(super) async fn input_tokens(
+        &self,
+        messages: &serde_json::Value,
+        estimate: u64,
+    ) -> Result<Option<u64>, String> {
+        let calls = &self.calls;
+        if calls.over() {
+            return Ok(None);
+        }
+        let held = match calls.holders.as_ref().filter(|_| self.model.local) {
+            Some(holders) => Some(holders.take(Route::default()).await),
+            None => None,
+        };
+        let spec = CallSpec {
+            model: &self.model,
+            holder: held.as_ref().map_or(calls.holder.as_str(), Held::holder),
+            prompt_tokens: Some(u32::try_from(estimate).unwrap_or(u32::MAX)),
+            uncapped: false,
+            extra_reply: 0,
+            expected_prompt: None,
+            priority: calls.priority,
+            agent: &calls.agent,
+        };
+        calls
+            .runtime
+            .input_tokens(spec, messages, &*calls.emit)
+            .await
+            .map_err(String::from)
     }
 
     /// The tokens the model's chat template renders for `messages`, when its server says.

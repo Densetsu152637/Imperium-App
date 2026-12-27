@@ -632,6 +632,18 @@ impl Tokenizer for Filtered {
         })
     }
 
+    fn input_tokens<'a>(&'a self, messages: &'a Value) -> TokenFuture<'a, u64> {
+        Box::pin(async move {
+            let spans = self.hosted.spans()?;
+            let mut messages = messages.clone();
+            mask_json(&mut messages, &*spans);
+            match self.inner.tokenizer() {
+                Some(tokenizer) => tokenizer.input_tokens(&messages).await,
+                None => Err(ModelError::Decode("no tokenizer".into())),
+            }
+        })
+    }
+
     fn template_tokens<'a>(
         &'a self,
         messages: &'a Value,
