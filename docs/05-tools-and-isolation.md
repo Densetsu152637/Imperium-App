@@ -3067,6 +3067,18 @@ grants the CAS AppContainer read and execute on that folder, and writes `managed
 failure removes the folder. `runtimes/cas.env` carries no `uv` digests yet, so setup refuses on
 every platform until they are filled in from the release's `.sha256` files.
 
+#### Consent in the app
+
+The first attended local session created over the user's own connection, with the calculator
+never set up or answered, raises one `builtin.setup` approval naming the size, source and folder.
+Phone, token, agent and server connections and headless, background, scheduled, remote and
+evaluation sessions never raise it, a session whose rules or profile remove `cas` raises none, and
+only the user answers it. A no is recorded; Remove forgets it. `cas.state`, `cas.setup` and
+`cas.remove` (the last two user only) serve Settings -> Agents. A setup waits for another process
+holding `setup.lock`; a failure or interruption is kept and shown until a retry or removal. An
+approved environment that is out of date is rebuilt in the background when such a session starts,
+with a notice.
+
 #### The `cas` tool (implemented; offered only over a set-up environment)
 
 One tool, `cas` (`function`: one of eleven, `args`), runs one calculation per call with the base

@@ -14,6 +14,7 @@ mod browser_control;
 mod budgets;
 pub use budgets::{CallGate, CallUsage};
 mod bundle;
+mod cas_setup;
 mod cas_tool;
 mod checkpoints;
 mod cloud;
