@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import type { Entry } from "@imperium/client";
-import { TranscriptMarkdown } from "./FileLink";
+import { TranscriptMarkdown } from "./FileLink.tsx";
 
 export type ReviewPlan = (requestId: number, approved: boolean, plan?: string, comment?: string) => void;
 

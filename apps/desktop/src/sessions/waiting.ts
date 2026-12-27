@@ -4,7 +4,7 @@
 
 import { sessionTitle, type Entry, type SessionState } from "@imperium/client";
 
-import type { ApprovalItem } from "./approvals";
+import type { ApprovalItem } from "./approvals.ts";
 
 export type WaitingItem = { key: string } & (
   | { kind: "ask"; sessionId: string; title: string; entry: Extract<Entry, { kind: "permission" | "questions" }> }

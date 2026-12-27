@@ -4,13 +4,13 @@
 import type { Attachment, BuiltinCommand, SendMode, SessionSendParams } from "@imperium/protocol";
 import type { DaemonClient, Sent } from "@imperium/client";
 
-import { attachedCaller, type Caller } from "../../daemon/userCall";
-import { budgetStop } from "../../models/budgets";
-import { queueParams, type QueueChange } from "../../sessions/queue";
-import { builtinParams } from "../../sessions/slash";
-import { changeSession, turnCaller, type SessionCtx } from "./context";
-import { control } from "./controls";
-import { deliverBudgetedSend, onOriginConnection } from "./sendAttempts";
+import { attachedCaller, type Caller } from "../../daemon/userCall.ts";
+import { budgetStop } from "../../models/budgets.ts";
+import { queueParams, type QueueChange } from "../../sessions/queue.ts";
+import { builtinParams } from "../../sessions/slash.ts";
+import { changeSession, turnCaller, type SessionCtx } from "./context.ts";
+import { control } from "./controls.ts";
+import { deliverBudgetedSend, onOriginConnection } from "./sendAttempts.ts";
 
 /** Shows the optimistic message until the daemon acknowledges it or this attempt fails. */
 function showPendingSend(ctx: SessionCtx, { session_id: id, text, mode }: SessionSendParams): () => void {

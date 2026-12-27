@@ -6,7 +6,7 @@
 import { Children, createContext, createElement, isValidElement, useContext, useEffect, useState, useSyncExternalStore, type HTMLAttributes, type ReactNode } from "react";
 import { Markdown, type MarkdownComponents } from "@imperium/ui";
 
-import { Tooltip } from "../components/Tooltip";
+import { Tooltip } from "../components/Tooltip.tsx";
 import { openAt } from "../files/openAt.ts";
 import { hrefTarget, linkPieces, linkResolver, onLinkResolver, parseReference, type FileReference, type FileVerdict } from "../sessions/links.ts";
 

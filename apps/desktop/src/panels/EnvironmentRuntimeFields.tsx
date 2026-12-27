@@ -7,12 +7,12 @@ import { useState } from "react";
 
 import type { EnvironmentRuntime, RuntimeTestResult } from "@imperium/protocol";
 
-import { Field } from "../components/Field";
+import { Field } from "../components/Field.tsx";
 import { Notice } from "@imperium/ui";
-import { Select } from "../components/Select";
-import { Row } from "../components/SettingsRow";
-import { Switch } from "../components/Switch";
-import { WORKTREE_LABELS, remoteWorktreeNotice, worktreeOverridePlaceholder } from "../environments/environmentSections";
+import { Select } from "../components/Select.tsx";
+import { Row } from "../components/SettingsRow.tsx";
+import { Switch } from "../components/Switch.tsx";
+import { WORKTREE_LABELS, remoteWorktreeNotice, worktreeOverridePlaceholder } from "../environments/environmentSections.ts";
 
 type Kind = EnvironmentRuntime["kind"];
 

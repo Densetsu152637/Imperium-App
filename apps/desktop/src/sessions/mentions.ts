@@ -4,7 +4,7 @@
 // anything outside the session's folders), a directory is only named. The functions here are pure so
 // they can be tested without a DOM.
 
-import type { Chip } from "./attachments";
+import type { Chip } from "./attachments.ts";
 
 /** The `@word` the caret is in. */
 export type ActiveMention = {

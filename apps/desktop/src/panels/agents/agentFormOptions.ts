@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import type { DaemonClient } from "@imperium/client";
 import type { ConfigDescribeResult, McpListResult } from "@imperium/protocol";
 
-import type { GlobalRunSettings } from "./AgentFields";
+import type { GlobalRunSettings } from "./AgentFields.tsx";
 
 export type AgentFormOptions = {
   mcp: string[] | null;

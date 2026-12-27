@@ -15,11 +15,11 @@ import type {
   SessionListResult,
 } from "@imperium/protocol";
 
-import { agentDraftDirty, notStartedNotice, openSuggestions } from "../../sessions/agents";
-import { type AgentDraft, saveAgentDraft } from "../../sessions/agentForm";
-import { callGated, wideningCaller } from "../../daemon/userCall";
-import { statusOfNotification } from "../../sessions/agentPage";
-import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel";
+import { agentDraftDirty, notStartedNotice, openSuggestions } from "../../sessions/agents.ts";
+import { type AgentDraft, saveAgentDraft } from "../../sessions/agentForm.ts";
+import { callGated, wideningCaller } from "../../daemon/userCall.ts";
+import { statusOfNotification } from "../../sessions/agentPage.ts";
+import { type AgentModels, NO_AGENT_MODELS } from "./AgentModel.tsx";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

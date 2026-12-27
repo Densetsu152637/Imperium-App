@@ -31,7 +31,7 @@ import {
   splitPath,
   type FileView,
 } from "./content.ts";
-import { withAttachedDaemon } from "../daemon/userCall";
+import { withAttachedDaemon } from "../daemon/userCall.ts";
 import { createLinkResolver, setLinkResolver } from "../sessions/links.ts";
 import { fileCaller } from "./caller.ts";
 import { useChanged } from "./changed.ts";

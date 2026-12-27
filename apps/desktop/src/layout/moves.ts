@@ -5,7 +5,7 @@
 // window*). Pure (tested in test/placement.test.ts); the moves reuse the drop rules (placement.ts), so a menu
 // choice and a drag always land the same way.
 
-import type { DropTarget } from "./arrangement";
+import type { DropTarget } from "./arrangement.ts";
 import { canHost, dropPanel, hostOf, type Dropped, type Modules, type Placement } from "./placement.ts";
 
 export type PanelMove = { label: string; target: DropTarget };

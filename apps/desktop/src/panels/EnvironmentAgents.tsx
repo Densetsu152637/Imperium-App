@@ -10,14 +10,14 @@ import { useImperativeHandle, useState, type Ref } from "react";
 
 import type { EnvironmentInfo } from "@imperium/protocol";
 
-import { Row } from "../components/SettingsRow";
+import { Row } from "../components/SettingsRow.tsx";
 import type { DaemonClient, SessionState } from "@imperium/client";
-import { agentDraftOf } from "../sessions/agentForm";
-import { AgentForm } from "./agents/AgentForm";
-import { AgentPage } from "./agents/AgentPage";
-import { AgentList } from "./agents/AgentList";
-import { useAgentActions, useAgentModels, useAgentState, useAgentStatuses, useAgentSuggestions } from "./agents/agentHooks";
-import { useSettings } from "../settings/settings";
+import { agentDraftOf } from "../sessions/agentForm.ts";
+import { AgentForm } from "./agents/AgentForm.tsx";
+import { AgentPage } from "./agents/AgentPage.tsx";
+import { AgentList } from "./agents/AgentList.tsx";
+import { useAgentActions, useAgentModels, useAgentState, useAgentStatuses, useAgentSuggestions } from "./agents/agentHooks.ts";
+import { useSettings } from "../settings/settings.ts";
 
 type Props = {
   /** The environment to manage the agents of; null while it is being created. */

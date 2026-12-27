@@ -3,10 +3,10 @@
 
 import type { HostedPreview, ResumePolicy, SessionControlParams, SessionControlResult } from "@imperium/protocol";
 
-import { callGated, wideningCaller } from "../../daemon/userCall";
-import type { Effort, PermissionMode } from "../../panels/ModelSelect";
-import type { SessionMode } from "../../sessions/sessionMode";
-import { notConnected, patchSummary, turnCaller, type SessionCtx } from "./context";
+import { callGated, wideningCaller } from "../../daemon/userCall.ts";
+import type { Effort, PermissionMode } from "../../panels/ModelSelect.tsx";
+import type { SessionMode } from "../../sessions/sessionMode.ts";
+import { notConnected, patchSummary, turnCaller, type SessionCtx } from "./context.ts";
 
 /** One `session.control` call; fields left out are null, as the daemon expects. */
 export const control = (ctx: SessionCtx) => (sessionId: string, params: Partial<Omit<SessionControlParams, "session_id">>) => {

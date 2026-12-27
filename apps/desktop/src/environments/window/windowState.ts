@@ -14,13 +14,13 @@ import type {
   WorktreesLocationResult,
 } from "@imperium/protocol";
 
-import { samePermissions } from "../../components/PermissionsEditor";
-import { callAsUser } from "../../daemon/userCall";
-import type { EnvironmentAgentsHandle } from "../../panels/EnvironmentAgents";
-import { draftOf, sameRuntime } from "../../panels/EnvironmentRuntimeFields";
-import { searchIcons } from "../../shared/icons";
-import { initialSection, type EnvironmentSectionId } from "../environmentSections";
-import { environmentIcon, type ProjectIconChoice } from "../projectIcons";
+import { samePermissions } from "../../components/PermissionsEditor.tsx";
+import { callAsUser } from "../../daemon/userCall.ts";
+import type { EnvironmentAgentsHandle } from "../../panels/EnvironmentAgents.tsx";
+import { draftOf, sameRuntime } from "../../panels/EnvironmentRuntimeFields.tsx";
+import { searchIcons } from "../../shared/icons.ts";
+import { initialSection, type EnvironmentSectionId } from "../environmentSections.ts";
+import { environmentIcon, type ProjectIconChoice } from "../projectIcons.tsx";
 
 /** What the window is given. */
 export interface WindowProps {

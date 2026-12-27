@@ -4,7 +4,7 @@
 
 import type { Budget, BudgetAlert, BudgetStatus, BudgetStop, ModelRow } from "@imperium/protocol";
 
-import type { Notice } from "../shared/attention";
+import type { Notice } from "../shared/attention.ts";
 import { rowById } from "./spec.ts";
 
 /** `-32008`: a used-up budget asks before, or blocks, a new turn (jsonrpc.rs `BUDGET_EXCEEDED`). */

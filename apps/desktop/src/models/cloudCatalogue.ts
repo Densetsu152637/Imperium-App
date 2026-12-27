@@ -6,7 +6,7 @@
 
 import type { CloudAddModelResult, CloudCatalogueModel, CloudCatalogueResult, CloudRoutePolicy } from "@imperium/protocol";
 
-import type { Call } from "./localModels";
+import type { Call } from "./localModels.ts";
 
 /** The four tiers a row may have, in the order the picker offers them. */
 export const CLOUD_TIERS = ["basic", "standard", "strong", "frontier"] as const;

@@ -4,8 +4,8 @@
 
 import type { ConfigImportResult, ConfigProposal, TeamPushResult } from "@imperium/protocol";
 
-import type { Layout } from "../layout/state";
-import type { AppSettings } from "./settings";
+import type { Layout } from "../layout/state.ts";
+import type { AppSettings } from "./settings.ts";
 import { RESERVED_CHORDS, chordProblem, normalizeChord, pttChord } from "./shortcuts.ts";
 
 /** The preferences that may travel, besides every boolean `notify*` setting. */

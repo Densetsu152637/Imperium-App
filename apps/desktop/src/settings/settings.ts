@@ -14,7 +14,7 @@ import { migrateAccent, REDUCED_QUERIES, resolvedTransparency, SETTINGS_VERSION,
 import { getDoc, setDoc, takeLegacy } from "../shared/store.ts";
 import { pttChord, sanitizeOverrides, savedPttKey, type ShortcutOverrides } from "./shortcuts.ts";
 import { migrateTour, type TourState } from "../tour/tourSteps.ts";
-import type { PttKey } from "../sessions/voice";
+import type { PttKey } from "../sessions/voice.ts";
 import { cell } from "../shared/cell.ts";
 
 export type Density = "compact" | "comfortable" | "spacious";

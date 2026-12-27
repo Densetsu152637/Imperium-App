@@ -9,10 +9,10 @@ import { ApprovalCard, EmptyState } from "@imperium/ui";
 import { toolEffectsScope } from "../components/ToolEffectsNote.tsx";
 import type { BrowserSiteChoice, PermissionDecision, PermissionRule } from "@imperium/protocol";
 
-import type { ApprovalItem } from "../sessions/approvals";
-import type { WaitingItem } from "../sessions/waiting";
+import type { ApprovalItem } from "../sessions/approvals.ts";
+import type { WaitingItem } from "../sessions/waiting.ts";
 import { EntryView } from "./SessionEntries.tsx";
-import type { ToolEffects } from "../sessions/toolEffects";
+import type { ToolEffects } from "../sessions/toolEffects.ts";
 
 export function ApprovalsPanel({
   approvals,

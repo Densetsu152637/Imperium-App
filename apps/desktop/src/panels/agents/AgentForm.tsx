@@ -6,18 +6,18 @@ import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentAgent } from "@imperium/protocol";
 
 import { Notice, useConfirm } from "@imperium/ui";
-import { Field } from "../../components/Field";
-import { Select } from "../../components/Select";
-import { Row } from "../../components/SettingsRow";
-import { Switch } from "../../components/Switch";
-import { AgentInitiative } from "../AgentInitiative";
-import type { ModelMarks } from "../../models/modelPrefs";
-import { type AgentModels, AgentModelField } from "./AgentModel";
-import type { Draft } from "./agentHooks";
-import { AccessPicker, FirstTaskField, FolderWarning, RunSettingsFields } from "./AgentFields";
-import { useAgentFormOptions } from "./agentFormOptions";
-import { agentDraftDirty } from "../../sessions/agents";
-import { ROLE_TEMPLATES } from "../../sessions/agentForm";
+import { Field } from "../../components/Field.tsx";
+import { Select } from "../../components/Select.tsx";
+import { Row } from "../../components/SettingsRow.tsx";
+import { Switch } from "../../components/Switch.tsx";
+import { AgentInitiative } from "../AgentInitiative.tsx";
+import type { ModelMarks } from "../../models/modelPrefs.ts";
+import { type AgentModels, AgentModelField } from "./AgentModel.tsx";
+import type { Draft } from "./agentHooks.ts";
+import { AccessPicker, FirstTaskField, FolderWarning, RunSettingsFields } from "./AgentFields.tsx";
+import { useAgentFormOptions } from "./agentFormOptions.ts";
+import { agentDraftDirty } from "../../sessions/agents.ts";
+import { ROLE_TEMPLATES } from "../../sessions/agentForm.ts";
 
 /** What the form shows and does. */
 interface AgentFormProps {

@@ -5,7 +5,7 @@
 
 import type { AutofixEventParams } from "@imperium/protocol";
 
-import type { Notice } from "./attention";
+import type { Notice } from "./attention.ts";
 import { plain } from "./plainText.ts";
 
 /** How long an identical failure stays quiet after it was shown. */

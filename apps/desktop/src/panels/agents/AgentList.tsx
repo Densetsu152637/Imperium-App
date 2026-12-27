@@ -9,7 +9,7 @@ import { Row } from "../../components/SettingsRow.tsx";
 import { describePermissions, suggestionsLabel } from "../../sessions/agents.ts";
 import { agentDraftOf } from "../../sessions/agentForm.ts";
 import { type AgentModels, AgentModelBadge } from "./AgentModel.tsx";
-import type { Draft } from "./agentHooks";
+import type { Draft } from "./agentHooks.ts";
 import { AgentStatusDisplay } from "./AgentStatusDisplay.tsx";
 
 /** What a row shows and does. */

@@ -2,8 +2,8 @@
 // hosted speech service only once they allow it.
 
 import { useId, useSyncExternalStore } from "react";
-import { player } from "../sessions/player";
-import { consentText } from "../sessions/voiceConsent";
+import { player } from "../sessions/player.ts";
+import { consentText } from "../sessions/voiceConsent.ts";
 
 export function SpeechConsentCard({ readingKey }: { readingKey: string }) {
   const { consent } = useSyncExternalStore(player.subscribe, player.state);

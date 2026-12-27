@@ -2,8 +2,8 @@
 // environment and session. Kept in the local `layout` document (store.ts), so
 // the window reopens the same way after a restart, an update, or a reinstall.
 
-import { getDoc, setDoc, subscribeDoc } from "../shared/store";
-import type { Arrangement } from "./arrangement";
+import { getDoc, setDoc, subscribeDoc } from "../shared/store.ts";
+import type { Arrangement } from "./arrangement.ts";
 import type { Modules } from "./placement.ts";
 import { layoutWithoutRemoved } from "./removedPanels.ts";
 import { introduceClosed } from "./closedPanels.ts";

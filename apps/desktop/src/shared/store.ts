@@ -26,6 +26,8 @@ type DocMessage = { name: DocName; value: unknown; source: string };
 /** Tells this window's own broadcasts from other windows' (Tauri delivers events to the sender too). */
 const SOURCE = Math.random().toString(36).slice(2);
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("imperium-doc");
+// Node (the tests) keeps a process alive for an open channel; a window has no `unref` to call.
+(channel as { unref?: () => void } | null)?.unref?.();
 
 /** A change another window made: take it into memory without writing it back. */
 function receive(message: DocMessage): void {

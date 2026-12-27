@@ -12,11 +12,11 @@ import type {
   Notification,
 } from "@imperium/protocol";
 
-import { actLimits, initiativeHeadline, openSuggestions } from "../sessions/agents";
+import { actLimits, initiativeHeadline, openSuggestions } from "../sessions/agents.ts";
 import { Notice } from "@imperium/ui";
-import { Tooltip } from "../components/Tooltip";
+import { Tooltip } from "../components/Tooltip.tsx";
 import type { DaemonClient } from "@imperium/client";
-import { callGated, wideningCaller } from "../daemon/userCall";
+import { callGated, wideningCaller } from "../daemon/userCall.ts";
 
 type Props = {
   environmentId: string;

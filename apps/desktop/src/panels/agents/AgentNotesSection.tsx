@@ -9,7 +9,7 @@ import { Notice } from "@imperium/ui";
 import { useReportDraft } from "../../environments/window/drafts.ts";
 import { wideningCaller } from "../../daemon/userCall.ts";
 import { clearNotes, decideProposal, noteChange, readNotes, readProposals, writeNote } from "../../sessions/agentNotes.ts";
-import type { AgentRef } from "../../sessions/agentPage";
+import type { AgentRef } from "../../sessions/agentPage.ts";
 
 /** The note being edited; `id` is absent for a new one. */
 export type NoteDraft = { id?: string; text: string };

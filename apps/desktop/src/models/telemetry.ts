@@ -11,7 +11,7 @@
 
 import type { ModelRow } from "@imperium/protocol";
 
-import type { ModelAliases } from "./modelNames";
+import type { ModelAliases } from "./modelNames.ts";
 import { rowBySpecOrId } from "./spec.ts";
 
 import type { ModelCall, SessionState } from "@imperium/client";

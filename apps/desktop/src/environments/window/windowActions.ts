@@ -5,12 +5,12 @@ import type { DaemonClient } from "@imperium/client";
 import type { EnvironmentDeletePreviewResult, EnvironmentInfo, PermissionSet } from "@imperium/protocol";
 
 import { callGated, wideningCaller } from "../../daemon/userCall.ts";
-import { pickFolder } from "../../daemon/connection";
-import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields";
-import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections";
-import { sameFolder } from "../projectIcons";
-import { discardThen, type Confirm } from "./drafts";
-import { message, type WindowProps, type WindowState } from "./windowState";
+import { pickFolder } from "../../daemon/connection.ts";
+import { isRemote, runtimeOf } from "../../panels/EnvironmentRuntimeFields.tsx";
+import { closeAction, environmentDirty, footerSaveBlocked, saveTarget, worktreeDirDraft } from "../environmentSections.ts";
+import { sameFolder } from "../projectIcons.tsx";
+import { discardThen, type Confirm } from "./drafts.ts";
+import { message, type WindowProps, type WindowState } from "./windowState.ts";
 
 /** The window's actions. */
 export interface WindowActions {

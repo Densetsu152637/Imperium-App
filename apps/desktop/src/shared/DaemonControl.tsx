@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import { Notice } from "@imperium/ui";
-import { Row, RowNote } from "../components/SettingsRow";
-import { Switch } from "../components/Switch";
-import { insideTauri } from "../daemon/connection";
+import { Row, RowNote } from "../components/SettingsRow.tsx";
+import { Switch } from "../components/Switch.tsx";
+import { insideTauri } from "../daemon/connection.ts";
 
 export type DaemonStatus = {
   running: boolean;

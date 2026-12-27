@@ -10,13 +10,13 @@ import { IconButton } from "../components/IconButton.tsx";
 import { describeOutcome, escapeHidden, formatCost, formatCount, splitSummary, type Entry } from "@imperium/client";
 import { SentAttachments } from "../components/AttachmentChips.tsx";
 import { COMMENT_TARGET } from "./CommentLayer.tsx";
-import { PlanReviewView } from "./PlanReview";
-import { TranscriptMarkdown } from "./FileLink";
-import { steeredLabel } from "../sessions/queue";
-import { ModelName } from "../components/ModelName";
-import { SpeakButton } from "./SpeakButton";
-import { toolEffectsScope } from "../components/ToolEffectsNote";
-import { agentEffects, type ToolEffects } from "../sessions/toolEffects";
+import { PlanReviewView } from "./PlanReview.tsx";
+import { TranscriptMarkdown } from "./FileLink.tsx";
+import { steeredLabel } from "../sessions/queue.ts";
+import { ModelName } from "../components/ModelName.tsx";
+import { SpeakButton } from "./SpeakButton.tsx";
+import { toolEffectsScope } from "../components/ToolEffectsNote.tsx";
+import { agentEffects, type ToolEffects } from "../sessions/toolEffects.ts";
 
 /** A batch of questions from the agent; each starts at its recommended answer. */
 function QuestionsView({

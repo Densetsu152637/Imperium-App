@@ -12,15 +12,15 @@ import type { EnvironmentInfo } from "@imperium/protocol";
 
 import { formatCost, sessionTitle, totals, type SessionState } from "@imperium/client";
 import { Menu, type MenuItem } from "../components/Menu.tsx";
-import type { SharingKind } from "../sessions/sharing";
+import type { SharingKind } from "../sessions/sharing.ts";
 import { Tooltip } from "../components/Tooltip.tsx";
 import { projectName } from "../environments/projectIcons.tsx";
-import { modelAliases, modelName } from "../models/modelNames";
-import { agentOfSession, agentTitle, startedByNote } from "../sessions/agents";
-import { branchNote } from "../sessions/branches";
-import { deleteItem } from "../sessions/deleteSession";
-import { formatAgo } from "../shared/ago";
-import { statusText } from "./StatusBadge";
+import { modelAliases, modelName } from "../models/modelNames.ts";
+import { agentOfSession, agentTitle, startedByNote } from "../sessions/agents.ts";
+import { branchNote } from "../sessions/branches.ts";
+import { deleteItem } from "../sessions/deleteSession.ts";
+import { formatAgo } from "../shared/ago.ts";
+import { statusText } from "./StatusBadge.tsx";
 
 /** What a row can do to its session; the optional ones have no menu item when absent. */
 export type SessionRowActions = {

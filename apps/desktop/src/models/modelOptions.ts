@@ -5,7 +5,7 @@
 
 import type { LocalModelRow, ModelRow } from "@imperium/protocol";
 
-import type { SelectOption } from "../components/Select";
+import type { SelectOption } from "../components/Select.tsx";
 import { rowById, rowBySpecOrId } from "./spec.ts";
 import { chooserModels, type ModelGroup, type ModelMarks } from "./modelPrefs.ts";
 

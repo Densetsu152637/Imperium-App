@@ -2,9 +2,9 @@
 
 import { Square, Volume2 } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { IconButton } from "../components/IconButton";
-import { isReading, messageKey, player } from "../sessions/player";
-import { SpeechConsentCard } from "./SpeechConsentCard";
+import { IconButton } from "../components/IconButton.tsx";
+import { isReading, messageKey, player } from "../sessions/player.ts";
+import { SpeechConsentCard } from "./SpeechConsentCard.tsx";
 
 export function SpeakButton({ event, text }: { event: number | undefined; text: string }) {
   const state = useSyncExternalStore(player.subscribe, player.state);
