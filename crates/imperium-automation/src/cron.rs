@@ -2,7 +2,8 @@
 //! numbers, `*`, lists (`1,15`), ranges (`MON-FRI`), and steps (`*/15`, `0-30/10`). As in
 //! classic cron, when both day fields are restricted a day matching either one fires.
 
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDateTime, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
+use jiff::tz::AmbiguousOffset;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cron {
@@ -68,6 +69,56 @@ impl Cron {
             .filter(|time| self.matches(time))
             // Local times skipped by a daylight-saving change do not exist; try the next match.
             .find_map(|time| Local.from_local_datetime(&time).earliest())
+    }
+
+    /// Like [`Cron::next_after`], on the clock of `zone`. A minute a daylight-saving change
+    /// skips fires at the next one that exists; a repeated one fires the first time only.
+    pub fn next_in(
+        &self,
+        after: DateTime<Local>,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<DateTime<Local>> {
+        let civil = |time: NaiveDateTime| {
+            jiff::civil::DateTime::new(
+                i16::try_from(time.year()).ok()?,
+                i8::try_from(time.month()).ok()?,
+                i8::try_from(time.day()).ok()?,
+                i8::try_from(time.hour()).ok()?,
+                i8::try_from(time.minute()).ok()?,
+                0,
+                0,
+            )
+            .ok()
+        };
+        let at = jiff::Timestamp::from_second(after.timestamp()).ok()?;
+        let here = at.to_zoned(zone.clone()).datetime();
+        let start = NaiveDate::from_ymd_opt(
+            here.year().into(),
+            u32::try_from(here.month()).ok()?,
+            u32::try_from(here.day()).ok()?,
+        )?
+        .and_hms_opt(
+            u32::try_from(here.hour()).ok()?,
+            u32::try_from(here.minute()).ok()?,
+            0,
+        )?;
+        (1..=SEARCH_MINUTES)
+            .map(|offset| start + Duration::minutes(offset))
+            .filter(|time| self.matches(time))
+            .filter_map(|mut time| {
+                // A gap is at most a few hours long.
+                for _ in 0..24 * 60 {
+                    let ambiguous = zone.to_ambiguous_timestamp(civil(time)?);
+                    if !matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. }) {
+                        let found = ambiguous.earlier().ok()?;
+                        return DateTime::from_timestamp(found.as_second(), 0);
+                    }
+                    time += Duration::minutes(1);
+                }
+                None
+            })
+            .map(|found| found.with_timezone(&Local))
+            .find(|found| *found > after)
     }
 }
 
