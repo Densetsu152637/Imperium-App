@@ -169,6 +169,8 @@ pub(crate) struct AgentSide {
     /// The models the program's alias ids resolve to (through the session's model table), by
     /// id. An id not in it stays at the run's own endpoint.
     pub(crate) alias_models: BTreeMap<String, crate::ResolvedModel>,
+    /// The specs of the model table's rows tagged `vision`, whose models may be sent images.
+    pub(crate) vision: std::collections::BTreeSet<String>,
     pub(crate) local: bool,
     /// The session's permission mode as it is now (`session.info`).
     pub(crate) mode: super::ModeNow,

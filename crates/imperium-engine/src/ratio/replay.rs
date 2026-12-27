@@ -244,6 +244,12 @@ impl Replayer {
         lenient: bool,
         cards: Option<BTreeMap<String, ModelCard>>,
     ) -> Result<Arc<Replayer>, String> {
+        if super::journal::lacks_images(tape) {
+            return Err(format!(
+                "replay diverged: {}",
+                super::journal::IMAGE_NOT_STORED
+            ));
+        }
         let options = ReplayOptions {
             redaction_key: Some(key),
             lenient,

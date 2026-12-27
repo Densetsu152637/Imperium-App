@@ -137,6 +137,7 @@ fn turn_models(harness: &Harness, side: &AgentSide) -> (Vec<ModelEntry>, BTreeMa
                 Arc::clone(&side.emit),
             )
             .with_holders(turn)
+            .with_vision(side.vision.contains(&model.spec))
             .until(Arc::clone(&side.turn_over))
             // Another model id pinned to the run's endpoint has the run's own spec, so what it
             // was sent would be taken for the run's model.
@@ -229,7 +230,10 @@ fn finish_turn(
             reply: outcome.reply,
             notices: outcome.notices,
             record: host.run_record(),
-            tape: outcome.tape,
+            // A picture of a page is not kept with the session.
+            tape: outcome
+                .tape
+                .map(|tape| crate::ratio::journal::without_images(&tape).into_owned()),
             tape_report: outcome.tape_report,
             setup,
         },

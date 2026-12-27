@@ -75,6 +75,63 @@ impl Host for RatioHost {
         }
     }
 
+    // A request with images takes the same path: `open_stream` sends them as image parts and
+    // refuses a model that reads none.
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.generate(frame, cx, req)
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        self.stream(frame, cx, req)
+    }
+
+    /// Counted here, on this machine: the text as estimated and each image by the image.
+    fn count_image_tokens(
+        self: Arc<Self>,
+        _frame: FrameCtx,
+        _cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        if let Err(e) = self.model(&model.0) {
+            return ready(Err(e));
+        }
+        let Countable::Rendered(rendered) = what else {
+            return ready(Err(HostError::unsupported(
+                "only a rendered request's images can be counted",
+            )));
+        };
+        ready(Ok(TokenCount {
+            tokens: models::estimate_rendered(&rendered),
+            method: CountMethod::Estimated,
+        }))
+    }
+
+    /// The model's row is tagged `vision`.
+    fn supports_images(&self, _frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.model(&model.0).is_ok_and(|e| e.vision)
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: RatioChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.chat(frame, cx, conv, req)
+    }
+
     fn embed(
         self: Arc<Self>,
         frame: FrameCtx,

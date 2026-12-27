@@ -136,7 +136,8 @@ pub use conv::{ConvCall, ConvMessage, ConvView, Conversations, MAIN_CONVERSATION
 pub(crate) use gate::{AgentDispatch, DispatchJob, PSEUDO_TOOLS, Questions, holds_less};
 pub use gate::{
     BROWSER_BOUND, CallGate, CallOutcome, ClassTable, DispatchCall, DispatchFuture, Dispatched,
-    Dispatcher, HostTool, HostToolKind, call_scope, check_secrecy, check_tools, is_sink,
+    Dispatcher, HostTool, HostToolKind, KeptImages, call_scope, check_secrecy, check_tools,
+    is_sink,
 };
 pub(crate) use harness::{AgentSide, ROOT as HARNESS_ROOT, authority, run as run_harness_turn};
 pub(crate) use harness::{

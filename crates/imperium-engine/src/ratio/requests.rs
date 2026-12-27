@@ -52,6 +52,12 @@ impl RatioHost {
             apply_resample(&mut seam, &entry, resample);
         }
         check_required_schema(req)?;
+        if req.rendered.has_images() && !entry.vision {
+            return Err(HostError::unsupported(format!(
+                "the model `{}` takes no image input",
+                req.model.0
+            )));
+        }
         // A schema is sent only where the backend can enforce it; a call that requires the
         // enforcement fails here, before anything is sent or spent.
         let can_enforce = structured_of(&entry);
@@ -114,7 +120,7 @@ impl RatioHost {
                 watch.labelled(&message.text());
             }
         }
-        let input_estimate = estimate_tokens(&models::rendered_text(&req.rendered));
+        let input_estimate = models::estimate_rendered(&req.rendered);
         let prompt_tokens = entry
             .model
             .local

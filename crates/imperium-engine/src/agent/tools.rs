@@ -2301,6 +2301,7 @@ impl Agent {
         // A subagent this call starts is never wider than the frame it was made in.
         self.dispatch_scope = Some(Arc::clone(&call.scope));
         self.dispatch_ledger = Some(call.ledger.clone());
+        self.dispatch_images = call.images.clone();
         self.ratio_collected = call.agents.then(Vec::new);
         let done = match verdict {
             _ if missing.is_some() => missing.map(|(text, outcome)| crate::ratio::Dispatched {
@@ -2394,6 +2395,7 @@ impl Agent {
         *lock(&self.dispatch_gate) = None;
         self.dispatch_scope = None;
         self.dispatch_ledger = None;
+        self.dispatch_images = None;
         if let Some(mut done) = done {
             let effective = effective_call(&tool_call);
             // As in the native loop: with loading on, other tools are reached through

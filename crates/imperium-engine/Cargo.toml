@@ -8,6 +8,8 @@ repository.workspace = true
 description = "Imperium sessions and the agent loop"
 
 [dependencies]
+# A `browser_screenshot` picture between a tool's `data:` URL and Ratio's `Image`.
+base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 getrandom = "0.4.3"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
@@ -48,7 +50,6 @@ workspace = true
 
 [dev-dependencies]
 axum = "0.8.9"
-base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 imperium-api = { path = "../imperium-api", features = ["cloud-test-origins"] }
 imperium-cloud-fake = { path = "../imperium-cloud-fake" }
