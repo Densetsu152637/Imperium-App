@@ -14,7 +14,7 @@ const LOADED_DESCRIPTION: usize = 120;
 
 /// A tool name that is safe to write into the block (tool names from MCP servers and plugins
 /// are outside text).
-fn plain_name(name: &str) -> bool {
+pub(super) fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && name
@@ -99,6 +99,26 @@ pub(in crate::agent) fn replay_loaded(
         }
     }
     names.retain(|name| exists(name));
+    names
+}
+
+/// The tools a resumed agent had appended to its tool list, in the order they were first
+/// loaded: those of its journalled `tools_loaded` events that `exists` accepts.
+pub(in crate::agent) fn replay_appended(
+    history: &[AgentEvent],
+    agent_id: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for event in history.iter().filter(|event| event.agent_id == agent_id) {
+        if let SessionEvent::ToolsLoaded { names: loaded, .. } = &event.event {
+            for name in loaded {
+                if !names.contains(name) && exists(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
     names
 }
 

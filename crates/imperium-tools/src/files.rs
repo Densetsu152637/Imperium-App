@@ -237,7 +237,7 @@ async fn lock_target(workspace: &Workspace, path: &str) -> Result<(PathBuf, File
 /// path the open handle actually reached must still be a writable place in the workspace, so
 /// a link swapped in for the file or for a folder on the way after the checks ran makes the
 /// write fail rather than land outside.
-async fn open_checked(
+pub(crate) async fn open_checked(
     workspace: &Workspace,
     path: &str,
     full: &Path,
@@ -345,7 +345,7 @@ fn has_other_names(metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Replaces everything in an open file with `bytes`.
-async fn replace_contents(
+pub(crate) async fn replace_contents(
     file: &mut tokio::fs::File,
     bytes: &[u8],
     path: &str,
@@ -456,7 +456,10 @@ fn with_syntax_note(mut out: String, shown: &str, before: &str, after: &str) -> 
 /// line naming it (with the replacement count), and no count of changed lines. For a caller
 /// that may write the file but not read it. Any other result comes back unchanged.
 pub fn without_content(result: &str) -> &str {
-    if !(result.starts_with("edited ") || result.starts_with("wrote ")) {
+    if !["edited ", "wrote ", "copied ", "moved "]
+        .iter()
+        .any(|start| result.starts_with(start))
+    {
         return result;
     }
     let first = result.split('\n').next().unwrap_or(result);

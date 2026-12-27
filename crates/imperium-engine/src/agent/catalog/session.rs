@@ -102,7 +102,8 @@ impl Agent {
     }
 
     /// The tools offered to the model: today's full list with loading off; with it on, the
-    /// core tools in their usual order, then `tool_search` and `call_tool`.
+    /// core tools in their usual order, then `tool_search` and `call_tool`, then each tool
+    /// this agent has loaded, in the order it first loaded them, so the list only grows.
     pub(in crate::agent) fn tool_offered(&self) -> (Vec<ToolSpec>, Vec<Category>) {
         if !self.reactive() {
             return self.tool_universe();
@@ -110,28 +111,51 @@ impl Agent {
         // Decided now, at the first list, before any plugin is active.
         self.plugin_loader();
         let (specs, groups) = self.tool_universe();
+        // Taken from the universe, so a tool the profile, a rule or a server took away is
+        // not offered; a call is checked again when it runs.
+        let appended: Vec<(ToolSpec, Category)> = lock(&self.appended_tools)
+            .iter()
+            .filter(|name| !self.core_here(name))
+            .filter_map(|name| {
+                let index = specs.iter().position(|spec| &spec.name == name)?;
+                Some((specs[index].clone(), *groups.get(index)?))
+            })
+            .collect();
         let (mut specs, mut groups) = narrow_tools(specs, groups, &self.core_list());
         specs.push(self.tool_search_spec());
         specs.push(call_tool_spec());
         groups.extend([Category::ToolsBuiltin, Category::ToolsBuiltin]);
+        for (spec, group) in appended {
+            specs.push(spec);
+            groups.push(group);
+        }
         (specs, groups)
     }
 
-    /// `tool_search`, its description fixed when the session starts: the names of the deferred
-    /// built-in tools then. Tools that appear later are found by searching, not listed here.
+    /// `tool_search`, its description fixed when the session starts: the index of the tools
+    /// deferred then. Tools that appear later are found by searching, not listed here.
     fn tool_search_spec(&self) -> ToolSpec {
         let description = self.search_text.get_or_init(|| {
             let (specs, groups) = self.build_universe(false);
-            let names: Vec<String> = specs
-                .iter()
-                .enumerate()
-                .filter(|(index, spec)| {
-                    !self.core_here(&spec.name)
-                        && groups.get(*index) == Some(&Category::ToolsBuiltin)
-                })
-                .map(|(_, spec)| self.shown_name(&spec.name))
-                .collect();
-            tool_search_spec(&names).description
+            let renames = self.tool_renames();
+            let mut builtin = Vec::new();
+            let mut outside = Vec::new();
+            for (spec, group) in specs.iter().zip(&groups) {
+                if self.core_here(&spec.name) {
+                    continue;
+                }
+                let name = self.shown_name(&spec.name);
+                if *group == Category::ToolsBuiltin {
+                    let description = match &renames {
+                        Some(renames) => renames.show_spec(spec).description,
+                        None => spec.description.clone(),
+                    };
+                    builtin.push((name, description));
+                } else {
+                    outside.push(name);
+                }
+            }
+            tool_search_spec(&builtin, &outside).description
         });
         ToolSpec {
             name: TOOL_SEARCH.into(),
@@ -245,6 +269,7 @@ impl Agent {
         }
         drop(loaded);
         drop(reported);
+        self.append_tools(names);
         lock(&self.schema_seen).extend(names.iter().cloned());
         if !fresh.is_empty() {
             self.emit(SessionEvent::ToolsLoaded {
@@ -253,6 +278,16 @@ impl Agent {
             });
         }
         fresh
+    }
+
+    /// Puts `names` at the end of the tool list, each once and for the rest of the session.
+    fn append_tools(&self, names: &[String]) {
+        let mut appended = lock(&self.appended_tools);
+        for name in names {
+            if !appended.contains(name) {
+                appended.push(name.clone());
+            }
+        }
     }
 
     /// Adds names the model has seen (an activated plugin's tools, a parent's loaded tools, a
@@ -282,10 +317,9 @@ impl Agent {
     /// that are no longer among its tools.
     pub(crate) fn rebuild_loaded(&self, history: &[AgentEvent], messages: &[ChatMessage]) {
         let (specs, _) = self.build_universe(false);
-        let names = replay_loaded(history, &self.id, messages, |name| {
-            specs.iter().any(|spec| spec.name == name)
-        });
-        self.add_loaded(names);
+        let exists = |name: &str| specs.iter().any(|spec| spec.name == name);
+        self.append_tools(&replay_appended(history, &self.id, exists));
+        self.add_loaded(replay_loaded(history, &self.id, messages, exists));
     }
 
     /// Starts the loaded set from the delegating agent's: those of its tools this agent has too.

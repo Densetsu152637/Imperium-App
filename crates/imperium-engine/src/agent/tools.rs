@@ -124,9 +124,17 @@ impl Agent {
         // Offered whatever narrows the other tools (it only delivers the report), and ahead of
         // the outside tools, whose list may grow.
         if let Some(tool) = self.report_tool() {
-            let at = groups
+            // With loading on, loaded tools follow the loaders: the report tool stays before
+            // them, so loading one leaves the prefix as it was.
+            let at = specs
                 .iter()
-                .position(|group| *group != Category::ToolsBuiltin)
+                .position(|spec| spec.name == super::CALL_TOOL)
+                .map(|index| index + 1)
+                .or_else(|| {
+                    groups
+                        .iter()
+                        .position(|group| *group != Category::ToolsBuiltin)
+                })
                 .unwrap_or(groups.len());
             specs.insert(at, tool);
             groups.insert(at, Category::ToolsBuiltin);
@@ -1335,7 +1343,8 @@ impl Agent {
         let summary = self.annotate(check.summary.clone());
         if check.command.is_some() {
             self.shared.activity.note_command();
-        } else if !provider.read_only(name) {
+        } else if provider.server_of(name).is_some() || !provider.read_only(name) {
+            // An MCP server's own word that a tool only reads changes no bookkeeping.
             self.shared.activity.note_provider();
         }
         // A call that runs a command is judged as `run_command` on that command.
@@ -1369,6 +1378,9 @@ impl Agent {
         }
         if let Some(refusal) = self.refused_inside(provider, name, arguments, &summary) {
             return finish(false, refusal);
+        }
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
         }
         if matches!(decision, Decision::Ask { .. }) && self.fork.is_some() {
             return finish(false, fork::ask_refusal(&summary));
@@ -1669,6 +1681,16 @@ impl Agent {
                     Access::Write => CallKind::Edit,
                     Access::Execute => CallKind::Execute,
                 };
+                if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+                    &invocation
+                {
+                    // A frame's path limits hold for the source too.
+                    let from = self.workspace.rule_target(source);
+                    let verdict = decide_scope(&scope, name, kind, &from);
+                    if !matches!(verdict, ScopeVerdict::Within) {
+                        return verdict;
+                    }
+                }
                 (kind, self.target_of(&invocation))
             }
             // Any other tool asks unless it only reads or plans, here.
@@ -2588,8 +2610,9 @@ impl Agent {
             AgentTool::ActivatePlugin => self.activate_plugin(arguments).await,
             AgentTool::ContextLoad => self.context_load(arguments),
             AgentTool::StartSession => self.start_session(arguments).await,
-            AgentTool::MemorySearch => self.memory_search(arguments),
-            AgentTool::MemoryRead => self.memory_read(arguments),
+            AgentTool::MemorySearch | AgentTool::MemoryRead => {
+                self.memory_result(call, name, arguments)
+            }
             AgentTool::MemoryRemember => self.memory_remember(arguments).await,
             AgentTool::MemoryEdit => self.memory_edit(arguments).await,
             AgentTool::MemoryForget => self.memory_forget(arguments).await,
@@ -2621,6 +2644,23 @@ impl Agent {
         invocation: &Invocation,
         target: &Target,
     ) -> Result<(Decision, bool), Unrun> {
+        if let Invocation::MoveFile {
+            source,
+            destination,
+            ..
+        } = invocation
+        {
+            return self.move_check(name, source, destination);
+        }
+        if let Invocation::MoveText {
+            source,
+            target,
+            copy,
+            ..
+        } = invocation
+        {
+            return self.move_text_check(name, source, target, *copy);
+        }
         if let Some(why) = self.program_refusal(name) {
             return Err(Unrun::Said(format!("error: {why}")));
         }
@@ -2737,9 +2777,14 @@ impl Agent {
                 });
                 AutoGate::Allowed
             } else {
+                // A move takes a file from one place too: the classifier does not settle it.
                 self.auto_gate(
                     decision,
-                    floored,
+                    floored
+                        || matches!(
+                            invocation,
+                            Invocation::MoveFile { .. } | Invocation::MoveText { .. }
+                        ),
                     tool,
                     &target,
                     tool,
@@ -2760,7 +2805,12 @@ impl Agent {
                         tool,
                         &target,
                         &gate.question(&summary),
-                        self.workspace.permissions().suggest_rules(tool, &target),
+                        // No rule saved for `move_file` would stop it asking.
+                        if matches!(invocation, Invocation::MoveFile { .. }) {
+                            Vec::new()
+                        } else {
+                            self.workspace.permissions().suggest_rules(tool, &target)
+                        },
                         sticky,
                         floored,
                         // The floor's own judgement, on the path as it resolves (`target`), not
@@ -2778,6 +2828,10 @@ impl Agent {
                 return self.denied_approval(call, &call.function.name, &approval);
             }
         }
+        // What the folder holds may have changed while the question waited.
+        if let Err(why) = self.move_tree_check(&invocation).await {
+            return finish(false, why);
+        }
         if invocation.access() == Access::Execute {
             self.shared.activity.note_command();
         }
@@ -2788,11 +2842,21 @@ impl Agent {
         let writes = invocation.access() == Access::Write;
         let readable = |agent: &Self| {
             let path = invocation.path();
-            writes && path.is_some_and(|path| agent.reads_unasked(path))
+            writes
+                && path.is_some_and(|path| agent.reads_unasked(path))
+                // The answer of `move_text` shows lines of the source too.
+                && match &invocation {
+                    Invocation::MoveText { source, .. } => agent.reads_unasked(source),
+                    _ => true,
+                }
         };
         let readable_before = readable(self);
         // A read that ran with the others of its step already has its output.
-        let (result, started) = self.read_result(call, &invocation, started).await;
+        let (result, started) = if matches!(invocation, Invocation::MoveText { .. }) {
+            (self.run_move_text(&invocation).await, started)
+        } else {
+            self.read_result(call, &invocation, started).await
+        };
         let result = self.unless_stopped(&invocation, result);
         let (ok, output) = match result {
             Ok(output) => (true, output),
@@ -2805,6 +2869,9 @@ impl Agent {
         } else {
             output
         };
+        if ok {
+            self.note_seen(&invocation).await;
+        }
         // A file is the turn's own edit once the write has succeeded.
         if ok
             && invocation.access() == Access::Write

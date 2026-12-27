@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::exec::DEFAULT_TIMEOUT_S;
 use crate::search::{GrepQuery, Scope};
-use crate::{Workspace, control_text, exec, files, search};
+use crate::{Workspace, control_text, exec, files, move_file, search};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ToolError {
@@ -59,6 +59,25 @@ pub enum Invocation {
         /// Replace every occurrence of `old_string`, not only a unique one.
         replace_all: bool,
     },
+    /// Moves or renames a file or folder.
+    MoveFile {
+        source: String,
+        destination: String,
+        /// Replace a file already at `destination`.
+        overwrite: bool,
+    },
+    /// Moves or copies whole lines, named by their first and last, next to an anchor line.
+    MoveText {
+        source: String,
+        first_line: String,
+        last_line: String,
+        target: String,
+        anchor_line: String,
+        /// After the anchor line, not before it.
+        after: bool,
+        /// Leave the source as it is.
+        copy: bool,
+    },
     ListDir {
         path: String,
         offset: Option<usize>,
@@ -86,6 +105,33 @@ pub enum Invocation {
     CommandStop {
         id: String,
     },
+}
+
+#[derive(Deserialize)]
+struct MoveArgs {
+    source: String,
+    destination: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(Deserialize)]
+struct MoveTextArgs {
+    source: String,
+    first_line: String,
+    last_line: String,
+    target: String,
+    anchor_line: String,
+    position: Position,
+    #[serde(default)]
+    copy: bool,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Position {
+    Before,
+    After,
 }
 
 #[derive(Deserialize)]
@@ -307,6 +353,11 @@ impl Invocation {
         if let Some(path) = invocation.path() {
             control_text::check_path(path)?;
         }
+        if let Invocation::MoveFile { source, .. } | Invocation::MoveText { source, .. } =
+            &invocation
+        {
+            control_text::check_path(source)?;
+        }
         Ok(invocation)
     }
 
@@ -334,6 +385,26 @@ impl Invocation {
                     old_string: args.old_string,
                     new_string: args.new_string,
                     replace_all: args.replace_all,
+                }
+            }
+            "move_file" => {
+                let args: MoveArgs = parse(arguments)?;
+                Invocation::MoveFile {
+                    source: args.source,
+                    destination: args.destination,
+                    overwrite: args.overwrite,
+                }
+            }
+            "move_text" => {
+                let args: MoveTextArgs = parse(arguments)?;
+                Invocation::MoveText {
+                    source: args.source,
+                    first_line: args.first_line,
+                    last_line: args.last_line,
+                    target: args.target,
+                    anchor_line: args.anchor_line,
+                    after: args.position == Position::After,
+                    copy: args.copy,
                 }
             }
             "list_dir" => {
@@ -395,7 +466,10 @@ impl Invocation {
             | Invocation::Grep { .. }
             | Invocation::CommandOutput { .. }
             | Invocation::CommandStop { .. } => Access::Read,
-            Invocation::WriteFile { .. } | Invocation::EditFile { .. } => Access::Write,
+            Invocation::WriteFile { .. }
+            | Invocation::EditFile { .. }
+            | Invocation::MoveFile { .. }
+            | Invocation::MoveText { .. } => Access::Write,
             Invocation::RunCommand { .. } => Access::Execute,
         }
     }
@@ -407,7 +481,7 @@ impl Invocation {
             "read_file" | "list_dir" | "glob" | "grep" | "command_output" | "command_stop" => {
                 Some(Access::Read)
             }
-            "write_file" | "edit_file" => Some(Access::Write),
+            "write_file" | "edit_file" | "move_file" | "move_text" => Some(Access::Write),
             "run_command" => Some(Access::Execute),
             _ => None,
         }
@@ -439,17 +513,28 @@ impl Invocation {
             Invocation::ListDir { path, offset } => {
                 Some(json!({"path": path, "offset": offset}).to_string())
             }
+            Invocation::MoveFile {
+                source,
+                destination,
+                overwrite,
+            } => Some(
+                json!({"source": source, "destination": destination, "overwrite": overwrite})
+                    .to_string(),
+            ),
             _ => None,
         }
     }
 
-    /// The path a file tool names, for rule patterns; `None` for commands and processes.
+    /// The path a file tool names, for rule patterns; `None` for commands and processes. A move
+    /// names its destination here; its source is judged beside it.
     pub fn path(&self) -> Option<&str> {
         match self {
             Invocation::ReadFile { path, .. }
             | Invocation::WriteFile { path, .. }
             | Invocation::EditFile { path, .. }
             | Invocation::ListDir { path, .. } => Some(path),
+            Invocation::MoveFile { destination, .. } => Some(destination),
+            Invocation::MoveText { target, .. } => Some(target),
             Invocation::Glob { scope, .. } | Invocation::Grep { scope, .. } => Some(&scope.path),
             Invocation::RunCommand { .. }
             | Invocation::CommandOutput { .. }
@@ -462,6 +547,8 @@ impl Invocation {
             Invocation::ReadFile { .. } => "read_file",
             Invocation::WriteFile { .. } => "write_file",
             Invocation::EditFile { .. } => "edit_file",
+            Invocation::MoveFile { .. } => "move_file",
+            Invocation::MoveText { .. } => "move_text",
             Invocation::ListDir { .. } => "list_dir",
             Invocation::Glob { .. } => "glob",
             Invocation::Grep { .. } => "grep",
@@ -479,6 +566,23 @@ impl Invocation {
                 format!("write {path} ({} bytes)", content.len())
             }
             Invocation::EditFile { path, .. } => format!("edit {path}"),
+            Invocation::MoveText {
+                source,
+                target,
+                copy,
+                ..
+            } => {
+                let verb = if *copy { "copy" } else { "move" };
+                format!("{verb} lines from {source} to {target}")
+            }
+            Invocation::MoveFile {
+                source,
+                destination,
+                overwrite,
+            } => {
+                let replacing = if *overwrite { ", replacing it" } else { "" };
+                format!("move {source} to {destination}{replacing}")
+            }
             Invocation::ListDir { path, .. } => format!("list {path}"),
             Invocation::Glob { pattern, scope } => format!("find {pattern} in {}", scope.path),
             Invocation::Grep { query, scope } => {
@@ -529,6 +633,15 @@ impl Invocation {
                 new_string,
                 replace_all,
             } => files::edit_file(workspace, path, old_string, new_string, *replace_all).await,
+            // Needs what the caller last saw of the files: `crate::move_text`.
+            Invocation::MoveText { .. } => Err(ToolError::Invalid(
+                "move_text runs only in a session that has read both files".into(),
+            )),
+            Invocation::MoveFile {
+                source,
+                destination,
+                overwrite,
+            } => move_file::move_file(workspace, source, destination, *overwrite).await,
             Invocation::ListDir { path, offset } => files::list_dir(workspace, path, *offset).await,
             Invocation::Glob { pattern, scope } if workspace.runtime().is_some() => {
                 search::glob_remote(workspace, pattern, scope).await
@@ -614,6 +727,35 @@ pub fn specs() -> Vec<ToolSpec> {
             }, "required": ["path", "old_string", "new_string"]}),
         },
         ToolSpec {
+            name: "move_text".into(),
+            description: "Move or copy whole lines of a text file without sending them: name the \
+                first and last line of the block and an anchor line, each by its exact full text, \
+                which must be unique in its file. Read both files first. Imports, indentation and \
+                references are not changed."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string"},
+                    "first_line": {"type": "string", "description": "Exact text of the block's first line."},
+                    "last_line": {"type": "string", "description": "Exact text of the block's last line."},
+                    "target": {"type": "string", "description": "May be the source."},
+                    "anchor_line": {"type": "string", "description": "Exact text of a line of the target."},
+                    "position": {"type": "string", "enum": ["before", "after"]},
+                    "copy": {"type": "boolean", "description": "Keep the source lines."},
+                },
+                "required": ["source", "first_line", "last_line", "target", "anchor_line", "position"],
+            }),
+        },
+        ToolSpec {
+            name: "move_file".into(),
+            description: "Move or rename a file or folder. Refuses when the destination exists, unless overwrite is true (a file only, never a folder). Missing parent folders are made.".into(),
+            parameters: json!({"type": "object", "properties": {
+                "source": path, "destination": path,
+                "overwrite": {"type": "boolean", "description": "Replace a file at destination; default false"}
+            }, "required": ["source", "destination"]}),
+        },
+        ToolSpec {
             name: "list_dir".into(),
             description: "List a directory's entries (500 per call, page with offset); directories end with /.".into(),
             parameters: json!({"type": "object", "properties": {"path": path, "offset": {"type": "integer"}}, "required": ["path"]}),
@@ -673,6 +815,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn move_file_parses_and_writes() {
+        let call = Invocation::parse("move_file", r#"{"source":"a","destination":"b"}"#).unwrap();
+        assert_eq!(
+            call,
+            Invocation::MoveFile {
+                source: "a".into(),
+                destination: "b".into(),
+                overwrite: false
+            }
+        );
+        assert_eq!(call.access(), Access::Write);
+        assert_eq!(Invocation::access_of("move_file"), Some(Access::Write));
+        assert_eq!(call.summary(), "move a to b");
+    }
+
+    #[test]
     fn a_path_outside_the_workspace_says_what_to_use_instead() {
         let error = ToolError::OutsideWorkspace("/x".into()).to_string();
         assert!(error.starts_with("/x is outside the workspace"), "{error}");
@@ -718,6 +876,11 @@ mod tests {
                 "edit_file",
                 r#"{"path":"a","old_string":"x","new_string":"y"}"#,
             ),
+            (
+                "move_text",
+                r#"{"source":"a","first_line":"x","last_line":"y","target":"b","anchor_line":"z","position":"after"}"#,
+            ),
+            ("move_file", r#"{"source":"a","destination":"b"}"#),
             ("list_dir", r#"{"path":"."}"#),
             ("glob", r#"{"pattern":"*.rs"}"#),
             ("grep", r#"{"pattern":"fn main","context":2}"#),

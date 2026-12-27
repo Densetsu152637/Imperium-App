@@ -18,6 +18,7 @@ mod invocation;
 #[cfg(feature = "test-support")]
 mod landlock_test;
 mod mentions;
+mod move_file;
 mod os_probe;
 mod processes;
 mod project_worktrees;
@@ -49,6 +50,7 @@ pub use landlock_test::landlock_test_can_run;
 pub use mentions::{
     FileMatch, FileSearch, MAX_MATCHES, find_files, fuzzy_score, mention_withheld, read_remote_file,
 };
+pub use move_file::{MAX_MOVE_ENTRIES, move_entries};
 pub use os_probe::{OsTierUnavailable, probe_landlock_tier, probe_os_tier, probe_os_tier_at};
 pub use processes::{Finished, Processes};
 pub use runtime::{ProcessRunner, ProcessSpec, Remote, RunOutput, Runner};
@@ -66,3 +68,6 @@ pub use workspace::{
     no_host_processes_message, plain as plain_path,
 };
 pub use writer_trees::{WriterStart, WriterTrees};
+
+mod move_text;
+pub use move_text::{file_digest, move_text};
