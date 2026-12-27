@@ -249,6 +249,16 @@ impl Loop<'_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&message_id);
         root.set_workflow_offer(offered);
+        // A stopped or cancelled workflow run takes no further message.
+        if shared
+            .controls
+            .workflow
+            .get()
+            .is_some_and(|run| run.halted())
+        {
+            self.cancel_unstarted(&text, &attachments);
+            return Ok(());
+        }
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
