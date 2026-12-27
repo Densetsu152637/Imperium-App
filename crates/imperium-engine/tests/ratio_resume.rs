@@ -16,6 +16,7 @@ use imperium_engine::ratio::{
 };
 use imperium_engine::{Session, SessionConfig, SessionOptions};
 use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
+use imperium_policy::permissions::{Permissions, Secrecy, SharedRules};
 use imperium_tools::Workspace;
 use ratio::frame::Card;
 use ratio::{MemoryRegistry, PackageId, RelPath, Source};
@@ -109,6 +110,8 @@ pub harness turn(turn: Turn) -> Reply
 }
 
 struct World {
+    /// `ratio.secrets` on.
+    secrets: bool,
     tools: Arc<Tools>,
     dir: tempfile::TempDir,
 }
@@ -145,13 +148,20 @@ impl World {
             store: Arc::default(),
             limits: ratio::Limits::default(),
         };
+        let mut workspace = Workspace::new(self.dir.path()).unwrap();
+        if self.secrets {
+            let root = self.dir.path().display().to_string();
+            let permissions = Permissions::new(SharedRules::default(), SharedRules::default())
+                .with_secrecy(Secrecy::new(&[".env".to_owned()], &[root], None, true));
+            workspace = workspace.with_permissions(permissions);
+        }
         let config = SessionConfig {
             model: Some(common::openai_model("m", "http://127.0.0.1:9/v1".into())),
             resume,
             tools: vec![Arc::clone(&self.tools) as Arc<dyn ToolProvider>],
             ..common::session_config(
                 "s".into(),
-                Workspace::new(self.dir.path()).unwrap(),
+                workspace,
                 self.dir.path().join(".sessions/s.jsonl"),
             )
         };
@@ -192,6 +202,7 @@ fn killed_mid_turn(world: &World, on: bool) {
 
 fn world() -> World {
     World {
+        secrets: false,
         tools: Arc::default(),
         dir: tempfile::tempdir().unwrap(),
     }
@@ -211,12 +222,30 @@ fn a_killed_turn_is_finished_and_runs_no_call_twice() {
                 SessionEvent::TurnCompleted { .. } | SessionEvent::TurnFailed { .. }
             )
         };
-        if !past.iter().any(|sent| ended(&sent.event)) {
-            until(&mut events, ROOT_AGENT, ended).await;
-        }
+        let past_end = past.into_iter().map(|sent| sent.event).find(|e| ended(e));
+        let end = match past_end {
+            Some(end) => end,
+            None => {
+                let seen = until(&mut events, ROOT_AGENT, ended).await;
+                seen.into_iter().next_back().expect("the turn ends").event
+            }
+        };
+        assert!(
+            matches!(end, SessionEvent::TurnCompleted { .. }),
+            "{end:?}"
+        );
     });
     assert_eq!(world.tools.marks.load(Ordering::SeqCst), 1);
     assert_eq!(world.tools.held.load(Ordering::SeqCst), 1);
+    assert!(!world.tape().exists());
+}
+
+/// With secrecy labels on a tape could not be continued, so none is written.
+#[test]
+fn with_secrets_on_no_resume_tape_is_written() {
+    let mut world = world();
+    world.secrets = true;
+    killed_mid_turn(&world, true);
     assert!(!world.tape().exists());
 }
 

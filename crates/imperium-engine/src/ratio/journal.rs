@@ -5,7 +5,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ::ratio::Value;
@@ -22,18 +21,7 @@ use crate::workflow_run::{RunJournal, WorkflowGuard};
 struct FileSink {
     file: Mutex<File>,
     guard: Arc<WorkflowGuard>,
-    /// Set for the continuation of a run that can read secrets: Ratio records a resumed tape
-    /// with labelled values in clear, so nothing more of it is kept. Whether the marker that
-    /// refuses a second resume is written.
-    sealed: Option<AtomicBool>,
 }
-
-/// A redacted body with nothing in its place: Ratio refuses to resume a tape holding one.
-const SEAL: &str = concat!(
-    r#"{"blob":"r:"#,
-    "0000000000000000000000000000000000000000000000000000000000000000",
-    r#"","redacted":true}"#
-);
 
 impl TapeSink for FileSink {
     fn append(&self, line: &str) -> Result<(), TapeError> {
@@ -41,11 +29,6 @@ impl TapeSink for FileSink {
             return Err(TapeError("the workflow run was stopped".into()));
         }
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        let line = match &self.sealed {
-            Some(marked) if marked.swap(true, Ordering::Relaxed) => return Ok(()),
-            Some(_) => SEAL,
-            None => line,
-        };
         file.write_all(format!("{line}\n").as_bytes())
             .and_then(|()| file.sync_data())
             .map_err(|error| {
@@ -110,7 +93,13 @@ fn open(path: &Path, truncate: bool) -> Result<File, String> {
         .map_err(|error| format!("the run journal cannot be opened: {}", error.kind()))
 }
 
+/// Why a tape of a session with secrecy labels is not continued.
+pub(super) const UNRESUMABLE_SECRETS: &str =
+    "with `ratio.secrets` on a tape keeps no labelled value, so it cannot be continued";
+
 /// The tape host of a journalled turn: a fresh recording, or the continuation of the journal.
+/// With `reads_secrets` the recording names labelled values only by a keyed digest, which Ratio
+/// cannot resume; without it nothing can be labelled, and the run stays resumable.
 pub(super) fn tape_host(
     inner: Arc<dyn Host>,
     key: [u8; 32],
@@ -118,6 +107,9 @@ pub(super) fn tape_host(
     guard: Arc<WorkflowGuard>,
     reads_secrets: bool,
 ) -> Result<TapeHost, String> {
+    if reads_secrets && journal.resume_after.is_some() {
+        return Err(format!("the run cannot be resumed: {UNRESUMABLE_SECRETS}"));
+    }
     let prefix = match journal.resume_after {
         Some(_) => Some(
             std::fs::read_to_string(&journal.tape)
@@ -128,7 +120,6 @@ pub(super) fn tape_host(
     let sink = Arc::new(FileSink {
         file: Mutex::new(open(&journal.tape, prefix.is_none())?),
         guard,
-        sealed: (prefix.is_some() && reads_secrets).then(AtomicBool::default),
     });
     match (prefix, journal.resume_after) {
         (Some(prefix), Some(since_start)) => TapeHost::resume(
@@ -148,7 +139,7 @@ pub(super) fn tape_host(
         _ => {
             let options = RecordOptions::new(key)
                 .map_err(|e| format!("the tape cannot be recorded: {}", e.0))?
-                .headless(true);
+                .headless(reads_secrets);
             Ok(TapeHost::record_to(inner, options, sink))
         }
     }
@@ -183,35 +174,11 @@ mod tests {
         let sink = FileSink {
             file: Mutex::new(open(&path, true).unwrap()),
             guard: Arc::clone(&guard),
-            sealed: None,
         };
         sink.append("first").unwrap();
         guard.halt();
         assert!(sink.append("second").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A resumed run that can read secrets records in clear, so its continuation is not kept.
-    #[test]
-    fn a_sealed_journal_keeps_only_the_marker() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tape.jsonl");
-        let sink = FileSink {
-            file: Mutex::new(open(&path, true).unwrap()),
-            guard: Arc::new(WorkflowGuard::new(
-                "std:x".into(),
-                false,
-                1,
-                1,
-                1,
-                std::time::Duration::from_secs(1),
-                Box::new(|_| {}),
-            )),
-            sealed: Some(AtomicBool::default()),
-        };
-        sink.append("canary-secret").unwrap();
-        sink.append("canary-secret").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SEAL}\n"));
     }
 }

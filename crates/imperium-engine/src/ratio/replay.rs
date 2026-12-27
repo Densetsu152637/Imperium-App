@@ -123,7 +123,7 @@ impl Taped {
     ) -> Result<Taped, String> {
         let options = RecordOptions::new(key)
             .map_err(|e| format!("the tape cannot be recorded: {}", e.0))?
-            .headless(true);
+            .headless(host.secrecy.is_some());
         let inner: Arc<dyn Host> = Arc::clone(host) as Arc<dyn Host>;
         Ok(Taped::Record(
             Arc::new(TapeHost::record_to(inner, options, sink)),
@@ -141,6 +141,10 @@ impl Taped {
         claimed: &resume::Claimed,
         key: [u8; 32],
     ) -> Result<Taped, String> {
+        // A tape from before the setting was turned on would be continued in clear.
+        if live.secrecy.is_some() {
+            return Err(super::journal::UNRESUMABLE_SECRETS.to_owned());
+        }
         let options = ResumeOptions {
             redaction_key: key,
             mode: RecordMode::Default,

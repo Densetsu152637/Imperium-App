@@ -8,7 +8,7 @@ Goal: start a run, watch it, stop it and resume it.
 | 2 | Run it | `imperium workflow run <name> --env <name>` (`--detach` to leave) | `run_workflow` | The run id; the command follows the run |
 | 3 | Watch it | `imperium workflow status <run-id>` | `get_workflow_run`, `wait_for_workflow` | Phases, agents and state |
 | 4 | Stop it | `imperium workflow stop <run-id>`, or Ctrl-C while following | `stop_workflow` | "stopped", resumable |
-| 5 | Resume it | `imperium workflow resume <run-id>` | `resume_workflow` | The run continues with what it started with |
+| 5 | Resume it | `imperium workflow resume <run-id>` | `resume_workflow` | The run continues with what it started with; with `ratio.secrets` on it is refused, saying so |
 
 Failure branches: a run that fails exits non-zero and reads "failed"; an unapproved workflow is
 refused ("not an approved workflow"); an unknown run id fails; over MCP, a run the server did not
