@@ -77,6 +77,7 @@ impl DaemonState {
                 read_only_commands: settings.permissions.read_only_commands,
                 check_redirect_targets: settings.permissions.check_redirect_targets,
             })
+            .with_accept_edits_commands(settings.permissions.accept_edits_commands)
             .with_auto_allows(auto_allows(&settings.permissions.auto))
             .with_config_dir(&self.paths.config_dir().to_string_lossy())
             .with_subagent_push(settings.permissions.subagent_push);

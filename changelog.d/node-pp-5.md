@@ -3,3 +3,4 @@
 - `permissions.additionalDirectories` now opens those folders to the file tools, from the next call.
 - A turned-off mode is no longer listed by the desktop's mode pickers.
 - An environment file that asks for `dont_ask` while your mode is `ask` now gives `plan`, so nothing runs unasked.
+- `permissions.accept_edits_commands` now works: `accept_edits` runs plain `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir` and `sed -i` substitutions inside the working folders without asking (not on Windows). Off by default.

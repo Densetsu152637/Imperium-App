@@ -44,6 +44,7 @@ use crate::rules::{
 pub use suspended::AutoAllowRules;
 
 pub(crate) mod aliases;
+mod file_commands;
 mod suspended;
 
 /// The tool whose rule patterns are command prefixes.
@@ -432,6 +433,8 @@ pub struct Permissions {
     /// The repository's `allow` rules, which decide only while the user trusts them.
     repository_allows: RepositoryAllows,
     opt_ins: OptIns,
+    /// `permissions.accept_edits_commands`, the user's: see [`file_commands`].
+    accept_edits_commands: bool,
     /// Which allow rules decide while the session is in `auto` mode.
     auto_allows: AutoAllowRules,
     folders: Folders,
@@ -453,6 +456,7 @@ impl PartialEq for Permissions {
             && self.repository == other.repository
             && Arc::ptr_eq(&self.repository_allows.0, &other.repository_allows.0)
             && self.opt_ins == other.opt_ins
+            && self.accept_edits_commands == other.accept_edits_commands
             && self.auto_allows == other.auto_allows
             && self.folders == other.folders
             && self.mirror == other.mirror
@@ -608,6 +612,11 @@ impl Permissions {
     }
 
     /// The same rules with the user's opt-in settings.
+    pub fn with_accept_edits_commands(mut self, on: bool) -> Self {
+        self.accept_edits_commands = on;
+        self
+    }
+
     pub fn with_opt_ins(self, opt_ins: OptIns) -> Self {
         Permissions { opt_ins, ..self }
     }
@@ -1213,6 +1222,17 @@ impl Permissions {
         }
         let mode = self.mode();
         let mut decision = decide_call(mode, kind, rule, floored);
+        // Accept edits may also run a few file commands inside the working folders: only one
+        // that would ask for want of a rule, never one the floor or an ask rule covers.
+        if self.accept_edits_commands
+            && mode == PermissionMode::AcceptEdits
+            && !floored
+            && decision == (Decision::Ask { sticky: true })
+            && let (CallKind::Execute, Target::Command(line)) = (kind, target)
+            && self.in_scope_file_command(line)
+        {
+            decision = Decision::Run;
+        }
         // The read-only command set, with the allow rules: only a call nothing above decided
         // (no rule matched, the floor does not cover it) and outside `ask` mode, which asks for
         // every command. In `plan` it runs like a read.

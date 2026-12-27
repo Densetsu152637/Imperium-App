@@ -1548,7 +1548,7 @@ Every change to what runs unasked is off until the user turns it on, in Settings
 | --- | --- | --- |
 | `permissions.read_only_commands` | `false` | the [read-only command set](#the-read-only-command-set) runs without a rule |
 | `permissions.check_redirect_targets` | `false` | a command with a redirect may match an allow rule once its targets pass the check above |
-| `permissions.accept_edits_commands` | `false` | `accept_edits` will also run in-scope `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir`, `sed -i` (read and kept; applied when the modes' update lands) |
+| `permissions.accept_edits_commands` | `false` | `accept_edits` also runs `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir` and `sed -i 's/a/b/'` without asking: one plain command (no quoting, expansion, glob, redirect or chain), no recursion, files only for `mv` and `cp`, paths inside the working folders with no hidden component or symbolic link and no deny, ask or protected-path match. Local folders only; on Windows these still ask |
 
 All three are [user-only](#user-only-settings): `config.set` of one from anyone but the user's own
 process (the MCP bridge, a harness client, an agent's command) is refused with
