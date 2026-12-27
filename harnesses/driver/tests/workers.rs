@@ -62,6 +62,11 @@ fn the_worker_harnesses_decide_as_designed() {
     let text = ran.outcome.unwrap_or_else(|e| panic!("raised: {e}"));
     let got: Vec<bool> = serde_json::from_str(&text).expect("a list of booleans");
     assert_eq!(got.len(), names.len());
-    let wrong: Vec<&str> = names.iter().zip(&got).filter(|(_, ok)| !**ok).map(|(n, _)| *n).collect();
+    let wrong: Vec<&str> = names
+        .iter()
+        .zip(&got)
+        .filter(|(_, ok)| !**ok)
+        .map(|(n, _)| *n)
+        .collect();
     assert!(wrong.is_empty(), "wrong: {wrong:?}");
 }

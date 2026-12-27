@@ -1,8 +1,12 @@
 meta {
   name: "aedile",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Aedile, Imperium's general implementer subagent: states its checks, plans, builds with tools, verifies, and reports what was and was not done",
 }
+
+// Harness language: Aedile offers no tool of its own (the engine's tools stay named), states no
+// `obligation`, and is not a Lite file (it edits and runs commands). It is a subagent only: it has
+// no `@turn` entry, by the owner's choice.
 
 // Aedile merges the user's Aedile (end-to-end execution) and Faber (code) roles: code work is Aedile's `code` craft,
 // the loop of Ratio example 8 (`std:tdd_fix`), not a separate harness. Emperor dispatches Aedile

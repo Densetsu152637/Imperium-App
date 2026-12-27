@@ -22,7 +22,10 @@ fn add_dir(reg: &mut ratio::MemoryRegistry, pkg: &ratio::PackageId, dir: &Path) 
 }
 
 fn package(name: &str) -> ratio::PackageId {
-    ratio::PackageId::new(ratio::Source::User, ratio::names::PackageName::parse(name).unwrap())
+    ratio::PackageId::new(
+        ratio::Source::User,
+        ratio::names::PackageName::parse(name).unwrap(),
+    )
 }
 
 const AMBIGUOUS: &str = "several different scripted replies match a call in the concurrent branch";
@@ -42,20 +45,68 @@ const TOOL_CALLS: &str = "a scripted reply's `tool_calls` cannot be answered yet
 /// failure is real, and a listed test that passes or fails otherwise fails the run, so this table
 /// shrinks as Ratio does.
 const SKIPPED: [(&str, &str, &str); 14] = [
-    ("consul", "a clean plan is accepted with no findings and no failed method", AMBIGUOUS),
-    ("consul", "a planted defect found by one method reaches the critique", AMBIGUOUS),
-    ("consul", "a citation the model invents is dropped from its finding", AMBIGUOUS),
-    ("consul", "the persona slot reaches every model-pass method's prompt", AMBIGUOUS),
-    ("consul", "a delta review keeps standing findings and never reuses a resolved id", AMBIGUOUS),
-    ("emperor", "a plan batched with a write holds the write until Consul has reviewed the plan", TOOL_CALLS),
+    (
+        "consul",
+        "a clean plan is accepted with no findings and no failed method",
+        AMBIGUOUS,
+    ),
+    (
+        "consul",
+        "a planted defect found by one method reaches the critique",
+        AMBIGUOUS,
+    ),
+    (
+        "consul",
+        "a citation the model invents is dropped from its finding",
+        AMBIGUOUS,
+    ),
+    (
+        "consul",
+        "the persona slot reaches every model-pass method's prompt",
+        AMBIGUOUS,
+    ),
+    (
+        "consul",
+        "a delta review keeps standing findings and never reuses a resolved id",
+        AMBIGUOUS,
+    ),
+    (
+        "emperor",
+        "a plan batched with a write holds the write until Consul has reviewed the plan",
+        TOOL_CALLS,
+    ),
     ("emperor", "a status-only update holds nothing", TOOL_CALLS),
-    ("emperor", "a reply after a tool call is not guarded", TOOL_CALLS),
+    (
+        "emperor",
+        "a reply after a tool call is not guarded",
+        TOOL_CALLS,
+    ),
     ("emperor", "a reply under a plan is not guarded", TOOL_CALLS),
-    ("emperor", "guard.ratio::settle leaves the shown text in the history exactly once", NO_CONTEXT),
-    ("emperor", "a closed-book turn whose probe finds no lookup needed keeps its reply", NO_TURN),
-    ("emperor", "a closed-book turn that needs a lookup gives the cascade's answer, not the drafted reply", NO_TURN),
-    ("emperor", "a closed-book turn that needs a lookup and has no confident tier says unknown", NO_TURN),
-    ("emperor", "a closed-book turn whose probe fails keeps the drafted reply", NO_TURN),
+    (
+        "emperor",
+        "guard.ratio::settle leaves the shown text in the history exactly once",
+        NO_CONTEXT,
+    ),
+    (
+        "emperor",
+        "a closed-book turn whose probe finds no lookup needed keeps its reply",
+        NO_TURN,
+    ),
+    (
+        "emperor",
+        "a closed-book turn that needs a lookup gives the cascade's answer, not the drafted reply",
+        NO_TURN,
+    ),
+    (
+        "emperor",
+        "a closed-book turn that needs a lookup and has no confident tier says unknown",
+        NO_TURN,
+    ),
+    (
+        "emperor",
+        "a closed-book turn whose probe fails keeps the drafted reply",
+        NO_TURN,
+    ),
 ];
 
 /// The tests that ran, and those that did not pass as `(package, test, message)`.
@@ -68,13 +119,22 @@ fn run_package(name: &str) -> (usize, Vec<(String, String, String)>) {
     let builtin = ratio::MemoryRegistry::new();
     let qualified = ratio::QualifiedName::parse(&format!("user:{name}")).unwrap();
     let loaded = ratio::Loader::new(&reg, &builtin).load(&qualified);
-    let opts = TestOptions { files: TestFiles::folder(&root.join(name)), ..TestOptions::default() };
+    let opts = TestOptions {
+        files: TestFiles::folder(&root.join(name)),
+        ..TestOptions::default()
+    };
     let report = ratio::test::run(&loaded, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
     let not_passed = report
         .tests
         .iter()
         .filter(|t| t.outcome != TestOutcome::Passed)
-        .map(|t| (name.to_string(), t.name.clone(), t.message.clone().unwrap_or_else(|| "failed".into())))
+        .map(|t| {
+            (
+                name.to_string(),
+                t.name.clone(),
+                t.message.clone().unwrap_or_else(|| "failed".into()),
+            )
+        })
         .collect();
     (report.tests.len(), not_passed)
 }
@@ -82,7 +142,13 @@ fn run_package(name: &str) -> (usize, Vec<(String, String, String)>) {
 #[test]
 fn every_package_test_block_passes() {
     let mut not_passed = Vec::new();
-    for (name, at_least) in [("consul", 20), ("emperor", 16), ("aedile", 9), ("apparitor", 6), ("quaestor", 8)] {
+    for (name, at_least) in [
+        ("consul", 20),
+        ("emperor", 16),
+        ("aedile", 9),
+        ("apparitor", 6),
+        ("quaestor", 8),
+    ] {
         let (ran, wrong) = run_package(name);
         assert!(ran >= at_least, "{name}: only {ran} tests ran");
         not_passed.extend(wrong);
@@ -90,7 +156,9 @@ fn every_package_test_block_passes() {
     let mut unexpected = Vec::new();
     let mut skipped = 0;
     for (pkg, test, message) in &not_passed {
-        let listed = SKIPPED.iter().any(|(p, t, m)| p == pkg && t == test && message.starts_with(m));
+        let listed = SKIPPED
+            .iter()
+            .any(|(p, t, m)| p == pkg && t == test && message.starts_with(m));
         if listed {
             skipped += 1;
             eprintln!("skipped (Ratio v0.7.0 testing host): {pkg}: {test}");
@@ -99,5 +167,9 @@ fn every_package_test_block_passes() {
         }
     }
     assert!(unexpected.is_empty(), "failing tests: {unexpected:#?}");
-    assert_eq!(skipped, SKIPPED.len(), "an allowlisted test now passes or the table is stale: {not_passed:#?}");
+    assert_eq!(
+        skipped,
+        SKIPPED.len(),
+        "an allowlisted test now passes or the table is stale: {not_passed:#?}"
+    );
 }

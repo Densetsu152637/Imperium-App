@@ -29,7 +29,10 @@ pub struct Ran {
 impl Ran {
     /// The returned JSON value, decoded (scenarios return `json.stringify` of a critique).
     pub fn json(&self) -> serde_json::Value {
-        let text = self.outcome.as_ref().unwrap_or_else(|e| panic!("raised: {e}"));
+        let text = self
+            .outcome
+            .as_ref()
+            .unwrap_or_else(|e| panic!("raised: {e}"));
         let inner: String = serde_json::from_str(text).expect("a JSON string");
         serde_json::from_str(&inner).expect("a JSON critique")
     }
@@ -50,12 +53,18 @@ fn add_dir(reg: &mut ratio::MemoryRegistry, pkg: &ratio::PackageId, dir: &Path) 
 }
 
 fn package(name: &str) -> ratio::PackageId {
-    ratio::PackageId::new(ratio::Source::User, ratio::names::PackageName::parse(name).unwrap())
+    ratio::PackageId::new(
+        ratio::Source::User,
+        ratio::names::PackageName::parse(name).unwrap(),
+    )
 }
 
 /// Runs the scenario `func` of `driver/drive/main.ratio` with these model replies, in call order.
 pub fn run(func: &str, replies: &[&str]) -> Ran {
-    let scripted = replies.iter().map(|r| Scripted::text(r, Labels::NONE)).collect();
+    let scripted = replies
+        .iter()
+        .map(|r| Scripted::text(r, Labels::NONE))
+        .collect();
     run_scripted(func, scripted)
 }
 
@@ -65,7 +74,10 @@ pub fn run(func: &str, replies: &[&str]) -> Ran {
 pub fn run_when(func: &str, replies: &[(&str, &str)]) -> Ran {
     let scripted = replies
         .iter()
-        .map(|(when, r)| Scripted { when: Some((*when).to_string()), ..Scripted::text(r, Labels::NONE) })
+        .map(|(when, r)| Scripted {
+            when: Some((*when).to_string()),
+            ..Scripted::text(r, Labels::NONE)
+        })
         .collect();
     run_scripted(func, scripted)
 }
@@ -77,11 +89,17 @@ pub fn run_denied(func: &str, replies: &[(&str, &str)], denied: &[&str]) -> Ran 
         .iter()
         .map(|when| Scripted {
             when: Some((*when).to_string()),
-            answer: Err(HostError::Denied { by: DeniedBy::Rule, message: "refused by a rule".to_string() }),
+            answer: Err(HostError::Denied {
+                by: DeniedBy::Rule,
+                message: "refused by a rule".to_string(),
+            }),
             ..Scripted::text("", Labels::NONE)
         })
         .collect();
-    scripted.extend(replies.iter().map(|(when, r)| Scripted { when: Some((*when).to_string()), ..Scripted::text(r, Labels::NONE) }));
+    scripted.extend(replies.iter().map(|(when, r)| Scripted {
+        when: Some((*when).to_string()),
+        ..Scripted::text(r, Labels::NONE)
+    }));
     run_scripted(func, scripted)
 }
 
@@ -93,10 +111,15 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
     }
     add_dir(&mut reg, &package("drive"), &root.join("driver/drive"));
     let builtin = ratio::MemoryRegistry::new();
-    let loaded = ratio::Loader::new(&reg, &builtin).load(&ratio::QualifiedName::parse("user:drive").unwrap());
+    let loaded = ratio::Loader::new(&reg, &builtin)
+        .load(&ratio::QualifiedName::parse("user:drive").unwrap());
     assert!(loaded.is_clean(), "load: {:?}", loaded.diagnostics);
     let checked = ratio::check(&loaded);
-    let diags: Vec<String> = checked.diagnostics.iter().map(ToString::to_string).collect();
+    let diags: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert!(checked.is_clean(), "check: {diags:#?}");
     let program = ratio::lower(&loaded, &checked).expect("lowers");
     let prepared = ratio::prepare(&program).expect("prepares");
@@ -123,7 +146,14 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
         host.op("tools.has", Ok(ratio::Value::bool(false)));
         host.op("eval.is_headless", Ok(ratio::Value::bool(true)));
         host.op("model.window", Ok(ratio::Value::int(32768)));
-        for op in ["eval.metric", "eval.label", "log.info", "log.warn", "log.debug", "session.notify"] {
+        for op in [
+            "eval.metric",
+            "eval.label",
+            "log.info",
+            "log.warn",
+            "log.debug",
+            "session.notify",
+        ] {
             host.op(op, Ok(ratio::Value::unit()));
         }
     }
@@ -132,19 +162,38 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
     }
     host.load(&prepared);
     let session = host.session();
-    let entry = prepared.find("main.ratio", func).unwrap_or_else(|| panic!("no scenario {func}"));
+    let entry = prepared
+        .find("main.ratio", func)
+        .unwrap_or_else(|| panic!("no scenario {func}"));
     let eval = ratio::evaluate_with(
-        Arc::clone(&prepared), entry, vec![], Limits::default(), CancelToken::new(), &session,
+        Arc::clone(&prepared),
+        entry,
+        vec![],
+        Limits::default(),
+        CancelToken::new(),
+        &session,
         Arc::clone(&host) as Arc<dyn Host>,
     )
     .expect("starts");
     let fin = ratio::block_on(eval);
     let outcome = match &fin.outcome {
         Outcome::Returned(v) => Ok(ratio::interp::to_json_text(&prepared, v)),
-        Outcome::Raised(e) => Err(format!("{} {}", e.kind(&prepared), e.message().unwrap_or_default())),
+        Outcome::Raised(e) => Err(format!(
+            "{} {}",
+            e.kind(&prepared),
+            e.message().unwrap_or_default()
+        )),
     };
-    let systems = host.model_calls().iter().map(|m| m.rendered.system_text().to_string()).collect();
-    let requests = host.model_calls().iter().map(|m| m.rendered.all_text()).collect();
+    let systems = host
+        .model_calls()
+        .iter()
+        .map(|m| m.rendered.system_text().to_string())
+        .collect();
+    let requests = host
+        .model_calls()
+        .iter()
+        .map(|m| m.rendered.all_text())
+        .collect();
     let metrics = host
         .ops_seen()
         .iter()
@@ -155,5 +204,10 @@ fn run_scripted(func: &str, replies: Vec<Scripted>) -> Ran {
             Some((name.to_string(), value))
         })
         .collect();
-    Ran { outcome, systems, requests, metrics }
+    Ran {
+        outcome,
+        systems,
+        requests,
+        metrics,
+    }
 }
