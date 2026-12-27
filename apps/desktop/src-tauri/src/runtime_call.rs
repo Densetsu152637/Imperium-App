@@ -159,6 +159,9 @@ const METHODS: [&str; 88] = [
     "session.review_hunk",
     "pull_requests.set_monitor",
     "harnesses.check",
+    "harnesses.candidates",
+    "harnesses.evidence",
+    "harnesses.evaluate",
 ];
 /// How long the daemon may take to answer (it starts the work and answers at once).
 const LIMIT: Duration = Duration::from_secs(60);

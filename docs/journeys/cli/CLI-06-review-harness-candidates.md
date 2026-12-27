@@ -1,0 +1,25 @@
+# CLI-06: Review harness candidates
+
+The user starts with a local daemon, a keychain, `[ratio] enabled = true`, a session that proposed a change to a harness package, and a suite file for that package.
+
+| Step | Intent | Action | Expected result |
+| --- | --- | --- | --- |
+| 1 | Pin a suite | Run `imperium harness suite-import <file>` | `Pinned <package>` with the visible and held-out case counts, and a warning that the source file still holds the held-out text. |
+| 2 | See what was proposed | Run `imperium harness candidates` (with `--environment <id>` for an environment's sessions) | One line per candidate: its id, package, `not evaluated` and the model's hypothesis. |
+| 3 | Look at one | Run `imperium harness evidence <id>` | The hypothesis, the predicted effect, `cannot be promoted: not evaluated` and the proposal, each proposal line behind a `\|`. |
+| 4 | Ask for an evaluation | Run `imperium harness evaluate <id>` | It fails and says that no candidate can be loaded into a harness turn yet, so nothing was evaluated. |
+| 5 | Do the same in the app | Open Settings, find the default harness profile and select `Harness candidates` under it | The same candidates, with `Evidence` and `Evaluate` for each and a choice of environment. |
+
+## Error cases
+
+- An id that is not stored in the chosen environment fails with `no such candidate in this environment`.
+- Evaluating a package without a pinned suite fails and names the package.
+- From an agent's own command every form is refused.
+
+## Accessibility and variants
+
+Every step works from the keyboard. Model text is shown as plain text, with control characters removed in the terminal.
+
+## What changed
+
+- 2026-12-27 Candidate review was added. The journey is unwalked.

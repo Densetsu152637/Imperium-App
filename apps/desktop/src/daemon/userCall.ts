@@ -179,6 +179,9 @@ export const GATED_METHODS = [
   "files.locate",
   "files.stat",
   "harnesses.check",
+  "harnesses.candidates",
+  "harnesses.evidence",
+  "harnesses.evaluate",
 ] as const;
 
 export type GatedMethod = (typeof GATED_METHODS)[number];

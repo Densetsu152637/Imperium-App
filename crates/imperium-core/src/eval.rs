@@ -8,9 +8,12 @@
 //! machines: the user's models, memory, skills, hooks, MCP servers, personality and project
 //! instructions.
 
+pub mod evaluation;
 mod ratio;
 mod record;
 mod replay;
+pub(crate) mod review;
+pub mod suite;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;
@@ -151,6 +154,9 @@ struct Asks {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub run: Arc<EvalRun>,
+    /// The harness this run's root runs instead of the resolved one: a candidate being
+    /// evaluated. Never set from the wire.
+    pub candidate: Option<imperium_engine::ratio::Program>,
     pub model: ResolvedModel,
     extra_body: Option<serde_json::Value>,
     placeholders: Placeholders,
@@ -421,6 +427,7 @@ impl Prepared {
             ..flags
         };
         Ok(Prepared {
+            candidate: None,
             run: Arc::new(EvalRun {
                 record,
                 replay,
@@ -520,7 +527,7 @@ impl Prepared {
         user_tape_key: Option<&[u8; 32]>,
     ) -> Result<Harness, String> {
         let limits = self.limits(settings)?;
-        let program = resolved.program;
+        let program = self.candidate.clone().unwrap_or(resolved.program);
         *self
             .run
             .harness

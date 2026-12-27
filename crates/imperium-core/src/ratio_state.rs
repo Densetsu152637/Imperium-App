@@ -174,6 +174,12 @@ fn user_tape_key(secrets: &dyn SecretStore) -> Result<[u8; 32], KeyError> {
     Ok(stored_tape_key(secrets)?.unwrap_or(key))
 }
 
+/// The user's Ratio key, made on first use, for other sealed files of the daemon. `None` when
+/// the keychain cannot keep or give it.
+pub(crate) fn sealing_key(secrets: &dyn SecretStore) -> Option<[u8; 32]> {
+    user_tape_key(secrets).ok()
+}
+
 /// The user's tape key when there is one; none is made.
 fn stored_tape_key(secrets: &dyn SecretStore) -> Result<Option<[u8; 32]>, KeyError> {
     let name = secret(TAPE_KEY.to_owned()).map_err(KeyError::other)?;

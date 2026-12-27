@@ -49,6 +49,7 @@ impl DaemonState {
             ))
             .unwrap_or(std::time::UNIX_EPOCH);
         sweep_stale_meta_temps(&dir);
+        crate::eval::evaluation::sweep_runs(&self.paths);
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return 0;
         };
