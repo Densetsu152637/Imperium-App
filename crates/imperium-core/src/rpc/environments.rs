@@ -672,7 +672,3 @@ impl Connection {
         })
     }
 }
-
-fn refused(message: String) -> ErrorObject {
-    ErrorObject::new(codes::INVALID_PARAMS, message)
-}

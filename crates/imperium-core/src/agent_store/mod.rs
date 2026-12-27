@@ -221,6 +221,30 @@ mod tests {
     use super::*;
     use imperium_protocol::agents::AgentActivityKind;
 
+    #[test]
+    fn a_pause_and_a_deletion_record_are_kept_in_the_store() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!is_paused(home.path(), "a1"));
+        set_paused(home.path(), "a1", true).unwrap();
+        assert!(is_paused(home.path(), "a1"));
+        set_paused(home.path(), "a1", false).unwrap();
+        assert!(!is_paused(home.path(), "a1"));
+
+        let agent = serde_json::from_value(serde_json::json!({
+            "id": "a1", "name": "Planner", "role": "", "session_id": null, "initiative": "off"
+        }))
+        .unwrap();
+        let kept = Tombstone {
+            environment_id: "e".into(),
+            agent,
+            deleted_at: 5,
+        };
+        write_tombstone(home.path(), &kept).unwrap();
+        assert_eq!(tombstones(home.path()).len(), 1);
+        drop_tombstone(home.path(), "a1");
+        assert!(tombstone(home.path(), "a1").is_none());
+    }
+
     fn entry(at_ms: u64) -> AgentActivityEntry {
         AgentActivityEntry {
             at_ms,

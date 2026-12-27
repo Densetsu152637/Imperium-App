@@ -1695,3 +1695,253 @@ async fn a_turn_that_outlasts_the_limit_leaves_the_agent_stopped_with_a_reason()
     let reason = listed_start_error(&mut busy).expect("a start error");
     assert!(reason.contains("did not end within"), "{reason}");
 }
+
+/// How many model requests had `text` as their last user message.
+fn asked(log: &Log, text: &str) -> usize {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter_map(|body| body["messages"].as_array())
+        .filter(|messages| {
+            messages
+                .iter()
+                .rfind(|message| message["role"] == "user")
+                .and_then(|message| message["content"].as_str())
+                .is_some_and(|content| content.contains(text))
+        })
+        .count()
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// Time for a request that should not happen to happen.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+fn one_agent(connection: &mut Connection, environment: &str) -> (Value, Value, String) {
+    let agent = call(
+        connection,
+        "environments.agent_create",
+        json!({"environment_id": environment, "name": "Planner", "role": "Plans."}),
+    );
+    let which = json!({"environment_id": environment, "agent_id": agent["id"]});
+    let session = agent["session_id"].as_str().unwrap().to_string();
+    (agent, which, session)
+}
+
+fn session_of(state: &Arc<DaemonState>, environment: &str) -> Option<String> {
+    state.environments().get(environment).unwrap().agents[0]
+        .session_id
+        .clone()
+}
+
+#[tokio::test]
+async fn a_paused_agent_holds_its_work_also_after_a_restart_until_resumed() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let url = fake_model(Arc::clone(&log)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+
+    let paused = call(&mut connection, "environments.agent_pause", which.clone());
+    assert!(
+        paused["stopped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str().unwrap().contains(&session)),
+        "{paused}"
+    );
+    state
+        .session(&session)
+        .unwrap()
+        .send("held one".into())
+        .unwrap();
+    state
+        .session(&session)
+        .unwrap()
+        .send("held two".into())
+        .unwrap();
+    settle().await;
+    assert_eq!(asked(&log, "held"), 0);
+
+    drop(connection);
+    drop(state);
+    settle().await;
+    let state = daemon(home.path(), &url);
+    state.resume_sessions();
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    settle().await;
+    assert_eq!(asked(&log, "held"), 0, "paused across a restart");
+    assert!(state.session(&session).unwrap().is_stopped());
+
+    call(&mut connection, "environments.agent_resume", which);
+    until("the held messages run", || asked(&log, "held two") > 0).await;
+    let requests = log.lock().unwrap().clone();
+    let first = |text: &str| {
+        requests
+            .iter()
+            .position(|body| body.to_string().contains(text))
+            .unwrap()
+    };
+    assert!(first("held one") <= first("held two"));
+}
+
+#[tokio::test]
+async fn pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "please start a session now").await;
+    until("the started session asks the model", || {
+        asked(&log, "slow job") > 0
+    })
+    .await;
+    let started = state
+        .sessions()
+        .into_iter()
+        .find(|other| other.id() != session)
+        .expect("the started session");
+
+    let paused = call(&mut connection, "environments.agent_pause", which.clone());
+    assert!(
+        paused["stopped"].to_string().contains(started.id()),
+        "{paused}"
+    );
+    assert!(started.is_stopped());
+    let before = log.lock().unwrap().len();
+    gate.send(true).unwrap();
+    call(&mut connection, "environments.agent_resume", which);
+    settle().await;
+    assert!(started.is_stopped(), "resume restarts no stopped session");
+    assert_eq!(asked(&log, "slow job"), 1, "{before}");
+}
+
+#[tokio::test]
+async fn a_fresh_conversation_keeps_the_agent_and_archives_what_was_said() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let state = daemon(home.path(), &fake_model(Arc::clone(&log)).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (agent, which, old) = one_agent(&mut connection, &id);
+    say(&state, &old, "the old plan").await;
+    call(&mut connection, "environments.agent_pause", which.clone());
+    call(&mut connection, "environments.agent_resume", which.clone());
+
+    let mut params = which.clone();
+    params["clear_notes"] = json!(true);
+    call(
+        &mut connection,
+        "environments.agent_fresh_conversation",
+        params,
+    );
+    let kept = state.environments().get(&id).unwrap().agents[0].clone();
+    assert_eq!(kept.id, agent["id"].as_str().unwrap());
+    assert_eq!(
+        (kept.name.as_str(), kept.role.as_str()),
+        ("Planner", "Plans.")
+    );
+    let new = session_of(&state, &id).expect("a new conversation");
+    assert_ne!(new, old);
+    assert!(
+        state
+            .archived_sessions()
+            .iter()
+            .any(|session| session.session_id == old)
+    );
+    let activity = call(
+        &mut connection,
+        "environments.agent_activity",
+        which.clone(),
+    );
+    assert!(
+        activity["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["kind"] == "conversation_archived" && entry["session_id"] == old),
+        "{activity}"
+    );
+    say(&state, &new, "a new start").await;
+    let requests = log.lock().unwrap();
+    let last = requests
+        .iter()
+        .rev()
+        .find(|body| body.to_string().contains("a new start"))
+        .unwrap()
+        .to_string();
+    assert!(!last.contains("the old plan"), "{last}");
+}
+
+#[tokio::test]
+async fn restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let state = daemon(home.path(), &fake_model(Arc::clone(&log)).await);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (agent, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "keep this").await;
+
+    call(&mut connection, "environments.agent_restart", which.clone());
+    until("it runs again", || {
+        state
+            .project_agents()
+            .agent(agent["id"].as_str().unwrap())
+            .is_some()
+    })
+    .await;
+    assert_eq!(session_of(&state, &id).as_deref(), Some(session.as_str()));
+
+    call(&mut connection, "environments.agent_delete", which.clone());
+    let listed = call(
+        &mut connection,
+        "environments.agent_list",
+        json!({"environment_id": id, "include_deleted": true}),
+    );
+    assert!(
+        listed["agents"][0]["deleted_at"].as_u64().is_some(),
+        "{listed}"
+    );
+
+    let (_, namesake, _) = one_agent(&mut connection, &id);
+    let refused = try_call(&mut connection, "environments.agent_restore", which.clone());
+    assert!(refused.unwrap_err().contains("already has an agent named"));
+    call(&mut connection, "environments.agent_delete", namesake);
+
+    call(&mut connection, "environments.agent_restore", which.clone());
+    let back = state.environments().get(&id).unwrap().agents[0].clone();
+    assert_eq!(
+        (back.id.as_str(), back.role.as_str()),
+        (agent["id"].as_str().unwrap(), "Plans.")
+    );
+    let restored = state.session(&session).expect("its conversation");
+    assert!(restored.is_stopped(), "restored paused");
+    restored.send("by name again".into()).unwrap();
+    settle().await;
+    assert_eq!(asked(&log, "by name again"), 0);
+    call(&mut connection, "environments.agent_resume", which);
+    until("it runs after resume", || asked(&log, "by name again") > 0).await;
+}
