@@ -5,6 +5,7 @@
 #![warn(unreachable_pub)]
 
 mod caps;
+mod cas;
 mod command_shell;
 pub mod confine;
 mod control_text;
@@ -39,6 +40,7 @@ pub use caps::{
     groups_changed as cap_groups_changed, install as install_cap_source, run_capped,
     start_supervised,
 };
+pub use cas::CasTool;
 pub use command_shell::{CommandShell, specs_for};
 pub use control_text::check_host_command;
 pub use exec::{SPAWNED_MARK, program, shell};

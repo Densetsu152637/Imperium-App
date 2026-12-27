@@ -47,4 +47,5 @@ pub use pins::{
 pub use plan::{Download, LocalSettings, Offer, Plan, UvAsset, offer};
 pub use runner::{Runner, SystemRunner};
 pub use smoke::{ProcessSmoke, Smoke, SmokeCheck};
+pub(crate) use uv::fetch_uv;
 pub use uv::uv_dir;
