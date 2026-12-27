@@ -68,7 +68,7 @@ const SPAWN_POINTS: &[(&str, &str, usize, &str)] = &[
         "confine/mod.rs",
         "Command::new(",
         1,
-        "Launch::into_command builds the confined command and starts nothing; no caller in this crate starts it yet, and the one that does must check Workspace::check_host_processes first and add its own line here",
+        "Launch::into_command builds the confined command and starts nothing; started by cas.rs (run_capped, a fixed program confined to the calculator's environment), which the daemon offers neither in an evaluation session (the only workspace without host processes) nor on a remote machine",
     ),
     (
         "os_probe.rs",

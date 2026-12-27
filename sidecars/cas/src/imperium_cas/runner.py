@@ -29,8 +29,14 @@ PASSED_ON = ("SYSTEMROOT",)
 BROKER = "IMPERIUM_CAS_BROKER"
 
 
+# Under the broker (Windows) the server's job allows three processes: the front and two workers.
+# A third worker would not start, and the whole call would report a missing protection.
+BROKER_WORKERS = 2
+
+
 def worker_count() -> int:
-    return max(1, min(WORKERS, os.cpu_count() or 1))
+    limit = BROKER_WORKERS if broker_is_set() else WORKERS
+    return max(1, min(limit, os.cpu_count() or 1))
 
 
 def broker_is_set() -> bool:
