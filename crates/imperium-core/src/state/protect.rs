@@ -77,7 +77,8 @@ pub(crate) const HANDOVER_DIR: &str = "handover";
 
 /// The user's own stores that no file tool writes and no command names unasked.
 fn guarded_stores(paths: &Paths) -> Vec<PathBuf> {
-    let config = [TEAM_FILE, SIGNERS_FILE].map(|name| paths.config_dir().join(name));
+    let config = [TEAM_FILE, imperium_config::TEAM_PREVIOUS_FILE, SIGNERS_FILE]
+        .map(|name| paths.config_dir().join(name));
     let data = [
         TEAM_CHECKOUT_DIR,
         SYNC_DIR,

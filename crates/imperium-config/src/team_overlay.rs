@@ -394,13 +394,35 @@ pub fn apply_team(settings: &mut Settings, copy: &TeamCopy) -> TeamOutcome {
     outcome
 }
 
-/// [`apply_team`] with the copy in `config_dir`, or nothing when no team is joined.
+/// Where the copy before the last one written is kept, beside `team.toml`.
+pub const TEAM_PREVIOUS_FILE: &str = "team.toml.previous";
+
+/// [`apply_team`] with the copy in `config_dir`, or nothing when no team is joined. A copy that
+/// is damaged or cannot be read does not mean "no team": the one before it stays in force.
 pub fn apply_team_file(
     config_dir: &Path,
     settings: &mut Settings,
 ) -> Option<(TeamCopy, TeamOutcome)> {
-    let text = std::fs::read_to_string(config_dir.join("team.toml")).ok()?;
-    let copy: TeamCopy = toml::from_str(&text).ok()?;
+    let read = |name: &str| -> Result<TeamCopy, Option<String>> {
+        let text = std::fs::read_to_string(config_dir.join(name)).map_err(|error| {
+            (error.kind() != std::io::ErrorKind::NotFound).then(|| error.to_string())
+        })?;
+        toml::from_str(&text).map_err(|error| Some(error.to_string()))
+    };
+    let copy = match read("team.toml") {
+        Ok(copy) => copy,
+        Err(None) => return None,
+        Err(Some(error)) => match read(TEAM_PREVIOUS_FILE) {
+            Ok(copy) => {
+                tracing::warn!(%error, "the team file cannot be read; its previous copy applies");
+                copy
+            }
+            Err(_) => {
+                tracing::error!(%error, "the team file cannot be read; its rules are not in force");
+                return None;
+            }
+        },
+    };
     let outcome = apply_team(settings, &copy);
     Some((copy, outcome))
 }
@@ -450,6 +472,23 @@ pub fn team_explain(config_dir: &Path, settings: &Settings, key: &str) -> Option
 mod tests {
     use super::*;
     use crate::{Config, Layer};
+
+    #[test]
+    fn a_damaged_team_copy_is_not_read_as_no_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        std::fs::write(
+            dir.path().join(TEAM_PREVIOUS_FILE),
+            "name = \"ops\"\ncommit = \"abc\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("team.toml"), "").unwrap();
+        let (copy, _) = apply_team_file(dir.path(), &mut settings).expect("the previous copy");
+        assert_eq!(copy.name, "ops");
+
+        std::fs::remove_file(dir.path().join("team.toml")).unwrap();
+        assert!(apply_team_file(dir.path(), &mut settings).is_none());
+    }
 
     #[test]
     fn a_team_deny_applies_in_either_spelling_until_it_is_ignored() {
