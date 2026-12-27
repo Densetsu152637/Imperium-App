@@ -7,7 +7,6 @@
 
 use crate::state::DaemonState;
 use crate::state::protect::VOICE_CONSENT_FILE;
-use imperium_config::VoiceTranscription;
 use imperium_protocol::jsonrpc::{ErrorObject, codes};
 use imperium_protocol::methods::{
     VoiceConsent, VoiceConsentGrantParams, VoiceConsentMode, VoiceConsentRevokeParams, VoiceKind,
