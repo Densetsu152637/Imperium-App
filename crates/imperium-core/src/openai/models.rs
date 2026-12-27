@@ -44,6 +44,8 @@ pub(crate) fn candidates(state: &DaemonState) -> Vec<Candidate> {
             exposed: true,
         });
     }
+    // Imperium Cloud rows are served only once the user allowed the local API to spend.
+    let cloud_allowed = std::cell::OnceCell::new();
     for entry in settings
         .models
         .catalog
@@ -52,6 +54,14 @@ pub(crate) fn candidates(state: &DaemonState) -> Vec<Candidate> {
     {
         let (endpoint, _) = entry.spec.split_once(':').unwrap_or((&entry.spec, ""));
         if is_local_endpoint(endpoint) || found.iter().any(|known| known.id == entry.spec) {
+            continue;
+        }
+        if settings
+            .endpoints
+            .get(endpoint)
+            .is_some_and(imperium_config::is_imperium_kind)
+            && !*cloud_allowed.get_or_init(|| crate::cloud::limits(state).allow_local_api)
+        {
             continue;
         }
         found.push(Candidate {
