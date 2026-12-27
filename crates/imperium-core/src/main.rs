@@ -133,6 +133,10 @@ fn main() -> anyhow::Result<()> {
     imperium_core::run_pty_supervisor_if_asked();
     imperium_core::run_limit_if_asked();
     imperium_core::run_runtime_promote_if_asked();
+    // The hidden child that draws a PDF's pages, started from this program.
+    if let Some(code) = imperium_media::pdf_draw::serve_page_drawing() {
+        std::process::exit(code);
+    }
     let (log, log_error) = open_log();
     let writer = Arc::clone(&log);
     tracing_subscriber::fmt()

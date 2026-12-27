@@ -61,6 +61,10 @@ fn main() -> ExitCode {
             &[std::ffi::OsString::from("limit")],
         ));
     }
+    // The hidden child that draws a PDF's pages, started from this program.
+    if let Some(code) = imperium_media::pdf_draw::serve_page_drawing() {
+        std::process::exit(code);
+    }
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -9,7 +9,9 @@ description = "Media tools for Imperium agents: images (OpenAI-compatible or Com
 
 [dependencies]
 base64 = "0.23.1"
+hayro = { version = "=0.10.0", default-features = false }
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
+imperium-limits = { version = "0.2.0", path = "../imperium-limits" }
 imperium-policy = { version = "0.2.0", path = "../imperium-policy" }
 imperium-protocol = { version = "0.2.0", path = "../imperium-protocol" }
 pdf-extract = "0.12.1"
@@ -18,12 +20,22 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["time"] }
+tokio = { version = "1.54.1", features = ["io-util", "process", "rt", "time"] }
+
+[features]
+# The page drawing probe the tests start. No release build has it.
+test-support = []
+
+[[bin]]
+name = "pdf_draw_probe"
+path = "src/bin/pdf_draw_probe.rs"
+required-features = ["test-support"]
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+imperium-media = { path = ".", features = ["test-support"] }
 axum = "0.8.9"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }

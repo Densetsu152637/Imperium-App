@@ -7,6 +7,7 @@
 
 pub mod attachments;
 pub mod image;
+pub mod pdf_draw;
 mod tools;
 
 use std::path::{Path, PathBuf};

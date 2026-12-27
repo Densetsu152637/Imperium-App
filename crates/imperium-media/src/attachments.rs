@@ -5,13 +5,15 @@
 //! its folders or path grants); anything else is copied into the session's attachments folder,
 //! which the session is granted read access to. Rendering reads the files again at the start
 //! of the turn: text is inlined up to [`INLINE_TEXT_BYTES`] with a truncation marker, a PDF's
-//! text is extracted (and its embedded JPEG page images kept for a vision model), an image goes
-//! as an image part for a vision model, and anything else is a path the agent reads with its
-//! tools.
+//! text is extracted (and its embedded JPEG page images kept for a vision model, with the pages
+//! that have neither text nor a JPEG drawn, see [`crate::pdf_draw`]), an image goes as an image
+//! part for a vision model, and anything else is a path the agent reads with its tools.
 
+use crate::pdf_draw::{self, DrawError};
 use imperium_api::encoding::hex;
 use std::collections::HashMap;
 use std::io::Read;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -22,7 +24,7 @@ use sha2::{Digest, Sha256};
 pub const INLINE_TEXT_BYTES: usize = 100 * 1024;
 /// Characters of a PDF's extracted text inlined before it is cut.
 pub const PDF_TEXT_CHARS: usize = 100_000;
-/// Embedded page images taken from one PDF for a vision model.
+/// Page images (embedded JPEGs and drawn pages together) taken from one PDF for a vision model.
 pub const PDF_IMAGES: usize = 8;
 /// Attachments one message may carry.
 pub const MAX_ATTACHMENTS: usize = 20;
@@ -506,9 +508,8 @@ enum Skipped {
 
 /// The images a model without vision cannot see (blocking: run it off the async runtime): an
 /// image attached to a session whose model reads none, and the pages of a PDF with no text
-/// layer (a scan) when the page images are embedded JPEGs, which is how scanners store them.
-/// A scan whose pages are in another encoding cannot be drawn without a PDF renderer, which
-/// this build does not have; it is returned as undescribable, with the reason.
+/// layer (a scan): its embedded JPEGs, which is how scanners mostly store them, and its other
+/// pages drawn. A PDF whose pages give no image is returned as undescribable, with the reason.
 pub fn undescribed(attachments: &[Attachment]) -> (Vec<Undescribed>, Vec<Undescribable>) {
     let (found, failed, _) = undescribed_reading(attachments);
     (found, failed)
@@ -550,15 +551,16 @@ fn undescribed_one(attachment: &Attachment, reads: &mut PdfReads) -> Result<Unde
         if text.as_deref().is_some_and(|text| !text.trim().is_empty()) {
             return Err(Skipped::NotNeeded);
         }
-        let images = pdf_images(&bytes, PDF_IMAGES);
+        let (images, drawing) = page_images(&bytes, PDF_IMAGES);
         if images.is_empty() {
             // Extraction that failed outright is already noted in the PDF's block.
             return Err(if text.is_some() {
-                Skipped::Failed(
-                    "the PDF has no text layer and its pages are not JPEG images, so they \
-                     cannot be drawn here"
-                        .into(),
-                )
+                Skipped::Failed(match drawing {
+                    Some(error) => {
+                        format!("the PDF has no text layer and its pages were not drawn: {error}")
+                    }
+                    None => "the PDF has no text layer and its pages show nothing".into(),
+                })
             } else {
                 Skipped::NotNeeded
             });
@@ -699,7 +701,7 @@ fn render_one(
                 None => "[The PDF's text could not be extracted.]".into(),
             };
             if attachment.vision {
-                let found = pdf_images(&bytes, PDF_IMAGES);
+                let (found, _) = page_images(&bytes, PDF_IMAGES);
                 if !found.is_empty() {
                     body.push_str(&format!(
                         "\n[{} page image{} from this PDF {} shown to you with this message.]",
@@ -776,27 +778,84 @@ pub fn pdf_text(bytes: &[u8]) -> (Option<String>, Option<usize>) {
     (text, pages)
 }
 
-/// Up to `limit` JPEG images embedded in the PDF's pages (a scanned page is usually one), as
-/// `data:` URLs. Images in other encodings would need decoding and are skipped.
-pub fn pdf_images(bytes: &[u8], limit: usize) -> Vec<String> {
+/// Up to `limit` images of the PDF's pages in page order, as `data:` URLs: the JPEG images
+/// embedded in a page (a scanned page is usually one) as they are, and a page with neither a
+/// JPEG nor extractable text drawn. When pages could not be drawn the others are still
+/// returned, with the reason.
+pub fn page_images(bytes: &[u8], limit: usize) -> (Vec<String>, Option<DrawError>) {
     let Ok(document) = pdf_extract::Document::load_mem(bytes) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
+    // `None` marks a page to draw.
+    let mut slots: Vec<(usize, Option<String>)> = Vec::new();
+    for (number, page) in document.get_pages() {
+        if slots.len() >= limit {
+            break;
+        }
+        let number = number as usize;
+        let jpegs = jpeg_images(&document, page, limit - slots.len());
+        if !jpegs.is_empty() {
+            slots.extend(jpegs.into_iter().map(|url| (number, Some(url))));
+        } else if !has_text(&document, number) {
+            slots.push((number, None));
+        }
+    }
+    let wanted: Vec<usize> = slots
+        .iter()
+        .filter(|(_, image)| image.is_none())
+        .map(|(number, _)| *number)
+        .collect();
+    let mut failure = None;
+    let mut drawn = HashMap::new();
+    if !wanted.is_empty() {
+        match pdf_draw::draw_pages(bytes, &wanted) {
+            Ok(pages) => drawn.extend(pages),
+            Err(error) => failure = Some(error),
+        }
+    }
+    let images = slots
+        .into_iter()
+        .filter_map(|(number, image)| {
+            image.or_else(|| drawn.remove(&number).map(|png| data_url("image/png", &png)))
+        })
+        .collect();
+    (images, failure)
+}
+
+/// Whether text can be extracted from a page (numbered from 1). The extractor panics on some
+/// malformed pages; those count as having none.
+fn has_text(document: &pdf_extract::Document, number: usize) -> bool {
+    let Ok(number) = u32::try_from(number) else {
+        return false;
+    };
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let mut text = String::new();
+        let mut output = pdf_extract::PlainTextOutput::new(&mut text);
+        pdf_extract::output_doc_page(document, &mut output, number).is_ok()
+            && !text.trim().is_empty()
+    }))
+    .unwrap_or(false)
+}
+
+/// Up to `limit` JPEG images of one page. Images in other encodings are left to the drawing.
+fn jpeg_images(
+    document: &pdf_extract::Document,
+    page: pdf_extract::ObjectId,
+    limit: usize,
+) -> Vec<String> {
     let mut images = Vec::new();
-    for page in document.get_pages().into_values() {
-        let Ok(found) = document.get_page_images(page) else {
-            continue;
-        };
-        for image in found {
-            let jpeg = image
-                .filters
-                .as_ref()
-                .is_some_and(|filters| filters.len() == 1 && filters[0] == "DCTDecode");
-            if jpeg {
-                images.push(data_url("image/jpeg", image.content));
-                if images.len() == limit {
-                    return images;
-                }
+    let Ok(found) = document.get_page_images(page) else {
+        return images;
+    };
+    for image in found {
+        let jpeg = image
+            .filters
+            .as_ref()
+            .is_some_and(|filters| filters.len() == 1 && filters[0] == "DCTDecode");
+        if jpeg {
+            images.push(data_url("image/jpeg", image.content));
+            if images.len() == limit {
+                return images;
             }
         }
     }
@@ -1113,7 +1172,7 @@ mod tests {
                 .contains("Hello attachments"),
             "{text:?}"
         );
-        assert!(pdf_images(&pdf, 4).is_empty());
+        assert!(page_images(&pdf, 4).0.is_empty());
         // A broken file is reported, not a panic.
         let (broken, _) = pdf_text(b"%PDF-1.4\ngarbage");
         assert!(broken.is_none());
@@ -1549,11 +1608,11 @@ mod tests {
         assert_eq!(again[0].hash, found[0].hash);
         assert_eq!(found[1].what, "scanned PDF pages");
         assert!(found[1].images[0].starts_with("data:image/jpeg;base64,"));
-        // A scan whose pages are not JPEGs cannot be drawn here, and says why.
+        // A PDF whose pages give no image says why (this test program draws none).
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].attachment_id, blank.id);
         assert!(
-            failed[0].reason.contains("cannot be drawn"),
+            failed[0].reason.contains("were not drawn"),
             "{}",
             failed[0].reason
         );
