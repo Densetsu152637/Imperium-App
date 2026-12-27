@@ -152,15 +152,6 @@ fn before_asking(
 
 /// Whether polkit is on the system bus: its name has an owner now, or the bus can start it.
 async fn polkit_present(bus: &Connection) -> zbus::Result<bool> {
-    let call = |method: &str| {
-        bus.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            method,
-            &(),
-        )
-    };
     let owned: bool = bus
         .call_method(
             Some("org.freedesktop.DBus"),
@@ -175,7 +166,17 @@ async fn polkit_present(bus: &Connection) -> zbus::Result<bool> {
     if owned {
         return Ok(true);
     }
-    let activatable: Vec<String> = call("ListActivatableNames").await?.body().deserialize()?;
+    let activatable: Vec<String> = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "ListActivatableNames",
+            &(),
+        )
+        .await?
+        .body()
+        .deserialize()?;
     Ok(activatable.iter().any(|name| name == POLKIT))
 }
 
