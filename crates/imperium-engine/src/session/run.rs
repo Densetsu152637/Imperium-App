@@ -156,7 +156,9 @@ pub(super) async fn run(
             return session_ended(&shared, &settings.id, reason);
         }
         // Dropped without a turn (a hook refused it): it does not wait any more.
-        queue.taken();
+        if queue.taken() {
+            shared.controls.end_cancel(true);
+        }
         held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
@@ -700,7 +702,7 @@ pub(super) fn serve_busy(
         Some(Command::CancelTurn { cause, reply }) => shared.controls.ask_cancel(cause, reply),
         // Every handle is gone and the session is stopped: its agents would wait forever, so
         // the turn is dropped (a restart reports it as cut off).
-        None if shared.controls.is_stopped() => return true,
+        None if shared.controls.is_stopped() || shared.controls.is_replaced() => return true,
         // Every handle is gone: nobody can answer, so deny what is pending.
         None => {
             *handles_open = false;

@@ -167,7 +167,7 @@ impl DaemonState {
             let affected = self.sessions_with_scratch(&old);
             let busy: Vec<&str> = affected
                 .iter()
-                .filter(|(_, status)| {
+                .filter(|(id, status)| {
                     matches!(
                         status,
                         SessionStatus::Working
@@ -175,7 +175,9 @@ impl DaemonState {
                             | SessionStatus::Paused
                             | SessionStatus::NeedsModel
                             | SessionStatus::Watching
-                    )
+                    ) || self
+                        .session(id)
+                        .is_some_and(|session| session.turn_message().is_some())
                 })
                 .map(|(id, _)| id.as_str())
                 .collect();

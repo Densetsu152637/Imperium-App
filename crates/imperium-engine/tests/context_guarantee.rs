@@ -832,3 +832,44 @@ async fn a_result_smaller_than_the_room_left_is_appended_unchanged() {
 
     assert_eq!(result.matches("word ").count() as u64, RESULT_TOKENS);
 }
+
+#[tokio::test]
+async fn a_turn_blocked_after_the_history_was_trimmed_is_still_held() {
+    let fixed = fixed_tokens().await;
+    let (window, _) = window_for(fixed + 60);
+    let fake = Arc::new(Fake::default());
+    let script: Script = Arc::new(|messages: &[Value], _: usize| {
+        if messages.last().is_some_and(|m| m["role"] == "user") {
+            Reply::Read(vec!["f0.txt".into()])
+        } else {
+            Reply::Text("finished")
+        }
+    });
+    let url = serve(Arc::clone(&fake), Summaries::Fail, script).await;
+    let dir = workspace();
+    let session = start(&url, dir.path(), window, None, 300);
+    // More than the events kept in memory, so positions there differ from the count.
+    for _ in 0..20_500 {
+        session.notify(SessionEvent::Notice {
+            message: "filler".into(),
+        });
+    }
+    let mut events = session.subscribe();
+    session.send(RESTRICTION.into()).unwrap();
+    assert_eq!(failures(&drain(&mut events).await), 1);
+    session.send("later".into()).unwrap();
+    drain(&mut events).await;
+    assert_eq!(session.queue(None).unwrap().len(), 1);
+
+    session
+        .set_model(model("b:model", &url, 1_000_000))
+        .await
+        .unwrap();
+    let after = drain(&mut events).await;
+    assert!(
+        after
+            .iter()
+            .any(|event| matches!(event, SessionEvent::TurnCompleted { .. })),
+        "{after:?}"
+    );
+}

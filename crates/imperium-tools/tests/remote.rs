@@ -781,3 +781,120 @@ async fn hostile_patterns_and_paths_stay_one_quoted_word() {
         "{script}"
     );
 }
+
+/// Answers that the two names are one file, and records what is written.
+#[derive(Default)]
+struct OneFile {
+    scripts: Mutex<Vec<String>>,
+}
+
+impl Runner for OneFile {
+    fn run<'a>(
+        &'a self,
+        spec: &'a ProcessSpec,
+        _stdin: Option<&'a [u8]>,
+        _timeout: Duration,
+    ) -> RunFuture<'a> {
+        let script = spec.args.last().unwrap().clone();
+        let stdout = if script.contains(" -ef ") {
+            b"same\n".to_vec()
+        } else {
+            b"keep\nmoved\nend\n".to_vec()
+        };
+        self.scripts.lock().unwrap().push(script);
+        Box::pin(async move {
+            Ok(RunOutput {
+                code: Some(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn move_text_between_two_names_of_one_remote_file_writes_nothing() {
+    let fake = Arc::new(OneFile::default());
+    let workspace = Workspace::remote(
+        Remote::Docker {
+            container: "web".into(),
+        },
+        &["/app".into()],
+        fake.clone(),
+    )
+    .unwrap();
+    let refused = call(
+        &workspace,
+        "move_text",
+        r#"{"source":"a.md","first_line":"moved","last_line":"moved","target":"b.md","anchor_line":"keep","position":"after"}"#,
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.to_string().contains("are one file"), "{refused}");
+    let scripts = fake.scripts.lock().unwrap();
+    assert!(
+        !scripts.iter().any(|script| script.contains("cat > ")),
+        "{scripts:?}"
+    );
+}
+
+/// Reads both files, then fails the first write, which may have cut its file short.
+#[derive(Default)]
+struct FailingWrite {
+    writes: Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+impl Runner for FailingWrite {
+    fn run<'a>(
+        &'a self,
+        spec: &'a ProcessSpec,
+        stdin: Option<&'a [u8]>,
+        _timeout: Duration,
+    ) -> RunFuture<'a> {
+        let script = spec.args.last().unwrap().clone();
+        let mut code = 0;
+        let stdout = if script.contains(" -ef ") {
+            b"distinct\n".to_vec()
+        } else if let Some(content) = stdin {
+            let mut writes = self.writes.lock().unwrap();
+            code = i32::from(writes.is_empty());
+            writes.push((script, content.to_vec()));
+            Vec::new()
+        } else if script.contains("a.md") {
+            b"moved\n".to_vec()
+        } else {
+            b"keep\nend\n".to_vec()
+        };
+        Box::pin(async move {
+            Ok(RunOutput {
+                code: Some(code),
+                stdout,
+                stderr: Vec::new(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_failed_first_remote_write_puts_the_target_back() {
+    let fake = Arc::new(FailingWrite::default());
+    let workspace = Workspace::remote(
+        Remote::Docker {
+            container: "web".into(),
+        },
+        &["/app".into()],
+        fake.clone(),
+    )
+    .unwrap();
+    call(
+        &workspace,
+        "move_text",
+        r#"{"source":"a.md","first_line":"moved","last_line":"moved","target":"b.md","anchor_line":"keep","position":"after"}"#,
+    )
+    .await
+    .unwrap_err();
+    let writes = fake.writes.lock().unwrap();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert!(writes.iter().all(|(script, _)| script.contains("b.md")));
+    assert_eq!(writes[1].1, b"keep\nend\n");
+}

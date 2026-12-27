@@ -796,10 +796,6 @@ impl DaemonState {
         {
             note(&path, std::fs::remove_dir_all(&path));
         }
-        // A workflow run's own journal, outside the sessions folder.
-        if let Some(run) = crate::workflow_runs::journal::dir(self.paths.data_dir(), id) {
-            note(&run, std::fs::remove_dir_all(&run));
-        }
         found
     }
 

@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use imperium_config::{
-    TeamAccepted, TeamCopy, TeamMark, apply_team, apply_team_file, team_rules, team_warnings,
+    TEAM_PREVIOUS_FILE, TeamAccepted, TeamCopy, TeamMark, apply_team, apply_team_file, team_rules,
+    team_warnings,
 };
 use imperium_protocol::methods::{ProposalKind, TeamIgnoreParams, TeamRule, TeamStatusResult};
 use serde::{Deserialize, Serialize};
@@ -328,6 +329,13 @@ pub(crate) fn read(folders: &Folders) -> Result<Option<TeamFile>, String> {
     }
 }
 
+fn write_synced(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
 pub(crate) fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("could not save the team file: {error}");
     if let Some(dir) = folders.file.parent() {
@@ -335,7 +343,21 @@ pub(crate) fn write(folders: &Folders, team: &TeamFile) -> Result<(), String> {
     }
     let text = toml::to_string(team).map_err(|error| error.to_string())?;
     let temporary = folders.file.with_extension("toml.tmp");
-    std::fs::write(&temporary, text).map_err(failed)?;
+    // The copy in force is kept, to apply should the new file be damaged. With none in force
+    // (a team just joined) an older team's copy must not stay behind.
+    let previous = folders.file.with_file_name(TEAM_PREVIOUS_FILE);
+    match std::fs::read_to_string(&folders.file) {
+        Ok(current) if toml::from_str::<TeamFile>(&current).is_ok() => {
+            write_synced(&temporary, &current).map_err(failed)?;
+            std::fs::rename(&temporary, &previous).map_err(failed)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(&previous);
+        }
+        _ => {}
+    }
+    // Synced before the rename, so a power cut cannot leave the file empty.
+    write_synced(&temporary, &text).map_err(failed)?;
     std::fs::rename(&temporary, &folders.file).map_err(failed)
 }
 
@@ -600,6 +622,9 @@ pub(crate) fn leave(folders: &Folders) -> Result<(), String> {
         _ => Ok(()),
     };
     gone(std::fs::remove_file(&folders.file))?;
+    gone(std::fs::remove_file(
+        folders.file.with_file_name(TEAM_PREVIOUS_FILE),
+    ))?;
     gone(std::fs::remove_file(&folders.signers))?;
     gone(std::fs::remove_dir_all(&folders.checkout))
 }

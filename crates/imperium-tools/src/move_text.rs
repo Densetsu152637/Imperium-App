@@ -227,6 +227,12 @@ pub async fn move_text(
     }
 }
 
+fn one_file_refusal(source: &str, target: &str) -> ToolError {
+    ToolError::Invalid(format!(
+        "{source} and {target} are one file; move the lines within one of the two names"
+    ))
+}
+
 /// Whether two paths reach one file, whatever the names.
 fn one_file(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
     same_file::is_same_file(a, b)
@@ -256,6 +262,10 @@ async fn remote(
         )?
     };
     let plan = plan(request, &source_old, (!same).then_some(target_old.as_str()))?;
+    // As in `local`: two names of one file would take the second write over the first.
+    if !same && plan.source.is_some() && remote_files::same_file(workspace, source, target).await? {
+        return Err(one_file_refusal(source, target));
+    }
     // A write can fail after it cut the file short, so a failed one is written back too.
     if let Err(error) = remote_files::write(workspace, target, plan.target.as_bytes()).await {
         return Err(restored(workspace, &[(target, &target_old)], error).await);
@@ -348,9 +358,7 @@ async fn local(
     // Two names of one file (hard links) would take the second write over the first, and the
     // moved lines would be in neither.
     if !same && plan.source.is_some() && one_file(&from, &to).map_err(io_error)? {
-        return Err(ToolError::Invalid(format!(
-            "{source} and {target} are one file; move the lines within one of the two names"
-        )));
+        return Err(one_file_refusal(source, target));
     }
     let mut written = replace_contents(&mut target_file, plan.target.as_bytes(), target).await;
     if written.is_ok()

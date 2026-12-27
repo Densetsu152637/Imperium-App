@@ -481,3 +481,61 @@ async fn a_resumed_run_joins_the_child_it_had_started() {
         .count();
     assert_eq!(spawned, 1, "no second child");
 }
+
+#[tokio::test]
+async fn a_run_that_never_had_its_turn_is_started_after_a_restart() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), true);
+    let mut connection = connect(&state);
+    let listed = rpc(&mut connection, "workflows.list", json!({}))
+        .await
+        .unwrap();
+    let created = rpc(
+        &mut connection,
+        "session.create",
+        json!({"project_dir": project.path()}),
+    )
+    .await
+    .unwrap();
+    let start = json!({"workflow": listed["workflows"][0]["name"],
+        "session_id": created["session_id"]});
+    let run = rpc(&mut connection, "workflows.run", start).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _ = rpc(
+        &mut connection,
+        "workflows.stop",
+        json!({"session_id": run}),
+    )
+    .await;
+    let session = state.session(&run).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while session.turn_message().is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the run ends");
+
+    // As a daemon that stopped while the run waited for its turn leaves it.
+    let dir = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("workflow-runs")
+        .join(&run);
+    let header = std::fs::read_to_string(dir.join("run.json")).unwrap();
+    let mut header: Value = serde_json::from_str(&header).unwrap();
+    header["status"] = json!("queued");
+    std::fs::write(dir.join("run.json"), header.to_string()).unwrap();
+    let _ = std::fs::remove_file(dir.join("tape.jsonl"));
+
+    state.resume_workflows();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !dir.join("tape.jsonl").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the run had its turn");
+}

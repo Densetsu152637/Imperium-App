@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use imperium_protocol::session::{
-    AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent, TurnPriority,
+    AgentEvent, Attachment, QueuedMessage, ROOT_AGENT, SessionEvent, StopCause, TurnPriority,
 };
 
 use tokio::sync::watch;
@@ -47,6 +47,8 @@ pub enum QueueError {
     UnknownMessage(String),
     Empty,
     Steering(String),
+    /// The message was taken off the queue and its turn is starting.
+    Starting(String),
 }
 
 // By hand, not derived: the unknown-agent wording is shared with clients that match on it
@@ -65,6 +67,10 @@ impl std::fmt::Display for QueueError {
                 "no queued message {id:?}; it may have been delivered already"
             ),
             QueueError::Empty => write!(f, "the message is empty"),
+            QueueError::Starting(id) => write!(
+                f,
+                "the turn of message {id:?} is starting; it can still be removed"
+            ),
             QueueError::Steering(id) => write!(
                 f,
                 "message {id:?} is steering the running turn and can no longer be edited"
@@ -105,6 +111,27 @@ struct InboxState {
     /// The root's message a turn is being made for, until that turn is journalled, and whether
     /// it came off the queue. It stays in what a restart restores the queue from.
     taking: Option<(QueuedMessage, bool)>,
+    /// The user removed the message being taken: its turn must not run.
+    withdrawn: bool,
+}
+
+impl InboxState {
+    /// The queue as clients know it.
+    fn announced(&self) -> impl Iterator<Item = &QueuedMessage> {
+        let popped = self.taking.iter();
+        popped
+            .filter(|(_, queued)| *queued && !self.withdrawn)
+            .map(|(message, _)| message)
+            .chain(&self.messages)
+    }
+
+    fn is_taking(&self, id: &str) -> bool {
+        !self.withdrawn
+            && self
+                .taking
+                .as_ref()
+                .is_some_and(|(message, queued)| *queued && message.id == id)
+    }
 }
 
 impl Inbox {
@@ -153,22 +180,35 @@ impl Inbox {
     /// Stores a message that goes to its turn without having been queued, until
     /// [`taken`](Self::taken). Only a durable store needs it: the queue announced is as it was.
     pub(crate) fn hold(&self, message: &QueuedMessage) {
-        if self.store.is_none() {
-            return;
-        }
         let mut state = lock(&self.state);
         state.taking = Some((message.clone(), false));
         self.keep(&state);
     }
 
+    /// The held message's turn has to wait (a lane, a hook, a model): without a durable store
+    /// the journal is what a restart restores it from, so it is announced as queued.
+    pub(crate) fn announce_held(&self) {
+        if self.store.is_some() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        match &mut state.taking {
+            Some((_, queued @ false)) => *queued = true,
+            _ => return,
+        }
+        self.changed(&state);
+    }
+
     /// The held message's turn starts, or it is given up: it leaves the queue for good.
-    pub(crate) fn taken(&self) {
+    /// Returns whether the user removed it meanwhile, so no turn may run for it.
+    pub(crate) fn taken(&self) -> bool {
         let mut state = lock(&self.state);
         match state.taking.take() {
             Some((_, true)) => self.changed(&state),
             Some((_, false)) => self.keep(&state),
             None => {}
         }
+        std::mem::take(&mut state.withdrawn)
     }
 
     /// Takes the next message to run as a turn: a steering message that missed the turn it
@@ -228,6 +268,9 @@ impl Inbox {
     /// changes nothing.
     fn steer(&self, id: &str) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            return Err(QueueError::Starting(id.to_string()));
+        }
         let message = state
             .messages
             .iter_mut()
@@ -258,12 +301,26 @@ impl Inbox {
             .any(|message| message.steer)
     }
 
+    /// What waits for a turn: a message taken off the queue counts until its turn starts.
     pub(crate) fn list(&self) -> Vec<QueuedMessage> {
-        lock(&self.state).messages.iter().cloned().collect()
+        let state = lock(&self.state);
+        state.announced().cloned().collect()
+    }
+
+    /// Whether a message other than the one being taken is a user's.
+    pub(crate) fn user_waits(&self) -> bool {
+        let state = lock(&self.state);
+        state
+            .messages
+            .iter()
+            .any(|message| message.priority.is_user())
     }
 
     fn edit(&self, id: &str, text: String) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            return Err(QueueError::Starting(id.to_string()));
+        }
         let message = state
             .messages
             .iter_mut()
@@ -279,6 +336,15 @@ impl Inbox {
 
     fn remove(&self, id: &str) -> Result<(), QueueError> {
         let mut state = lock(&self.state);
+        if state.is_taking(id) {
+            state.withdrawn = true;
+            self.changed(&state);
+            // Under the lock, so `taken` cannot run between the mark and the cancel. Nobody
+            // waits for the answer.
+            let (reply, _) = tokio::sync::oneshot::channel();
+            self.emitter.controls.ask_cancel(StopCause::User, reply);
+            return Ok(());
+        }
         let index = state
             .messages
             .iter()
@@ -296,18 +362,14 @@ impl Inbox {
 
     fn changed(&self, state: &InboxState) {
         self.keep(state);
-        let popped = state.taking.iter().filter(|(_, queued)| *queued);
-        let messages = popped
-            .map(|(message, _)| message)
-            .chain(&state.messages)
-            .cloned()
-            .collect();
+        let messages = state.announced().cloned().collect();
         self.emit(SessionEvent::QueueChanged { messages });
     }
 
     fn keep(&self, state: &InboxState) {
         if let Some(store) = &self.store {
-            let held = state.taking.iter().map(|(message, _)| message);
+            let held = state.taking.iter().filter(|_| !state.withdrawn);
+            let held = held.map(|(message, _)| message);
             let messages: Vec<QueuedMessage> = held.chain(&state.messages).cloned().collect();
             store.keep(&messages);
         }

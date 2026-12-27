@@ -30,8 +30,6 @@ pub enum TrustError {
     Json(#[from] serde_json::Error),
     #[error("no random key could be made")]
     Random,
-    #[error("the stored trust key is damaged; it was left as it is")]
-    DamagedKey,
 }
 
 /// One trusted folder.
@@ -98,16 +96,20 @@ pub fn load_key(secrets: &dyn SecretStore) -> Option<[u8; 32]> {
     STANDARD.decode(text).ok()?.try_into().ok()
 }
 
-/// The signing key, made on the first approval.
+/// The signing key, made on the first approval and again when the stored one is damaged.
 pub fn make_key(secrets: &dyn SecretStore) -> Result<[u8; 32], TrustError> {
-    // A new key would end every trust record made with the old one, so one is made only
-    // when the store says there is none, never when it cannot answer.
+    // A new key would end every trust record made with the old one, so none is made when the
+    // store cannot answer. A value that is no key verifies no record already: it is replaced,
+    // as nothing else could ever write the reserved name again.
     if let Some(text) = secrets.load(&SecretName::internal(KEY_NAME))? {
-        return STANDARD
+        if let Some(key) = STANDARD
             .decode(text)
             .ok()
             .and_then(|bytes| bytes.try_into().ok())
-            .ok_or(TrustError::DamagedKey);
+        {
+            return Ok(key);
+        }
+        tracing::warn!("the repository trust key is damaged; a new one is made");
     }
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).map_err(|_| TrustError::Random)?;
@@ -326,11 +328,12 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_key_is_an_error_not_a_reason_to_replace_it() {
+    fn a_damaged_key_is_replaced_so_approvals_work_again() {
         let secrets = MemorySecrets::default();
         let name = SecretName::internal(KEY_NAME);
         secrets.store(&name, "not a key").unwrap();
-        assert!(matches!(make_key(&secrets), Err(TrustError::DamagedKey)));
-        assert_eq!(secrets.load(&name).unwrap().as_deref(), Some("not a key"));
+        let key = make_key(&secrets).unwrap();
+        assert_eq!(load_key(&secrets), Some(key));
+        assert_eq!(make_key(&secrets).unwrap(), key);
     }
 }

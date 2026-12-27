@@ -163,7 +163,7 @@ pub use relay_endpoint::DEFAULT_RELAY_HOST;
 mod team_overlay;
 pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
 pub use team_overlay::{
-    TeamAccepted, TeamChange, TeamCopy, TeamMark, TeamOutcome, TeamRuleState, apply_team,
-    apply_team_file, classify_entry, is_rule_list, merged_entry, team_explain, team_rules,
-    team_warnings, unit_entries,
+    TEAM_PREVIOUS_FILE, TeamAccepted, TeamChange, TeamCopy, TeamMark, TeamOutcome, TeamRuleState,
+    apply_team, apply_team_file, classify_entry, is_rule_list, merged_entry, team_explain,
+    team_rules, team_warnings, unit_entries,
 };

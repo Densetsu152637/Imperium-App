@@ -91,6 +91,8 @@ pub(crate) struct Controls {
     pub(crate) agent_schedule: std::sync::atomic::AtomicBool,
     /// Set for good on a session another one is about to replace: no waiting message starts.
     pub(crate) queue_held: std::sync::atomic::AtomicBool,
+    /// Set once another session continues from this one's journal.
+    replaced: std::sync::atomic::AtomicBool,
     tracker: Mutex<Tracker>,
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
@@ -162,6 +164,7 @@ impl Controls {
             hosted: Default::default(),
             agent_schedule: Default::default(),
             queue_held: std::sync::atomic::AtomicBool::new(false),
+            replaced: Default::default(),
             tracker: Mutex::new(Tracker::default()),
             default_policy,
             policy: Mutex::new(None),
@@ -243,6 +246,15 @@ impl Controls {
         for waiter in lock(&self.cancel_waiters).drain(..) {
             let _ = waiter.send(cancelled);
         }
+    }
+
+    pub(crate) fn set_replaced(&self) {
+        self.replaced
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_replaced(&self) -> bool {
+        self.replaced.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Ends the timed waits of a turn (a usage limit's), so a cancelled turn sees its cancel.

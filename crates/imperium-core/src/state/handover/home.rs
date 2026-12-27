@@ -206,6 +206,13 @@ fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Va
         .collect()
 }
 
+/// Whether the far side compacted its conversation after the `sent` events.
+fn compacted_since(far: &[Value], sent: usize) -> bool {
+    far.iter()
+        .skip(sent)
+        .any(|line| line["event"]["type"] == "context_compacted")
+}
+
 /// The hosted models the returned events show were called, each once, in order.
 fn hosted_models(added: &[Value], is_local: impl Fn(&str) -> bool) -> Vec<String> {
     let mut specs: Vec<String> = Vec::new();
@@ -908,9 +915,9 @@ impl DaemonState {
                 .as_ref(),
         );
         let added = to_append(&have, &far_events, sent_events.len(), epoch);
-        let compacted = added
-            .iter()
-            .any(|line| line["event"]["type"] == "context_compacted");
+        // Of everything the far side did, not of what is still to be appended: a merge that is
+        // repeated has its events already, and must write the same conversation again.
+        let compacted = compacted_since(&far_events, sent_events.len());
 
         if let Some(far_messages) = array_of(far.files.get("conversation.json")) {
             let base = array_of(
@@ -1131,6 +1138,16 @@ fn returned_agent(file: &str, home: Option<Vec<u8>>, far: &[u8]) -> Option<Vec<u
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_repeated_merge_still_sees_the_far_compaction() {
+        let sent = json!({"event": {"type": "turn_started"}});
+        let compaction = json!({"event": {"type": "context_compacted"}});
+        let far = vec![sent, compaction.clone()];
+        // Asked of the whole far history, whatever the journal here already holds.
+        assert!(compacted_since(&far, 1));
+        assert!(!compacted_since(&[compaction], 1));
+    }
 
     #[test]
     fn only_new_allowed_events_come_home_and_only_once() {

@@ -349,6 +349,7 @@ impl Session {
     /// Stops this session writing its journal and releases it, so that another session can
     /// continue from it while this one may still be held. Call it once the turn has ended.
     pub fn close_journal(&self) {
+        self.controls.set_replaced();
         lock(&self.emitter.journal).close();
     }
 

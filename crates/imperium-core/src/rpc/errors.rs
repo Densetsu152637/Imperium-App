@@ -10,7 +10,8 @@ pub(super) fn queue_error(error: QueueError) -> ErrorObject {
         QueueError::UnknownAgent(_)
         | QueueError::UnknownMessage(_)
         | QueueError::Empty
-        | QueueError::Steering(_) => codes::INVALID_PARAMS,
+        | QueueError::Steering(_)
+        | QueueError::Starting(_) => codes::INVALID_PARAMS,
     };
     ErrorObject::new(code, error.to_string())
 }
