@@ -352,8 +352,11 @@ impl Scheduler {
         daemon: &Arc<DaemonState>,
         fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
-        let task = self.tasks.create(daemon.environments(), fields, origin)?;
+        let task = self
+            .tasks
+            .create(daemon.environments(), fields, origin, cost_cap)?;
         self.reset_mark(&task);
         self.ask_approval(daemon, &task.id);
         self.wake.notify_one();
@@ -367,12 +370,13 @@ impl Scheduler {
         fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
+        cost_cap: Option<f64>,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
         let retimed = fields.triggers.is_some();
         let task = self
             .tasks
-            .update(daemon.environments(), id, fields, by, proposal)?;
+            .update(daemon.environments(), id, fields, by, proposal, cost_cap)?;
         if retimed {
             self.reset_mark(&task);
         }
@@ -404,6 +408,11 @@ impl Scheduler {
         proposal: bool,
     ) -> Result<(), TaskError> {
         self.refuse_config(daemon, id)?;
+        // A change of an agent's ends the approval, so a task that has run could otherwise be
+        // unapproved and then removed by a proposal, its run history with no task.
+        if proposal && !lock(&self.log).newest(Some(id), 1).is_empty() {
+            return Err(TaskError::Proposal("delete a task that has run"));
+        }
         self.tasks.delete(id, proposal)?;
         self.withdraw_card(daemon, id, "the schedule was deleted");
         Ok(())

@@ -116,7 +116,12 @@ impl Connection {
                     let proposal = self.proposal(as_agent, "create a scheduled task")?;
                     let task = self
                         .running_scheduler()?
-                        .create_task(&self.state, params.task, self.task_origin(proposal))
+                        .create_task(
+                            &self.state,
+                            params.task,
+                            self.task_origin(proposal),
+                            self.cost_cap(proposal),
+                        )
                         .map_err(task_error)?;
                     tracing::info!(schedule = %task.id, "a client created a scheduled task");
                     Ok(ScheduleTaskResult { task })
@@ -133,6 +138,7 @@ impl Connection {
                             params.task,
                             self.task_origin(proposal),
                             proposal,
+                            self.cost_cap(proposal),
                         )
                         .map_err(task_error)?;
                     tracing::info!(schedule = %task.id, "a client changed a scheduled task");
@@ -200,6 +206,11 @@ impl Connection {
             return Err(while_running());
         }
         Ok(as_agent || person.is_err())
+    }
+
+    /// The most a run of a proposed task may cost; no limit of this kind on the user's own.
+    fn cost_cap(&self, proposal: bool) -> Option<f64> {
+        proposal.then(|| self.state.settings().scheduler.agent_max_budget_usd)
     }
 
     fn a_run_is_going(&self) -> bool {
