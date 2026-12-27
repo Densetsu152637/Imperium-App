@@ -195,6 +195,20 @@ pub(super) fn register(state: &Arc<DaemonState>) {
     }
 }
 
+/// Accepts the user's own save, where the file holds exactly the text they saved.
+pub(crate) fn user_saved(state: &DaemonState, session: &str, path: &str, text: &str) {
+    let Some(session) = state.session(session) else {
+        return;
+    };
+    for root in session.workspace().roots() {
+        let file = root.join(path);
+        if std::fs::read(&file).is_ok_and(|bytes| bytes == text.as_bytes()) {
+            // Failing only means the next sweep pauses, which is the safe side.
+            let _ = guard::accept(&data(state), root, &file);
+        }
+    }
+}
+
 /// `lang.resume`: the user accepts the project as it is.
 pub(crate) fn resume(state: &Arc<DaemonState>, params: &LangProjectParams) -> Result<(), String> {
     let root = Path::new(&params.path);

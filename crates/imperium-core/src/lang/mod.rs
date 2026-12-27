@@ -7,7 +7,7 @@ mod guard;
 mod hooks;
 mod launch;
 
-pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code};
+pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_code, user_saved};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

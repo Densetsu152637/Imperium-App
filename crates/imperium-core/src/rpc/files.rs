@@ -160,8 +160,15 @@ impl Connection {
                 call_later::<FilesWrite, _>(c.params.take(), c.later, |params: FilesWriteParams| {
                     let state = Arc::clone(&self.state);
                     async move {
+                        let (session, path, text) = (
+                            params.session_id.clone(),
+                            params.path.clone(),
+                            params.text.clone(),
+                        );
                         let saved: FilesWriteResult =
                             state.files_write(params).await.map_err(files_error)?;
+                        // The user's own save of a build file pauses no language server.
+                        crate::lang::user_saved(&state, &session, &path, &text);
                         Ok(saved)
                     }
                 })
