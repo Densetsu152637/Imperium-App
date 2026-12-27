@@ -44,6 +44,7 @@ impl Session {
             .for_agent(AgentKey::of_agent(agent))
             .set_pin(target, pinned)
             .map_err(|error| format!("could not record the pin: {error}"))?;
+        self.controls.retry();
         Ok(ScopePinResult {
             scopes: pins.scopes.into_keys().collect(),
             call_ids: pins.results.into_iter().collect(),

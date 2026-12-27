@@ -907,3 +907,71 @@ async fn a_paused_subagent_can_be_cancelled() {
     );
     assert!(session.cancel_agent("root").is_err());
 }
+
+#[derive(Debug, Default)]
+struct KeptQueue(Mutex<Vec<QueuedMessage>>);
+
+impl imperium_engine::QueueStore for KeptQueue {
+    fn restore(&self, journalled: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
+        let kept = self.0.lock().unwrap().clone();
+        if kept.is_empty() { journalled } else { kept }
+    }
+
+    fn keep(&self, queued: &[QueuedMessage]) {
+        *self.0.lock().unwrap() = queued.to_vec();
+    }
+}
+
+#[tokio::test]
+async fn a_queue_store_holds_the_waiting_messages_and_restores_them_once() {
+    let fake = Arc::new(Fake::default());
+    let url = serve(Arc::clone(&fake)).await;
+    let store = Arc::new(KeptQueue::default());
+    let kept = |dir: &std::path::Path, resume| {
+        Session::spawn_with(
+            SessionConfig {
+                model: Some(model(&url)),
+                resume,
+                max_steps: 8,
+                ..common::session_config(
+                    "s".into(),
+                    Workspace::new(dir).unwrap(),
+                    dir.join(".sessions/s.jsonl"),
+                )
+            },
+            imperium_engine::SessionOptions {
+                queue_store: Some(Arc::clone(&store) as Arc<dyn imperium_engine::QueueStore>),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let first = tempfile::tempdir().unwrap();
+    let session = kept(first.path(), false);
+    let mut events = session.subscribe();
+    session.stop();
+    let id = session
+        .send_message("waits".into(), SendMode::Queue, None)
+        .unwrap();
+    until(
+        &mut events,
+        "root",
+        |event| matches!(event, SessionEvent::QueueChanged { messages } if !messages.is_empty()),
+    )
+    .await;
+    session.edit_queued(None, &id, "edited".into()).unwrap();
+    assert_eq!(store.0.lock().unwrap()[0].text, "edited");
+    drop((session, events));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Without the journal, the store alone brings the message back, and ids go on after it.
+    let second = tempfile::tempdir().unwrap();
+    let resumed = kept(second.path(), false);
+    let mut events = resumed.subscribe();
+    assert_ne!(resumed.reserve_message_id(), id);
+    resumed.resume_work();
+    let seen = until(&mut events, "root", root_turn_ended).await;
+    assert_eq!(started_texts(&seen), ["edited"]);
+    assert!(store.0.lock().unwrap().is_empty());
+}
