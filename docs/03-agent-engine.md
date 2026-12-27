@@ -3036,7 +3036,10 @@ asks for it),
 `run_script`) with `script_calls` (1 to 1000), `script_exec_secs` (1 to 600) and
 `script_output_chars` (100 to 1000000), which default as the settings of the same names do. An
 asks for it), and `task_scope` (`on`, `off`, `auto`, default `off`; `auto` is on with
-`--local`: `harness.task_scope`, see [task-scope evaluation](#task-scope-evaluation)). An
+`--local`: `harness.task_scope`, see [task-scope evaluation](#task-scope-evaluation)), and
+`lookup` (`true` or `false`, default `false`: the run gets the built-in
+[reference server](06-extensibility.md#the-reference-lookup-server) when
+`mcp.builtin.lookup.enabled` is also on). An
 unknown flag is an error. The variant id and a `config_hash` (over the edits, flags and overlay,
 not the name) are in the output next to the prompt hash.
 

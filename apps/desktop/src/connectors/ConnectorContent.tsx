@@ -9,6 +9,8 @@ import { AddForm } from "./AddForm";
 import { BrowseView } from "./BrowseView";
 import { CustomForm } from "./CustomForm";
 import { InstalledView } from "./InstalledView";
+import { isLookupRow } from "./lookup";
+import { LookupConnector } from "./LookupConnector";
 import type { useConnectorActions, useConnectorInventory, useConnectorTest } from "./useConnectorInventory";
 
 export type Tab = "installed" | "browse" | "agents";
@@ -20,7 +22,7 @@ export type View =
 
 export function ConnectorContent({
   client, caller, serverMode, environment, tab, view, query, category, setCategory, setView, setTab, saved,
-  inventory: { installed, catalog },
+  inventory: { installed, catalog, refresh },
   actions: { signIn, signOut, signInAddress, setSignInAddress, setEnabled, remove, setPluginEnabled },
   manualTest: { test, testing },
   onManagePlugins,
@@ -97,8 +99,12 @@ export function ConnectorContent({
       />
     );
   }
+  const lookup = installed?.servers.find(isLookupRow);
   return (
     <InstalledView
+      builtin={
+        lookup && <LookupConnector client={client} state={lookup.builtin_state ?? "unavailable"} serverMode={serverMode} onChanged={refresh} />
+      }
       installed={installed}
       serverMode={serverMode}
       query={query}

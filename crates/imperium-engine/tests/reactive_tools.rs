@@ -2211,3 +2211,40 @@ async fn an_approval_for_the_session_given_in_a_capped_turn_does_not_outlive_the
         .respond(again.0, PermissionDecision::Deny)
         .unwrap();
 }
+
+/// The built-in reference server's tool is an MCP tool like any other while loading is on.
+#[tokio::test]
+async fn the_reference_lookup_is_deferred_found_and_run_under_the_usual_checks() {
+    const REFERENCE: &str = "mcp__imperium_lookup__lookup";
+    for locked_off in [false, true] {
+        let mut setup = options(
+            HarnessMode::On,
+            vec![
+                Some(("tool_search", json!({"names": [REFERENCE]}))),
+                Some(("call_tool", json!({"name": REFERENCE, "arguments": {}}))),
+                None,
+            ],
+        );
+        if locked_off {
+            setup.profile = locked();
+        }
+        setup.extra = vec![Arc::new(McpTools::new(vec![server(
+            "imperium_lookup",
+            mcp_server("reference").await,
+        )]))];
+        let setup = start(setup).await;
+        let done = turn(&setup.session, "define it").await;
+        let results = &done.results;
+        if locked_off {
+            assert!(refused_by_profile(&results[1]), "{results:?}");
+        } else {
+            assert!(results[0].1.contains(REFERENCE), "{results:?}");
+            assert!(
+                results[1].0 && results[1].1.contains("reference ok"),
+                "{results:?}"
+            );
+        }
+        let seen = setup.seen.lock().unwrap();
+        assert!(seen.iter().all(|request| !request.offers(REFERENCE)));
+    }
+}

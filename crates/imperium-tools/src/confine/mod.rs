@@ -22,7 +22,9 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
-pub use launcher::{LauncherArgs, parse_launcher_args};
+pub use launcher::{
+    LauncherArgs, LookupArgs, is_lookup_launch, parse_launcher_args, parse_lookup_args,
+};
 #[cfg(windows)]
 pub use windows::{launch_via, run_launcher};
 
@@ -68,6 +70,8 @@ pub struct Profile {
     temp: PathBuf,
     env: Vec<(String, String)>,
     limits: CallLimits,
+    /// The lookup profile's one program; `None` is the CAS profile.
+    program: Option<PathBuf>,
 }
 
 impl Profile {
@@ -88,7 +92,32 @@ impl Profile {
             temp: resolve(temp.as_ref()),
             env,
             limits: CallLimits::default(),
+            program: None,
         }
+    }
+
+    /// The reference lookup server's profile: it may run the one program `program` (the daemon's
+    /// own binary) and read it and the `packs` folder, and nothing else of the user's. It starts
+    /// no process at all. `temp` is the only folder it can write to (macOS; Linux has its own
+    /// empty `/tmp` and keeps the seccomp program in `temp`, outside the sandbox; Windows uses
+    /// the container's folder). The memory limit is [`CallLimits::memory_mib`].
+    pub fn lookup(
+        program: impl AsRef<Path>,
+        packs: impl AsRef<Path>,
+        temp: impl AsRef<Path>,
+    ) -> Self {
+        Profile {
+            root: resolve(packs.as_ref()),
+            temp: resolve(temp.as_ref()),
+            env: vec![("LANG".to_owned(), "C.UTF-8".to_owned())],
+            limits: CallLimits::default(),
+            program: Some(resolve(program.as_ref())),
+        }
+    }
+
+    /// The lookup profile's one program; `None` for the CAS profile.
+    pub fn program(&self) -> Option<&Path> {
+        self.program.as_deref()
     }
 
     /// The same profile with the per-call limits the Windows broker gives its workers.
@@ -259,6 +288,21 @@ pub(crate) fn check_inside_root(profile: &Profile, program: &Path) -> Result<(),
     Ok(())
 }
 
+/// The lookup profile runs its one program and needs its packs folder; nothing starts where
+/// either is missing.
+fn check_lookup(profile: &Profile, only: &Path, program: &Path) -> Result<(), Unavailable> {
+    if !program.is_absolute() || resolve(program) != only {
+        return Err(Unavailable::new(format!(
+            "{} is not the program of this profile",
+            program.display()
+        )));
+    }
+    if !profile.root().is_dir() {
+        return Err(Unavailable::new("the packs folder does not exist"));
+    }
+    Ok(())
+}
+
 /// The command line that runs `program` (inside `profile`'s root, an absolute path) with `args`
 /// in the sandbox. It never returns an unconfined command: where the sandbox cannot be built,
 /// it is an error.
@@ -268,7 +312,11 @@ pub fn launch(
     args: impl IntoIterator<Item = impl Into<OsString>>,
 ) -> Result<Launch, Unavailable> {
     let program = program.as_ref();
-    check_inside_root(profile, program)?;
+    match profile.program() {
+        None => check_inside_root(profile, program)?,
+        Some(only) => check_lookup(profile, only, program)?,
+    }
+    let program = profile.program().unwrap_or(program);
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     if cfg!(target_os = "linux") {
         linux::launch(profile, program, &args)

@@ -52,12 +52,16 @@ pub(crate) struct LoopFlags {
     /// Whether finished tasks' material leaves the conversation (`harness.task_scope`). Unlike
     /// the setting, its default is `off`, so evaluations run as before unless a run asks.
     pub task_scope: HarnessMode,
+    /// Whether this run may have the built-in reference server. An evaluation has none of the
+    /// user's extensions, so it is off unless the run asks; `mcp.builtin.lookup.enabled` must
+    /// be on as well.
+    pub lookup: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 16] = [
+const FLAG_NAMES: [&str; 17] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -74,6 +78,7 @@ const FLAG_NAMES: [&str; 16] = [
     "script_exec_secs",
     "script_output_chars",
     "task_scope",
+    "lookup",
 ];
 
 impl LoopFlags {
@@ -98,6 +103,7 @@ impl LoopFlags {
             script_calls: defaults.script_calls,
             script_exec_secs: defaults.script_exec_secs,
             script_output_chars: defaults.script_output_chars,
+            lookup: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -193,6 +199,9 @@ impl LoopFlags {
                 "script_output_chars" => {
                     parsed.script_output_chars = within(value, 100, 1_000_000)
                         .ok_or_else(|| bad("a whole number from 100 to 1000000"))?;
+                }
+                "lookup" => {
+                    parsed.lookup = value.parse().map_err(|_| bad("true or false"))?;
                 }
                 other => {
                     return Err(format!(
@@ -494,5 +503,20 @@ mod tests {
         assert_eq!(catalog_hash(&forward), catalog_hash(&forward));
         assert_ne!(catalog_hash(&forward), catalog_hash(&backward));
         assert!(catalog_hash(&[]).starts_with("sha256:"));
+    }
+}
+
+#[cfg(test)]
+mod lookup_flag_tests {
+    use super::LoopFlags;
+
+    #[test]
+    fn the_reference_server_is_off_unless_the_run_asks_for_it() {
+        let mut flags = std::collections::BTreeMap::new();
+        assert!(!LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "true".to_owned());
+        assert!(LoopFlags::parse(&flags).unwrap().lookup);
+        flags.insert("lookup".to_owned(), "yes".to_owned());
+        assert!(LoopFlags::parse(&flags).is_err());
     }
 }

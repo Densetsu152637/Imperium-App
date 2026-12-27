@@ -3887,3 +3887,29 @@ named by its exact full text and must be unique in its file; the model never sen
   that may not read the files). Imports, indentation and references are not changed.
 - It works through a remote runtime, and is not a core tool, so tool loading defers it.
 
+
+## The `lookup` confinement profile
+
+A second fixed profile beside the CAS one, for the reference lookup server. It runs one program,
+the daemon's own binary, which may read itself and the packs folder. It starts no other process
+and has no network, no home folder and none of the launcher's environment. Where the sandbox
+cannot be built the launch is refused with the reason; nothing runs unconfined.
+
+- Linux: bubblewrap as for CAS, plus a seccomp filter refusing `fork`, `vfork` and every `clone`
+  that does not make a thread (`clone3` answers `ENOSYS`).
+- macOS: the Seatbelt profile without `process-fork`, allowing `process-exec` of that binary only.
+- Windows: `imperium-core confine --profile lookup` runs it in the AppContainer
+  `Imperium.Lookup` with the inherited standard streams, no broker and no workers, in a job
+  limited to one process.
+
+## Lookup pack store
+
+The offline reference packs live on the daemon's computer in `<data>/lookup/packs/<pack>/<version>/`, each with its licence file. The lock file `packs/lookup.lock` is compiled into the daemon and is the only source of addresses, sizes and hashes. `lookup.install` and `lookup.remove` are the user's own calls (CLI: `imperium lookup`); the daemon fetches nothing by itself, and a headless run only with `--fetch-lookup-packs`.
+
+A download is HTTPS only, to the lock's host or a listed redirect host, capped at the pinned size, resumed with a range request after an interruption, and moved into place only when pack and licence have their pinned SHA-256. Pending entries and share-alike entries without `licence_cleared` are not installable. A non-core pack needs its licence accepted. A removed core pack is not fetched again unless named. The packs may use 1500 MB.
+
+The daemon records each pack's hash, size, modification time and last full hash in `<data>/lookup/state.json`; the reference server is told to check the hash when size or time differ, after an update and after seven days.
+
+### The built-in reference server
+
+`imperium_lookup` is not an `[mcp.servers]` entry. With `mcp.builtin.lookup.enabled` (off by default) the daemon adds it to a session's servers: its own program, under the lookup confinement and in a `lookup` cap unit. If no pack is installed, or confinement or a cap unit is unavailable, the session starts without it and one notice says why. Only installed core packs are served. The daemon hashes a pack itself when its size or time changed, after an update and after seven days, and leaves a changed one out. `mcp.list` shows it as built in with its state. The name is refused from user, environment and project configuration and from plugins.

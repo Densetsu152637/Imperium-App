@@ -181,6 +181,7 @@ mod files;
 mod harnesses;
 mod lang;
 mod local_search;
+mod lookup;
 mod memory;
 mod models;
 mod pets;
@@ -646,6 +647,9 @@ impl Connection {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_local_search(&mut c) {
+            return outcome;
+        }
+        if let Some(outcome) = self.dispatch_lookup(&mut c) {
             return outcome;
         }
         if let Some(outcome) = self.dispatch_cas(&mut c) {
@@ -3800,7 +3804,7 @@ mod tests {
             .iter()
             .map(|server| server["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["remote", "slack"]);
+        assert_eq!(names, ["remote", "slack", "imperium_lookup"]);
         assert_eq!(listed["servers"][0]["config"]["enabled"], false);
         let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
         assert!(text.contains("enabled = false"), "{text}");

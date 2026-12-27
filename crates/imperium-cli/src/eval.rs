@@ -33,6 +33,7 @@ use imperium_protocol::methods::{
     SessionEvalResult, SessionEvalResultParams, SessionPromptPreview, SessionSend,
     SessionSendParams,
 };
+use imperium_protocol::methods::{LookupInstall, LookupInstallParams};
 use imperium_protocol::session::{
     AgentEvent, Plan, ROOT_AGENT, SESSION_EVENT, SessionEvent, SessionEventParams,
 };
@@ -98,6 +99,10 @@ pub const FLAGS: &[(&str, &str)] = &[
     (
         "parallel_reads",
         "0 to 8: most read-only calls of one step run at once, results in call order (default 0)",
+    ),
+    (
+        "lookup",
+        "true or false: offer the built-in reference server when `mcp.builtin.lookup.enabled` is on (default false)",
     ),
     (
         "ratio.steps",
@@ -439,9 +444,6 @@ pub struct Outcome {
 /// Runs the command in the daemon `client` is connected to: one task, or the prompt printout.
 pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> {
     let printing = args.print_prompt;
-    if args.fetch_lookup_packs {
-        anyhow::bail!("--fetch-lookup-packs is not available in this build");
-    }
     if args.suite.is_some() && args.escalation.is_some() {
         anyhow::bail!("--escalation does not apply to --suite");
     }
@@ -487,6 +489,13 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         }
         None => None,
     };
+    // The only time a headless run downloads: the user asked for it with the flag.
+    if args.fetch_lookup_packs && !printing {
+        client
+            .call::<LookupInstall>(LookupInstallParams::default())
+            .await
+            .context("could not fetch the lookup packs")?;
+    }
     let params = SessionEvalCreateParams {
         environment_id: None,
         project_dir,

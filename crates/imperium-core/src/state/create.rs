@@ -1340,6 +1340,10 @@ impl DaemonState {
             crate::mcp::session_servers(&held, project_dir_path, |name| self.secrets.load(name))
         };
         notices.extend(mcp_notices);
+        // An evaluation gets the reference server only when its own `lookup` flag asks.
+        if eval.as_ref().is_none_or(|eval| eval.flags.lookup) {
+            crate::lookup_server::add(self.paths.data_dir(), &mcp_settings, &mut mcp, &mut notices);
+        }
         // Plugins' servers are not among `mcp`: they start when an agent activates the plugin.
         // An evaluation has none of the user's extensions, only the skills of its
         // `--plugin-dir` folders (none when it names no folder).

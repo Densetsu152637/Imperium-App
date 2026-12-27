@@ -690,3 +690,101 @@ fn a_resumed_agent_appends_its_loaded_tools_in_the_order_first_loaded() {
     let names = replay_appended(&history, "a", |name| name != "gone");
     assert_eq!(names, ["update_plan", "web_fetch"]);
 }
+
+const LOOKUP: &str = "mcp__imperium_lookup__lookup";
+
+/// The engine's built-in deferred tools, then the reference server's `lookup` with its real
+/// description. `lookup` is last, so it loses every tie.
+fn recall_universe() -> Vec<ToolSpec> {
+    use crate::agent::specs;
+    let mut tools: Vec<ToolSpec> = imperium_protocol::tools::all()
+        .into_iter()
+        .map(specs::tool_spec)
+        .filter(|spec| spec.name != TOOL_SEARCH && spec.name != CALL_TOOL)
+        .collect();
+    tools.extend([
+        specs::start_session_spec(),
+        specs::memory_search_spec(),
+        specs::memory_read_spec(),
+        specs::memory_remember_spec(),
+        specs::memory_edit_spec(),
+        specs::memory_forget_spec(),
+    ]);
+    tools.push(spec(
+        LOOKUP,
+        &imperium_lookup::tool_description("wordnet, python"),
+    ));
+    tools
+}
+
+fn finds_lookup(specs: &[ToolSpec], query: &str) -> bool {
+    let found = search(specs, &deferred_indices(specs), query, &[]);
+    found.shown.iter().take(3).any(|name| name == LOOKUP)
+}
+
+#[test]
+fn a_search_for_a_reference_need_finds_the_lookup_tool() {
+    let needs = [
+        "look up a word",
+        "dictionary definition",
+        "what does a word mean",
+        "meaning of an unfamiliar word",
+        "find synonyms",
+        "another word with the same meaning",
+        "check the spelling of a word",
+        "how is this word spelled",
+        "plural of a noun",
+        "past tense of a verb",
+        "inflections of a word",
+        "define a term",
+        "function signature",
+        "signature of a standard library function",
+        "what parameters does this function take",
+        "return type of a method",
+        "documentation of a class",
+        "docs for a module",
+        "offline API reference",
+        "look up an API name",
+        "check a method name before using it",
+        "reference documentation for a type",
+        "which arguments does a library function accept",
+        "thesaurus",
+        "word meanings offline",
+        "verify a signature instead of guessing",
+        "definition of a programming language type",
+        "offline dictionary",
+        "reference packs",
+        "library method documentation",
+    ];
+    assert_eq!(needs.len(), 30);
+    let specs = recall_universe();
+    let missed: Vec<&str> = needs
+        .into_iter()
+        .filter(|need| !finds_lookup(&specs, need))
+        .collect();
+    assert!(missed.len() <= 3, "missed: {missed:?}");
+}
+
+#[test]
+fn an_unrelated_search_does_not_put_the_lookup_tool_in_the_first_three() {
+    let specs = recall_universe();
+    for query in [
+        "spawn a subagent",
+        "search the web for news",
+        "fetch a web page",
+        "remember a fact for later",
+        "update the plan",
+        "ask the user a question",
+        "list the models I can delegate to",
+        "install a plugin",
+        "search earlier sessions",
+        "wait for background tasks to finish",
+        "send a message to a running subagent",
+        "delete a saved memory",
+        "start a new session",
+        "run a harness",
+        "split a large artefact into chunks",
+    ] {
+        assert!(!finds_lookup(&specs, query), "{query}");
+    }
+}

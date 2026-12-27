@@ -33,3 +33,12 @@ fn values_outside_what_is_offered_are_refused() {
     let error = load("[media.image]\nbackend = 'sidecar'").unwrap_err();
     assert!(error.contains("openai or comfyui"), "{error}");
 }
+
+#[test]
+fn an_explicit_lookup_value_outlives_the_default() {
+    // One of the two differs from the compiled default, whichever way that is set.
+    for value in [false, true] {
+        let settings = load(&format!("[mcp.builtin.lookup]\nenabled = {value}")).unwrap();
+        assert_eq!(settings.mcp.builtin.lookup.enabled, value);
+    }
+}
