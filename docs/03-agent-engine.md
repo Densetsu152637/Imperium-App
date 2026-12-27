@@ -2557,6 +2557,19 @@ evaluation session never has them, and neither does a subagent.
   `Unsupported`: at the pinned release Ratio gives a host no way to build the harness value
   `meta.harness` returns.
 
+## Reviewing candidates (implemented in part)
+
+`harnesses.candidates` lists the candidates of an environment (`imperium harness candidates`),
+and `harnesses.evidence` shows one candidate's proposal and its newest evaluation
+(`imperium harness evidence <id>`). Both are the user's own calls: what a model wrote about its
+change is untrusted plain text. A candidate's id is the name of its stored file. The evidence
+has a digest only while the suite pinned for the package is the one it was measured with.
+
+`harnesses.evaluate` (`imperium harness evaluate <id>`) checks that the candidate and its pinned
+suite exist and then starts nothing: no harness turn can load a candidate yet, so no case can be
+run against it. `harnesses.evaluate_cancel` refuses, since nothing runs. `meta.evaluate` is not
+served either.
+
 ## Running evals through the harness (implemented)
 
 `imperium run` runs one task through the real agent loop, against any OpenAI-compatible

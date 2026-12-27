@@ -12,6 +12,7 @@ pub mod evaluation;
 mod ratio;
 mod record;
 mod replay;
+pub(crate) mod review;
 pub mod suite;
 mod throwaway;
 pub(crate) mod variant;

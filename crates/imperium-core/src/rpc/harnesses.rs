@@ -1,16 +1,19 @@
 use super::*;
 
+use crate::eval::review;
 use imperium_protocol::methods::{
-    HarnessSuiteImport, HarnessSuiteImportParams, HarnessSuites, HarnessSuitesParams,
-    HarnessSuitesResult, HarnessesCheck, HarnessesCheckParams, HarnessesList, HarnessesListParams,
-    HarnessesReplay, HarnessesReplayParams, HarnessesSource, HarnessesSourceParams,
+    HarnessCandidates, HarnessCandidatesParams, HarnessCandidatesResult, HarnessEvaluate,
+    HarnessEvaluateCancel, HarnessEvidence, HarnessSuiteImport, HarnessSuiteImportParams,
+    HarnessSuites, HarnessSuitesParams, HarnessSuitesResult, HarnessesCheck, HarnessesCheckParams,
+    HarnessesList, HarnessesListParams, HarnessesReplay, HarnessesReplayParams, HarnessesSource,
+    HarnessesSourceParams,
 };
 use imperium_protocol::session::{ScopePin, ScopePinParams, ScopePinResult, ScopeUnpin};
 
 impl Connection {
     /// The `harnesses` methods (RatioHost stage 4), and `scope.pin` and `scope.unpin`, which say
     /// what the task scopes of `[harness]` leave in a conversation: `None` for a method of another
-    /// group. The `harnesses` methods are read-only: none installs, edits or deletes a package,
+    /// group. No `harnesses` method installs, edits or deletes a package,
     /// and the only turn one runs is a recorded one, from its tape with no live effect. Listing
     /// and checking are open
     /// as `agent_files.list` is; a package's source is the user's own files, so reading it is
@@ -82,6 +85,45 @@ impl Connection {
                         .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
                 })
             }
+            HarnessCandidates::NAME => {
+                call::<HarnessCandidates>(c.params.take(), |p: HarnessCandidatesParams| {
+                    // What a model wrote about its own change is for the user to read.
+                    self.user_only("see the harness candidates")?;
+                    Ok(HarnessCandidatesResult {
+                        candidates: review::candidates(
+                            self.state.paths(),
+                            p.environment_id.as_deref(),
+                        ),
+                    })
+                })
+            }
+            HarnessEvidence::NAME => call::<HarnessEvidence>(c.params.take(), |p| {
+                self.user_only("see a candidate's evidence")?;
+                review::evidence(
+                    self.state.paths(),
+                    self.state.secrets().as_ref(),
+                    p.environment_id.as_deref(),
+                    &p.candidate,
+                )
+                .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+            }),
+            HarnessEvaluate::NAME => call::<HarnessEvaluate>(c.params.take(), |p| {
+                self.user_only("evaluate a harness candidate")?;
+                review::start(
+                    self.state.paths(),
+                    self.state.secrets().as_ref(),
+                    p.environment_id.as_deref(),
+                    &p.candidate,
+                )
+                .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))
+            }),
+            HarnessEvaluateCancel::NAME => call::<HarnessEvaluateCancel>(c.params.take(), |_| {
+                self.user_only("cancel an evaluation")?;
+                Err(ErrorObject::new(
+                    codes::INVALID_PARAMS,
+                    "no evaluation is running",
+                ))
+            }),
             ScopePin::NAME => call::<ScopePin>(c.params.take(), |p| self.pin_scope(&p, true)),
             ScopeUnpin::NAME => call::<ScopeUnpin>(c.params.take(), |p| self.pin_scope(&p, false)),
             _ => return None,
