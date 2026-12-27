@@ -26,8 +26,8 @@ impl DaemonState {
     }
 
     /// Runs the suite of the evaluation `prepared` in the background.
-    pub(crate) fn start_suite(&self, prepared: Arc<Prepared>, files: crate::eval::suite::Files) {
-        crate::eval::suite::start(prepared, files, self.paths.config_dir().to_path_buf());
+    pub(crate) fn start_suite(&self, prepared: Arc<Prepared>, files: crate::eval::scored_suite::Files) {
+        crate::eval::scored_suite::start(prepared, files, self.paths.config_dir().to_path_buf());
     }
 
     /// Forgets what the evaluation session `id` recorded, and deletes the environment the run

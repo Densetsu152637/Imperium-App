@@ -1247,7 +1247,7 @@ impl Connection {
     fn suite_files(
         &self,
         params: &mut SessionEvalCreateParams,
-    ) -> Result<Option<crate::eval::suite::Files>, ErrorObject> {
+    ) -> Result<Option<crate::eval::scored_suite::Files>, ErrorObject> {
         if suite_fields_unset(params) {
             return Ok(None);
         }
@@ -1264,7 +1264,7 @@ impl Connection {
         if params.options.replay.is_some() || params.options.ratio_tape.is_some() {
             return Err(invalid("a suite run takes no replay or tape option".into()));
         }
-        crate::eval::suite::Files::load(
+        crate::eval::scored_suite::Files::load(
             suite,
             params.baseline.as_deref(),
             params.keep_tapes.as_deref(),

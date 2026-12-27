@@ -12,7 +12,7 @@ mod ratio;
 mod record;
 mod replay;
 mod task_scope;
-pub(crate) mod suite;
+pub(crate) mod scored_suite;
 mod throwaway;
 pub(crate) mod variant;
 mod workflow;
@@ -79,7 +79,7 @@ pub(crate) struct EvalRun {
     /// What the harness's requests carried that is labelled secret.
     secrets: Mutex<Secrets>,
     /// A `--suite` run's state.
-    pub(crate) suite: suite::Slot,
+    pub(crate) suite: scored_suite::Slot,
 }
 
 /// A run's Ratio harness and its last turn.
@@ -486,7 +486,7 @@ impl Prepared {
                 harness: Mutex::new(None),
                 subagent_harness: Mutex::new(None),
                 secrets: Mutex::default(),
-                suite: suite::Slot::default(),
+                suite: scored_suite::Slot::default(),
             }),
             model,
             extra_body,
@@ -1283,7 +1283,7 @@ mod tests {
             harness: Mutex::default(),
             subagent_harness: Mutex::default(),
             secrets: Mutex::default(),
-            suite: suite::Slot::default(),
+            suite: scored_suite::Slot::default(),
         }
     }
 
