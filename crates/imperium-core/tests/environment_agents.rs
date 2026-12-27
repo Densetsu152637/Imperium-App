@@ -1837,6 +1837,32 @@ async fn pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none() 
 }
 
 #[tokio::test]
+async fn deleting_an_agent_stops_the_sessions_it_started() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let gate: Gate = Arc::new(tokio::sync::watch::channel(false).0);
+    let url = fake_model_gated(Arc::clone(&log), Arc::clone(&gate)).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let (_, which, session) = one_agent(&mut connection, &id);
+    say(&state, &session, "please start a session now").await;
+    until("the started session asks the model", || {
+        asked(&log, "slow job") > 0
+    })
+    .await;
+    let started = state
+        .sessions()
+        .into_iter()
+        .find(|other| other.id() != session)
+        .expect("the started session");
+
+    call(&mut connection, "environments.agent_delete", which);
+    assert!(started.is_stopped());
+}
+
+#[tokio::test]
 async fn a_fresh_conversation_keeps_the_agent_and_archives_what_was_said() {
     let home = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
@@ -1848,6 +1874,14 @@ async fn a_fresh_conversation_keeps_the_agent_and_archives_what_was_said() {
     say(&state, &old, "the old plan").await;
     call(&mut connection, "environments.agent_pause", which.clone());
     call(&mut connection, "environments.agent_resume", which.clone());
+
+    // The agent was blocked: nothing more fitted its conversation.
+    let saved = state
+        .data_dir()
+        .join("agents")
+        .join(agent["id"].as_str().unwrap())
+        .join("state.json");
+    std::fs::write(&saved, r#"{"blocked":true}"#).unwrap();
 
     let mut params = which.clone();
     params["clear_notes"] = json!(true);
@@ -1882,6 +1916,11 @@ async fn a_fresh_conversation_keeps_the_agent_and_archives_what_was_said() {
             .iter()
             .any(|entry| entry["kind"] == "conversation_archived" && entry["session_id"] == old),
         "{activity}"
+    );
+    assert!(
+        !std::fs::read_to_string(&saved)
+            .unwrap_or_default()
+            .contains(r#""blocked":true"#)
     );
     say(&state, &new, "a new start").await;
     let requests = log.lock().unwrap();
