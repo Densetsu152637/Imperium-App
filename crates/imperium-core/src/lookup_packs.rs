@@ -517,14 +517,14 @@ impl Installer<'_> {
                     if start != 0 && start != have {
                         return Err(Stop::Refuse("the server answered another range".into()));
                     }
-                    let mut out = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(file)
-                        .map_err(local)?;
+                    // Windows refuses to shorten a file that was opened for appending.
+                    let mut options = OpenOptions::new();
                     if start == 0 {
-                        out.set_len(0).map_err(local)?;
+                        options.write(true).truncate(true);
+                    } else {
+                        options.append(true);
                     }
+                    let mut out = options.create(true).open(file).map_err(local)?;
                     let written = copy(&mut *reader, &mut out, start, cap)?;
                     return match exact {
                         Some(size) if written < size => {
