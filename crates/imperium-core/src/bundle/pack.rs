@@ -307,22 +307,25 @@ fn examine(
         run(command(top).args(["rev-list", "--parents", "-n", "1", commit])).map_err(unreadable)?;
     let prerequisite = text(&parents).split_whitespace().nth(1).map(str::to_string);
 
-    let mut paths = HashMap::new();
     let tree = run(command(top).args(["ls-tree", "-r", "-t", "-z", "--full-tree", commit]))
         .map_err(unreadable)?;
-    let mut files = Vec::new();
+    // Every entry: two files may hold the same object.
+    let mut entries: Vec<(String, &[u8], bool)> = Vec::new();
     for record in tree.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
             return Err(Refusal::of("its files could not be listed"));
         };
         let (meta, path) = (&record[..tab], &record[tab + 1..]);
-        let id = String::from_utf8_lossy(meta)
-            .split(' ')
-            .nth(2)
-            .unwrap_or_default()
-            .to_string();
-        paths.insert(id, path.to_vec());
+        let meta = String::from_utf8_lossy(meta);
+        let mut parts = meta.split(' ').skip(1);
+        let file = parts.next() == Some("blob");
+        let id = parts.next().unwrap_or_default().to_string();
+        entries.push((id, path, file));
     }
+    let paths: HashMap<&str, &[u8]> = entries
+        .iter()
+        .map(|(id, path, _)| (id.as_str(), *path))
+        .collect();
 
     let mut objects = command(top);
     objects.args(["rev-list", "--objects", commit]);
@@ -336,9 +339,10 @@ fn examine(
         .collect();
 
     // A tree's names are part of the pack even when the file's blob is not.
-    let mut named: Vec<&[u8]> = paths.values().map(Vec::as_slice).collect();
-    named.sort_unstable();
-    if named.iter().any(|path| scan.text_holds_secret(path)) {
+    if entries
+        .iter()
+        .any(|(_, path, _)| scan.text_holds_secret(path))
+    {
         return Err(Refusal::of("a file's name holds a secret, or is not text"));
     }
 
@@ -348,9 +352,6 @@ fn examine(
         let file = paths
             .get(id)
             .map(|p| String::from_utf8_lossy(p).into_owned());
-        if kind == "blob" {
-            files.extend(file.clone());
-        }
         let found = match kind {
             "tree" => false,
             "blob"
@@ -386,6 +387,12 @@ fn examine(
             binary: true,
         });
     }
+    let added: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut files: Vec<String> = entries
+        .iter()
+        .filter(|(id, _, file)| *file && added.contains(id.as_str()))
+        .map(|(_, path, _)| String::from_utf8_lossy(path).into_owned())
+        .collect();
     files.sort();
     Ok((prerequisite, files))
 }
