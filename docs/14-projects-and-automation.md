@@ -2129,3 +2129,15 @@ The priority never changes a turn's permission mode.
 On local models unattended turns run one model at a time, oldest first; turns on the loaded
 model run side by side while it has free slots. A turn keeps its place until it ends. Turns on
 hosted models do not wait.
+
+## Scheduled workflows
+
+A stored task runs either a prompt or a `workflow` (`name`, `args`, `max_agents`, `hosted_strong`),
+never both, and takes no profile with a workflow. The run is a `workflow` session under the task's
+permission mode, allow rules, folders and unattended limits, held by the same watch as a prompt run,
+so pause-all and stop end the whole run. Its caps are the lower of the task's budget and the workflow
+defaults. Hosted `strong` is used only when the approved task turns it on. The daemon records the
+package's hash on the task: a package that changed or is missing starts nothing, ends the approval
+and asks again. The run history keeps the session id and end state. `tasks.json` is version 2;
+version 1 files load unchanged. Scheduled runs are not journalled for resume.
+`[[schedules]]` entries of the configuration cannot run a workflow yet.

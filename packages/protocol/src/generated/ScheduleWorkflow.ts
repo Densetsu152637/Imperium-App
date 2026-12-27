@@ -3,4 +3,16 @@
 /**
  * The workflow a schedule of action `workflow` runs.
  */
-export type ScheduleWorkflow = { name: string, args?: unknown, };
+export type ScheduleWorkflow = { name: string, args?: unknown, 
+/**
+ * Most agents a run may start; a value only narrows the default.
+ */
+max_agents?: number, 
+/**
+ * Let `strong` calls use a hosted model; approved with the rest of the task.
+ */
+hosted_strong?: boolean, 
+/**
+ * The package approved, set by the daemon; a client's value is replaced.
+ */
+package_hash?: string, };

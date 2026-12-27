@@ -18,6 +18,9 @@ use super::*;
 use crate::DaemonState;
 use crate::workflow_runs::{Pending, Record, journal};
 
+/// What holds a scheduled run's session before its first turn, or why it must not start.
+pub(crate) type Hold<'a> = &'a mut dyn FnMut(&Arc<Session>) -> Result<(), String>;
+
 /// A stated cap only narrows the default.
 fn limits(asked: Option<WorkflowLimits>) -> WorkflowLimits {
     let asked = asked.unwrap_or_default();
@@ -179,6 +182,27 @@ impl DaemonState {
         params: WorkflowsRunParams,
         parent: Option<Arc<Session>>,
     ) -> Result<String, ErrorObject> {
+        self.start_run(params, parent, None)
+    }
+
+    /// Starts a schedule's run: under the task's session options, held by `hold` before its
+    /// first turn. It is not journalled, since a resume would not have the schedule's limits.
+    pub(crate) fn start_scheduled_workflow(
+        self: &Arc<Self>,
+        params: WorkflowsRunParams,
+        options: SessionOptions,
+        model: Option<String>,
+        hold: Hold<'_>,
+    ) -> Result<String, ErrorObject> {
+        self.start_run(params, None, Some((options, model, hold)))
+    }
+
+    fn start_run(
+        self: &Arc<Self>,
+        params: WorkflowsRunParams,
+        parent: Option<Arc<Session>>,
+        scheduled: Option<(SessionOptions, Option<String>, Hold<'_>)>,
+    ) -> Result<String, ErrorObject> {
         if !self.settings().ratio.enabled {
             return Err(invalid_params(
                 "`ratio.enabled` is off: set `[ratio] enabled = true` in your own config.toml to \
@@ -241,7 +265,12 @@ impl DaemonState {
             )
         });
         let (background, unattended, capped, schedule) = starter.unwrap_or_default();
-        let options = SessionOptions {
+        let (scheduled, model, hold) = match scheduled {
+            Some((options, model, hold)) => (Some(options), model, Some(hold)),
+            None => (None, None, None),
+        };
+        let journalled = scheduled.is_none();
+        let mut options = SessionOptions {
             harness: Some(params.workflow.clone()),
             kind: Some(WORKFLOW_SESSION_KIND.to_owned()),
             background,
@@ -251,11 +280,18 @@ impl DaemonState {
             read_only,
             ..SessionOptions::default()
         };
+        if let Some(scheduled) = scheduled {
+            options = SessionOptions {
+                harness: options.harness,
+                kind: options.kind,
+                ..scheduled
+            };
+        }
         let package_hash = self
             .workflow_package_hash(&params.workflow, Some(&environment_id))
             .map_err(invalid_params)?;
         let (session, events) = self
-            .create_in_environment(&environment_id, None, options)
+            .create_in_environment(&environment_id, model.as_deref(), options)
             .map_err(|error| invalid_params(error.to_string()))?;
         let id = session.id().to_string();
         if let Some((parent, summary)) = &parent {
@@ -268,6 +304,12 @@ impl DaemonState {
                 ));
             }
             session.set_permission_mode(parent.permission_mode());
+        }
+        if let Some(hold) = hold
+            && let Err(why) = hold(&session)
+        {
+            let _ = self.archive(&id);
+            return Err(invalid_params(why));
         }
         let limits = limits(params.limits);
         // Weak: the session holds the guard, and the state holds the session.
@@ -295,7 +337,7 @@ impl DaemonState {
         let mut record = Record::new(&id, &params.workflow, limits.clone(), params.hosted_strong);
         record.parent = parent.as_ref().map(|(session, _)| session.id().to_string());
         // A run whose journal cannot be written still runs; it cannot be resumed.
-        if let Some(dir) = journal::dir(self.paths().data_dir(), &id) {
+        if let Some(dir) = journal::dir(self.paths().data_dir(), &id).filter(|_| journalled) {
             let header = journal::Header {
                 workflow: params.workflow.clone(),
                 package_hash,

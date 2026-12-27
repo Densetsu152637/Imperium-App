@@ -8,10 +8,11 @@ use imperium_api::PermissionMode;
 use imperium_automation::{
     Catchup, Cron, Timed, Trigger, catch_up, due_between, next_of, parse_duration, zone,
 };
+use imperium_engine::Session;
 use imperium_engine::scheduled::ScheduledRun;
 use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
-    ScheduleTrigger,
+    ScheduleTrigger, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
 use imperium_protocol::session::SessionEvent;
 
@@ -78,6 +79,9 @@ fn first_mark(task: &ScheduleTask, now: DateTime<Local>) -> DateTime<Local> {
         .min()
         .unwrap_or(now)
 }
+
+const PACKAGE_CHANGED: &str =
+    "the workflow package changed or was never approved; approve the schedule again";
 
 impl Scheduler {
     pub(super) fn reset_mark(&self, task: &ScheduleTask) {
@@ -165,7 +169,9 @@ impl Scheduler {
         let why = match gate::may_start(&task) {
             _ if self.paused() => Some("paused".to_string()),
             Err(reason) => Some(reason.to_string()),
-            Ok(()) => store::refusal(&task).map(str::to_string),
+            Ok(()) => store::refusal(&task)
+                .map(str::to_string)
+                .or_else(|| self.stale_package(daemon, &task)),
         };
         if let Some(why) = why {
             self.skip(daemon, id, "run_now", Local::now(), &why);
@@ -215,6 +221,25 @@ impl Scheduler {
         )
     }
 
+    /// Why a workflow task's package is not the one approved. The approval ends with it, and
+    /// is asked for again.
+    fn stale_package(
+        self: &Arc<Self>,
+        daemon: &Arc<DaemonState>,
+        task: &ScheduleTask,
+    ) -> Option<String> {
+        let workflow = task.workflow.as_ref()?;
+        let current = super::package_hash(daemon, &workflow.name, &task.environment);
+        if current.is_some() && current == workflow.package_hash {
+            return None;
+        }
+        if let Err(error) = self.tasks.pin(&task.id, current) {
+            tracing::warn!(schedule = %task.id, %error, "could not end the approval");
+        }
+        self.ask_approval(daemon, &task.id);
+        Some(PACKAGE_CHANGED.into())
+    }
+
     /// The session of one run. The task is read again and asked for again: it may have been
     /// changed while the run waited.
     pub(super) async fn run_task(
@@ -240,6 +265,13 @@ impl Scheduler {
         }
         if let Some(why) = store::refusal(&task) {
             return refused(why.into());
+        }
+        // It may have changed while the run waited.
+        if let Some(workflow) = &task.workflow {
+            let current = super::package_hash(daemon, &workflow.name, &task.environment);
+            if current.is_none() || current != workflow.package_hash {
+                return Outcome::new("failed", PACKAGE_CHANGED.into());
+            }
         }
         let permission = match task.permission {
             SchedulePermission::Default => PermissionMode::Default,
@@ -307,23 +339,83 @@ impl Scheduler {
             }),
             ..SessionOptions::default()
         };
-        let (session, events) =
-            match daemon.create_in_environment(&env.id, task.model.as_deref(), options) {
-                Ok(created) => created,
-                Err(error) => return Outcome::new("failed", truncate(&error.to_string())),
-            };
-        *lock(slot) = Some(Arc::clone(&session));
-        session.restrict_allows(&task.allow);
-        let session_id = session.id().to_string();
-        lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
         let budget = Arc::new(RunBudget::new(task.budget.tokens, task.budget.cost_usd));
-        lock(&self.spending).insert(session_id.clone(), Arc::clone(&budget));
-        if let Err(stop) = crate::budgets::check(daemon, session.id(), false) {
-            return Outcome::new("budget_exceeded", truncate(&stop.message));
-        }
-        if session.send(task.prompt.clone()).is_err() {
-            return Outcome::new("failed", "the session closed before it started".into());
-        }
+        // An `auto` run's gate, which every call of every agent of the session passes.
+        let gate = auto.then(|| {
+            Arc::new(ScheduledRun::new(
+                task.id.clone(),
+                run_id.to_string(),
+                measured,
+                Arc::clone(&self.calls) as _,
+            ))
+        });
+        // What holds every run's session before its first turn.
+        let mut hold = |session: &Arc<Session>| -> Result<(), Outcome> {
+            *lock(slot) = Some(Arc::clone(session));
+            session.restrict_allows(&task.allow);
+            if let Some(gate) = &gate {
+                session.set_scheduled(Arc::clone(gate));
+            }
+            let session_id = session.id().to_string();
+            lock(&self.log).change(run_id, |run| run.session_id = Some(session_id.clone()));
+            lock(&self.spending).insert(session_id, Arc::clone(&budget));
+            crate::budgets::check(daemon, session.id(), false)
+                .map_err(|stop| Outcome::new("budget_exceeded", truncate(&stop.message)))
+        };
+        let (session, events) = match &task.workflow {
+            Some(workflow) => {
+                let params = WorkflowsRunParams {
+                    workflow: workflow.name.clone(),
+                    args: workflow.args.clone(),
+                    environment_id: Some(env.id.clone()),
+                    hosted_strong: workflow.hosted_strong,
+                    // The lower of these and the defaults holds.
+                    limits: Some(WorkflowLimits {
+                        limit: None,
+                        max_agents: workflow.max_agents,
+                        budget_tokens: task.budget.tokens,
+                        wall_seconds: Some(task.budget.seconds.into()),
+                    }),
+                    ..WorkflowsRunParams::default()
+                };
+                let mut events = None;
+                let mut held = None;
+                let started = daemon.start_scheduled_workflow(
+                    params,
+                    options,
+                    task.model.clone(),
+                    &mut |s| {
+                        events = Some(s.subscribe());
+                        held = Some(Arc::clone(s));
+                        hold(s).map_err(|outcome| {
+                            let why = outcome.summary.clone();
+                            held = None;
+                            why
+                        })
+                    },
+                );
+                match (started, held, events) {
+                    (Ok(_), Some(session), Some(events)) => (session, events),
+                    (Err(error), ..) => return Outcome::new("failed", truncate(&error.message)),
+                    _ => return Outcome::new("failed", "the run did not start".into()),
+                }
+            }
+            None => {
+                let (session, events) =
+                    match daemon.create_in_environment(&env.id, task.model.as_deref(), options) {
+                        Ok(created) => created,
+                        Err(error) => return Outcome::new("failed", truncate(&error.to_string())),
+                    };
+                if let Err(outcome) = hold(&session) {
+                    return outcome;
+                }
+                if session.send(task.prompt.clone()).is_err() {
+                    return Outcome::new("failed", "the session closed before it started".into());
+                }
+                (session, events)
+            }
+        };
+        let session_id = session.id().to_string();
         let (mut tokens, mut cost) = (None, None);
         let pending = Pending::default();
         let limit = Duration::from_secs(task.budget.seconds.into());
@@ -377,6 +469,10 @@ impl Scheduler {
             _ => ended,
         };
         if ended.is_err() {
+            // The whole run: a workflow's agents end with it.
+            if task.workflow.is_some() {
+                daemon.end_workflow(&session, WorkflowStatus::Stopped);
+            }
             session.stop();
         }
         let stopped = |reason: &str| Outcome {
@@ -391,6 +487,14 @@ impl Scheduler {
             Err(Halt::TooManyDenials) => stopped(TOO_MANY_DENIALS),
             Err(Halt::AutoUnavailable) => unavailable(),
         };
+        let over = task.workflow.is_some()
+            && daemon
+                .workflow_runs
+                .run(&session_id, None)
+                .is_some_and(|run| run.status == WorkflowStatus::BudgetExceeded);
+        if over {
+            outcome = Outcome::new("budget_exceeded", outcome.summary);
+        }
         if budget.spent() && matches!(outcome.status, "completed" | "failed") {
             outcome = Outcome::new("budget_exceeded", outcome.summary);
         }

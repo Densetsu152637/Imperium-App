@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use imperium_api::permissions::PermissionMode;
+use imperium_api::PermissionMode;
 use imperium_engine::ratio::lang::tape::TAPE_VERSION;
 use imperium_protocol::methods::{WorkflowLimits, WorkflowStatus};
 use serde::{Deserialize, Serialize};

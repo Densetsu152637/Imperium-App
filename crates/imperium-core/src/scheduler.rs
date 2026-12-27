@@ -97,6 +97,22 @@ struct Outcome {
     cost: Option<f64>,
 }
 
+/// The hash of workflow `name` as environment `reference` sees it now; `None` when there is none.
+pub(crate) fn package_hash(daemon: &DaemonState, name: &str, reference: &str) -> Option<String> {
+    let environment = daemon.environments().find(reference).ok()?;
+    daemon
+        .workflow_package_hash(name, Some(&environment.id))
+        .ok()
+}
+
+/// Puts the package's hash on a given workflow, in place of whatever the client sent.
+fn pin_package(daemon: &DaemonState, fields: &mut ScheduleTaskFields, environment: Option<&str>) {
+    if let Some(workflow) = fields.workflow.as_mut() {
+        workflow.package_hash =
+            environment.and_then(|reference| package_hash(daemon, &workflow.name, reference));
+    }
+}
+
 impl Outcome {
     fn new(status: &'static str, summary: String) -> Self {
         Outcome {
@@ -372,9 +388,11 @@ impl Scheduler {
     pub(crate) fn create_task(
         self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
-        fields: ScheduleTaskFields,
+        mut fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
     ) -> Result<ScheduleTask, TaskError> {
+        let environment = fields.environment.clone();
+        pin_package(daemon, &mut fields, environment.as_deref());
         let task = self.tasks.create(daemon.environments(), fields, origin)?;
         self.reset_mark(&task);
         self.ask_approval(daemon, &task.id);
@@ -386,11 +404,16 @@ impl Scheduler {
         self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
         id: &str,
-        fields: ScheduleTaskFields,
+        mut fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
+        let environment = fields
+            .environment
+            .clone()
+            .or_else(|| self.tasks.get(id).map(|task| task.environment));
+        pin_package(daemon, &mut fields, environment.as_deref());
         let retimed = fields.triggers.is_some();
         let task = self
             .tasks
@@ -573,7 +596,17 @@ impl Scheduler {
                     ..gate::entry_task(&entry.settings)
                 }
             }
-            None => self.tasks.approve(id, hash)?,
+            None => {
+                // The package as it is now: one that changed since the user read the task
+                // changes its hash, and the approval is asked for again.
+                if let Some(task) = self.tasks.get(id)
+                    && let Some(workflow) = &task.workflow
+                {
+                    let current = package_hash(daemon, &workflow.name, &task.environment);
+                    self.tasks.pin(id, current)?;
+                }
+                self.tasks.approve(id, hash)?
+            }
         };
         self.withdraw_card(daemon, id, "the schedule was approved");
         Ok(task)

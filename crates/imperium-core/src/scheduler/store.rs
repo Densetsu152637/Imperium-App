@@ -22,7 +22,9 @@ use crate::environments::{Environments, narrowed_folder};
 
 /// The version of `tasks.json` this daemon reads and writes. A field that limits what a run may
 /// do needs a new one: an older daemon then sets the file aside instead of dropping the limit.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// The oldest version still read: version 1 tasks have no `workflow`.
+const OLDEST_VERSION: u32 = 1;
 
 const MAX_TASKS: usize = 500;
 const MAX_NAME_CHARS: usize = 100;
@@ -175,6 +177,20 @@ impl TaskStore {
         })
     }
 
+    /// Records the package a workflow task's package is now; a change ends the approval.
+    pub(super) fn pin(&self, id: &str, hash: Option<String>) -> Result<(), TaskError> {
+        self.change(|tasks| {
+            let stored = find(tasks, id)?;
+            if let Some(workflow) = stored.workflow.as_mut()
+                && workflow.package_hash != hash
+            {
+                workflow.package_hash = hash;
+                stored.approved_hash = None;
+            }
+            Ok(())
+        })
+    }
+
     /// Switches a task on or off. One that is switched on is checked again, since its
     /// environment or folders may have changed; switching off always works.
     pub(super) fn enable(
@@ -227,10 +243,10 @@ impl TaskStore {
 
 /// Why the daemon does not start `task`, when it cannot hold a run to what it says.
 pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
-    if task.workflow.is_some() {
-        Some("scheduled workflows are not built")
-    } else {
-        None
+    match &task.workflow {
+        Some(_) if task.profile.is_some() => Some("a workflow task takes no profile"),
+        Some(_) if !task.prompt.is_empty() => Some("a task runs a prompt or a workflow, not both"),
+        _ => None,
     }
 }
 
@@ -304,13 +320,13 @@ fn parse(text: &str) -> Result<Vec<ScheduleTask>, String> {
     }
     // The version first: another version's tasks need not have this one's shape.
     let Versioned { version } = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    if version != VERSION {
+    if !(OLDEST_VERSION..=VERSION).contains(&version) {
         return Err(format!(
             "it is version {version}, and this daemon reads version {VERSION}"
         ));
     }
     let file: File = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    debug_assert_eq!(file.version, VERSION);
+    debug_assert_eq!(file.version, version);
     let mut ids = std::collections::HashSet::new();
     match file.tasks.iter().find(|task| !ids.insert(&task.id)) {
         Some(twice) => Err(format!("the id {:?} is used twice", twice.id)),
@@ -426,13 +442,19 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
         Some(given) => Some(given.trim().to_string()).filter(|given| !given.is_empty()),
         None => stored,
     };
+    // A prompt and a workflow replace each other; giving both is refused by `checked`.
+    let (prompt, workflow) = match (fields.prompt, fields.workflow) {
+        (prompt, Some(workflow)) => (prompt.unwrap_or_default(), Some(workflow)),
+        (Some(prompt), None) if !prompt.trim().is_empty() => (prompt, None),
+        (prompt, None) => (prompt.unwrap_or(task.prompt), task.workflow),
+    };
     ScheduleTask {
         id: task.id,
         name: fields.name.unwrap_or(task.name),
         enabled: fields.enabled.unwrap_or(task.enabled),
         triggers: fields.triggers.unwrap_or(task.triggers),
         jitter: text(fields.jitter, task.jitter),
-        prompt: fields.prompt.unwrap_or(task.prompt),
+        prompt,
         environment: fields.environment.unwrap_or(task.environment),
         folders: fields.folders.unwrap_or(task.folders),
         profile: text(fields.profile, task.profile),
@@ -450,7 +472,7 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
         max_defer: text(fields.max_defer, task.max_defer),
         origin: task.origin,
         approved_hash: task.approved_hash,
-        workflow: None,
+        workflow,
     }
 }
 
@@ -458,7 +480,28 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
 /// cannot be stored. `permission` needs no check here: `full` is not one of its values.
 fn checked(mut task: ScheduleTask, environments: &Environments) -> Result<ScheduleTask, TaskError> {
     task.name = checked_name(&task.name)?;
-    checked_prompt(&task.prompt)?;
+    match &task.workflow {
+        Some(workflow) => {
+            if !task.prompt.trim().is_empty() {
+                return Err(invalid("a task runs a prompt or a workflow, not both"));
+            }
+            if task.profile.is_some() {
+                return Err(invalid("a workflow task takes no profile"));
+            }
+            checked_word("workflow", Some(&workflow.name))?;
+            if workflow.name.trim().is_empty() {
+                return Err(invalid("a scheduled workflow needs a name"));
+            }
+            if workflow
+                .args
+                .as_ref()
+                .is_some_and(|args| args.to_string().len() > MAX_PROMPT_CHARS)
+            {
+                return Err(invalid("the workflow's arguments are too long"));
+            }
+        }
+        None => checked_prompt(&task.prompt)?,
+    }
     checked_triggers(&task.triggers)?;
     checked_length("jitter", task.jitter.as_deref())?;
     checked_length("max_defer", task.max_defer.as_deref())?;
@@ -721,7 +764,7 @@ mod tests {
         let mut unsaid = good.clone();
         unsaid.as_object_mut().unwrap().remove("permission");
         for (file, reason) in [
-            (json!({"version": 2, "tasks": []}), "version 2"),
+            (json!({"version": 3, "tasks": []}), "version 3"),
             (json!({"tasks": []}), "version"),
             (json!({"version": 1, "tasks": [good, good]}), "used twice"),
             (json!({"version": 1, "tasks": [full]}), "full"),
@@ -806,5 +849,39 @@ mod tests {
             );
         }
         assert!(checked_triggers(&[]).is_err());
+    }
+
+    #[test]
+    fn version_1_loads_and_a_workflow_replaces_the_prompt_only() {
+        assert!(parse(r#"{"version": 1, "tasks": []}"#).unwrap().is_empty());
+        let mut task = blank("a".into(), ScheduleOrigin::User);
+        task.prompt = "Look.".into();
+        let workflow = imperium_protocol::methods::ScheduleWorkflow {
+            name: "std:x".into(),
+            args: None,
+            max_agents: None,
+            hosted_strong: false,
+            package_hash: Some("aa".into()),
+        };
+        let changed = merged(
+            task.clone(),
+            ScheduleTaskFields {
+                workflow: Some(workflow.clone()),
+                ..ScheduleTaskFields::default()
+            },
+        );
+        assert_eq!((changed.prompt.as_str(), refusal(&changed)), ("", None));
+        // The package approved is part of what was approved.
+        let mut other = changed.clone();
+        other.workflow = Some(imperium_protocol::methods::ScheduleWorkflow {
+            package_hash: Some("bb".into()),
+            ..workflow.clone()
+        });
+        assert_ne!(gate::task_hash(&changed), gate::task_hash(&other));
+        let both = ScheduleTask {
+            workflow: Some(workflow),
+            ..task
+        };
+        assert!(refusal(&both).is_some());
     }
 }
