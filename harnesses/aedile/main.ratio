@@ -414,7 +414,7 @@ test "a failing reflect raises nothing" {
 }
 
 test "a reflected lesson is proposed without raising" {
-  eval.script_model([{ json: { what_happened: "it failed", mistakes: ["skipped a case"], lessons: ["Run the failing test first."] } }])
+  eval.script_model([{ json: json.encode({ what_happened: "it failed", mistakes: ["skipped a case"], lessons: ["Run the failing test first."] }) }])
   propose_lesson("cargo test", "boom", "Done: fixed it.")
 }
 
