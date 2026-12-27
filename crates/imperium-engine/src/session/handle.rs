@@ -361,6 +361,14 @@ impl Session {
         self.controls.status()
     }
 
+    /// Whether a model call of the session waits for a slot or for its model to load.
+    pub fn model_call_waits(&self) -> bool {
+        self.controls
+            .model_waits
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > 0
+    }
+
     /// Whether an agent of the session waits on a permission or a question, as opposed to
     /// `NeedsAttention` after a failed turn, which nobody needs to answer.
     pub fn is_asking(&self) -> bool {

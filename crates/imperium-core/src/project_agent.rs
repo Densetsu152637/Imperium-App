@@ -1171,9 +1171,18 @@ fn dispatch(
             Err(stop.message)
         } else if session.send(brief).is_ok() {
             daemon.set_deferred_brief(&id, None);
-            daemon
-                .wait_for_turn(&session, events, SESSION_TIMEOUT)
-                .await
+            // The limit counts time at work only, so the wait itself has none.
+            let turn = daemon.wait_for_turn(&session, events, Duration::from_secs(u32::MAX.into()));
+            tokio::select! {
+                result = turn => result,
+                () = crate::initiative::run_out(&session, SESSION_TIMEOUT) => {
+                    let _ = session.cancel_turn(StopCause::Timeout).await;
+                    Err(format!(
+                        "it ran over its limit of {} s of work",
+                        SESSION_TIMEOUT.as_secs()
+                    ))
+                }
+            }
         } else {
             Err("the session closed before it started".to_string())
         };

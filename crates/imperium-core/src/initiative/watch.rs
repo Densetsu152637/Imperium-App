@@ -75,6 +75,8 @@ pub(crate) fn restore_review(
             before: session.permission_mode(),
             session_id: session.id().to_string(),
             started: true,
+            message: String::new(),
+            closing: false,
             reply: String::new(),
             done: None,
         },
@@ -174,7 +176,7 @@ fn handle_event(daemon: &Arc<DaemonState>, agent_id: &str, event: AgentEvent) {
 /// The agent's own turn ended: concludes the review it ran, if it was one, and forgets the
 /// reports the agent has answered.
 fn turn_ended(daemon: &Arc<DaemonState>, agent_id: &str, result: Result<(), String>) {
-    if daemon.initiative().review_started(agent_id) {
+    if daemon.initiative().review_started(agent_id) && !daemon.initiative().is_closing(agent_id) {
         conclude(daemon, agent_id, result);
     }
     prune_agent_reports(daemon, agent_id);

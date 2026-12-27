@@ -28,6 +28,7 @@
 mod checks;
 mod forge;
 mod limits;
+pub(crate) use limits::run_out;
 mod prompt;
 mod reviews;
 mod rpc;
@@ -121,6 +122,9 @@ struct AgentBook {
     /// restart, so a review that was stopped stays restricted.
     #[serde(default)]
     review_session: Option<String>,
+    /// Reviews in a row that ran over their limit.
+    #[serde(default)]
+    timeouts: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +173,10 @@ pub(crate) struct Review {
     pub session_id: String,
     /// The review's own turn has started (not some other turn of the agent).
     pub started: bool,
+    /// The id of the message that carries the review.
+    pub message: String,
+    /// Its deadline is ending it, and concludes it once nothing of it runs.
+    pub closing: bool,
     pub reply: String,
     /// Told how the review ended.
     pub done: Option<oneshot::Sender<Result<Outcome, String>>>,
@@ -298,6 +306,45 @@ impl InitiativeBook {
         if removed {
             Self::save(&self.inner);
         }
+    }
+
+    /// Whether the agent's running review is the one `message` carries.
+    pub(crate) fn is_review_of(&self, agent_id: &str, message: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.message == message)
+    }
+
+    /// Takes that review over from the watcher, so its turn's end does not conclude it.
+    pub(crate) fn close_review(&self, agent_id: &str, message: &str) -> bool {
+        let mut live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get_mut(agent_id)
+            .filter(|review| review.message == message)
+            .is_some_and(|review| {
+                review.closing = true;
+                true
+            })
+    }
+
+    pub(crate) fn is_closing(&self, agent_id: &str) -> bool {
+        let live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reviews
+            .get(agent_id)
+            .is_some_and(|review| review.closing)
     }
 
     fn snapshot(&self, agent_id: &str) -> AgentBook {

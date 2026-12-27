@@ -110,6 +110,8 @@ pub(crate) struct Controls {
     /// The model the root agent takes at its next turn boundary, with who waits for it to be
     /// taken (see `Session::set_model_from_next_turn`). The latest choice replaces the others.
     next_model: Mutex<Option<NextModel>>,
+    /// Model calls of the session waiting for a slot or a load.
+    pub(crate) model_waits: std::sync::atomic::AtomicUsize,
     /// The root's extra instructions waiting for the turn boundary, as (old, new).
     next_instructions: Mutex<Option<(String, String)>>,
     /// Who asked for the root's running turn to be cancelled, from the request until that turn
@@ -145,6 +147,7 @@ impl Controls {
             turn_message: Mutex::new(None),
             reports: Mutex::new(Vec::new()),
             next_model: Mutex::new(None),
+            model_waits: Default::default(),
             next_instructions: Mutex::new(None),
             cancel: watch::Sender::new(None),
             cancel_waiters: Mutex::new(Vec::new()),

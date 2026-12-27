@@ -18,6 +18,8 @@ fn book() -> InitiativeBook {
 
 fn a_review(max: u32) -> Review {
     Review {
+        message: String::new(),
+        closing: false,
         mode: Initiative::Suggest,
         max_suggestions: max,
         added: 0,
@@ -338,4 +340,10 @@ fn the_session_limits_say_which_one_is_reached() {
         "2 session(s) were started on your initiative today (initiative.max_sessions_per_day); suggest the rest with suggest_work"
     );
     assert_eq!(book.started_today("e"), 2);
+}
+
+#[test]
+fn a_book_written_before_review_timeouts_were_counted_loads() {
+    let book: super::AgentBook = serde_json::from_str("{}").unwrap();
+    assert_eq!(book.timeouts, 0);
 }
