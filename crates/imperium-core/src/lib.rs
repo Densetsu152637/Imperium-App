@@ -63,6 +63,7 @@ mod pr_monitor;
 mod project_agent;
 pub mod ratio_state;
 mod ratio_tapes;
+pub mod remote;
 pub mod remote_tls;
 mod report_inbox;
 pub mod residency;

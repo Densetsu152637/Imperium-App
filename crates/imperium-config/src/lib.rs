@@ -147,3 +147,6 @@ pub use settings::{
     local_search_engines,
 };
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
+
+mod relay_endpoint;
+pub use relay_endpoint::DEFAULT_RELAY_HOST;

@@ -24,6 +24,10 @@
 
 #![warn(unreachable_pub)]
 
+mod server;
+
+pub use server::Server;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 

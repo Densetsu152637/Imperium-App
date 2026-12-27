@@ -43,7 +43,7 @@ pub use credential::{Credential, CredentialError, MemoryCredential, Token};
 pub use error::LinkError;
 pub use noise::NoiseTransport;
 pub use pair_uri::{
-    NoiseOffer, PairAddress, PairTransport, PairTrust, PairUri, PairUriError, hex_key,
+    NoiseOffer, PairAddress, PairTransport, PairTrust, PairUri, PairUriError, RelayOffer, hex_key,
 };
 pub use pairing::{PAIRING_URI_PREFIX, PairingUri, PairingUriError};
 pub use reconnect::{Backoff, connect_with_retry, random_unit};
