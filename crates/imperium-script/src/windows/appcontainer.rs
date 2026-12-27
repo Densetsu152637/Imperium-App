@@ -25,6 +25,7 @@
 //! the worker's package SID.
 
 use std::{
+    cell::Cell,
     fs::File,
     io,
     path::{Path, PathBuf},
@@ -184,19 +185,37 @@ const NO_SUCH_PROFILE: i32 = 0x8007_0002_u32.cast_signed();
 /// and Windows' record of it gone: making it again finds it there, so it stays without a folder for
 /// good, and nothing starts in it. Such a profile is deleted and made again, under the one lock.
 /// Its folder and what is in it go with it, so this is only for a container that keeps nothing.
+/// A remake that does not recover the profile says what Windows answered to each call.
 pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, PathBuf)> {
     let _lock = profile_lock()?;
     let package = create_profile(name, display)?;
+    // What Windows answered to the remake, when there was one: deleting, then creating.
+    let (deleted, created) = (Cell::new(None), Cell::new(0));
     let folder = folder_or_remade(
         || profile_folder(&package),
         || {
             let name = wide(name);
             // SAFETY: a NUL-terminated name.
-            unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+            deleted.set(Some(unsafe { DeleteAppContainerProfile(name.as_ptr()) }));
         },
-        || create_profile(name, display).map(drop),
-    )?;
+        || create_answered(name, display).map(|(_, result)| created.set(result)),
+    )
+    .map_err(|error| match deleted.get() {
+        Some(deleted) => remake_failed(&error, deleted, created.get()),
+        None => error,
+    })?;
     Ok((package, folder))
+}
+
+/// `error`, of a profile that was to be remade, with the results of the calls that remade it.
+fn remake_failed(error: &io::Error, deleted: i32, created: i32) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "{error}; remaking the profile did not recover it: DeleteAppContainerProfile \
+             returned 0x{deleted:08x}, CreateAppContainerProfile 0x{created:08x}"
+        ),
+    )
 }
 
 /// What `folder` finds; if it finds no profile, what it finds after `delete` and `create`. The
@@ -218,6 +237,11 @@ fn folder_or_remade<T>(
 
 /// [`make_profile`] for a caller that holds [`profile_lock`].
 fn create_profile(name: &str, display: &str) -> io::Result<Sid> {
+    create_answered(name, display).map(|(sid, _)| sid)
+}
+
+/// [`create_profile`], with the `HRESULT` of `CreateAppContainerProfile`.
+fn create_answered(name: &str, display: &str) -> io::Result<(Sid, i32)> {
     let wide_name = wide(name);
     let display = wide(display);
     let mut sid: PSID = ptr::null_mut();
@@ -236,12 +260,12 @@ fn create_profile(name: &str, display: &str) -> io::Result<Sid> {
         // Usually `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`: an earlier start made it, so derive
         // its SID. Any other failure (no loaded user profile, say) still leaves the derived SID
         // usable: the launch is what proves the container works, and it fails closed.
-        return profile_sid(name);
+        return profile_sid(name).map(|sid| (sid, created));
     }
     let copied = Sid::copy_from(sid);
     // SAFETY: the call returned a SID to be freed with FreeSid, freed once.
     unsafe { FreeSid(sid) };
-    copied
+    copied.map(|sid| (sid, created))
 }
 
 /// The package SID of the AppContainer `name`, whether or not its profile exists.
@@ -759,7 +783,7 @@ unsafe fn grants(dacl: *const ACL, sids: &[&Sid]) -> bool {
 mod tests {
     use std::{cell::RefCell, io};
 
-    use super::{Closing, NO_SUCH_PROFILE, folder_or_remade, is_protected};
+    use super::{Closing, NO_SUCH_PROFILE, folder_or_remade, is_protected, remake_failed};
 
     fn closing() -> Closing {
         Closing {
@@ -888,6 +912,17 @@ mod tests {
                 (Err(code), vec!["folder"])
             );
         }
+    }
+
+    #[test]
+    fn a_failed_remake_says_what_windows_answered() {
+        let lost = io::Error::from_raw_os_error(NO_SUCH_PROFILE);
+        let deleted = 0x8007_0005_u32.cast_signed();
+        let exists = 0x8007_00b7_u32.cast_signed();
+        let message = remake_failed(&lost, deleted, exists).to_string();
+        assert!(message.starts_with(&lost.to_string()), "{message}");
+        assert!(message.contains("DeleteAppContainerProfile returned 0x80070005"));
+        assert!(message.contains("CreateAppContainerProfile 0x800700b7"));
     }
 
     #[test]
