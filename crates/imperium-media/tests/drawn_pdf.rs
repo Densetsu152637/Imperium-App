@@ -231,7 +231,7 @@ fn a_page_that_would_take_for_ever_is_stopped() {
     let depth = 8;
     for level in 0..depth {
         let (resources, content) = if level + 1 == depth {
-            (String::new(), "0 0 500 500 re f ".repeat(20))
+            (String::new(), "q Q ".repeat(20))
         } else {
             (
                 format!("/XObject << /F {} 0 R >>", 6 + level),
