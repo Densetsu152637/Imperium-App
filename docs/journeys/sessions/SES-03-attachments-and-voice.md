@@ -57,3 +57,10 @@ What changed
 - 2026-12-27 VOICE/CAP: WAV capture, toggle mode and the recording indicator; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: step 7 "no speech-to-text" branch: plain messages that name the next step (S-04). The mic button is still drawn when speech-to-text is off (open, see the shell-1 report).
+
+## First dictation on this computer
+
+1. With no `[media.transcription]` and nothing installed, record a message.
+2. A card names what is missing (`whisper-server` or a whisper model), its source and size, with
+   Install and Cancel. Nothing has been downloaded. Cancel leaves it so.
+3. Install fetches and checks it; the next recording is transcribed on this computer.

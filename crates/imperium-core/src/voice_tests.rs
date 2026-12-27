@@ -2,6 +2,7 @@
 //! speech server's launcher is replaced, and the OpenAI-compatible route is served in this
 //! process. Nothing starts a real server, reads a GPU or downloads a model.
 
+use imperium_protocol::jsonrpc::codes;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -262,38 +263,43 @@ async fn a_failed_transcription_is_reported_and_the_server_is_restarted() {
 }
 
 #[tokio::test]
-async fn local_transcription_without_a_model_says_what_to_set() {
-    let home = tempfile::tempdir().unwrap();
-    let state = DaemonState::new(Paths::under(home.path()), settings(""), None);
-    let error = crate::attachments::transcribe(state, recording(b"abc"))
-        .await
-        .unwrap_err();
-    assert!(
-        error.message.contains("voice.local.model")
-            && error.message.contains("voice.local.download"),
-        "{}",
-        error.message
-    );
+async fn local_transcription_without_a_model_asks_to_install_and_fetches_nothing() {
+    for extra in ["", "[voice.local]\ndownload = true\n"] {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(Paths::under(home.path()), settings(extra), None);
+        let error = crate::attachments::transcribe(Arc::clone(&state), recording(b"abc"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, codes::VOICE_NEEDS_INSTALL, "{}", error.message);
+        assert!(
+            error.message.contains("voice.local.model"),
+            "{}",
+            error.message
+        );
+        assert!(
+            !state
+                .settings()
+                .models
+                .download_dir(state.data_dir())
+                .exists()
+        );
+    }
 }
 
 #[tokio::test]
-async fn an_unset_choice_takes_the_hosted_path_and_points_at_the_local_option() {
+async fn an_unset_choice_with_no_endpoint_stays_on_this_computer() {
     let home = tempfile::tempdir().unwrap();
     let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
     assert_eq!(
         settings.voice.transcription,
         imperium_config::VoiceTranscription::Auto
     );
+    assert!(crate::voice::runs_locally(&settings));
     let state = DaemonState::new(Paths::under(home.path()), settings, None);
     let error = crate::attachments::transcribe(state, recording(b"abc"))
         .await
         .unwrap_err();
-    assert!(
-        error.message.contains("[media.transcription]")
-            && error.message.contains("voice.transcription"),
-        "{}",
-        error.message
-    );
+    assert_eq!(error.code, codes::VOICE_NEEDS_INSTALL, "{}", error.message);
 }
 
 #[tokio::test]
