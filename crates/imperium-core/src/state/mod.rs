@@ -80,6 +80,7 @@ mod sessions;
 mod titles;
 mod workspaces;
 mod worktree_pane;
+pub(crate) use environments::{AGENT_QUEUE_LIMIT, queue_full};
 pub(crate) use helpers::{answer_with_recommendations, bundled_dirs, created_at};
 use helpers::{
     bundled_packs, environment_text, idle_ms, lock_pending, recorded_unattended, same_path,

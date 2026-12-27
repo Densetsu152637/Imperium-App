@@ -127,6 +127,19 @@ pub struct RunRecord {
     pub summary: String,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Where a message to an agent went; `None` for other runs and records written before.
+    #[serde(default)]
+    pub outcome: Option<RunOutcome>,
+}
+
+/// Where a schedule's message to an agent went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Delivered,
+    /// Kept for a stopped or paused agent.
+    Held,
+    NotDelivered,
 }
 
 /// Past runs per schedule id, kept in a JSON file so missed runs can be found after a restart.
@@ -232,6 +245,7 @@ mod tests {
             at: time("2026-11-07 08:00"),
             ok: true,
             summary: "done".into(),
+            outcome: None,
             session_id: Some("s1".into()),
         };
         history.record("triage", record.clone()).unwrap();

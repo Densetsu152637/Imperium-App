@@ -1,3 +1,4 @@
+use super::sessions::queue_full_error;
 use super::*;
 use crate::approvals::RespondError;
 
@@ -83,6 +84,14 @@ impl Connection {
                 call::<ProjectMessage>(c.params.take(), |params: ProjectMessageParams| {
                     // A project agent runs on its own: telling it what to do is the user's call.
                     self.user_only_widening(false, "message a project agent")?;
+                    if self
+                        .state
+                        .project_agents()
+                        .get(std::path::Path::new(&params.project))
+                        .is_some_and(|agent| crate::state::queue_full(&agent, None))
+                    {
+                        return Err(queue_full_error());
+                    }
                     Ok(ProjectMessageResult {
                         delivered: self
                             .state

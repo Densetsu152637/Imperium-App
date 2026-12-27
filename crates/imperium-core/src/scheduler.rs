@@ -17,12 +17,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use imperium_api::Load;
-use imperium_automation::{History, Missed, RunRecord, Trigger, next_run, parse_duration};
+use imperium_automation::{
+    History, Missed, RunOutcome, RunRecord, Trigger, next_run, parse_duration,
+};
 use imperium_config::ScheduleSettings;
 use imperium_engine::{RunNow, Waited, wait_for_quiet};
 use imperium_protocol::methods::{
-    SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleOrigin, ScheduleRow,
-    ScheduleTask, ScheduleTaskFields,
+    SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleOrigin, ScheduleOutcome,
+    ScheduleRow, ScheduleTask, ScheduleTaskFields,
 };
 use tokio::sync::Notify;
 
@@ -202,8 +204,10 @@ impl Scheduler {
                     name: None,
                     origin: Some(ScheduleOrigin::Config),
                     task: None,
-                    last_outcome: Default::default(),
-                    last_outcome_reason: Default::default(),
+                    last_outcome: last.and_then(|record| record.outcome).map(shown_outcome),
+                    last_outcome_reason: last
+                        .filter(|record| record.outcome == Some(RunOutcome::NotDelivered))
+                        .map(|record| record.summary.clone()),
                 }
             })
             .chain(stored.into_iter().map(store::row))
@@ -358,12 +362,14 @@ impl Scheduler {
             };
             announce(&daemon, &settings.id, "started", None, String::new());
             let started = Local::now();
-            let (ok, summary, session_id) = run(&daemon, &settings, run_now).await;
+            let mut outcome = None;
+            let (ok, summary, session_id) = run(&daemon, &settings, run_now, &mut outcome).await;
             let record = RunRecord {
                 at: started,
                 ok,
                 summary: summary.clone(),
                 session_id: session_id.clone(),
+                outcome,
             };
             if let Err(error) = lock(&scheduler.history).record(&settings.id, record) {
                 tracing::warn!(schedule = %settings.id, %error, "could not record the run");
@@ -377,6 +383,14 @@ impl Scheduler {
             scheduler.wake.notify_one();
         });
         true
+    }
+}
+
+fn shown_outcome(outcome: RunOutcome) -> ScheduleOutcome {
+    match outcome {
+        RunOutcome::Delivered => ScheduleOutcome::Delivered,
+        RunOutcome::Held => ScheduleOutcome::Held,
+        RunOutcome::NotDelivered => ScheduleOutcome::NotDelivered,
     }
 }
 
@@ -425,6 +439,7 @@ async fn run(
     daemon: &Arc<DaemonState>,
     settings: &ScheduleSettings,
     run_now: bool,
+    outcome: &mut Option<RunOutcome>,
 ) -> (bool, String, Option<String>) {
     let action = &settings.action;
     let timeout = action
@@ -442,13 +457,40 @@ async fn run(
     let project = action.project.display().to_string();
     if let Some(message) = &action.agent {
         let text = format!("Schedule {} fired: {message}", settings.id);
+        let sender = format!("schedule:{}", settings.id);
         if let Some(env) = &environment {
-            let delivered =
-                daemon.tell_environment_agents(&env.id, action.to_agent.as_deref(), &text);
-            return if delivered > 0 {
+            let told = daemon.tell_environment_agents_from(
+                &env.id,
+                action.to_agent.as_deref(),
+                &text,
+                &sender,
+            );
+            *outcome = Some(told.outcome());
+            return if told.taken() > 0 {
                 (
                     true,
-                    format!("delivered to {delivered} agent(s) of {}", env.name),
+                    format!(
+                        "{} {} agent(s) of {}",
+                        if told.held > 0 {
+                            "held for a stopped agent; reached"
+                        } else {
+                            "delivered to"
+                        },
+                        told.taken(),
+                        env.name
+                    ),
+                    None,
+                )
+            } else if told.refused > 0 {
+                (
+                    false,
+                    format!(
+                        "not delivered: the queue of {} agent(s) of {} is full or closed \
+                         ({} messages may wait)",
+                        told.refused,
+                        env.name,
+                        crate::state::AGENT_QUEUE_LIMIT
+                    ),
                     None,
                 )
             } else {
@@ -463,20 +505,30 @@ async fn run(
                 )
             };
         }
-        let delivered = daemon
-            .project_agents()
-            .get(&action.project)
-            .is_some_and(|agent| daemon.send_unattended(&agent, text));
-        return if delivered {
-            (true, "delivered to the project agent".into(), None)
-        } else {
-            (
+        let agent = daemon.project_agents().get(&action.project);
+        let sent = agent
+            .as_deref()
+            .and_then(|agent| daemon.send_unattended(agent, text, &sender));
+        *outcome = Some(sent.unwrap_or(RunOutcome::NotDelivered));
+        return match sent {
+            Some(RunOutcome::Held) => (true, "held for the stopped project agent".into(), None),
+            Some(_) => (true, "delivered to the project agent".into(), None),
+            None if agent.is_some() => (
+                false,
+                format!(
+                    "not delivered: the project agent's queue is full or closed ({} messages \
+                     may wait)",
+                    crate::state::AGENT_QUEUE_LIMIT
+                ),
+                None,
+            ),
+            None => (
                 false,
                 format!(
                     "{project} has no running project agent (set agent = true under [[projects]])"
                 ),
                 None,
-            )
+            ),
         };
     }
     if let Some(command) = &action.command {

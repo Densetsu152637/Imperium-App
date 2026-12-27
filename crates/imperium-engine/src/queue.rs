@@ -99,6 +99,10 @@ impl Inbox {
         if state.closed {
             return Err(QueueError::UnknownAgent(self.agent_id.clone()));
         }
+        if merge(&mut state.messages, &message) {
+            self.changed(&state);
+            return Ok(());
+        }
         self.emit(SessionEvent::MessageQueued {
             id: message.id.clone(),
             text: message.text.clone(),
@@ -412,6 +416,64 @@ pub fn turn_capped_id(reserved: &str) -> String {
 /// Whether `id` was made by [`turn_capped_id`].
 pub(crate) fn is_turn_capped(id: &str) -> bool {
     id.starts_with(TURN_CAPPED)
+}
+
+/// Folds `message` into a waiting one of the same sender and the same restrictions: the newest
+/// text, with the number of times it was sent. Steering, capped and attached messages are never
+/// merged.
+fn merge(waiting: &mut VecDeque<QueuedMessage>, message: &QueuedMessage) -> bool {
+    let plain = |m: &QueuedMessage| !m.steer && !is_turn_capped(&m.id) && m.attachments.is_empty();
+    if message.sender.is_none() || !plain(message) {
+        return false;
+    }
+    let Some(found) = waiting.iter_mut().find(|m| {
+        plain(m)
+            && m.sender == message.sender
+            && m.priority == message.priority
+            && m.user_typed == message.user_typed
+    }) else {
+        return false;
+    };
+    found.count = found.count.max(1).saturating_add(message.count.max(1));
+    found.text = format!("{} (fired {} times)", message.text, found.count);
+    true
+}
+
+#[cfg(test)]
+mod merging {
+    use super::*;
+
+    fn from(id: &str, sender: &str, text: &str) -> QueuedMessage {
+        QueuedMessage {
+            id: id.into(),
+            text: text.into(),
+            steer: false,
+            attachments: Vec::new(),
+            user_typed: false,
+            priority: Default::default(),
+            sender: Some(sender.into()),
+            count: 0,
+        }
+    }
+
+    #[test]
+    fn fifty_messages_of_one_sender_wait_as_one_and_others_stay_apart() {
+        let mut waiting = VecDeque::from([from("q1", "schedule:a", "run 1")]);
+        for n in 2..=50 {
+            assert!(merge(
+                &mut waiting,
+                &from("q9", "schedule:a", &format!("run {n}"))
+            ));
+        }
+        assert!(!merge(&mut waiting, &from("q9", "schedule:b", "other")));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "q1");
+        assert_eq!(waiting[0].text, "run 50 (fired 50 times)");
+        // What an older journal holds has no sender and is never merged.
+        let old: QueuedMessage =
+            serde_json::from_str(r#"{"id":"q2","text":"t","steer":false}"#).unwrap();
+        assert!(!merge(&mut waiting, &old));
+    }
 }
 
 /// The number in a message id such as `q12`; 0 for anything else.

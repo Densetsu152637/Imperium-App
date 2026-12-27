@@ -1,5 +1,6 @@
 //! `imperium schedule list` and `imperium schedule run`.
 
+use imperium_protocol::methods::ScheduleOutcome;
 use imperium_protocol::methods::{
     ScheduleList, ScheduleListParams, ScheduleRun, ScheduleRunParams,
 };
@@ -29,6 +30,15 @@ pub fn list() -> anyhow::Result<()> {
                     .map_or_else(|| "no further runs".into(), |next| format!("next {next}")),
             };
             let last = match (&row.last_run, row.last_ok) {
+                (Some(at), _) if row.last_outcome == Some(ScheduleOutcome::Held) => {
+                    format!("last held {at}")
+                }
+                (Some(at), _) if row.last_outcome == Some(ScheduleOutcome::NotDelivered) => {
+                    format!(
+                        "last not delivered {at}: {}",
+                        row.last_outcome_reason.as_deref().unwrap_or("no reason")
+                    )
+                }
                 (Some(at), Some(true)) => format!("last ok {at}"),
                 (Some(at), _) => format!("last failed {at}"),
                 (None, _) => "never run".into(),
