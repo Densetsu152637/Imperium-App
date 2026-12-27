@@ -10,12 +10,31 @@
 use imperium_protocol::methods::{
     ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
     ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
-    ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams,
+    ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams, SchedulesHistory,
+    SchedulesHistoryParams, SchedulesHistoryResult,
 };
+use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::Scheduler;
 use crate::scheduler::TaskError;
+
+/// Most runs `schedules.history` answers with when no limit is given.
+const HISTORY_LIMIT: u32 = 100;
+
+/// `schedules.stop {run_id}`: ends one run. The protocol does not declare it yet.
+struct SchedulesStop;
+
+impl Method for SchedulesStop {
+    const NAME: &'static str = "schedules.stop";
+    type Params = SchedulesStopParams;
+    type Result = Value;
+}
+
+#[derive(Serialize, Deserialize)]
+struct SchedulesStopParams {
+    run_id: String,
+}
 
 impl Connection {
     /// The methods on stored tasks, and `schedules.list` for a paired phone: `None` for any
@@ -50,6 +69,27 @@ impl Connection {
                             .map(|row| ScheduleRow { task: None, ..row })
                             .collect(),
                     })
+                })
+            }
+            SchedulesHistory::NAME => {
+                call::<SchedulesHistory>(params.take(), |params: SchedulesHistoryParams| {
+                    // As with the list: not to be read by a run that is going.
+                    if self.allowed.is_none() && !self.is_the_user() && self.a_run_is_going() {
+                        return Err(while_running());
+                    }
+                    let limit = params.limit.unwrap_or(HISTORY_LIMIT) as usize;
+                    let runs = self
+                        .running_scheduler()?
+                        .history(params.id.as_deref(), limit);
+                    Ok(SchedulesHistoryResult { runs })
+                })
+            }
+            SchedulesStop::NAME => {
+                call::<SchedulesStop>(params.take(), |params: SchedulesStopParams| {
+                    // As with running one: the user's own call.
+                    self.user_only_widening(false, "stop a scheduled run")?;
+                    let stopped = self.running_scheduler()?.stop_run(&params.run_id);
+                    Ok(serde_json::json!({ "stopped": stopped }))
                 })
             }
             ScheduleCreate::NAME => {

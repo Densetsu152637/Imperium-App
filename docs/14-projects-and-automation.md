@@ -1240,13 +1240,14 @@ the user configuration with a `cron` (five fields, local time; names, lists, ran
 session in `action.project`, with an optional `model`) or `command` (a shell command run there)
 action, with `timeout_s` (default one hour). The daemon runs them whether or not a window is
 open. Missed runs follow `missed` (`run_once_on_wake`, the default, or `skip`), judged from the
-run history in `<data>/schedules/history.json`; `overlap` is `skip` (default) or `allow`. Every
-connected client receives `schedule.event` notifications (`started`, `completed`, `failed`,
-with the session id and a summary), and `notify = ["os"]` also shows a system notification.
+run log (see Runs below); `overlap` is `skip` (default) or `allow`. Every connected client
+receives `schedule.event` notifications with the run id, the session id and a summary, and
+`notify = ["os"]` also shows a system notification (with `failure_only`, not for a completed
+run).
 `imperium schedule list` and `imperium schedule run <id>` use the `schedules.list` and
 `schedules.run` protocol methods. A prompt run whose session asks for permission waits for an
 answer from a client until it times out; approval queues arrive with the project agent. Not
-yet: time zones other than local, jitter, file, Git, webhook, and event triggers, the project
+yet (for `[[schedules]]`): time zones other than local, jitter. For any schedule: file, Git, webhook, and event triggers, the project
 agent and hook actions, conditions other than `when_quiet`, project-level schedules, `schedule.*` hook events, and the
 desktop Schedules pane.
 
@@ -1389,8 +1390,13 @@ schedules and hooks together (for example, a "nightly dependency audit" plugin).
 
 A client can store a scheduled task with `schedules.create` instead of writing a `[[schedules]]`
 entry. Stored tasks are kept in `<data>/schedules/tasks.json` and listed by `schedules.list` beside
-the configuration's schedules. **They are not started yet**: the row's `problem` says so, and
-`schedules.run` refuses them.
+the configuration's schedules. An approved, enabled task is started by its triggers and by
+`schedules.run`, in a background session of its environment with its profile, model, mode and
+permission. It is recorded as `skipped`, with the reason, when it is not approved, its permission
+is `auto` (unattended `auto` is not built, and no other mode is used instead), it names a
+workflow, it sets a token or cost budget (not enforced yet), or its `folders` are neither the
+whole environment nor one folder without a worktree. `allow` is not applied yet: a run asks for
+everything its permission mode asks for. A question the run asks is left for you to answer.
 
 `schedules.create` takes `{task}`, `schedules.update` takes `{id, task}` and changes only the fields
 given, `schedules.enable` takes `{id, enabled}`, and `schedules.delete` takes `{id}`. All four are the
@@ -1416,6 +1422,22 @@ user's own call. A `[[schedules]]` entry is changed only in the configuration fi
 
 The daemon sets `id`, `origin` (`config`, `user` or `agent`) and `approved_hash` (absent until a task
 is approved). An empty `jitter`, `profile`, `model` or `max_defer` clears it.
+
+A task's next run is the earliest of its triggers. A `cron` with a `tz` follows that zone's
+clock: a time a daylight-saving change skips fires at the next minute that exists, a repeated one
+once. `on_daemon_start` runs once each time the daemon starts. `jitter` only delays. A run more
+than a minute late was missed and follows `missed`; `run_all` records the runs beyond
+`catchup_max` as `skipped`. An `at` time in the past follows `missed` once, after which a task with
+only `at` triggers is switched off. `budget.seconds` ends a run as `budget_exceeded`.
+
+### Runs
+
+Every run, and every refused start, is one line of `<data>/schedules/runs.jsonl` (90 days and 500
+per schedule at most); the earlier `history.json` is read into it once and left as it is.
+`schedules.history` (`{id?, limit?}`) lists them newest first. A status is `deferred`, `started`,
+`needs_you`, `completed`, `failed`, `budget_exceeded`, `stopped` or `skipped`. A run still going
+when the daemon stops is recorded `failed` (`daemon stopped`) and not started again.
+`schedules.stop` (`{run_id}`, the user's own call) ends a run.
 
 If `tasks.json` cannot be read, the daemon renames it `tasks.json.unreadable` and refuses every change
 until it is restarted. To get the tasks back, repair the file, name it `tasks.json` again and restart

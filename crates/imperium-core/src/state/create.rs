@@ -420,8 +420,22 @@ impl DaemonState {
     pub async fn wait_for_turn(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        events: broadcast::Receiver<AgentEvent>,
+        timeout: std::time::Duration,
+    ) -> Result<String, String> {
+        self.wait_for_turn_watched(session, events, timeout, true, |_, _| {})
+            .await
+    }
+
+    /// [`DaemonState::wait_for_turn`], showing every event to `watch` (with whether it is the
+    /// root agent's). Unless `answer_questions`, a question is left for the user to answer.
+    pub(crate) async fn wait_for_turn_watched(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
         mut events: broadcast::Receiver<AgentEvent>,
         timeout: std::time::Duration,
+        answer_questions: bool,
+        mut watch: impl FnMut(bool, &SessionEvent) + Send,
     ) -> Result<String, String> {
         let mut reply = String::new();
         let turn = async {
@@ -434,6 +448,7 @@ impl DaemonState {
                     }
                 };
                 let root = event.agent_id == ROOT_AGENT;
+                watch(root, &event.event);
                 match event.event {
                     SessionEvent::PermissionRequested {
                         request_id,
@@ -446,7 +461,9 @@ impl DaemonState {
                     SessionEvent::QuestionsAsked {
                         request_id,
                         questions,
-                    } => answer_with_recommendations(session, request_id, &questions),
+                    } if answer_questions => {
+                        answer_with_recommendations(session, request_id, &questions)
+                    }
                     SessionEvent::TextDelta { text } if root => reply.push_str(&text),
                     SessionEvent::TurnCompleted { .. } if root => return Ok(()),
                     SessionEvent::TurnFailed { message, .. } if root => return Err(message),

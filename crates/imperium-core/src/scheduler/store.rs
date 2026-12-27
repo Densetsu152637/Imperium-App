@@ -2,9 +2,9 @@
 //! `<data>/schedules/tasks.json` beside the user's `[[schedules]]`, which stay in the
 //! configuration file and are never copied here.
 //!
-//! A task is checked whole each time it is made, changed or switched on. **None is started yet**
-//! ([`held`]): the daemon keeps them until it can hold a run to its folders, tools and budget,
-//! and a task in `auto` until unattended `auto` is supported.
+//! A task is checked whole each time it is made, changed or switched on. An approved one is
+//! started by its triggers and by run now, unless the daemon cannot hold the run to what the
+//! task says ([`refusal`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -225,20 +225,27 @@ impl TaskStore {
     }
 }
 
-/// Why a stored task is not started, for its row and for a client that asks to run it.
-pub(super) fn held(task: &ScheduleTask) -> String {
-    match task.permission {
-        SchedulePermission::Auto => {
-            "kept, not started: this daemon does not run a task unattended in auto yet"
-        }
-        _ => "kept, not started: this daemon does not run stored tasks yet",
+/// Why the daemon does not start `task`, when it cannot hold a run to what it says.
+pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
+    if task.permission == SchedulePermission::Auto {
+        // No other mode is put in its place.
+        Some("unattended auto not built")
+    } else if task.workflow.is_some() {
+        Some("scheduled workflows are not built")
+    } else if task.budget.tokens.is_some() || task.budget.cost_usd.is_some() {
+        Some("token and cost budgets are not enforced yet")
+    } else {
+        None
     }
-    .to_string()
 }
 
-/// A stored task's row in `schedules.list`. It has no next run, since nothing starts it.
+/// A stored task's row in `schedules.list`, without what its runs add.
 pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
     let triggers: Vec<String> = task.triggers.iter().map(shown).collect();
+    let problem = match gate::may_start(&task) {
+        Ok(()) => refusal(&task).map(str::to_string),
+        Err(reason) => Some(format!("{reason} (hash {})", gate::task_hash(&task))),
+    };
     ScheduleRow {
         id: task.id.clone(),
         enabled: task.enabled,
@@ -251,14 +258,7 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         last_ok: None,
         running: false,
         deferred: None,
-        problem: Some(match gate::may_start(&task) {
-            Ok(()) => held(&task),
-            Err(reason) => format!(
-                "{reason} (hash {}); {}",
-                gate::task_hash(&task),
-                held(&task)
-            ),
-        }),
+        problem,
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),
@@ -533,6 +533,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
                 ScheduleTrigger::Cron { expression, tz } => {
                     if let Some(tz) = tz {
                         checked_zone(tz)?;
+                        imperium_automation::zone(tz)?;
                     }
                     Trigger::parse(Some(expression), None, None)
                 }
@@ -545,8 +546,7 @@ fn checked_triggers(triggers: &[ScheduleTrigger]) -> Result<(), TaskError> {
         .map_err(|error| invalid(format!("triggers: {error}")))
 }
 
-/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`). Whether there is
-/// such a zone is for the code that computes due times to say.
+/// Whether `tz` is written as a time zone name (`Europe/Paris`, `Etc/GMT+5`).
 fn checked_zone(tz: &str) -> Result<(), String> {
     let written = tz.starts_with(|c: char| c.is_ascii_alphabetic())
         && tz.len() <= 64
