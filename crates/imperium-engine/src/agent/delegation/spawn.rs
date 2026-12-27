@@ -625,7 +625,9 @@ impl Agent {
         route_notes.extend(note);
         // The whole task on the worker: only one that reads, and only where its model would run.
         let remote = if args.run_there {
+            // The wire carries neither an agent file's instructions nor its tool list.
             if writes
+                || named.is_some()
                 || args.single_call
                 || sub_harness.is_some()
                 || report.is_some()

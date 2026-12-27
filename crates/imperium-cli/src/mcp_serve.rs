@@ -2407,6 +2407,14 @@ mod tests {
             "schedule_create",
             "schedule_update",
             "schedule_delete",
+            "list_harness_promotions",
+            "revert_harness_version",
+            "list_workflows",
+            "run_workflow",
+            "get_workflow_run",
+            "wait_for_workflow",
+            "stop_workflow",
+            "resume_workflow",
         ];
         let mut sorted = names.clone();
         sorted.sort();

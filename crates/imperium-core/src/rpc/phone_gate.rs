@@ -13,6 +13,7 @@ pub(super) fn scopes(allowed: &[&str]) -> Vec<&'static str> {
         ("read", "session.list"),
         ("approve", "approvals.respond"),
         ("interact", SessionSend::NAME),
+        ("resume", "environments.agent_resume"),
     ]
     .into_iter()
     .filter(|(_, method)| allowed.contains(method))
@@ -158,5 +159,16 @@ mod tests {
             let (code, _) = call(&mut phone, method, params.clone());
             assert_eq!(code, Some(codes::FORBIDDEN), "{method} {params}");
         }
+    }
+
+    #[test]
+    fn every_scope_a_phone_can_hold_is_told_to_it() {
+        let admitted = [
+            "session.list",
+            "approvals.respond",
+            SessionSend::NAME,
+            "environments.agent_resume",
+        ];
+        assert_eq!(scopes(&admitted), imperium_protocol::methods::PHONE_SCOPES);
     }
 }

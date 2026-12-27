@@ -152,6 +152,11 @@ const RUN_BY_THEMSELVES: &[&str] = &[
     ".yarnrc.yml",
     ".pre-commit-config.yaml",
     "lefthook.yml",
+    ".lefthook.yml",
+    "lefthook.yaml",
+    ".lefthook.yaml",
+    ".travis.yml",
+    "bitbucket-pipelines.yml",
 ];
 
 /// Whether a file tool's write to `target` needs no classifier under version 2 of the policy: the

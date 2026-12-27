@@ -148,6 +148,7 @@ pub(super) fn protect_extension_dirs(paths: &Paths, settings: &Settings) {
         "devices.json",
         "environments.json",
         "initiative.json",
+        "agent-starts.json",
         "schedules",
         "config-changes.json",
     ] {
@@ -385,6 +386,10 @@ mod tests {
         let lang = paths.data_dir().join("lsp-approvals.json");
         assert!(imperium_policy::permissions::refused_write(
             &lang.to_string_lossy()
+        ));
+        let starts = paths.data_dir().join("agent-starts.json");
+        assert!(imperium_policy::permissions::refused_write(
+            &starts.to_string_lossy()
         ));
         for store in guarded_stores(&paths) {
             let inside = store.join("x").to_string_lossy().into_owned();
