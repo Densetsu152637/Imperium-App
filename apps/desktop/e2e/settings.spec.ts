@@ -41,7 +41,7 @@ const ENTRIES: ConfigEntry[] = [
   entry("harness.hints", "Ambiguity hints", "bool", true, true, { restart: true }),
   entry("escalation.threshold", "Escalation threshold", "integer", 3, 3),
   entry("permissions.mode", "Permission mode", "enum", "default", "default", { options: ["ask", "default", "auto", "accept_edits", "plan", "dont_ask", "full"] }),
-  entry("permissions.accept_edits_commands", "accept_edits runs file commands", "bool", false, false),
+  entry("permissions.accept_edits_commands", "Accept edits runs file commands", "bool", false, false),
 ];
 
 async function openSettings(page: Page): Promise<Locator> {

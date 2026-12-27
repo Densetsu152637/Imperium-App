@@ -73,11 +73,9 @@ export const KEY_PANES: Record<string, string> = {
 
 /**
  * Keys no pane shows. `sessions.worktree_dir` is deprecated: Settings → Worktrees offers to move
- * it into `worktrees.*` (`worktrees.location`). `permissions.accept_edits_commands` has no effect
- * yet (the permission checks do not read it), so offering it would be a switch that does nothing.
- * `imperium config set` still takes both.
+ * it into `worktrees.*` (`worktrees.location`). `imperium config set` still takes it.
  */
-export const HIDDEN_KEYS: ReadonlySet<string> = new Set(["sessions.worktree_dir", "permissions.accept_edits_commands"]);
+export const HIDDEN_KEYS: ReadonlySet<string> = new Set(["sessions.worktree_dir"]);
 
 /** Panes whose own controls edit their keys (`api.set`), so no generic rows are added there. */
 export const OWN_CONTROL_PANES: ReadonlySet<string> = new Set(["api"]);
