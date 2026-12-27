@@ -208,3 +208,9 @@
   background: var(--accent-soft);
   font-weight: var(--fw-semibold);
 }
+
+/* An imported theme sets these two on the viewer itself. */
+.files-viewer .cm-editor {
+  background: var(--code-bg);
+  color: var(--text);
+}

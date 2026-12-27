@@ -17,6 +17,7 @@ import { EmptyState, Notice } from "@imperium/ui";
 import { LoadingState } from "../components/LoadingState";
 import { MentionPicker, mentionOptionId } from "../components/MentionPicker";
 import { TabStrip } from "../editor/TabStrip.tsx";
+import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
 import { useEditor } from "../editor/useEditor.ts";
@@ -170,6 +171,7 @@ function TextContent({
     { reread: model.refresh, baseline: model.baseline },
   );
   const prefs = useEditorDoc().prefs;
+  const colours = useThemes().find((theme) => theme.id === prefs.theme)?.colours;
   // Auto save, off unless chosen; a file that would ask for a confirmation waits for the user.
   const autoSave = prefs.autoSave && editor.dirty && editor.auto;
   const latestSave = useRef(editor.save);
@@ -196,6 +198,7 @@ function TextContent({
           onEscape={toTree}
           wrap={prefs.wordWrap}
           tabSize={prefs.tabSize}
+          colours={colours}
         />
     );
     return (

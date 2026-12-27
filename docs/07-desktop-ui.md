@@ -418,6 +418,10 @@ is read again when the connection returns.
   browser's own question. *New file* creates an empty file and refuses an existing name. Settings ->
   Editor has auto save (off by default; a file that asks for a confirmation waits), line wrap and
   tab width.
+- **Editor themes.** *Follow app*, or a VS Code theme imported from a file (at most 20, 1 MiB
+  each). Only hex colours for the background, text, four syntax groups and two diagnostics are
+  taken, set on the viewer alone; *Adjust for contrast* lifts failing colours to 4.5:1. No theme
+  ships yet.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses

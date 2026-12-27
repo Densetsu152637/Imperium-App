@@ -14,6 +14,7 @@ import { gotoLine, openSearchPanel, search, searchKeymap } from "@codemirror/sea
 import { classHighlighter } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 
+import { PROPERTIES, type Colours } from "../editor/themes/importer.ts";
 import { clampPosition, MARKED_CHARS, markerLabel } from "./content.ts";
 
 /** What the panel's menu asks of the editor. */
@@ -96,6 +97,7 @@ export function Viewer({
   onState,
   wrap = false,
   tabSize = 4,
+  colours,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -117,6 +119,8 @@ export function Viewer({
   onState?: (state: EditorState) => void;
   wrap?: boolean;
   tabSize?: number;
+  /** The chosen editor theme's colours; none follows the app. */
+  colours?: Colours;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -152,6 +156,16 @@ export function Viewer({
   useEffect(() => {
     view.current?.dispatch({ effects: layout.reconfigure(layoutExtensions(wrap, tabSize)) });
   }, [wrap, tabSize]);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    for (const property of PROPERTIES) {
+      const colour = colours?.[property];
+      if (colour) element.style.setProperty(property, colour);
+      else element.style.removeProperty(property);
+    }
+  }, [colours]);
 
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {
