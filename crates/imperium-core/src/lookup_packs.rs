@@ -369,7 +369,24 @@ impl Installer<'_> {
             state.packs.insert(entry.name.clone(), marker);
             save(self.data_dir, &state)?;
         }
-        save(self.data_dir, &state)
+        save(self.data_dir, &state)?;
+        self.drop_old_versions(&state);
+        Ok(())
+    }
+
+    /// Deletes the version folders no marker names, which the disk budget does not count. One
+    /// a running server still holds open is tried again at the next install.
+    fn drop_old_versions(&self, state: &State) {
+        for (name, marker) in &state.packs {
+            let folder = root(self.data_dir).join("packs").join(name);
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                if entry.file_name() != marker.version.as_str()
+                    && let Err(error) = fs::remove_dir_all(entry.path())
+                {
+                    tracing::warn!(pack = %name, %error, "an old lookup pack version was not deleted");
+                }
+            }
+        }
     }
 
     fn room(&self, state: &State, wanted: &[&Entry]) -> Result<(), String> {

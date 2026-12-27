@@ -218,3 +218,17 @@ fn the_compiled_lock_parses() {
     let lock = Lock::parse(imperium_core::lookup_packs::LOCK).unwrap();
     assert!(lock.pack.iter().any(|pack| pack.core()));
 }
+
+#[test]
+fn installing_a_new_version_deletes_the_old_one() {
+    let home = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let first = entry("core", "core", "built", false);
+    let second = first.replace("version = \"1\"", "version = \"2\"");
+    install(home.path(), &lock(&[first]), &fake, &[], 1 << 30, 1 << 30).unwrap();
+    let newer = lock(&[second]);
+    install(home.path(), &newer, &fake, &[], 1 << 30, 1 << 30).unwrap();
+    assert!(!home.path().join("lookup/packs/core/1").exists());
+    assert!(home.path().join("lookup/packs/core/2/pack.db").is_file());
+    assert_eq!(installed(home.path(), &newer), ["core"]);
+}
