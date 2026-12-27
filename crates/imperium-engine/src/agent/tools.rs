@@ -1319,6 +1319,7 @@ impl Agent {
         question: &str,
     ) -> Option<VersionAnswer> {
         let offer = Offer {
+            site: None,
             options: vec![
                 PermissionOption::Allow,
                 PermissionOption::AllowForSession,
