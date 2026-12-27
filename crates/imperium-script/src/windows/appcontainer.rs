@@ -26,9 +26,9 @@
 
 use std::{
     cell::Cell,
-    fs::File,
+    fs::{self, File},
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     ptr,
     sync::OnceLock,
 };
@@ -185,6 +185,8 @@ const NO_SUCH_PROFILE: i32 = 0x8007_0002_u32.cast_signed();
 /// and Windows' record of it gone: making it again finds it there, so it stays without a folder for
 /// good, and nothing starts in it. Such a profile is deleted and made again, under the one lock.
 /// Its folder and what is in it go with it, so this is only for a container that keeps nothing.
+/// Windows refuses both calls (access denied) while the folder's access lists shut the user out,
+/// so they are opened to the user first ([`reopen_profile_folders`]).
 /// A remake that does not recover the profile says what Windows answered to each call.
 pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, PathBuf)> {
     let _lock = profile_lock()?;
@@ -194,6 +196,7 @@ pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, P
     let folder = folder_or_remade(
         || profile_folder(&package),
         || {
+            reopen_profile_folders(name);
             let name = wide(name);
             // SAFETY: a NUL-terminated name.
             deleted.set(Some(unsafe { DeleteAppContainerProfile(name.as_ptr()) }));
@@ -205,6 +208,37 @@ pub fn make_profile_with_folder(name: &str, display: &str) -> io::Result<(Sid, P
         None => error,
     })?;
     Ok((package, folder))
+}
+
+/// Gives the user and `SYSTEM`, and nobody else, full control of every folder of the profile
+/// `name` under `%LOCALAPPDATA%\Packages`, so that it can be deleted. The user owns those folders,
+/// so may set their access lists even when shut out. Links are neither followed nor changed, and
+/// files are left alone (one may be a hard link to a file elsewhere): full control of a folder is
+/// enough to delete what it holds. What cannot be opened is left; the deletion then answers.
+fn reopen_profile_folders(name: &str) {
+    // One plain component, so this never opens `Packages` itself or anything outside it.
+    let mut parts = Path::new(name).components();
+    let (Some(Component::Normal(_)), None) = (parts.next(), parts.next()) else {
+        return;
+    };
+    let Some(data) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let Ok(user) = super::current_user_sid() else {
+        return;
+    };
+    let open = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})");
+    let mut pending = vec![Path::new(&data).join("Packages").join(name)];
+    while let Some(folder) = pending.pop() {
+        // A link or junction is not a directory to `symlink_metadata`.
+        if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        let _ = set_protected_alone(&folder, &open);
+        if let Ok(entries) = fs::read_dir(&folder) {
+            pending.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
 }
 
 /// `error`, of a profile that was to be remade, with the results of the calls that remade it.
@@ -781,9 +815,76 @@ unsafe fn grants(dacl: *const ACL, sids: &[&Sid]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, io};
+    use std::{cell::RefCell, fs, io, os::windows::process::CommandExt, path::PathBuf, process};
 
-    use super::{Closing, NO_SUCH_PROFILE, folder_or_remade, is_protected, remake_failed};
+    use super::{
+        Closing, NO_SUCH_PROFILE, delete_profile, folder_or_remade, is_protected,
+        make_profile_with_folder, profile_sid, remake_failed, reopen_profile_folders,
+        set_protected_alone,
+    };
+    use crate::windows::labels::access_of;
+
+    /// A folder `Packages\<name>` and a folder beside it, removed however the test ends.
+    struct HalfMade {
+        name: String,
+        root: PathBuf,
+        outside: PathBuf,
+    }
+
+    impl Drop for HalfMade {
+        fn drop(&mut self) {
+            reopen_profile_folders(&self.name);
+            let _ = delete_profile(&self.name);
+            let _ = fs::remove_dir_all(&self.root);
+            let _ = fs::remove_dir_all(&self.outside);
+        }
+    }
+
+    /// The state found on a real computer: the profile's folder there, no record of it in
+    /// Windows, and an access list in `AC` that names the package alone.
+    #[test]
+    fn a_half_made_profile_that_shuts_the_user_out_is_remade() {
+        let name = format!("imperium.test.halfmade.{}", process::id());
+        let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        let made = HalfMade {
+            root: data.join("Packages").join(&name),
+            outside: std::env::temp_dir().join(&name),
+            name,
+        };
+        let ac = made.root.join("AC");
+        let temp = ac.join("Temp");
+        fs::create_dir_all(&temp).unwrap();
+        fs::write(temp.join("left"), "old").unwrap();
+        fs::create_dir_all(&made.outside).unwrap();
+        fs::write(made.outside.join("kept"), "kept").unwrap();
+        // A link out of the profile: neither its target's access list nor its files change.
+        let link = process::Command::new("cmd")
+            .raw_arg(format!(
+                r#"/D /C mklink /J "{}" "{}""#,
+                ac.join("out").display(),
+                made.outside.display()
+            ))
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{link:?}");
+        let outside_access = access_of(&made.outside).unwrap();
+        let package = profile_sid(&made.name).unwrap().to_text().unwrap();
+        let shut = format!("D:P(A;OICI;FA;;;{package})");
+        set_protected_alone(&temp, &shut).unwrap();
+        set_protected_alone(&ac, &shut).unwrap();
+        assert!(fs::read_dir(&ac).is_err());
+
+        let (_, folder) = make_profile_with_folder(&made.name, "Imperium test").unwrap();
+
+        assert!(folder.is_dir());
+        assert!(!temp.join("left").exists());
+        assert_eq!(access_of(&made.outside).unwrap(), outside_access);
+        assert_eq!(
+            fs::read_to_string(made.outside.join("kept")).unwrap(),
+            "kept"
+        );
+        delete_profile(&made.name).unwrap();
+    }
 
     fn closing() -> Closing {
         Closing {
