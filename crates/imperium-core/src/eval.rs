@@ -223,12 +223,23 @@ impl Prepared {
             })
         });
         clients.register("openai", move |http, endpoint| {
-            let mut real = OpenAiCompatible::new(http.clone(), endpoint);
-            if let Some(extra) = &extra_body {
-                real = real.with_extra_body(extra.clone());
-            }
+            // Extra body fields are Chat Completions fields, so a run that sets them stays on
+            // that API; otherwise the run reaches a model as a session does.
+            let real: Arc<dyn ChatClient> = match &extra_body {
+                Some(extra) => Arc::new(
+                    OpenAiCompatible::new(http.clone(), endpoint).with_extra_body(extra.clone()),
+                ),
+                None if imperium_models::uses_messages_api(
+                    imperium_models::DEFAULT_KIND,
+                    &endpoint.base_url,
+                ) =>
+                {
+                    Arc::new(imperium_models::AnthropicMessages::new(endpoint))
+                }
+                None => Arc::new(OpenAiCompatible::new(http.clone(), endpoint)),
+            };
             Arc::new(Recorder {
-                inner: (!preview).then(|| -> Arc<dyn ChatClient> { Arc::new(real) }),
+                inner: (!preview).then_some(real),
                 record: Arc::clone(&record),
                 variant: Arc::clone(&variant),
                 placeholders,

@@ -16,10 +16,11 @@ use imperium_protocol::methods::{
     SessionComparePick, SessionComparePickParams, SessionControl, SessionControlParams,
     SessionCreate, SessionCreateParams, SessionCreateResult, SessionFile, SessionFiles,
     SessionFilesParams, SessionInit, SessionInitParams, SessionMerge, SessionMergeParams,
-    SessionMergeResult, SessionQueue, SessionQueueParams, SessionRespond, SessionRespondParams,
-    SessionReview, SessionReviewParams, SessionReviewResult, SessionRewind, SessionRewindParams,
-    SessionRewindResult, SessionSend, SessionSendParams, SessionSubscribe, SessionSubscribeParams,
-    SessionSuggestionRespond, SuggestionRespondParams,
+    SessionMergeResult, SessionPlanReviewRespond, SessionPlanReviewRespondParams, SessionQueue,
+    SessionQueueParams, SessionRespond, SessionRespondParams, SessionReview, SessionReviewParams,
+    SessionReviewResult, SessionRewind, SessionRewindParams, SessionRewindResult, SessionSend,
+    SessionSendParams, SessionSubscribe, SessionSubscribeParams, SessionSuggestionRespond,
+    SuggestionRespondParams,
 };
 use imperium_protocol::permissions::PermissionRule;
 use imperium_protocol::session::{
@@ -240,6 +241,8 @@ fn read_lines() -> mpsc::UnboundedReceiver<String> {
 
 /// Something the agent waits on the user for; typed lines answer it.
 enum Asking {
+    /// A plan waiting for review (`plan.approval = "review"`).
+    Plan { request_id: u64 },
     Permission {
         request_id: u64,
         summary: String,
@@ -311,6 +314,13 @@ struct Chat {
 impl Chat {
     fn prompt(&self) {
         match self.asking.front() {
+            Some(Asking::Plan { .. }) => {
+                print!(
+                    "\nApprove the plan? [y]es, [n]o, `edit <new plan>`, or say what to change: "
+                );
+                // Without a flush the question stays in the buffer.
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
             Some(Asking::Permission {
                 summary,
                 options,
@@ -357,6 +367,22 @@ impl Chat {
         line: String,
     ) -> anyhow::Result<Flow> {
         match self.asking.front_mut() {
+            Some(Asking::Plan { request_id }) => {
+                let request_id = *request_id;
+                let (approved, plan, comment) = plan_answer(&line);
+                self.asking.pop_front();
+                client
+                    .call::<SessionPlanReviewRespond>(SessionPlanReviewRespondParams {
+                        session_id: session_id.to_string(),
+                        request_id,
+                        approved,
+                        plan,
+                        comment,
+                    })
+                    .await?;
+                self.prompt();
+                return Ok(Flow::Continue);
+            }
             Some(Asking::Permission {
                 request_id,
                 options,
@@ -1063,6 +1089,25 @@ impl Chat {
                     self.prompt();
                 }
             }
+            SessionEvent::PlanReviewRequested { request_id, plan } => {
+                println!("\n{tag}Plan to review:\n{}", shown_plan(&plan));
+                self.asking.push_back(Asking::Plan { request_id });
+                if self.asking.len() == 1 {
+                    self.prompt();
+                }
+            }
+            SessionEvent::PlanReviewResolved { request_id } => {
+                let was_first = matches!(
+                    self.asking.front(),
+                    Some(Asking::Plan { request_id: id }) if *id == request_id
+                );
+                self.asking.retain(|asking| {
+                    !matches!(asking, Asking::Plan { request_id: id } if *id == request_id)
+                });
+                if was_first {
+                    self.prompt();
+                }
+            }
             SessionEvent::QuestionsAsked {
                 request_id,
                 questions,
@@ -1400,9 +1445,7 @@ impl Chat {
             | SessionEvent::QueueChanged { .. }
             // Nothing sends these yet; a client that shows plan reviews or resolved requests
             // handles them.
-            | SessionEvent::PermissionResolved { .. }
-            | SessionEvent::PlanReviewRequested { .. }
-            | SessionEvent::PlanReviewResolved { .. } => {}
+            | SessionEvent::PermissionResolved { .. } => {}
             // Escalation's ledger and life cycle; a notice tells of a takeover, and there is no
             // view of the rest yet.
             SessionEvent::AgentRejected { .. }
@@ -3047,4 +3090,42 @@ mod tests {
         assert!(text.contains("exact, counted with the model's tokenizer"));
         assert!(text.contains(&format!("[{}", "█".repeat(15))));
     }
+}
+
+/// The answer a typed line gives a plan review: only a plain yes or an `edit` approves; an
+/// empty line or `n` refuses, and any other text refuses with it as the comment.
+fn plan_answer(line: &str) -> (bool, Option<String>, Option<String>) {
+    let line = line.trim();
+    if let Some(plan) = line.strip_prefix("edit ").map(str::trim)
+        && !plan.is_empty()
+    {
+        return (true, Some(plan.to_string()), None);
+    }
+    match line.to_lowercase().as_str() {
+        "y" | "yes" => (true, None, None),
+        "" | "n" | "no" => (false, None, None),
+        _ => (false, None, Some(line.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod plan_answer_tests {
+    use super::plan_answer;
+
+    #[test]
+    fn only_a_yes_or_an_edit_approves() {
+        assert!(plan_answer("Yes").0);
+        assert_eq!(plan_answer("edit do less").1.as_deref(), Some("do less"));
+        for line in ["", "n", "edit ", "not yet"] {
+            assert!(!plan_answer(line).0, "{line:?}");
+        }
+        assert_eq!(plan_answer("smaller").2.as_deref(), Some("smaller"));
+    }
+}
+
+/// The plan without control characters, so it cannot redraw the terminal it is judged in.
+fn shown_plan(plan: &str) -> String {
+    plan.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }

@@ -2151,7 +2151,9 @@ On Claude 4.7 and later, the 5 family and Mythos Preview, which decide how much 
 
 An endpoint with `kind = "anthropic"` and a `base_url` ending in `/v1` is called over Anthropic's
 Messages API (`POST /v1/messages`, API version `2026-10-21`) instead of its OpenAI-compatible
-endpoint. It is opt-in: `api.anthropic.com` under the default kind is called as before.
+endpoint. An endpoint of the default kind on `anthropic.com` is called the same way, with no
+config change; other hosts are unchanged. An eval run that sets extra body fields stays on the
+OpenAI-compatible endpoint, whose fields those are.
 
 ```toml
 [endpoints.claude]
@@ -2174,8 +2176,11 @@ kind = "anthropic"
   loads tools mid-session. A request whose blocks are refused is sent once more without them.
 - A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
   but not Haiku 5.5) and on models the table does not know.
-- No temperature or other sampling field, schema or log probability is sent: the API refuses or
-  lacks them.
+- A structured reply's schema goes as `output_config.format`. If the server refuses it (an older
+  model, or a schema outside what structured outputs take), the request is sent once more without
+  it and the reply is not reported as schema-enforced.
+- No temperature or other sampling field or log probability is sent: the API refuses or lacks
+  them.
 - `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
   limit or effort is retried once lower or without, as above.
 - The key is sent in `Authorization` to the configured host only; redirects are not followed.
@@ -2198,13 +2203,14 @@ thinks as its provider has it by default:
 - a call to another model than the agent's own (an alias the program names);
 - a call whose reply the program caps (`max_tokens`), since the thinking would take the answer's
   room;
-- on OpenRouter, Imperium Cloud and Anthropic, a call with a schema, a tool choice or sampling
-  settings, which may be refused beside a thinking option; on Anthropic also any call with a reply
-  limit.
+- on OpenRouter and Imperium Cloud, a call with a schema, a tool choice or sampling settings,
+  which may be refused beside a thinking option. Over Anthropic's Messages API these calls get it:
+  no sampling setting is sent there and the schema goes beside the effort.
 
-A program that asks for what the endpoint does not take gets a notice once a session: Anthropic's
-form is a thinking budget, which refuses the temperature most programs set, so an effort a program
-asks for is not sent there.
+A program that asks for what the endpoint does not take gets a notice once a session. Over the
+Messages API the effort a program asks for is sent as `output_config.effort` (a thinking budget
+for 4.5 and older); `thinking: { off: true }` sends nothing to a model that thinks only when
+asked, and low effort to Claude 5 and later.
 
 A server that refuses a request because of its effort (HTTP 400, 404 or 422 with an error about
 reasoning or thinking: some models that reason take no effort, or not every level) is sent it once

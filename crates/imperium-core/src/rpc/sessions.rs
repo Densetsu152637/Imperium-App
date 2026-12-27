@@ -663,6 +663,26 @@ impl Connection {
                     Ok(Accepted {})
                 })
             }
+            SessionPlanReviewRespond::NAME => call::<SessionPlanReviewRespond>(
+                c.params.take(),
+                |params: SessionPlanReviewRespondParams| {
+                    // Approving a plan lifts plan mode: the user's own call, never an agent's.
+                    self.user_only_widening(false, "answer a plan review")?;
+                    let session = self.session(&params.session_id)?;
+                    refuse_earlier_run(&session, params.request_id)?;
+                    if !session.respond_plan_review(
+                        params.request_id,
+                        params.approved,
+                        params.plan,
+                        params.comment,
+                    ) {
+                        return Err(invalid_params(
+                            "no plan review with this request id is waiting",
+                        ));
+                    }
+                    Ok(Accepted {})
+                },
+            ),
             SessionTools::NAME => call::<SessionTools>(c.params.take(), |_: SessionToolsParams| {
                 Ok(SessionToolsResult {
                     tools: imperium_engine::bridge::tools()

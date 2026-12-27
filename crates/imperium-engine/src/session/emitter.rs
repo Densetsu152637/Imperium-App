@@ -234,7 +234,8 @@ pub(super) fn requests_before(history: &[AgentEvent]) -> u64 {
         .iter()
         .filter_map(|event| match &event.event {
             SessionEvent::PermissionRequested { request_id, .. }
-            | SessionEvent::QuestionsAsked { request_id, .. } => Some(*request_id),
+            | SessionEvent::QuestionsAsked { request_id, .. }
+            | SessionEvent::PlanReviewRequested { request_id, .. } => Some(*request_id),
             _ => None,
         })
         .max()
@@ -288,6 +289,11 @@ impl PermissionBroker {
             next_id: AtomicU64::new(id),
             ..Self::default()
         }
+    }
+
+    /// Takes an id from the requests' sequence without registering a permission request.
+    pub(crate) fn next_request_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Registers a request; the receiver resolves with the user's answer.

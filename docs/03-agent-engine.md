@@ -764,8 +764,15 @@ whatever model it runs on — works toward an explicit, tracked goal.
 - **Automatic planning.** When a request is non-trivial (a classifier pass, configurable
   thresholds, or the policy pack's rules), the engine runs a **plan phase** first: the agent
   may only read and search, then proposes a plan. Small requests skip straight to execution.
-- **Plan approval modes:** `auto` (execute immediately), `review` (user approves or edits the
-  plan; default for root agents), or `policy` (the policy pack decides by scope or risk).
+- **Plan approval (`plan.approval`, the user's setting; `auto` by default).** `auto` runs as the
+  permission mode says. In `review`, a session a person watches is held in `plan` mode (its own
+  mode is kept, not overwritten) until the root agent hands a plan to `submit_plan` and the user
+  approves it (`plan_review_requested`, answered with `session.plan_review_respond`: approve,
+  approve an edited plan, or refuse with a comment). There is no timeout. The approval covers one
+  root turn; subagents, commands, MCP tools and `full` mode are held like the rest. A stop or a
+  restart takes a waiting review back with nothing approved. Unattended sessions are not put in
+  review, a paired phone cannot answer, and a change of the setting applies to sessions started
+  or resumed after it.
 - **Plans drive delegation.** Independent steps can be turned into subagent tasks in one
   action; the parent's plan advances as completion events arrive, without extra model calls.
 - **Staying on course.** The engine injects a compact plan summary into each turn, flags turns

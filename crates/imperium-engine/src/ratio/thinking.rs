@@ -59,23 +59,22 @@ impl RatioHost {
         let reasons = entry.calls.runtime.reasons(&entry.model);
         let takes = reasons && takes_effort(entry);
         let effort = match asked {
+            // Over the Messages API a model that thinks only when asked is off with nothing
+            // sent; one that always may think is asked for the least.
+            Some(Asked::Off) if messages_api(entry) => (takes
+                && imperium_models::claude_thinks_unasked(&entry.model.model))
+            .then_some(Effort::Low),
             Some(Asked::Off) => takes.then_some(Effort::Low),
             Some(Asked::At(effort)) => takes.then_some(effort),
             None => (reasons && has_agents_effort(entry, opts, seam, max_tokens))
                 .then(|| self.effort.as_ref().map(|now| now()))
                 .flatten(),
         };
-        // Off is met by a model that does not think, and by Anthropic's, which think only when
-        // asked to.
+        // Off is met by a model that does not think.
         let met = match asked {
             None => true,
             Some(Asked::At(_)) => takes,
-            Some(Asked::Off) => {
-                takes
-                    || !reasons
-                    || entry.model.local
-                    || style(entry) == ReasoningStyle::AnthropicThinking
-            }
+            Some(Asked::Off) => takes || !reasons || entry.model.local,
         };
         if !met {
             self.notice_unapplied("a reasoning effort", entry);
@@ -133,10 +132,18 @@ fn style(entry: &ModelEntry) -> ReasoningStyle {
     ReasoningStyle::for_base_url(&entry.model.endpoint.base_url)
 }
 
-/// Whether the entry's endpoint takes an effort a program asks for. Anthropic's form is a
-/// thinking budget, which refuses the temperature most programs set, so none is sent there.
+/// Whether the entry's model is called over Anthropic's Messages API, whose client takes the
+/// effort as a field of its own and sends no sampling setting.
+fn messages_api(entry: &ModelEntry) -> bool {
+    imperium_models::uses_messages_api(&entry.model.kind, &entry.model.endpoint.base_url)
+}
+
+/// Whether the entry's endpoint takes an effort a program asks for. Anthropic's
+/// OpenAI-compatible form, which only other kinds still use, is a thinking budget that refuses
+/// the temperature most programs set, so none is sent there.
 fn takes_effort(entry: &ModelEntry) -> bool {
     entry.model.local
+        || messages_api(entry)
         || matches!(
             style(entry),
             ReasoningStyle::ReasoningEffort | ReasoningStyle::OpenRouter
@@ -150,9 +157,9 @@ fn takes_effort(entry: &ModelEntry) -> bool {
 /// - Not one the program caps (`max_tokens`): a reply shares its cap with the thinking, and more
 ///   of that would leave less for the answer.
 /// - To a provider that takes the effort as a reasoning or thinking option of its own
-///   (OpenRouter, Imperium Cloud, Anthropic), not one with a schema or sampling, which it may
-///   refuse beside that option; to Anthropic, whose form is a budget out of the reply's tokens,
-///   only one with no reply limit at all.
+///   (OpenRouter, Imperium Cloud), not one with a schema or sampling, which it may refuse
+///   beside that option. Over Anthropic's Messages API neither stands in the way: the client
+///   sends no sampling and the schema goes beside the effort.
 fn has_agents_effort(
     entry: &ModelEntry,
     opts: Option<&Value>,
@@ -170,6 +177,9 @@ fn has_agents_effort(
         return false;
     }
     let cloud = entry.model.kind == imperium_config::IMPERIUM_KIND;
+    if messages_api(entry) {
+        return true;
+    }
     match style(entry) {
         ReasoningStyle::ReasoningEffort => !cloud || seam.is_empty(),
         ReasoningStyle::OpenRouter => seam.is_empty(),
@@ -261,13 +271,19 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_gets_the_agents_effort_only_beside_no_other_option_or_limit() {
-        let mut entry = hosted("openai", "https://api.anthropic.com/v1");
-        assert_eq!(inherits(&entry), [true, false, false, false]);
-        // Not even with the model's own limit, which Ratio fills in when the card has one.
-        entry.card.max_output = Some(8_192);
-        let plain = RequestSeam::default();
-        assert!(!has_agents_effort(&entry, None, &plain, Some(8_192)));
+    fn anthropic_gets_the_agents_effort_on_every_call_the_program_does_not_cap() {
+        for (kind, url) in [
+            ("openai", "https://api.anthropic.com/v1"),
+            ("anthropic", "https://proxy.invalid/v1"),
+        ] {
+            let mut entry = hosted(kind, url);
+            assert_eq!(inherits(&entry), [true, true, true, false], "{kind}");
+            assert!(takes_effort(&entry));
+            // The model's own limit, which Ratio fills in when the card has one, is no cap.
+            entry.card.max_output = Some(8_192);
+            let plain = RequestSeam::default();
+            assert!(has_agents_effort(&entry, None, &plain, Some(8_192)));
+        }
     }
 
     #[test]

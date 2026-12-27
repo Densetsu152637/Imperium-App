@@ -65,3 +65,18 @@ export const answer = (ctx: SessionCtx) => async (requestId: number, answers: st
     report(ctx, client, "Could not send your answers", error);
   }
 };
+
+/** Answers a plan review of the open session. The daemon's `plan_review_resolved` closes it. */
+export const reviewPlan = (ctx: SessionCtx) => async (requestId: number, approved: boolean, plan?: string, comment?: string) => {
+  const { client, selected } = ctx;
+  if (!client || !selected || !isAttachedDaemon(client)) return;
+  // Refusing grants nothing, so a recent switch from a mod does not hold it back.
+  if (approved && modJustSwitched()) return;
+  try {
+    await accepted(
+      wideningCaller(client).call("session.plan_review_respond", { session_id: selected, request_id: requestId, approved, plan, comment }),
+    );
+  } catch (error) {
+    report(ctx, client, "Could not send your answer", error);
+  }
+};

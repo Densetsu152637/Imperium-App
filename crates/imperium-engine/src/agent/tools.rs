@@ -276,6 +276,9 @@ impl Agent {
                 tools.push(keep_as_knowledge_spec());
             }
             tools.extend([delegate_chunks_spec(), ask_user_spec()]);
+            if self.workspace.permissions().plan_gate().plan_review() {
+                tools.push(crate::plan_review::submit_plan_spec());
+            }
             if self.harness_on(self.shared.harness.clarify) {
                 tools.push(request_clarification_spec());
             }
@@ -2065,6 +2068,19 @@ impl Agent {
             Refusal::Protected | Refusal::Configuration | Refusal::SubagentPush => DeniedBy::Floor,
             Refusal::SecretPath => DeniedBy::Unattended,
         };
+        // In plan review the way out of plan mode is a plan the user approves.
+        let text = if why == Refusal::Plan && self.workspace.permissions().plan_gate().plan_held() {
+            format!(
+                "{text} This session needs the user's approval of a plan first: {}",
+                if self.can_delegate {
+                    "call submit_plan with your plan."
+                } else {
+                    "report your plan to the agent that started you."
+                }
+            )
+        } else {
+            text
+        };
         self.denied(by, text)
     }
 
@@ -2454,6 +2470,11 @@ impl Agent {
             crate::ratio::WRITE_HARNESS if self.authored().is_some() => AgentTool::WriteHarness,
             crate::ratio::RUN_HARNESS if self.authored().is_some() => AgentTool::RunHarness,
             "ask_user" if self.can_delegate => AgentTool::AskUser,
+            crate::plan_review::SUBMIT_PLAN
+                if self.can_delegate && self.workspace.permissions().plan_gate().plan_review() =>
+            {
+                AgentTool::SubmitPlan
+            }
             "request_clarification"
                 if self.can_delegate && self.harness_on(self.shared.harness.clarify) =>
             {
@@ -2509,6 +2530,7 @@ impl Agent {
             AgentTool::WriteHarness => "store a harness",
             AgentTool::RunHarness => "run a harness",
             AgentTool::AskUser => "ask the user",
+            AgentTool::SubmitPlan => "have the user review the plan",
             AgentTool::RequestClarification => "ask the user to clarify",
             AgentTool::UpdateState => "update the session state",
             AgentTool::LoadSkill => "load a skill",
@@ -2544,7 +2566,7 @@ impl Agent {
                 | AgentTool::MemoryRemember
                 | AgentTool::MemoryEdit
                 | AgentTool::MemoryForget
-        ) && !start_allowed
+        ) && (!start_allowed || self.workspace.permissions().plan_gate().plan_held())
             && self.workspace.permissions().mode() == PermissionMode::Plan
         {
             let text = self.refusal(Refusal::Plan, refused(Refusal::Plan, summary));
@@ -2618,6 +2640,7 @@ impl Agent {
             AgentTool::WriteHarness => self.write_harness(arguments),
             AgentTool::RunHarness => self.run_harness(arguments).await,
             AgentTool::AskUser => self.ask_user(arguments).await,
+            AgentTool::SubmitPlan => self.submit_plan(arguments).await,
             AgentTool::RequestClarification => self.request_clarification(arguments).await,
             AgentTool::UpdateState => self.update_state(arguments),
             AgentTool::LoadSkill => self.load_skill(arguments),
@@ -3001,6 +3024,7 @@ pub(super) enum AgentTool {
     WriteHarness,
     RunHarness,
     AskUser,
+    SubmitPlan,
     RequestClarification,
     UpdateState,
     LoadSkill,
@@ -3037,6 +3061,7 @@ impl AgentTool {
             | Self::ListAgents
             | Self::ListKnowledgeAgents
             | Self::AskUser
+            | Self::SubmitPlan
             | Self::RequestClarification
             | Self::LoadSkill
             | Self::ContextLoad
@@ -3471,5 +3496,47 @@ mod hook_payload_tests {
         assert_eq!(payload["last_assistant_message"], "all done");
         assert_eq!(payload["stop_hook_active"], false);
         assert_eq!(payload["session_id"], "s1");
+    }
+}
+
+impl Agent {
+    /// `submit_plan`: waits, with no timeout, for the user to answer. Only their approval opens
+    /// the gate: a stop or a cancelled turn takes the review back with writes still refused.
+    async fn submit_plan(&mut self, arguments: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Args {
+            plan: String,
+        }
+        let Args { plan } = serde_json::from_str(arguments).map_err(|error| error.to_string())?;
+        if plan.trim().is_empty() {
+            return Err("the plan is empty".into());
+        }
+        if !self.workspace.permissions().plan_gate().plan_held() {
+            return Ok("A plan is already approved for this turn. Carry it out.".into());
+        }
+        let shared = Arc::clone(&self.shared);
+        // Request ids are one sequence with the permission requests'.
+        let request_id = shared.broker.next_request_id();
+        let mut answer = shared.plan_reviews.register(request_id);
+        let mut stop = shared.controls.stop_signal();
+        self.emit(SessionEvent::PlanReviewRequested {
+            request_id,
+            plan: truncate(&plan, crate::plan_review::PLAN_CHARS),
+        });
+        let answered = tokio::select! {
+            biased;
+            () = self.cancelled() => None,
+            Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+            answer = &mut answer => answer.ok(),
+        };
+        shared.plan_reviews.cancel(request_id);
+        self.emit(SessionEvent::PlanReviewResolved { request_id });
+        let Some(answer) = answered else {
+            return Err("the review ended without an answer: nothing was approved".into());
+        };
+        if answer.approved {
+            self.workspace.permissions().plan_gate().approve_plan();
+        }
+        Ok(answer.reply())
     }
 }

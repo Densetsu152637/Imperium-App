@@ -802,6 +802,14 @@ impl DaemonState {
             settings.permissions.mode
         });
         workspace.permissions().set_mode(permission_mode);
+        // `plan.approval = "review"`: writes are refused until the user approves a plan. A
+        // session nobody watches has nobody to ask, and is left as it was.
+        if settings.plan.approval == imperium_config::PlanApproval::Review
+            && !unattended
+            && eval.is_none()
+        {
+            workspace.permissions().plan_gate().require_plan_review();
+        }
         if options.capped {
             workspace.permissions().cap_for_life();
         }

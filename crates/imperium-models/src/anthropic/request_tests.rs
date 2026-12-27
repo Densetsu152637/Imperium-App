@@ -489,3 +489,35 @@ fn an_imperium_key_in_any_text_is_masked() {
     .body;
     assert!(!body.to_string().contains(&key));
 }
+
+#[test]
+fn an_image_a_tool_returned_follows_its_result_in_the_same_message() {
+    let messages = [
+        ChatMessage::user("look"),
+        ChatMessage::Assistant {
+            content: None,
+            tool_calls: vec![call("a", "screenshot", "{}")],
+        },
+        ChatMessage::Tool {
+            tool_call_id: "a".into(),
+            content: "taken".into(),
+        },
+        ChatMessage::User {
+            content: "the screenshot".into(),
+            images: vec!["data:image/png;base64,aGk=".into()],
+        },
+    ];
+    let body = build(
+        request("claude-opus-5", &messages, &[], None),
+        None,
+        ReplyLimit::Most,
+        None,
+    )
+    .unwrap()
+    .body;
+    let content = body["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(content[0]["type"], "tool_result");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["source"]["media_type"], "image/png");
+    assert!(body.get("thinking").is_none() && body.get("output_config").is_none());
+}

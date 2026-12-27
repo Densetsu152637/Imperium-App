@@ -49,6 +49,7 @@ const OUTPUT = new Set<string>([
   "task_finished",
   "task_paused",
   "questions_answered",
+  "plan_review_resolved",
 ]);
 
 const waitOn = (waits: Waits, agentId: string, cause: WaitCause | null, now: number): Waits => ({
@@ -93,6 +94,8 @@ export function applyWait(waits: Waits, { agent_id: agentId, event }: AgentEvent
       return { ...waits, [agentId]: { ...wait, cause: null } };
     }
     case "permission_requested":
+      return waitOn(waits, agentId, { kind: "approval" }, now);
+    case "plan_review_requested":
       return waitOn(waits, agentId, { kind: "approval" }, now);
     case "questions_asked":
       return waitOn(waits, agentId, { kind: "questions" }, now);

@@ -74,6 +74,8 @@ type EntryBody =
     }
   /** `closedReason` is set when the turn that asked failed before they were answered. */
   | { kind: "questions"; requestId: number; questions: Question[]; answered: boolean; closedReason?: string }
+  /** A plan waiting for the user's review; only the root agent submits one. */
+  | { kind: "plan_review"; requestId: number; plan: string; answered: boolean }
   | { kind: "task"; taskId: string; title: string; brief: string; model: string }
   | { kind: "turn"; usage: TokenUsage; costUsd: number | null; steps: number }
   | { kind: "error"; message: string }
@@ -591,6 +593,15 @@ export function applyEvent(
 
   if (event.type === "questions_asked") {
     entries = [...entries, { kind: "questions", requestId: event.request_id, questions: event.questions, answered: false }];
+  }
+  if (event.type === "plan_review_requested") {
+    entries = [...entries, { kind: "plan_review", requestId: event.request_id, plan: event.plan, answered: false }];
+  }
+  if (event.type === "plan_review_resolved") {
+    const requestId = event.request_id;
+    entries = entries.map((entry) =>
+      entry.kind === "plan_review" && entry.requestId === requestId ? { ...entry, answered: true } : entry,
+    );
   }
   if (event.type === "questions_answered") {
     const requestId = event.request_id;

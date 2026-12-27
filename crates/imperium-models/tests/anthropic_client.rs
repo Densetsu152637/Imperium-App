@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use imperium_api::{ChatMessage, Effort, ToolCall, ToolSpec, Usage};
 use imperium_models::{
-    ChatClient, ChatClients, ChatRequest, Completion, Endpoint, ModelError, RequestSeam,
+    ChatClient, ChatClients, ChatRequest, Completion, Endpoint, Enforced, ModelError, RequestSeam,
     SeamCompletion, StreamDelta, ToolChoice,
 };
 use serde_json::{Value, json};
@@ -301,12 +301,45 @@ async fn the_seam_sends_its_tool_choice_and_reports_the_effort() {
         .await
         .unwrap();
     assert_eq!(sent.effort.as_deref(), Some("max"));
-    assert!(!sent.effort_fitted && sent.enforced.is_none() && sent.logprobs.is_none());
+    assert!(!sent.effort_fitted && sent.logprobs.is_none());
+    assert_eq!(sent.enforced, Some(Enforced::Native));
     let support = client.seam_support();
-    assert!(!support.temperature && support.schema.is_none() && !support.logprobs);
+    assert!(!support.temperature && !support.logprobs);
+    assert_eq!(support.schema, Some(Enforced::Native));
     let body = &kept.lock().unwrap().bodies[0];
     assert_eq!(body["tool_choice"], json!({ "type": "any" }));
     assert!(body.get("temperature").is_none() && body.get("response_format").is_none());
+    assert_eq!(
+        body["output_config"],
+        json!({ "effort": "max", "format": { "type": "json_schema", "schema": { "type": "object" } } })
+    );
+}
+
+#[tokio::test]
+async fn a_refused_schema_is_left_out_and_the_reply_is_not_claimed_as_enforced() {
+    let (base_url, kept) = serve(Arc::new(|body: &Value| {
+        if body["output_config"].get("format").is_some() {
+            bad_request("output_config.format: not supported for this model")
+        } else {
+            events(include_str!("fixtures/anthropic/text.sse"))
+        }
+    }))
+    .await;
+    let messages = [ChatMessage::user("hi")];
+    let seam = RequestSeam {
+        schema: Some(r#"{"type":"object"}"#.into()),
+        ..RequestSeam::default()
+    };
+    let sent = client(base_url)
+        .stream_seam(
+            request("claude-opus-4-1", &messages, &[], None),
+            &seam,
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.enforced, None);
+    assert_eq!(kept.lock().unwrap().bodies.len(), 2);
 }
 
 /// An error reply that repeats the key, as a proxy might.
@@ -706,4 +739,44 @@ async fn a_text_reply_gets_its_thinking_back_only_after_the_same_history() {
         "thinking"
     );
     assert_eq!(kept.bodies[2]["messages"][1]["content"][0]["type"], "text");
+}
+
+#[tokio::test]
+async fn every_family_gets_its_body_fields_and_headers_for_every_level() {
+    let (client, kept) = replying(include_str!("fixtures/anthropic/text.sse")).await;
+    let messages = [ChatMessage::user("hi")];
+    // Model, whether it takes `output_config.effort`, whether `max` stays `max`.
+    let families = [
+        ("claude-opus-4-5", true, false),
+        ("claude-sonnet-4-6", true, true),
+        ("claude-opus-4-7", true, true),
+        ("claude-opus-4-8", true, true),
+        ("claude-sonnet-5", true, true),
+        ("claude-opus-5-6", true, true),
+        ("claude-haiku-4-5", false, false),
+    ];
+    for (model, takes, max) in families {
+        for effort in Effort::ALL {
+            client
+                .stream(request(model, &messages, &[], Some(effort)), &mut |_| {})
+                .await
+                .unwrap();
+            let seen = kept.lock().unwrap();
+            let body = seen.bodies.last().unwrap();
+            let headers = seen.headers.last().unwrap();
+            assert_eq!(headers["anthropic-version"], "2026-10-21");
+            assert_eq!(headers["authorization"], format!("Bearer {KEY}").as_str());
+            let level = match effort {
+                Effort::Max if !max => Effort::High,
+                level => level,
+            };
+            let expected = takes.then(|| level.as_str());
+            assert_eq!(
+                body["output_config"]["effort"].as_str(),
+                expected,
+                "{model} {effort:?}"
+            );
+            assert!(body.get("temperature").is_none());
+        }
+    }
 }

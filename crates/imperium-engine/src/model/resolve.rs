@@ -158,7 +158,7 @@ pub fn resolve_model(
             None
         } else {
             let priced = endpoint.pricing.get(model).copied();
-            if endpoint.kind == "anthropic" {
+            if imperium_models::uses_messages_api(&endpoint.kind, &endpoint.base_url) {
                 // Cache writes and reads have their own prices there.
                 priced.map(|pricing| imperium_models::anthropic_cache_pricing(model, pricing))
             } else {

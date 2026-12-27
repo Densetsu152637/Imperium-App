@@ -88,6 +88,11 @@ impl Agent {
         attachments: Vec<Attachment>,
         context: Option<String>,
     ) -> TurnOutcome {
+        // An approved plan covers one root turn: a new one starts held, and the guard holds it
+        // again however this one ends (finished, failed, stopped or dropped).
+        let _plan_hold = (self.id == ROOT_AGENT).then(|| {
+            crate::plan_review::PlanHold::new(self.workspace.permissions().plan_gate().clone())
+        });
         // A skill's tool limits last until the end of the turn that invoked it (a question's
         // fork runs no turn of its agent's own).
         let _skill_turn = self

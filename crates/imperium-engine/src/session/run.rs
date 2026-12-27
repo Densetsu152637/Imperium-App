@@ -1,6 +1,7 @@
 //! The session's loop: its commands, the turns they start, and the bridged tool calls.
 
 use super::*;
+use imperium_api::AgentEvent;
 
 /// Why a declassification is refused while the conversation is in use.
 const BUSY_DECLASSIFY: &str = "a turn is running: declassify when it ends";
@@ -160,12 +161,30 @@ async fn announce_start(config: &SessionConfig, emitter: &Emitter) -> HashSet<(S
             emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
         }
     }
+    // A plan review left waiting by the last run has nobody waiting for its answer: close it.
+    // The session starts with writes refused until a new plan is approved.
+    for request_id in unanswered_reviews(&emitter.history.lock()) {
+        emitter.emit(ROOT_AGENT, SessionEvent::PlanReviewResolved { request_id });
+    }
     // Plugins start on first use, except eager ones and those a resumed session had activated.
     let (loaded_skills, activated) = replay_extensions(&emitter.history.lock());
     for message in config.extensions.plugins.start(&activated).await {
         emitter.emit(ROOT_AGENT, SessionEvent::Notice { message });
     }
     loaded_skills
+}
+
+/// The plan reviews the history asked for and never ended.
+fn unanswered_reviews(history: &[AgentEvent]) -> Vec<u64> {
+    let mut open = Vec::new();
+    for event in history {
+        match event.event {
+            SessionEvent::PlanReviewRequested { request_id, .. } => open.push(request_id),
+            SessionEvent::PlanReviewResolved { request_id } => open.retain(|id| *id != request_id),
+            _ => {}
+        }
+    }
+    open
 }
 
 /// The state every agent of the session shares, made from its configuration and what its task
@@ -263,6 +282,7 @@ fn build_shared(
         tokens: TokenCounter::default(),
         artefacts: Artefacts::default(),
         questions: QuestionBroker::starting_after(started.requests_before),
+        plan_reviews: Default::default(),
         chunk_gate: Arc::new(Semaphore::new(MAX_PARALLEL_CHUNKS)),
         chunk_agents: AtomicUsize::new(0),
         snapshot_ready: tokio::sync::watch::channel(true).0,
