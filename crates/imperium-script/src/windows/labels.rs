@@ -217,11 +217,13 @@ fn label_folder(folder: &Path, closing: &appcontainer::Closing) -> Result<Labell
     let set = set_label(folder, NO_READ_UP_LABEL)
         .map_err(|err| format!("cannot label {}: {err}", folder.display()));
     // Whatever the calls said, find the first path that is not covered: that is the one to name.
-    verify(folder, closing)?;
+    let settled = verify(folder, closing)?;
     set?;
     close?;
-    let access = access_of(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
-    appcontainer::finish_closing(folder, &access, closing)?;
+    if settled {
+        let access = access_of(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
+        appcontainer::finish_closing(folder, &access, closing)?;
+    }
     Ok(Labelled::Set)
 }
 
@@ -242,20 +244,17 @@ fn resolved(folder: &Path) -> io::Result<PathBuf> {
 /// renamed while the label was passed down is missed by that and keeps no label, so one found
 /// with none is labelled here; it is reported when it still does not carry the label. An entry
 /// that is gone by the time it is read was renamed or removed: after such a walk, or one that had
-/// to label something, the folder is walked again for the new names, at most [`WALKS`] times. When
-/// the last walk still met a change, this is an error: the folder is not marked finished, and the
-/// next run checks it again.
-fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<(), String> {
+/// to label something, the folder is walked again for the new names, at most [`WALKS`] times.
+///
+/// Returns whether a walk met no change. When none did, what was read is covered but the folder
+/// must not be marked finished, so the next run checks it again.
+fn verify(root: &Path, closing: &appcontainer::Closing) -> Result<bool, String> {
     for _ in 0..WALKS {
         if !walk(root, closing)? {
-            return Ok(());
+            return Ok(true);
         }
     }
-    Err(format!(
-        "{} changed during each of {WALKS} checks of its labels; code mode is unavailable until \
-         one check finds every file labelled",
-        root.display()
-    ))
+    Ok(false)
 }
 
 /// How often [`verify`] walks a folder that changes under it.
@@ -616,7 +615,7 @@ mod tests {
         std::fs::rename(&outside, &record).unwrap();
         assert!(!carries(&label_of(&record).unwrap(), false));
 
-        assert_eq!(super::verify(&data, &closing), Ok(()));
+        assert_eq!(super::verify(&data, &closing), Ok(true));
         assert!(carries(&label_of(&record).unwrap(), false));
     }
 
