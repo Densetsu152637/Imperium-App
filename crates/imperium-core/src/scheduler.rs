@@ -612,7 +612,12 @@ async fn run(
             return if delivered > 0 {
                 (
                     true,
-                    format!("delivered to {delivered} agent(s) of {}", env.name),
+                    crate::project_agent::delivery_note(
+                        daemon,
+                        env,
+                        action.to_agent.as_deref(),
+                        delivered,
+                    ),
                     None,
                 )
             } else {

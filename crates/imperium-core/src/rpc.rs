@@ -8,14 +8,14 @@ use base64::Engine;
 use imperium_engine::{QueueError, Session, SwitchError};
 use imperium_protocol::agents::{
     AgentActivityParams, AgentActivityResult, AgentFreshConversationParams, AgentItemParams,
-    AgentNoteDecideParams, AgentNoteWriteParams, EnvironmentAgentActivity, EnvironmentAgentCreate,
-    EnvironmentAgentCreateParams, EnvironmentAgentCreated, EnvironmentAgentDelete,
-    EnvironmentAgentFreshConversation, EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard,
-    EnvironmentAgentList, EnvironmentAgentListParams, EnvironmentAgentListResult,
-    EnvironmentAgentNoteDecide, EnvironmentAgentNoteWrite, EnvironmentAgentNotes,
-    EnvironmentAgentNotesClear, EnvironmentAgentPause, EnvironmentAgentRef,
-    EnvironmentAgentRestart, EnvironmentAgentRestore, EnvironmentAgentResume,
-    EnvironmentAgentUpdate, EnvironmentAgentUpdateParams,
+    AgentNoteDecideParams, AgentNoteWriteParams, AgentNotes, AgentPauseResult,
+    EnvironmentAgentActivity, EnvironmentAgentCreate, EnvironmentAgentCreateParams,
+    EnvironmentAgentCreated, EnvironmentAgentDelete, EnvironmentAgentFreshConversation,
+    EnvironmentAgentItemContinue, EnvironmentAgentItemDiscard, EnvironmentAgentList,
+    EnvironmentAgentListParams, EnvironmentAgentListResult, EnvironmentAgentNoteDecide,
+    EnvironmentAgentNoteWrite, EnvironmentAgentNotes, EnvironmentAgentNotesClear,
+    EnvironmentAgentPause, EnvironmentAgentRef, EnvironmentAgentRestart, EnvironmentAgentRestore,
+    EnvironmentAgentResume, EnvironmentAgentUpdate, EnvironmentAgentUpdateParams, NoteProposal,
 };
 use imperium_protocol::budgets::{BudgetsGet, BudgetsGetParams, BudgetsSet, BudgetsUsage};
 use imperium_protocol::initiative::{
@@ -2021,6 +2021,18 @@ mod tests {
             (ModelTune::NAME, json!({"model": "nope"})),
             (ModelTuneCancel::NAME, json!({"run_id": "tune-1"})),
             (PhonePair::NAME, json!({})),
+            (
+                EnvironmentAgentNoteWrite::NAME,
+                json!({"environment_id": "e", "agent_id": "a", "text": "x"}),
+            ),
+            (
+                EnvironmentAgentNotesClear::NAME,
+                json!({"environment_id": "e", "agent_id": "a"}),
+            ),
+            (
+                EnvironmentAgentNoteDecide::NAME,
+                json!({"environment_id": "e", "agent_id": "a", "proposal_id": "p", "accept": true}),
+            ),
             (PhoneDevices::NAME, json!({})),
             (PhoneRevoke::NAME, json!({"id": "d1"})),
             (

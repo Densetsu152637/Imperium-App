@@ -19,10 +19,12 @@
 //! at once but gets its brief only when the machine is quiet, or after `max_defer`. The waiting
 //! brief is kept with the session, so a restart resumes the wait instead of losing it.
 
+mod control;
 mod model;
 
 pub(crate) use model::apply_agent_model;
 
+pub(crate) use control::*;
 use imperium_api::time::unix_ms;
 use imperium_protocol::session::StopCause;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -882,6 +884,10 @@ fn start_environment_agent(
     crate::initiative::watch_agent(daemon, agent.id.clone(), events);
     // A review that was stopped when the daemon went down is still a review.
     crate::initiative::restore_review(daemon, &agent.id, &session);
+    // A paused agent's session holds what is queued for it until the user resumes it.
+    if crate::agent_store::is_paused(daemon.data_dir(), &agent.id) {
+        session.stop();
+    }
     launcher.agent.set(&session);
     // A new agent is listed under its name until its first exchange is worth titling; so is an
     // agent made from an older persistent session, whose title was its first message. Otherwise
@@ -1068,6 +1074,9 @@ impl Launcher {
                     .find(|candidate| candidate.id == *agent)
                     .cloned()
                     .ok_or("the agent is gone")?;
+                if crate::agent_store::is_paused(daemon.data_dir(), agent) {
+                    return Err("the agent is paused; nothing starts until it is resumed".into());
+                }
                 let initiative = crate::initiative::initiative_turn(&daemon, agent);
                 let reason = request
                     .reason
@@ -1217,6 +1226,10 @@ fn dispatch(
             // Its brief is not sent any more, nor kept for a later run of it.
             daemon.set_deferred_brief(&id, None);
             Err(daemon.until_gone(&session).await)
+        } else if session.is_stopped() && daemon.started_by_agent(&id).is_some() {
+            // Its agent was paused (or it was stopped) before it began: it does not start.
+            daemon.set_deferred_brief(&id, None);
+            Err("it was stopped before it began".to_string())
         } else if let Err(stop) = crate::budgets::check(&daemon, &id, false) {
             Err(stop.message)
         } else if session.send(brief).is_ok() {
@@ -1255,6 +1268,10 @@ fn dispatch(
         if let Some(slot) = agent
             && let Some(agent) = slot.get()
         {
+            // A report is outside text: the conversation only proposes notes from here on.
+            if let Some(agent_id) = &slot.agent_id {
+                crate::agent_store::notes::taint(daemon.data_dir(), agent_id, agent.id());
+            }
             // The agent's turn on this report follows the initiative limits when the session
             // was started on its own initiative. The restriction is tied to the report itself:
             // its message id is noted before it is sent, and the turn that answers that id is

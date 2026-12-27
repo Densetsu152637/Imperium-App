@@ -179,6 +179,12 @@ impl Connection {
                     let mut agents = env.agents;
                     self.state.project_agents().fill_start_errors(&mut agents);
                     crate::agent_store::status::fill(&self.state, &mut agents);
+                    if p.include_deleted {
+                        agents.extend(crate::project_agent::deleted_agents(
+                            &self.state,
+                            &p.environment_id,
+                        ));
+                    }
                     Ok(EnvironmentAgentListResult { agents })
                 });
             }
@@ -414,11 +420,8 @@ impl Connection {
                 call::<EnvironmentAgentDelete>(params, |p: EnvironmentAgentRef| {
                     // Removing a persistent agent ends its work and forgets its initiative.
                     self.user_only_widening(false, "remove a persistent agent")?;
-                    envs.remove_agent(&p.environment_id, &p.agent_id)
-                        .map_err(failed)?;
-                    self.state.sync_environment_agent(&p.environment_id);
-                    self.state.initiative().forget_agent(&p.agent_id);
-                    crate::agent_store::remove(self.state.data_dir(), &p.agent_id);
+                    crate::project_agent::delete_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map_err(refused)?;
                     Ok(Accepted {})
                 })
             }
@@ -443,6 +446,7 @@ impl Connection {
                             .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
                     }
                     envs.delete(&p.id).map_err(failed)?;
+                    crate::project_agent::purge_environment(&self.state, &p.id);
                     for agent_id in &agents {
                         crate::agent_store::remove(self.state.data_dir(), agent_id);
                     }
@@ -505,39 +509,55 @@ impl Connection {
                 })
             }
             EnvironmentAgentNotes::NAME => {
-                call::<EnvironmentAgentNotes>(params, |_: EnvironmentAgentRef| {
-                    Err(not_served_yet(EnvironmentAgentNotes::NAME))
+                call::<EnvironmentAgentNotes>(params, |p: EnvironmentAgentRef| {
+                    self.user_only_widening(false, "read an agent's notes")?;
+                    self.agent_notes(&p.environment_id, &p.agent_id)
                 })
             }
             EnvironmentAgentPause::NAME => {
-                call::<EnvironmentAgentPause>(params, |_: EnvironmentAgentRef| {
-                    self.user_only_widening(false, "pause a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentPause::NAME))
+                call::<EnvironmentAgentPause>(params, |p: EnvironmentAgentRef| {
+                    // Open to every caller: it only takes rights away.
+                    crate::project_agent::pause_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|stopped| AgentPauseResult { stopped })
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentResume::NAME => {
-                call::<EnvironmentAgentResume>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentResume>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "resume a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentResume::NAME))
+                    crate::project_agent::resume_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentRestart::NAME => {
-                call::<EnvironmentAgentRestart>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentRestart>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "restart a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentRestart::NAME))
+                    crate::project_agent::restart_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentFreshConversation::NAME => call::<EnvironmentAgentFreshConversation>(
                 params,
-                |_: AgentFreshConversationParams| {
+                |p: AgentFreshConversationParams| {
                     self.user_only_widening(false, "start an agent's conversation afresh")?;
-                    Err(not_served_yet(EnvironmentAgentFreshConversation::NAME))
+                    crate::project_agent::fresh_conversation(
+                        &self.state,
+                        &p.environment_id,
+                        &p.agent_id,
+                        p.clear_notes,
+                    )
+                    .map(|()| Accepted {})
+                    .map_err(refused)
                 },
             ),
             EnvironmentAgentRestore::NAME => {
-                call::<EnvironmentAgentRestore>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentRestore>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "restore a persistent agent")?;
-                    Err(not_served_yet(EnvironmentAgentRestore::NAME))
+                    crate::project_agent::restore_agent(&self.state, &p.environment_id, &p.agent_id)
+                        .map(|()| Accepted {})
+                        .map_err(refused)
                 })
             }
             EnvironmentAgentItemContinue::NAME => {
@@ -553,21 +573,51 @@ impl Connection {
                 })
             }
             EnvironmentAgentNoteWrite::NAME => {
-                call::<EnvironmentAgentNoteWrite>(params, |_: AgentNoteWriteParams| {
+                call::<EnvironmentAgentNoteWrite>(params, |p: AgentNoteWriteParams| {
                     self.user_only_widening(false, "write an agent's notes")?;
-                    Err(not_served_yet(EnvironmentAgentNoteWrite::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    crate::agent_store::notes::edit(
+                        self.state.data_dir(),
+                        &p.agent_id,
+                        self.state.settings().initiative.notes_max_chars,
+                        p.entry_id.as_deref(),
+                        &p.text,
+                    )
+                    .map_err(refused)?;
+                    self.agent_notes(&p.environment_id, &p.agent_id)
                 })
             }
             EnvironmentAgentNotesClear::NAME => {
-                call::<EnvironmentAgentNotesClear>(params, |_: EnvironmentAgentRef| {
+                call::<EnvironmentAgentNotesClear>(params, |p: EnvironmentAgentRef| {
                     self.user_only_widening(false, "clear an agent's notes")?;
-                    Err(not_served_yet(EnvironmentAgentNotesClear::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    crate::agent_store::notes::clear(self.state.data_dir(), &p.agent_id)
+                        .map_err(refused)?;
+                    Ok(Accepted::default())
                 })
             }
             EnvironmentAgentNoteDecide::NAME => {
-                call::<EnvironmentAgentNoteDecide>(params, |_: AgentNoteDecideParams| {
+                call::<EnvironmentAgentNoteDecide>(params, |p: AgentNoteDecideParams| {
                     self.user_only_widening(false, "decide on a suggested note")?;
-                    Err(not_served_yet(EnvironmentAgentNoteDecide::NAME))
+                    self.known_agent(&p.environment_id, &p.agent_id)?;
+                    let data_dir = self.state.data_dir();
+                    let max = self.state.settings().initiative.notes_max_chars;
+                    let keep = |proposal: &NoteProposal, labels: u32| {
+                        crate::agent_store::notes::append(
+                            data_dir,
+                            &p.agent_id,
+                            max,
+                            &proposal.text,
+                            Some(proposal.source.clone()),
+                            labels,
+                        )
+                    };
+                    self.state
+                        .initiative()
+                        .decide_note(&p.agent_id, &p.proposal_id, p.accept.then_some(&keep as _))
+                        .map_err(refused)?;
+                    crate::initiative::announce(&self.state, &p.agent_id);
+                    Ok(Accepted::default())
                 })
             }
             other => Err(ErrorObject::new(
@@ -595,5 +645,30 @@ fn run_setting<T: std::str::FromStr>(
         Some(value) => Err(EnvironmentError::Invalid(format!(
             "unknown {what} {value:?}"
         ))),
+    }
+}
+
+fn refused(message: impl Into<String>) -> ErrorObject {
+    ErrorObject::new(codes::INVALID_PARAMS, message.into())
+}
+
+impl Connection {
+    fn known_agent(&self, environment_id: &str, agent_id: &str) -> Result<(), ErrorObject> {
+        let known = self
+            .state
+            .environments()
+            .get(environment_id)
+            .is_some_and(|env| env.agents.iter().any(|agent| agent.id == agent_id));
+        known.then_some(()).ok_or_else(|| refused("no such agent"))
+    }
+
+    fn agent_notes(&self, environment_id: &str, agent_id: &str) -> Result<AgentNotes, ErrorObject> {
+        self.known_agent(environment_id, agent_id)?;
+        let notes = crate::agent_store::notes::load(self.state.data_dir(), agent_id)
+            .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
+        Ok(AgentNotes {
+            entries: notes.entries.into_iter().map(|entry| entry.note).collect(),
+            max_bytes: self.state.settings().initiative.notes_max_chars,
+        })
     }
 }
