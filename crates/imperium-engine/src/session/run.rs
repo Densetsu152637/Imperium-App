@@ -120,6 +120,7 @@ pub(super) async fn run(
                 if let Err(reason) = idle.finish_held_turn(&mut root).await {
                     return session_ended(&shared, &settings.id, reason);
                 }
+                held = idle.latch.as_ref().is_some_and(|latch| latch.held);
                 continue;
             }
             // Between turns only a turn that a stop holds across a restart is there to cancel.
@@ -138,6 +139,7 @@ pub(super) async fn run(
         if let Err(reason) = idle.take_turn(&mut root, message).await {
             return session_ended(&shared, &settings.id, reason);
         }
+        held |= idle.latch.as_ref().is_some_and(|latch| latch.held);
     }
 }
 
