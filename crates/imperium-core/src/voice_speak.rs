@@ -489,11 +489,17 @@ pub(crate) fn speak(
     Ok(result)
 }
 
-/// The text a hosted speech service may be sent: never a labelled conversation's, and with every
-/// stored secret masked, as a hosted model's request is. Refused when the secrets cannot be read.
+/// The text a hosted speech service may be sent: never that of a conversation holding labels
+/// (one the user declassified holds none), and with every stored secret masked, as a hosted model's request is. Refused when the secrets cannot be read.
 fn for_hosted(state: &DaemonState, params: &VoiceSpeakParams) -> Result<String, ErrorObject> {
     let session = params.session_id.as_deref();
-    if session.is_some_and(|id| state.session_labelled(id)) {
+    // Listening is the user's own act, so their declassification counts here.
+    let held = |id: &str| {
+        imperium_engine::root_holds_labels(&imperium_engine::journal_events(
+            &state.journal_path(id),
+        ))
+    };
+    if session.is_some_and(held) {
         return Err(refused(
             "this conversation holds labelled (secret) text, which is not sent to hosted speech",
         ));
@@ -537,6 +543,51 @@ mod tests {
                 Ok(Some((vec![1], "audio/fake")))
             })
         }
+    }
+
+    #[test]
+    fn declassifying_lets_a_conversation_be_read_aloud_again() {
+        use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
+
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(paths, settings, None);
+        let journal = state.journal_path("s1");
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        let labelled = SessionEvent::ConversationLabelled {
+            conversation: 1,
+            message: 0,
+            labels: 1,
+        };
+        let params: VoiceSpeakParams =
+            serde_json::from_value(serde_json::json!({"text": "hello", "session_id": "s1"}))
+                .unwrap();
+        let write = |events: &[&SessionEvent]| {
+            let lines: String = events
+                .iter()
+                .map(|&event| {
+                    let event = AgentEvent {
+                        agent_id: ROOT_AGENT.to_owned(),
+                        event: event.clone(),
+                    };
+                    serde_json::to_string(&event).unwrap() + "\n"
+                })
+                .collect();
+            std::fs::write(&journal, lines).unwrap();
+        };
+        write(&[&labelled]);
+        assert!(for_hosted(&state, &params).is_err());
+        write(&[&labelled, &SessionEvent::ConversationDeclassified {}]);
+        assert_eq!(for_hosted(&state, &params).unwrap(), "hello");
+        write(&[
+            &labelled,
+            &SessionEvent::ConversationDeclassified {},
+            &labelled,
+        ]);
+        assert!(for_hosted(&state, &params).is_err());
     }
 
     #[tokio::test]

@@ -78,6 +78,7 @@ pub mod turn_changes;
 mod turn_message;
 
 pub use agent::FLAGGED_CLASSIFIER_REQUEST;
+pub use agent::root_holds_labels;
 pub use agent::{
     CLASSIFIER_REVISION, ClassifierChoice, DefaultAuto, EvalCase, EvalRates, EvalReport, Expect,
     PASSED_MODELS, PassedModel, Rate, ask_eval_model, confined_tier, evaluate_auto_mode,

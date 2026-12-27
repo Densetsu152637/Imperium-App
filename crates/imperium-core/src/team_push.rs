@@ -241,7 +241,7 @@ pub(crate) fn push(
         return Ok(TeamPushResult { diff, commit: None });
     }
     // The message goes into the team's history as well, where nothing can be taken back.
-    crate::sync::check_leaks(scan, "the message", &message.into())?;
+    crate::sync::check_message(scan, message)?;
     let commit = publish(git, folders, &team, &text, message)?;
     team.commit.clone_from(&commit);
     team.settings = text;
@@ -389,6 +389,25 @@ mod tests {
             assert!(error.contains("permissions.rules"), "{path}: {error}");
             assert!(calls.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn a_slash_command_in_the_message_is_no_path() {
+        let setup = setup();
+        let calls = RefCell::default();
+        let push_with = |message: &str| {
+            push(
+                &double(COMMIT, &calls),
+                &setup.folders,
+                &own("rm"),
+                &setup.scan,
+                message,
+                false,
+            )
+        };
+        let error = push_with("see /home/someone/x").unwrap_err();
+        assert!(error.contains("the message"), "{error}");
+        assert!(push_with("Add the /review command for everyone").is_ok());
     }
 
     #[test]

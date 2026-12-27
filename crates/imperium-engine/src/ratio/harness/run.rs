@@ -385,6 +385,11 @@ fn resume_taped(
     let Some(path) = path else {
         return Ok((None, Kept::Nothing));
     };
+    // Such a tape could never be continued, so none is written.
+    if side.secrecy.is_some() {
+        host.notice(NOT_KEPT.to_owned());
+        return Ok((None, Kept::Nothing));
+    }
     let header = resume::Header::new(package, text, index, history());
     // A tape that cannot be written only costs the resume.
     match ResumeFile::create(&path, key, &header) {

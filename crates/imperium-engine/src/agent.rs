@@ -512,6 +512,11 @@ pub(crate) struct SubagentRatio {
     pub(crate) carve: Arc<crate::ratio::Carve>,
 }
 
+/// Whether the root's conversation holds a label now: one since it was last declassified.
+pub fn root_holds_labels(history: &[AgentEvent]) -> bool {
+    journalled_labels(history, &[ROOT_AGENT]) != 0
+}
+
 /// The labels the journal says the main conversations of `agents` hold: every
 /// `conversation_labelled` event on one since it was last declassified.
 pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 {

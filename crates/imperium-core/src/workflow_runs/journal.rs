@@ -78,8 +78,15 @@ impl Header {
         let first = std::fs::read_to_string(tape(dir))
             .ok()
             .and_then(|text| text.lines().next().map(str::to_owned));
-        if began && first.is_none_or(|line| serde_json::from_str::<Value>(&line).is_err()) {
+        let first = first.and_then(|line| serde_json::from_str::<Value>(&line).ok());
+        if began && first.is_none() {
             return Some("the run's tape is missing or broken".into());
+        }
+        // Ratio refuses to resume such a tape, after the run would already count as running.
+        if first.is_some_and(|line| line.get("headless") == Some(&Value::Bool(true))) {
+            return Some(
+                "the run could read secrets (`ratio.secrets`), so it cannot be resumed".into(),
+            );
         }
         // A run that never began has its whole time still.
         if began && self.wall_left(now_ms) == 0 {
@@ -177,6 +184,22 @@ mod tests {
             h.refusal(tmp.path(), "aa", 1000)
                 .unwrap()
                 .contains("version")
+        );
+    }
+
+    /// A tape recorded with secrecy labels on cannot be continued: it is refused before the run
+    /// counts as running.
+    #[test]
+    fn a_headless_tape_is_refused_and_another_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tape(tmp.path()), "{\"headless\":false}\n").unwrap();
+        assert_eq!(header().refusal(tmp.path(), "aa", 1000), None);
+        std::fs::write(tape(tmp.path()), "{\"headless\":true}\n").unwrap();
+        assert!(
+            header()
+                .refusal(tmp.path(), "aa", 1000)
+                .unwrap()
+                .contains("ratio.secrets")
         );
     }
 

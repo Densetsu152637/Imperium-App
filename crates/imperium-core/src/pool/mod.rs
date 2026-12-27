@@ -289,6 +289,29 @@ impl Pool {
         ))
     }
 
+    /// Forgets what the user allowed for a computer work is no longer sent to: the projects
+    /// approved for it and its first-use notice. Pairing it again asks again.
+    fn drop_consent(&self, id: &str) {
+        if let Err(error) = snapshot::forget_peer(&self.dir, id) {
+            tracing::warn!(%error, "a revoked computer's approvals could not be removed");
+        }
+        let file = self.dir.join("notices.json");
+        let _seen = lock(&self.seen);
+        let Some(mut shown) = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        else {
+            return;
+        };
+        shown.retain(|shown| shown != id);
+        let saved = serde_json::to_vec(&shown)
+            .map_err(std::io::Error::from)
+            .and_then(|body| std::fs::write(&file, body));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "a revoked computer's notice could not be forgotten");
+        }
+    }
+
     pub fn peers(&self) -> Vec<PoolPeer> {
         self.peers
             .list()
@@ -337,6 +360,14 @@ impl Pool {
         // Only the right to have work run here ends the work that is running here.
         if lost.contains(&PoolRight::Serves) {
             self.sessions.forget(id, &every_task());
+            let (dir, peer_id) = (self.dir.clone(), id.to_string());
+            let removed = tokio::task::spawn_blocking(move || drop_uploads(&dir, &peer_id)).await;
+            if removed.is_err() {
+                tracing::warn!("a revoked computer's uploads could not be removed");
+            }
+        }
+        if lost.contains(&PoolRight::Uses) {
+            self.drop_consent(id);
         }
         for right in &lost {
             let about = about(&peer, *right);
@@ -355,6 +386,15 @@ impl Pool {
         if lost.is_some() {
             if right == PoolRight::Serves {
                 self.sessions.forget(&peer.id, &every_task());
+                let (dir, id) = (self.dir.clone(), peer.id.clone());
+                match tokio::runtime::Handle::try_current() {
+                    Ok(runtime) => {
+                        runtime.spawn_blocking(move || drop_uploads(&dir, &id));
+                    }
+                    Err(_) => drop_uploads(&dir, &id),
+                }
+            } else {
+                self.drop_consent(&peer.id);
             }
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
@@ -522,6 +562,13 @@ fn about(peer: &Peer, right: PoolRight) -> About<'_> {
 }
 
 /// Names no task, so [`session::Sessions::forget`] ends every one of that computer.
+/// Removes the project copies a computer sent here, once it may not have work run here.
+fn drop_uploads(pool: &std::path::Path, id: &str) {
+    if let Err(error) = cache::forget_computer(pool, id) {
+        tracing::warn!(%error, "a revoked computer's uploads could not be removed");
+    }
+}
+
 fn every_task() -> imperium_protocol::methods::PoolTaskRef {
     imperium_protocol::methods::PoolTaskRef {
         task_id: String::new(),
@@ -795,5 +842,55 @@ mod tests {
         assert!(!pool.heard(0, &peer.id, PoolRight::Serves, news));
         let peer = pool.peers.with("peer", PoolRight::Uses).unwrap();
         assert!(peer.addresses.is_empty());
+    }
+
+    fn recorded_pool(dir: &std::path::Path, serves: bool, uses: bool) -> (Pool, Peer) {
+        let recorded = serde_json::json!([{
+            "id": "peer", "key": "00", "name": "other", "serves": serves, "uses": uses,
+            "paired_at": "2026-01-01T00:00:00Z",
+        }]);
+        std::fs::write(dir.join("peers.json"), recorded.to_string()).unwrap();
+        let peer = serde_json::from_value(recorded[0].clone()).unwrap();
+        (pool(dir), peer)
+    }
+
+    #[tokio::test]
+    async fn revoking_serves_removes_the_computers_uploads_and_revoking_uses_keeps_them() {
+        for by_peer in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (pool, peer) = recorded_pool(dir.path(), true, true);
+            let files = dir.path().join("cache/peer/p1/files");
+            std::fs::create_dir_all(&files).unwrap();
+            std::fs::write(files.join("a"), "x").unwrap();
+            pool.revoke("peer", Some(PoolRight::Uses)).await.unwrap();
+            assert!(files.join("a").is_file());
+            if by_peer {
+                pool.revoked_by_peer(&peer, PoolRight::Serves);
+                for _ in 0..500 {
+                    if !dir.path().join("cache/peer").exists() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            } else {
+                pool.revoke("peer", Some(PoolRight::Serves)).await.unwrap();
+            }
+            assert!(!dir.path().join("cache/peer").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn revoking_uses_takes_back_the_approvals_and_the_notice() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("pool");
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let (pool, peer) = recorded_pool(&dir, false, true);
+        snapshot::record_approved(data.path(), "peer", project.path()).unwrap();
+        assert!(pool.first_use(&peer).is_some());
+        pool.revoke("peer", Some(PoolRight::Uses)).await.unwrap();
+        let record = snapshot::mapping(data.path(), "peer", project.path()).unwrap();
+        assert!(!record.approved);
+        assert!(pool.first_use(&peer).is_some());
     }
 }

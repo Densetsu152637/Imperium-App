@@ -92,6 +92,9 @@ impl DaemonState {
         if let Some(why) = header.refusal(&dir, &hash, now) {
             return Err(why);
         }
+        if !never_began && session.workspace().permissions().secrecy().is_some() {
+            return Err("with `ratio.secrets` on a run cannot be resumed".into());
+        }
         let folders = self.summary(&session).folders;
         if folders.iter().any(|f| !header.folders.contains(f)) {
             return Err("the run's environment now reaches folders it did not start with".into());

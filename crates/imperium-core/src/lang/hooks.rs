@@ -277,7 +277,7 @@ impl ProjectHook for Hook {
                 .iter()
                 .filter_map(|path| path.strip_prefix(&root).ok())
                 .filter(|relative| guard::runs(&data(&state), &root, relative))
-                .map(|relative| relative.to_string_lossy().replace('\', "/"))
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
                 .collect();
             if !files.is_empty() {
                 pause(&state, &root, "an agent is changing a build file", files);
