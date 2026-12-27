@@ -38,6 +38,7 @@ export const SECTION_PANES: Record<string, string> = {
   escalation: "config:agents",
   context: "config:agents",
   limits: "config:agents",
+  scheduler: "config:agents",
   policy: "config:policy",
   models: "config:models",
   routing: "config:models",
