@@ -23,7 +23,8 @@ pub(crate) struct Authority {
 impl Authority {
     /// The authority of a run in `scope`, in a session in `mode` whose tools reach `folders`.
     pub(crate) fn new(scope: &Scope, mode: PermissionMode, folders: BTreeSet<String>) -> Authority {
-        let mode = Mode::named(mode.as_str()).unwrap_or(Mode::Full);
+        // A mode ratio has no name for (`dont_ask`) is the narrowest, never the widest.
+        let mode = Mode::named(mode.as_str()).unwrap_or(Mode::Plan);
         Authority {
             scope: Scope {
                 mode: scope.mode.meet(mode),
@@ -98,6 +99,14 @@ mod tests {
 
     fn authority(scope: &Scope) -> Authority {
         Authority::new(scope, PermissionMode::Default, folders(&["/work"]))
+    }
+
+    #[test]
+    fn a_dont_ask_session_never_approves_a_wider_mode() {
+        let own = scope(&["read_file"]);
+        let given = Authority::new(&own, PermissionMode::DontAsk, folders(&["/work"]));
+        assert_eq!(given.scope().mode, Mode::Plan);
+        assert!(!given.covers(&authority(&own)));
     }
 
     #[test]

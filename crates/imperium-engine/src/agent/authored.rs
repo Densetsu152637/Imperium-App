@@ -305,10 +305,12 @@ impl Agent {
         let workspace = &self.workspace;
         let grants = workspace.grants().iter().map(|grant| grant.describe());
         let worktrees = workspace.project_worktrees();
+        let added = workspace.added_folders();
         workspace
             .roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))
+            .chain(added.iter().map(PathBuf::as_path))
             .map(imperium_tools::plain_path)
             .chain(grants)
             .collect()
