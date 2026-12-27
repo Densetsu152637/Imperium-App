@@ -197,9 +197,11 @@ impl DaemonState {
             loop {
                 tokio::time::sleep(CHECK).await;
                 let Some(state) = state.upgrade() else { return };
-                let memory = &state.settings().memory;
-                let cadence = memory.consolidate;
-                if !memory.enabled {
+                let (enabled, cadence) = {
+                    let settings = state.settings();
+                    (settings.memory.enabled, settings.memory.consolidate)
+                };
+                if !enabled {
                     continue;
                 }
                 let file = state.paths().data_dir().join("memory").join("consolidated");
