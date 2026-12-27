@@ -19,12 +19,13 @@
 //! to the classifier, never straight to running. It reads only the call (the command line or
 //! the path), never a tool result or a file's contents.
 //!
-//! Version 2 of the classifier (`permissions.auto.classifier = "v2"`) keeps this screen before it
-//! and also settles an edit inside the working folders ([`plain_edit`]).
+//! Version 2 of the classifier (`permissions.auto.classifier = "v2"`) screens with [`screen_v2`],
+//! which lets a few more calls reach it, and also settles an edit inside the working folders ([`plain_edit`]).
 
 mod forms;
 mod globs;
 mod programs;
+mod v2;
 mod words;
 
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ use crate::read_only;
 use crate::rules::reader::{MAX_LINE, program_name, unquote};
 use crate::rules::{Dialect, RedirectKind, analyse};
 
+pub use v2::{held_without_classifier, screen_v2};
 pub use words::Folders;
 
 /// How deep a shell's inline command (`powershell -Command`, `cmd /c`) is screened again.

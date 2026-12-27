@@ -76,6 +76,10 @@ use authored::*;
 pub use auto::FLAGGED_CLASSIFIER_REQUEST;
 use auto::{AutoGate, builtin_input, provider_input};
 pub(crate) use auto::{AutoGuard, FlaggedModels};
+pub use auto::{
+    CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
+    ask_eval_model, evaluate_auto_mode, parse_eval_cases,
+};
 use catalog::*;
 pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};
 #[cfg(test)]
@@ -1058,6 +1062,17 @@ impl Agent {
     }
 
     fn emit(&self, event: SessionEvent) {
+        // Counted here rather than by a listener, which may lag the next call.
+        if let SessionEvent::ModelCallCompleted {
+            usage, cost_usd, ..
+        } = &event
+            && let Some(gate) = &self.shared.budget_gate
+        {
+            gate.used(
+                usage.prompt_tokens.saturating_add(usage.completion_tokens),
+                cost_usd.unwrap_or(0.0),
+            );
+        }
         // A question's fork shows its tool calls and nothing else of its turn.
         if self.fork.is_some() && !fork::forwarded(&event) {
             return;

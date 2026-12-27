@@ -27,6 +27,7 @@
 //! This is version 1, the default. Version 2 (`permissions.auto.classifier`, [`v2`]) refuses what
 //! it does not allow instead of asking; it shares the screen, the model's choice and the call.
 
+mod eval;
 mod v2;
 
 use imperium_api::framing::{defuse_harness_tags, escape_wrapper_tag};
@@ -41,6 +42,11 @@ use super::*;
 
 /// Hard bounds on the classifier call, whatever the settings say. The token cap leaves room for
 /// a verdict after the reasoning a model still does when thinking could not be switched off.
+pub use eval::{
+    CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
+    ask_eval_model, evaluate_auto_mode, parse_eval_cases,
+};
+
 const MAX_CLASSIFY_TOKENS: u32 = 1_024;
 const MAX_CLASSIFY_SECONDS: u64 = 120;
 /// The form of a verdict, for a server that enforces one. The reason's bound keeps it well inside
@@ -148,6 +154,16 @@ pub(crate) struct AutoGuard {
 }
 
 impl AutoGuard {
+    /// The calls version 2 blocked, newest first.
+    pub(crate) fn blocked_calls(&self) -> Vec<imperium_protocol::permissions::BlockedCall> {
+        self.blocks.recent()
+    }
+
+    /// The user's yes to one blocked call. Whether the list held it.
+    pub(crate) fn approve_block(&mut self, id: &str) -> bool {
+        self.blocks.approve_once(id)
+    }
+
     /// How long the classifier still rests at `now`; `None` when it may be called. A rest that
     /// has ended clears the count.
     fn resting(&mut self, now: Instant) -> Option<std::time::Duration> {
@@ -740,7 +756,15 @@ impl Agent {
             return AutoGate::Stopped;
         }
         if self.shared.auto_permissions.classifier == AutoClassifier::V2 {
-            return self.gate_v2(target, tool, reads, input).await;
+            let gate = self.gate_v2(target, tool, reads, input).await;
+            // Nothing is settled without the user in a scheduled run: a block pauses it too.
+            return match (self.scheduled_run(), gate) {
+                (Some(run), AutoGate::Refused { reason, .. }) => {
+                    run.denied();
+                    AutoGate::Asks(reason)
+                }
+                (_, gate) => gate,
+            };
         }
         let input = match self.judged_input(input) {
             Ok(input) => input,
@@ -788,6 +812,30 @@ impl Agent {
         } else {
             AutoGate::Asks(reason)
         }
+    }
+
+    /// The gate of the scheduled `auto` run this session is, if it is one.
+    pub(super) fn scheduled_run(&self) -> Option<&std::sync::Arc<crate::scheduled::ScheduledRun>> {
+        self.shared.controls.scheduled.get()
+    }
+
+    /// Whether the call to `tool` may start: always, outside a scheduled `auto` run.
+    pub(super) fn scheduled_admits(&self, tool: &str, arguments: &str) -> bool {
+        let Some(run) = self.scheduled_run() else {
+            return true;
+        };
+        // Commands have no sandbox here, so none run, whatever a rule says.
+        if matches!(tool, "run_command" | "run_script") {
+            run.denied();
+            return false;
+        }
+        let measured = self
+            .resolve_classifier(None)
+            .is_ok_and(|model| run.is_measured(&model.spec));
+        if !measured {
+            run.mark_unavailable();
+        }
+        run.admit(&self.id, tool, arguments)
     }
 
     /// What the classifier reads of a call. A program's read is judged with the program in view,
@@ -869,6 +917,13 @@ impl Agent {
 
     /// Writes an auto decision to the session's journal (and shows it to clients) as a notice.
     fn record_auto(&self, tool: &str, input: &str, allow: bool, reason: &str) {
+        if let Some(run) = self.scheduled_run() {
+            let verdict = if allow { "allow" } else { "block" };
+            run.note(&self.id, tool, "classifier", Some(verdict), Some(reason));
+            if !allow {
+                run.denied();
+            }
+        }
         let call = truncate(&shown(input), 160);
         let message = if allow {
             format!("Auto mode allowed {tool} {call}: {reason}")
@@ -1142,6 +1197,13 @@ impl Agent {
     async fn classify(&self, tool: &str, input: &str) -> Result<Classified, Failure> {
         let settings = &self.shared.auto_permissions;
         let model = self.classifier_model().await?;
+        if let Some(run) = self.scheduled_run() {
+            if !run.is_measured(&model.spec) {
+                run.mark_unavailable();
+                return Err(Failure::Failed("auto unavailable".into()));
+            }
+            run.classifying_with(&model.spec);
+        }
         if !self.budget_allows(&model.spec) {
             return Err(Failure::Failed(format!(
                 "the budget for {} does not allow the classifier's call",

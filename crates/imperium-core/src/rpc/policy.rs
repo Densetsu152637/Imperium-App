@@ -24,6 +24,33 @@ impl Connection {
                     crate::permissions::get(&self.state)
                 })
             }
+            PermissionsScopedGet::NAME => call::<PermissionsScopedGet>(c.params.take(), |params| {
+                crate::permissions::scoped_get(&self.state, params)
+            }),
+            PermissionsScopedSet::NAME => call::<PermissionsScopedSet>(c.params.take(), |params| {
+                self.user_only_widening(false, "change the permission rules")?;
+                crate::permissions::scoped_set(&self.state, params)
+            }),
+            PermissionsBlocks::NAME => call::<PermissionsBlocks>(c.params.take(), |params| {
+                let session = self.state.session(&params.session_id).ok_or_else(|| {
+                    ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                })?;
+                Ok(PermissionsBlocksResult {
+                    blocks: session.blocked_calls(),
+                })
+            }),
+            // A yes to a blocked call is an approval: the user's own.
+            PermissionsApproveBlock::NAME => {
+                call::<PermissionsApproveBlock>(c.params.take(), |params| {
+                    self.user_only_widening(false, "approve a blocked call")?;
+                    let session = self.state.session(&params.session_id).ok_or_else(|| {
+                        ErrorObject::new(codes::INVALID_PARAMS, "no such session".to_string())
+                    })?;
+                    Ok(PermissionsApproveBlockResult {
+                        approved: session.approve_block(&params.block_id),
+                    })
+                })
+            }
             // The permission rules say what agents may do without asking: changing them is the
             // user's own call, never an agent's command that holds the token.
             PermissionsSet::NAME => call::<PermissionsSet>(c.params.take(), |params| {
@@ -99,6 +126,16 @@ impl Connection {
                 call::<ApprovalRespond>(c.params.take(), |params: ApprovalRespondParams| {
                     // Approving is the user's own call, or a paired phone's (its `approve`
                     // scope); declining narrows, so anyone may.
+                    let scheduled = self.state.approvals().list().iter().any(|card| {
+                        card.id == params.id
+                            && card
+                                .session_id
+                                .as_deref()
+                                .is_some_and(|id| self.state.is_scheduled_session(id))
+                    });
+                    if scheduled {
+                        self.user_only_widening(false, "answer a scheduled run's request")?;
+                    }
                     if params.approve {
                         self.user_only_widening(true, "approve a request")?;
                         // A schedule is approved by the user, never by a paired phone.

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use imperium_api::{PathGrant, PathMode, PermissionRule, RuleAction};
-use imperium_config::PermissionSettings;
+use imperium_config::{EnvironmentConfig, PermissionSettings, RepositoryRule, repository_trust};
 use imperium_policy::permissions::{
     Permissions, RULES_NOT_APPLIED, SharedLists, SharedRules, home_dir, over_broad_rule,
     parse_lists, validate_grant, validate_rule, validate_rule_shape,
@@ -349,6 +349,194 @@ pub(crate) fn set(
         "a client changed the global permissions"
     );
     Ok(result(&saved))
+}
+
+/// `permissions.scoped_get`: the rules as written, by where they come from. The repository's are
+/// its own text: its `allow` rules are listed as held until the user's record trusts them.
+pub(crate) fn scoped_get(
+    state: &DaemonState,
+    params: wire::PermissionsScopedGetParams,
+) -> Result<wire::PermissionsScopedResult, ErrorObject> {
+    let user = saved(state)?;
+    let mut scopes = vec![wire::ScopedRules {
+        scope: wire::RuleScope::User,
+        allow: user.allow,
+        ask: user.ask,
+        deny: user.deny,
+        held: Vec::new(),
+        needs_review: user.needs_review,
+    }];
+    if let Some(id) = params.environment_id {
+        let env = state
+            .environments()
+            .find(&id)
+            .map_err(|error| invalid(error.to_string()))?;
+        scopes.push(environment_rules(&env.permissions.rules));
+        if !env.runtime.is_remote()
+            && let Some(folder) = env.folders.first()
+        {
+            scopes.push(repository_scope(state, Path::new(folder), &env.id));
+        }
+    }
+    Ok(wire::PermissionsScopedResult { scopes })
+}
+
+/// An environment's rules as strings: `tool` or `tool(pattern)`.
+fn environment_rules(rules: &[wire::PermissionRule]) -> wire::ScopedRules {
+    let list = |action: wire::RuleAction| {
+        rules
+            .iter()
+            .filter(|rule| rule.action == action)
+            .map(|rule| match rule.pattern.as_str() {
+                "" => rule.tool.clone(),
+                pattern => format!("{}({pattern})", rule.tool),
+            })
+            .collect()
+    };
+    wire::ScopedRules {
+        scope: wire::RuleScope::Environment,
+        allow: list(wire::RuleAction::Allow),
+        ask: list(wire::RuleAction::Ask),
+        deny: list(wire::RuleAction::Deny),
+        held: Vec::new(),
+        needs_review: Vec::new(),
+    }
+}
+
+/// The reverse of [`environment_rules`], deny last so it wins over the same rule elsewhere.
+fn environment_rules_from(
+    allow: &[String],
+    ask: &[String],
+    deny: &[String],
+) -> Result<Vec<wire::PermissionRule>, String> {
+    let mut rules = Vec::new();
+    for (action, list) in [
+        (wire::RuleAction::Allow, allow),
+        (wire::RuleAction::Ask, ask),
+        (wire::RuleAction::Deny, deny),
+    ] {
+        for text in list {
+            let text = text.trim();
+            let (tool, pattern) = match text.split_once('(') {
+                Some((tool, rest)) => (
+                    tool,
+                    rest.strip_suffix(')')
+                        .ok_or_else(|| format!("`{text}` has no closing parenthesis"))?,
+                ),
+                None => (text, ""),
+            };
+            rules.push(wire::PermissionRule {
+                tool: tool.trim().to_string(),
+                pattern: pattern.to_string(),
+                action,
+            });
+        }
+    }
+    Ok(rules)
+}
+
+fn repository_scope(state: &DaemonState, folder: &Path, id: &str) -> wire::ScopedRules {
+    let read = EnvironmentConfig::load(folder, id).repository_permissions;
+    let strings = |rules: &[RepositoryRule]| -> Vec<String> {
+        rules.iter().map(|rule| rule.rule.clone()).collect()
+    };
+    let trusted = repository_trust::rules_hash(folder, &read.held_allow).is_some_and(|hash| {
+        repository_trust::is_trusted(
+            state.paths().data_dir(),
+            state.secrets().as_ref(),
+            folder,
+            &hash,
+        )
+    });
+    let (allow, held) = if trusted {
+        (strings(&read.held_allow), Vec::new())
+    } else {
+        (Vec::new(), strings(&read.held_allow))
+    };
+    wire::ScopedRules {
+        scope: wire::RuleScope::Repository,
+        allow,
+        ask: strings(&read.ask),
+        deny: strings(&read.deny),
+        held,
+        needs_review: Vec::new(),
+    }
+}
+
+/// Refuses a rule that was not saved before and cannot be applied.
+fn check_new_lines(
+    user: &PermissionSettings,
+    params: &wire::PermissionsScopedSetParams,
+) -> Result<(), String> {
+    let new = |list: &[String], saved: &[String]| -> Vec<String> {
+        list.iter()
+            .filter(|line| !saved.contains(line))
+            .cloned()
+            .collect()
+    };
+    let (_, skipped) = parse_lists(
+        &new(&params.allow, &user.allow),
+        &new(&params.ask, &user.ask),
+        &new(&params.deny, &user.deny),
+    );
+    match skipped.first() {
+        Some(line) => Err(format!("a rule cannot be used: {line}")),
+        None => Ok(()),
+    }
+}
+
+/// `permissions.scoped_set`: replaces one scope's lists. The user's older `rules` and grants stay
+/// as they are; a repository's rules are its files', never written here.
+pub(crate) fn scoped_set(
+    state: &DaemonState,
+    params: wire::PermissionsScopedSetParams,
+) -> Result<wire::PermissionsScopedResult, ErrorObject> {
+    match params.scope {
+        wire::RuleScope::User => {
+            let mut settings = saved(state)?;
+            check_new_lines(&settings, &params).map_err(invalid)?;
+            // A rule moved to `allow` no longer waits for review.
+            settings
+                .needs_review
+                .retain(|line| !params.allow.contains(line));
+            settings.allow = params.allow;
+            settings.ask = params.ask;
+            settings.deny = params.deny;
+            let saved =
+                imperium_config::save_permission_lists(state.paths(), &settings, std::env::vars())
+                    .map_err(|error| invalid(error.to_string()))?;
+            state.permissions().set_lists(&saved);
+        }
+        wire::RuleScope::Environment => {
+            let id = params
+                .environment_id
+                .as_deref()
+                .ok_or_else(|| invalid("name the environment"))?;
+            let env = state
+                .environments()
+                .find(id)
+                .map_err(|error| invalid(error.to_string()))?;
+            let set = wire::PermissionSet {
+                grants: env.permissions.grants.clone(),
+                rules: environment_rules_from(&params.allow, &params.ask, &params.deny)
+                    .map_err(invalid)?,
+            };
+            let set = checked(&set, &env.permissions.rules).map_err(invalid)?;
+            update_environment(state, &env.id, set)?;
+        }
+        wire::RuleScope::Repository => {
+            return Err(invalid(
+                "a repository's rules are in its own files: edit them there",
+            ));
+        }
+    }
+    tracing::info!("a client changed permission rule lists");
+    scoped_get(
+        state,
+        wire::PermissionsScopedGetParams {
+            environment_id: params.environment_id,
+        },
+    )
 }
 
 /// `permissions.add_rule`: one rule into an environment (given, or the session's) or the global

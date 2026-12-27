@@ -594,15 +594,49 @@ impl Session {
         self.workspace.processes().stop_all_now();
     }
 
+    /// The calls auto mode blocked in this session, newest first. Kept in memory only.
+    pub fn blocked_calls(&self) -> Vec<imperium_protocol::permissions::BlockedCall> {
+        self.shared.0.get().map_or_else(Vec::new, |shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .blocked_calls()
+        })
+    }
+
+    /// Lets one blocked call run once. The user's own call: whoever serves it checks that.
+    pub fn approve_block(&self, id: &str) -> bool {
+        self.shared.0.get().is_some_and(|shared| {
+            shared
+                .auto_guard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .approve_block(id)
+        })
+    }
+
     /// How the session's calls are approved beside the rules.
     pub fn permission_mode(&self) -> PermissionMode {
         self.workspace.permissions().stored_mode()
+    }
+
+    /// Holds every agent of this session to `run`'s gate. Set once, before the first message,
+    /// and never lifted while the session lives.
+    pub fn set_scheduled(&self, run: std::sync::Arc<crate::scheduled::ScheduledRun>) {
+        let _ = self.controls.scheduled.set(run);
     }
 
     /// Changes the session's permission mode from every agent's next call on, also while a
     /// turn runs.
     pub fn set_permission_mode(&self, mode: PermissionMode) {
         self.workspace.permissions().set_mode(mode);
+    }
+
+    /// Lets only `allow` decide without asking, in place of every saved allow rule: a scheduled
+    /// run has its task's rules alone, under the same deny and ask rules.
+    pub fn restrict_allows(&self, allow: &[String]) {
+        self.workspace.permissions().restrict_allows(allow);
     }
 
     /// Denies the permission requests waiting for an answer now (the calls fail as denied).

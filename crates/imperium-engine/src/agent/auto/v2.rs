@@ -7,9 +7,13 @@
 //! verdict, a screened call, a pause) asks the user, and is refused where nobody attends. Three
 //! blocks in a row, or twenty in a session, pause it: the user is asked until they approve a call.
 
+use std::collections::{HashSet, VecDeque};
+
 use ::ratio::host::DeniedBy;
 use imperium_config::{AutoModeLists, AutoPermissionSettings, auto_rule_name};
 use imperium_policy::rules::{Canonical, canonical_tool};
+use imperium_protocol::permissions::BlockedCall;
+use sha2::{Digest, Sha256};
 
 use super::*;
 
@@ -66,9 +70,49 @@ pub(super) struct Blocks {
     paused: bool,
     /// The notice that says what version 2 does was shown.
     announced: bool,
+    /// The calls blocked, newest last, at most [`MAX_LISTED_BLOCKS`].
+    recent: VecDeque<BlockedCall>,
+    /// The blocked calls the user let run once, by id.
+    once: HashSet<String>,
 }
 
 impl Blocks {
+    /// Keeps a blocked call for the user to look at. A call blocked again moves to the end, and
+    /// an approval it had is gone.
+    fn record(&mut self, call: BlockedCall) {
+        self.once.remove(&call.id);
+        self.recent.retain(|known| known.id != call.id);
+        self.recent.push_back(call);
+        while self.recent.len() > MAX_LISTED_BLOCKS {
+            self.recent.pop_front();
+        }
+    }
+
+    /// The blocked calls, newest first.
+    pub(super) fn recent(&self) -> Vec<BlockedCall> {
+        self.recent.iter().rev().cloned().collect()
+    }
+
+    /// The user's yes to one listed call: it runs once. Whether the list held it.
+    pub(super) fn approve_once(&mut self, id: &str) -> bool {
+        let Some(at) = self.recent.iter().position(|known| known.id == id) else {
+            return false;
+        };
+        self.recent.remove(at);
+        // Approvals nothing used are dropped rather than piling up.
+        if self.once.len() >= MAX_LISTED_BLOCKS {
+            self.once.clear();
+        }
+        self.once.insert(id.to_string());
+        self.approved();
+        true
+    }
+
+    /// Uses up the approval of a call, if it has one.
+    fn take_once(&mut self, id: &str) -> bool {
+        self.once.remove(id)
+    }
+
     /// The classifier allowed a call.
     fn allowed(&mut self) {
         self.in_a_row = 0;
@@ -92,6 +136,23 @@ impl Blocks {
         }
         was
     }
+}
+
+/// Most blocked calls a session keeps.
+const MAX_LISTED_BLOCKS: usize = 50;
+/// Most characters of a blocked call's arguments that are listed.
+const MAX_LISTED_ARGUMENTS: usize = 2_000;
+
+/// What names one call for a retry: the hash of the tool and its exact arguments.
+fn block_id(tool: &str, input: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(tool.as_bytes());
+    hash.update([0]);
+    hash.update(input.as_bytes());
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -199,13 +260,27 @@ impl Agent {
             Ok(input) => input,
             Err(reason) => return self.unsettled(tool, "", reason),
         };
-        match auto_scope::screen(target, reads, &scope) {
+        match auto_scope::screen_v2(target, reads, &scope) {
             Err(stop) => return self.unsettled(tool, &input, stop.reason()),
             Ok(Screened::ReadOnly) => {
                 self.record_auto(tool, &input, true, READ_ONLY_REASON);
                 return AutoGate::Allowed;
             }
             Ok(Screened::Classify) => {}
+        }
+        // Deny rules, the floor and plan mode were settled before this gate: the user's yes to
+        // a blocked call only stands in for the classifier.
+        if lock(&self.shared.auto_guard)
+            .blocks
+            .take_once(&block_id(tool, &input))
+        {
+            self.record_auto(
+                tool,
+                &input,
+                true,
+                "the user approved this blocked call once",
+            );
+            return AutoGate::Allowed;
         }
         if lock(&self.shared.auto_guard).blocks.paused {
             let reason = "auto mode is paused after blocking several calls; approve one to let it \
@@ -247,6 +322,17 @@ impl Agent {
             let mut guard = lock(&self.shared.auto_guard);
             // A block is an answer: it ends a run of errors.
             guard.allowed();
+            guard.blocks.record(BlockedCall {
+                id: block_id(tool, input),
+                tool: tool.to_string(),
+                arguments: truncate(&imperium_api::secrets::redact(input), MAX_LISTED_ARGUMENTS),
+                reason: imperium_api::secrets::redact(&reason).into_owned(),
+                at_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| {
+                        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+                    }),
+            });
             guard.blocks.blocked()
         };
         let call = truncate(&shown(input), 160);
@@ -345,6 +431,35 @@ mod tests {
     use super::*;
 
     const GIVEN: &str = "";
+
+    fn blocked_call(id: String) -> BlockedCall {
+        BlockedCall {
+            id,
+            tool: "run_command".into(),
+            arguments: String::new(),
+            reason: String::new(),
+            at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn an_approved_block_runs_once_and_only_that_call() {
+        let id = block_id("run_command", "git push");
+        assert_ne!(id, block_id("run_command", "git push --force"));
+        assert_ne!(id, block_id("write_file", "git push"));
+        let mut blocks = Blocks::default();
+        assert!(!blocks.approve_once(&id));
+        blocks.record(blocked_call(id.clone()));
+        assert!(blocks.approve_once(&id));
+        assert!(blocks.recent().is_empty());
+        assert!(blocks.take_once(&id));
+        assert!(!blocks.take_once(&id));
+        for n in 0..=MAX_LISTED_BLOCKS {
+            blocks.record(blocked_call(n.to_string()));
+        }
+        assert_eq!(blocks.recent().len(), MAX_LISTED_BLOCKS);
+        assert_eq!(blocks.recent()[0].id, MAX_LISTED_BLOCKS.to_string());
+    }
 
     fn v2() -> Contract {
         contract(&AutoPermissionSettings::default())
