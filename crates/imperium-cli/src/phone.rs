@@ -474,7 +474,9 @@ mod tests {
                 url: Some(url.into()),
                 system_trust: true,
             };
-            let refused = pair(false, Some(request), Vec::new()).unwrap_err().to_string();
+            let refused = pair(false, Some(request), Vec::new())
+                .unwrap_err()
+                .to_string();
             assert!(refused.contains("only for *.ts.net"), "{url}: {refused}");
         }
     }
@@ -540,4 +542,3 @@ mod tests {
         assert!(refuse_scopes_on_old_daemon(&[], version(130)).is_ok());
     }
 }
-

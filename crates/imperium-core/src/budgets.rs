@@ -1031,9 +1031,8 @@ fn keep_team_rows_out(state: &DaemonState, settings: &mut BudgetSettings) -> Res
     settings.limits = std::mem::take(&mut settings.limits)
         .into_iter()
         .filter_map(|row| {
-            let by_id = |limits: &[Budget]| {
-                (limits.iter().find(|other| other.id == row.id)).cloned()
-            };
+            let by_id =
+                |limits: &[Budget]| (limits.iter().find(|other| other.id == row.id)).cloned();
             let Some(supplied) = by_id(&team.budgets.limits) else {
                 return Some(row);
             };

@@ -222,10 +222,7 @@ impl Config {
                 })
             };
             let old_wins = rank("harness") > rank("profile");
-            let pair = (
-                get(&self.merged, "profile"),
-                get(&self.merged, "harness"),
-            );
+            let pair = (get(&self.merged, "profile"), get(&self.merged, "harness"));
             let (value, from, table, to) = match pair {
                 (Some(new), old) => {
                     let both_set = old.is_some()
