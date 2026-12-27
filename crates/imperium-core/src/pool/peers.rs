@@ -302,6 +302,25 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_paired_earlier_gets_its_approval_key_without_pairing_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("peers.json");
+        let peers = Peers::load(file.clone()).unwrap();
+        let id = peers
+            .grant(&NoisePublicKey([7; 32]), "desk", PoolRight::Serves, None)
+            .unwrap()
+            .id;
+        assert!(peers.approval_key(&id).is_none());
+        let key = imperium_remote_proto::keys::RelaySigningKey::generate().public();
+        peers.set_approval_key(&id, &hex(&key.to_bytes())).unwrap();
+        let reloaded = Peers::load(file).unwrap();
+        assert_eq!(
+            reloaded.approval_key(&id).unwrap().to_bytes(),
+            key.to_bytes()
+        );
+    }
+
+    #[test]
     fn a_reported_address_is_tried_first_and_only_a_local_one_is_taken() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("peers.json");
