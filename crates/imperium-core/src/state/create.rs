@@ -231,7 +231,9 @@ impl DaemonState {
                 return Some(Arc::new(crate::media_sidecar::SidecarSpeech {
                     sidecar: self.media_sidecar(),
                     pipeline: speech.model.clone(),
-                    voice: speech.voice.clone().unwrap_or_default(),
+                    voice: (speech.voice.clone())
+                        .filter(|voice| !voice.is_empty())
+                        .unwrap_or_else(|| imperium_local::media_sidecar::KOKORO_VOICE.into()),
                 }) as Arc<dyn SpeechGenerator>);
             }
             Some(Arc::new(OpenAiSpeech {

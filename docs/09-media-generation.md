@@ -69,9 +69,9 @@ stopped session removes the job from ComfyUI's queue or interrupts it, best effo
 
 ## Media sidecar
 
-- A `uv` project in `sidecars/media/` (the folder exists with the `fake` pipelines only; real pipelines arrive with the models), installed into a managed environment on first use with
+- A `uv` project in `sidecars/media/` (`fake-speech` for tests and `kokoro-speech`), installed into a managed environment on first use with
   the right PyTorch build for the detected hardware (CUDA, ROCm, MPS, CPU).
-- Speaks line-delimited JSON-RPC 2.0 over stdio to the daemon; long jobs report progress events and can be cancelled. The protocol, its errors and the rule that a job writes only inside the output folder the daemon names are in `sidecars/media/PROTOCOL.md`. The default install has no PyTorch; the `torch-cpu`, `torch-cuda` and `torch-rocm` extras are declared and unused until the real pipelines land.
+- Speaks line-delimited JSON-RPC 2.0 over stdio to the daemon; long jobs report progress events and can be cancelled. The protocol, its errors and the rule that a job writes only inside the output folder the daemon names are in `sidecars/media/PROTOCOL.md`. The default install has no PyTorch; the `torch-cpu`, `torch-cuda` and `torch-rocm` extras carry Kokoro.
 - Each pipeline declares its memory footprint so the [memory planner](04-models-and-routing.md#hardware-awareness)
   can schedule it alongside text models (for example, unloading an idle LLM before a video job
   when the user allows it).
@@ -86,7 +86,8 @@ enabled = true
 
 [media.speech]
 backend = "sidecar"       # default "openai", which needs `endpoint`
-model = "fake-speech"     # a sidecar pipeline
+model = "kokoro-speech"   # the sidecar's speech pipeline
+# voice = "af_heart"      # the default; any English voice (see below)
 ```
 
 - **Setup.** `uv` must be on `PATH`. `imperium media setup` names the download size, asks, and sets
@@ -94,6 +95,13 @@ model = "fake-speech"     # a sidecar pipeline
   needed. `imperium media status` only reports. An agent's first speech call in a session asks you
   with an approval of its own, which no permission rule or session mode answers. Nothing is
   downloaded otherwise, and agent commands cannot run the setup.
+- **What setup downloads.** The PyTorch build for `media.sidecar.device` (`auto` asks the
+  hardware), Kokoro, its English G2P with the spaCy model (locked in `uv.lock`), and Kokoro-82M at a
+  pinned revision with all English voices: about 600-700 MB on CPU, 3-4 GB with CUDA, 5 GB with
+  ROCm. A later change of `device` needs the runtime folder removed and set up again.
+- **Voices.** English only: the American `a*` and British `b*` voices
+  (`sidecars/media/PROTOCOL.md`). The model chooses the voice in `media_speak`, so anything not on
+  that list, paths included, is refused.
 - **Running.** The process starts on the first call, offline (`HF_HUB_OFFLINE=1`) with a scrubbed
   environment, writes only to a staging folder, and the daemon saves the WAV in `media/` with its
   provenance. It stops after `idle_minutes` without a job, or earlier when a language model needs

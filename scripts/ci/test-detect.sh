@@ -237,6 +237,10 @@ expect "the media job ignores the CAS sidecar" false "$(output python)"
 mkdir -p sidecars/media
 printf '[project]\n' > sidecars/media/pyproject.toml
 expect "the media sidecar" true "$(output python)"
+expect "no real speech pipeline" false "$(output python_media_models)"
+mkdir -p sidecars/media/src/imperium_media/pipelines
+: > sidecars/media/src/imperium_media/pipelines/kokoro.py
+expect "the real speech pipeline" true "$(output python_media_models)"
 
 # The code output: a pull request or merge group whose every changed path is documentation skips
 # the build and test jobs; anything else, a push, or a diff that cannot be read runs them.
@@ -393,6 +397,7 @@ change() { # change <path> <content>: commit one file on top of the current head
   git commit -qm "edit $1"
 }
 change sidecars/cas/src.py x
+expect "a CAS sidecar edit skips the speech model job" false "$(pr_output python_media_models "$before" pull_request experimental '[]')"
 expect "a CAS sidecar edit runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"
 change scripts/limited.sh x
 expect "an edit of a script the CAS checks run through runs python-cas" true "$(pr_output python_cas "$before" pull_request experimental '[]')"

@@ -41,7 +41,7 @@ fn an_image_sidecar_backend_is_refused_naming_the_supported_ones() {
 #[test]
 fn without_uv_the_error_names_the_docs_page_and_nothing_is_marked_ready() {
     let data = tempfile::tempdir().unwrap();
-    let error = setup_with(data.path(), &NoUv, Vec::new()).unwrap_err();
+    let error = setup_with(data.path(), "torch-cpu", &NoUv, Vec::new()).unwrap_err();
     assert!(error.contains(DOCS_PAGE), "{error}");
     assert!(!is_ready(data.path()));
 }
@@ -92,9 +92,14 @@ impl Runner for Succeeds {
 #[test]
 fn setup_needs_no_source_checkout() {
     let data = tempfile::tempdir().unwrap();
-    setup_with(data.path(), &Succeeds, Vec::new()).unwrap();
+    setup_with(data.path(), "torch-cpu", &Succeeds, Vec::new()).unwrap();
     let dir = runtime_dir(data.path());
-    for name in ["pyproject.toml", "uv.lock", "src/imperium_media/server.py"] {
+    for name in [
+        "pyproject.toml",
+        "uv.lock",
+        "src/imperium_media/server.py",
+        "src/imperium_media/pipelines/kokoro.py",
+    ] {
         assert!(dir.join(name).is_file(), "{name}");
     }
     assert!(is_ready(data.path()));

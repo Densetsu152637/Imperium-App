@@ -24,7 +24,7 @@ from imperium_media.errors import (
     RpcError,
 )
 from imperium_media.framing import FrameError, Writer, read_message
-from imperium_media.pipelines import Cancelled, FakePipelines
+from imperium_media.pipelines import Cancelled, Pipelines
 
 
 def detect_device() -> str:
@@ -61,7 +61,7 @@ class Server:
         self._in = stdin
         self._out = Writer(stdout)
         self._root = Path(os.path.realpath(output_dir))
-        self._pipelines = FakePipelines()
+        self._pipelines = Pipelines(detect_device())
         self._declared = {p["id"]: p for p in self._pipelines.list()}
         self._loaded: set[str] = set()
         self._jobs: dict[str, threading.Event] = {}
@@ -134,6 +134,7 @@ class Server:
             return {"pipelines": self._pipelines.list()}
         if method == "pipeline.load":
             name = self._known(params)
+            self._pipelines.load(name)
             with self._lock:
                 self._loaded.add(name)
             return {"loaded": True}
@@ -141,6 +142,7 @@ class Server:
             name = self._known(params)
             with self._lock:
                 self._loaded.discard(name)
+            self._pipelines.unload(name)
             return {"loaded": False}
         if method == "job.cancel":
             job_id = _string(params, "job_id")
@@ -195,10 +197,19 @@ class Server:
                 }
             )
 
+        def log(level: str, message: str) -> None:
+            self._out.send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "job.log",
+                    "params": {"job_id": job_id, "level": level, "message": message},
+                }
+            )
+
         try:
             if not isinstance(job_params, dict):
                 raise RpcError(INVALID_PARAMS, "params must be an object")
-            data, mime = self._pipelines.run(name, job_params, cancel, progress)
+            data, mime = self._pipelines.run(name, job_params, cancel, progress, log)
             self._write(target, data, job_id)
             response = {
                 "jsonrpc": "2.0",

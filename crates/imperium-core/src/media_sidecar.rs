@@ -7,7 +7,8 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use imperium_local::media_sidecar::{
-    DOCS_PAGE, MEDIA_DOWNLOAD_BYTES, MediaSidecar, ProcessLauncher, is_ready, runtime_dir, setup,
+    DOCS_PAGE, KOKORO_PIPELINE, KOKORO_VOICES, MediaSidecar, ProcessLauncher, download_bytes,
+    is_ready, runtime_dir, setup, torch_extra,
 };
 use imperium_media::{MediaError, SetupFuture, SetupHook, Speech, SpeechFuture, SpeechGenerator};
 use imperium_protocol::methods::MediaSetupResult;
@@ -43,6 +44,13 @@ impl SpeechGenerator for SidecarSpeech {
         voice: &'a str,
     ) -> SpeechFuture<'a> {
         Box::pin(async move {
+            // The voice is the model's choice; the sidecar refuses it too.
+            if self.pipeline == KOKORO_PIPELINE && !KOKORO_VOICES.contains(&voice) {
+                return Err(MediaError::Service(format!(
+                    "unknown voice; use one of: {}",
+                    KOKORO_VOICES.join(", ")
+                )));
+            }
             let name = format!(
                 "speech-{}-{}.wav",
                 imperium_api::time::unix_ms(),
@@ -69,11 +77,11 @@ impl SpeechGenerator for SidecarSpeech {
 }
 
 /// What the user is told before anything is downloaded.
-fn consent_message(data_dir: &Path) -> String {
+fn consent_message(data_dir: &Path, extra: &str) -> String {
     format!(
         "Setting up the local media sidecar downloads about {} MB with uv into {} (see {DOCS_PAGE}). \
          Nothing is downloaded without your consent: run `imperium media setup`.",
-        MEDIA_DOWNLOAD_BYTES >> 20,
+        download_bytes(extra) >> 20,
         runtime_dir(data_dir).display()
     )
 }
@@ -107,6 +115,7 @@ impl SetupHook for SetupConsent {
             if is_ready(state.data_dir()) {
                 return Ok(());
             }
+            let extra = state.media_torch_extra();
             // A card of its own, so no permission rule or session mode answers it.
             let (id, answer) = state.approvals().request_for_session(
                 &state,
@@ -115,13 +124,13 @@ impl SetupHook for SetupConsent {
                 ROOT_AGENT,
                 format!(
                     "Set up the local media sidecar: download about {} MB with uv into {}",
-                    MEDIA_DOWNLOAD_BYTES >> 20,
+                    download_bytes(extra) >> 20,
                     runtime_dir(state.data_dir()).display()
                 ),
             );
             let _withdraw = Withdraw { state: &state, id };
             if !answer.await.unwrap_or(false) {
-                return Err(consent_message(state.data_dir()));
+                return Err(consent_message(state.data_dir(), extra));
             }
             state.run_media_setup().await
         })
@@ -153,6 +162,13 @@ impl DaemonState {
         sidecar.clone()
     }
 
+    /// The PyTorch build this machine's setup installs.
+    fn media_torch_extra(&self) -> &'static str {
+        let device = (self.settings().media.sidecar.as_ref())
+            .map_or_else(|| "auto".to_string(), |sidecar| sidecar.device.clone());
+        torch_extra(&device)
+    }
+
     /// Sets the sidecar up, one setup at a time.
     pub(crate) async fn run_media_setup(&self) -> Result<(), String> {
         let _one = self.media_setup_lock.lock().await;
@@ -160,7 +176,8 @@ impl DaemonState {
         if is_ready(&data_dir) {
             return Ok(());
         }
-        tokio::task::spawn_blocking(move || setup(&data_dir))
+        let extra = self.media_torch_extra();
+        tokio::task::spawn_blocking(move || setup(&data_dir, extra))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -171,13 +188,14 @@ impl DaemonState {
             self.run_media_setup().await?;
         }
         let ready = is_ready(self.data_dir());
+        let extra = self.media_torch_extra();
         Ok(MediaSetupResult {
             ready,
-            download_bytes: (!ready).then_some(MEDIA_DOWNLOAD_BYTES),
+            download_bytes: (!ready).then_some(download_bytes(extra)),
             message: Some(if ready {
                 "the media sidecar is set up".into()
             } else {
-                consent_message(self.data_dir())
+                consent_message(self.data_dir(), extra)
             }),
         })
     }
@@ -253,6 +271,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn kokoro_takes_only_a_listed_voice() {
+        let staging = tempfile::tempdir().unwrap();
+        let sidecar = MediaSidecar::new(
+            Box::new(Fake),
+            staging.path().to_path_buf(),
+            Duration::from_secs(60),
+        );
+        let speech = SidecarSpeech {
+            sidecar,
+            pipeline: KOKORO_PIPELINE.into(),
+            voice: "af_heart".into(),
+        };
+        let http = reqwest::Client::new();
+        for voice in ["", "nobody", "../af_heart", "/tmp/x.pt"] {
+            let error = speech.speak(&http, "hi", voice).await.unwrap_err();
+            assert!(error.to_string().contains("unknown voice"), "{error}");
+        }
+        assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
     async fn the_first_call_asks_naming_the_size_and_a_refusal_runs_nothing() {
         let home = tempfile::tempdir().unwrap();
         let state = DaemonState::with_secrets(
@@ -272,7 +311,12 @@ mod tests {
             }
             tokio::task::yield_now().await;
         };
-        assert!(card.summary.contains("40 MB"), "{}", card.summary);
+        let size = download_bytes(state.media_torch_extra()) >> 20;
+        assert!(
+            card.summary.contains(&format!("{size} MB")),
+            "{}",
+            card.summary
+        );
         assert!(state.approvals().respond(card.id, false));
         let refused = asked.await.unwrap().unwrap_err();
         assert!(refused.contains("without your consent"), "{refused}");
@@ -280,7 +324,10 @@ mod tests {
 
         let without = state.media_setup(false).await.unwrap();
         assert!(!without.ready);
-        assert_eq!(without.download_bytes, Some(MEDIA_DOWNLOAD_BYTES));
+        assert_eq!(
+            without.download_bytes,
+            Some(download_bytes(state.media_torch_extra()))
+        );
         assert!(!runtime_dir(state.data_dir()).exists());
     }
 }

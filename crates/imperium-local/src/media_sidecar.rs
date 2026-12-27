@@ -22,13 +22,79 @@ use crate::searxng_env::{Runner, SystemRunner, install_env};
 use crate::supervisor::{SideLoad, Supervisor};
 use crate::vllm_env::RunResult;
 
-/// What setup downloads at most (a Python runtime; the pipelines that need no model have no
-/// dependencies). Named to the user before anything runs.
-pub const MEDIA_DOWNLOAD_BYTES: u64 = 40 * 1024 * 1024;
+/// The real speech pipeline and its default voice (`sidecars/media/PROTOCOL.md`).
+pub const KOKORO_PIPELINE: &str = "kokoro-speech";
+pub const KOKORO_VOICE: &str = "af_heart";
+/// The English voices setup downloads; the sidecar refuses any other.
+pub const KOKORO_VOICES: &[&str] = &[
+    "af_alloy",
+    "af_aoede",
+    "af_bella",
+    "af_heart",
+    "af_jessica",
+    "af_kore",
+    "af_nicole",
+    "af_nova",
+    "af_river",
+    "af_sarah",
+    "af_sky",
+    "am_adam",
+    "am_echo",
+    "am_eric",
+    "am_fenrir",
+    "am_liam",
+    "am_michael",
+    "am_onyx",
+    "am_puck",
+    "am_santa",
+    "bf_alice",
+    "bf_emma",
+    "bf_isabella",
+    "bf_lily",
+    "bm_daniel",
+    "bm_fable",
+    "bm_george",
+    "bm_lewis",
+];
+
+/// The PyTorch build setup installs for `[media.sidecar] device`, asking the hardware when it
+/// says `auto` (or anything unknown).
+pub fn torch_extra(device: &str) -> &'static str {
+    let linux = cfg!(target_os = "linux");
+    let vendor = match device {
+        "cpu" => return "torch-cpu",
+        "cuda" => "nvidia".to_string(),
+        "rocm" => "amd".to_string(),
+        _ => crate::hardware::probe(&Default::default())
+            .planned_gpus()
+            .next()
+            .map(|gpu| gpu.vendor.clone())
+            .unwrap_or_default(),
+    };
+    match vendor.as_str() {
+        "nvidia" if !cfg!(target_os = "macos") => "torch-cuda",
+        "amd" if linux => "torch-rocm",
+        _ => "torch-cpu",
+    }
+}
+
+/// About what setup downloads with `extra`: the locked wheels (measured from `uv.lock`), a Python
+/// runtime and the Kokoro weights with the English voices (342 MB). Named before anything runs.
+pub fn download_bytes(extra: &str) -> u64 {
+    let windows = cfg!(windows);
+    let mib: u64 = match extra {
+        "torch-cuda" if windows => 3_100,
+        "torch-cuda" => 4_300,
+        "torch-rocm" => 4_800,
+        _ if cfg!(target_os = "linux") => 700,
+        _ => 600,
+    };
+    mib << 20
+}
 /// Where the sidecar and its requirements are described.
 pub const DOCS_PAGE: &str = "docs/09-media-generation.md";
 /// What its process is expected to use, for the cap unit it starts in.
-const PROCESS_ESTIMATE: u64 = 2 << 30;
+const PROCESS_ESTIMATE: u64 = 4 << 30;
 const MARKER: &str = "ready.json";
 /// The longest wait before a sidecar that keeps failing is started again.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -49,7 +115,9 @@ const FILES: &[(&str, &str)] = embed!(
     "src/imperium_media/framing.py",
     "src/imperium_media/server.py",
     "src/imperium_media/pipelines/__init__.py",
-    "src/imperium_media/pipelines/fake.py"
+    "src/imperium_media/pipelines/fake.py",
+    "src/imperium_media/pipelines/kokoro.py",
+    "src/imperium_media/download.py"
 );
 
 /// The names a launched sidecar may inherit; no proxy (it may carry a password) and no key.
@@ -91,9 +159,10 @@ pub fn is_ready(data_dir: &Path) -> bool {
 
 /// Writes the embedded files and has `uv` make the environment. The marker is written last, so
 /// an interrupted setup counts as none. Call only with the user's consent: this downloads.
-pub fn setup(data_dir: &Path) -> Result<(), String> {
+pub fn setup(data_dir: &Path, extra: &str) -> Result<(), String> {
     setup_with(
         data_dir,
+        extra,
         &SystemRunner::default(),
         std::env::vars().collect(),
     )
@@ -102,6 +171,7 @@ pub fn setup(data_dir: &Path) -> Result<(), String> {
 /// [`setup`] through `runner`, from the environment `vars`.
 pub fn setup_with(
     data_dir: &Path,
+    extra: &str,
     runner: &dyn Runner,
     vars: Vec<(String, String)>,
 ) -> Result<(), String> {
@@ -120,20 +190,44 @@ pub fn setup_with(
         "UV_PROJECT_ENVIRONMENT".into(),
         dir.join("venv").to_string_lossy().into_owned(),
     ));
-    let args: Vec<String> = ["sync", "--frozen", "--no-dev"].map(String::from).to_vec();
-    let mut last = String::new();
-    let result = runner.run("uv", &args, &env, &dir, &mut |line| last = line.to_string());
-    match result {
-        RunResult::Ok => {}
-        RunResult::Missing => {
-            return Err(format!(
-                "uv was not found on PATH; install it first (see {DOCS_PAGE})"
-            ));
-        }
-        RunResult::Failed(why) => {
-            return Err(format!(
-                "uv could not set up the media sidecar: {why}: {last}"
-            ));
+    env.push((
+        "IMPERIUM_MEDIA_MODELS".into(),
+        dir.join("models").to_string_lossy().into_owned(),
+    ));
+    env.push((
+        "PYTHONPATH".into(),
+        dir.join("src").to_string_lossy().into_owned(),
+    ));
+    env.push((
+        "HF_HOME".into(),
+        dir.join("hf").to_string_lossy().into_owned(),
+    ));
+    env.push(("HF_HUB_DISABLE_IMPLICIT_TOKEN".into(), "1".into()));
+    env.push(("HF_HUB_DISABLE_TELEMETRY".into(), "1".into()));
+    let sync = ["sync", "--frozen", "--no-dev", "--extra", extra];
+    let download = [
+        "run",
+        "--no-sync",
+        "python",
+        "-m",
+        "imperium_media.download",
+    ];
+    for args in [&sync[..], &download[..]] {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let mut last = String::new();
+        let result = runner.run("uv", &args, &env, &dir, &mut |line| last = line.to_string());
+        match result {
+            RunResult::Ok => {}
+            RunResult::Missing => {
+                return Err(format!(
+                    "uv was not found on PATH; install it first (see {DOCS_PAGE})"
+                ));
+            }
+            RunResult::Failed(why) => {
+                return Err(format!(
+                    "uv could not set up the media sidecar: {why}: {last}"
+                ));
+            }
         }
     }
     std::fs::write(dir.join(MARKER), "{\"ready\":true}\n").map_err(|error| error.to_string())
@@ -159,6 +253,7 @@ pub fn launch_env(
     let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
     env.push(("HF_HUB_OFFLINE".into(), "1".into()));
     env.push(("HF_HOME".into(), path("hf")));
+    env.push(("IMPERIUM_MEDIA_MODELS".into(), path("models")));
     env.push(("PYTHONPATH".into(), path("src")));
     env.push(("PYTHONNOUSERSITE".into(), "1".into()));
     env.push(("PYTHONDONTWRITEBYTECODE".into(), "1".into()));

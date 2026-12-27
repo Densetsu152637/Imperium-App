@@ -50,6 +50,10 @@ python_cas_paths+='sidecars/cas/|scripts/check-python\.sh|scripts/limited\.sh|'
 python_cas_paths+='sidecars/cas\.lock\.json|scripts/sync-cas(\.test)?\.mjs|'
 python_cas_paths+='scripts/ci/detect\.sh|\.github/workflows/ci\.yml'
 python_cas_paths+=')'
+# - the real speech pipeline's checks (PyTorch and the Kokoro weights) run when the media sidecar,
+#   this script or the workflow change.
+python_media_models_exists="$(has sidecars/media/src/imperium_media/pipelines/kokoro.py)"
+python_media_models_paths='^(sidecars/media/|scripts/ci/detect\.sh|\.github/workflows/ci\.yml)'
 web_exists="$(has package.json)"
 web_paths='^('
 web_paths+='apps/desktop/|packages/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|'
@@ -98,6 +102,7 @@ presence=true
 server="$server_exists"
 remote_proto="$remote_proto_exists"
 python_cas="$python_cas_exists"
+python_media_models="$python_media_models_exists"
 web="$web_exists"
 windows=true
 code=true
@@ -132,6 +137,9 @@ if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] &&
     if [ "${BASE_REF:-}" = experimental ]; then
       if [ "$python_cas_exists" = true ] && ! grep -qE "$python_cas_paths" <<< "$names"; then
         python_cas=false
+      fi
+      if [ "$python_media_models_exists" = true ] && ! grep -qE "$python_media_models_paths" <<< "$names"; then
+        python_media_models=false
       fi
       if [ "$web_exists" = true ] && ! grep -qE "$web_paths" <<< "$names"; then
         web=false
@@ -171,6 +179,7 @@ fi
   echo "server=$server"
   echo "remote_proto=$remote_proto"
   echo "python_cas=$python_cas"
+  echo "python_media_models=$python_media_models"
   echo "web=$web"
   echo "windows=$windows"
   echo "docs_only=$docs_only"
