@@ -92,6 +92,73 @@ fn resolve_program(program: &str, cwd: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Script runners, build tools and wrappers: what they run is named in files nothing covers.
+const RUNNERS: [&str; 34] = [
+    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "make", "gmake", "nmake",
+    "cmake", "ninja", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "mvnw", "rake",
+    "bundle", "poetry", "uv", "uvx", "pipx", "pipenv", "nox", "tox", "dotnet", "composer", "env",
+    "xargs",
+];
+
+/// A program's name without folder, case or a program ending.
+fn stem(program: &str) -> String {
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    [".exe", ".cmd", ".bat", ".com"]
+        .iter()
+        .find_map(|ending| name.strip_suffix(ending))
+        .unwrap_or(&name)
+        .to_string()
+}
+
+/// Whether `stem` runs a script it is given, so that the script is what must be covered.
+fn interpreter(stem: &str) -> bool {
+    let unversioned = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    matches!(
+        unversioned,
+        "python" | "py" | "pythonw" | "node" | "nodejs" | "ruby" | "perl" | "php" | "lua" | "java"
+    ) || shell(stem)
+}
+
+fn shell(stem: &str) -> bool {
+    matches!(
+        stem,
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd" | "powershell" | "pwsh"
+    )
+}
+
+/// Whether an interpreter's argument makes it run code other than a script file.
+fn runs_inline(stem: &str, arg: &str) -> bool {
+    let lower = arg.to_ascii_lowercase();
+    if stem == "cmd" {
+        return lower.starts_with("/c") || lower.starts_with("/k");
+    }
+    if matches!(stem, "powershell" | "pwsh") {
+        // Any unambiguous start of `-Command` or `-EncodedCommand`.
+        return lower.strip_prefix(['-', '/']).is_some_and(|flag| {
+            !flag.is_empty()
+                && ("command".starts_with(flag)
+                    || "encodedcommand".starts_with(flag)
+                    || flag == "ec")
+        });
+    }
+    if matches!(arg, "--eval" | "--print") || arg.starts_with("--eval=") {
+        return true;
+    }
+    let Some(cluster) = arg.strip_prefix('-').filter(|c| !c.starts_with('-')) else {
+        return false;
+    };
+    if shell(stem) {
+        return cluster.contains('c');
+    }
+    ["m", "c", "e", "p", "r"]
+        .iter()
+        .any(|flag| cluster.starts_with(flag))
+}
+
 /// The hash of a definition, and the files it covers (links resolved); `None` when it cannot be
 /// pinned down.
 pub fn definition(
@@ -106,6 +173,10 @@ pub fn definition(
         None => words(command)?,
     };
     let (program, rest) = line.split_first()?;
+    let name = stem(program);
+    if RUNNERS.contains(&name.as_str()) {
+        return None;
+    }
     let mut files = vec![resolve_program(program, cwd)?];
     for word in rest {
         let value = word
@@ -113,9 +184,23 @@ pub fn definition(
             .map_or(word.as_str(), |(_, value)| value);
         for candidate in [word.as_str(), value] {
             let file = cwd.join(candidate);
-            if !candidate.is_empty() && file.is_file() {
+            if candidate.is_empty() {
+                continue;
+            }
+            // What a folder holds is not covered.
+            if file.is_dir() {
+                return None;
+            }
+            if file.is_file() {
                 files.push(file);
             }
+        }
+    }
+    if interpreter(&name) {
+        // Flags are the interpreter's own up to the script; after it they are the script's.
+        let script = rest.iter().position(|word| cwd.join(word).is_file())?;
+        if rest[..script].iter().any(|word| runs_inline(&name, word)) {
+            return None;
         }
     }
     let mut hasher = Sha256::new();
@@ -267,5 +352,23 @@ mod tests {
     fn a_line_the_shell_would_expand_cannot_be_approved() {
         assert_eq!(words("python3 ~/x.py"), None);
         assert_eq!(words("sh *.sh"), None);
+    }
+
+    #[test]
+    fn what_runs_uncovered_code_cannot_be_approved() {
+        let folder = tempfile::tempdir().unwrap();
+        let here = folder.path();
+        std::fs::create_dir(here.join("tools")).unwrap();
+        std::fs::write(here.join("check.py"), "").unwrap();
+        for command in [
+            "npm run guard",
+            "make guard",
+            "python -m guard",
+            "python -c pass check.py",
+            "node tools",
+            "python",
+        ] {
+            assert!(definition(command, None, here).is_none(), "{command}");
+        }
     }
 }

@@ -28,7 +28,9 @@ approved with `imperium hooks approve` (`--cwd`, and `--exec` for a hook with `a
 hooks list` and `revoke` show and remove approvals. The approval covers the command line and the
 content of the program and of every argument that is a file, so an edit voids it while a deny still
 applies. A command with shell syntax, an HTTP hook, a plugin's hook and a script inside the working
-folder or the temporary folder never allow. An allow skips only the plain question of the default
+folder or the temporary folder never allow, and neither does a command whose code is not all in
+covered files: a script runner or build tool, an interpreter with inline code, a module or no
+script file, or an argument that names a folder. An allow skips only the plain question of the default
 and accept-edits modes: never a deny or ask rule, the safety floor, plan mode, an install, a capped
 turn, a user-only or bridged call, a rewritten call, or the classifier in auto. Each one is written
 to the session's journal with the hook's name.
