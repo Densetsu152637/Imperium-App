@@ -5,9 +5,9 @@ check="$(cd "$(dirname "$0")" && pwd)/check-relay-host.sh"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 git init -q "$dir"
-mkdir -p "$dir/crates/imperium-config/src" "$dir/docs"
+mkdir -p "$dir/crates/imperium-api/src" "$dir/docs"
 host='relay.imperium-cloud.example'
-echo "pub const DEFAULT_RELAY_HOST: &str = \"$host\";" >"$dir/crates/imperium-config/src/relay_endpoint.rs"
+echo "pub const DEFAULT_RELAY_HOST: &str = \"$host\";" >"$dir/crates/imperium-api/src/cloud_host.rs"
 git -C "$dir" add -A
 bash "$check" "$dir"
 echo "Use $host." >"$dir/docs/planted.md"
