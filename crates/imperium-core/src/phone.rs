@@ -52,8 +52,6 @@ pub(crate) const PAIRED_NOTICE: &str = "phone.paired";
 /// A bound ticket with less than this left is replaced.
 const TICKET_REFRESH_SECS: u64 = 7 * 24 * 60 * 60;
 const PHONE_APP: &str = include_str!("phone.html");
-/// The secret that holds the daemon's Noise private key, as hex.
-const NOISE_KEY_SECRET: &str = "imperium.remote.noise";
 const TOKEN_SUBPROTOCOL_PREFIX: &str = "imperium.token.";
 
 /// Methods a phone may call, by scope.
@@ -468,21 +466,7 @@ impl Devices {
         if let Some(key) = &*held {
             return Ok(Arc::clone(key));
         }
-        let name = SecretName::internal(NOISE_KEY_SECRET);
-        let key = match secrets.load(&name).map_err(|error| error.to_string())? {
-            Some(stored) => {
-                let private = key_bytes(&stored)
-                    .ok_or_else(|| format!("{NOISE_KEY_SECRET} does not hold a key"))?;
-                NoiseKeypair::from_private(&private)
-            }
-            None => {
-                let key = NoiseKeypair::generate();
-                secrets
-                    .store(&name, &hex(key.private_bytes().as_slice()))
-                    .map_err(|error| error.to_string())?;
-                key
-            }
-        };
+        let key = crate::noise_key::load_or_create(secrets)?;
         let key = Arc::new(key);
         *held = Some(Arc::clone(&key));
         Ok(key)

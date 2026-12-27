@@ -63,6 +63,7 @@ mod mod_install;
 mod model_check;
 mod model_config;
 mod mods;
+mod noise_key;
 mod onboarding;
 mod openai;
 pub mod pack_scan;
