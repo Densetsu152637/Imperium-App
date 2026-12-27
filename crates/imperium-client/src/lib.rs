@@ -352,6 +352,7 @@ impl Client {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, ClientError> {
+        let params = for_daemon(method, params, self.daemon.protocol.minor);
         let id = RequestId::Number(self.next_id);
         self.next_id += 1;
         let request = Request {
@@ -394,6 +395,7 @@ impl Client {
         let shared = Arc::new(Shared {
             sink: tokio::sync::Mutex::new(sink),
             next_id: AtomicI64::new(self.next_id),
+            minor: self.daemon.protocol.minor,
             waiting: StdMutex::new(Some(HashMap::new())),
             closed: AtomicBool::new(false),
         });
@@ -502,6 +504,8 @@ type Waiting = HashMap<RequestId, oneshot::Sender<Result<Response, ClientError>>
 struct Shared {
     sink: tokio::sync::Mutex<Sink>,
     next_id: AtomicI64,
+    /// The daemon's protocol minor.
+    minor: u32,
     /// The calls waiting for a response; `None` once the connection has ended.
     waiting: StdMutex<Option<Waiting>>,
     closed: AtomicBool,
@@ -576,6 +580,7 @@ impl Caller {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, ClientError> {
+        let params = for_daemon(method, params, self.shared.minor);
         let id = RequestId::Number(self.shared.next_id.fetch_add(1, Ordering::SeqCst));
         let (reply, answer) = oneshot::channel();
         {
@@ -903,5 +908,56 @@ mod tests {
         assert_eq!(answer.unwrap(), json!(1));
         // The notification read during the handshake is still queued for `next_notification`.
         assert_eq!(notification.unwrap().method, "early");
+    }
+}
+
+/// The first protocol minor whose daemon knows `profile`; an older one ignores it.
+const PROFILE_PROTOCOL_MINOR: u32 = 131;
+
+/// `params` under the names the daemon knows: an older daemon is sent `harness`, never
+/// `profile`, which it would drop and then run its default.
+fn for_daemon(method: &str, mut params: serde_json::Value, minor: u32) -> serde_json::Value {
+    if minor >= PROFILE_PROTOCOL_MINOR {
+        return params;
+    }
+    let target = match method {
+        "session.create" | "session.control" => Some(&mut params),
+        method if method.starts_with("eval.") => params.get_mut("options"),
+        _ => None,
+    };
+    if let Some(object) = target.and_then(serde_json::Value::as_object_mut) {
+        for (new, old) in [
+            ("profile", "harness"),
+            ("subagent_profile", "subagent_harness"),
+            ("force_subagent_profile", "force_subagent_harness"),
+        ] {
+            if let Some(value) = object.remove(new) {
+                object.insert(old.to_string(), value);
+            }
+        }
+    }
+    params
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_older_daemon_is_sent_harness_and_never_profile() {
+        let sent = |minor| for_daemon("session.create", json!({"profile": "consul"}), minor);
+        assert_eq!(sent(130), json!({"harness": "consul"}));
+        assert_eq!(sent(131), json!({"profile": "consul"}));
+    }
+
+    #[test]
+    fn a_request_with_both_names_is_refused() {
+        let both = json!({
+            "session_id": "s", "action": "set_harness", "profile": "a", "harness": "b"
+        });
+        let parsed =
+            serde_json::from_value::<imperium_protocol::methods::SessionControlParams>(both);
+        assert!(parsed.is_err());
     }
 }

@@ -48,6 +48,15 @@ impl Connection {
                 }
                 Ok(status)
             }),
+            // The account view holds the balance: a paired phone sees none.
+            CloudUsage::NAME
+                if self.allowed.is_some()
+                    && c.params.as_ref().is_some_and(|params| {
+                        params.get("group_by").and_then(Value::as_str) == Some("account")
+                    }) =>
+            {
+                Err(forbidden(c.method))
+            }
             CloudUsage::NAME => {
                 call_later::<CloudUsage, _>(c.params.take(), c.later, |params: CloudUsageParams| {
                     crate::cloud::usage(Arc::clone(&self.state), params)

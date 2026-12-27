@@ -345,7 +345,8 @@ fn ratio_and_the_default_profile_are_settings_new_sessions_use_at_once() {
     set_user_setting(&paths, "harness.select", &Json::from("emperor"), []).unwrap();
     set_user_setting(&paths, "ratio.enabled", &Json::Bool(false), []).unwrap();
     let text = std::fs::read_to_string(paths.user_config_file()).unwrap();
-    assert!(text.contains("[harness]\nselect = \"emperor\""), "{text}");
+    // Written under the new name.
+    assert!(text.contains("[profile]\nselect = \"emperor\""), "{text}");
     assert!(text.contains("[ratio]\nenabled = false"), "{text}");
     let settings = load(&paths, None, owned(&[])).unwrap().settings().unwrap();
     assert_eq!(settings.harness.select.as_deref(), Some("emperor"));

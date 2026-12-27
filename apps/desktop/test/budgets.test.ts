@@ -100,5 +100,5 @@ test("only -32008 errors with a budget are budget stops", () => {
 
 test("usage lines name tokens and cost", () => {
   const both = status({ cost_usd: 10 }, 0.5, [50]);
-  assert.equal(describeUsage({ ...both, cost_usd_used: 3.1 }, String), "500 / 1000 tokens · $3.10 / $10.00");
+  assert.equal(describeUsage({ ...both, cost_usd_used: 3.1 }, String), "500 / 1000 tokens · US$3.10 / US$10.00");
 });

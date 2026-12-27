@@ -231,10 +231,24 @@ impl DaemonState {
             .transcription
             .as_ref()
             .and_then(|transcription| service(&transcription.endpoint, &transcription.model));
+        // A video setting that cannot be used leaves the tool out; the daemon carries on.
+        let video = settings.video.as_ref().and_then(|video| {
+            imperium_media::Video::load(
+                video.comfyui_url.as_deref(),
+                video.workflow.as_deref(),
+                video.image_workflow.as_deref(),
+                video.timeout_minutes,
+            )
+            .unwrap_or_else(|warning| {
+                tracing::warn!("media.video is left out: {warning}");
+                None
+            })
+        });
         let media = Media {
             image,
             speech,
             transcription,
+            video,
         };
         (!media.is_empty()).then(|| Arc::new(media))
     }

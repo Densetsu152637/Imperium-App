@@ -28,7 +28,7 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, CLOUD_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
@@ -42,6 +42,7 @@ import { ModsSection } from "./ModsSection";
 import { AgentChangesSection } from "./AgentChangesSection";
 import { PermissionsSection } from "./PermissionsSection";
 import { DataSection } from "./DataSection";
+import { CloudSection } from "./CloudSection";
 import { AboutSection } from "./AboutSection";
 import { daemonKey, type Status } from "../shared/ConnectionBanner";
 import { ServerReadOnly } from "./ServerReadOnly";
@@ -164,7 +165,7 @@ export function SettingsWindow(props: Props) {
       .filter(([id]) => present.has(`config:${id}`) || !config)
       .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
   }, [config]);
-  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, CLOUD_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -207,14 +208,17 @@ export function SettingsWindow(props: Props) {
       <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
     ) : entry.key === "policy.personality" && client ? (
       <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
-    ) : entry.key === "harness.select" && client ? (
+    ) : (entry.key === "harness.select" || entry.key === "profile.select") && client ? (
       <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : (
       <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
-  const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
+  // A daemon that knows `profile.*` lists the old names too: show each setting once.
+  const renamed = (entry: ConfigEntry) =>
+    (entry.key === "harness.select" || entry.key === "harness.offered") && config?.entries.some((other) => other.key.startsWith("profile."));
+  const configRows = (entries: ConfigEntry[]) => entries.filter((entry) => !renamed(entry)).map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
   const groupedRows = (pane: string) => {
     const entries = paneEntries(config?.entries ?? [], pane);
@@ -364,6 +368,8 @@ export function SettingsWindow(props: Props) {
         return <EmptyState title="Connect to imperium-core to change permissions." />;
       case "budgets":
         return <EmptyState title="Connect to imperium-core to manage budgets." />;
+      case "cloud":
+        return client ? <CloudSection client={client} /> : <EmptyState title="Connect to imperium-core to see Imperium Cloud." />;
       case "api":
         return <EmptyState title="Connect to imperium-core to manage the API." />;
       case "agent-changes":
