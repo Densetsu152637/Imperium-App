@@ -569,25 +569,73 @@ async fn only_the_user_changes_stored_tasks_and_a_phone_sees_no_prompt() {
         Arc::clone(&daemon),
         methods.to_vec(),
     ));
-    for connection in [&mut token_holder, &mut phone] {
-        for (method, params) in [
-            ("schedules.create", create.clone()),
-            (
-                "schedules.update",
-                json!({"id": id, "task": {"prompt": "x"}}),
-            ),
-            ("schedules.enable", json!({"id": id, "enabled": false})),
-            ("schedules.delete", json!({"id": id})),
-        ] {
-            let (code, message) = call(connection, method, params).unwrap_err();
-            assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
-        }
+    let changes = [
+        ("schedules.create", create.clone()),
+        (
+            "schedules.update",
+            json!({"id": id, "task": {"prompt": "x"}}),
+        ),
+        ("schedules.enable", json!({"id": id, "enabled": false})),
+        ("schedules.delete", json!({"id": id})),
+    ];
+    for (method, params) in changes.clone() {
+        let (code, message) = call(&mut phone, method, params).unwrap_err();
+        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
+    }
+    // The other caller may only propose: a new task, never the user's own.
+    for (method, params) in changes.into_iter().skip(1) {
+        let (code, message) = call(&mut token_holder, method, params).unwrap_err();
+        assert_eq!(code, codes::FORBIDDEN, "{method}: {message}");
     }
     let seen = rows(&mut phone);
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[1]["id"], id);
     assert!(seen[1].get("task").is_none(), "{}", seen[1]);
     assert_eq!(rows(&mut user(&daemon))[1]["task"], created["task"]);
+    let proposed = call(&mut token_holder, "schedules.create", create).unwrap();
+    assert_eq!(proposed["task"]["origin"], "agent");
+    assert!(proposed["task"].get("approved_hash").is_none());
+}
+
+/// An agent's task, and one stored `as_agent`, wait for the user's approval of exactly what was
+/// shown; a change to what a run does ends it.
+#[tokio::test]
+async fn an_unapproved_task_never_starts_until_the_user_approves_what_was_shown() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = daemon_in(&home, "");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let given = json!({"task": task_in(&env.id), "as_agent": true});
+    let created = call(&mut app, "schedules.create", given).unwrap();
+    assert_eq!(created["task"]["origin"], "agent");
+    assert!(created["task"].get("approved_hash").is_none());
+    let id = created["task"]["id"].clone();
+    let (_, message) = call(&mut app, "schedules.run", json!({"id": id})).unwrap_err();
+    assert!(message.contains("not approved"), "{message}");
+    let problem = rows(&mut app)[1]["problem"].as_str().unwrap().to_string();
+    let hash = problem
+        .split("(hash ")
+        .nth(1)
+        .unwrap()
+        .split(')')
+        .next()
+        .unwrap();
+    for wrong in [json!({"id": id}), json!({"id": id, "hash": "0"})] {
+        let (code, message) = call(&mut app, "schedules.approve", wrong).unwrap_err();
+        assert_eq!(code, codes::INVALID_PARAMS, "{message}");
+    }
+    let mut agent = shake_hands(Connection::new(Arc::clone(&daemon)));
+    let given = json!({"id": id, "hash": hash});
+    let (code, _) = call(&mut agent, "schedules.approve", given.clone()).unwrap_err();
+    assert_eq!(code, codes::FORBIDDEN);
+    let approved = call(&mut app, "schedules.approve", given).unwrap();
+    assert_eq!(approved["task"]["approved_hash"], hash);
+    let renamed = json!({"id": id, "task": {"name": "other"}});
+    let renamed = call(&mut app, "schedules.update", renamed).unwrap();
+    assert_eq!(renamed["task"]["approved_hash"], hash);
+    let changed = json!({"id": id, "task": {"name": "third"}, "as_agent": true});
+    let changed = call(&mut app, "schedules.update", changed).unwrap();
+    assert!(changed["task"].get("approved_hash").is_none());
 }
 
 /// On a server nobody can be told from the user, so what is stored there is an agent's.

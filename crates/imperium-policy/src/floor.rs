@@ -804,7 +804,21 @@ fn changes_agents(args: &[String]) -> bool {
         || after("lookup", &["install", "remove"])
         || after("permissions", &["trust"])
         || after("projects", &["trust"])
-        || after("schedule", &["approve"])
+        || after(
+            "schedule",
+            &[
+                "add",
+                "edit",
+                "approve",
+                "enable",
+                "disable",
+                "delete",
+                "run",
+                "resume",
+                "pause-all",
+                "stop",
+            ],
+        )
         || changes_web_setting(args)
         || changes_any_setting(args)
         || changes_secret(args)
@@ -1956,6 +1970,16 @@ mod tests {
             "ri -r build",
             "ri -Force x",
             "rm -Recurse build",
+            "imperium schedule add --name x",
+            "imperium schedule edit s1 --prompt y",
+            "imperium schedule approve s1",
+            "imperium schedule enable s1",
+            "imperium schedule disable s1",
+            "imperium schedule delete s1",
+            "imperium schedule run s1",
+            "imperium schedule resume",
+            "imperium schedule pause-all",
+            "imperium schedule stop s1",
             "imperium env agent set Work Planner --mcp all",
             "/usr/bin/imperium env agent add work Bot --local-only",
             "imperium.exe env agent rm work Bot",

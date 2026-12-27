@@ -1250,6 +1250,18 @@ yet: time zones other than local, jitter, file, Git, webhook, and event triggers
 agent and hook actions, conditions other than `when_quiet`, project-level schedules, `schedule.*` hook events, and the
 desktop Schedules pane.
 
+**Approval (SCHT/APPROVE).** Nothing starts unapproved; a refused start is recorded and announced
+as `skipped`, "not approved". A stored task the user makes is approved when made. One from a caller
+that is not the user, or sent with `as_agent`, is stored as an agent's and waits: such callers only
+propose (they cannot change or delete the user's tasks, at most 20 wait at once) and are refused
+while a scheduled run is going. The approval is bound to a hash of what a run does (prompt,
+workflow, environment, folders, profile, model, mode, permission, allow, worktree, budget,
+triggers). `[[schedules]]` entries are approved in `<data>/schedules/approvals.json`; those present
+at the first start are recorded as approved, later new or changed ones wait. Approve with
+`imperium schedule approve <id>`, `schedules.approve {id, hash}`, or the approvals queue (a paired
+phone can only decline). `[[schedules]]` is read only from your own `config.toml`. On a server
+nobody can be told from the user, so its token holders can approve.
+
 **Implemented (stage 2g): quiet periods.** A schedule's `prefer_quiet = true` (default `false`)
 holds a due run until the machine is quiet, for at most `max_defer` (default `2h`; `90m`, `1d`
 also work), then runs it anyway so nothing is postponed forever. The condition
