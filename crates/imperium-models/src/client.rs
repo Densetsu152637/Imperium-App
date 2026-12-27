@@ -54,6 +54,12 @@ pub trait ChatClient: Send + Sync + fmt::Debug {
         })
     }
 
+    /// A notice to show the user before the first call through this client, such as where it
+    /// sends the conversation; `None` when there is nothing to say (any more).
+    fn first_use_notice(&self) -> Option<String> {
+        None
+    }
+
     /// The model's own tokenizer, when its server offers one; context breakdowns then count
     /// exactly instead of estimating.
     fn tokenizer(&self) -> Option<&dyn Tokenizer> {

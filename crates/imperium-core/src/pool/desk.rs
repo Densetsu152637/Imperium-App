@@ -6,12 +6,16 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, Request, RequestId, Response, codes};
-use imperium_protocol::methods::PoolUnavailable;
+use imperium_protocol::methods::{
+    PoolUnavailable, PoolWorkerGpu, PoolWorkerLoad, PoolWorkerReport,
+};
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
+use super::infer::{self, Calls, DaemonRunner};
 use super::{Pool, availability, pairing};
 use crate::DaemonState;
 use crate::remote_tls::gate::Slot;
@@ -52,11 +56,26 @@ struct Heartbeat {
     seq: u64,
 }
 
+fn status_of(daemon: &Weak<DaemonState>, pool: &Pool) -> Status {
+    match daemon.upgrade() {
+        Some(daemon) => Status {
+            load: daemon.load_view().level().label(),
+            unavailable: availability::unavailable(&daemon, &pool.worker),
+        },
+        None => Status {
+            load: imperium_api::Load::default().label(),
+            unavailable: Some(PoolUnavailable::Off),
+        },
+    }
+}
+
 /// One paired computer's side of the scope, for as long as its channel is open.
 pub(super) struct Desk {
     daemon: Weak<DaemonState>,
     pool: Arc<Pool>,
     changes: Interval,
+    /// The model calls it runs for the other computer.
+    pub(super) calls: Calls,
     /// The status it was told last, once it subscribed.
     told: Option<Status>,
     /// The connection's place in the listener, held until the channel ends.
@@ -67,7 +86,19 @@ impl Desk {
     pub(super) fn new(daemon: Weak<DaemonState>, pool: Arc<Pool>, slot: Arc<Slot>) -> Self {
         let mut changes = interval(STATUS_EVERY);
         changes.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let settings = daemon.upgrade().map(|daemon| daemon.settings());
+        let worker = settings.as_ref().map(|settings| &settings.pool.worker);
+        let slots = pool.infer_slots.get_or_init(|| {
+            let at_once = worker.map_or(2, |worker| worker.max_concurrent).max(1);
+            Arc::new(Semaphore::new(at_once as usize))
+        });
+        let lease = worker.map_or(30, |worker| worker.lease_s).max(1);
+        let runner = DaemonRunner {
+            daemon: Weak::clone(&daemon),
+            slots: Arc::clone(slots),
+        };
         Desk {
+            calls: Calls::new(Arc::new(runner), Duration::from_secs(lease)),
             daemon,
             pool,
             changes,
@@ -77,16 +108,7 @@ impl Desk {
     }
 
     fn status(&self) -> Status {
-        match self.daemon.upgrade() {
-            Some(daemon) => Status {
-                load: daemon.load_view().level().label(),
-                unavailable: availability::unavailable(&daemon, &self.pool.worker),
-            },
-            None => Status {
-                load: imperium_api::Load::default().label(),
-                unavailable: Some(PoolUnavailable::Off),
-            },
-        }
+        status_of(&self.daemon, &self.pool)
     }
 
     fn hello(&self) -> Hello {
@@ -146,16 +168,78 @@ impl Desk {
         }
     }
 
-    /// The next notice: waits for ever until the other computer subscribed.
+    /// What this computer reports of itself to one that sends it work.
+    pub(super) fn report(&self) -> Option<PoolWorkerReport> {
+        let daemon = self.daemon.upgrade()?;
+        let hello = self.hello();
+        let hardware = daemon.local_runtime().map(|local| local.hardware());
+        let offered_models = infer::offered(&daemon);
+        let local = daemon.local_runtime().map(|local| &local.supervisor);
+        let models = offered_models
+            .iter()
+            .filter(|model| {
+                local.is_some_and(|local| {
+                    imperium_api::LocalModels::slots_in_use(&**local, model).is_some()
+                })
+            })
+            .cloned()
+            .collect();
+        Some(PoolWorkerReport {
+            cpu: std::env::consts::ARCH.to_string(),
+            cpu_cores: u32::try_from(hello.cpu_cores).unwrap_or(u32::MAX),
+            memory_mb: hello.ram_mb,
+            gpus: hardware
+                .iter()
+                .flat_map(|hardware| &hardware.gpus)
+                .map(|gpu| PoolWorkerGpu {
+                    name: gpu.name.clone(),
+                    memory_mb: gpu.vram_total_bytes / (1024 * 1024),
+                })
+                .collect(),
+            models,
+            load: if hello.status.unavailable == Some(PoolUnavailable::Busy) {
+                PoolWorkerLoad::Busy
+            } else {
+                PoolWorkerLoad::Idle
+            },
+            available: hello.status.unavailable.is_none(),
+            reason: hello
+                .status
+                .unavailable
+                .map(|reason| words(reason).to_string()),
+            offered_models,
+            free_vram_mb: hardware.map(|hardware| hardware.vram_free_bytes() / (1024 * 1024)),
+        })
+    }
+
+    /// The next notice or reply to the other computer.
     async fn news(&mut self) -> Value {
-        let Some(told) = self.told else {
+        tokio::select! {
+            reply = self.calls.reply() => reply,
+            status = Self::status_news(
+                &mut self.changes,
+                &mut self.told,
+                &self.daemon,
+                &self.pool,
+            ) => status,
+        }
+    }
+
+    /// The next status notice: waits for ever until the other computer subscribed.
+    async fn status_news(
+        changes: &mut Interval,
+        told_slot: &mut Option<Status>,
+        daemon: &Weak<DaemonState>,
+        pool: &Pool,
+    ) -> Value {
+        let Some(told) = *told_slot else {
             return std::future::pending().await;
         };
         loop {
-            self.changes.tick().await;
-            let now = self.status();
+            changes.tick().await;
+            let now = status_of(daemon, pool);
             if now != told {
-                self.told = Some(now);
+                *told_slot = Some(now);
                 return json!(Notification::new(STATUS, json!(now)));
             }
         }
