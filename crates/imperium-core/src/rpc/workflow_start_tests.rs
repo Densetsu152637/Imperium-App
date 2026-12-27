@@ -7,6 +7,7 @@ use imperium_config::{Config, Layer, Paths};
 use imperium_engine::Session;
 use imperium_protocol::PROTOCOL_VERSION;
 use imperium_protocol::jsonrpc::Outcome;
+use imperium_protocol::methods::{Handshake, Method};
 use imperium_secrets::MemorySecrets;
 use serde_json::{Value, json};
 
@@ -27,7 +28,7 @@ fn operator(state: &Arc<DaemonState>) -> Connection {
     let mut connection = Connection::new(Arc::clone(state)).as_desktop_app_for_tests();
     call(
         &mut connection,
-        "handshake",
+        Handshake::NAME,
         json!({
             "client": {"name": "test", "version": "0"},
             "protocol": {"major": PROTOCOL_VERSION.major, "minor": PROTOCOL_VERSION.minor}
