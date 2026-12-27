@@ -20,6 +20,7 @@ mod landlock_test;
 mod mentions;
 mod os_probe;
 mod processes;
+mod project_hooks;
 mod project_worktrees;
 mod remote_files;
 pub mod runtime;
@@ -51,6 +52,7 @@ pub use mentions::{
 };
 pub use os_probe::{OsTierUnavailable, probe_landlock_tier, probe_os_tier, probe_os_tier_at};
 pub use processes::{Finished, Processes};
+pub use project_hooks::{ProjectHook, add_project_hook};
 pub use runtime::{ProcessRunner, ProcessSpec, Remote, RunOutput, Runner};
 pub use sandbox::{
     Sandbox, Throwaway, guard_from_commands, guard_from_commands_if_made, hide_from_os_sandbox,

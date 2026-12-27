@@ -112,6 +112,8 @@ pub(crate) async fn run_command(
             tail(&String::from_utf8_lossy(&output.stderr)),
         ));
     }
+    // Language servers that could run what the command changes are stopped until it ends.
+    let _hooked = crate::project_hooks::command(workspace.root());
     let scope = workspace.cap_scope();
     // The container tier's memory is the container's own, not the unit's: its caps become
     // `run` flags and are counted against the session while it runs, and the run's ID file

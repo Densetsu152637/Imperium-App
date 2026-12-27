@@ -375,6 +375,14 @@ impl Client {
     /// # Errors
     /// When the server does not answer.
     pub async fn initialize(&self) -> Result<Value, LspError> {
+        self.initialize_with(Value::Null).await
+    }
+
+    /// As [`Self::initialize`], with the server's `initializationOptions`.
+    ///
+    /// # Errors
+    /// When the server does not answer.
+    pub async fn initialize_with(&self, options: Value) -> Result<Value, LspError> {
         let uri = to_uri(&self.shared.root);
         let name = self.shared.root.file_name().map_or_else(
             || "project".to_owned(),
@@ -385,6 +393,7 @@ impl Client {
                 "initialize",
                 json!({
                     "processId": std::process::id(),
+                    "initializationOptions": options,
                     "rootUri": uri,
                     "workspaceFolders": [{"uri": uri, "name": name}],
                     "capabilities": {

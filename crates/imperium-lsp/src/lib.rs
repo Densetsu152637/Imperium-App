@@ -5,6 +5,7 @@
 pub mod check;
 mod client;
 pub mod discover;
+pub mod exec_files;
 mod frame;
 mod tokens;
 mod uri;
