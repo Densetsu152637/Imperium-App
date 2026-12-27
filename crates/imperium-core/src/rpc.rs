@@ -1462,6 +1462,11 @@ mod tests {
                 EnvironmentAgentUpdate::NAME,
                 json!({"environment_id": env, "agent_id": "a", "initiative": "suggest"}),
             ),
+            // A session limit above the default.
+            (
+                EnvironmentAgentUpdate::NAME,
+                json!({"environment_id": env, "agent_id": "a", "max_per_day": 1000}),
+            ),
             (
                 SessionRunTool::NAME,
                 json!({"session_id": session, "tool": "read_file",

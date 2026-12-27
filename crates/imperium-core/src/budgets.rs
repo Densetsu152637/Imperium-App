@@ -627,6 +627,33 @@ impl BudgetBook {
         )
     }
 
+    /// The usage of each persistent agent over the `days` days up to `today`, limited to
+    /// `budget`'s scope when given; `key` is the agent's id.
+    pub fn usage_by_agent(
+        &self,
+        today: NaiveDate,
+        days: u32,
+        budget: Option<&Budget>,
+    ) -> Vec<Total> {
+        let inner = lock(&self.inner);
+        let first = today
+            .checked_sub_days(Days::new(u64::from(days.max(1) - 1)))
+            .unwrap_or(today);
+        let mut agents: HashMap<String, Total> = HashMap::new();
+        for (_, rows) in inner.1.days.range(day(first)..=day(today)) {
+            for row in rows {
+                if row.agent.is_empty() || budget.is_some_and(|b| !applies(b, row.origin())) {
+                    continue;
+                }
+                agents
+                    .entry(row.agent.clone())
+                    .or_insert_with(|| Total::new(row.agent.clone()))
+                    .add(row);
+            }
+        }
+        ranked(agents)
+    }
+
     fn save(&self, ledger: &Ledger) {
         let Some(path) = &self.path else { return };
         let text = match serde_json::to_string(ledger) {
@@ -1050,7 +1077,17 @@ pub(crate) fn usage(
                 amount(t, key)
             })
             .collect(),
-        agents: Default::default(),
+        agents: book
+            .usage_by_agent(Local::now().date_naive(), days, budget.as_ref())
+            .into_iter()
+            .map(|t| {
+                let name = state
+                    .environments()
+                    .find_agent_anywhere(&t.key)
+                    .map_or_else(|| t.key.clone(), |(_, agent)| agent.name);
+                amount(t, name)
+            })
+            .collect(),
     })
 }
 
@@ -1983,6 +2020,10 @@ mod tests {
         }
         book.record(today, &agent_call("two", false, "openai:m", 10));
         assert_eq!(book.standings(today)[0].tokens, 30);
+        // A model without a price still shows its tokens.
+        let agents = book.usage_by_agent(today, 1, None);
+        let one = agents.iter().find(|total| total.key == "one").unwrap();
+        assert_eq!((one.tokens, one.cost_usd), (30, 0.0));
         assert_eq!(
             book.stops(today, agent_origin("one", false, "openai:m"))
                 .len(),

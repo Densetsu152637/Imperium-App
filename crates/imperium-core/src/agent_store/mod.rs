@@ -236,6 +236,20 @@ mod tests {
     use imperium_protocol::agents::AgentActivityKind;
 
     #[test]
+    fn a_pause_over_a_budget_keeps_its_reason() {
+        let home = tempfile::tempdir().unwrap();
+        set_paused_for(home.path(), "a1", "stopped by a budget: daily").unwrap();
+        assert!(is_paused(home.path(), "a1"));
+        assert_eq!(
+            pause_reason(home.path(), "a1").as_deref(),
+            Some("stopped by a budget: daily")
+        );
+        set_paused(home.path(), "a1", false).unwrap();
+        set_paused(home.path(), "a1", true).unwrap();
+        assert_eq!(pause_reason(home.path(), "a1"), None);
+    }
+
+    #[test]
     fn a_pause_and_a_deletion_record_are_kept_in_the_store() {
         let home = tempfile::tempdir().unwrap();
         assert!(!is_paused(home.path(), "a1"));
