@@ -13,6 +13,7 @@ mod edit_result;
 mod exec;
 pub mod file_locks;
 mod files;
+pub mod hits;
 pub mod internal;
 mod invocation;
 #[cfg(feature = "test-support")]

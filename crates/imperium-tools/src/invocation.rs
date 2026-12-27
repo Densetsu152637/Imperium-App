@@ -539,12 +539,23 @@ impl Invocation {
             Invocation::Glob { pattern, scope } => {
                 let (workspace, pattern, scope) =
                     (workspace.clone(), pattern.clone(), scope.clone());
-                blocking(move |cancel| search::glob_files(&workspace, &pattern, &scope, cancel))
-                    .await
+                let sink = crate::hits::current();
+                blocking(move |cancel| {
+                    crate::hits::within(sink, || {
+                        search::glob_files(&workspace, &pattern, &scope, cancel)
+                    })
+                })
+                .await
             }
             Invocation::Grep { query, scope } => {
                 let (workspace, query, scope) = (workspace.clone(), query.clone(), scope.clone());
-                blocking(move |cancel| search::grep_files(&workspace, &query, &scope, cancel)).await
+                let sink = crate::hits::current();
+                blocking(move |cancel| {
+                    crate::hits::within(sink, || {
+                        search::grep_files(&workspace, &query, &scope, cancel)
+                    })
+                })
+                .await
             }
             Invocation::RunCommand {
                 command,

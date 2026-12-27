@@ -534,6 +534,7 @@ impl Web {
             match provider.search(&self.http, query, count).await {
                 Ok(mut hits) if !hits.is_empty() => {
                     hits.truncate(count);
+                    imperium_tools::hits::record(hits.iter().map(|hit| hit.url.clone()));
                     return Ok(SearchOutcome {
                         provider: name.clone(),
                         hits,
