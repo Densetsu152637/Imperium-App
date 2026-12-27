@@ -35,9 +35,9 @@ export function AgentRow({ agent, models, suggestions, deleting, busy, disabled,
       <button type="button" className="agent-name" title={`Open ${agent.name}'s page`} onClick={() => onShow(agent.id)}>
         {agent.name}
       </button>
-      <AgentStatusDisplay status={status} />
-      {agent.session_id && onOpenSession && (
-        <button type="button" onClick={() => agent.session_id && onOpenSession(agent.session_id)}>
+      <AgentStatusDisplay status={agent.start_error ? { state: "not_running", reason: agent.start_error } : status} />
+      {onOpenSession && (
+        <button type="button" disabled={!agent.session_id} onClick={() => agent.session_id && onOpenSession(agent.session_id)}>
           Open chat
         </button>
       )}
@@ -135,7 +135,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
     <>
       <Row
         label="Agents"
-        description="Persistent agents are always-available sessions that keep their conversation across days. An environment has none until you add one."
+        description="Persistent agents are sessions that keep their conversation across days. An environment has none until you add one."
       >
         <button
           type="button"
@@ -172,7 +172,7 @@ export function AgentList({ agents, models, suggestions, deleting, busy, disable
         <EmptyState
           icon={Bot}
           title="No agents"
-          body="Add one to get an always-available assistant for this environment."
+          body="Add one to get an assistant for this environment that keeps its conversation."
         />
       )}
       {notice && <Notice tone="info">{notice}</Notice>}

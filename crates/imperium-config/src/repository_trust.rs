@@ -11,8 +11,8 @@ use imperium_policy::permissions::{RepositoryAllows, parse_lists};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{EnvironmentConfig, RepositoryRule, SecretName, SecretStore};
 use crate::{Config, Layer};
+use crate::{EnvironmentConfig, RepositoryRule, SecretName, SecretStore};
 
 /// In `<data>`; one of the guarded approval records (`state::protect::APPROVAL_FILES`).
 pub const TRUST_FILE: &str = "permission-trust.json";

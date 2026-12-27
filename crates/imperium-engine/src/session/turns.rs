@@ -282,6 +282,13 @@ impl Loop<'_> {
             message.priority
         };
         shared.controls.set_turn_priority(priority);
+        // Dropped on every way out: a scheduled task's turn asks before anything but a read,
+        // whatever mode the agent is in, and the mode itself is left as it is.
+        let _agent_schedule = waiting
+            .sender
+            .as_deref()
+            .is_some_and(|sender| sender.starts_with(AGENT_SCHEDULE_SENDER))
+            .then(|| AgentScheduleTurn::new(shared));
         let offered = shared
             .controls
             .workflow_offers
@@ -752,5 +759,40 @@ impl Loop<'_> {
             None,
             json!({"session_id": self.settings.id, "harness": harness_name(shared)}),
         );
+    }
+}
+
+/// The sender prefix of a scheduled task's message to a persistent agent.
+pub const AGENT_SCHEDULE_SENDER: &str = "agent-schedule:";
+
+/// The hold on a turn such a message started.
+struct AgentScheduleTurn<'a> {
+    shared: &'a Shared,
+    capped: bool,
+}
+
+impl<'a> AgentScheduleTurn<'a> {
+    fn new(shared: &'a Shared) -> Self {
+        shared
+            .controls
+            .agent_schedule
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        AgentScheduleTurn {
+            shared,
+            // False when another hold is on already; that one stays.
+            capped: shared.workspace.permissions().try_cap(),
+        }
+    }
+}
+
+impl Drop for AgentScheduleTurn<'_> {
+    fn drop(&mut self) {
+        if self.capped {
+            self.shared.workspace.permissions().uncap();
+        }
+        self.shared
+            .controls
+            .agent_schedule
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }

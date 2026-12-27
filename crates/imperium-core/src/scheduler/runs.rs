@@ -204,6 +204,7 @@ fn imported(history: &Path) -> Vec<Run> {
             run.summary = record.summary.clone();
             run.outcome = record.outcome;
             run.session_id = record.session_id.clone();
+            run.outcome = record.outcome;
             run
         })
         .collect()
@@ -307,6 +308,7 @@ mod tests {
             ok: true,
             summary: "done".into(),
             session_id: Some("s1".into()),
+            outcome: None,
         };
         old.record("report", record).unwrap();
         let before = std::fs::read(&history).unwrap();

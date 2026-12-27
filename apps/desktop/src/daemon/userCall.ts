@@ -173,6 +173,7 @@ export const GATED_METHODS = [
   "cloud.sign_out",
   "cloud.set_limits",
   "cloud.open_top_up",
+  "daemon.autostart_set",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",

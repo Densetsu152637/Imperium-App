@@ -794,9 +794,17 @@ impl DaemonState {
                 .is_some_and(|env| crate::rpc::widening_permissions(&env.permissions))
     }
 
+    /// The persistent agent whose profile binds the session.
+    pub(crate) fn bound_agent(&self, session_id: &str) -> Option<String> {
+        self.placement(session_id).agent_id
+    }
+
     /// Whether session `id` is a run of a schedule.
     pub(crate) fn is_scheduled_session(&self, id: &str) -> bool {
         self.placement(id).marks.schedule.is_some()
+            || self
+                .session(id)
+                .is_some_and(|session| session.in_agent_schedule_turn())
     }
 
     pub(super) fn placement(&self, id: &str) -> super::Placement {

@@ -8,6 +8,7 @@ use imperium_protocol::agents::{
     AGENT_STATUS_CHANGED, AgentActivityEntry, AgentActivityKind, AgentStatusChanged,
     EnvironmentAgent, PersistentAgentState, PersistentAgentStatus, WaitingWorkItem,
 };
+use imperium_protocol::initiative::NoticeKind;
 use imperium_protocol::session::{
     AgentEvent, ROOT_AGENT, SessionEvent, StepStatus, TurnFailReason,
 };
@@ -36,6 +37,8 @@ struct Tracker {
     plan: Option<(String, usize, usize)>,
     /// The status last announced.
     sent: Option<PersistentAgentStatus>,
+    /// The user was told that it could not start. A start that works forgets this.
+    told_not_started: bool,
 }
 
 /// An activity entry's kind, line and tokens.
@@ -217,6 +220,51 @@ pub(crate) fn session_started(daemon: &DaemonState, agent_id: &str, session_id: 
 pub(crate) fn request_expired(daemon: &DaemonState, agent_id: &str, summary: &str) {
     let note = (AgentActivityKind::RequestExpired, summary.to_string(), None);
     record(daemon, agent_id, note, None);
+    let body = "A request was not answered in time and was denied.";
+    tell(daemon, agent_id, NoticeKind::RequestExpired, body);
+}
+
+/// Keeps and shows a notice about the agent. The body is fixed text: event messages can carry
+/// anything a model or a provider said.
+fn tell(daemon: &DaemonState, agent_id: &str, kind: NoticeKind, body: &str) {
+    let Some((env, agent)) = daemon.environments().find_agent_anywhere(agent_id) else {
+        return;
+    };
+    let title = match kind {
+        NoticeKind::NotStarted => "could not be started",
+        NoticeKind::Blocked => "cannot go on",
+        NoticeKind::WaitingForYou => "is waiting for you",
+        NoticeKind::RequestExpired => "had a request expire",
+        NoticeKind::CannotSummarise => "cannot summarise its conversation",
+        _ => "needs attention",
+    };
+    let title = format!("{} {title}", agent.name);
+    crate::initiative::notice(daemon, &env, &agent, kind, title, body.to_string(), None);
+}
+
+/// The notices a change between two trackers calls for: only the step into a condition, never
+/// its staying.
+fn entered(before: (Saved, bool), after: (Saved, bool)) -> Vec<(NoticeKind, &'static str)> {
+    let mut notices = Vec::new();
+    if after.0.blocked && !before.0.blocked {
+        notices.push((
+            NoticeKind::Blocked,
+            "The conversation does not fit the model's context window.",
+        ));
+    }
+    if before.0.summary_failures < SUMMARY_WARNING && after.0.summary_failures >= SUMMARY_WARNING {
+        notices.push((
+            NoticeKind::CannotSummarise,
+            "Summarising older messages failed three times in a row.",
+        ));
+    }
+    if after.1 && !before.1 {
+        notices.push((
+            NoticeKind::WaitingForYou,
+            "A request waits for your answer.",
+        ));
+    }
+    notices
 }
 
 /// The agent's session was made: its status starts from what was saved.
@@ -242,19 +290,26 @@ pub(crate) fn start_failed(
     agent_id: &str,
     reason: &str,
 ) {
-    let note = (AgentActivityKind::Failure, reason.to_string(), None);
-    record(daemon, agent_id, note, None);
     let status = not_running(Some(reason.to_string()));
-    let changed = {
+    let (changed, tell_user) = {
         let mut trackers = daemon.project_agents().statuses().lock();
         let tracker = trackers.entry(agent_id.to_string()).or_default();
         tracker.environment_id = environment_id.to_string();
         let changed = tracker.sent.as_ref() != Some(&status);
         tracker.sent = Some(status.clone());
-        changed
+        let tell_user = !tracker.told_not_started;
+        tracker.told_not_started = true;
+        (changed, tell_user)
     };
+    // A retry that fails the same way is not news.
     if changed {
+        let note = (AgentActivityKind::Failure, reason.to_string(), None);
+        record(daemon, agent_id, note, None);
         announce(daemon, environment_id, agent_id, status);
+    }
+    if tell_user {
+        let body = "The agent could not be started. Open it to see why.";
+        tell(daemon, agent_id, NoticeKind::NotStarted, body);
     }
 }
 
@@ -263,14 +318,16 @@ pub(crate) fn observe(daemon: &DaemonState, agent_id: &str, event: &AgentEvent) 
     if event.agent_id != ROOT_AGENT {
         return;
     }
-    let (note, saved) = {
+    let (note, saved, notices) = {
         let mut trackers = daemon.project_agents().statuses().lock();
         let Some(tracker) = trackers.get_mut(agent_id) else {
             return;
         };
-        let before = tracker.saved;
+        let before = (tracker.saved, !tracker.asks.is_empty());
         let note = tracker.apply(&event.event);
-        (note, (before != tracker.saved).then_some(tracker.saved))
+        let after = (tracker.saved, !tracker.asks.is_empty());
+        let saved = (before.0 != after.0).then_some(after.0);
+        (note, saved, entered(before, after))
     };
     if let Some(saved) = saved
         && let Ok(store) = AgentStore::open(daemon.data_dir(), agent_id)
@@ -281,6 +338,9 @@ pub(crate) fn observe(daemon: &DaemonState, agent_id: &str, event: &AgentEvent) 
         record(daemon, agent_id, note, None);
     }
     publish(daemon, agent_id);
+    for (kind, body) in notices {
+        tell(daemon, agent_id, kind, body);
+    }
 }
 
 fn not_running(reason: Option<String>) -> PersistentAgentStatus {
@@ -313,6 +373,9 @@ fn current(daemon: &DaemonState, agent_id: &str) -> Option<PersistentAgentStatus
             summary: waiting.item.message.text.chars().take(200).collect(),
             completed_calls: waiting.completed_calls,
         });
+    }
+    if status.state == PersistentAgentState::Paused {
+        status.reason = super::pause_reason(daemon.data_dir(), agent_id);
     }
     Some(status)
 }
@@ -403,6 +466,28 @@ mod tests {
             not_running(Some("no model".into())).state,
             State::NotRunning
         );
+    }
+
+    #[test]
+    fn a_condition_is_told_once_when_it_begins() {
+        let clear = Saved::default();
+        let blocked = Saved {
+            blocked: true,
+            summary_failures: 3,
+        };
+        let kinds: Vec<NoticeKind> = entered((clear, false), (blocked, true))
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                NoticeKind::Blocked,
+                NoticeKind::CannotSummarise,
+                NoticeKind::WaitingForYou
+            ]
+        );
+        assert!(entered((blocked, true), (blocked, true)).is_empty());
     }
 
     #[test]

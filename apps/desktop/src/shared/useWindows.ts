@@ -28,7 +28,7 @@ export function useLaunchFocus(root: RefObject<HTMLElement | null>): void {
 
 export function useWindows(isDetached: boolean, shortcuts: AppSettings["shortcuts"]) {
   /** The environment window: which environment it edits (null id: a new one). */
-  const [envWindow, setEnvWindow] = useState<{ id: string | null; confirmDelete?: boolean; agentId?: string } | null>(null);
+  const [envWindow, setEnvWindow] = useState<{ id: string | null; confirmDelete?: boolean; section?: "agents"; agentId?: string } | null>(null);
   /** The panel editor: panels are moved only while it is on. */
   const [editingLayout, setEditingLayout] = useState(false);
   const [showSettings, setShowSettings] = useState(false);

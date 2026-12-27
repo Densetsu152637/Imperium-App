@@ -22,6 +22,17 @@ use imperium_protocol::methods::{
 const HISTORY_LIMIT: u32 = 100;
 
 impl Connection {
+    /// Scheduled work for a persistent agent is the user's alone: no proposals.
+    fn for_an_agent(&self, proposal: bool) -> Result<(), ErrorObject> {
+        if proposal {
+            return Err(ErrorObject::new(
+                codes::INVALID_PARAMS,
+                "only the user gives an agent scheduled work",
+            ));
+        }
+        self.user_only_widening(false, "give an agent scheduled work")
+    }
+
     /// The methods on stored tasks, and `schedules.list` for a paired phone: `None` for any
     /// other method.
     pub(super) fn dispatch_schedules(
@@ -103,6 +114,9 @@ impl Connection {
             ScheduleCreate::NAME => {
                 call::<ScheduleCreate>(params.take(), |params: ScheduleCreateParams| {
                     let proposal = self.proposal(as_agent, "create a scheduled task")?;
+                    if params.task.to_agent.is_some() {
+                        self.for_an_agent(proposal)?;
+                    }
                     let task = self
                         .running_scheduler()?
                         .create_task(
@@ -119,6 +133,11 @@ impl Connection {
             ScheduleUpdate::NAME => {
                 call::<ScheduleUpdate>(params.take(), |params: ScheduleUpdateParams| {
                     let proposal = self.proposal(as_agent, "change a scheduled task")?;
+                    if params.task.to_agent.is_some()
+                        || self.running_scheduler()?.task_agent(&params.id).is_some()
+                    {
+                        self.for_an_agent(proposal)?;
+                    }
                     let task = self
                         .running_scheduler()?
                         .update_task(
@@ -166,6 +185,9 @@ impl Connection {
             ScheduleDelete::NAME => {
                 call::<ScheduleDelete>(params.take(), |params: ScheduleDeleteParams| {
                     let proposal = self.proposal(as_agent, "delete a scheduled task")?;
+                    if self.running_scheduler()?.task_agent(&params.id).is_some() {
+                        self.for_an_agent(proposal)?;
+                    }
                     self.running_scheduler()?
                         .delete_task(&self.state, &params.id, proposal)
                         .map_err(task_error)?;

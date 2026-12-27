@@ -43,7 +43,7 @@ pub(crate) struct ScheduleFields {
     #[arg(long)]
     pub(crate) workflow: Option<String>,
     /// Give the run to this agent of the environment.
-    #[arg(long, requires = "env")]
+    #[arg(long, alias = "to-agent", requires = "env")]
     pub(crate) agent: Option<String>,
     /// A TOML file holding any field of a task; flags override what it says.
     #[arg(long, value_name = "FILE")]

@@ -78,6 +78,19 @@ pub(crate) fn pause_agent(
     Ok(stop_everything(daemon, agent_id))
 }
 
+/// Pauses an agent for a reason of the daemon's own, such as a used-up budget.
+pub(crate) fn pause_agent_for(
+    daemon: &Arc<DaemonState>,
+    environment_id: &str,
+    agent_id: &str,
+    reason: &str,
+) -> Result<(), String> {
+    definition(daemon, environment_id, agent_id)?;
+    agent_store::set_paused_for(daemon.data_dir(), agent_id, reason)?;
+    stop_everything(daemon, agent_id);
+    Ok(())
+}
+
 /// Lifts the pause: the held messages run in order. Stopped sessions stay stopped.
 pub(crate) fn resume_agent(
     daemon: &Arc<DaemonState>,

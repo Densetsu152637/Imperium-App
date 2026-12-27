@@ -25,6 +25,17 @@
 //! (an agent's events), [`reviews`], [`suggestions`] and [`limits`] (what the book keeps),
 //! [`checks`] (what an agent may cite, start and call) and [`rpc`] (the client methods).
 
+/// What became of asking for a review slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Yes,
+    /// The agent holds one already.
+    InFlight,
+    /// A review on another local model runs.
+    OtherModel,
+    Full,
+}
+
 mod checks;
 mod forge;
 mod limits;
@@ -60,7 +71,7 @@ pub(crate) use limits::RunningGuard;
 pub(crate) use rpc::{dismiss, get, review_now, start_suggestion};
 pub(crate) use run::run_review;
 pub(crate) use schedule::{Trigger, announce, notice, start, tick};
-pub(crate) use watch::{initiative_turn, restore_review, watch_agent};
+pub(crate) use watch::{follow_up_turn, initiative_turn, restore_review, watch_agent};
 
 const DAY_MS: u64 = 86_400_000;
 /// Suggestions waiting for the user, and handled ones kept to avoid repeating them.
@@ -92,6 +103,7 @@ pub(crate) const REVIEW_TOOLS: &[&str] = &[
     "ask_agent",
     "suggest_work",
     "work_digest",
+    "read_suggestion",
     "start_session",
     // Only proposes during a review or a report turn.
     "agent_notes",
@@ -186,9 +198,7 @@ pub(crate) struct Review {
     pub digest_given: bool,
     /// Whether this review also asked for the work-left reminder.
     pub digest_attempted: bool,
-    /// The agent's permission mode before the review (put back when its turn ends), and the
-    /// session it was set on.
-    pub before: imperium_api::PermissionMode,
+    /// The review's own session.
     pub session_id: String,
     /// The review's own turn has started (not some other turn of the agent).
     pub started: bool,
@@ -204,6 +214,8 @@ pub(crate) struct Review {
 #[derive(Debug, Default)]
 struct Live {
     reviews: HashMap<String, Review>,
+    /// Review sessions of this run of the daemon: not listed with the user's sessions.
+    review_sessions: HashSet<String>,
     running: HashMap<String, Arc<AtomicUsize>>,
     /// Starts allowed but not yet recorded with a session, by agent.
     pending: HashMap<String, u32>,
@@ -225,6 +237,8 @@ struct Inner {
     path: Option<PathBuf>,
     book: Mutex<File>,
     live: Mutex<Live>,
+    /// The scheduled reviews in flight, one slot each: agent id to its local model, if any.
+    slots: Mutex<HashMap<String, Option<String>>>,
     /// Held while the file is written, so writes do not overtake each other. Never held with
     /// `book` or `live` while writing.
     writing: Mutex<()>,
@@ -269,6 +283,7 @@ impl InitiativeBook {
                 path: Some(path),
                 book: Mutex::new(file),
                 live: Mutex::new(Live::default()),
+                slots: Mutex::default(),
                 writing: Mutex::new(()),
             }),
         }

@@ -138,6 +138,14 @@ pub struct InitiativeState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::agents::NoteProposal>>", optional)]
     pub note_proposals: Vec<crate::agents::NoteProposal>,
+    /// `initiative.keep_awake` as it is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_awake: Option<bool>,
+    /// Why the machine cannot be kept awake here, once a request failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_awake_unavailable: Option<String>,
 }
 
 /// `initiative.get`: where a persistent agent's initiative stands.

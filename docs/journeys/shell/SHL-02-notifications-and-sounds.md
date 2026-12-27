@@ -15,7 +15,8 @@ Steps
 | 5 | Only in background | Keep the window focused | No system notification (with "Only when Imperium is in the background" on); with it off a notification shows even when focused |
 | 6 | Finished/failed | Let a turn finish, then one fail | "Notify when a session finishes" and "Notify when a turn fails" notifications; sound for finish only if enabled |
 | 7 | Budget/download/update/initiative | Trigger each (POL-03 alert, MOD-01 download, SHL-08 update, ENV-04 suggestion) | Matching notification; each can be switched off independently |
-| 8 | Click a notification | Click it | The window focuses the relevant session or panel |
+| 8 | Click a notification | Click it | The window focuses the relevant session; an agent's notice with no session opens its environment window on "Agents" |
+| 9 | Notice raised while no app was open | Let an agent become blocked with the app closed, then open it | One system notification for it on connect; the environment window's "Agents" row shows "(1 unread)" until that section is opened |
 
 Settings covered here (app settings)
 `soundOnApproval`, `soundOnFinish`, `titleBadge`, `notifyOnlyInBackground`, `notifyApproval`, `notifyFinished`, `notifyFailed`, `notifyBudget`, `notifyDownload`, `notifyUpdate`, `notifyInitiative`.

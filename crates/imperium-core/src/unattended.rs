@@ -160,6 +160,18 @@ impl UnattendedGate {
         ))
     }
 
+    /// Whether a turn on the local model `model` would have to wait for another to end now.
+    pub(crate) fn would_wait(&self, model: &str) -> bool {
+        self.gate.snapshot().lanes.iter().any(|status| {
+            status.lane.kind == LaneKind::Local
+                && if status.lane.key == model {
+                    status.running >= status.permits
+                } else {
+                    status.running > 0
+                }
+        })
+    }
+
     /// Queues a turn and waits for its permit. `None`: the gate refused or cancelled it.
     async fn admit(&self, request: TurnRequest, slots: u32) -> Option<TurnTicket> {
         if request.lane.kind == LaneKind::Local {

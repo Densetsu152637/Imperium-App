@@ -12,6 +12,8 @@ use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareE
 use imperium_protocol::methods::{
     SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
 };
+use imperium_protocol::methods::{SessionImport, SessionImportParams};
+use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{
     BrowserSiteChoice, PermissionDecision, PermissionOption, SessionDeclassify,
     SessionDeclassifyChallenge, SessionDeclassifyChallengeResult, SessionEvent,
@@ -196,6 +198,8 @@ impl Connection {
                 sessions.extend(self.state.archived_sessions());
                 // Sessions that could not be loaded stay listed, with the reason.
                 sessions.extend(self.state.unloadable_sessions());
+                // Review sessions are the daemon's own work.
+                sessions.retain(|s| !self.state.initiative().is_review_session(&s.session_id));
                 Ok(SessionListResult { sessions })
             }),
             SessionExport::NAME => call_later::<SessionExport, _>(
@@ -1883,6 +1887,10 @@ impl Connection {
         // whose own permissions allow more is the user's own to start or steer.
         self.steering_gate(&params.session_id, "send a message to this session")?;
         let session = self.session(&params.session_id)?;
+        // What the user writes into a session an agent started makes its work the user's.
+        if self.is_the_user() {
+            self.state.budgets().user_took(&params.session_id);
+        }
         // Anyone but the harness that made the session writing to it takes it over.
         self.state
             .release_taken_over(&params.session_id, self.release_id);

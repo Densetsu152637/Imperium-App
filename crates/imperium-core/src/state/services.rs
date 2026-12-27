@@ -355,6 +355,21 @@ impl DaemonState {
         crate::initiative::start(self);
     }
 
+    /// Whether a review of the agent is in flight.
+    pub(crate) fn keep_awake(&self) -> &crate::keep_awake::KeepAwake {
+        &self.project_agents().keep_awake
+    }
+
+    /// Puts another way of keeping the machine awake in place, for tests.
+    pub fn set_awake_holder(&self, holder: std::sync::Arc<dyn imperium_ipc::Awake>) {
+        self.keep_awake().set_holder(holder);
+    }
+
+    /// Whether a review of the agent is in flight.
+    pub fn initiative_reviewing(&self, agent_id: &str) -> bool {
+        self.initiative().is_reviewing(agent_id)
+    }
+
     /// One look at every agent: reviews the ones that are due and may run now (the machine
     /// quiet, the user idle in the environment). Returns the agents reviewed.
     pub async fn initiative_tick(self: &Arc<Self>) -> Vec<String> {

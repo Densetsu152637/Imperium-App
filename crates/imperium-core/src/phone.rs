@@ -58,6 +58,7 @@ const TOKEN_SUBPROTOCOL_PREFIX: &str = "imperium.token.";
 
 /// Methods a phone may call, by scope.
 pub(crate) const READ_METHODS: &[&str] = &[
+    "agents.status_list",
     "system.handshake",
     "system.ping",
     "session.list",
@@ -74,7 +75,14 @@ pub(crate) const READ_METHODS: &[&str] = &[
     "cloud.usage",
     "cloud.catalogue",
 ];
-pub(crate) const APPROVE_METHODS: &[&str] = &["approvals.respond", "pet.interact"];
+pub(crate) const APPROVE_METHODS: &[&str] = &[
+    "approvals.respond",
+    "pet.interact",
+    "initiative.dismiss",
+    "environments.agent_pause",
+];
+/// Starting an agent again, or the work it suggests: granted on the computer, never by default.
+const RESUME_METHODS: &[&str] = &["environments.agent_resume", "initiative.start"];
 /// What `interact` adds: driving agents, with the fields [`crate::rpc`] limits for a phone.
 const INTERACT_METHODS: &[&str] = &[
     "session.send",
@@ -443,6 +451,9 @@ impl Devices {
         }
         if device.scopes.iter().any(|scope| scope == "interact") {
             methods.extend_from_slice(INTERACT_METHODS);
+        }
+        if device.scopes.iter().any(|scope| scope == "resume") {
+            methods.extend_from_slice(RESUME_METHODS);
         }
         Admission {
             device: device.id.clone(),
@@ -848,6 +859,41 @@ mod tests {
     }
 
     #[test]
+    fn resume_and_starting_a_suggestion_need_the_resume_scope() {
+        let admitted = |list: &[&str]| {
+            Devices::admission(&Device {
+                id: "d".into(),
+                name: "phone".into(),
+                token_sha256: String::new(),
+                noise_key: None,
+                scopes: scopes(list),
+                paired_at: String::new(),
+            })
+            .methods
+        };
+        // A phone paired before the scope existed holds the default two.
+        let old = admitted(&["read", "approve"]);
+        let new = admitted(&["read", "approve", "resume"]);
+        for method in RESUME_METHODS {
+            assert!(!old.contains(method) && new.contains(method), "{method}");
+        }
+        for method in ["initiative.dismiss", "environments.agent_pause"] {
+            assert!(old.contains(&method), "{method}");
+        }
+        for method in [
+            "environments.agent_restore",
+            "environments.agent_fresh_conversation",
+            "environments.agent_create",
+            "environments.agent_update",
+            "environments.agent_delete",
+            "phone.pair",
+        ] {
+            assert!(!new.contains(&method), "{method}");
+        }
+        assert!(!code_may_grant(&scopes(&["read", "resume"])));
+    }
+
+    #[test]
     fn interact_is_paired_by_the_link_secret_alone() {
         let dir = tempfile::tempdir().unwrap();
         let devices = Devices::load(dir.path().join("devices.json"));
@@ -902,11 +948,12 @@ mod tests {
         let allowed = devices.admit(&token).unwrap().methods;
         assert!(allowed.contains(&"approvals.respond"));
         assert!(!allowed.contains(&"session.create"));
-        // A phone never manages environments or their agents.
+        // A phone never manages environments or their agents; it may only pause one.
         assert!(
             allowed
                 .iter()
-                .all(|method| !method.starts_with("environments."))
+                .filter(|method| method.starts_with("environments."))
+                .all(|method| *method == "environments.agent_pause")
         );
         // A phone never inspects, installs or approves a plugin folder.
         assert!(allowed.iter().all(|method| !method.starts_with("plugins.")));

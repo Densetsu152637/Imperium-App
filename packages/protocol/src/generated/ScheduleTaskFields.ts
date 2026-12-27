@@ -39,4 +39,8 @@ catchup_max?: number, overlap?: ScheduleOverlap, notify?: Array<ScheduleNotify>,
 /**
  * Run this workflow in place of the prompt (action `workflow`).
  */
-workflow?: ScheduleWorkflow, };
+workflow?: ScheduleWorkflow, 
+/**
+ * A persistent agent's id (never its name); empty clears it.
+ */
+to_agent?: string, };

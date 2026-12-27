@@ -647,6 +647,33 @@ impl Environments {
     }
 
     /// Replaces an agent's permission profile (checked and normalised first).
+    /// Sets an agent's session limits; `None` leaves one as it is and 0 puts the default back.
+    pub fn set_agent_limits(
+        &self,
+        id: &str,
+        agent_id: &str,
+        max_concurrent: Option<u32>,
+        max_per_day: Option<u32>,
+    ) -> Result<EnvironmentAgent, EnvironmentError> {
+        let env = self.change_one(id, |env| {
+            let agent = find_agent(env, agent_id)?;
+            for (kept, new) in [
+                (&mut agent.max_concurrent, max_concurrent),
+                (&mut agent.max_per_day, max_per_day),
+            ] {
+                if let Some(new) = new {
+                    *kept = Some(new).filter(|new| *new > 0);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(env
+            .agents
+            .into_iter()
+            .find(|agent| agent.id == agent_id)
+            .expect("checked above"))
+    }
+
     pub fn set_agent_permissions(
         &self,
         id: &str,

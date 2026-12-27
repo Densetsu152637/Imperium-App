@@ -13,7 +13,7 @@ import { attachDaemon } from "../../daemon/userCall";
 import { loadSettings } from "../../settings/settings";
 import type { Status } from "../../shared/ConnectionBanner";
 import { sessionOptions } from "../migrateProjects";
-import { notificationHandlers } from "./notifications";
+import { deliverStoredNotices, notificationHandlers } from "./notifications";
 import { eventBuffer, listEnvironments, loadDaemonState, showEnvironments } from "./restore";
 import type { ConnectionSinks } from "./sinks";
 
@@ -140,6 +140,7 @@ export function useConnection(windowSinks: ConnectionSinks, setStatus: Dispatch<
       if (!live()) return;
       showEnvironments(client, sinks, envs, restored, live);
       setStatus({ kind: "connected", client, serverName: name });
+      void deliverStoredNotices(client, sinks);
     } catch (error) {
       if (!live()) return;
       generation.current++;

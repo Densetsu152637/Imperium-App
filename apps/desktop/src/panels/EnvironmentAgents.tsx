@@ -54,7 +54,7 @@ export function EnvironmentAgents({ environment, client, disabled, onOpenSession
     return (
       <Row
         label="Agents"
-        description="Persistent agents are always-available sessions that keep their conversation across days. Create the environment first, then add agents here."
+        description="Persistent agents are sessions that keep their conversation across days. Create the environment first, then add agents here."
       >
         <button type="button" disabled>
           <Plus aria-hidden="true" /> Add agent

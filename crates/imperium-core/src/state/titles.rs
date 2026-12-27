@@ -437,6 +437,7 @@ async fn generate(
                         tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                         cost_usd: usage.cost(None),
                         currency: usage.charged.map(|c| c.currency.code().to_string()),
+                        ..Default::default()
                     },
                     Some(session_id),
                 );

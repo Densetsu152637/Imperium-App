@@ -2117,3 +2117,154 @@ fn a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count() {
             .expect("the report reaches the agent after the restart");
     });
 }
+
+/// How many not-started notices about `agent_id` there are, counting each time one was sent.
+fn not_started_notices(connection: &mut Connection, agent_id: &str) -> u64 {
+    call(connection, "notices.list", json!({}))["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "not_started" && n["agent_id"] == agent_id)
+        .map(|n| n["count"].as_u64().unwrap_or(1).max(1))
+        .sum()
+}
+
+#[tokio::test]
+async fn a_failed_start_is_tried_again_and_the_user_is_told_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let url = fake_model(Arc::default()).await;
+    let state = daemon(home.path(), &url);
+    let mut connection = connect(&state);
+    let id = new_environment(&mut connection, folder.path());
+    let agent = call(
+        &mut connection,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Planner"}),
+    );
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+    drop((connection, state));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // A store from a newer version stands for any cause that passes without a change of settings.
+    let version = imperium_config::Paths::under(home.path())
+        .data_dir()
+        .join("agents")
+        .join(&agent_id)
+        .join("version");
+    std::fs::write(&version, "99").unwrap();
+    let state = daemon(home.path(), &url);
+    let agents = state.project_agents();
+    agents.set_start_retry(Duration::from_millis(20), Duration::from_millis(40));
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(state.project_agents().agent(&agent_id).is_none());
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+
+    std::fs::write(&version, "1").unwrap();
+    until(|| state.project_agents().agent(&agent_id).is_some()).await;
+    assert_eq!(state.project_agents().start_retries(), 0);
+    assert_eq!(not_started_notices(&mut connection, &agent_id), 1);
+}
+
+#[tokio::test]
+async fn deleting_an_agent_or_its_environment_ends_its_retries() {
+    let home = tempfile::tempdir().unwrap();
+    let state = daemon(home.path(), &fake_model(Arc::default()).await);
+    state.start_project_agents();
+    let mut connection = connect(&state);
+    // Without folders no agent can start.
+    let empty = |connection: &mut Connection, name: &str| {
+        let env = call(
+            connection,
+            "environments.create",
+            json!({"name": name, "folders": []}),
+        );
+        let env = env["id"].as_str().unwrap().to_string();
+        let agent = call(
+            connection,
+            "environments.agent_create",
+            json!({"environment_id": env, "name": "Planner"}),
+        );
+        (env, agent["id"].as_str().unwrap().to_string())
+    };
+    let (first, agent_id) = empty(&mut connection, "First");
+    let (second, _) = empty(&mut connection, "Second");
+    assert_eq!(state.project_agents().start_retries(), 2);
+    call(
+        &mut connection,
+        "environments.agent_delete",
+        json!({"environment_id": first, "agent_id": agent_id}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 1);
+    call(
+        &mut connection,
+        "environments.delete",
+        json!({"environment_id": second}),
+    );
+    assert_eq!(state.project_agents().start_retries(), 0);
+}
+
+#[derive(Debug, Default)]
+struct CountedAwake(Arc<std::sync::atomic::AtomicUsize>);
+
+struct CountedHold(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for CountedHold {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl imperium_ipc::Awake for CountedAwake {
+    fn hold(&self) -> Result<Box<dyn Send>, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(CountedHold(Arc::clone(&self.0))))
+    }
+}
+
+#[tokio::test]
+async fn the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to() {
+    // A model that accepts and never answers, so a turn runs until it is stopped.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    });
+    for on in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let state = daemon_with(
+            home.path(),
+            &url,
+            &format!("[initiative]\nkeep_awake = {on}"),
+        );
+        let held = CountedAwake::default();
+        let live = Arc::clone(&held.0);
+        state.set_awake_holder(Arc::new(held));
+        let mut connection = connect(&state);
+        let id = new_environment(&mut connection, folder.path());
+        let agent = call(
+            &mut connection,
+            "environments.agent_create",
+            json!({"environment_id": id, "name": "Planner"}),
+        );
+        let session = state
+            .session(agent["session_id"].as_str().unwrap())
+            .unwrap();
+        session.send("work".into()).unwrap();
+        let count = || live.load(std::sync::atomic::Ordering::SeqCst);
+        if on {
+            until(|| count() == 1).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(count(), 0);
+        }
+        session.stop();
+        until(|| count() == 0).await;
+    }
+}

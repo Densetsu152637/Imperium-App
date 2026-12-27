@@ -472,3 +472,16 @@ async fn with_the_lock_off_an_approval_is_sent_at_once() {
     assert_eq!(f.auth.asked.load(Ordering::SeqCst), asked);
     assert_eq!(*sent.lock().unwrap(), ["approvals.respond"]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn agent_resume_and_suggestion_start_wait_for_the_authenticator() {
+    let f = fixture();
+    let sent = received(&f);
+    let id = f.pair(HOST, "aa", "token").await;
+    f.auth.answer.send_replace(Some(Err(AuthError::Refused)));
+    for method in ["environments.agent_resume", "initiative.start"] {
+        let refused = f.call(&id, method).await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Locked);
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}

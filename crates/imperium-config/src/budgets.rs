@@ -37,8 +37,7 @@ pub enum BudgetScope {
     /// Calls that arrive through one entry point rather than from a session (`target` is its
     /// name; `api` is the OpenAI-compatible local API server).
     Source,
-    /// Calls of one persistent agent (`target` is its id). Refused until usage is counted per
-    /// agent.
+    /// Calls of one persistent agent (`target` is its id).
     Agent,
 }
 
@@ -180,11 +179,6 @@ impl BudgetSettings {
                     true,
                 ) => {
                     return Err(format!("budget {id:?} needs a target for its scope"));
-                }
-                // Refused until the daemon counts usage per agent: an accepted limit that is
-                // not enforced would mislead.
-                (BudgetScope::Agent, _) => {
-                    return Err(format!("budget {id:?}: agent budgets are not enforced yet"));
                 }
                 _ => {}
             }

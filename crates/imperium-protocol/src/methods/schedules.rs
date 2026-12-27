@@ -310,6 +310,10 @@ pub struct ScheduleTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workflow: Option<ScheduleWorkflow>,
+    /// The id of the persistent agent the prompt is delivered to, in place of a run of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_agent: Option<String>,
 }
 
 /// The fields of a stored task a client sets. When a task is made, `name`, `triggers`, `prompt`
@@ -389,6 +393,10 @@ pub struct ScheduleTaskFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workflow: Option<ScheduleWorkflow>,
+    /// A persistent agent's id (never its name); empty clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_agent: Option<String>,
 }
 
 /// `schedules.create`: store a new task. Like the other changes to stored tasks, the user's own

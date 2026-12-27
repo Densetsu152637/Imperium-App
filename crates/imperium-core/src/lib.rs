@@ -13,6 +13,7 @@ mod bench;
 mod browser_control;
 mod browser_policy;
 mod budgets;
+mod keep_awake;
 pub use budgets::{CallGate, CallUsage};
 mod bundle;
 mod cas_setup;

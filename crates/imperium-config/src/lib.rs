@@ -13,6 +13,8 @@
 #![warn(unreachable_pub)]
 
 mod auto_mode;
+/// Start at login.
+pub mod autostart;
 mod budgets;
 mod build_profile;
 mod cloud_endpoint;
@@ -154,7 +156,6 @@ pub use settings::{
 pub use settings::{SuggestionCandidate, check_llama_server, default_suggestions, is_local_spec};
 
 mod sync_write;
-pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};
 pub use settings::MemoryBranchWrites;
 pub use settings::MemoryCloud;
 mod relay_endpoint;
@@ -165,3 +166,4 @@ pub use team_overlay::{
     apply_team_file, classify_entry, is_rule_list, merged_entry, team_explain, team_rules,
     team_warnings, unit_entries,
 };
+pub use sync_write::{read_user_document, sync_row_id, sync_rule_id, write_sync_entry};

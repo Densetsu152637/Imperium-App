@@ -80,6 +80,13 @@ phone trusts, bind loopback and use `tailscale serve`. The pairing code and devi
 longer visible on the wire, but anyone on the network can still try the code, so the withdrawal
 after a few wrong tries stays. The native app uses the Noise channel described below instead.
 
+The phone app's Agents tab lists the persistent agents with status, reason, warning and open
+suggestions (`agents.status_list`: no role text, permissions or folder paths). `approve` adds
+Pause and Dismiss. Resume and starting a suggestion need the `resume` scope, off by default,
+given on the computer when pairing (`--qr --scopes read,approve,resume`); a phone cannot ask
+for it. It gives no restore, fresh conversation, create, update or delete. With the app lock on,
+these four actions wait for the phone to be unlocked.
+
 `imperium phone pair --qr --scopes read,approve,interact` pairs a phone that may drive agents. The
 default stays `read,approve`, and a device paired before keeps it. `interact` is paired by the QR
 link only (no numeric code is made) and adds `session.send` (no attachments, budget confirmation or

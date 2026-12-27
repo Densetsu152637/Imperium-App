@@ -444,6 +444,12 @@ What an agent with initiative does, and when:
   its tooltip, and announced to the user as an `initiative.notice` of kind `started` with an OS
   notification. Sessions the agent starts when the user asks it to are tagged `agent`; those
   started from a suggestion, `suggestion`.
+- **Stored notices.** Every agent notice (also: not started, blocked, waiting for you, request
+  expired, budget, cannot summarise) is kept in the agent's own store, the newest 200 per agent,
+  until the user reads it. An unread notice that says the same is counted again, not stored twice.
+  `notices.list` returns them to a client that connects later; `notices.mark_read` (the user's
+  own action) marks them read. Deleting the agent removes them. Clients older than protocol 0.131
+  get only the three original kinds. A paired phone gets none.
 - **Privacy.** `initiative.changed` and `initiative.notice` (reasons and sources) are not sent to
   a paired phone.
 
@@ -2212,6 +2218,11 @@ schedules` shows it). Waiting messages of one schedule are merged into one with 
 sends from `session.send`, `project.tell` and schedules are refused. Reports, reviews and steering
 are never refused, and ordinary sessions have no limit.
 
+## Reviews run in their own session
+
+A review or digest runs in a short session of the agent, separate from its conversation. That session carries the agent's role, notes, gathered facts, model, permission profile, budget and labels, is in plan mode with only the review's tools, is not listed with your sessions, does not count as your activity, and is archived when the review ends. The conversation keeps its mode and tools, and your messages do not wait behind a review. Pausing or deleting the agent, turning initiative off, or the review's time limit ends the review session only. A review cut off by a restart is archived and reported as failed, as is one left open by an older release. This replaces the statements above that a review runs in the agent's conversation.
+
+A review that records suggestions adds one short note (at most 1200 characters) to the conversation, delivered with your next message and without a model call: numbered titles with their ids, or ids and a count only after a review that was shown issues or pull requests. The agent reads one with `read_suggestion`.
 ## The agent form (implemented)
 
 Adding and editing a persistent agent use the same form, and nothing is sent until Save; leaving
@@ -2234,3 +2245,87 @@ version 1 files load unchanged. Scheduled runs are not journalled for resume.
 A `[[schedules]]` entry may set `action.workflow` (`name`, `args`, `max_agents`, `hosted_strong`)
 with `action.environment`, in place of a prompt, command or agent message; it runs only a `std`
 package or one of your own.
+
+#### What keeps a shared daemon up for agents (implemented)
+
+A persistent agent with initiative on, a queued inbox item that may run, or a waiting request with a
+time to expire keeps a shared daemon up; so does an enabled schedule with a next run. A paused agent
+(including one a budget stopped) does not. To run unattended the daemon must also start at login
+(`daemon.autostart_get`/`_set`, only the user sets it; `imperium daemon autostart`) and the machine
+must stay awake. No login entry is made for a server daemon, one run from an AppImage mount, or one
+that is not an `imperium-core` binary.
+
+## An agent that cannot start (implemented)
+
+A persistent agent that could not start is tried again on a timer: after 30 s, then doubling up to
+10 minutes, until a start works or the agent or its environment is deleted. A change of model
+settings still tries at once. The user gets one `not_started` notice until the agent has started;
+its row shows "Not running" with the reason and `imperium env agent list` prints
+`not running: <reason>`.
+
+## Order of reviews (implemented)
+
+The daemon reviews the most overdue agent first: now minus (last review + interval), an agent never
+reviewed first of all, a digest-only run by its digest time, ties by agent id.
+`initiative.max_parallel_reviews` (default 1) reviews of different agents run side by side; a
+review on another local model waits its turn without holding a slot.
+
+## Scheduled work for an agent (implemented)
+
+A stored task with `to_agent` (the agent's id) puts its prompt in that agent's queue instead of
+starting a session: held for a stopped or paused agent, `not delivered` for a deleted one. It
+works with the agent's mode, permissions and model, so the task sets no folders, profile, model,
+mode, permission, allow rules, worktree or budget. Only the user creates, changes or removes it,
+and widening the agent's mode or permissions ends its approval. While the turn it starts runs,
+every call but a read asks, only the user answers, and the agent's own mode is left as it is.
+`imperium schedule add --env NAME --to-agent AGENT --name N --prompt P --every 1d` creates one and
+`imperium schedule delete ID` removes it.
+
+## Keeping the machine awake (implemented)
+
+With `initiative.keep_awake` on (off by default) the daemon holds one request to stay awake while a
+persistent agent's turn, its review or a turn of a session it started runs, and gives it back when
+the turn ends, is paused or waits for the user. Windows uses a system-required power request (the
+display may sleep), macOS `caffeinate`, Linux `systemd-inhibit`. Where the request fails, work goes
+on and the agent page says why.
+
+## What proves the agent statements
+
+Each statement above about persistent agents, by topic, with the tests that hold it. "walk Wn" marks what
+is still to be proven by walking [ENV-04](journeys/environments/ENV-04-permissions-and-persistent-agents.md#to-prove-by-walking).
+
+| Statements | Proof |
+| --- | --- |
+| Persistent agents: a new environment has none | `a_new_environment_has_no_agents_and_nothing_starts` |
+| Agents of one environment run independently | `two_agents_in_one_environment_run_independently` |
+| An earlier persistent session becomes one agent with its history | `an_old_persistent_session_becomes_an_agent_with_its_history` |
+| Changes are serialised: never started twice | `concurrent_syncs_start_each_agent_exactly_once` |
+| Name and role rules; the methods and who may call them | `agent_requests_are_validated_and_stay_inside_their_environment`, `a_phone_cannot_manage_agents_and_the_alias_creates_and_never_duplicates` |
+| Its own model, never replaced by the default | `an_agent_runs_on_its_chosen_model_and_a_change_applies_from_the_next_turn`, `an_agent_with_an_unavailable_model_does_not_start_and_says_which`, `a_session_an_agent_starts_takes_its_model_not_the_default` |
+| The session is kept and resumed; title and pin survive a restart | `a_persistent_agent_is_listed_first_class_and_continues_after_a_restart`, `a_restart_keeps_an_agents_title_and_pin` |
+| A role or runtime change during a turn leaves one session | `a_role_edit_during_a_turn_keeps_the_session_and_reaches_the_next_turn`, `a_runtime_change_during_a_turn_leaves_one_session_and_one_writer` |
+| Delete archives; restore brings it back paused | `the_last_agent_deleted_takes_its_conversation_with_it`, `restart_keeps_the_conversation_and_a_deleted_agent_comes_back_paused`, `deleting_an_agent_stops_the_sessions_it_started` |
+| Pause, Resume, fresh conversation | `a_paused_agent_holds_its_work_also_after_a_restart_until_resumed`, `pausing_stops_the_sessions_an_agent_started_and_resume_restarts_none`, `a_fresh_conversation_keeps_the_agent_and_archives_what_was_said` |
+| An agent that cannot start: reason, retry, one notice | `an_agent_that_cannot_start_is_added_and_says_why`, `a_failed_start_is_tried_again_and_the_user_is_told_once`, `deleting_an_agent_or_its_environment_ends_its_retries`, `the_wait_starts_at_30_s_doubles_to_10_min_and_starts_over_after_a_success` |
+| A daemon restart: work item, reports and the day's count | `a_started_item_is_not_delivered_again_and_a_given_up_one_waits`, `a_restart_delivers_a_started_sessions_report_and_keeps_the_days_count`, `a_record_without_the_report_fields_owes_nobody`, `a_failed_start_counts_for_nothing_and_restored_sessions_count_as_running` |
+| `continue` and `discard` from the command line | walk W6 |
+| Permission profiles and local files only | `an_agent_profile_is_stored_applied_live_and_inherited_by_the_sessions_it_starts`, `local_files_only_keeps_files_to_the_folders_and_the_scratch_folder`, `local_files_only_may_not_write_the_files_that_configure_the_folder`, `local_files_only_refuses_the_daemons_folders_even_inside_an_environment_folder` |
+| Servers and plugins a profile forbids do not start; a deleted agent stays restricted | `a_profile_keeps_servers_from_starting_even_from_a_trusted_projects_mcp_json`, `sessions_an_agent_started_stay_restricted_after_the_agent_is_deleted_and_the_daemon_restarts` |
+| Initiative is off until the user turns it on | `a_new_agent_has_no_initiative_until_it_is_turned_on`, `off_mode_is_the_agent_as_before` |
+| When a review runs, its timeout and cancel | `nothing_happens_while_the_machine_or_the_environment_is_busy`, `talking_to_any_agent_of_the_environment_counts_as_being_active`, `a_review_over_its_limit_is_cancelled_and_the_agent_stays_usable`, `stopping_the_agent_cancels_its_review`, `a_used_up_budget_stops_the_review_before_it_spends_anything` |
+| What a review may do, and its plan mode after a restart | `a_review_cannot_write_run_or_reach_out_even_where_the_rules_allow_it`, `a_restart_during_a_review_leaves_the_agent_in_the_users_mode` |
+| `suggest` and `act`, their limits and follow-up turns | `suggest_mode_records_suggestions_and_starts_nothing`, `act_mode_starts_at_most_the_configured_number_of_tagged_sessions`, `act_mode_runs_one_session_at_a_time_and_a_follow_up_follows_the_same_rules`, `the_turn_on_a_started_sessions_report_is_held_to_the_reviews_tools` |
+| Issues and pull requests are untrusted and start nothing | `issues_and_pull_requests_are_shown_as_untrusted_data_and_become_suggestions`, `a_review_shown_issues_starts_nothing_whatever_source_it_cites` |
+| Reviews run in their own session (replaces "in the agent's conversation" above) | `a_message_sent_during_a_review_does_not_wait_and_the_timeout_leaves_it`, walk W4 |
+| Order and number of reviews side by side | `a_hanging_review_holds_one_slot_and_the_others_go_on`, walk W2 |
+| Agent status, warning and activity log | `each_condition_gives_its_status`, `three_failed_summaries_warn_and_a_summary_clears_it`, `events_leave_their_activity_entries`, `activity_comes_back_after_a_time_in_order_across_a_rotation` |
+| The store: versions, never overwritten if newer | `a_newer_store_is_neither_used_nor_overwritten`, `a_missing_store_is_created_and_deleted_with_the_agent` |
+| The inbox: restored once, limits held | `an_import_cut_off_before_the_clear_takes_each_message_once_and_no_capped_one`, `unknown_origins_are_capped_and_lost_limits_held`, `a_torn_inbox_loads_the_previous_copy_and_edits_are_kept` |
+| Notes: framed, capped, the user edits and accepts them | `a_note_is_framed_with_its_turn_time_and_labels_and_clearing_removes_both`, `a_write_over_the_cap_is_refused_with_the_cap_named_and_changes_nothing`, `the_users_edit_is_in_the_next_text_and_an_empty_one_removes_the_note`, `a_proposed_note_waits_for_the_user_and_survives_a_reload` |
+| The agent form: first task, missing folders | `a_first_task_waits_for_the_agent_and_is_sent_once`, `an_agent_list_names_folders_that_do_not_exist` |
+| Unattended turns take turns on local models | `one_model_at_a_time_side_by_side_while_slots_are_free` |
+| Requests of agent turns are listed, named and expire | `an_unattended_card_names_its_agent_expires_and_cannot_be_approved_afterwards`, `an_unanswered_question_expires_once_and_an_answered_one_does_not`, walk W1 |
+| Messages to a stopped or busy agent, the queue of 50 | `a_task_for_an_agent_is_the_users_alone_and_says_when_it_is_not_delivered`, walk W3 |
+| What keeps a shared daemon up; start at login | `a_queued_item_or_initiative_keeps_the_daemon_up_unless_the_agent_is_paused`, walk W5 |
+| Keeping the machine awake | `the_machine_is_kept_awake_only_while_a_turn_runs_and_only_when_asked_to`, `workers_share_one_request_and_the_last_gives_it_back`, `a_refused_request_is_reported_and_the_worker_goes_on` |
+| The agent page in the desktop, role followed in long conversations | walk W6, walk W7 |

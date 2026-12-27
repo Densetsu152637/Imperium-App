@@ -31,7 +31,8 @@ pub(crate) enum PhoneCommand {
         #[arg(long, requires = "qr", value_enum)]
         trust: Option<Trust>,
         /// What the phone may do, comma separated (default read,approve). `interact` lets it
-        /// drive agents and is paired with --qr only.
+        /// drive agents, `resume` lets it resume agents and start their suggestions; both are
+        /// paired with --qr only.
         #[arg(long, value_delimiter = ',')]
         scopes: Vec<String>,
     },

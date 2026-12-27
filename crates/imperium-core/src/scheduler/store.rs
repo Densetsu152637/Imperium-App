@@ -195,6 +195,23 @@ impl TaskStore {
         })
     }
 
+    pub(super) fn unapprove_agent(&self, agent_id: &str) -> Result<(), TaskError> {
+        if !self
+            .list()
+            .iter()
+            .any(|task| task.to_agent.as_deref() == Some(agent_id))
+        {
+            return Ok(());
+        }
+        self.change(|tasks| {
+            tasks
+                .iter_mut()
+                .filter(|task| task.to_agent.as_deref() == Some(agent_id))
+                .for_each(|task| task.approved_hash = None);
+            Ok(())
+        })
+    }
+
     /// Switches a task on or off. One that is switched on is checked again, since its
     /// environment or folders may have changed; switching off always works.
     pub(super) fn enable(
@@ -414,6 +431,7 @@ fn find<'a>(tasks: &'a mut [ScheduleTask], id: &str) -> Result<&'a mut ScheduleT
 /// A new task before its fields are set: every default, and no approval.
 fn blank(id: String, origin: ScheduleOrigin) -> ScheduleTask {
     ScheduleTask {
+        to_agent: None,
         id,
         name: String::new(),
         enabled: true,
@@ -443,6 +461,11 @@ fn blank(id: String, origin: ScheduleOrigin) -> ScheduleTask {
 
 /// `task` with the given fields in place of its own.
 fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
+    let to_agent = fields
+        .to_agent
+        .clone()
+        .or_else(|| task.to_agent.clone())
+        .filter(|id| !id.is_empty());
     // An empty text clears an optional field.
     let text = |given: Option<String>, stored: Option<String>| match given {
         Some(given) => Some(given.trim().to_string()).filter(|given| !given.is_empty()),
@@ -455,6 +478,7 @@ fn merged(task: ScheduleTask, fields: ScheduleTaskFields) -> ScheduleTask {
         (prompt, None) => (prompt.unwrap_or(task.prompt), task.workflow),
     };
     ScheduleTask {
+        to_agent,
         id: task.id,
         name: fields.name.unwrap_or(task.name),
         enabled: fields.enabled.unwrap_or(task.enabled),
@@ -531,10 +555,45 @@ fn checked(mut task: ScheduleTask, environments: &Environments) -> Result<Schedu
     let environment = environments
         .find(reference)
         .map_err(|error| invalid(error.to_string()))?;
-    task.folders = checked_folders(&task.folders, &environment)?;
-    checked_worktree(&task.worktree, &task.folders, &environment)?;
+    if let Some(agent_id) = &task.to_agent {
+        checked_for_agent(&task, agent_id, &environment)?;
+    } else {
+        task.folders = checked_folders(&task.folders, &environment)?;
+        checked_worktree(&task.worktree, &task.folders, &environment)?;
+    }
     task.environment = environment.id;
     Ok(task)
+}
+
+/// A task for an agent works in the agent's own mode, permissions and model, so it may say
+/// nothing about them.
+fn checked_for_agent(
+    task: &ScheduleTask,
+    agent_id: &str,
+    environment: &EnvironmentInfo,
+) -> Result<(), TaskError> {
+    if !environment.agents.iter().any(|agent| agent.id == agent_id) {
+        return Err(invalid(format!(
+            "no persistent agent with the id {agent_id} in this environment"
+        )));
+    }
+    let plain = blank(String::new(), task.origin);
+    let set = [
+        ("folders", !task.folders.is_empty()),
+        ("profile", task.profile.is_some()),
+        ("model", task.model.is_some()),
+        ("mode", task.mode.is_some()),
+        ("permission", task.permission != plain.permission),
+        ("allow", !task.allow.is_empty()),
+        ("worktree", task.worktree != plain.worktree),
+        ("budget", task.budget != plain.budget),
+    ];
+    match set.iter().find(|(_, set)| *set) {
+        Some((field, _)) => Err(invalid(format!(
+            "a task for an agent cannot set {field}: the agent's own settings apply"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn checked_name(name: &str) -> Result<String, TaskError> {
@@ -744,6 +803,7 @@ mod tests {
 
     fn task(id: &str) -> ScheduleTask {
         ScheduleTask {
+            to_agent: None,
             name: "Nightly".into(),
             prompt: "Look at the build.".into(),
             environment: "home".into(),
@@ -902,5 +962,25 @@ mod tests {
             ..task
         };
         assert!(refusal(&both).is_some());
+    }
+}
+
+#[cfg(test)]
+mod agent_task_tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_agent_ends_the_approval_and_an_old_task_keeps_its_hash() {
+        let mut task = blank("t".into(), ScheduleOrigin::User);
+        let before = gate::task_hash(&task);
+        let written = serde_json::to_value(&task).unwrap();
+        assert!(written.get("to_agent").is_none());
+        task.to_agent = Some("a1".into());
+        assert_ne!(gate::task_hash(&task), before);
+        let fields = ScheduleTaskFields {
+            to_agent: Some(String::new()),
+            ..ScheduleTaskFields::default()
+        };
+        assert_eq!(merged(task, fields).to_agent, None);
     }
 }

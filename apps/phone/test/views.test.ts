@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { LinkStatus } from "../src/bridge/native.ts";
 import { Content, ExternalLink, OpenLink, webLink } from "../src/content.tsx";
+import { AgentList, STATE_TEXT, type AgentState } from "../src/views/PersistentAgents.tsx";
 import { Approvals } from "../src/views/Approvals.tsx";
 import { LinkNotice } from "../src/views/LinkNotice.tsx";
 import { Settings } from "../src/views/Settings.tsx";
@@ -92,4 +93,14 @@ test("without a connection the app does not say that nothing waits", () => {
 
 test("a connected computer has no notice", () => {
   assert.equal(notice("connected"), "");
+});
+
+test("the agent list shows each status with its reason, as plain text", () => {
+  for (const [status, text] of Object.entries(STATE_TEXT)) {
+    const agents = [{ id: "a", environment_id: "e", environment_name: "env", name: "Ada", status: status as AgentState, reason: "<b>why</b>", warning: null, suggestions: [] }];
+    const html = renderToStaticMarkup(createElement(AgentList, { agents, approve: true, resume: false, onAct: () => {} }));
+    assert.ok(html.includes(text), status);
+    assert.match(html, /&lt;b&gt;why&lt;\/b&gt;/);
+    assert.doesNotMatch(html, />Resume</);
+  }
 });

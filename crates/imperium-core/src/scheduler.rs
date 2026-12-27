@@ -348,11 +348,9 @@ impl Scheduler {
                     name: None,
                     origin: Some(ScheduleOrigin::Config),
                     // Shown only so that the user can read what there is to approve.
-                    task: self
-                        .approvals
-                        .may_start(&entry.settings)
-                        .err()
-                        .map(|_| gate::entry_task(&entry.settings)),
+                    task: (self.approvals.may_start(&entry.settings).is_err()
+                        || entry.settings.action.to_agent.is_some())
+                    .then(|| gate::entry_task(&entry.settings)),
                     last_outcome: last.and_then(|run| run.outcome).map(shown_outcome),
                     last_outcome_reason: last
                         .filter(|run| run.outcome == Some(RunOutcome::NotDelivered))
@@ -456,6 +454,18 @@ impl Scheduler {
             self.wake.notify_one();
         }
         Ok(task)
+    }
+
+    /// Ends the approval of every stored task for the agent: what the agent may do widened.
+    pub(crate) fn unapprove_agent_tasks(&self, agent_id: &str) {
+        if let Err(error) = self.tasks.unapprove_agent(agent_id) {
+            tracing::warn!(agent = %agent_id, error = ?error, "schedules of the agent stay approved");
+        }
+    }
+
+    /// The agent the stored task `id` is for, if it is for one.
+    pub(crate) fn task_agent(&self, id: &str) -> Option<String> {
+        self.tasks.get(id).and_then(|task| task.to_agent)
     }
 
     pub(crate) fn delete_task(
@@ -898,6 +908,7 @@ impl Scheduler {
                 run.tokens = outcome.tokens;
                 run.outcome = outcome.delivery;
                 run.cost = outcome.cost;
+                run.outcome = outcome.delivery;
             });
             // The slot is freed before the event, so whoever hears it can start the next run.
             if stopped || index + 1 == launch.dues.len() {
@@ -1095,19 +1106,18 @@ async fn act(
             return if told.taken() > 0 {
                 (
                     true,
-                    if told.held > 0 {
-                        format!(
-                            "held for a stopped agent; reached {} agent(s) of {}",
-                            told.taken(),
-                            env.name
-                        )
-                    } else {
-                        crate::project_agent::delivery_note(
+                    {
+                        let note = crate::project_agent::delivery_note(
                             daemon,
                             env,
                             action.to_agent.as_deref(),
                             told.taken(),
-                        )
+                        );
+                        if told.held > 0 {
+                            note.replacen("delivered to", "held for a stopped agent; reached", 1)
+                        } else {
+                            note
+                        }
                     },
                     None,
                 )

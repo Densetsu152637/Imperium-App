@@ -645,6 +645,7 @@ impl Call {
                 tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                 cost_usd,
                 currency,
+                ..Default::default()
             },
             None,
         );

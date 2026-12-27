@@ -85,6 +85,8 @@ impl Tracker {
 pub(crate) struct Controls {
     /// What requests to hosted models are filtered with and recorded in.
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
+    /// Set while the running turn answers a scheduled task's message.
+    pub(crate) agent_schedule: std::sync::atomic::AtomicBool,
     tracker: Mutex<Tracker>,
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
@@ -151,6 +153,7 @@ impl Controls {
     pub(crate) fn new(default_policy: ResumePolicy) -> Self {
         Controls {
             hosted: Default::default(),
+            agent_schedule: Default::default(),
             tracker: Mutex::new(Tracker::default()),
             default_policy,
             policy: Mutex::new(None),
