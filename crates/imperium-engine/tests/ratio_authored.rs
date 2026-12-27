@@ -359,7 +359,12 @@ async fn the_rules_decide_a_candidate_call() {
                 "hypothesis": "h", "predicted_effect": "e"}),
         );
         let seen = run(case, vec![vec![call]]).await;
-        assert!(seen.offered("propose_tool"), "{mode:?}");
+        // A bare-tool deny also takes the tool out of the list.
+        assert_eq!(
+            seen.offered("propose_tool"),
+            action != RuleAction::Deny,
+            "{mode:?}"
+        );
         assert!(!seen.results("propose_tool")[0].0, "{mode:?}");
         let stored = seen.dir.path().join("candidates").join("candidates");
         assert!(!stored.exists(), "{mode:?}");
