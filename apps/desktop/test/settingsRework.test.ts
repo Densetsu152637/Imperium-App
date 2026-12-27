@@ -98,9 +98,9 @@ test("Agents and Models get sub-headings in their keys' order; a pane of one gro
   );
 });
 
-test("the permission switch that does nothing yet is shown in no pane", () => {
-  assert.ok(HIDDEN_KEYS.has("permissions.accept_edits_commands"));
-  assert.equal(paneOf({ key: "permissions.accept_edits_commands", section: "permissions" }), undefined);
+test("the accept_edits file command switch shows in Permissions, a deprecated key in no pane", () => {
+  assert.ok(HIDDEN_KEYS.has("sessions.worktree_dir"));
+  assert.equal(paneOf({ key: "permissions.accept_edits_commands", section: "permissions" }), "permissions");
   assert.equal(paneOf({ key: "permissions.mode", section: "permissions" }), "permissions");
 });
 

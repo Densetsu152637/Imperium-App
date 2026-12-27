@@ -1,116 +1,156 @@
-//! The order unattended turns take on the local models: one model at a time, oldest first, with
-//! the turns that use the loaded model side by side while it has free slots.
+//! The daemon's one admission path for unattended turns: the turn gate
+//! ([`crate::admission`]). A turn nobody waits for takes a permit before it runs and keeps it
+//! until it ends. The user's own turns never pass through here; what they hold on the local
+//! models is reported to the gate instead, so they go first. One local model runs at a time,
+//! with the turns that use it side by side while it has free slots.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use imperium_api::LoadView;
+use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TurnGate, TurnRequest};
 use imperium_engine::{TurnTicket, UnattendedTurns};
-use tokio::sync::Notify;
+
+use crate::admission::{Env, Gate, LaneSpec, Machine, Policy, SystemClock};
 
 #[derive(Debug, Default)]
-struct State {
-    /// The model the admitted turns use, and how many they are.
-    held: Option<(String, u32)>,
-    /// Waiting turns, oldest first: their number and model.
-    queue: VecDeque<(u64, String)>,
-    next: u64,
+struct Figures {
+    view: Option<Arc<dyn LoadView>>,
+    /// Slots of the local models turns asked for.
+    slots: HashMap<String, u32>,
+    /// What the local runtime has loaded: model, slots, placement.
+    loaded: Vec<(String, u32, Placement)>,
+    /// Local model calls the user's sessions hold.
+    interactive: u32,
 }
 
+/// The machine as the gate sees it, fed by the load view and the local runtime.
 #[derive(Debug, Default)]
-pub(crate) struct UnattendedGate {
-    state: Mutex<State>,
-    changed: Notify,
-}
+struct DaemonMachine(Mutex<Figures>);
 
-/// A waiting turn, taken out of the queue however its wait ends.
-struct Waiting {
-    gate: Arc<UnattendedGate>,
-    number: u64,
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.gate
-            .state()
-            .queue
-            .retain(|(number, _)| *number != self.number);
-        self.gate.changed.notify_waiters();
+impl DaemonMachine {
+    fn figures(&self) -> MutexGuard<'_, Figures> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// An admitted turn.
-struct Place(Arc<UnattendedGate>);
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let mut state = self.0.state();
-        if let Some((_, turns)) = &mut state.held {
-            *turns -= 1;
-            if *turns == 0 {
-                state.held = None;
+impl Machine for DaemonMachine {
+    fn env(&self, now_ms: u64) -> Env {
+        let figures = self.figures();
+        let mut env = Env::quiet(now_ms);
+        env.load = figures
+            .view
+            .as_ref()
+            .map_or(Load::Quiet, |view| view.level());
+        for (model, slots) in &figures.slots {
+            env.lanes
+                .insert(Lane::local(model), local_spec(*slots, None));
+        }
+        for (model, slots, placement) in &figures.loaded {
+            let lane = Lane::local(model);
+            env.lanes
+                .insert(lane.clone(), local_spec(*slots, Some(*placement)));
+            env.resident.insert(lane.clone());
+            // Which model the user's calls are on is not told apart, so they count on each
+            // loaded one.
+            if figures.interactive > 0 {
+                env.interactive_held
+                    .insert(lane.clone(), figures.interactive as usize);
+                env.interactive_hold.insert(lane);
             }
         }
-        drop(state);
-        self.0.changed.notify_waiters();
+        env
+    }
+}
+
+fn local_spec(slots: u32, placement: Option<Placement>) -> LaneSpec {
+    LaneSpec {
+        permits: slots.max(1) as usize,
+        placement,
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct UnattendedGate {
+    gate: Gate,
+    machine: Arc<DaemonMachine>,
+}
+
+impl Default for UnattendedGate {
+    fn default() -> Self {
+        let machine = Arc::new(DaemonMachine::default());
+        UnattendedGate {
+            gate: Gate::new(
+                Policy::default(),
+                Arc::clone(&machine) as Arc<dyn Machine>,
+                Arc::new(SystemClock),
+            ),
+            machine,
+        }
     }
 }
 
 impl UnattendedGate {
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Takes the latest figures and decides again. The daemon calls it with every load sample,
+    /// at least every 30 s.
+    pub(crate) fn observe(
+        &self,
+        view: Arc<dyn LoadView>,
+        loaded: Vec<(String, u32, Placement)>,
+        interactive: u32,
+    ) {
+        {
+            let mut figures = self.machine.figures();
+            figures.view = Some(view);
+            figures.loaded = loaded;
+            figures.interactive = interactive;
+        }
+        self.gate.tick();
     }
 
-    fn try_admit(&self, number: u64, model: &str, slots: u32) -> bool {
-        let mut state = self.state();
-        let Some(position) = state.queue.iter().position(|(n, _)| *n == number) else {
-            return false;
-        };
-        let free = match &state.held {
-            None => position == 0,
-            // A turn does not pass an older one that waits for another model.
-            Some((held, turns)) => {
-                held == model
-                    && *turns < slots.max(1)
-                    && state.queue.iter().take(position).all(|(_, m)| m == model)
-            }
-        };
-        if free {
-            state.queue.remove(position);
-            state.held.get_or_insert_with(|| (model.to_string(), 0)).1 += 1;
+    /// Queues a turn and waits for its permit. `None`: the gate refused or cancelled it.
+    async fn admit(&self, request: TurnRequest, slots: u32) -> Option<TurnTicket> {
+        if request.lane.kind == LaneKind::Local {
+            self.machine
+                .figures()
+                .slots
+                .insert(request.lane.key.clone(), slots);
         }
-        free
-    }
-
-    async fn admit(self: Arc<Self>, model: String, slots: u32) -> TurnTicket {
-        let number = {
-            let mut state = self.state();
-            state.next += 1;
-            let number = state.next;
-            state.queue.push_back((number, model.clone()));
-            number
-        };
-        let _waiting = Waiting {
-            gate: Arc::clone(&self),
-            number,
-        };
-        loop {
-            // Listen before looking, so a release between the two is not missed.
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if self.try_admit(number, &model, slots) {
-                return Box::new(Place(Arc::clone(&self)));
-            }
-            changed.await;
-        }
+        let admission = self
+            .gate
+            .enqueue(request)
+            .inspect_err(|error| tracing::warn!(%error, "an unattended turn was refused"))
+            .ok()?;
+        let permit = admission.wait.await.ok()?;
+        Some(Box::new(permit) as TurnTicket)
     }
 }
 
-/// What a session gets of the daemon for its unattended turns.
+/// One session's turns as the gate sees them.
 pub(crate) struct SessionTurns {
     pub(crate) load: Arc<dyn LoadView>,
     pub(crate) gate: Arc<UnattendedGate>,
+    pub(crate) session_id: String,
+    /// The schedule that started the session, which makes it deferrable.
+    pub(crate) schedule: Option<String>,
+    /// A person said to run it now: the load does not hold it back.
+    pub(crate) run_now: bool,
+}
+
+impl SessionTurns {
+    fn request(&self, lane: Lane) -> TurnRequest {
+        let origin = match &self.schedule {
+            Some(id) => format!("schedule:{id}"),
+            None => format!("session:{}", self.session_id),
+        };
+        let request = TurnRequest::new(origin, self.session_id.clone(), lane);
+        // Only a schedule's turns wait out the load before they start; other background turns
+        // already give way between their model calls.
+        if self.schedule.is_none() || self.run_now {
+            request.max_defer_ms(0)
+        } else {
+            request
+        }
+    }
 }
 
 impl UnattendedTurns for SessionTurns {
@@ -118,23 +158,46 @@ impl UnattendedTurns for SessionTurns {
         Arc::clone(&self.load)
     }
 
+    fn deferrable(&self) -> bool {
+        self.schedule.is_some()
+    }
+
     fn admit(
         &self,
-        model: String,
+        lane: Lane,
         slots: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TurnTicket> + Send>> {
-        Box::pin(Arc::clone(&self.gate).admit(model, slots))
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<TurnTicket>> + Send>> {
+        {
+            let mut figures = self.gate.machine.figures();
+            figures.view.get_or_insert_with(|| Arc::clone(&self.load));
+        }
+        let gate = Arc::clone(&self.gate);
+        let request = self.request(lane);
+        Box::pin(async move { gate.admit(request, slots).await })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::Duration;
 
-    async fn waits(gate: &Arc<UnattendedGate>, model: &str, slots: u32) -> bool {
-        let admit = Arc::clone(gate).admit(model.to_string(), slots);
-        tokio::time::timeout(Duration::from_millis(20), admit)
+    use super::*;
+    use crate::load::ManualLoad;
+
+    fn turns(gate: &Arc<UnattendedGate>, id: &str, schedule: Option<&str>) -> SessionTurns {
+        SessionTurns {
+            load: ManualLoad::new(Load::Quiet),
+            gate: Arc::clone(gate),
+            session_id: id.into(),
+            schedule: schedule.map(str::to_string),
+            run_now: false,
+        }
+    }
+
+    /// Whether a turn would wait. Its ticket is dropped either way.
+    async fn waits(turns: &SessionTurns, model: &str, slots: u32) -> bool {
+        let admit = turns.admit(Lane::local(model), slots);
+        tokio::time::timeout(Duration::from_millis(50), admit)
             .await
             .is_err()
     }
@@ -142,27 +205,51 @@ mod tests {
     #[tokio::test]
     async fn one_model_at_a_time_side_by_side_while_slots_are_free() {
         let gate = Arc::new(UnattendedGate::default());
-        let first = Arc::clone(&gate).admit("a".into(), 2).await;
-        let second = Arc::clone(&gate).admit("a".into(), 2).await;
-        assert!(waits(&gate, "a", 2).await);
-        assert!(waits(&gate, "b", 2).await);
+        let one = turns(&gate, "one", None);
+        let first = one.admit(Lane::local("a"), 2).await;
+        assert!(first.is_some());
+        assert!(waits(&one, "b", 2).await);
+        let second = turns(&gate, "two", None).admit(Lane::local("a"), 2).await;
+        assert!(waits(&one, "a", 2).await);
         drop(first);
-        assert!(waits(&gate, "b", 2).await);
+        assert!(waits(&one, "b", 2).await);
         drop(second);
-        assert!(!waits(&gate, "b", 2).await);
+        assert!(!waits(&one, "b", 2).await);
     }
 
     #[tokio::test]
-    async fn an_older_turn_is_not_passed_and_a_dropped_wait_leaves_the_queue() {
+    async fn an_agent_turn_and_a_scheduled_run_share_the_gate_and_the_user_goes_first() {
         let gate = Arc::new(UnattendedGate::default());
-        let held = Arc::clone(&gate).admit("a".into(), 4).await;
-        let older = tokio::spawn(Arc::clone(&gate).admit("b".into(), 1));
+        let view: Arc<dyn LoadView> = ManualLoad::new(Load::Quiet);
+        let loaded = || vec![("a".to_string(), 1, Placement::default())];
+        // The user holds the only slot of the loaded model: nothing unattended starts.
+        gate.observe(Arc::clone(&view), loaded(), 1);
+        let agent = turns(&gate, "agent", None);
+        let schedule = turns(&gate, "run", Some("nightly"));
+        assert!(waits(&agent, "a", 1).await);
+        assert!(waits(&schedule, "a", 1).await);
+        // The user is done: the two take the slot one after the other, neither deadlocks.
+        gate.observe(view, loaded(), 0);
+        let first = agent.admit(Lane::local("a"), 1).await;
+        assert!(first.is_some());
+        let next = tokio::spawn(schedule.admit(Lane::local("a"), 1));
         tokio::task::yield_now().await;
-        assert!(waits(&gate, "a", 4).await);
-        older.abort();
-        let _ = older.await;
-        assert!(!waits(&gate, "a", 4).await);
-        drop(held);
-        assert!(gate.state().held.is_none());
+        assert!(!next.is_finished());
+        drop(first);
+        let next = tokio::time::timeout(Duration::from_secs(5), next).await;
+        assert!(next.expect("admitted").expect("joined").is_some());
+    }
+
+    #[test]
+    fn only_a_scheduled_session_is_deferrable_and_waits_out_the_load() {
+        let gate = Arc::new(UnattendedGate::default());
+        let schedule = turns(&gate, "run", Some("nightly"));
+        assert!(schedule.deferrable());
+        let request = schedule.request(Lane::remote("p"));
+        assert_eq!(request.origin, "schedule:nightly");
+        assert_eq!(request.max_defer_ms, None);
+        let agent = turns(&gate, "agent", None);
+        assert!(!agent.deferrable());
+        assert_eq!(agent.request(Lane::local("a")).max_defer_ms, Some(0));
     }
 }

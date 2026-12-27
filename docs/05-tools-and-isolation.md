@@ -1051,6 +1051,10 @@ On Windows a command of the command line that came through SSH is also refused w
 
 **Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `ncm use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
 
+### Allow rules for one headless run
+
+`imperium run --headless --allow "Bash(cargo test)"` (repeatable) adds allow rules to that run only. A run is in `dont_ask`, so this is how a command it needs is let through. The rules decide only inside the throwaway sandbox; with no sandbox commands stay refused. Deny and ask rules and the floor come first, a rule that cannot be used refuses the run, and only the user's own process may send them.
+
 ### Headless runs over SSH
 
 `imperium run --headless` with `--permission-mode full` or `accept_edits`, `--harness`, `--agent` or
@@ -1410,9 +1414,18 @@ The agent's own tools (subagents, sessions, memory, skills, plugins, `run_script
 **The repository's rules.** A project's `.imperium/config.toml` (with `config.local.toml`) and its
 `.claude/settings.json` add their `ask` and `deny` lists to every session of the environment from
 the first call (an older `rules` entry there adds its ask and deny rules too). Their `allow`
-rules are read and held for the trust step, and **change no decision before trust**: a
-repository's allow never reaches a call here. A malformed `.claude/settings.json` adds nothing
+rules decide nothing until you **trust** them: `imperium permissions trust [folder]`, at a
+terminal, shows them and records your yes. A malformed `.claude/settings.json` adds nothing
 and is named in the migration report.
+
+Trust is a record in `<data>/permission-trust.json` holding a hash of exactly the allow rules of
+the environment's first folder, signed with a key in the secret store. Any added, removed or edited
+allow rule, or a record whose signature does not hold, leaves all of them inert until you trust
+them again. The daemon reads the rules at session start, at each turn start and after each command,
+and checks the record on every call, so `imperium permissions revoke` applies from the next call.
+`imperium permissions list` shows what is trusted. Trusted allows never pass a deny or ask rule,
+the safety floor or plan mode, and a rule that would let any command or agent run stays inert.
+Writing `.claude/settings.json` or `settings.local.json` asks in every mode.
 
 A permission request lists the answers it takes (`options`) and the rules *always* would save
 (`suggested_rules`).
@@ -1539,7 +1552,7 @@ Every change to what runs unasked is off until the user turns it on, in Settings
 | --- | --- | --- |
 | `permissions.read_only_commands` | `false` | the [read-only command set](#the-read-only-command-set) runs without a rule |
 | `permissions.check_redirect_targets` | `false` | a command with a redirect may match an allow rule once its targets pass the check above |
-| `permissions.accept_edits_commands` | `false` | `accept_edits` will also run in-scope `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir`, `sed -i` (read and kept; applied when the modes' update lands) |
+| `permissions.accept_edits_commands` | `false` | `accept_edits` also runs `mkdir`, `touch`, `mv`, `cp`, `rm`, `rmdir` and `sed -i 's/a/b/'` without asking: one plain command (no quoting, expansion, glob, redirect or chain), no recursion, files only for `mv` and `cp`, paths inside the working folders with no hidden component or symbolic link and no deny, ask or protected-path match. Local folders only; on Windows these still ask |
 
 All three are [user-only](#user-only-settings): `config.set` of one from anyone but the user's own
 process (the MCP bridge, a harness client, an agent's command) is refused with
@@ -1634,7 +1647,12 @@ the session summary's `permission_mode`.
 | `auto` | run | as `default`, but a [classifier](#auto-mode-implemented) may let it run | as `default`, classifier as for edits | as `default`, classifier as for edits |
 | `accept_edits` | run | run | allow rule, else ask | allow rule, else ask |
 | `plan` (plan only) | run | refused | refused | refused |
+| `dont_ask` (never asks) | as `default` | refused if it would ask | refused if it would ask | refused if they would ask |
 | `full` (full access) | run | run | run | run |
+
+`/add-dir <folder>` (desktop composer and `imperium chat`) and the session footer's Add folder open one more folder to a single session's file tools, from its next call, until the session ends; nothing is saved. It is `session.control` `add_directory`, which only the user's own process may call: agents, bridges, harnesses and server clients are refused. The floor and deny rules apply in the added folder as elsewhere, and a headless run opens no added folder.
+
+A mode turned off by `permissions.disable_bypass_mode` or `permissions.disable_auto_mode` is refused and not offered by the pickers. An environment file asking for `dont_ask` under the user's `ask` gives `plan`.
 
 In every mode, deny rules refuse first and ask rules ask, every time. "Ask, every call" means
 allow rules and session allowances are ignored (tools an unattended session was

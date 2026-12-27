@@ -73,6 +73,7 @@ pub fn set_archived(session_id: String, archived: bool) -> anyhow::Result<()> {
         client
             .call::<SessionControl>(SessionControlParams {
                 session_id: session_id.clone(),
+                directory: None,
                 action: if archived { "archive" } else { "unarchive" }.into(),
                 resume_policy: None,
                 repo: None,

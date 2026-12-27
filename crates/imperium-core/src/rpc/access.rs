@@ -54,6 +54,8 @@ pub(super) const OPT_IN_SETTINGS: &[&str] = &[
     "permissions.read_only_commands",
     "permissions.check_redirect_targets",
     "permissions.accept_edits_commands",
+    "permissions.disable_bypass_mode",
+    "permissions.disable_auto_mode",
     "permissions.auto.flagged_model",
     "permissions.auto.classifier",
     "permissions.auto.classify_all_shell",

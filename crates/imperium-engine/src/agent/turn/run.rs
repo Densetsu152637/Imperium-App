@@ -100,6 +100,7 @@ impl Agent {
             .is_none()
             .then(|| crate::skill_invocation::SkillTurn::begin(&self.shared, &self.id));
         self.note_refusals_removed();
+        self.workspace.permissions().refresh_repository_allows();
         // A budget stop belongs to the turn it ended.
         self.budget_stopped = false;
         // So does the user's No.
@@ -123,6 +124,7 @@ impl Agent {
     pub(crate) async fn continue_turn(&mut self) -> TurnOutcome {
         let _skill_turn = crate::skill_invocation::SkillTurn::begin(&self.shared, &self.id);
         self.note_refusals_removed();
+        self.workspace.permissions().refresh_repository_allows();
         self.budget_stopped = false;
         self.declined_turn.store(false, Ordering::SeqCst);
         self.turn_cost = TurnCost::default();

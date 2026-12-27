@@ -17,9 +17,21 @@ or registries, and all declared through manifests with explicit permissions.
 | Agent Skills (`SKILL.md` + resources) | Native; skills are listed by description and loaded on demand    |
 | Claude Code plugins (`.claude-plugin/plugin.json`, `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`) | Loaded through a compatibility layer; vendor-specific tool names are mapped where an equivalent exists and reported otherwise |
 | Plugin skills | Reachable as `<plugin>:<skill>` (a bare name works while only one skill has it); `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_SKILL_DIR}` expand in the body and in resource files. Front matter other than `name`, `description`, `when_to_use` and the descriptive `license`, `compatibility`, `metadata` and `version` (for example `allowed-tools`, `model`, `context`, `disable-model-invocation`) is reported and ignored |
-| Plugin hooks (`hooks.json`) | A `command` with `args` runs that program with exactly those arguments and no shell, `${CLAUDE_PLUGIN_ROOT}` expanded in each; without `args` the command goes through the shell. A hook answering `hookSpecificOutput.permissionDecision: "deny"` blocks like `{"decision": "block"}`. Reported and not supported: hook fields other than `type`, `command`, `args`, `timeout`, `shell` and `statusMessage` (`if`, `async`, `once`, ...), `hookSpecificOutput.additionalContext` (the text is not added to the conversation; the loader reports a hook script that mentions it), `permissionDecision` `ask` and `defer`, and matchers naming `SubagentHandback`, a Claude Code tool Imperium does not have |
+| Plugin hooks (`hooks.json`) | A `command` with `args` runs that program with exactly those arguments and no shell, `${CLAUDE_PLUGIN_ROOT}` expanded in each; without `args` the command goes through the shell. A hook answering `hookSpecificOutput.permissionDecision: "deny"` blocks like `{"decision": "block"}`. Reported and not supported: hook fields other than `type`, `command`, `args`, `timeout`, `shell` and `statusMessage` (`if`, `async`, `once`, ...), `hookSpecificOutput.additionalContext` (the text is not added to the conversation; the loader reports a hook script that mentions it), `permissionDecision` `defer`, and matchers naming `SubagentHandback`, a Claude Code tool Imperium does not have |
 | Plugin `userConfig` | Not supported: its options are reported, never asked for, and `${user_config.*}` references are not filled in |
 | `AGENTS.md` / `CLAUDE.md` instruction files | Read as project instructions                             |
+
+**Hooks that may allow.** A `tool.before` hook may answer `permissionDecision` `"ask"` (the user
+is asked) or `"allow"` (top level or in `hookSpecificOutput`). Silence, exit 0 and any other answer
+change nothing. An allow counts only for the user's own command hooks whose exact definition was
+approved with `imperium hooks approve` (`--cwd`, and `--exec` for a hook with `args`); `imperium
+hooks list` and `revoke` show and remove approvals. The approval covers the command line and the
+content of the program and of every argument that is a file, so an edit voids it while a deny still
+applies. A command with shell syntax, an HTTP hook, a plugin's hook and a script inside the working
+folder or the temporary folder never allow. An allow skips only the plain question of the default
+and accept-edits modes: never a deny or ask rule, the safety floor, plan mode, an install, a capped
+turn, a user-only or bridged call, a rewritten call, or the classifier in auto. Each one is written
+to the session's journal with the hook's name.
 
 Plugins written natively for Imperium use `imperium-plugin.toml`, a superset that adds
 permissions, UI mod entry points, and router hints.
@@ -695,7 +707,7 @@ A skill is invoked by name, with Claude Code's semantics as the reference:
   the queued message (`user_typed`), so a message that waits in the queue, or across a restart,
   keeps its origin.
 - **Built-in commands keep their names.** A slash command Imperium's clients run themselves
-  (`/init`, `/code-review`, `/security-review`, and `imperium chat`'s `/model`, `/compact`,
+  (`/init`, `/code-review`, `/security-review`, and `imperium chat`'s `/model`, `/add-dir`, `/compact`,
   `/diff` and the others) is never a skill: a skill with that bare name is reached only as
   `/<plugin>:<skill>`, and is not offered for completion. This differs from Claude Code, where
   a user's skill replaces a built-in command of its name.

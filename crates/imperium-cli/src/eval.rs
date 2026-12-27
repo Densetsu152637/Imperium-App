@@ -353,6 +353,11 @@ pub struct RunArgs {
     /// most a run gets: `accept_edits` and `full` are lowered to it with a warning.
     #[arg(long, default_value_t = PermissionMode::Default)]
     pub permission_mode: PermissionMode,
+    /// Allow a tool call in this run, in the grammar of `permissions.allow`, for example
+    /// `Bash(cargo test)` (repeatable). It decides only inside the throwaway sandbox; deny and
+    /// ask rules still come first.
+    #[arg(long = "allow", value_name = "RULE")]
+    pub allow: Vec<String>,
     /// Where the agent's commands run. A headless run never runs a command on this machine, in
     /// any permission mode: `auto` runs them in a throwaway sandbox when there is one and
     /// refuses them otherwise; `require` refuses the run before any model call when there is
@@ -1455,6 +1460,7 @@ impl Setup {
                 replay,
                 agent: args.agent.clone(),
                 permission_mode: Some(args.permission_mode.as_str().to_string()),
+                allow: args.allow.clone(),
                 cost_ceiling_usd: args.cost_ceiling,
                 token_ceiling: args.token_ceiling,
                 timeout_s: Some(args.timeout_s),

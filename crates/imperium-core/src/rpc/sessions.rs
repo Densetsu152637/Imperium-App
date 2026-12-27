@@ -143,6 +143,8 @@ impl Connection {
                             self.user_only_widening(false, "change a session's permission mode")
                         }
                         "set_harness" => self.user_only("change a session's harness"),
+                        // It widens what the file tools reach.
+                        "add_directory" => self.user_only("add a folder to a session"),
                         "set_mode" => self.user_only("change a session's mode"),
                         // Archiving stops the session and takes it off the list: the user's own
                         // call, except for a session this connection created (a harness ending
@@ -1102,6 +1104,14 @@ impl Connection {
             return Err(forbidden(reason));
         }
         let options = &params.options;
+        if let Some(mode) = options.permission_mode.as_deref()
+            && let Ok(mode) = mode.parse::<imperium_api::PermissionMode>()
+            && let Some(setting) = self.state.settings().permissions.disabled_by(mode)
+        {
+            return Err(forbidden(format!(
+                "the {mode} permission mode is turned off by {setting}"
+            )));
+        }
         let widening_mode = options.permission_mode.as_deref().is_some_and(|mode| {
             !matches!(
                 mode.parse::<imperium_api::PermissionMode>(),
@@ -1111,6 +1121,7 @@ impl Connection {
             )
         });
         if widening_mode
+            || !options.allow.is_empty()
             || options.harness.is_some()
             || options.subagent_harness.is_some()
             || options.variant.flags.contains_key("ratio.trust")
@@ -1495,6 +1506,15 @@ impl Connection {
                         ..SessionControlResult::default()
                     });
                 }
+                "add_directory" => {
+                    if !is_user {
+                        return Err(forbidden("only the user adds a folder to a session"));
+                    }
+                    let folder = added_folder(params.directory.as_deref())
+                        .map_err(|error| ErrorObject::new(codes::INVALID_PARAMS, error))?;
+                    session.add_folder(folder);
+                    None
+                }
                 "set_permission_mode" => {
                     let mode = params
                         .permission_mode
@@ -1509,6 +1529,12 @@ impl Connection {
                         .map_err(|error| {
                             ErrorObject::new(codes::INVALID_PARAMS, error.to_string())
                         })?;
+                    if let Some(setting) = state.settings().permissions.disabled_by(mode) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            format!("the {mode} permission mode is turned off by {setting}"),
+                        ));
+                    }
                     state.set_permission_mode(&session, mode);
                     if is_user {
                         let chosen = session.permission_mode().as_str().to_string();
@@ -1826,6 +1852,28 @@ fn history_after<T>(mut history: Vec<T>, after: Option<u64>) -> Vec<T> {
     history
 }
 
+/// The folder `add_directory` names: an existing folder by absolute path (`~` allowed), never a
+/// whole disk.
+fn added_folder(directory: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let text = directory
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or("add_directory needs directory")?;
+    let path = std::path::PathBuf::from(imperium_policy::permissions::expand_home(text));
+    if !path.is_absolute() {
+        return Err("the folder needs an absolute path".into());
+    }
+    let folder = path
+        .canonicalize()
+        .ok()
+        .filter(|folder| folder.is_dir())
+        .ok_or("there is no folder at that path")?;
+    if folder.parent().is_none() {
+        return Err("a whole disk cannot be added".into());
+    }
+    Ok(folder)
+}
+
 #[cfg(test)]
 mod history_after_tests {
     use super::history_after;
@@ -1888,6 +1936,21 @@ mod suite_tests {
             let asked = request(Some(field));
             assert!(!suite_fields_unset(&asked), "{name}");
             assert!(preview_suite_refusal(&asked).is_err(), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod added_folder_tests {
+    use super::added_folder;
+
+    #[test]
+    fn only_an_existing_folder_below_a_disk_root_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().display().to_string();
+        assert!(added_folder(Some(&text)).is_ok());
+        for refused in [None, Some(""), Some("relative/folder"), Some("/")] {
+            assert!(added_folder(refused).is_err(), "{refused:?}");
         }
     }
 }

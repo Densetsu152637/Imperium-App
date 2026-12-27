@@ -1379,6 +1379,10 @@ mod tests {
                 json!({"session_id": session, "action": "set_permission_mode",
                        "permission_mode": "full"}),
             ),
+            (
+                SessionControl::NAME,
+                json!({"session_id": session, "action": "add_directory", "directory": "/"}),
+            ),
             (PermissionsSet::NAME, json!({"grants": [], "rules": []})),
             (
                 PermissionsAddRule::NAME,

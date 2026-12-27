@@ -4,6 +4,11 @@ import type { SessionMode } from "./SessionMode";
 
 export type SessionControlParams = { session_id: string, 
 /**
+ * For `add_directory`: the absolute path of the folder to open to this session's file
+ * tools until it ends. Only the user's own process may ask.
+ */
+directory?: string, 
+/**
  * `set_resume_policy` (with `resume_policy`, or none to use the default), `resume_now`,
  * `watch` (with `repo` and `pull_request`), `unwatch`, `set_model` (with `model`, or none
  * for `models.default`; refused while a turn runs), `set_effort` (with `effort`; applies
@@ -33,7 +38,7 @@ export type SessionControlParams = { session_id: string,
  * again with an empty conversation; neither deletes a file, and both are the user's own
  * call; added in 0.130).
  */
-action: "set_resume_policy" | "resume_now" | "watch" | "unwatch" | "set_model" | "set_effort" | "set_permission_mode" | "compact" | "set_pinned" | "rename" | "archive" | "unarchive" | "stop" | "resume" | "set_harness" | "release_on_idle" | "set_mode" | "cancel_turn" | "recover_previous" | "recover_empty", resume_policy: ResumePolicy | null, repo: string | null, pull_request: number | null, 
+action: "set_resume_policy" | "resume_now" | "watch" | "unwatch" | "set_model" | "set_effort" | "set_permission_mode" | "compact" | "set_pinned" | "rename" | "archive" | "unarchive" | "stop" | "resume" | "set_harness" | "release_on_idle" | "set_mode" | "cancel_turn" | "recover_previous" | "recover_empty" | "add_directory", resume_policy: ResumePolicy | null, repo: string | null, pull_request: number | null, 
 /**
  * For `set_model`: a model table id or an `<endpoint>:<model>` spec.
  */

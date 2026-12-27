@@ -126,6 +126,11 @@ pub struct EvalOptions {
     /// when unset. `auto` is refused: it asks a classifier model.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// Allow rules for this run alone (`imperium run --allow`), in the grammar of
+    /// `permissions.allow`. They decide only inside the throwaway sandbox, and only the user's
+    /// own process may send them; a daemon that does not know the field allows less.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
     /// Stop before the next model call once this much has been spent (needs prices).
     #[serde(default)]
     pub cost_ceiling_usd: Option<f64>,

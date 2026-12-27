@@ -24,7 +24,7 @@ export const control = (ctx: SessionCtx) => (sessionId: string, params: Partial<
   // A permission mode change is the user's own call (`wideningCaller`), and so are
   // archiving and resuming a session that reaches further than a plain one; the rest is not.
   const resumes = full.action === "resume" || full.action === "resume_now" || full.action === "unarchive";
-  return full.action === "set_permission_mode" || full.action === "set_mode"
+  return full.action === "set_permission_mode" || full.action === "set_mode" || full.action === "add_directory"
     ? wideningCaller(client).call<SessionControlResult>("session.control", full)
     : resumes
       ? turnCaller(ctx, sessionId, client).call<SessionControlResult>("session.control", full)
