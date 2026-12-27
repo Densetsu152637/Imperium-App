@@ -39,6 +39,7 @@ ignore = [
   { id = "RUSTSEC-2026-0429", reason = "zip 4.6.1, now used only through tauri-plugin-updater 2.12.0 (imperium-local is on zip 9.8.2 since #313); present before code mode, not Monty-related. Stays until the updater can move off zip 4.6.1 (its newer zip needs MSRV 1.90)." },
   { id = "RUSTSEC-2026-0545", reason = "zip 4.6.1, now used only through tauri-plugin-updater 2.12.0 (imperium-local is on zip 9.8.2 since #313); present before code mode, not Monty-related (the zip 0.6.6 copy via monty-typeshed went with the worker's own loop). Stays until the updater can move off zip 4.6.1 (its newer zip needs MSRV 1.90)." },
   { id = "RUSTSEC-2026-0548", reason = "zip 4.6.1, now used only through tauri-plugin-updater 2.12.0 (imperium-local is on zip 9.8.2 since #313); present before code mode, not Monty-related. Stays until the updater can move off zip 4.6.1 (its newer zip needs MSRV 1.90)." },
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5 comes only through tauri-plugin-notification and tauri-plugin-opener on Linux; imperium-core and notify-rust use the fixed version. Remove when both plugins use zbus 6.9.0 or later. Affected 6.x stays refused under [bans]." },
 ]
 
 [licenses]
@@ -73,6 +74,8 @@ allow = [
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
+# Holds the RUSTSEC-2026-0724 exception above to zbus 5: an affected 6.x is refused.
+deny = [{ crate = "zbus:>=6.0.0, <6.9.0" }]
 
 [sources]
 unknown-registry = "deny"
