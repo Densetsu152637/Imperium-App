@@ -30,6 +30,7 @@
     "allow-update-switch-install",
     "allow-plugin-approve",
     "allow-auto-merge-enable",
+    "allow-declassify-conversation",
     "allow-runtime-user-call",
     "allow-session-erase",
     "allow-browser-control",

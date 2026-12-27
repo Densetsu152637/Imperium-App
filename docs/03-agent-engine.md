@@ -2872,3 +2872,5 @@ lists the replies nothing asked for.
 
 The harness reads `prompt` and `subagent_replay` and echoes the rest back as `task.raw` for the
 scorer to use. The prompt is sent as the one user message of the run.
+
+Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.

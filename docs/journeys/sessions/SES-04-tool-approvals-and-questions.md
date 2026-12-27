@@ -69,3 +69,7 @@ What changed
 ## Harness approval (ratio.authored)
 
 A request to run a harness with the agent's own tools shows its first line after "Allow" and everything else (authority, folders, budget and the whole source) in a code well that scrolls by itself, so Allow and Deny stay on screen; the well takes keyboard focus for scrolling. It is plain text: no markdown, no links, and control or hidden characters show as \u{..}. The CLI prints the same text and asks for the answer below it. The transcript then has a collapsed "Harness <name> v<n> written by the model" entry and a notice for the approval or refusal, and the top of the conversation lists the authored harnesses.
+
+## Labelled conversation
+
+After a turn read secret data the session shows a warning banner above the transcript naming three ways on: a local model, "Declassify…" (installed desktop app only; a native dialog, Cancel or closing it keeps the labels) and "Fork before the first labelled message". After declassifying, the banner goes and stays gone after a restart.

@@ -48,6 +48,7 @@ import { type QueueChange } from "../sessions/queue";
 import type { ToolEffects } from "../sessions/toolEffects";
 import { QueueView } from "./QueueView";
 import { PlanView } from "./SessionEntries";
+import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
 
@@ -186,6 +187,13 @@ export function SessionPanel(props: SessionPanelProps) {
         url={session.summary.pull_request_url ?? null}
         archived={archived}
         client={client}
+      />
+
+      <LabelledBanner
+        key={sessionId}
+        sessionId={sessionId}
+        labelled={session.labelled}
+        onBranch={archived ? undefined : props.onBranch}
       />
 
       {session.plan && <PlanView plan={session.plan} />}

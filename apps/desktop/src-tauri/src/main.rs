@@ -10,6 +10,7 @@ mod auto_merge;
 mod browser;
 mod browser_takeover;
 mod daemon;
+mod declassify;
 mod mod_frames;
 mod plugin_approval;
 mod remote_servers;
@@ -242,6 +243,7 @@ fn main() {
             update::update_switch_install,
             plugin_approval::plugin_approve,
             auto_merge::auto_merge_enable,
+            declassify::declassify_conversation,
             runtime_call::runtime_user_call,
             session_erase::session_erase,
             browser_takeover::browser_control,

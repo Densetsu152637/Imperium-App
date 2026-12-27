@@ -259,6 +259,17 @@ impl Session {
         Ok(answer)
     }
 
+    /// Lifts the secret labels of the conversation and journals it. The caller has checked that
+    /// the user confirmed. Refused while a turn runs.
+    pub async fn declassify(&self) -> Result<(), String> {
+        const CLOSED: &str = "the session has ended";
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Declassify { reply })
+            .map_err(|_| CLOSED)?;
+        answer.await.map_err(|_| CLOSED)?
+    }
+
     /// Compacts the conversation now for the session's model: the last turns stay verbatim
     /// and older ones are summarised. Refused while a turn runs.
     pub async fn compact(&self) -> Result<ContextFit, SwitchError> {

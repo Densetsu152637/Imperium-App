@@ -212,6 +212,11 @@ enum Command {
     /// Wakes an idle session to take the model waiting in its controls; a busy one takes it
     /// at the turn boundary.
     ApplyNextModel,
+    /// Lift the secret labels of the root agent's conversation, as the user confirmed. Refused
+    /// while a turn runs.
+    Declassify {
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     /// Compact the root agent's conversation now.
     Compact { reply: FitReply },
     /// Run the root agent's next turns as this Ratio harness (`None`: the native loop).

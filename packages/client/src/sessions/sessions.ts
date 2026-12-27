@@ -22,7 +22,7 @@ import type {
 import type { AgentSnapshot, SessionSnapshot } from "@imperium/mod-sdk";
 
 import { taskTitle } from "./agentView.ts";
-import { describeHarnessApproval } from "./harness.ts";
+import { applyLabelled, describeHarnessApproval, type Labelled } from "./harness.ts";
 import { applyKnowledge, emptyKnowledge, type KnowledgeState } from "./knowledge.ts";
 import { applyBrowserView, applyPreviewEvent, type BrowserDriver, type BrowserMirror } from "./preview.ts";
 import { closeThinking, foldThinking, type ThinkingEntry } from "./thinking.ts";
@@ -188,6 +188,8 @@ export type SessionState = {
   /** Each agent's latest context breakdown, by agent id. */
   breakdowns: Record<string, ContextBreakdown>;
   busy: boolean;
+  /** The root conversation holds secret data (`conversation_labelled`). */
+  labelled?: Labelled | null;
   /** Messages waiting for the root agent, in delivery order (steering ones join its turn). */
   queue: QueuedMessage[];
   /** The agent's browser after its latest action. */
@@ -694,6 +696,7 @@ export function applyEvent(
     ...state,
     summary,
     entries,
+    labelled: agentId === ROOT ? applyLabelled(state.labelled ?? null, event, entries) : (state.labelled ?? null),
     tasks,
     plan,
     calls,

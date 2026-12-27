@@ -465,7 +465,7 @@ pub(crate) struct SubagentRatio {
 }
 
 /// The labels the journal says the main conversations of `agents` hold: every
-/// `conversation_labelled` event on one.
+/// `conversation_labelled` event on one since it was last declassified.
 pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 {
     history
         .iter()
@@ -476,6 +476,9 @@ pub(crate) fn journalled_labels(history: &[AgentEvent], agents: &[&str]) -> u32 
                 labels,
                 ..
             } if *conversation == crate::ratio::MAIN_CONVERSATION as u64 => acc | *labels,
+            // Only the asking conversation alone: a subagent (asked about together with the
+            // root) keeps what it inherited.
+            SessionEvent::ConversationDeclassified {} if agents.len() == 1 => 0,
             _ => acc,
         })
 }
@@ -963,6 +966,14 @@ impl Agent {
     /// `conversation_labelled` event on this agent's main conversation.
     pub(crate) fn restore_labels(&mut self, history: &[AgentEvent]) {
         self.labelled |= journalled_labels(history, &[&self.id]);
+    }
+
+    /// Lifts this conversation's labels, which the user confirmed, and journals that, so it
+    /// stays lifted after a restart. Subagents labelled from it stay labelled.
+    pub(crate) fn declassify(&mut self) {
+        self.labelled = 0;
+        lock(&self.shared.labels).remove(&self.id);
+        self.emit(SessionEvent::ConversationDeclassified {});
     }
 
     /// [`Self::restore_recorded`] for a conversation stored as text alone.

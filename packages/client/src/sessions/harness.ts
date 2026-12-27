@@ -51,3 +51,20 @@ export function authoredPackages(entries: readonly { kind: string }[]): { name: 
   }
   return [...newest].map(([name, version]) => ({ name, version })).sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** A conversation that holds secret data, and the event of the message to fork before (the last
+ * one of the user's when the label came). */
+export type Labelled = { before: number | null };
+
+/** The main conversation's number in `conversation_labelled` events. */
+const MAIN_CONVERSATION = 1;
+
+export function applyLabelled(
+  labelled: Labelled | null,
+  rootEvent: { type: string; conversation?: number },
+  entries: readonly { kind: string; event?: number }[],
+): Labelled | null {
+  if (rootEvent.type === "conversation_declassified") return null;
+  if (rootEvent.type !== "conversation_labelled" || rootEvent.conversation !== MAIN_CONVERSATION || labelled) return labelled;
+  return { before: entries.findLast((entry) => entry.kind === "user")?.event ?? null };
+}

@@ -163,6 +163,7 @@ pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
 mod config;
 mod connectors;
+mod declassify;
 #[cfg(test)]
 mod envelope_tests;
 mod environments;
@@ -280,6 +281,8 @@ pub struct Connection {
     challenges: crate::app_identity::Challenges,
     /// The auto-merge challenges issued to this connection and not yet answered.
     auto_merge_challenges: crate::automerge::Challenges,
+    /// The declassification challenges issued to this connection and not yet answered.
+    declassify_challenges: declassify::Challenges,
     /// Set by a test that stands in for the desktop app: the connection counts as the app.
     #[cfg(feature = "testing")]
     desktop_app_for_tests: bool,
@@ -323,6 +326,7 @@ impl Connection {
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,
@@ -411,6 +415,7 @@ impl Connection {
             identity: None,
             challenges: crate::app_identity::Challenges::default(),
             auto_merge_challenges: crate::automerge::Challenges::default(),
+            declassify_challenges: declassify::Challenges::default(),
             #[cfg(feature = "testing")]
             desktop_app_for_tests: false,
             resources: None,

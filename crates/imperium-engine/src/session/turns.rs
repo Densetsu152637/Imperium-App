@@ -131,6 +131,10 @@ impl Loop<'_> {
             }
             Command::ApplyNextModel => self.apply_next_model(root),
             Command::Compact { reply } => return self.compact_now(root, reply).await,
+            Command::Declassify { reply } => {
+                root.declassify();
+                let _ = reply.send(Ok(()));
+            }
             Command::Answer {
                 request_id,
                 answers,
