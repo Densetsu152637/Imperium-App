@@ -26,6 +26,8 @@ use tokio::net::TcpListener;
 
 #[path = "headless_eval/doctrine_lanes.rs"]
 mod doctrine_lanes;
+#[path = "headless_eval/parity.rs"]
+mod parity;
 
 #[derive(Parser)]
 struct Wrap {
