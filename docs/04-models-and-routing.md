@@ -2438,6 +2438,13 @@ permissions as before.
 Notices appear where the task starts, in the same place as other session notices (the desktop
 app's session view, `imperium chat`); there is no protocol change.
 
+## Resource caps of local model servers (implemented)
+
+A local server starts in a cap unit of the `model` class. The cap comes from the residency planner's
+estimate, and `limits.models.mode` is `warn` by default: nothing is stopped, a crossing is reported
+once. What it takes to move to `enforce` is in
+[resource caps](05-tools-and-isolation.md#moving-model-caps-to-enforce).
+
 ## Local models are off by default (implemented)
 
 Local models (llama.cpp, vLLM) are **off until the user turns them on**. Nothing local is

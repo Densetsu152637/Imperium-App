@@ -3325,8 +3325,8 @@ no delegated cgroup, which also sets `RLIMIT_DATA`). The crate is `imperium-limi
 Resource caps apply to **commands, MCP servers, hooks, browsers, the daemon's git and `gh`
 helpers, and local model servers**. On Windows, enabled browser caps use a resource job attached
 before browser code runs. With caps off, the browser still uses a kill-on-close job. On Linux
-and macOS the browser tracks its process tree through the platform's unit. Terminal caps (stage 7)
-and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime integration.
+and macOS the browser tracks its process tree through the platform's unit. What is not done yet is listed under
+[What stays open](#what-stays-open).
 
 - **Terminals (the crate side).** `imperium-pty` can adopt a terminal's shell into a `terminal`
   unit right after it starts (`Spec::limits`, through `Limits::adopt`): the unit has **no caps**
@@ -3504,6 +3504,136 @@ and CAS sidecar caps (node 62/5) are resolved and reported pending their runtime
 - **`hardware.ram_mb`** is the memory every `auto` cap is a share of, so a larger value raises
   them all: it is user-only like `limits.*`, and an `IMPERIUM_HARDWARE__RAM_MB` variable may only
   lower it.
+
+### Spawn time
+
+`crates/imperium-limits/tests/spawn_time.rs` (ignored by default) times a process from its start to
+its exit without a unit and in one, and a command hook the same way, reported separately: hooks run
+on every tool call, so their overhead is the one a user feels. CI's `limits` job runs it on Linux (in
+a delegated cgroup), Windows and macOS and prints one `MEASURE spawn_time` line per case. It sets no
+bound.
+
+No host's numbers are recorded here yet: the measurement was added without being run. Record the
+median and 95th percentile of each case, per OS and mechanism, from the first CI run that has them.
+
+### Moving model caps to `enforce`
+
+`limits.models.mode` defaults to `warn`. It moves to `enforce` only when both are in hand:
+
+1. the measurements on each OS (the spawn times above, and a model's real peak against its cap), and
+2. one week of `warn` notices from real use in which no notice would have stopped a server that
+   was working.
+
+The move is then a one-line change of the default, made on its own.
+
+### What stays open
+
+- The daemon does not yet stop a session's largest unit when the aggregate, including terminals
+  capped from outside the desktop gate, is over its cap.
+- CAS sidecar caps are resolved and reported, not applied.
+- Runtime installs, checks and probes of the local runtimes (the rows marked open below) and the
+  daemon's container and `wsl.exe` control calls start outside a unit.
+- `limits.models.mode` stays `warn` until the evidence above exists.
+- The spawn times are not recorded here yet.
+
+### Spawn site review record
+
+The builder of the cap work read this list against the code (by reading, without running it): every
+entry of `crates/imperium-limits/tests/spawn_sites.rs` with the class of the unit that holds what it
+starts, or why it has no cap. A test there fails when an entry is missing here. The review of the
+combined change is separate.
+
+| Entry | Class, or why no cap |
+| ----- | -------------------- |
+| `apps/desktop/src-tauri/src/browser.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `apps/desktop/src-tauri/src/daemon.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/remote_servers/ssh.rs` | no cap: the user's own CLI, client or desktop process |
+| `apps/desktop/src-tauri/src/reveal.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-cli/src/autostart.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pack.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/pet.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-cli/src/remote.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-client/src/launch.rs` | no cap: the user's own CLI, client or desktop process |
+| `crates/imperium-core/src/autofix/git_fixture.rs` | no cap: test code only |
+| `crates/imperium-core/src/autofix/review/parent_folder_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/checkpoints.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-core/src/cloud/mod.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/eval/throwaway.rs` | no cap: the signature of the backend that refuses every command; nothing starts |
+| `crates/imperium-core/src/extension_install.rs` | `command` |
+| `crates/imperium-core/src/files/open.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/llama_runtime/update.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-core/src/local_search/mod.rs` | `search` |
+| `crates/imperium-core/src/local_search/port.rs` | `internal` |
+| `crates/imperium-core/src/plugin_records.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/rpc/caller_key_tests.rs` | no cap: test code only |
+| `crates/imperium-core/src/review.rs` | `internal` (git and `gh`, through `safe_git`) |
+| `crates/imperium-core/src/safe_git.rs` | `internal` |
+| `crates/imperium-core/src/state/workspaces.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-core/src/writers.rs` | `internal` (git, through `safe_git`) |
+| `crates/imperium-github/src/git.rs` | `internal` |
+| `crates/imperium-github/src/lib.rs` | `internal` |
+| `crates/imperium-github/src/secret.rs` | `internal` |
+| `crates/imperium-ipc/src/inherited_fds.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/landlock_exec.rs` | the class of the caller's unit: it changes a command before the unit starts it |
+| `crates/imperium-ipc/src/windows/confine/spawn.rs` | its own job (the confined process of the OS tier) |
+| `crates/imperium-local/src/caps.rs` | `model` (the unit), plus uncapped one-shot `docker` and `wsl.exe` probes |
+| `crates/imperium-local/src/gpu.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/gpu_profile.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/hardware.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-local/src/ncm_runtime.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/process.rs` | `model` |
+| `crates/imperium-local/src/process/server.rs` | `model` (the server), plus uncapped `docker` and `wsl.exe` control calls |
+| `crates/imperium-local/src/runtime_check.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/searxng_env/smoke.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/runtime_shared/elevate.rs` | no cap: a one-shot the user approves at the polkit prompt |
+| `crates/imperium-local/src/vllm_env/runner.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-local/src/wsl.rs` | no cap: a runtime install, check or probe started outside a unit (open, below) |
+| `crates/imperium-mcp/src/servers/spawn.rs` | `mcp` |
+| `crates/imperium-pty/src/launch.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/supervisor.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-pty/src/terminate.rs` | `terminal`: adopted, no caps unless reached from outside the desktop gate |
+| `crates/imperium-sandbox/src/backend.rs` | `command` |
+| `crates/imperium-sandbox/src/exec.rs` | `command` |
+| `crates/imperium-sandbox/src/linux.rs` | `command` |
+| `crates/imperium-sandbox/src/macos.rs` | `command` |
+| `crates/imperium-sandbox/src/windows.rs` | `command` |
+| `crates/imperium-script-worker/src/bin/confinement_probe.rs` | no cap: test code only |
+| `crates/imperium-script-worker/src/bin/windows_probe.rs` | no cap: test code only |
+| `crates/imperium-script/src/process.rs` | its own unit: the script worker's |
+| `crates/imperium-script/src/windows/launch.rs` | its own job: the script worker's |
+| `crates/imperium-tools/src/caps.rs` | `command` |
+| `crates/imperium-tools/src/caps/groups.rs` | no cap: the daemon's one-shot container runtime calls (info, stats, removal) |
+| `crates/imperium-tools/src/confine/linux.rs` | `command` |
+| `crates/imperium-tools/src/confine/macos.rs` | `command` |
+| `crates/imperium-tools/src/confine/mod.rs` | `command` |
+| `crates/imperium-tools/src/exec.rs` | `command` or `hook`, by the caller |
+| `crates/imperium-tools/src/internal.rs` | `internal` or the class the caller names |
+| `crates/imperium-tools/src/os_probe.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-tools/src/processes.rs` | `command` |
+| `crates/imperium-tools/src/runtime.rs` | `command` |
+| `crates/imperium-tools/src/sandbox.rs` | `command` |
+| `crates/imperium-tools/src/sandbox_landlock.rs` | `command` |
+| `crates/imperium-web/src/download.rs` | no cap: an opener or a one-shot probe with no tree to cap |
+| `crates/imperium-web/src/launch.rs` | `browser` |
+
+The tamper tests, which hold that an agent, a project or a lower layer cannot raise or escape a cap:
+
+- `imperium-policy`, `floor.rs`: `changing_trusted_projects_is_refused_in_every_mode` (covers
+  `config set limits.mode`) and `escalation_changes_ask_every_time_in_every_mode_and_are_never_sticky`.
+- `imperium-config`: `a_source_that_may_only_narrow_cannot_raise_or_weaken`,
+  `a_raise_is_named_and_a_lowering_is_not`, `environment_variables_can_only_lower_a_cap`,
+  `the_user_s_own_file_and_set_can_raise_a_cap_and_a_floor_holds`,
+  `an_environment_variable_may_only_lower_the_memory_the_caps_are_a_share_of`,
+  `a_project_can_only_lower_the_caps`,
+  `lower_trust_config_layers_cannot_supply_inline_server_caps`.
+- `imperium-core`: `on_a_server_the_caps_are_the_token_holders_to_change`,
+  `an_unreadable_journal_is_kept_as_a_backup_and_never_overwritten_blind`,
+  `a_cgroup_root_is_honoured_only_by_a_daemon_that_was_not_started_on_demand`,
+  `a_terminal_that_cannot_be_capped_is_refused_outside_the_gate`.
+- `imperium-limits`: `an_os_tier_command_cannot_write_its_units_cgroup_files`,
+  `breakaway_cannot_leave_a_unit`, `a_units_child_cannot_break_away_from_the_agent_job`,
+  `an_uncapped_commands_child_cannot_break_away_from_the_agent_job`.
 
 ## SSH hosts
 
