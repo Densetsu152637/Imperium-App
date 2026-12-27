@@ -11,7 +11,9 @@ use imperium_engine::{BudgetGate, BudgetVerdict, ChatClient, ChatRequest, ToolWa
 use imperium_models::{
     ChatFuture, Completion, ModelError, RequestSeam, SeamCompletion, StreamDelta,
 };
-use imperium_protocol::methods::{EvalCalled, EvalLedger, EvalRequest, EvalSearched, EvalVariant};
+use imperium_protocol::methods::{
+    EvalCalled, EvalCodeMode, EvalLedger, EvalProgram, EvalRequest, EvalSearched, EvalVariant,
+};
 
 use super::variant::{self, Placeholders};
 
@@ -48,6 +50,8 @@ pub(crate) struct Record {
     pub ceiling: Option<&'static str>,
     /// What the root agent was offered and reached on demand.
     pub tools: ToolRecord,
+    /// The `run_script` programs of the run; `None` with the `code_mode` flag off.
+    pub code_mode: Option<EvalCodeMode>,
 }
 
 /// The root agent's tools over a run, from its requests and the engine's [`ToolWatch`]. Names
@@ -96,6 +100,12 @@ impl ToolWatch for Watch {
             names: names.to_vec(),
             call,
         });
+    }
+
+    fn program(&self, program: EvalProgram) {
+        if let Some(code_mode) = &mut lock(&self.record).code_mode {
+            code_mode.programs.push(program);
+        }
     }
 
     fn called(&self, name: &str) {

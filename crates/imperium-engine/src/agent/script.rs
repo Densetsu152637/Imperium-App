@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use imperium_protocol::methods::{EvalInnerCall, EvalProgram};
 use imperium_script::{
     Admission, Call, HandleTable, Limits, MontyObject, ObjectRef, ScriptError, ScriptEvent,
     ScriptRunner,

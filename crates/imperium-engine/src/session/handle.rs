@@ -162,6 +162,7 @@ impl Session {
                 subagent_harnesses: options.subagent_harnesses,
                 authored: options.authored,
                 script: options.script,
+                script_confined: options.script_confined,
                 #[cfg(feature = "testing")]
                 read_gate: options.read_gate,
             },
