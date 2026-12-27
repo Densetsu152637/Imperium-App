@@ -707,6 +707,18 @@ pub fn resolve(spec: &str, config_dir: &Path) -> Result<Resolved, String> {
 /// in `ratio.trusted_projects`, a refused link, or a package that does not compile, with its
 /// diagnostics.
 pub fn resolve_in(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Resolved, String> {
+    let mut resolved = resolve_package(spec, config_dir, sources)?;
+    // What `meta.harness` loads of the user's, a plugin's or a trusted project's packages.
+    if resolved.program.effects.contains("meta.harness") {
+        let registry = UserRegistry::new(config_dir, None, sources)?;
+        resolved
+            .program
+            .declare_from(imperium_engine::ratio::Declarable::new(registry));
+    }
+    Ok(resolved)
+}
+
+fn resolve_package(spec: &str, config_dir: &Path, sources: &Sources) -> Result<Resolved, String> {
     let spec = spec.trim();
     if spec.ends_with(".ratio") {
         return path_package(Path::new(spec), config_dir, sources);

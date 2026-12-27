@@ -515,6 +515,7 @@ impl RatioHost {
         let name = self.chat_model_name(frame, req)?;
         let entry = self.model(&name)?.clone();
         entry.refuse_unavailable()?;
+        self.admit_contained(&frame.path, &name)?;
         let snapshot = self.convs.snapshot(&owner, id)?;
         self.refuse_pending(id)?;
         let tools = self.offered_tools(frame, req)?;

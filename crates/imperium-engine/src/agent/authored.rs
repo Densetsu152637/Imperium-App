@@ -70,7 +70,7 @@ impl Agent {
 
     /// The store, for a conversation that holds no secret. A model that read one can write it into
     /// a source, which is journalled and shown, or into an argument.
-    fn authored_unlabelled(&self) -> Result<&AuthoredStore, String> {
+    pub(super) fn authored_unlabelled(&self) -> Result<&AuthoredStore, String> {
         if self.labelled | self.shared.labels_of(&self.id) != 0 {
             return Err(
                 "this conversation holds labelled (secret) data, so it neither writes nor runs a \

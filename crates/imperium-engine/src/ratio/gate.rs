@@ -884,6 +884,9 @@ impl super::RatioHost {
                 message: format!("no record of the frame `{}`", frame.path),
             })?;
         let builtin = &*call.builtin;
+        if self.frames.contained(&frame.path) {
+            return Err(crate::ratio::host_impl::contained_refusal("tool"));
+        }
         if matches!(builtin, "tools.dispatch" | "tools.dispatch_all") {
             check_secrecy(builtin, &call.tool, &call.args, call.secret)?;
             return self

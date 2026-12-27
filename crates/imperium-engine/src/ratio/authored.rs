@@ -64,6 +64,9 @@ const MAX_DIAGNOSTIC_CHARS: usize = 400;
 /// at most six, and the fields around them.
 const MAX_FILE_BYTES: u64 = 6 * (MAX_AUTHORED_BYTES + MAX_DESCRIPTION_BYTES) as u64 + 4096;
 
+/// Where each turn's declared versions are kept, a name no package can have.
+const PINS: &str = ".declared";
+
 /// The prefix of the session's area.
 const AREA_PREFIX: &str = "authored:session/";
 const AREA: Source = Source::Authored(Area::Session);
@@ -196,6 +199,55 @@ impl AuthoredStore {
             packages.entry(name.to_owned()).or_default().push(version);
             Ok(written(packages, &package))
         })
+    }
+
+    /// Every authored package without errors, at its newest version, for `meta.harness`. The
+    /// versions are kept for turn `turn`; a resumed turn takes the ones it kept.
+    pub(super) fn declarable(
+        &self,
+        turn: i64,
+        resumed: bool,
+    ) -> Result<Vec<(String, ::ratio::Loaded)>, String> {
+        let kept = self.dir.join(PINS).join(format!("{turn}.json"));
+        let pins: Option<BTreeMap<String, usize>> = match resumed {
+            true if kept.is_file() && !crate::spill::is_link(&kept) => {
+                let text = std::fs::read(&kept).map_err(|e| e.to_string());
+                Some(
+                    text.and_then(|t| serde_json::from_slice(&t).map_err(|e| e.to_string()))
+                        .map_err(|why| format!("the turn's declared versions are lost: {why}"))?,
+                )
+            }
+            // Nothing was declared before the interruption, so nothing is now.
+            true => Some(BTreeMap::new()),
+            false => None,
+        };
+        let (found, versions) = self.with(|packages| {
+            let mut packages = packages.clone();
+            if let Some(pins) = &pins {
+                packages.retain(|name, versions| {
+                    versions.truncate(pins.get(name).copied().unwrap_or(0));
+                    !versions.is_empty()
+                });
+            }
+            let mut found = Vec::new();
+            let mut versions = BTreeMap::new();
+            for (name, held) in &packages {
+                let checked = checked(&packages, &PackageName::parse(name)?);
+                if checked.program.is_some() {
+                    found.push((format!("{AREA_PREFIX}{name}"), checked.loaded));
+                    versions.insert(name.clone(), held.len());
+                }
+            }
+            Ok((found, versions))
+        })?;
+        if pins.is_none() && !versions.is_empty() {
+            let failed =
+                |e: std::io::Error| format!("the declared versions could not be kept: {e}");
+            std::fs::create_dir_all(self.dir.join(PINS)).map_err(failed)?;
+            let text = serde_json::to_vec(&versions).map_err(|e| failed(e.into()))?;
+            std::fs::write(&kept, text).map_err(failed)?;
+        }
+        Ok(found)
     }
 
     /// The newest version of the package `rest` names (`vote`, or `vote.judge` for its harness

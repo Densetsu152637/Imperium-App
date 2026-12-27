@@ -16,6 +16,14 @@ fn failed(message: String) -> HostError {
     }
 }
 
+/// What a contained harness is refused.
+pub(super) fn contained_refusal(what: &str) -> HostError {
+    HostError::Denied {
+        by: DeniedBy::Attenuation,
+        message: format!("a contained harness has no {what}"),
+    }
+}
+
 impl Host for RatioHost {
     fn generate(
         self: Arc<Self>,
@@ -37,6 +45,10 @@ impl Host for RatioHost {
         let schema_asked = req.schema.is_some();
         let required = req.require_schema;
         let builtin = req.builtin.clone();
+        let contained = self
+            .frames
+            .contained(&frame.path)
+            .then(|| Arc::clone(&self));
         // A request the watch stopped has no reply to have enforced anything.
         let stops = req
             .loop_watch
@@ -58,7 +70,13 @@ impl Host for RatioHost {
                      without it"
                 )));
             }
-            Ok(got.into_response(labels, schema_asked))
+            let response = got.into_response(labels, schema_asked);
+            if let Some(host) = contained {
+                let used = &response.usage;
+                host.frames
+                    .contained_used(used.input_tokens.saturating_add(used.output_tokens));
+            }
+            Ok(response)
         })
     }
 
@@ -292,6 +310,7 @@ impl Host for RatioHost {
             Ok(call) => {
                 let host = Arc::clone(&self);
                 let (owner, id, labels) = (call.owner.clone(), call.conv, call.labels);
+                let contained = self.frames.contained(&frame.path);
                 let collected = self.spawn(call.run());
                 // The reply joins the conversation in the poll that hands it to the program:
                 // a call dropped or cancelled before then adds nothing.
@@ -314,6 +333,11 @@ impl Host for RatioHost {
                         host.convs
                             .append_reply(&owner, id, got.text.clone(), calls, labels)?;
                     host.note_labelled(id);
+                    if contained {
+                        let used = &got.end.usage;
+                        host.frames
+                            .contained_used(used.input_tokens.saturating_add(used.output_tokens));
+                    }
                     Ok(got.into_response(labels, false))
                 })
             }
@@ -393,6 +417,16 @@ impl Host for RatioHost {
         if let Err(e) = ops::refuse_secret(&op) {
             return ready(Err(e));
         }
+        // A contained harness reaches nothing of the session but what names and configures a
+        // harness.
+        if self.frames.contained(&frame.path)
+            && !matches!(
+                &*op.builtin,
+                "meta.harness" | "meta.has_harness" | "meta.setting" | "eval.label" | "eval.metric"
+            )
+        {
+            return ready(Err(contained_refusal(&op.builtin)));
+        }
         // A suite run's task and fixtures are the ones its task file gives.
         if let Some(task) = &self.suite_task
             && matches!(&*op.builtin, "eval.task" | "eval.fixture")
@@ -422,6 +456,9 @@ impl Host for RatioHost {
         cx: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
+        if self.frames.contained(&frame.path) {
+            return ready(Err(contained_refusal("a question to the user")));
+        }
         if self.dispatcher.as_ref().is_some_and(|d| d.decides()) {
             return self.ask_through_agent(&frame, &cx, &req);
         }

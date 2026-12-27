@@ -18,12 +18,18 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ::ratio::frame::{FrameCtx, FrameKind, FrameOrigin, Mode, Scope, check_within};
+use ::ratio::frame::{
+    FrameCtx, FrameKind, FrameOrigin, Mode, Scope, Sees, ToolPat, ToolSet, check_within,
+};
 use ::ratio::host::{DeniedBy, HostError};
 
 #[derive(Clone, Debug)]
 struct Record {
     scope: Arc<Scope>,
+    /// The scope Ratio gave it, which its children are checked against.
+    given: Arc<Scope>,
+    /// Inside a harness that is not trusted: Imperium holds it to the contained tier.
+    contained: bool,
     /// Opened through `open_frame` (the session's own record is not, and is never closed).
     opened: bool,
 }
@@ -43,6 +49,10 @@ struct Records {
     /// Every frame opened, in order: its path and the permission mode it opened with (what a
     /// turn's journal and tests read).
     opened: Vec<(String, Mode)>,
+    /// What this turn declared for `meta.harness`.
+    declaration: super::declared::Declaration,
+    /// The model calls and tokens contained frames spent.
+    spent: (u64, u64),
 }
 
 /// The most opened frames kept in the log: the record of what opened, not a bound on frames.
@@ -57,6 +67,20 @@ fn attenuation(message: String) -> HostError {
     HostError::Denied {
         by: DeniedBy::Attenuation,
         message,
+    }
+}
+
+/// `scope` with nothing a contained harness lacks: no tool, no one to ask, nothing seen or
+/// written.
+fn contain(scope: &Scope) -> Scope {
+    Scope {
+        tools: ToolSet::of(std::iter::empty::<ToolPat>()),
+        mode: Mode::Plan,
+        sees: Sees::NONE,
+        attended: false,
+        memory_writes: false,
+        commitments: Default::default(),
+        ..scope.clone()
     }
 }
 
@@ -99,7 +123,9 @@ impl FrameRecords {
         records.open.insert(
             root.to_owned(),
             vec![Record {
-                scope: Arc::new(scope),
+                scope: Arc::new(scope.clone()),
+                given: Arc::new(scope),
+                contained: false,
                 opened: false,
             }],
         );
@@ -130,6 +156,44 @@ impl FrameRecords {
         self.lock().started.insert(origin);
     }
 
+    /// Takes what this turn declared for `meta.harness`.
+    pub(super) fn declare(&self, declaration: super::declared::Declaration) {
+        self.lock().declaration = declaration;
+    }
+
+    /// The declared package and harness `name` means.
+    pub(super) fn declared(&self, name: &str) -> Option<(String, String)> {
+        super::declared::lookup(&self.lock().declaration.names, name)
+    }
+
+    /// Whether the live frame at `path` is held to the contained tier.
+    pub(super) fn contained(&self, path: &str) -> bool {
+        self.lock()
+            .open
+            .get(path)
+            .and_then(|stack| stack.last())
+            .is_some_and(|r| r.contained)
+    }
+
+    /// Counts one model call of a contained frame, unless they spent their budget.
+    pub(super) fn contained_call(&self) -> Result<(), HostError> {
+        let mut records = self.lock();
+        let (calls, tokens) = records.declaration.budget;
+        if records.spent.0 >= calls || records.spent.1 >= tokens {
+            return Err(attenuation(
+                "the contained harnesses of this turn spent their budget".to_owned(),
+            ));
+        }
+        records.spent.0 += 1;
+        Ok(())
+    }
+
+    /// Adds the tokens a contained frame's model call used.
+    pub(super) fn contained_used(&self, tokens: u64) {
+        let mut records = self.lock();
+        records.spent.1 = records.spent.1.saturating_add(tokens);
+    }
+
     /// The scope of the live frame at `path`, by Imperium's record.
     pub(super) fn scope_of(&self, path: &str) -> Option<Arc<Scope>> {
         self.lock()
@@ -142,11 +206,11 @@ impl FrameRecords {
     pub(super) fn open(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
         let mut records = self.lock();
         // The parent from Imperium's own record, never from the context passed in.
-        let Some(parent_scope) = records
+        let Some((parent_scope, parent_contained)) = records
             .open
             .get(&*parent.path)
             .and_then(|stack| stack.last())
-            .map(|r| Arc::clone(&r.scope))
+            .map(|r| (Arc::clone(&r.given), r.contained))
         else {
             return Err(attenuation(format!(
                 "Imperium has no record of the frame `{}`",
@@ -224,12 +288,28 @@ impl FrameRecords {
                 .opened
                 .push((child.path.to_string(), child.scope.mode));
         }
+        let untrusted = match &child.origin {
+            FrameOrigin::Harness { package, .. } => {
+                !records.declaration.names.is_empty()
+                    && (package.starts_with("authored:")
+                        || records.declaration.contained.contains(&**package))
+            }
+            _ => false,
+        };
+        let contained = parent_contained || untrusted;
+        let scope = if contained {
+            Arc::new(contain(&child.scope))
+        } else {
+            Arc::clone(&child.scope)
+        };
         records
             .open
             .entry(child.path.to_string())
             .or_default()
             .push(Record {
-                scope: Arc::clone(&child.scope),
+                scope,
+                given: Arc::clone(&child.scope),
+                contained,
                 opened: true,
             });
         Ok(())
