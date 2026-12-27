@@ -101,3 +101,10 @@ With a language server running for the open file:
 2. Pick one. The text changes, the tab is marked unsaved and nothing is written. `Ctrl+Z` undoes it in one step.
 3. Pick a fix that touches other files. *Review changes* shows one diff each; files that configure the agent are unticked. *Apply* writes the ticked ones; a file changed meanwhile is not written.
 4. With format on save set to *explicit*, `Ctrl+S` formats and then saves. A server silent for 2 s leaves the save unformatted, with a note.
+
+## Semantic highlighting (66/E14b)
+
+1. With language servers enabled, open a Rust file in a trusted project: once the server has read
+   the project, parameters are coloured and italic.
+2. Import a theme with `semanticTokenColors` and choose it: matching tokens take its colours.
+3. Set `editor.semantic_highlighting` to `off` and reopen the file: only grammar colours show.

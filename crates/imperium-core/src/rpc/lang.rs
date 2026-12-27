@@ -7,6 +7,7 @@ use imperium_protocol::methods::*;
 use serde_json::Value;
 
 use super::{Connection, Dispatch, call_later};
+use crate::lang::semantic::LangSemanticTokens;
 
 macro_rules! lang {
     ($self:ident, $c:ident, $method:ty, $params:ty, $run:expr) => {
@@ -113,6 +114,13 @@ impl Connection {
                 |s: Arc<DaemonState>, p| async move {
                     crate::lang::ask(&s, "textDocument/formatting", p).await
                 }
+            ),
+            LangSemanticTokens::NAME => lang!(
+                self,
+                c,
+                LangSemanticTokens,
+                LangFileParams,
+                |s: Arc<DaemonState>, p| async move { crate::lang::semantic::tokens(&s, p).await }
             ),
             LangRunAction::NAME => lang!(
                 self,

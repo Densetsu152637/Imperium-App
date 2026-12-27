@@ -18,6 +18,7 @@ import { PROPERTIES, type Colours } from "../editor/themes/importer.ts";
 import { clampPosition, MARKED_CHARS, markerLabel } from "./content.ts";
 import { serverView, type ServerFile } from "../editor/lang/extension.ts";
 import { lintView } from "../editor/lang/lint.ts";
+import { semanticStyleOf, semanticTokens, setTokens, type SemanticStyle } from "../editor/lang/semantic.ts";
 import type { Check } from "../editor/lang/builtinChecks.ts";
 
 /** What the panel's menu asks of the editor. */
@@ -69,6 +70,7 @@ function modeExtensions(editable: boolean, label: string, leave: () => boolean):
 }
 
 const lint = new Compartment();
+const semanticLook = new Compartment();
 
 /** The extensions of one editor. */
 function extensions(editable: boolean, label: string, leave: () => boolean, changed: (text: string) => void): Extension[] {
@@ -80,6 +82,8 @@ function extensions(editable: boolean, label: string, leave: () => boolean, chan
     lineNumbers(),
     highlightSpecialChars({ specialChars: new RegExp(MARKED_CHARS.source, "gu"), render: (code) => marker(code) }),
     syntaxHighlighting(classHighlighter),
+    semanticTokens(),
+    semanticLook.of([]),
     search({ top: true }),
     targetLine,
     language.of([]),
@@ -107,6 +111,7 @@ export function Viewer({
   check,
   path,
   server,
+  semantic = null,
   saved,
 }: {
   text: string;
@@ -137,6 +142,8 @@ export function Viewer({
   path?: string;
   /** The file's language server, when the settings allow one. */
   server?: ServerFile;
+  /** How the server's semantic tokens are coloured; null draws none. */
+  semantic?: SemanticStyle;
   /** Counts the user's own saves; a refresh of the file never counts. */
   saved?: number;
 }) {
@@ -185,6 +192,10 @@ export function Viewer({
     }
   }, [colours]);
 
+  useEffect(() => {
+    view.current?.dispatch({ effects: semanticLook.reconfigure(semanticStyleOf.of(semantic)) });
+  }, [semantic]);
+
   // Problems are shown for a file worth highlighting.
   const served = useRef<ReturnType<typeof serverView> | null>(null);
   useEffect(() => {
@@ -195,7 +206,7 @@ export function Viewer({
     });
     return () => {
       // The plugin's end closes the buffer with its server.
-      view.current?.dispatch({ effects: lint.reconfigure([]) });
+      view.current?.dispatch({ effects: [lint.reconfigure([]), setTokens.of([])] });
     };
   }, [name, path, highlight, check, server]);
 

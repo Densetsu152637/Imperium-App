@@ -121,13 +121,15 @@ const LANGUAGES: Record<string, string> = {
 /** The `editor.lang.<language>` a file's settings are under. */
 export const languageOf = (name: string): string | null => LANGUAGES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? null;
 
-export type LangSettings = { enabled: boolean; lintOn: "type" | "save" };
+export type LangSettings = { enabled: boolean; lintOn: "type" | "save"; semantic: "theme" | "on" | "off" };
 
 /** From `config.describe`; anything unreadable leaves the servers off. */
 export function langSettings(entries: readonly { key: string; value: unknown; source: string }[], name: string): LangSettings {
   const value = (key: string) => entries.find((entry) => entry.key === key);
   const lint = value(`editor.lang.${languageOf(name)}.lint_on`);
+  const semantic = value("editor.semantic_highlighting")?.value;
   return {
+    semantic: semantic === "on" || semantic === "off" ? semantic : "theme",
     enabled: value("editor.lang.enabled")?.value === true,
     // Only the user's own layer may choose.
     lintOn: lint?.value === "save" && lint.source === "user" ? "save" : "type",

@@ -260,6 +260,7 @@
   --syntax-string: var(--warn);
   --syntax-comment: var(--text-muted);
   --syntax-type: var(--text);
+  --syntax-parameter: var(--ok);
 
   color-scheme: dark;
 }

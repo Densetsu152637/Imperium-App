@@ -149,6 +149,7 @@ pub(super) const USER_ONLY_METHODS: &[&str] = &[
     "lang.actions",
     "lang.format",
     "lang.run_action",
+    "lang.semantic_tokens",
     "memory.history",
     "memory.show",
     "memory.restore",

@@ -36,7 +36,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 /// The only methods `lang_request` passes on: what the editor needs for a buffer. Nothing that
 /// approves, resumes or changes settings is here. An action the user picked may be run; its edits
 /// come back for review and nothing is written.
-const LANG_METHODS: [&str; 9] = [
+const LANG_METHODS: [&str; 10] = [
     LangOpen::NAME,
     LangChange::NAME,
     LangDidSave::NAME,
@@ -46,6 +46,8 @@ const LANG_METHODS: [&str; 9] = [
     LangActions::NAME,
     LangRunAction::NAME,
     LangFormat::NAME,
+    // Declared by the daemon, not the protocol crate.
+    "lang.semantic_tokens",
 ];
 
 /// Why a save was not made. The daemon's errors keep their code and data (`FILE_CONFLICT` with the

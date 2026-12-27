@@ -120,3 +120,17 @@ agent: after a daemon restart, in a branched or new session and for a new subage
 and in a remote workspace writes behave as before. With `harness.user_edit_notes` the next turn
 starts with the names of the files you saved, never their content. A rewind during a turn interrupts
 it, waits up to 30 s for it to end, and only then changes files.
+
+## Semantic highlighting (66/E14b)
+
+`lang.semantic_tokens` takes the same file as `lang.did_save` and returns the running server's
+full-document tokens, decoded against its legend: line, column and length (UTF-16, from 0), kind
+and modifiers, at most 20,000. It is gated like the other `lang` methods and is one of those
+`lang_request` passes on. A server that offers no tokens gives an empty list.
+
+`editor.semantic_highlighting` is `theme` (the app's colours take tokens; an imported theme only
+when it says `semanticHighlighting`), `on` or `off`. An imported theme colours a token by its
+`semanticTokenColors` (`type.modifier:language`, colours only) and otherwise by its scope rules.
+The app's own colours mark parameters (`--syntax-parameter`), types, keywords, strings and
+comments; other tokens keep the grammar's colours. Themes imported before this version have no
+semantic rules until imported again.

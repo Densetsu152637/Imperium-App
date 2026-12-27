@@ -20,7 +20,21 @@ export const PROPERTIES = [
 ] as const;
 export type Property = (typeof PROPERTIES)[number];
 export type Colours = Partial<Record<Property, string>>;
-export type Theme = { id: string; name: string; colours: Colours };
+export type SemanticRule = { selector: string; colour: string };
+export type Theme = {
+  id: string;
+  name: string;
+  colours: Colours;
+  /** The theme's `semanticTokenColors`. */
+  semantic?: SemanticRule[];
+  /** The colours of `SEMANTIC_FALLBACK` as this theme's scope rules give them. */
+  fallback?: Record<string, string>;
+  semanticHighlighting?: boolean;
+};
+
+const MAX_SEMANTIC_RULES = 500;
+/** `type.modifier:language`, `*` for any type. */
+const SELECTOR = /^(\*|[A-Za-z]+)(\.[A-Za-z]+)*(:[A-Za-z0-9+-]+)?$/;
 
 /** The scopes each syntax colour stands for, most wanted first. */
 export const SCOPES: Partial<Record<Property, string[]>> = {
@@ -40,6 +54,12 @@ export const SEMANTIC_FALLBACK: Readonly<Record<string, string>> = {
   keyword: "keyword",
   string: "string",
   comment: "comment",
+  parameter: "variable.parameter",
+  property: "variable.other.property",
+  class: "entity.name.type",
+  struct: "entity.name.type",
+  enum: "entity.name.type",
+  interface: "entity.name.type",
 };
 
 export type Rule = { scope: string; colour?: string; style?: string };
@@ -116,9 +136,24 @@ export function importTheme(text: string, fileName: string): Imported {
   for (const [property, scopes] of Object.entries(SCOPES) as [Property, string[]][]) {
     take(property, scopes.map((scope) => resolveScope(rules, scope)?.colour).find((colour) => colour !== undefined));
   }
+  const semantic: SemanticRule[] = [];
+  for (const [selector, value] of Object.entries(record(file.semanticTokenColors)).slice(0, MAX_SEMANTIC_RULES)) {
+    // Font styles are not followed; a rule without a colour changes nothing.
+    const written = typeof value === "string" ? value : record(value).foreground;
+    if (written === undefined) continue;
+    const colour = hexColour(written, background ?? "#000000");
+    if (colour && selector.length <= 100 && SELECTOR.test(selector)) semantic.push({ selector, colour });
+    else report.push("Dropped an unreadable semantic token rule.");
+  }
+  const fallback = Object.fromEntries(
+    Object.entries(SEMANTIC_FALLBACK).flatMap(([selector, scope]) => {
+      const colour = hexColour(resolveScope(rules, scope)?.colour, background ?? "#000000");
+      return colour ? [[selector, colour]] : [];
+    }),
+  );
   if (Object.keys(colours).length === 0) return { theme: null, report: [...report, "No usable colour was found."] };
   const name = (typeof file.name === "string" && file.name.trim() ? file.name : fileName).slice(0, 80);
-  return { theme: { id: name, name, colours }, report: [...new Set(report)] };
+  return { theme: { id: name, name, colours, semantic, fallback, semanticHighlighting: file.semanticHighlighting === true }, report: [...new Set(report)] };
 }
 
 /** The text colours under 4.5:1 on the theme's own background, changed to reach it; the rest kept. */
@@ -128,7 +163,10 @@ export function adjustForContrast(theme: Theme): Theme {
   const colours = Object.fromEntries(
     Object.entries(theme.colours).map(([property, colour]) => [property, property === "--code-bg" ? colour : adjust(colour, [background], 4.5)]),
   ) as Colours;
-  return { ...theme, colours };
+  const readable = (colour: string) => adjust(colour, [background], 4.5);
+  const semantic = theme.semantic?.map((rule) => ({ ...rule, colour: readable(rule.colour) }));
+  const fallback = theme.fallback && Object.fromEntries(Object.entries(theme.fallback).map(([selector, colour]) => [selector, readable(colour)]));
+  return { ...theme, colours, semantic, fallback };
 }
 
 export const lowContrast = (theme: Theme): boolean => {
@@ -141,12 +179,21 @@ export function readThemes(value: unknown): Theme[] {
   const themes = record(value).themes;
   if (!Array.isArray(themes)) return [];
   return themes.slice(0, MAX_THEMES).flatMap((entry) => {
-    const { id, name, colours } = record(entry);
+    const { id, name, colours, semantic, fallback, semanticHighlighting } = record(entry);
     if (typeof id !== "string" || typeof name !== "string") return [];
     const valid = PROPERTIES.flatMap((property) => {
       const colour = hexColour(record(colours)[property]);
       return colour ? [[property, colour]] : [];
     });
-    return [{ id, name, colours: Object.fromEntries(valid) as Colours }];
+    const rules = (Array.isArray(semantic) ? semantic.slice(0, MAX_SEMANTIC_RULES) : []).flatMap((rule) => {
+      const { selector, colour } = record(rule);
+      const hex = hexColour(colour);
+      return hex && typeof selector === "string" && SELECTOR.test(selector) ? [{ selector, colour: hex }] : [];
+    });
+    const known = Object.keys(SEMANTIC_FALLBACK).flatMap((selector) => {
+      const hex = hexColour(record(fallback)[selector]);
+      return hex ? [[selector, hex]] : [];
+    });
+    return [{ id, name, colours: Object.fromEntries(valid) as Colours, semantic: rules, fallback: Object.fromEntries(known) as Record<string, string>, semanticHighlighting: semanticHighlighting === true }];
   });
 }
