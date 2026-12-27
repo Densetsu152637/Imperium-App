@@ -1,3 +1,4 @@
+use super::scope_events;
 use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::session::{PermissionDecision, PermissionOption, SessionEvent};
@@ -207,7 +208,10 @@ impl Connection {
                     // An archived session's history comes from its journal; nothing follows.
                     if let Some(history) = self.state.archived_history(&params.session_id) {
                         return Ok(SessionSubscribeResult {
-                            history: history_after(history, params.after),
+                            history: history_after(
+                                scope_events::for_client(history, self.client_protocol),
+                                params.after,
+                            ),
                         });
                     }
                     let (history, events) =
@@ -217,7 +221,10 @@ impl Connection {
                         events,
                     });
                     Ok(SessionSubscribeResult {
-                        history: history_after(history, params.after),
+                        history: history_after(
+                            scope_events::for_client(history, self.client_protocol),
+                            params.after,
+                        ),
                     })
                 })
             }

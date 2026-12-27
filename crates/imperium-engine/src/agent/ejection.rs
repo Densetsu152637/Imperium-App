@@ -201,6 +201,7 @@ impl Agent {
             files: &material.files,
             fingerprint: &record.fingerprint,
         });
+        let summary_tokens = crate::breakdown::estimate_tokens(&block);
         scope_eject::apply(&mut self.messages, &material.indices, &block, &id);
         for index in &material.indices {
             self.spans.remove(index);
@@ -221,8 +222,13 @@ impl Agent {
         self.scopes
             .record_fingerprint(scope.id, &record.fingerprint);
         self.emit(SessionEvent::ScopeEjected {
-            scope: name,
+            scope: name.clone(),
             fingerprint: record.fingerprint.clone(),
+        });
+        self.emit(SessionEvent::ScopeClosed {
+            id: name,
+            ejected_tokens: material.tokens(),
+            summary_tokens,
         });
         // The prompt changed from the first replaced result: the reported size no longer holds.
         self.last_reported = None;

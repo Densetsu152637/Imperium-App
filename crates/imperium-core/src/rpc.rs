@@ -158,6 +158,7 @@ mod caller_key_tests;
 mod cloud;
 #[cfg(test)]
 mod gate_tests;
+mod scope_events;
 #[cfg(any(test, feature = "testing"))]
 pub use access::treat_every_caller_as_the_user_for_tests;
 pub(crate) use sessions::widening_permissions;
@@ -263,6 +264,8 @@ pub struct Connection {
     allowed: Option<Vec<&'static str>>,
     /// What the client called itself in the handshake.
     client_name: Option<String>,
+    /// The protocol the client named in the handshake: it decides which events it is sent.
+    client_protocol: Option<ProtocolVersion>,
     /// The evaluation sessions this connection made (a prompt preview's too, while it runs):
     /// deleted when it ends.
     eval_sessions: Arc<EvalSessions>,
@@ -316,6 +319,7 @@ impl Connection {
             handshake_done: false,
             allowed: None,
             client_name: None,
+            client_protocol: None,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -404,6 +408,7 @@ impl Connection {
             handshake_done: false,
             allowed: Some(allowed),
             client_name: None,
+            client_protocol: None,
             eval_sessions: Arc::default(),
             peer: None,
             daemon_pid: std::process::id(),
@@ -489,7 +494,14 @@ impl Connection {
             imperium_protocol::limits::RESOURCE_LIMITED => self.allowed.is_none(),
             _ => true,
         };
-        permitted && self.events.allows(&notification.method)
+        permitted
+            && self.events.allows(&notification.method)
+            && (notification.method != imperium_protocol::session::SESSION_EVENT
+                || notification
+                    .params
+                    .as_ref()
+                    .and_then(|params| params["event"]["type"].as_str())
+                    .is_none_or(|kind| scope_events::known(self.client_protocol, kind)))
     }
 
     /// Handles one text frame.
@@ -644,6 +656,7 @@ impl Connection {
         }
         self.handshake_done = true;
         self.client_name = Some(params.client.name.clone());
+        self.client_protocol = Some(params.protocol);
         Ok(HandshakeResult {
             daemon: Peer {
                 name: "imperium-core".into(),

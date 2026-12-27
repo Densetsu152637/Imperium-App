@@ -61,7 +61,13 @@ impl Agent {
                 let scope = scope_recall::requested(&id, &own)?;
                 let selection = Selection::parse(args.part.as_deref())?;
                 let found = self.found_scope(&self.recall_store(), scope)?;
-                self.render_found(&found, selection, range.offset, range.limit)
+                let name = found.scope.to_string();
+                let text = self.render_found(&found, selection, range.offset, range.limit)?;
+                self.emit(SessionEvent::ScopeRecalled {
+                    id: name,
+                    tokens: crate::breakdown::estimate_tokens(&text),
+                });
+                Ok(text)
             }
             (None, Some(path), None) => self.recall_path(&path, range.offset, range.limit),
             (None, None, Some(query)) => Ok(self.recall_query(&query)),
@@ -296,6 +302,7 @@ impl Agent {
             },
             at,
         );
+        self.announce_scopes(&changes);
         let opened = changes.iter().find_map(|change| match change {
             ScopeChange::Opened(id) => Some(*id),
             ScopeChange::Closed(_) => None,
@@ -332,7 +339,8 @@ impl Agent {
             return Err("no task is open: end_task closes the task begin_task began".into());
         };
         let at = self.messages.len();
-        self.scopes.handle(&ScopeEvent::EndTask, at);
+        let changes = self.scopes.handle(&ScopeEvent::EndTask, at);
+        self.announce_scopes(&changes);
         let name = self.scope_name(id);
         Ok(format!(
             "task {name} ended: \"{title}\". Its tool results are summarised and moved out of the \

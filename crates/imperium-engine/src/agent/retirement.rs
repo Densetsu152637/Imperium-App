@@ -77,7 +77,7 @@ impl Agent {
         }
     }
 
-    fn scope_name(&self, id: ScopeId) -> String {
+    fn scope_label(&self, id: ScopeId) -> String {
         ScopeRef::new(self.scope_agent(), id).to_string()
     }
 
@@ -91,7 +91,7 @@ impl Agent {
 
     /// The summary block of scope `id` and the message holding it.
     fn block_of(&self, id: ScopeId) -> Option<(usize, String)> {
-        let name = self.scope_name(id);
+        let name = self.scope_label(id);
         self.messages
             .iter()
             .enumerate()
@@ -132,7 +132,7 @@ impl Agent {
         match written {
             Ok(fingerprint) => {
                 self.scopes.record_fingerprint(id, &fingerprint);
-                let name = self.scope_name(id);
+                let name = self.scope_label(id);
                 let line = self
                     .scopes
                     .index()
@@ -162,7 +162,7 @@ impl Agent {
         if remove.is_empty() {
             return;
         }
-        let name = self.scope_name(id);
+        let name = self.scope_label(id);
         let block = remove.iter().find_map(|at| match &self.messages[*at] {
             ChatMessage::Tool { content, .. } => {
                 scope_retire::block_in(content, Some(&name)).map(str::to_string)
@@ -203,7 +203,7 @@ impl Agent {
         if !self.store_more(id, vec![("summary", block.clone())]) {
             return;
         }
-        let name = self.scope_name(id);
+        let name = self.scope_label(id);
         let stub = scope_eject::stub(&ScopeRef::new(self.scope_agent(), id));
         match &mut self.messages[at] {
             ChatMessage::Tool { content, .. } => *content = content.replacen(&block, &stub, 1),
