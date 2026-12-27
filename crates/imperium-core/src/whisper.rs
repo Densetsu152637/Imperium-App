@@ -245,12 +245,17 @@ pub(crate) async fn install(
     if let Some(id) = &params.model {
         return install_model(state, id, params.approved).await;
     }
+    // Taken before anything is asked of the network, and held until the install ends.
+    let _one = if params.approved {
+        Some(Claim::take(&state, "the speech server".into())?)
+    } else {
+        None
+    };
     let found = offer(&state, latest).await?;
     let mut result = status(Arc::clone(&state)).await?;
     result.available = Some(found.tag.clone());
     result.bytes = Some(found.asset.size);
     if params.approved {
-        let _one = Claim::take(&state, "the speech server".into())?;
         // The archive, and its unpacked copy beside it.
         let need = found.asset.size.saturating_mul(2);
         crate::downloads::require_space(&state, state.data_dir(), need).await?;
@@ -273,12 +278,12 @@ async fn install_model(
         .into_iter()
         .find(|(entry, _)| entry.id == id)
         .ok_or_else(|| invalid(format!("{id} is not a speech model of the catalogue")))?;
-    let listed = listed(&state, &from).await;
     let claim = if approved {
         Some(Claim::take(&state, format!("{}/{}", from.repo, from.file))?)
     } else {
         None
     };
+    let listed = listed(&state, &from).await;
     if approved && !destination(&state, &from).is_file() {
         // `models.download` of the same repository would write the same `.part` file.
         if state.downloads().running(&from.repo) {
@@ -344,6 +349,35 @@ mod tests {
         assert!(Claim::take(&state, "b".into()).is_ok());
         drop(first);
         assert!(Claim::take(&state, "a".into()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_approved_install_of_what_is_already_downloading_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let (_, from) = catalogue()
+            .into_iter()
+            .find(|(entry, _)| entry.id == "whisper-base")
+            .unwrap();
+        let _model = Claim::take(&state, format!("{}/{}", from.repo, from.file)).unwrap();
+        let _server = Claim::take(&state, "the speech server".into()).unwrap();
+        for model in [Some("whisper-base".to_string()), None] {
+            let params = RuntimeWhisperInstallParams {
+                model,
+                approved: true,
+            };
+            let error = install(Arc::clone(&state), params, false)
+                .await
+                .unwrap_err();
+            assert!(
+                error.message.contains("already downloading"),
+                "{}",
+                error.message
+            );
+        }
     }
 
     #[test]
