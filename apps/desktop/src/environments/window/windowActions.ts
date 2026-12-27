@@ -16,7 +16,9 @@ export interface WindowActions {
   addFolder: (typed?: string) => Promise<void>;
   removeFolder: (folder: string) => Promise<void>;
   openWorking: (target: "folder" | "memory") => Promise<void>;
-  remove: () => Promise<void>;
+  /** What deleting the environment would remove and keep. */
+  previewDelete: () => Promise<EnvironmentDeletePreviewResult | null>;
+  remove: (choices: { preview: string; keep: string[]; force: string[] }) => Promise<void>;
   saveEnvironment: () => void;
   saveNow: () => void;
   /** Esc, the backdrop, the X and Cancel: unsaved edits ask first; asking again discards them. */

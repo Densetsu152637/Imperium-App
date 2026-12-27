@@ -19,7 +19,7 @@ export function PlanReviewView({ entry }: { entry: Extract<Entry, { kind: "plan_
       {editing && !entry.answered ? (
         <textarea className="field" aria-label="Edit the plan" rows={12} value={plan} onChange={(event) => setPlan(event.target.value)} />
       ) : (
-        <TranscriptMarkdown text={plan} />
+        <TranscriptMarkdown>{plan}</TranscriptMarkdown>
       )}
       {entry.answered ? (
         <span className="muted">Review closed</span>

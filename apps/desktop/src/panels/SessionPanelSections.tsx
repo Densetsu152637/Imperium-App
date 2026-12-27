@@ -4,7 +4,7 @@ import { Notice, ToolGroup, Tooltip } from "@imperium/ui";
 import { ProgramCard } from "./ProgramCard";
 import type { useFollowScroll } from "../sessions/useFollowScroll";
 import { WaitLine } from "../components/WaitLine";
-import { agentName, authoredPackages, escapeHidden, sessionTitle, type Entry, type groupToolRuns, type describeWait } from "@imperium/client";
+import { agentName, authoredPackages, escapeHidden, sessionTitle, type groupToolRuns, type describeWait } from "@imperium/client";
 import { BudgetSendPrompts } from "./BudgetSendPrompts";
 import { ModelSuggestionCard } from "./ModelSuggestionCard";
 import { StatusBadge } from "./StatusBadge";

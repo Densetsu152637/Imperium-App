@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 
 import type { OwnedItem } from "@imperium/protocol";
 
-import { deleteChoices } from "./OwnedItems";
+import { deleteChoices } from "../src/environments/window/deleteChoices.ts";
 
 const item = (path: string, fate: OwnedItem["fate"]): OwnedItem => ({
   path,
@@ -15,10 +16,10 @@ describe("deleteChoices", () => {
   const items = [item("clean", "removed"), item("dirty", "kept")];
 
   it("keeps what holds work unless the user says otherwise", () => {
-    expect(deleteChoices(items, new Set())).toEqual({ keep: ["dirty"], force: [] });
+    assert.deepEqual(deleteChoices(items, new Set()), { keep: ["dirty"], force: [] });
   });
 
   it("follows the user's changes", () => {
-    expect(deleteChoices(items, new Set(["clean", "dirty"]))).toEqual({ keep: ["clean"], force: ["dirty"] });
+    assert.deepEqual(deleteChoices(items, new Set(["clean", "dirty"])), { keep: ["clean"], force: ["dirty"] });
   });
 });

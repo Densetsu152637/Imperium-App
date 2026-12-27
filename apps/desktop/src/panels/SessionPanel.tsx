@@ -157,7 +157,7 @@ export function SessionPanel(props: SessionPanelProps) {
   });
   const conversation = follow.ref;
 
-  useSessionSearchFocus(session, focusEvent, follow);
+  useSessionSearchFocus(session, entries, focusEvent, follow);
 
   const sum = totals(session.calls);
   const archived = session.summary.archived;
@@ -239,7 +239,7 @@ export function SessionPanel(props: SessionPanelProps) {
 }
 
 function useSessionSearchFocus(
-  session: SessionState, focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
+  session: SessionState, entries: SessionState["entries"], focusEvent: SessionPanelProps["focusEvent"], follow: ReturnType<typeof useFollowScroll>,
 ) {
   const conversation = follow.ref;
   const sessionId = session.summary.session_id;
