@@ -296,7 +296,7 @@ pub enum Resource {
 }
 
 /// One allocation or service transaction. Activities that share it name the same charge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Charge {
     pub id: Name,

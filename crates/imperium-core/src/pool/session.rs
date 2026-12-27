@@ -333,16 +333,6 @@ impl Sessions {
         Ok(true)
     }
 
-    /// Notes that a task is being prepared, so that a cancel that comes before it starts is kept.
-    pub(super) fn prepare(self: &Arc<Self>, peer: &str, task_id: &str) -> Preparing {
-        let key = (peer.to_string(), task_id.to_string());
-        lock(&self.preparing).entry(key.clone()).or_insert(false);
-        Preparing {
-            sessions: Arc::clone(self),
-            key,
-        }
-    }
-
     /// Starts the task in `place`. It and its folders last until it is cancelled or orphaned.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start(

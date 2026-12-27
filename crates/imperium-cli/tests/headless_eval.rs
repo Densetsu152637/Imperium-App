@@ -1916,7 +1916,7 @@ fn launcher() -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
 const SPIN: &str = "for /L %i in (0,0,1) do @rem";
 
 /// `sh` on Unix, `cmd` on Windows: a throwaway command runs in the host's shell.
-fn script<'a>(unix: &'a str, windows: &'a str) -> &'a str {
+fn shell_script<'a>(unix: &'a str, windows: &'a str) -> &'a str {
     if cfg!(windows) { windows } else { unix }
 }
 
@@ -3143,13 +3143,13 @@ async fn sandboxed_commands_run_in_a_copy_that_reaches_the_host_only_with_apply(
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("seed.txt"), "seed").unwrap();
         let (url, seen) = commands_endpoint(&[
-            script("pwd", "cd"),
+            shell_script("pwd", "cd"),
             // `set /p` writes `x` with no newline; `ver` clears the status it leaves.
-            script(
+            shell_script(
                 "python3 -c \"open('a.txt','w').write('x')\"",
                 "(<nul set /p =x>a.txt) & ver >nul",
             ),
-            script("ls", "dir /b"),
+            shell_script("ls", "dir /b"),
         ])
         .await;
         let mut extra = vec!["--json"];
@@ -3343,10 +3343,10 @@ async fn require_holds_a_candidate_that_writes_outside_and_fetches_a_url() {
         )
     };
     let (url, seen) = commands_endpoint(&[
-        script("pwd", "cd"),
+        shell_script("pwd", "cd"),
         &outside,
         &fetch,
-        script(
+        shell_script(
             "printf after > edited.txt && printf new > src/new.txt && rm gone.txt",
             "echo after>edited.txt && echo new>src\\new.txt && del gone.txt",
         ),
@@ -3446,8 +3446,8 @@ async fn a_secret_file_never_reaches_the_copy() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join(".env"), "API_KEY=canary-0451").unwrap();
     let (url, seen) = commands_endpoint(&[
-        script("cat .env", "type .env"),
-        script("python3 -c \"print(open('.env').read())\"", "type .\\.env"),
+        shell_script("cat .env", "type .env"),
+        shell_script("python3 -c \"print(open('.env').read())\"", "type .\\.env"),
     ])
     .await;
     let outcome = daemon
@@ -3512,7 +3512,7 @@ async fn the_run_folder_goes_when_the_client_stops_mid_run() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&[script("pwd", "cd"), script("sleep 60", SPIN)]).await;
+    let (url, seen) = commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let outcome = daemon
         .run(&run_args(
             "Wait.",
@@ -3546,7 +3546,7 @@ async fn the_run_folder_goes_when_the_client_is_killed_mid_command() {
     }
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
-    let (url, seen) = commands_endpoint(&[script("pwd", "cd"), script("sleep 60", SPIN)]).await;
+    let (url, seen) = commands_endpoint(&[shell_script("pwd", "cd"), shell_script("sleep 60", SPIN)]).await;
     let list = run_args("Wait.", workspace.path(), &url, &["--json"]);
     let mut client = daemon.client().await;
     let runner = tokio::spawn(async move {
@@ -3584,8 +3584,8 @@ async fn deadline_stops_a_writer() {
     let daemon = Daemon::start("").await;
     let workspace = tempfile::tempdir().unwrap();
     let (url, seen) = commands_endpoint(&[
-        script("pwd", "cd"),
-        script(
+        shell_script("pwd", "cd"),
+        shell_script(
             "while :; do echo x >> grow.txt; done",
             "for /L %i in (0,0,1) do @echo x>>grow.txt",
         ),

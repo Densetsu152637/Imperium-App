@@ -304,7 +304,7 @@ impl Agent {
             .program
             .has_task()
             .then(|| {
-                let (title, profile) = match (sub, workflow) {
+                let (title, profile) = match (sub, workflow.as_ref()) {
                     (Some(sub), _) => (sub.title.clone(), sub.profile.clone()),
                     (None, Some(run)) => (run.name.clone(), None),
                     (None, None) => return None,

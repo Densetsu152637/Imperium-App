@@ -280,10 +280,6 @@ impl Loop<'_> {
         // From here until the message's turn ends (or is given up on), the message it answers can
         // be told: a message taken off the queue is never out of sight.
         shared.controls.set_turn_message(Some(message_id.clone()));
-        if shared.controls.take_withdrawn(&message_id) {
-            shared.controls.set_turn_message(None);
-            return Ok(());
-        }
         root.set_turn_author(user_typed);
         let user_waits = shared
             .inboxes
@@ -489,7 +485,9 @@ impl Loop<'_> {
                 Err(()) => return Fit::Stop,
             };
             match settled {
-                Ok(Some(fit)) if fit.compaction.is_some() => self.save(root, true),
+                Ok(Some(fit)) if fit.compaction.is_some() => {
+                    self.save(root, true);
+                }
                 Ok(_) => {}
                 // The steps that need no model, which the turn takes before its first request,
                 // may still fit it; the check before the message is added says if they cannot.
@@ -516,7 +514,9 @@ impl Loop<'_> {
                 Err(()) => return Fit::Stop,
             };
             match fitted {
-                Ok(fit) if fit.compaction.is_some() => self.save(root, true),
+                Ok(fit) if fit.compaction.is_some() => {
+                    self.save(root, true);
+                }
                 Ok(_) => {}
                 Err(error) => shared.emitter.emit(
                     ROOT_AGENT,

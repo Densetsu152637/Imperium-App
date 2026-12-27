@@ -10,7 +10,7 @@ use imperium_lsp::exec_files;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::state::protect::LANG_APPROVALS_FILE as FILE;
+pub(crate) use crate::state::protect::LANG_APPROVALS_FILE as FILE;
 /// A larger build file is compared by its size alone.
 const MAX_HASHED: u64 = 4 * 1024 * 1024;
 
@@ -81,9 +81,18 @@ fn read<T>(data: &Path, root: &Path, work: impl FnOnce(&Project) -> T) -> Result
 /// The SHA-256 of the whole file, read in pieces.
 fn digest(path: &Path) -> String {
     let mut sha = Sha256::new();
-    let hashed = std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut sha));
+    let hashed = std::fs::File::open(path).and_then(|mut file| {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = std::io::Read::read(&mut file, &mut buffer)?;
+            if read == 0 {
+                return Ok(());
+            }
+            sha.update(&buffer[..read]);
+        }
+    });
     match hashed {
-        Ok(_) => sha
+        Ok(()) => sha
             .finalize()
             .iter()
             .map(|byte| format!("{byte:02x}"))

@@ -1892,7 +1892,7 @@ impl Connection {
             == Some(imperium_protocol::methods::WORKFLOW_SESSION_KIND)
             && !self.state.workflow_is_live(&params.session_id)
         {
-            return Err(ErrorObject::invalid_params(
+            return Err(invalid_params(
                 "this workflow run is over and takes no further message; resume it or start a new run",
             ));
         }

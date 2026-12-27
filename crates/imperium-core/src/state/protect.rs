@@ -376,7 +376,10 @@ mod tests {
             .expect("the default settings");
         protect_extension_dirs(&paths, &settings);
         assert!(imperium_policy::permissions::refused_write(
-            &paths.data_dir().join(crate::lang::APPROVALS_FILE)
+            &paths
+                .data_dir()
+                .join(crate::lang::APPROVALS_FILE)
+                .to_string_lossy()
         ));
         let note = paths.data_dir().join(AGENT_NOTES_DIR).join("a1.json");
         assert!(imperium_policy::permissions::refused_write(

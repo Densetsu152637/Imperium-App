@@ -20,7 +20,7 @@ use imperium_protocol::methods::{EnvironmentUpdateParams, UNSORTED_ENVIRONMENT};
 use imperium_protocol::permissions as wire;
 
 use crate::state::DaemonState;
-use imperium_protocol::session::PermissionMode;
+use imperium_api::PermissionMode;
 
 /// The rules sessions hold, kept current as the user changes them.
 #[derive(Debug, Default)]

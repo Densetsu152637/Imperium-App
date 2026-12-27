@@ -1688,7 +1688,7 @@ mod tests {
                 "run_command",
                 &imperium_policy::permissions::Target::Command("rm x".into()),
             ),
-            Some(imperium_protocol::permissions::RuleAction::Deny),
+            Some(imperium_api::RuleAction::Deny),
         );
     }
 

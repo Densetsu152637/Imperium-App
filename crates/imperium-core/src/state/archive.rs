@@ -190,6 +190,7 @@ impl DaemonState {
                 Some(name) if name != "native" => imperium_protocol::methods::SessionMode::Code,
                 _ => imperium_protocol::methods::SessionMode::Chat,
             }),
+            further_by_mode_only: self.further_by_mode_only(id).then_some(true),
             reaches_further: self.session_reaches_further(id)
                 || meta["started_by"].is_object()
                 || meta["environment_id"]
@@ -838,12 +839,26 @@ impl DaemonState {
     /// person (`accept_edits`, `auto`, `full`). Starting or steering a turn in it is the user's own
     /// call ([`crate::rpc`]'s widening gate).
     pub(crate) fn session_reaches_further(&self, id: &str) -> bool {
+        self.runs_without_asking(id) || self.reaches_further_beyond_mode(id)
+    }
+
+    /// Whether the session reaches further than a plain one by its permission mode alone, which
+    /// a paired phone that may send is still let into: the phone is the user.
+    pub(crate) fn further_by_mode_only(&self, id: &str) -> bool {
+        self.runs_without_asking(id) && !self.reaches_further_beyond_mode(id)
+    }
+
+    fn runs_without_asking(&self, id: &str) -> bool {
+        use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
+        self.session(id)
+            .is_some_and(|session| matches!(session.permission_mode(), AcceptEdits | Auto | Full))
+    }
+
+    fn reaches_further_beyond_mode(&self, id: &str) -> bool {
         let placement = self.placement(id);
-        self.session(id).is_some_and(|session| {
-            use imperium_api::PermissionMode::{AcceptEdits, Auto, Full};
-            session.has_permission_envelope()
-                || matches!(session.permission_mode(), AcceptEdits | Auto | Full)
-        }) || placement.persistent
+        self.session(id)
+            .is_some_and(|session| session.has_permission_envelope())
+            || placement.persistent
             // A scheduled run's session is answered and steered by the person alone.
             || placement.marks.schedule.is_some()
             || placement.project_agent

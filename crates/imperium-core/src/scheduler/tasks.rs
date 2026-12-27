@@ -570,7 +570,6 @@ impl Drop for SpendingEntry<'_> {
 struct AgentTurn {
     session: Arc<imperium_engine::Session>,
     message_id: String,
-    armed: bool,
 }
 
 impl AgentTurn {
@@ -650,7 +649,6 @@ async fn deliver_to_agent(
     }
     if held {
         // It runs when the agent is resumed, under the same hold.
-        turn.armed = false;
         return Outcome {
             delivery: Some(RunOutcome::Held),
             ..Outcome::new("completed", "held for the stopped agent".into())

@@ -276,12 +276,12 @@ fn a_resumed_conversation_is_taken_without_instructions_of_its_own() {
 #[test]
 fn a_cancel_that_comes_while_a_task_is_prepared_is_kept() {
     let sessions = Arc::new(Sessions::default());
-    let preparing = sessions.prepare("peer", "task");
+    let preparing = sessions.prepare("peer", "task", 1);
     sessions.cancel("peer", "task");
     assert!(
         lock(&sessions.preparing)
             .values()
-            .all(|cancelled| *cancelled)
+            .all(|state| state.cancelled.load(Ordering::SeqCst))
     );
     drop(preparing);
     assert!(lock(&sessions.preparing).is_empty());

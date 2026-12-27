@@ -444,7 +444,7 @@ impl Pool {
         // Marked before it is listed: it never counts as local, not even for a moment.
         #[cfg(feature = "pool-relay")]
         if relayed {
-            lock(&self.relay.channels).insert(number);
+            self.mark_relayed(number);
         }
         #[cfg(not(feature = "pool-relay"))]
         let _ = relayed;

@@ -2444,11 +2444,6 @@ impl DaemonState {
         Ok((session, events))
     }
 
-    /// Whether `worktrees.mode` is off.
-    pub(crate) fn worktrees_off(&self) -> bool {
-        self.worktree_settings().worktrees.mode == imperium_config::WorktreeMode::Off
-    }
-
     /// Starts a session in an environment: its first folder is the working directory and every
     /// folder is open to the session's tools.
     pub fn create_in_environment(

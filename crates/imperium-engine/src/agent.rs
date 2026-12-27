@@ -58,7 +58,7 @@ mod lean;
 mod left_out;
 mod marks;
 pub(crate) use left_out::GateRecord;
-mod memory;
+pub(crate) mod memory;
 mod move_check;
 mod notes;
 mod parallel;

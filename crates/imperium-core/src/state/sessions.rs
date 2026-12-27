@@ -1052,6 +1052,7 @@ impl DaemonState {
                 .is_capped()
                 .then_some(true),
             created_at: created_at(&self.journal_path(session.id())),
+            further_by_mode_only: self.further_by_mode_only(session.id()).then_some(true),
             reaches_further: self.session_reaches_further(session.id()),
             harness: Some(harness.clone()),
             mode: Some(harness.mode()),

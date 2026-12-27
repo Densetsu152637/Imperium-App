@@ -70,6 +70,8 @@ pub(crate) struct Limits {
     /// All entries of one bundle together, before compression, checkpoint packs included: the
     /// importer holds a bundle to it.
     bundle_bytes: u64,
+    /// The most a reader takes from a bundle that holds a pack; what the writer keeps to.
+    pack_bundle_bytes: u64,
     bundle_entries: usize,
     /// An entry's size over its compressed size. A reader refuses more, as a ZIP bomb.
     ratio: u64,
@@ -82,6 +84,7 @@ pub(crate) struct Limits {
 
 const LIMITS: Limits = Limits {
     bundle_bytes: 256 * 1024 * 1024,
+    pack_bundle_bytes: 256 * 1024 * 1024,
     bundle_entries: 10_000,
     ratio: 100,
     folder_bytes: 4 * 1024 * 1024 * 1024,

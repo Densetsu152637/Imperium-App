@@ -922,7 +922,7 @@ impl Scheduler {
                 };
                 let admitted = self.admit(daemon, ask).await;
                 self.switch_off_spent(daemon, &launch);
-                let _admitted = match admitted {
+                let admitted = match admitted {
                     Ok(admitted) => admitted,
                     Err(reason) => {
                         return Outcome {

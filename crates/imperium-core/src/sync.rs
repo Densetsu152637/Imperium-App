@@ -858,7 +858,8 @@ api_key = { secret = "openrouter-api-key" }
 
     #[test]
     fn an_imported_rule_reaches_a_running_session_and_undo_takes_it_back() {
-        use imperium_policy::permissions::{RuleAction, Target};
+        use imperium_api::RuleAction;
+        use imperium_policy::permissions::Target;
         let home = tempfile::tempdir().unwrap();
         let state = daemon(home.path(), "");
         let session = state.permissions().for_session(None);

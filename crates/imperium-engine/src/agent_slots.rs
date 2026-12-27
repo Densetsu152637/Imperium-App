@@ -14,14 +14,14 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 /// The step a subagent shows while every place of its level is taken.
 pub(crate) const WAITING: &str = "waiting for an agent slot";
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub(crate) struct AgentSlots {
     /// 0 is no cap. Set once, when the session is made.
     cap: AtomicU32,
     state: Mutex<State>,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct State {
     levels: HashMap<usize, Arc<Semaphore>>,
     /// The least level of an agent that another agent resumed.
@@ -29,6 +29,7 @@ struct State {
     queued: HashMap<String, Queued>,
 }
 
+#[derive(Debug)]
 struct Queued {
     /// The agents above it.
     above: Vec<String>,

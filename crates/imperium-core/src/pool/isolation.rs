@@ -339,7 +339,7 @@ impl Commands for Contained {
             // The values travel in the client's environment; the command line has the names.
             let names: Vec<&str> = grants.iter().map(|(name, _)| name.as_str()).collect();
             let mut client = tokio::process::Command::new(&self.runtime);
-            client
+            let output = client
                 .args(container_args(
                     &self.image,
                     &self.name,
@@ -426,16 +426,20 @@ mod tests {
         let script = if cfg!(windows) {
             "for /l %i in (1,1,20000) do @echo 0123456789abcdef"
         } else {
-            "head -c 400000 /dev/zero; head -c 400000 /dev/zero >&2"
+            "head -c 5000000 /dev/zero; head -c 5000000 /dev/zero >&2"
         };
         let mut command = tokio::process::Command::new(program);
         command
             .args([flag, script])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let (status, out, err) = bounded_output(&mut command).await.unwrap();
+        let mut child = command.spawn().unwrap();
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let (out, err) = tokio::join!(bounded(out), bounded(err));
+        let (out, err) = (out.unwrap(), err.unwrap());
+        let status = child.wait().await.unwrap();
         assert!(status.success());
-        assert!(out.len() as u64 <= KEPT_OUTPUT && err.len() as u64 <= KEPT_OUTPUT);
+        assert!(out.len() as u64 <= RUN_OUTPUT && err.len() as u64 <= RUN_OUTPUT);
         assert!(!out.is_empty());
     }
 }

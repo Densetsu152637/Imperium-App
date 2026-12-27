@@ -1165,3 +1165,29 @@ async fn a_session_that_runs_without_asking_is_steered_by_the_user_alone() {
         assert_refused(&refused, method);
     }
 }
+
+#[tokio::test]
+async fn a_paired_phone_that_may_send_keeps_sending_in_a_mode_that_does_not_ask() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let session = new_session(&mut mine, folder.path()).await;
+    let send = json!({"session_id": session, "text": "go on"});
+    for mode in ["accept_edits", "auto", "full"] {
+        call(
+            &mut mine,
+            "session.control",
+            json!({"session_id": session, "action": "set_permission_mode", "permission_mode": mode}),
+        )
+        .await
+        .expect("the user chooses the mode");
+        let mut phone = handshaken(Connection::restricted(
+            Arc::clone(&daemon.state),
+            vec![Handshake::NAME, "session.send"],
+        ));
+        let sent = call(&mut phone, "session.send", send.clone()).await;
+        assert_admitted(&sent, &format!("a paired phone in {mode}"));
+        let refused = call(&mut other(&daemon), "session.send", send.clone()).await;
+        assert_refused(&refused, &format!("a token holder in {mode}"));
+    }
+}
