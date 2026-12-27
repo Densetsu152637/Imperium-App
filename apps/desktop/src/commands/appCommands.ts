@@ -43,7 +43,7 @@ export type AppCommandContext = {
   /** Every session, with its title and environment's name. */
   sessions: { id: string; title: string; environment: string | null; archived: boolean; pinned: boolean }[];
   /** The open session, if any. */
-  current: { id: string; title: string; model: string | null; archived: boolean; pinned: boolean } | null;
+  current: { id: string; title: string; model: string | null; archived: boolean; imported?: boolean; pinned: boolean } | null;
   environments: EnvironmentInfo[];
   models: ModelRow[];
   localModels: LocalModelRow[];
@@ -158,15 +158,18 @@ export function appCommands(app: AppCommandContext): Command[] {
         run: () => app.compact(id),
       });
     }
-    add({
-      id: current.archived ? "session.unarchive" : "session.archive",
-      group: "actions",
-      title: current.archived ? "Unarchive session" : "Archive session",
-      subtitle: current.title,
-      keywords: current.archived ? ["restore", "resume"] : ["hide", "close"],
-      icon: current.archived ? ArchiveRestore : Archive,
-      run: () => app.setArchived(id, !current.archived),
-    });
+    // An imported session is read-only for good.
+    if (!current.imported) {
+      add({
+        id: current.archived ? "session.unarchive" : "session.archive",
+        group: "actions",
+        title: current.archived ? "Unarchive session" : "Archive session",
+        subtitle: current.title,
+        keywords: current.archived ? ["restore", "resume"] : ["hide", "close"],
+        icon: current.archived ? ArchiveRestore : Archive,
+        run: () => app.setArchived(id, !current.archived),
+      });
+    }
     add({
       id: current.pinned ? "session.unpin" : "session.pin",
       group: "actions",

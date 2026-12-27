@@ -13,6 +13,7 @@ Steps
 | 3 | Rename in place | Menu -> Rename (or double-click the title), type, Enter | Field "Session title" edits; Enter keeps; Esc/Escape keeps the old title; a persistent agent's session cannot be renamed by double-click |
 | 4 | Pin | Menu -> Pin | Row gets a "Pinned" marker and moves to the pinned area; Unpin reverses |
 | 5 | Archive | Menu -> Archive | Row moves to the collapsed "Archived" group at the bottom (list "Archived sessions"); opening it shows "This session is archived: it is not running and keeps its history. Unarchive it to continue." with an Unarchive button; composer hidden |
+| 5a | Open an imported session (`imperium session import <file>`) | Row in "Archived"; row menu and palette | No Unarchive, Pin, Move or Archive; the note says "Imported, unsigned: who made this session cannot be checked. It is read-only."; no composer; open permission requests and questions are not shown; search does not find it unless imported with `--searchable` |
 | 6 | Search | Type in the search box (aria "Search sessions") above the list: "retry budget" | After a short delay "Searching..." then rows per match with excerpts and matched words marked; archived hits are flagged "Archived"; "Clear search" button resets |
 | 7 | Open a hit | Click a result | The session opens scrolled to the matching event |
 | 8 | Export | Menu -> Export as Markdown / JSON | A file/save dialog or download; file contains the transcript; a notice says where it went |
