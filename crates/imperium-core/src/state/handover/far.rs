@@ -892,4 +892,23 @@ mod tests {
             State::Far(Far::Tombstone(Ended::NeverActivated))
         );
     }
+
+    #[test]
+    fn a_close_agrees_to_the_whole_of_a_cut_list() {
+        let (home, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let state = daemon(home.path());
+        state
+            .put_handover("s1", &record(Far::Frozen), "frozen")
+            .unwrap();
+        std::fs::create_dir_all(state.data_dir().join("sessions")).unwrap();
+        let meta = serde_json::json!({ "own_folder": true, "project_dir": folder.path() });
+        std::fs::write(state.meta_path("s1"), meta.to_string()).unwrap();
+        for index in 0..=MOST_LISTED {
+            std::fs::write(folder.path().join(index.to_string()), b"").unwrap();
+        }
+        let mut shown = state.far_unreturned("s1").unwrap().unreturned;
+        assert_eq!(shown.pop().as_deref(), Some(NOT_ALL));
+        let cut = list_sha256(&shown);
+        assert!(state.far_close("s1", Epoch(2), Some(&cut)).is_err());
+    }
 }
