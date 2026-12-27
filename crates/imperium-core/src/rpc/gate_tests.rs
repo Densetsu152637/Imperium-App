@@ -459,6 +459,39 @@ async fn destructive_environment_calls_are_the_users() {
 }
 
 #[tokio::test]
+async fn pausing_an_agent_is_open_and_resuming_it_is_the_users() {
+    let daemon = daemon();
+    let folder = tempfile::tempdir().unwrap();
+    let mut mine = user(&daemon);
+    let id = new_environment(&mut mine, folder.path()).await;
+    let agent = call(
+        &mut mine,
+        "environments.agent_create",
+        json!({"environment_id": id, "name": "Helper"}),
+    )
+    .await
+    .expect("the user adds an agent");
+    let which = json!({"environment_id": id, "agent_id": agent["id"]});
+
+    call(
+        &mut other(&daemon),
+        "environments.agent_pause",
+        which.clone(),
+    )
+    .await
+    .expect("pausing only takes rights away");
+    for method in [
+        "environments.agent_resume",
+        "environments.agent_restart",
+        "environments.agent_fresh_conversation",
+        "environments.agent_restore",
+    ] {
+        let refused = call(&mut other(&daemon), method, which.clone()).await;
+        assert_refused(&refused, method);
+    }
+}
+
+#[tokio::test]
 async fn archiving_rewinding_files_and_rejecting_a_hunk_are_the_users() {
     let daemon = daemon();
     let project = tempfile::tempdir().unwrap();

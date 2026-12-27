@@ -1220,6 +1220,10 @@ impl DaemonState {
                 daemon: self.me.clone(),
                 agent_id: agent_id.clone(),
             }));
+            tools.push(Arc::new(crate::agent_store::notes::NotesTool::new(
+                self.me.clone(),
+                agent_id.clone(),
+            )));
         }
         if self.suggestions.enabled() {
             tools.push(Arc::new(SuggestTool {

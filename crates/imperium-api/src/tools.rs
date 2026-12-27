@@ -350,6 +350,16 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
         false
     }
 
+    /// Text the provider adds to every request of the root agent, rebuilt for each one and
+    /// never kept in the conversation, with the data labels the conversation then holds.
+    fn framed_context(&self) -> Option<(String, u32)> {
+        None
+    }
+
+    /// Told before the root agent's tool calls run: whether outside text has entered the
+    /// conversation, and the labels it holds.
+    fn turn_state(&self, _tainted: bool, _labels: u32) {}
+
     /// Instructions added to the system prompt while the tools are offered.
     fn instructions(&self) -> Option<&str> {
         None
