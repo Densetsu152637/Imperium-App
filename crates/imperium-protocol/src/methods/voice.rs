@@ -256,6 +256,17 @@ pub const VOICE_AUDIO: &str = "voice.audio";
 #[ts(export)]
 pub struct VoiceAudio {
     pub speak_id: String,
+    /// With `text`: the voice, and rate and pitch in percent, a personality's profile asks of the
+    /// client's own voices. Absent keeps the client's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rate_percent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pitch_percent: Option<u32>,
     #[ts(type = "number")]
     #[serde(default)]
     pub seq: u64,

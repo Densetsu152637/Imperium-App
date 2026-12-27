@@ -1,0 +1,22 @@
+archetype = "synthetic-ai"
+rate = 1.05
+timbre = "bright"
+
+[base.kokoro]
+voice = "am_michael"
+
+[[fx]]
+stage = "highpass"
+cutoff_hz = 180.0
+
+[[fx]]
+stage = "ring_mod"
+freq_hz = 60.0
+wet = 0.15
+
+[[fx]]
+stage = "chorus"
+delay_ms = 7.0
+depth_ms = 0.5
+rate_hz = 0.3
+wet = 0.25

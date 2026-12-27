@@ -1,0 +1,6 @@
+archetype = "sage"
+rate = 1.15
+timbre = "neutral"
+
+[base.kokoro]
+voice = "bm_daniel"

@@ -35,13 +35,15 @@ pub trait SpeechGenerator: Send + Sync + fmt::Debug {
         text: &'a str,
         voice: &'a str,
     ) -> SpeechFuture<'a>;
-    /// Speech as MP3 bytes at `speed`, for `voice.speak`. Only a speech service offers it.
+    /// Speech as MP3 bytes at `speed` (WAV with `wav`), for `voice.speak`. Only a speech service
+    /// offers it.
     fn speak_mp3<'a>(
         &'a self,
         _http: &'a reqwest::Client,
         _text: &'a str,
         _voice: &'a str,
         _speed: f64,
+        _wav: bool,
     ) -> Mp3Future<'a> {
         Box::pin(async { Err(MediaError::NotConfigured("speech")) })
     }
@@ -102,8 +104,10 @@ impl SpeechGenerator for OpenAiSpeech {
         text: &'a str,
         voice: &'a str,
         speed: f64,
+        wav: bool,
     ) -> Mp3Future<'a> {
         Box::pin(async move {
+            let format = if wav { "wav" } else { "mp3" };
             let service = &self.service;
             let response = authorized(
                 http.post(format!("{}/audio/speech", service.base_url)),
@@ -111,7 +115,7 @@ impl SpeechGenerator for OpenAiSpeech {
             )
             .json(&json!({
                 "model": service.model, "input": text, "speed": speed,
-                "voice": voice, "response_format": "mp3",
+                "voice": voice, "response_format": format,
             }))
             .timeout(TIMEOUT)
             .send()

@@ -4,7 +4,7 @@
 import type { VoiceAudio } from "@imperium/protocol";
 import { registerPlayback } from "./capture.ts";
 
-type Utterance = { voice: unknown; rate: number; onend: (() => void) | null; onerror: (() => void) | null };
+type Utterance = { voice: unknown; rate: number; pitch?: number; onend: (() => void) | null; onerror: (() => void) | null };
 
 /** A Web Audio output; tests give one with a fake clock. */
 export type AudioOutput = {
@@ -104,7 +104,7 @@ export class Speaker {
     if (chunk.speak_id !== this.speakId) return;
     const generation = this.generation;
     if (chunk.audio) this.clip(chunk.audio, generation);
-    else if (chunk.text && this.env.synthesis) this.say(chunk.text, this.env.synthesis, generation);
+    else if (chunk.text && this.env.synthesis) this.say(chunk, chunk.text, this.env.synthesis, generation);
     if (chunk.error) this.failure = chunk.error;
     if (chunk.done) this.finished = true;
     this.settle();
@@ -157,7 +157,8 @@ export class Speaker {
     });
   }
 
-  private say(text: string, synthesis: NonNullable<SpeechEnv["synthesis"]>, generation: number): void {
+  /** A personality's voice profile, sent with the sentence, wins over the settings. */
+  private say(chunk: VoiceAudio, text: string, synthesis: NonNullable<SpeechEnv["synthesis"]>, generation: number): void {
     const ended = () => {
       if (generation !== this.generation) return;
       this.busy = false;
@@ -166,8 +167,10 @@ export class Speaker {
     };
     this.queue.push(() => {
       const utterance = this.env.utterance(text);
-      utterance.voice = synthesis.getVoices().find((voice) => voice.name === this.voice) ?? null;
-      utterance.rate = this.rate;
+      const named = (name: string | undefined) => synthesis.getVoices().find((voice) => voice.name === name);
+      utterance.voice = named(chunk.voice) ?? named(this.voice) ?? null;
+      utterance.rate = chunk.rate_percent ? chunk.rate_percent / 100 : this.rate;
+      if (chunk.pitch_percent) utterance.pitch = chunk.pitch_percent / 100;
       utterance.onend = ended;
       utterance.onerror = ended;
       synthesis.speak(utterance as never);

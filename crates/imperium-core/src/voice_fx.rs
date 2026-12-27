@@ -101,9 +101,7 @@ impl Stage {
                 within("bits", f64::from(bits), 4.0, 16.0)?;
                 within("downsample", f64::from(downsample), 1.0, 8.0)
             }
-            Stage::VocoderLight { carrier_hz, .. } => {
-                within("carrier_hz", carrier_hz, 50.0, 400.0)
-            }
+            Stage::VocoderLight { carrier_hz, .. } => within("carrier_hz", carrier_hz, 50.0, 400.0),
             Stage::ReverbSmall { decay, .. } => within("decay", decay, 0.1, 0.8),
         }
     }
