@@ -52,6 +52,7 @@ import { QueueView } from "./QueueView";
 import { FinishedTasks } from "./FinishedTasks";
 import { PlanView } from "./SessionEntries";
 import { HarnessInspector } from "./HarnessInspector";
+import { HandoverControls } from "./HandoverControls";
 import { LabelledBanner } from "./LabelledBanner";
 import { SessionHeader, SessionNotices, SessionNotes, SessionTranscript } from "./SessionPanelSections";
 import { SessionDrawer, SessionFooter, type SessionDrawerName } from "./SessionPanelControls";
@@ -220,6 +221,10 @@ export function SessionPanel(props: SessionPanelProps) {
 
       {client && session.summary.harness && session.summary.harness.name !== "native" && (
         <HarnessInspector key={`harness-${sessionId}`} sessionId={sessionId} harness={session.summary.harness.name} client={client} />
+      )}
+
+      {client && client.daemon?.server !== true && !archived && !session.summary.imported_from && (
+        <HandoverControls key={`handover-${sessionId}`} sessionId={sessionId} away={session.summary.away ?? null} />
       )}
 
       {session.plan && <PlanView plan={session.plan} />}

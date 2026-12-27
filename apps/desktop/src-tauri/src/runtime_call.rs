@@ -37,6 +37,8 @@
 //!   `session.compare`, `session.merge`, `session.queue`), confirming a commit or a pull request the rules do not
 //!   already allow (`session.review_commit`, `session.review_pull_request` with `confirmed`), and the
 //!   triggers that run agents' work (`initiative.start`, `schedules.run`, `projects.message`);
+//! - handing a session to another of the user's computers and back (the `handover.*` calls the
+//!   user makes; never the calls between the two daemons);
 //! - sharing a session (`session.bundle`), importing one (`session.import`) and forking an
 //!   imported one (`session.branch`);
 //! - moving a session to another project (`session.move`), whose folders and rules it then has;
@@ -74,7 +76,14 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 106] = [
+const METHODS: [&str; 113] = [
+    "handover.preview",
+    "handover.start",
+    "handover.status",
+    "handover.bring_back",
+    "handover.close",
+    "handover.branch_here",
+    "handover.decide",
     "voice.consent_grant",
     "voice.consent_revoke",
     "runtime.install",
@@ -202,6 +211,10 @@ fn limit(method: &str, params: &Value) -> Duration {
             "session.review_commit"
                 | "session.review_pull_request"
                 | "session.rewind"
+                | "handover.preview"
+                | "handover.start"
+                | "handover.bring_back"
+                | "handover.close"
                 | "mods.install"
                 | "plugins.marketplace_add"
                 | "plugins.update"
@@ -346,6 +359,21 @@ pub(crate) fn attached_to_local(attached: &str, local: &str) -> Result<(), Strin
     } else {
         Err("this window is attached to another imperium-core than the one on this computer's              local socket, and the app makes these calls only to its own: nothing was sent.              Make the change on the computer that daemon runs on"
             .into())
+    }
+}
+
+#[cfg(test)]
+mod handover_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_users_hand_over_calls_are_made() {
+        for method in ["handover.preview", "handover.start", "handover.bring_back"] {
+            assert!(allowed(method, &Value::Null), "{method}");
+        }
+        for method in ["handover.put", "handover.activate", "handover.release"] {
+            assert!(!allowed(method, &Value::Null), "{method}");
+        }
     }
 }
 
