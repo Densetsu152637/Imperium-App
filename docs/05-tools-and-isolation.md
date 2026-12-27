@@ -3567,3 +3567,23 @@ listener ([02](02-architecture.md#remote-tls-listener)) is reached directly, wit
   still send remote subagents to hosted endpoints or to local-machine models when the user
   allows cross-host routing.
 - Model folders, runtimes, and isolation tiers on a host are configured on that host.
+
+## Pool sessions on the computer that takes them
+
+A paired computer may start a read-only task here (`pool.session_start`). The snapshot is checked
+out into a run folder of its own and a model loop runs on this computer's local models with three
+tools: `read_file`, `list_files` and `run_command`. It is not a daemon session, so none of this
+computer's settings, permission rules, hooks, MCP servers or plugins, and none of the project's
+own configuration, is loaded. Writers, secrets and resumed conversations are refused.
+
+- Commands run in the throwaway sandbox on Linux and in a container on Windows and macOS (the
+  `isolation.container_image` must already be there; nothing is pulled), with no network. The OS
+  tier is never used. Without either, the task is refused with the reason; `pool.infer` still works.
+- Every command is asked of the computer that sent the task; its answer names the call by the
+  SHA-256 of `{tool, arguments}`.
+- File tools resolve links first and refuse anything outside the folder.
+- Without a heartbeat for `pool.worker.lease_s`, nothing starts, a running command is stopped and
+  a waiting request is withdrawn. Sending the start again with the same epoch re-attaches. After
+  `pool.worker.orphan_s` the task and its folders are deleted.
+- The sandbox still shows the system folders (`/usr`, `/etc`) read-only; it shows nothing of the
+  user's home, the daemon's data or the snapshot cache.

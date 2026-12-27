@@ -18,6 +18,7 @@
 //! and keeps what those report ([`presence`]). Nothing goes past the local network ([`is_lan`]).
 
 mod activity;
+mod approvals;
 mod audit;
 mod availability;
 mod cache;
@@ -25,12 +26,15 @@ mod channel;
 mod client;
 mod desk;
 mod infer;
+mod isolation;
+mod lease;
 mod listener;
 mod pairing;
 mod peers;
 mod placement;
 mod presence;
 mod requests;
+mod session;
 mod snapshot;
 mod worker;
 
@@ -193,6 +197,8 @@ pub struct Pool {
     /// When the addresses that computers reported were last written, and whether they are due.
     address_saves: Mutex<AddressSaves>,
     worker: worker::Worker,
+    /// The sessions it runs for the computers that send it work.
+    sessions: Arc<session::Sessions>,
 }
 
 /// The pool of each daemon in this process: one, outside tests.
@@ -214,6 +220,8 @@ pub fn of(daemon: &Arc<DaemonState>) -> Result<Arc<Pool>, PoolError> {
 
 impl Pool {
     fn load(dir: PathBuf, owner: Weak<DaemonState>) -> Result<Self, PoolError> {
+        // Snapshot git folders of tasks a stopped daemon left behind.
+        let _ = std::fs::remove_dir_all(dir.join("git"));
         Ok(Pool {
             owner,
             peers: Peers::load(dir.join("peers.json"))?,
@@ -225,6 +233,7 @@ impl Pool {
             channels: Mutex::new(Vec::new()),
             last_number: Mutex::new(0),
             worker: worker::Worker::default(),
+            sessions: Arc::default(),
             seen: Mutex::new(HashMap::new()),
             reaching: Mutex::new(HashSet::new()),
             address_saves: Mutex::new(AddressSaves::default()),
@@ -310,6 +319,7 @@ impl Pool {
         for answer in answers {
             told += usize::from(answer.await.unwrap_or(false));
         }
+        self.sessions.forget(id);
         for right in &lost {
             let about = about(&peer, *right);
             self.audit.record(Event::Revoked, Some(about), None);
@@ -325,6 +335,7 @@ impl Pool {
     fn revoked_by_peer(&self, peer: &Peer, right: PoolRight) -> bool {
         let (lost, saved) = self.peers.clear(&peer.id, Some(right));
         if lost.is_some() {
+            self.sessions.forget(&peer.id);
             self.audit
                 .record(Event::RevokedByPeer, Some(about(peer, right)), None);
         }

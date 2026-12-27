@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use imperium_protocol::jsonrpc::{ErrorObject, Notification, Request, RequestId, Response, codes};
 use imperium_protocol::methods::{
-    PoolRequest, PoolUnavailable, PoolWorkerGpu, PoolWorkerLoad, PoolWorkerReport,
+    PoolRequest, PoolSessionStart, PoolUnavailable, PoolWorkerGpu, PoolWorkerLoad, PoolWorkerReport,
 };
 use imperium_protocol::{PROTOCOL_VERSION, ProtocolVersion};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,11 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
-use super::infer::{self, Calls, DaemonRunner};
-use super::{Pool, availability, cache, pairing};
+use super::infer::{self, Calls, DaemonRunner, ToSession};
+use super::lease::Lease;
+use super::requests::REPLY;
+use super::session::{self, Attach, Place};
+use super::{Pool, approvals, availability, cache, isolation, pairing};
 use crate::DaemonState;
 use crate::remote_tls::gate::Slot;
 
@@ -90,6 +93,125 @@ fn snapshot_files(daemon: Weak<DaemonState>, pool: Arc<Pool>, peer: String) -> i
     })
 }
 
+/// The pool sessions of the paired computer `peer`. They are held by the pool, not by the
+/// channel, so a re-attach finds them.
+fn sessions_of(
+    daemon: Weak<DaemonState>,
+    pool: Arc<Pool>,
+    peer: String,
+    slots: Arc<Semaphore>,
+) -> infer::Sessions {
+    Arc::new(move |message| match message {
+        ToSession::Decide(decision) => {
+            if let Ok(decision) = serde_json::from_value::<approvals::Decision>(decision) {
+                pool.sessions.decide(&peer, &decision);
+            }
+        }
+        ToSession::Request {
+            id,
+            request: PoolRequest::SessionStart(start),
+            out,
+            heard,
+        } => {
+            let attach = Attach { id, out, heard };
+            let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
+            let (peer, slots) = (peer.clone(), Arc::clone(&slots));
+            tokio::spawn(async move {
+                let out = attach.out.clone();
+                if let Err(error) = begin(daemon, pool, peer, slots, start, attach).await {
+                    let _ = out.send(json!({REPLY: {"id": id, "error": error}}));
+                }
+            });
+        }
+        ToSession::Request {
+            id,
+            request: PoolRequest::SessionCancel(task),
+            out,
+            ..
+        } => {
+            pool.sessions.cancel(&peer, &task.task_id);
+            let _ = out.send(json!({REPLY: {"id": id, "result": {}}}));
+        }
+        ToSession::Request {
+            request: PoolRequest::Forget(_),
+            ..
+        } => pool.sessions.forget(&peer),
+        ToSession::Request { .. } => {}
+    })
+}
+
+/// Attaches to the task, or prepares its folder and starts it.
+async fn begin(
+    daemon: Weak<DaemonState>,
+    pool: Arc<Pool>,
+    peer: String,
+    slots: Arc<Semaphore>,
+    start: PoolSessionStart,
+    attach: Attach,
+) -> Result<(), String> {
+    session::check(&start)?;
+    if pool.sessions.reattach(&peer, &start, &attach)? {
+        return Ok(());
+    }
+    let weak = daemon;
+    let daemon = weak.upgrade().ok_or("this computer is stopping")?;
+    if let Some(reason) = availability::unavailable(&daemon, &pool.worker) {
+        return Err(words(reason).to_string());
+    }
+    let offered = infer::offered(&daemon);
+    let model = match &start.model {
+        Some(model) if offered.contains(model) => model.clone(),
+        Some(_) => return Err("this computer does not offer that model".into()),
+        None => offered
+            .first()
+            .cloned()
+            .ok_or("this computer offers no model")?,
+    };
+    let settings = daemon.settings();
+    let worker = &settings.pool.worker;
+    let lease = Lease {
+        lease: Duration::from_secs(worker.lease_s.max(1)),
+        orphan: Duration::from_secs(worker.orphan_s),
+    };
+    let limits = cache::Limits {
+        upload: worker.max_upload_mb.saturating_mul(1 << 20),
+        cache: worker.cache_max_mb.saturating_mul(1 << 20),
+    };
+    let data = daemon.data_dir().to_path_buf();
+    let runtime = settings.isolation.container_runtime.clone();
+    let image = settings.isolation.container_image.clone();
+    let (owner, asked) = (peer.clone(), start.clone());
+    let place = tokio::task::spawn_blocking(move || {
+        let (run, root) = session::run_folder()?;
+        // Refused before anything is checked out.
+        let isolation = isolation::find(&runtime, &image, &root)?;
+        let paths = run.paths().clone();
+        let git_dir = cache::Cache::new(&data, limits).checkout(
+            &owner,
+            &asked.project_id,
+            asked.commit.as_deref(),
+            &asked.task_id,
+            &paths.workspace,
+        )?;
+        let workspace = paths.workspace.clone();
+        let commands = isolation.commands(paths, &asked.task_id)?;
+        Ok::<_, String>(Place {
+            workspace,
+            commands,
+            git_dir,
+            run: Some(run),
+        })
+    })
+    .await
+    .map_err(|_| "the task could not be prepared".to_string())??;
+    let runner = Arc::new(DaemonRunner {
+        daemon: weak,
+        slots,
+    });
+    pool.sessions
+        .start(&peer, start, model, lease, place, runner, attach)
+}
+
 /// One paired computer's side of the scope, for as long as its channel is open.
 pub(super) struct Desk {
     daemon: Weak<DaemonState>,
@@ -123,9 +245,17 @@ impl Desk {
             daemon: Weak::clone(&daemon),
             slots: Arc::clone(slots),
         };
+        let sessions = sessions_of(
+            Weak::clone(&daemon),
+            Arc::clone(&pool),
+            peer.clone(),
+            Arc::clone(slots),
+        );
         let files = snapshot_files(Weak::clone(&daemon), Arc::clone(&pool), peer);
         Desk {
-            calls: Calls::new(Arc::new(runner), Duration::from_secs(lease)).with_files(files),
+            calls: Calls::new(Arc::new(runner), Duration::from_secs(lease))
+                .with_files(files)
+                .with_sessions(sessions),
             daemon,
             pool,
             changes,
