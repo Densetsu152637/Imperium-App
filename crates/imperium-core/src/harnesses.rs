@@ -1736,7 +1736,7 @@ mod tests {
             let file = folder.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             let mut text =
-                text.replacen("version: \"0.1.0\"", &format!("version: \"{version}\""), 1);
+                text.replacen("version: \"0.2.0\"", &format!("version: \"{version}\""), 1);
             if *path == "main.ratio" {
                 text.push_str(&format!("\nconst RH4_MARK = \"{version}\"\n"));
             }

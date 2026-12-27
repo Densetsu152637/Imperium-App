@@ -53,3 +53,8 @@ fn apparitor_and_quaestor_declare_nothing_of_their_own() {
     check("apparitor", false);
     check("quaestor", false);
 }
+
+#[test]
+fn consul_keeps_its_turn_entry_and_declares_nothing_of_its_own() {
+    check("consul", true);
+}
