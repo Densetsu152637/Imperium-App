@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::post;
 use imperium_api::{AcquireFuture, Availability, LocalLease, LocalModels};
 use imperium_config::{Location, Tier};
@@ -56,7 +58,12 @@ enum Takes {
     Hangs,
     /// Replies with a question, then finishes once it has an answer.
     Asks,
+    /// Its model call is refused with `402`: no balance.
+    Unpaid,
 }
+
+/// The takeover model calls refused with `402`.
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
 
 /// What the critic answers, when the session has a route for one.
 #[derive(Clone, Copy, PartialEq)]
@@ -144,11 +151,17 @@ async fn serve(takes: Takes, critic: Critic) -> String {
                             common::text_body("took over")
                         }
                         Takes::Asks => common::text_body("QUESTION: which file?"),
+                        Takes::Unpaid => {
+                            REFUSED.fetch_add(1, Ordering::SeqCst);
+                            let body = r#"{"error":{"message":"insufficient balance"}}"#;
+                            return (StatusCode::PAYMENT_REQUIRED, body.to_string())
+                                .into_response();
+                        }
                     }
                 } else {
                     read()
                 };
-                ([("content-type", "text/event-stream")], reply)
+                ([("content-type", "text/event-stream")], reply).into_response()
             }
         }),
     );
@@ -302,6 +315,15 @@ async fn a_question_in_a_headless_run_hands_back_an_error_at_once() {
 #[tokio::test]
 async fn a_never_finishing_takeover_stops_at_the_cap() {
     assert_eq!(run(Takes::NeverFinishes).await, [HandbackStatus::Failed]);
+}
+
+/// A takeover whose model is refused for lack of balance ends: it is not sent again, to the same
+/// model or to another paid one.
+#[tokio::test]
+async fn a_takeover_refused_for_balance_is_not_retried_elsewhere() {
+    let seen = run_with(Takes::Unpaid, Critic::Says(true), false).await;
+    assert_eq!(handbacks(&seen), [HandbackStatus::Failed]);
+    assert_eq!(REFUSED.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
