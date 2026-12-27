@@ -37,6 +37,8 @@ pub struct Workspace {
     extra: Vec<PathBuf>,
     /// Paths outside the folders the tools may also use.
     grants: Vec<GrantedPath>,
+    /// Set by [`Workspace::without_grants`]: the user's added folders stay closed too.
+    own_folders_only: bool,
     sandbox: Sandbox,
     remote: Option<RemoteFolders>,
     /// The permission rules the session's calls are checked against.
@@ -158,6 +160,7 @@ impl Workspace {
         Ok(Workspace {
             root,
             extra: Vec::new(),
+            own_folders_only: false,
             grants: Vec::new(),
             sandbox: Sandbox::Policy,
             remote: None,
@@ -208,6 +211,7 @@ impl Workspace {
         Ok(Workspace {
             root: PathBuf::from(first),
             extra: Vec::new(),
+            own_folders_only: false,
             grants: Vec::new(),
             sandbox: Sandbox::Policy,
             remote: Some(RemoteFolders {
@@ -547,6 +551,7 @@ impl Workspace {
     /// headless run's throwaway copy, whose commands cannot reach a host grant either).
     pub fn without_grants(self) -> Self {
         Workspace {
+            own_folders_only: true,
             grants: Vec::new(),
             scratch: None,
             ..self
@@ -999,15 +1004,21 @@ impl Workspace {
         }
         // `permissions.additionalDirectories`, read on every call. An entry that is not an
         // existing absolute folder (after `~`) opens nothing.
-        let added: Vec<PathBuf> = self
-            .permissions
-            .global_lists
-            .directories()
-            .iter()
-            .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
-            .filter(|folder| folder.is_absolute() && folder.parent().is_some())
-            .filter_map(|folder| folder.canonicalize().ok())
-            .collect();
+        // A workspace without grants (a headless run's) opens none of them, nor a session's
+        // own (`/add-dir`).
+        let added: Vec<PathBuf> = if self.own_folders_only {
+            Vec::new()
+        } else {
+            self.permissions
+                .global_lists
+                .directories()
+                .iter()
+                .map(|folder| PathBuf::from(imperium_policy::permissions::expand_home(folder)))
+                .chain(self.permissions.session_folders())
+                .filter(|folder| folder.is_absolute() && folder.parent().is_some())
+                .filter_map(|folder| folder.canonicalize().ok())
+                .collect()
+        };
         self.roots()
             .into_iter()
             .chain(worktrees.iter().map(PathBuf::as_path))
@@ -2063,5 +2074,32 @@ mod tests {
             .global_lists
             .set_directories(vec![other.path().display().to_string()]);
         assert!(workspace.resolve_writable(&file).is_ok());
+    }
+
+    #[test]
+    fn a_session_folder_opens_from_the_next_call_and_never_without_grants() {
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.txt"), "a").unwrap();
+        let file = other.path().join("a.txt").display().to_string();
+        let workspace = Workspace::new(project.path()).unwrap();
+        assert!(workspace.resolve(&file).is_err());
+        workspace
+            .permissions()
+            .add_session_folder(other.path().to_path_buf());
+        assert!(workspace.resolve_writable(&file).is_ok());
+        // Another session's permissions are its own.
+        assert!(
+            Workspace::new(project.path())
+                .unwrap()
+                .resolve(&file)
+                .is_err()
+        );
+        // A headless run's workspace opens neither this nor the user's saved folders.
+        workspace
+            .permissions()
+            .global_lists
+            .set_directories(vec![other.path().display().to_string()]);
+        assert!(workspace.without_grants().resolve(&file).is_err());
     }
 }

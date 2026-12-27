@@ -71,3 +71,4 @@ What changed
 
 - A session in `dont_ask` raises no permission question: what would ask is refused and the agent is told why.
 - With `permissions.disable_bypass_mode` or `disable_auto_mode` on, choosing that mode is refused with the setting named.
+- Type `/add-dir <folder>` in a session, or use Add folder in its footer: the file tools reach that folder from the next call, in that session only. A folder that does not exist, or a whole disk, is refused with the reason.

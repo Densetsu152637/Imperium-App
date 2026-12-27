@@ -1,5 +1,6 @@
-import { Gauge, GitCompare, SlidersHorizontal, X } from "lucide-react";
+import { FolderPlus, Gauge, GitCompare, SlidersHorizontal, X } from "lucide-react";
 import type { BudgetStatus } from "@imperium/protocol";
+import { pickFolder } from "../daemon/connection";
 import { projectName } from "../environments/projectIcons";
 import { describeUsage, formatShare, indicator, modelSpec } from "../models/budgets";
 import { Badge, Tooltip } from "@imperium/ui";
@@ -108,12 +109,12 @@ export function SessionDrawer({ session, models, localModels, onCompare, onSetRe
   );
 }
 
-type SessionFooterProps = Pick<SessionPanelProps, "session" | "models" | "localModels" | "localRuntime" | "onOpenLocalModels" | "onSetModel" | "onSetSessionMode" | "onSetEffort" | "onSetPermissionMode" | "onCompare" | "budgets" | "client"> & {
+type SessionFooterProps = Pick<SessionPanelProps, "session" | "models" | "localModels" | "localRuntime" | "onOpenLocalModels" | "onSetModel" | "onSetSessionMode" | "onSetEffort" | "onSetPermissionMode" | "onCompare" | "onCommand" | "budgets" | "client"> & {
   archived: boolean; drawer: SessionDrawerName | null; drawerId: string;
   toggle: (next: SessionDrawerName) => void; sum: ReturnType<typeof totals>;
 };
 export function SessionFooter({ session, models, localModels, localRuntime = null, onOpenLocalModels, onSetModel,
-  onSetSessionMode, onSetEffort, onSetPermissionMode, onCompare, budgets = [], client, archived, drawer, drawerId,
+  onSetSessionMode, onSetEffort, onSetPermissionMode, onCompare, onCommand, budgets = [], client, archived, drawer, drawerId,
   toggle, sum }: SessionFooterProps) {
   // The Ratio profile pinned by the daemon when the session was created.
   const profileName = activeProfile(session.summary.harness);
@@ -163,6 +164,14 @@ export function SessionFooter({ session, models, localModels, localRuntime = nul
           disabled={archived}
           client={client}
           onChange={onSetPermissionMode}
+        />
+      )}
+      {onCommand && client?.daemon?.server !== true && (
+        <IconButton
+          icon={FolderPlus}
+          label="Add folder to this session"
+          disabled={archived}
+          onClick={() => void pickFolder("Add folder to this session").then((folder) => folder && onCommand("add_dir", folder))}
         />
       )}
       {session.summary.capped && (

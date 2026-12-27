@@ -28,6 +28,7 @@
 //! The older matcher ([`evaluate`]) is kept for the skills' `allowed-tools` patterns, which are
 //! written in the older grammar.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -444,6 +445,10 @@ pub struct Permissions {
     subagent_push: SubagentPush,
     /// The paths the user calls secret, while `ratio.secrets.enabled`.
     secrecy: Option<Arc<Secrecy>>,
+    /// Folders the user added to this session alone (`/add-dir`); never saved.
+    session_folders: Arc<RwLock<Vec<PathBuf>>>,
+    /// The allow rules of a headless run (`imperium run --allow`), for its sandbox only.
+    run_allows: Arc<RuleSet>,
 }
 
 impl PartialEq for Permissions {
@@ -526,6 +531,34 @@ impl Permissions {
             environment,
             ..Permissions::default()
         }
+    }
+
+    /// Opens `folder` to this session's file tools until the session ends. The caller checks
+    /// that the user asked and that it is an existing absolute folder.
+    pub fn add_session_folder(&self, folder: PathBuf) {
+        let mut folders = self
+            .session_folders
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+
+    /// The folders added with [`Self::add_session_folder`].
+    #[must_use]
+    pub fn session_folders(&self) -> Vec<PathBuf> {
+        self.session_folders
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The same permissions with a run's own `allow` rules. Deny and ask rules of every scope,
+    /// and the floor, still come first.
+    #[must_use]
+    pub fn with_run_allows(self, run_allows: Arc<RuleSet>) -> Self {
+        Self { run_allows, ..self }
     }
 
     /// The same rules with the user's own `allow`, `ask` and `deny` lists.
@@ -799,6 +832,10 @@ impl Permissions {
             },
             ScopeRules {
                 rules: self.repository_allows.rules(),
+                anchor: cwd.to_string(),
+            },
+            ScopeRules {
+                rules: Arc::clone(&self.run_allows),
                 anchor: cwd.to_string(),
             },
         ]

@@ -477,11 +477,16 @@ impl Chat {
             Some(Command::Control(action)) => {
                 let mut harness = None;
                 let mut session_mode = None;
+                let mut directory = None;
                 let (action, model, effort, permission_mode) = match action {
                     Control::SetModel(model) => ("set_model", Some(model), None, None),
                     Control::SetEffort(effort) => ("set_effort", None, Some(effort), None),
                     Control::SetMode(mode) => ("set_permission_mode", None, None, Some(mode)),
                     Control::Compact => ("compact", None, None, None),
+                    Control::AddDirectory(path) => {
+                        directory = Some(absolute_folder(&path));
+                        ("add_directory", None, None, None)
+                    }
                     Control::SetHarness(name) => {
                         harness = Some(name);
                         ("set_harness", None, None, None)
@@ -494,6 +499,7 @@ impl Chat {
                 let result = client
                     .call::<SessionControl>(SessionControlParams {
                         session_id: session_id.to_string(),
+                        directory,
                         action: action.into(),
                         resume_policy: None,
                         repo: None,
@@ -535,6 +541,9 @@ impl Chat {
                             shown(result.harness.as_ref()),
                             shown(result.previous_harness.as_ref())
                         );
+                    }
+                    Ok(_) if action == "add_directory" => {
+                        println!("Folder added to this session's file tools until it ends.")
                     }
                     Ok(result) if action == "set_permission_mode" => println!(
                         "{}",
@@ -2001,6 +2010,8 @@ enum Control {
     SetMode(String),
     /// `/compact`: summarise older turns now.
     Compact,
+    /// `/add-dir <folder>`: open a folder to this session's file tools until it ends.
+    AddDirectory(String),
     /// `/mode chat` or `/mode code`: the session's mode (the native loop, or the code harness).
     SetSessionMode(imperium_protocol::methods::SessionMode),
     /// `/harness <name>`: the loop the root agent runs from the next turn (`native`, a profile,
@@ -2011,6 +2022,10 @@ enum Control {
 fn control_command(text: &str) -> Option<Control> {
     if text == "/compact" {
         return Some(Control::Compact);
+    }
+    if let Some(path) = text.strip_prefix("/add-dir ") {
+        let path = path.trim();
+        return (!path.is_empty()).then(|| Control::AddDirectory(path.to_string()));
     }
     if let Some(effort) = text.strip_prefix("/effort ") {
         let effort = effort.trim();
@@ -2030,6 +2045,14 @@ fn control_command(text: &str) -> Option<Control> {
     }
     let model = text.strip_prefix("/model ")?.trim();
     (!model.is_empty()).then(|| Control::SetModel(model.to_string()))
+}
+
+/// `path` against this process's folder: the daemon's differs, so it takes absolute paths only.
+fn absolute_folder(path: &str) -> String {
+    if path.starts_with('~') {
+        return path.to_string();
+    }
+    std::path::absolute(path).map_or_else(|_| path.to_string(), |full| full.display().to_string())
 }
 
 /// One line on an effort change, saying when the model cannot use it.
@@ -2679,6 +2702,11 @@ mod tests {
             Some(Control::SetModel("hosted:big".into()))
         );
         assert_eq!(control_command("/compact"), Some(Control::Compact));
+        assert_eq!(
+            control_command("/add-dir ../other"),
+            Some(Control::AddDirectory("../other".into()))
+        );
+        assert_eq!(control_command("/add-dir "), None);
         assert_eq!(control_command("/model "), None);
         assert_eq!(
             control_command("/effort High"),

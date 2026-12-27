@@ -707,7 +707,7 @@ A skill is invoked by name, with Claude Code's semantics as the reference:
   the queued message (`user_typed`), so a message that waits in the queue, or across a restart,
   keeps its origin.
 - **Built-in commands keep their names.** A slash command Imperium's clients run themselves
-  (`/init`, `/code-review`, `/security-review`, and `imperium chat`'s `/model`, `/compact`,
+  (`/init`, `/code-review`, `/security-review`, and `imperium chat`'s `/model`, `/add-dir`, `/compact`,
   `/diff` and the others) is never a skill: a skill with that bare name is reached only as
   `/<plugin>:<skill>`, and is not offered for completion. This differs from Claude Code, where
   a user's skill replaces a built-in command of its name.

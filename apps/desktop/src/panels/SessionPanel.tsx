@@ -233,7 +233,7 @@ export function SessionPanel(props: SessionPanelProps) {
         offline={offline}
       />
 
-      <SessionFooter {...props} {...{ archived, drawer, drawerId, toggle, sum }} />
+      <SessionFooter {...props} {...{ archived, drawer, drawerId, toggle, sum, onCommand }} />
     </div>
   );
 }

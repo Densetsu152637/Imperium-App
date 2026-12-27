@@ -133,6 +133,8 @@ impl Connection {
                             self.user_only_widening(false, "change a session's permission mode")
                         }
                         "set_harness" => self.user_only("change a session's harness"),
+                        // It widens what the file tools reach.
+                        "add_directory" => self.user_only("add a folder to a session"),
                         "set_mode" => self.user_only("change a session's mode"),
                         // Archiving stops the session and takes it off the list: the user's own
                         // call, except for a session this connection created (a harness ending
@@ -1398,6 +1400,15 @@ impl Connection {
                         ..SessionControlResult::default()
                     });
                 }
+                "add_directory" => {
+                    if !is_user {
+                        return Err(forbidden("only the user adds a folder to a session"));
+                    }
+                    let folder = added_folder(params.directory.as_deref())
+                        .map_err(|error| ErrorObject::new(codes::INVALID_PARAMS, error))?;
+                    session.add_folder(folder);
+                    None
+                }
                 "set_permission_mode" => {
                     let mode = params
                         .permission_mode
@@ -1738,6 +1749,43 @@ mod suite_tests {
             let name = field.0;
             let refused = suite_refusal(&request(Some(field))).expect_err(name);
             assert_eq!(refused.code, codes::INVALID_PARAMS, "{name}");
+        }
+    }
+}
+
+/// The folder `add_directory` names: an existing folder by absolute path (`~` allowed), never a
+/// whole disk.
+fn added_folder(directory: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let text = directory
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or("add_directory needs directory")?;
+    let path = std::path::PathBuf::from(imperium_policy::permissions::expand_home(text));
+    if !path.is_absolute() {
+        return Err("the folder needs an absolute path".into());
+    }
+    let folder = path
+        .canonicalize()
+        .ok()
+        .filter(|folder| folder.is_dir())
+        .ok_or("there is no folder at that path")?;
+    if folder.parent().is_none() {
+        return Err("a whole disk cannot be added".into());
+    }
+    Ok(folder)
+}
+
+#[cfg(test)]
+mod added_folder_tests {
+    use super::added_folder;
+
+    #[test]
+    fn only_an_existing_folder_below_a_disk_root_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().display().to_string();
+        assert!(added_folder(Some(&text)).is_ok());
+        for refused in [None, Some(""), Some("relative/folder"), Some("/")] {
+            assert!(added_folder(refused).is_err(), "{refused:?}");
         }
     }
 }

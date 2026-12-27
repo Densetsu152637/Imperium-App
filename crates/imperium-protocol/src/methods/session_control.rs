@@ -198,6 +198,11 @@ impl Method for SessionControl {
 #[ts(export)]
 pub struct SessionControlParams {
     pub session_id: String,
+    /// For `add_directory`: the absolute path of the folder to open to this session's file
+    /// tools until it ends. Only the user's own process may ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub directory: Option<String>,
     /// `set_resume_policy` (with `resume_policy`, or none to use the default), `resume_now`,
     /// `watch` (with `repo` and `pull_request`), `unwatch`, `set_model` (with `model`, or none
     /// for `models.default`; refused while a turn runs), `set_effort` (with `effort`; applies
@@ -227,7 +232,7 @@ pub struct SessionControlParams {
     /// again with an empty conversation; neither deletes a file, and both are the user's own
     /// call; added in 0.130).
     #[ts(
-        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\" | \"cancel_turn\" | \"recover_previous\" | \"recover_empty\""
+        type = "\"set_resume_policy\" | \"resume_now\" | \"watch\" | \"unwatch\" | \"set_model\" | \"set_effort\" | \"set_permission_mode\" | \"compact\" | \"set_pinned\" | \"rename\" | \"archive\" | \"unarchive\" | \"stop\" | \"resume\" | \"set_harness\" | \"release_on_idle\" | \"set_mode\" | \"cancel_turn\" | \"recover_previous\" | \"recover_empty\" | \"add_directory\""
     )]
     pub action: String,
     #[serde(default)]

@@ -9,6 +9,7 @@ import { budgetStop } from "../../models/budgets";
 import { queueParams, type QueueChange } from "../../sessions/queue";
 import { builtinParams } from "../../sessions/slash";
 import { changeSession, turnCaller, type SessionCtx } from "./context";
+import { control } from "./controls";
 import { deliverBudgetedSend, onOriginConnection } from "./sendAttempts";
 
 /** Shows the optimistic message until the daemon acknowledges it or this attempt fails. */
@@ -52,9 +53,19 @@ export const send = (ctx: SessionCtx) => (text: string, mode: SendMode, attachme
 };
 
 /** A slash command (`/init`, `/code-review`, `/security-review`): the daemon sends its built-in prompt as a user turn. */
-export const runBuiltin = (ctx: SessionCtx) => async (command: BuiltinCommand, args: string): Promise<boolean> => {
+export const runBuiltin = (ctx: SessionCtx) => async (command: BuiltinCommand | "add_dir", args: string): Promise<boolean> => {
   const { client, selected } = ctx;
   if (!client || !selected) return false;
+  // Not a turn: the user grants this session's file tools one more folder.
+  if (command === "add_dir") {
+    return control(ctx)(selected, { action: "add_directory", directory: args }).then(
+      () => true,
+      (error: unknown) => {
+        ctx.report(error, "Could not add the folder");
+        return false;
+      },
+    );
+  }
   const params = builtinParams(selected, command, args);
   const caller = turnCaller(ctx, selected, client);
   try {
