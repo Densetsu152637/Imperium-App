@@ -9,6 +9,24 @@ export const CHUNK_BYTES = 512 * 1024;
 /** The first protocol minor with chunked uploads (`SERVER_ATTACH_PROTOCOL`). */
 const UPLOAD_PROTOCOL_MINOR = 131;
 
+/** The daemon allows 8 open uploads a connection: later files wait for one of these slots. */
+const AT_ONCE = 4;
+let sending = 0;
+const waiting: (() => void)[] = [];
+
+async function inSlot<T>(run: () => Promise<T>): Promise<T> {
+  // A slot freed while others wait passes straight to the first of them.
+  if (sending >= AT_ONCE) await new Promise<void>((free) => waiting.push(free));
+  else sending++;
+  try {
+    return await run();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else sending--;
+  }
+}
+
 export type Offer = { id: string; name: string; size: number };
 
 export function takesUploads(client: DaemonClient | null): boolean {
@@ -24,7 +42,18 @@ async function base64(blob: Blob): Promise<string> {
 }
 
 /** Uploads bytes the page holds. The limit is checked before anything is read. */
-export async function uploadBlob(
+export function uploadBlob(
+  client: Pick<DaemonClient, "call">,
+  sessionId: string,
+  name: string,
+  blob: Blob,
+  cancelled: () => boolean,
+  progress: (percent: number) => void,
+): Promise<SessionAttachResult> {
+  return inSlot(() => sendBlob(client, sessionId, name, blob, cancelled, progress));
+}
+
+async function sendBlob(
   client: Pick<DaemonClient, "call">,
   sessionId: string,
   name: string,
@@ -59,5 +88,5 @@ export const cancelChosen = (id: string) => void invoke("upload_cancel", { id })
 export function sendChosen(sessionId: string, id: string, progress: (percent: number) => void): Promise<SessionAttachResult> {
   const channel = new Channel<number>();
   channel.onmessage = progress;
-  return invoke<SessionAttachResult>("upload_send", { sessionId, id, progress: channel });
+  return inSlot(() => invoke<SessionAttachResult>("upload_send", { sessionId, id, progress: channel }));
 }
