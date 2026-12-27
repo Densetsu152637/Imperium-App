@@ -1397,6 +1397,34 @@ pub(crate) fn list(
     })
 }
 
+/// How long a rewind waits for the turn it interrupted to end.
+const END_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Interrupts the running turn and its subagents, as a cancel does (a tool waiting for approval
+/// is cancelled with it), and waits for it to end. Runs on a blocking thread.
+fn end_turn(
+    state: &Arc<DaemonState>,
+    id: &str,
+    checkpoints: &SessionCheckpoints,
+) -> Result<(), String> {
+    let session = state
+        .session(id)
+        .ok_or_else(|| format!("no running session {id}"))?;
+    let runtime =
+        tokio::runtime::Handle::try_current().map_err(|_| "the daemon is stopping".to_string())?;
+    runtime
+        .block_on(session.cancel_turn(imperium_protocol::session::StopCause::User))
+        .map_err(|_| "the session has ended".to_string())?;
+    let started = std::time::Instant::now();
+    while checkpoints.turn_running() {
+        if started.elapsed() > END_TURN_WAIT {
+            return Err("the turn did not stop in time; nothing was rewound".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 /// `session.rewind`: files first (so a failure leaves the conversation alone), then the
 /// conversation, forked into a new session.
 pub(crate) fn rewind(
@@ -1410,9 +1438,6 @@ pub(crate) fn rewind(
     let checkpoints = state
         .checkpoints_of(id)
         .ok_or("this session has no checkpoints")?;
-    if checkpoints.turn_running() {
-        return Err("a turn is running; wait for it to finish or stop it first".into());
-    }
     let record = checkpoints
         .record(params.checkpoint)
         .ok_or_else(|| format!("no checkpoint {}", params.checkpoint))?;
@@ -1423,6 +1448,10 @@ pub(crate) fn rewind(
             "checkpoint {} was taken by a rewind and has no conversation; rewind its files only",
             params.checkpoint
         ));
+    }
+    // Only a rewind that can be done ends the turn, and no file is touched before it has ended.
+    if checkpoints.turn_running() {
+        end_turn(state, id, &checkpoints)?;
     }
     let mut result = SessionRewindResult::default();
     if files {

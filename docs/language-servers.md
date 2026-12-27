@@ -110,3 +110,13 @@ asks for on its own is discarded.
 saves) or `always` (auto saves too); only your own settings count. A request that takes over 2 s is
 left and the file is saved as it is, with a note. `fix_on_save` runs the server's first preferred
 action and writes no other file. `lang_request` also passes on `actions`, `run_action` and `format`.
+
+## Agents and your saves
+
+With `harness.stale_write_check` (on by default) `write_file` is refused when the file changed since
+that agent read it; `edit_file` still applies, and counts as seen only if the agent had seen the file
+before. Files over 4 MiB are compared by size and modification time. The record lives in memory, per
+agent: after a daemon restart, in a branched or new session and for a new subagent it starts empty,
+and in a remote workspace writes behave as before. With `harness.user_edit_notes` the next turn
+starts with the names of the files you saved, never their content. A rewind during a turn interrupts
+it, waits up to 30 s for it to end, and only then changes files.

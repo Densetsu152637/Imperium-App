@@ -705,10 +705,13 @@ async fn response(
 /// Gives each edit the hash of the file it was made from, and marks the files `files.write` guards.
 /// A file it cannot judge is marked too.
 async fn classify(state: &Arc<DaemonState>, session: &str, edits: &mut [LangFileEdit]) {
-    let Some(roots) = state
-        .session(session)
-        .map(|session| session.workspace().roots().to_vec())
-    else {
+    let Some(roots) = state.session(session).map(|session| {
+        let roots = session.workspace().roots();
+        roots
+            .iter()
+            .map(|root| root.to_path_buf())
+            .collect::<Vec<_>>()
+    }) else {
         return;
     };
     for edit in edits {

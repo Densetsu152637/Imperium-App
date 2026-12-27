@@ -46,12 +46,15 @@ pub(crate) struct LoopFlags {
     /// Whether the `diagnostics` tool is offered (`harness.diagnostics_tool`). Off unless a
     /// run asks for it, so baselines stay comparable.
     pub diagnostics_tool: bool,
+    /// Whether a write over a file changed since it was read is refused
+    /// (`harness.stale_write_check`). Off unless a run asks for it.
+    pub stale_write_check: bool,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 12] = [
+const FLAG_NAMES: [&str; 13] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -64,6 +67,7 @@ const FLAG_NAMES: [&str; 12] = [
     "clear_stale_results",
     "parallel_reads",
     "diagnostics_tool",
+    "stale_write_check",
 ];
 
 impl LoopFlags {
@@ -83,6 +87,7 @@ impl LoopFlags {
             clear_stale_results: true,
             parallel_reads: 0,
             diagnostics_tool: false,
+            stale_write_check: false,
             ratio: RatioFlags::default(),
         };
         for (key, value) in flags {
@@ -137,6 +142,9 @@ impl LoopFlags {
                         "auto" => HarnessMode::Auto,
                         _ => return Err(bad("on, off or auto")),
                     };
+                }
+                "stale_write_check" => {
+                    parsed.stale_write_check = value.parse().map_err(|_| bad("true or false"))?;
                 }
                 "diagnostics_tool" => {
                     parsed.diagnostics_tool = value.parse().map_err(|_| bad("true or false"))?;

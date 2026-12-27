@@ -160,6 +160,7 @@ impl Connection {
                 call_later::<FilesWrite, _>(c.params.take(), c.later, |params: FilesWriteParams| {
                     let state = Arc::clone(&self.state);
                     async move {
+                        let root = params.root;
                         let (session, path, text) = (
                             params.session_id.clone(),
                             params.path.clone(),
@@ -169,6 +170,12 @@ impl Connection {
                             state.files_write(params).await.map_err(files_error)?;
                         // The user's own save of a build file pauses no language server.
                         crate::lang::user_saved(&state, &session, &path, &text);
+                        if let Some(session) = state.session(&session) {
+                            let workspace = session.workspace();
+                            if let Some(folder) = workspace.roots().get(root as usize) {
+                                workspace.record_user_save(&folder.join(&path));
+                            }
+                        }
                         Ok(saved)
                     }
                 })
