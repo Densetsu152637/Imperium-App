@@ -2,7 +2,7 @@ import { Badge, Notice, useConfirm } from "@imperium/ui";
 import { useEffect, useState } from "react";
 
 import { describe } from "../bridge/errors.ts";
-import { getLock, notifySettings, setLock, setNotifySettings, type ComputerView, type NotifySettings } from "../bridge/native.ts";
+import { getLock, notifySettings, setLock, setNotifySettings, signedIn, signIn, signOut, type ComputerView, type NotifySettings } from "../bridge/native.ts";
 import { PairingForm, type PairingEntry } from "../pairing.tsx";
 import { LINK_STATUS } from "./status.ts";
 
@@ -36,6 +36,7 @@ export function Settings({
           {failure}
         </Notice>
       )}
+      <AwayFromHome />
       {computers.length > 0 && <AppLock />}
       {computers.length > 0 && <Notifications />}
       {computers.length > 0 && (
@@ -60,6 +61,45 @@ export function Settings({
         <PairingForm onPair={onPair} />
       </section>
     </>
+  );
+}
+
+/** Signing in for the relay. Off until the user does; the key stays on the native side. */
+function AwayFromHome() {
+  const [signed, setSigned] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    signedIn().then(setSigned, (reason: unknown) => setFailure(describe(reason)));
+  }, []);
+  const change = (next: boolean) => {
+    setFailure(null);
+    setBusy(true);
+    (next ? signIn() : signOut())
+      .then(
+        () => setSigned(next),
+        (reason: unknown) => setFailure(describe(reason)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section className="stack">
+      <h2>Away from home</h2>
+      <p className="row-detail">
+        Sign in to reach your computers through the Imperium relay when they are not on this network. The relay cannot read what you send, but sees your
+        account and when you connect. Pair again after signing in.
+      </p>
+      {failure !== null && (
+        <Notice tone="danger" title="Sign-in">
+          {failure}
+        </Notice>
+      )}
+      {signed !== null && (
+        <button type="button" className={signed ? "danger small" : "small"} disabled={busy} onClick={() => change(!signed)}>
+          {signed ? "Sign out" : "Sign in"}
+        </button>
+      )}
+    </section>
   );
 }
 

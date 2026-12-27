@@ -51,7 +51,23 @@ impl NoiseTransport {
     pub async fn pair(&self, secret: &[u8; KEY_LEN], name: &str) -> Result<Paired, LinkError> {
         tokio::time::timeout(CONNECT_TIMEOUT, async {
             let socket = self.socket().await?;
-            pair_over(socket, &self.daemon, secret, name).await
+            Ok(pair_over(socket, &self.daemon, secret, name, None).await?.0)
+        })
+        .await
+        .map_err(|_| LinkError::Timeout)?
+    }
+
+    /// [`NoiseTransport::pair`], also giving the computer this phone's relay public key (hex).
+    /// The second value is the relay ticket, when the computer can be reached through the relay.
+    pub async fn pair_with_relay_key(
+        &self,
+        secret: &[u8; KEY_LEN],
+        name: &str,
+        relay_key: &str,
+    ) -> Result<(Paired, Option<String>), LinkError> {
+        tokio::time::timeout(CONNECT_TIMEOUT, async {
+            let socket = self.socket().await?;
+            pair_over(socket, &self.daemon, secret, name, Some(relay_key)).await
         })
         .await
         .map_err(|_| LinkError::Timeout)?
@@ -138,7 +154,8 @@ async fn pair_over<S>(
     daemon: &[u8; KEY_LEN],
     secret: &[u8; KEY_LEN],
     name: &str,
-) -> Result<Paired, LinkError>
+    relay_key: Option<&str>,
+) -> Result<(Paired, Option<String>), LinkError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -149,23 +166,27 @@ where
         .await?
         .ok_or_else(refused)?;
     let mut duplex = NoiseDuplex { socket, channel };
-    duplex
-        .send(serde_json::json!({ "name": name }).to_string())
-        .await?;
+    let mut hello = serde_json::json!({ "name": name });
+    if let Some(relay_key) = relay_key {
+        hello["relay_key"] = relay_key.into();
+    }
+    duplex.send(hello.to_string()).await?;
     let answer = duplex.recv().await?.ok_or_else(refused)?;
-    let device_id = serde_json::from_str::<serde_json::Value>(&answer)
-        .ok()
-        .and_then(|value| value.get("device_id")?.as_str().map(str::to_string))
+    let answer = serde_json::from_str::<serde_json::Value>(&answer).unwrap_or_default();
+    let device_id = answer["device_id"]
+        .as_str()
+        .map(str::to_string)
         .ok_or_else(|| failed("the computer's answer to the pairing has no device id"))?;
     let private: String = key
         .private_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    Ok(Paired {
+    let paired = Paired {
         device_id,
         token: Token::new(private),
-    })
+    };
+    Ok((paired, answer["ticket"].as_str().map(str::to_string)))
 }
 
 /// The next binary frame, `None` when the computer closed as for an unpaired key.

@@ -284,3 +284,7 @@ a new one in a `relay.ticket` notice over the channel. A phone that was paired w
 key pairs again to use the relay. `imperium phone revoke` ends the phone's sessions and tells
 the relay to refuse its tickets, at once or at the next connection. Your own clients get a
 `phone.paired` notice when a phone pairs over the channel.
+
+### The phone's relay path
+
+`imperium-remote-client` implements the phone link's transport through the hosted relay, so the phone's handshake, resume and reconnection are the same as on the local network. The local network is tried first. The phone signs in with PKCE in the system browser, keeps the account key, a relay key per computer and its ticket in Keystore or Keychain, and sends the account key only to the built-in relay host. Every relay failure can be retried: the relay cannot unpair a phone.

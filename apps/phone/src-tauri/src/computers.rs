@@ -23,6 +23,9 @@ pub struct Computer {
     /// store then holds this phone's private key, not a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_key: Option<String>,
+    /// The computer's address at the relay, as hex, when it can also be reached through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_addr: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -91,6 +94,7 @@ impl ComputerStore {
             url: url.into(),
             pin: pin.into(),
             daemon_key: None,
+            relay_addr: None,
         }
     }
 
