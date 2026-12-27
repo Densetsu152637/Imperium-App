@@ -122,6 +122,8 @@ const METHODS: [&str; 88] = [
     "schedules.run",
     "projects.message",
     "cloud.add_model",
+    "cloud.set_limits",
+    "cloud.open_top_up",
     "files.roots",
     "files.read",
     "files.list",
