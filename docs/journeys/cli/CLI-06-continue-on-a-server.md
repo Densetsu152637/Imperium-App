@@ -1,0 +1,28 @@
+# CLI-06: Continue a session on a server and bring it back
+
+The user has a local daemon built with the `handover` feature, a saved remote `<name>` whose
+server takes hand-overs, and an idle session `<id>`.
+
+| Step | Intent | Action | Expected result |
+| --- | --- | --- | --- |
+| 1 | See what would leave | Run `imperium session continue-on <name> <id>` | The computer and how it is reached, the size, what is masked, the rules and model there, and that project files are not sent. The last line says nothing was sent. |
+| 2 | Hand it over | Add `--yes` | The preview again, then that the session now runs there. Sending to it here is refused, naming the other computer. |
+| 3 | Bring it back | Run `imperium session bring-back <id>` | The session is here again with the messages from there, the files that stay there are listed, and a question asks whether to erase the other copy. |
+| 4 | Keep or erase | Answer `n`, or `y` | `its copy there was kept`, or `erased`. |
+
+## Error cases
+
+- A running turn, an open question, queued messages, a terminal, a background command or a watched
+  pull request refuses step 2 and says what to end.
+- `--model`, `--env` are refused as not supported yet.
+- A session that changed since the preview is refused with a request to look again.
+- A server that cannot be reached leaves the session where it was.
+
+## Accessibility and variants
+
+Every step is plain text and works from the keyboard. Without a terminal, step 3 keeps the other
+copy.
+
+## What changed
+
+- 2026-12-27 Hand-over to a server added the commands. The journey is unwalked.

@@ -6,6 +6,7 @@
 //! journal is only appended to, and only with events of the conversation.
 
 use std::collections::HashSet;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -14,20 +15,50 @@ use base64::Engine as _;
 use imperium_client::{Client, SpkiPin};
 use imperium_config::{SecretName, SecretStore as _};
 use imperium_protocol::methods::{
-    HANDOVER_PIECE_BYTES, HandoverActivate, HandoverCancel, HandoverHello, HandoverParams,
-    HandoverPeerParams, HandoverPreview, HandoverPut, HandoverPutParams, HandoverState,
-    HandoverStateCall, HandoverStatusResult, Method, Peer,
+    HANDOVER_PIECE_BYTES, HandoverActivate, HandoverCancel, HandoverFreeze, HandoverHello,
+    HandoverParams, HandoverPeerParams, HandoverPreview, HandoverPut, HandoverPutParams,
+    HandoverRead, HandoverReadParams, HandoverRelease, HandoverState, HandoverStateCall,
+    HandoverStatusResult, HandoverUnreturned, Method, Peer,
 };
+use imperium_protocol::session::{AgentEvent, ROOT_AGENT, SessionEvent};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::far::say;
 use super::*;
 use crate::bundle::import;
-use crate::handover::{Epoch, Far, Home, HomeSide, Status};
+use crate::handover::{Epoch, Far, Home, HomeSide, Status, VERSION};
 
 /// How long one call to the other computer may take.
 const CALL_LIMIT: Duration = Duration::from_secs(600);
+/// The most bytes fetched back.
+const MOST_BYTES: u64 = 1 << 30;
+
+/// The kinds of fetched events that replay may act on. Nothing that changes a model, a
+/// permission, a queue or a label's removal comes home.
+const RETURNED_KINDS: &[&str] = &[
+    "turn_started",
+    "text_delta",
+    "thinking_delta",
+    "thinking_finished",
+    "tool_started",
+    "tool_finished",
+    "model_call_completed",
+    "plan_updated",
+    "task_spawned",
+    "task_finished",
+    "turn_completed",
+    "turn_failed",
+    "notice",
+    "compaction_started",
+    "context_compacted",
+    "conversation_labelled",
+    "questions_asked",
+    "questions_answered",
+    "question_asked",
+    "question_answered",
+];
+
 /// One hand-over call at a time for each session.
 struct Busy(String);
 
@@ -73,6 +104,80 @@ fn about(id: &str, epoch: Epoch) -> HandoverPeerParams {
     HandoverPeerParams {
         session_id: id.to_string(),
         epoch: epoch.0,
+    }
+}
+
+fn far_status(answer: &HandoverStatusResult, epoch: Epoch) -> Option<Status> {
+    let far = match answer.state {
+        HandoverState::Receiving => Far::Staged,
+        HandoverState::Active => Far::Active,
+        HandoverState::Frozen => Far::Frozen,
+        _ => return None,
+    };
+    Some(Status { far, epoch })
+}
+
+fn lines_of(bytes: Option<&Vec<u8>>) -> Vec<Value> {
+    bytes.map_or_else(Vec::new, |bytes| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    })
+}
+
+fn array_of(bytes: Option<&Vec<u8>>) -> Option<Vec<Value>> {
+    serde_json::from_slice(bytes?).ok()
+}
+
+/// Whether the returned journal still begins with what was sent. Text may differ (it was
+/// masked), the events may not.
+fn begins_with(far: &[Value], sent: &[Value]) -> bool {
+    far.len() >= sent.len()
+        && sent.iter().zip(far).all(|(sent, far)| {
+            sent["event"]["type"] == far["event"]["type"] && sent["agent_id"] == far["agent_id"]
+        })
+}
+
+/// The fetched events to append: allowed kinds only, each marked with where it came from, and
+/// none that an earlier, interrupted merge already appended.
+fn to_append(have: &[Value], far: &[Value], sent: usize, epoch: Epoch) -> Vec<Value> {
+    let done: HashSet<u64> = have
+        .iter()
+        .filter(|line| line["handover"]["epoch"] == epoch.0)
+        .filter_map(|line| line["handover"]["index"].as_u64())
+        .collect();
+    far.iter()
+        .enumerate()
+        .skip(sent)
+        .filter(|(index, _)| !done.contains(&(*index as u64)))
+        .filter(|(_, line)| {
+            line["event"]["type"]
+                .as_str()
+                .is_some_and(|kind| RETURNED_KINDS.contains(&kind))
+        })
+        .map(|(index, line)| {
+            let mut line = line.clone();
+            line["handover"] = serde_json::json!({"epoch": epoch.0, "index": index});
+            line
+        })
+        .collect()
+}
+
+/// Home's conversation with what was added there; the far one whole when it was compacted,
+/// since its text is no longer the same messages.
+fn conversation(
+    base: Option<Vec<Value>>,
+    far: Vec<Value>,
+    sent: usize,
+    compacted: bool,
+) -> Vec<Value> {
+    match base {
+        Some(mut base) if !compacted && base.len() == sent && far.len() >= sent => {
+            base.extend(far.into_iter().skip(sent));
+            base
+        }
+        _ => far,
     }
 }
 
@@ -356,6 +461,223 @@ impl DaemonState {
         }
         Ok(record)
     }
+
+    /// Freezes the far side, fetches what it did and appends it here. A failure lets the far
+    /// side run on.
+    pub(crate) async fn handover_bring_back(
+        self: Arc<Self>,
+        id: String,
+    ) -> Result<HandoverStatusResult, String> {
+        let _busy = Busy::take(&id)?;
+        let (record, mut side) = self
+            .home_record(&id)?
+            .ok_or("this session was not handed over")?;
+        if !matches!(side.state, Home::Away | Home::Returning) {
+            return Err("this session is not on another computer".into());
+        }
+        let (mut client, _) = self.connect_remote(&record.peer).await?;
+        let answer = ask::<HandoverFreeze>(&mut client, about(&id, side.epoch)).await?;
+        if answer.state != HandoverState::Frozen {
+            return Err("the other computer could not freeze it: wait for its turn to end".into());
+        }
+        if side.state == Home::Away {
+            if let Some(status) = far_status(&answer, side.epoch) {
+                side.answered(status);
+            }
+            self.set_home(&id, &record, side, "returning")?;
+        }
+        if let Err(why) = self
+            .fetch_and_merge(&mut client, &id, &record, side.epoch)
+            .await
+        {
+            if let Some(request) = side.release() {
+                self.set_home(&id, &record, side, "released")?;
+                let crate::handover::Request::Activate(epoch) = request else {
+                    return Err(why);
+                };
+                let _ = ask::<HandoverRelease>(&mut client, about(&id, epoch)).await;
+            }
+            return Err(format!("{why}; the session goes on there"));
+        }
+        let unreturned = ask::<HandoverUnreturned>(&mut client, about(&id, side.epoch))
+            .await
+            .map(|answer| answer.unreturned)
+            .unwrap_or_default();
+        let list = serde_json::to_vec(&unreturned).map_err(say)?;
+        write_flushed(&self.stage_dir(&id).join("unreturned.json"), &list).map_err(say)?;
+        side.finish_return();
+        self.set_home(&id, &record, side, "returned")?;
+        self.unarchive(&id).map_err(say)?;
+        Ok(HandoverStatusResult {
+            state: HandoverState::Returned,
+            computer: Some(record.peer),
+            unreturned,
+            question: None,
+        })
+    }
+
+    async fn fetch_and_merge(
+        self: &Arc<Self>,
+        client: &mut Client,
+        id: &str,
+        record: &Record,
+        epoch: Epoch,
+    ) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        loop {
+            let answer = ask::<HandoverRead>(
+                client,
+                HandoverReadParams {
+                    session_id: id.to_string(),
+                    epoch: epoch.0,
+                    offset: bytes.len() as u64,
+                },
+            )
+            .await?;
+            let piece = base64::engine::general_purpose::STANDARD
+                .decode(&answer.data)
+                .map_err(|_| "a piece is not base64".to_string())?;
+            let size = answer.size;
+            if size > MOST_BYTES || (piece.is_empty() && (bytes.len() as u64) < size) {
+                return Err("what came back is too large or cut off".into());
+            }
+            bytes.extend(piece);
+            if bytes.len() as u64 >= size {
+                break;
+            }
+        }
+        let (state, session, computer) = (Arc::clone(self), id.to_string(), record.peer.clone());
+        off_thread(move || {
+            let path = state.stage_dir(&session).join("returned.zip");
+            write_flushed(&path, &bytes).map_err(say)?;
+            // Stops it here before its files change.
+            if state.session(&session).is_some() {
+                state.archive(&session).map_err(say)?;
+            }
+            state.merge_returned(&session, &path, &computer, epoch)
+        })
+        .await
+    }
+
+    fn merge_returned(
+        &self,
+        id: &str,
+        returned: &Path,
+        computer: &str,
+        epoch: Epoch,
+    ) -> Result<(), String> {
+        let dir = self.stage_dir(id);
+        let far = import::read(returned)?;
+        let sent = import::read(&dir.join("sent.zip"))?;
+        if far.manifest.session_id != id {
+            return Err("what came back is of another session".into());
+        }
+        let far_events = lines_of(far.files.get("journal.jsonl"));
+        let sent_events = lines_of(sent.files.get("journal.jsonl"));
+        if !begins_with(&far_events, &sent_events) {
+            return Err("the other computer's history no longer starts with what was sent".into());
+        }
+        let journal = self.journal_path(id);
+        let have = lines_of(std::fs::read(&journal).ok().as_ref());
+        let added = to_append(&have, &far_events, sent_events.len(), epoch);
+        let compacted = added
+            .iter()
+            .any(|line| line["event"]["type"] == "context_compacted");
+
+        if let Some(far_messages) = array_of(far.files.get("conversation.json")) {
+            let base = array_of(
+                std::fs::read(dir.join("base-conversation.json"))
+                    .ok()
+                    .as_ref(),
+            );
+            let sent_len = array_of(sent.files.get("conversation.json")).map_or(0, |a| a.len());
+            let merged = conversation(base, far_messages, sent_len, compacted);
+            let bytes = serde_json::to_vec(&merged).map_err(say)?;
+            write_flushed(&imperium_engine::messages_path(&journal), &bytes).map_err(say)?;
+        }
+
+        let sent_turns = lines_of(sent.files.get("turns.jsonl")).len();
+        let mut turns = std::fs::read(dir.join("base-turns.jsonl")).unwrap_or_default();
+        for turn in lines_of(far.files.get("turns.jsonl"))
+            .iter()
+            .skip(sent_turns)
+        {
+            turns.extend(format!("{turn}\n").into_bytes());
+        }
+        if !turns.is_empty() {
+            write_flushed(&imperium_engine::turns_path(&journal), &turns).map_err(say)?;
+        }
+
+        // Subagents that are new or went on there.
+        let agents = imperium_engine::agents_dir(&journal);
+        for (name, content) in &far.files {
+            if let Some(("agents", file)) = name.split_once('/')
+                && sent.files.get(name) != Some(content)
+            {
+                write_flushed(&agents.join(file), content).map_err(say)?;
+            }
+        }
+
+        let mut text = String::new();
+        for line in &added {
+            text.push_str(&format!("{line}\n"));
+        }
+        let notice = AgentEvent {
+            agent_id: ROOT_AGENT.to_string(),
+            event: SessionEvent::Notice {
+                message: format!(
+                    "Back from {computer}. What was sent there cannot be taken back; its copy \
+                     is still there until you close it."
+                ),
+            },
+        };
+        let mut notice = serde_json::to_value(&notice).map_err(say)?;
+        notice["at_ms"] = (chrono::Utc::now().timestamp_millis().max(0) as u64).into();
+        text.push_str(&notice.to_string());
+        text.push('\n');
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&journal)
+            .map_err(say)?;
+        file.write_all(text.as_bytes()).map_err(say)?;
+        file.sync_all().map_err(say)
+    }
+
+    /// Erases the far copy of a session that is home again, agreeing to the list of what stays
+    /// there that bringing it back showed.
+    pub(crate) async fn handover_close_far(
+        self: Arc<Self>,
+        id: String,
+    ) -> Result<HandoverStatusResult, String> {
+        let _busy = Busy::take(&id)?;
+        let (record, side) = self
+            .home_record(&id)?
+            .ok_or("this session was not handed over")?;
+        if side.state != Home::Here || side.epoch.0 == 0 {
+            return Err("bring the session back first".into());
+        }
+        let list: Vec<String> = std::fs::read(self.stage_dir(&id).join("unreturned.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("bring the session back first")?;
+        let (mut client, _) = self.connect_remote(&record.peer).await?;
+        let params = serde_json::json!({
+            "session_id": id,
+            "epoch": side.epoch.0 - 1,
+            "list_sha256": far::list_sha256(&list),
+        });
+        tokio::time::timeout(CALL_LIMIT, client.call_value("handover.close", params))
+            .await
+            .map_err(|_| "the other computer did not answer in time".to_string())?
+            .map_err(|error| format!("the other computer: {error}"))?;
+        let _ = std::fs::remove_dir_all(self.stage_dir(&id));
+        Ok(HandoverStatusResult {
+            state: HandoverState::Closed,
+            computer: Some(record.peer),
+            unreturned: list,
+            question: None,
+        })
+    }
 }
 
 fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
@@ -370,6 +692,31 @@ fn away(computer: &str, state: HandoverState) -> HandoverStatusResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_new_allowed_events_come_home_and_only_once() {
+        let line = |kind: &str| json!({"agent_id": "root", "event": {"type": kind}});
+        let sent = [line("turn_started")];
+        let far = [sent[0].clone(), line("model_changed"), line("text_delta")];
+        assert!(begins_with(&far, &sent));
+        assert!(!begins_with(&far[1..], &sent));
+        let added = to_append(&sent, &far, 1, Epoch(3));
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0]["handover"], json!({"epoch": 3, "index": 2}));
+        assert!(to_append(&added, &far, 1, Epoch(3)).is_empty());
+    }
+
+    #[test]
+    fn a_compacted_conversation_is_taken_whole() {
+        let base = vec![json!("secret")];
+        let far = vec![json!("masked"), json!("new")];
+        assert_eq!(
+            conversation(Some(base.clone()), far.clone(), 1, false),
+            vec![json!("secret"), json!("new")]
+        );
+        assert_eq!(conversation(Some(base), far.clone(), 1, true), far);
+    }
 
     #[test]
     fn one_call_at_a_time() {

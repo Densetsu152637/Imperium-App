@@ -165,3 +165,13 @@ hours. The session then runs in a workspace of its own with this server's defaul
 
 The operator settles records with `handover.decide` from the server's own shell (local or SSH):
 `list`, `keep` (branch under a new id) and `erase`.
+
+On your own computer, `imperium session continue-on <remote> <id>` shows what would leave, and
+with `--yes` hands the session to a saved remote. Text is masked as in a shared bundle; project
+files, permissions and allowances do not go. The session is read-only at home from then on. Run
+the command again if it stopped half way: it finishes or starts over, and never leaves two owners.
+
+`imperium session bring-back <id>` freezes the session there, appends what it did to the journal
+here (only events of the conversation) and lets you use it here again. It then asks whether to
+erase the other copy, after listing the files that stay there. If anything fails on the way, the
+session goes on there.
