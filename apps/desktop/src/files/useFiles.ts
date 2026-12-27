@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DaemonClient, SessionState } from "@imperium/client";
+import type { LangCheckResult } from "@imperium/protocol";
+import type { Check } from "../editor/lang/builtinChecks.ts";
 import type { FileRoot, FilesListResult, FilesBaselineResult, FileStat, FilesStatResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
 
 import {
@@ -42,6 +44,8 @@ export type CopyKind = "absolute" | "relative";
 export type FilesModel = {
   /** Whether a session is open, and the daemon is there to ask. */
   sessionId: string | null;
+  /** The built-in checks of a text (66/E10a), when the daemon is there. */
+  check?: Check;
   connected: boolean;
   rootsError: string | null;
   retryRoots(): void;
@@ -105,6 +109,10 @@ const NOTHING: Held = { sessionId: null, roots: null, rootsError: null, shown: {
 export function useFiles({ session, client, active }: { session: SessionState | null; client: DaemonClient | null; active: boolean }): FilesModel {
   const sessionId = session?.summary.session_id ?? null;
   const connected = client !== null;
+  const check = useMemo<Check | undefined>(
+    () => (client ? (path, text) => client.call<LangCheckResult>("lang.check", { path, text }) : undefined),
+    [client],
+  );
   /** `files.*` are the user's own calls (caller.ts). */
   const own = useMemo(() => (client ? fileCaller(client) : null), [client]);
   const [held, setHeld] = useState<Held>(NOTHING);
@@ -347,6 +355,7 @@ export function useFiles({ session, client, active }: { session: SessionState | 
   return {
     sessionId,
     connected,
+    check,
     rootsError,
     retryRoots: () => setRootsAttempt((n) => n + 1),
     target,

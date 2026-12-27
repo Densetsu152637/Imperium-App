@@ -67,3 +67,11 @@ What changed
 - 2026-12-23 LAND-547: links between the Review and Files panels. Not walked.
 - 2026-12-23 SHOWDIFF/836: *Show diff* scrolls to the first changed line, the panel a link leads to gets a usable height, and at a narrow window it opens as a sheet. Coded check `apps/desktop/e2e/links.spec.ts` at 1440x900 and 560x800. Not walked.
 - 2026-12-27 66/E8: in the desktop app, a text file of a project not yet trusted for language services shows *Trust this project?*. *Trust project* trusts the folder and reads the file again; *Not now* hides the banner for that project until the window closes. Not walked.
+
+## Problems in a file (66/E10a)
+
+1. Open a JSON file with an unclosed brace, in a trusted or untrusted project.
+2. After typing stops for half a second a wavy underline and a gutter mark show at the problem.
+3. F8 moves to the next problem, Shift-F8 to the previous one, Ctrl/Cmd-Shift-M opens the list.
+4. No language server starts for this, and no project trust is needed.
+

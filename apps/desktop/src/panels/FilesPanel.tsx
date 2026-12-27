@@ -195,6 +195,7 @@ function TextContent({
         <Viewer
           key={`${model.sessionId}:${file?.root.index ?? 0}:${file?.path ?? ""}`}
           text={editor.text}
+          check={model.check}
           editable={editor.reason === null}
           initial={editor.state}
           onChange={editor.change}

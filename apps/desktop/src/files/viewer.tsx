@@ -16,6 +16,8 @@ import { useEffect, useRef } from "react";
 
 import { PROPERTIES, type Colours } from "../editor/themes/importer.ts";
 import { clampPosition, MARKED_CHARS, markerLabel } from "./content.ts";
+import { lintView } from "../editor/lang/lint.ts";
+import type { Check } from "../editor/lang/builtinChecks.ts";
 
 /** What the panel's menu asks of the editor. */
 export type ViewerApi = { find(): void; goToLine(): void; focus(): void };
@@ -65,9 +67,12 @@ function modeExtensions(editable: boolean, label: string, leave: () => boolean):
   return [attributes, keymap.of([{ key: "F6", run: leave }, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab])];
 }
 
+const lint = new Compartment();
+
 /** The extensions of one editor. */
 function extensions(editable: boolean, label: string, leave: () => boolean, changed: (text: string) => void): Extension[] {
   return [
+    lint.of([]),
     history(),
     mode.of(modeExtensions(editable, label, leave)),
     layout.of(layoutExtensions(false, 4)),
@@ -98,6 +103,7 @@ export function Viewer({
   wrap = false,
   tabSize = 4,
   colours,
+  check,
 }: {
   text: string;
   /** The file's name, which picks the language. */
@@ -121,6 +127,8 @@ export function Viewer({
   tabSize?: number;
   /** The chosen editor theme's colours; none follows the app. */
   colours?: Colours;
+  /** Checks the text for the built-in problems. */
+  check?: Check;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -166,6 +174,11 @@ export function Viewer({
       else element.style.removeProperty(property);
     }
   }, [colours]);
+
+  // Problems are shown for a file worth highlighting.
+  useEffect(() => {
+    view.current?.dispatch({ effects: lint.reconfigure(highlight ? lintView(name, check) : []) });
+  }, [name, highlight, check]);
 
   // A refreshed file replaces the document; the scroll position stays where it was.
   useEffect(() => {
