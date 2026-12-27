@@ -67,6 +67,7 @@ mod skill_invocation;
 mod spill;
 mod status;
 mod stored;
+mod task_scopes;
 mod thinking;
 mod title;
 mod tool_edits;
@@ -110,6 +111,7 @@ pub use session::{
 pub use skill_invocation::BUILTIN_SLASH_COMMANDS;
 pub use spill::{RESULT_LIKE_DIRS, SAVED_TO, SPILL_MARKER, is_result_like, results_dir};
 pub use status::next_attempt;
+pub use task_scopes::{list_scopes, read_scope};
 pub use title::task_title;
 pub use tool_edits::ToolWatch;
 
