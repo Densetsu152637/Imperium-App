@@ -1127,9 +1127,7 @@ async fn the_cli_agent_changes_that_widen_are_the_users() {
 async fn an_ask_rule_that_replaces_a_saved_deny_is_the_users() {
     let daemon = daemon();
     let mut mine = user(&daemon);
-    let rule = |action: &str| {
-        json!({"rule": {"tool": "run_command", "pattern": "make *", "action": action}})
-    };
+    let rule = |action: &str| json!({"rule": {"tool": "run_command", "pattern": "make *", "action": action}});
     call(&mut mine, "permissions.add_rule", rule("deny"))
         .await
         .expect("the user denies it");
@@ -1154,7 +1152,10 @@ async fn a_session_that_runs_without_asking_is_steered_by_the_user_alone() {
     .await
     .expect("the user chooses full");
     for (method, params) in [
-        ("session.send", json!({"session_id": session, "text": "go on"})),
+        (
+            "session.send",
+            json!({"session_id": session, "text": "go on"}),
+        ),
         (
             "workflows.run",
             json!({"session_id": session, "workflow": "std:none"}),

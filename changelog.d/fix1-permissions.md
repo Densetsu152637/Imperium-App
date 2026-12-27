@@ -1,4 +1,6 @@
-### Fixed
+---
+section: Fixed
+---
 
 - Tightened who may widen rights: workflow runs in wider environments, sessions that run without
   asking, agent names and roles, environment runtimes and saved deny rules are now the user's own.

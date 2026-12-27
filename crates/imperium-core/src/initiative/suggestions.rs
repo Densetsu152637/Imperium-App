@@ -148,7 +148,10 @@ pub(super) fn prune(suggestions: &mut Vec<WorkSuggestion>, now: u64) {
 impl InitiativeBook {
     /// Whether suggestion `id` was written by a review that was shown text from a forge.
     pub(crate) fn suggested_from_forge(&self, agent_id: &str, id: &str) -> bool {
-        self.snapshot(agent_id).from_forge.iter().any(|known| known == id)
+        self.snapshot(agent_id)
+            .from_forge
+            .iter()
+            .any(|known| known == id)
     }
 }
 

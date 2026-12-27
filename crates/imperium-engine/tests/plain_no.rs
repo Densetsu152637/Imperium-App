@@ -137,7 +137,14 @@ fn start_with(
     options: SessionOptions,
     extensions: Extensions,
 ) -> Session {
-    start_in(PermissionMode::Full, project, journal, url, options, extensions)
+    start_in(
+        PermissionMode::Full,
+        project,
+        journal,
+        url,
+        options,
+        extensions,
+    )
 }
 
 fn start_in(

@@ -1850,7 +1850,9 @@ fn launch_mode(
     unattended: imperium_api::PermissionMode,
     fixed: Option<imperium_api::PermissionMode>,
 ) -> imperium_api::PermissionMode {
-    fixed.map_or(unattended, |fixed| crate::state::stricter(unattended, fixed))
+    fixed.map_or(unattended, |fixed| {
+        crate::state::stricter(unattended, fixed)
+    })
 }
 
 #[cfg(test)]

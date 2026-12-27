@@ -94,10 +94,9 @@ fn resolve_program(program: &str, cwd: &Path) -> Option<PathBuf> {
 
 /// Script runners, build tools and wrappers: what they run is named in files nothing covers.
 const RUNNERS: [&str; 34] = [
-    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "make", "gmake", "nmake",
-    "cmake", "ninja", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "mvnw", "rake",
-    "bundle", "poetry", "uv", "uvx", "pipx", "pipenv", "nox", "tox", "dotnet", "composer", "env",
-    "xargs",
+    "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "make", "gmake", "nmake", "cmake",
+    "ninja", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "mvnw", "rake", "bundle",
+    "poetry", "uv", "uvx", "pipx", "pipenv", "nox", "tox", "dotnet", "composer", "env", "xargs",
 ];
 
 /// A program's name without folder, case or a program ending.
