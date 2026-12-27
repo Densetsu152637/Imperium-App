@@ -11,9 +11,10 @@ use imperium_protocol::initiative::{
 };
 use imperium_protocol::methods::EnvironmentInfo;
 use imperium_protocol::session::SessionStatus;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::Taken;
 use super::limits::backed_off;
 use super::prompt;
 use super::run::run_review;
@@ -206,33 +207,162 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
             let Some(daemon) = weak.upgrade() else {
                 return;
             };
-            tick(&daemon).await;
+            // Not awaited: a review that hangs holds its slot, not the timetable.
+            start_due(&daemon);
         }
     });
 }
 
-/// One look at every agent: reviews those that have initiative, are due and may run now.
-/// Returns the agents reviewed, by agent id.
+/// One look at every agent, waiting for the reviews it starts. Returns the agents reviewed, by
+/// agent id.
 pub(crate) async fn tick(daemon: &Arc<DaemonState>) -> Vec<String> {
-    let now = unix_ms();
     let mut reviewed = Vec::new();
-    crate::project_agent::purge_deleted_agents(daemon, now);
-    for env in daemon.environments().list() {
-        for agent in &env.agents {
-            if agent.initiative == Initiative::Off {
-                continue;
-            }
-            let tasks = due(daemon, &agent.id, now);
-            if !tasks.review && !tasks.digest {
-                continue;
-            }
-            match run_review(daemon, &agent.id, Trigger::Schedule).await {
-                Ok(_) => reviewed.push(agent.id.clone()),
-                Err(reason) => {
-                    tracing::debug!(environment = %env.name, agent = %agent.name, %reason, "no initiative review now");
-                }
-            }
-        }
+    for started in start_due(daemon) {
+        reviewed.extend(started.await.unwrap_or_default());
     }
     reviewed
+}
+
+/// How long ago `agent_id` became due: the more, the sooner it goes. `None` when nothing is due;
+/// an agent never reviewed is the most overdue.
+fn overdue(daemon: &DaemonState, agent_id: &str, now: u64) -> Option<u64> {
+    let tasks = due(daemon, agent_id, now);
+    if !tasks.review && !tasks.digest {
+        return None;
+    }
+    let book = daemon.initiative().snapshot(agent_id);
+    let (last, every) = if tasks.review {
+        let every = backed_off(review_interval(daemon), book.timeouts);
+        (book.last_review_at, every)
+    } else {
+        let every = digest_interval(daemon).unwrap_or_default();
+        (book.last_digest_at, every)
+    };
+    Some(overdue_by(last, every, now))
+}
+
+fn overdue_by(last: Option<u64>, every: u64, now: u64) -> u64 {
+    last.map_or(u64::MAX, |at| now.saturating_sub(at.saturating_add(every)))
+}
+
+/// The longest waiting first; ties by agent id.
+fn by_overdue(mut waiting: Vec<(u64, String)>) -> Vec<String> {
+    waiting.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    waiting.into_iter().map(|(_, id)| id).collect()
+}
+
+/// The local model the agent's review would run on, when it is a local one.
+fn local_model(daemon: &DaemonState, agent_id: &str) -> Option<String> {
+    let spec = daemon.project_agents().agent(agent_id)?.model()?;
+    let model = daemon.resolve_model(Some(&spec)).ok()?;
+    model.local.then_some(model.model)
+}
+
+/// Starts reviews of the most overdue agents, as many side by side as
+/// `initiative.max_parallel_reviews` leaves slots for. Each task goes on to the next waiting
+/// agent when its review ends, and returns the agents it reviewed.
+fn start_due(daemon: &Arc<DaemonState>) -> Vec<tokio::task::JoinHandle<Vec<String>>> {
+    let now = unix_ms();
+    crate::project_agent::purge_deleted_agents(daemon, now);
+    let waiting: Vec<(u64, String)> = daemon
+        .environments()
+        .list()
+        .iter()
+        .flat_map(|env| &env.agents)
+        .filter(|agent| agent.initiative != Initiative::Off)
+        .filter_map(|agent| Some((overdue(daemon, &agent.id, now)?, agent.id.clone())))
+        .collect();
+    let waiting = by_overdue(waiting);
+    let limit = review_slots(daemon);
+    let free = limit.saturating_sub(daemon.initiative().slots_taken());
+    let count = free.min(waiting.len());
+    let waiting = Arc::new(Mutex::new(waiting));
+    (0..count)
+        .map(|_| {
+            let daemon = Arc::clone(daemon);
+            let waiting = Arc::clone(&waiting);
+            tokio::spawn(async move {
+                let mut reviewed = Vec::new();
+                while let Some(slot) = claim(&daemon, &waiting) {
+                    match run_review(&daemon, &slot.agent_id, Trigger::Schedule).await {
+                        Ok(_) => reviewed.push(slot.agent_id.clone()),
+                        Err(reason) => {
+                            tracing::debug!(agent = %slot.agent_id, %reason, "no initiative review now");
+                        }
+                    }
+                }
+                reviewed
+            })
+        })
+        .collect()
+}
+
+fn review_slots(daemon: &DaemonState) -> usize {
+    daemon.settings().initiative.max_parallel_reviews.max(1) as usize
+}
+
+/// A review's slot, given back when dropped.
+struct Slot {
+    daemon: Arc<DaemonState>,
+    agent_id: String,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.daemon.initiative().free_slot(&self.agent_id);
+    }
+}
+
+/// Takes the first waiting agent that can be reviewed now. One whose local model would have to
+/// wait for another (the gate runs one local model at a time) stays in the list and takes no
+/// slot.
+fn claim(daemon: &Arc<DaemonState>, waiting: &Mutex<Vec<String>>) -> Option<Slot> {
+    let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut index = 0;
+    while index < waiting.len() {
+        let agent_id = waiting[index].clone();
+        let model = local_model(daemon, &agent_id);
+        let gate = &daemon.load_monitor().unattended;
+        if model.as_deref().is_some_and(|model| gate.would_wait(model)) {
+            index += 1;
+            continue;
+        }
+        match daemon
+            .initiative()
+            .take_slot(&agent_id, model, review_slots(daemon))
+        {
+            Taken::Yes => {
+                waiting.remove(index);
+                return Some(Slot {
+                    daemon: Arc::clone(daemon),
+                    agent_id,
+                });
+            }
+            // In flight already: not twice.
+            Taken::InFlight => {
+                waiting.remove(index);
+            }
+            Taken::OtherModel => index += 1,
+            Taken::Full => return None,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_waiting_agent_goes_first_and_one_never_reviewed_before_all() {
+        let now = 10_000;
+        let waiting = [
+            ("b", Some(1_000)),
+            ("c", Some(100)),
+            ("a", Some(1_000)),
+            ("d", None),
+        ]
+        .map(|(id, last)| (overdue_by(last, 500, now), id.to_string()));
+        assert_eq!(by_overdue(waiting.to_vec()), ["d", "c", "a", "b"]);
+    }
 }

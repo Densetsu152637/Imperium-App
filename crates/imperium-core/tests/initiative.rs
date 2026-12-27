@@ -2441,3 +2441,37 @@ async fn an_initiative_turn_starts_sessions_on_the_agents_own_model_not_the_defa
         assert_eq!(summary.model.as_deref(), Some("fake:other"), "{summary:?}");
     }
 }
+
+#[tokio::test]
+async fn a_hanging_review_holds_one_slot_and_the_others_go_on() {
+    let fixture = fixture(
+        Initiative::Suggest,
+        "[initiative]\nmax_parallel_reviews = 2\n",
+    )
+    .await;
+    let stuck = add_agent(&fixture, "Stubborn", Initiative::Suggest);
+    fixture.hold_reports.store(true, Ordering::SeqCst);
+    let daemon = Arc::clone(&fixture.daemon);
+    let first = tokio::spawn(async move { daemon.initiative_tick().await });
+    until("both reviews to be asked for", || {
+        fixture.daemon.initiative_reviewing(&stuck.id) && fixture.reviews_seen() >= 2
+    })
+    .await;
+
+    // A later tick reviews a new agent beside the hanging one, and not that one again.
+    let later = add_agent(&fixture, "Reviewer", Initiative::Suggest);
+    until("the planner's review to end", || {
+        !fixture.daemon.initiative_reviewing(&fixture.agent.id)
+    })
+    .await;
+    let reviewed = fixture.daemon.initiative_tick().await;
+    assert_eq!(reviewed, vec![later.id.clone()]);
+    assert!(fixture.daemon.initiative_reviewing(&stuck.id));
+
+    fixture.hold_reports.store(false, Ordering::SeqCst);
+    let mut reviewed = first.await.unwrap();
+    reviewed.sort();
+    let mut expected = vec![fixture.agent.id.clone(), stuck.id.clone()];
+    expected.sort();
+    assert_eq!(reviewed, expected);
+}

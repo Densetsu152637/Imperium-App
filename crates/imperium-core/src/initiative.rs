@@ -25,6 +25,17 @@
 //! (an agent's events), [`reviews`], [`suggestions`] and [`limits`] (what the book keeps),
 //! [`checks`] (what an agent may cite, start and call) and [`rpc`] (the client methods).
 
+/// What became of asking for a review slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Yes,
+    /// The agent holds one already.
+    InFlight,
+    /// A review on another local model runs.
+    OtherModel,
+    Full,
+}
+
 mod checks;
 mod forge;
 mod limits;
@@ -225,6 +236,8 @@ struct Inner {
     path: Option<PathBuf>,
     book: Mutex<File>,
     live: Mutex<Live>,
+    /// The scheduled reviews in flight, one slot each: agent id to its local model, if any.
+    slots: Mutex<HashMap<String, Option<String>>>,
     /// Held while the file is written, so writes do not overtake each other. Never held with
     /// `book` or `live` while writing.
     writing: Mutex<()>,
@@ -269,6 +282,7 @@ impl InitiativeBook {
                 path: Some(path),
                 book: Mutex::new(file),
                 live: Mutex::new(Live::default()),
+                slots: Mutex::default(),
                 writing: Mutex::new(()),
             }),
         }

@@ -345,6 +345,11 @@ impl DaemonState {
         crate::initiative::start(self);
     }
 
+    /// Whether a review of the agent is in flight.
+    pub fn initiative_reviewing(&self, agent_id: &str) -> bool {
+        self.initiative().is_reviewing(agent_id)
+    }
+
     /// One look at every agent: reviews the ones that are due and may run now (the machine
     /// quiet, the user idle in the environment). Returns the agents reviewed.
     pub async fn initiative_tick(self: &Arc<Self>) -> Vec<String> {

@@ -2203,3 +2203,10 @@ A persistent agent that could not start is tried again on a timer: after 30 s, t
 settings still tries at once. The user gets one `not_started` notice until the agent has started;
 its row shows "Not running" with the reason and `imperium env agent list` prints
 `not running: <reason>`.
+
+## Order of reviews (implemented)
+
+The daemon reviews the most overdue agent first: now minus (last review + interval), an agent never
+reviewed first of all, a digest-only run by its digest time, ties by agent id.
+`initiative.max_parallel_reviews` (default 1) reviews of different agents run side by side; a
+review on another local model waits its turn without holding a slot.

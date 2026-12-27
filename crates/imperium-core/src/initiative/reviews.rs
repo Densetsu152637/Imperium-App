@@ -5,6 +5,7 @@ use imperium_api::time::unix_ms;
 use imperium_protocol::initiative::Initiative;
 use std::collections::HashSet;
 
+use super::Taken;
 use super::{InitiativeBook, REPORT_GRACE_MS, Report, Review, lock};
 
 impl InitiativeBook {
@@ -245,5 +246,64 @@ impl InitiativeBook {
             agent.last_review_at = Some(at);
             agent.last_digest_at = Some(at);
         });
+    }
+}
+
+impl InitiativeBook {
+    fn slots(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Option<String>>> {
+        self.inner
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn slots_taken(&self) -> usize {
+        self.slots().len()
+    }
+
+    pub(super) fn take_slot(&self, agent_id: &str, model: Option<String>, limit: usize) -> Taken {
+        let mut slots = self.slots();
+        if slots.contains_key(agent_id) {
+            return Taken::InFlight;
+        }
+        if slots.len() >= limit {
+            return Taken::Full;
+        }
+        if model.is_some()
+            && slots
+                .values()
+                .flatten()
+                .any(|held| Some(held) != model.as_ref())
+        {
+            return Taken::OtherModel;
+        }
+        slots.insert(agent_id.to_string(), model);
+        Taken::Yes
+    }
+
+    pub(super) fn free_slot(&self, agent_id: &str) {
+        self.slots().remove(agent_id);
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn reviews_on_different_local_models_take_turns() {
+        let folder = tempfile::tempdir().unwrap();
+        let book = InitiativeBook::load(folder.path().join("initiative.json"));
+        let model = |name: &str| Some(name.to_string());
+        assert_eq!(book.take_slot("a", model("x"), 3), Taken::Yes);
+        assert_eq!(book.take_slot("b", model("y"), 3), Taken::OtherModel);
+        assert_eq!(book.take_slot("c", model("x"), 3), Taken::Yes);
+        assert_eq!(book.take_slot("a", None, 3), Taken::InFlight);
+        assert_eq!(book.take_slot("d", None, 2), Taken::Full);
+        book.free_slot("a");
+        book.free_slot("c");
+        assert_eq!(book.take_slot("b", model("y"), 3), Taken::Yes);
     }
 }
