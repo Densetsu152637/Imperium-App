@@ -234,6 +234,7 @@ async fn begin(
     .map_err(|_| "the task could not be prepared".to_string())??;
     let runner = Arc::new(DaemonRunner {
         daemon: weak,
+        pool: Arc::downgrade(&pool),
         slots,
     });
     let names = place.grants.names();
@@ -276,6 +277,7 @@ impl Desk {
         let lease = worker.map_or(30, |worker| worker.lease_s).max(1);
         let runner = DaemonRunner {
             daemon: Weak::clone(&daemon),
+            pool: Arc::downgrade(&pool),
             slots: Arc::clone(slots),
         };
         let sessions = sessions_of(

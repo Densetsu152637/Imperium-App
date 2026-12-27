@@ -69,14 +69,19 @@ pub(super) fn user_activity(daemon: &DaemonState) -> Option<Activity> {
     activity_of(&daemon.settings().pool.worker, sample.idle, sample.gpu_busy)
 }
 
-/// Why a call already accepted must stop now: the user is using the computer, or it went on
-/// battery against the user's choice.
-pub(super) fn yields(daemon: &DaemonState) -> Option<&'static str> {
+/// Why a call already accepted must stop now: worker mode was paused or turned off, the user is
+/// using the computer, or it went on battery against the user's choice. The machine's load does
+/// not count: a call would stop itself by its own.
+pub(super) fn yields(daemon: &DaemonState, worker: &Worker) -> Option<&'static str> {
+    let state = worker.state();
+    if !worker.is_on() || state.paused || daemon.working_sessions().0 > 0 {
+        return Some("this computer takes no pool work now");
+    }
     if let Some(activity) = user_activity(daemon) {
         return Some(activity.words());
     }
-    let on_battery = daemon.settings().pool.worker.on_battery;
-    (!on_battery && activity::sample().power == Power::Battery).then_some("it runs on battery")
+    (!state.on_battery && activity::sample().power == Power::Battery)
+        .then_some("it runs on battery")
 }
 
 /// Why this computer takes no work now; `None` when it does.
@@ -186,5 +191,19 @@ mod tests {
         };
         let stopped = judged(paused, false, Power::Mains);
         assert_eq!(stopped, Some(PoolUnavailable::Paused));
+    }
+
+    #[test]
+    fn a_worker_that_is_off_stops_a_running_call() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let daemon = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let worker = Worker::default();
+        assert_eq!(
+            yields(&daemon, &worker),
+            Some("this computer takes no pool work now")
+        );
     }
 }

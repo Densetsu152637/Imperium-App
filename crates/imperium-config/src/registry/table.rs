@@ -309,7 +309,7 @@ pub static SETTINGS: &[SettingDef] = &[
     def("pool.worker.away_s", "Away after (seconds)", Integer, "No input for this long counts as away."),
     def("pool.worker.yield_s", "Yield hand-back (seconds)", Integer, "A task paused for longer is handed back."),
     choice("pool.worker.gpu", "Pool GPU use", &["pause", "share"], "Whether pool work pauses or shares while your programs use the GPU."),
-    def("pool.worker.on_battery", "Pool work on battery", Bool, "Offer this machine while it runs on battery."),
+    def("pool.worker.on_battery", "Pool work on battery", Bool, "Not read: set it with `imperium pool worker on --on-battery` or in the app."),
     def("pool.worker.hours", "Pool hours", STRING, "Hours of availability, such as 22:00-07:00; empty is any hour."),
     choice("memory.consolidate", "Consolidate memories", &["off", "weekly", "monthly"], "How often memories are consolidated in the background with model calls."),
     choice("memory.branch_writes", "Branch memory writes", &["overlay", "shared"], "Overlay keeps a branched session's memory writes aside until you apply them; shared writes them straight into memory."),
