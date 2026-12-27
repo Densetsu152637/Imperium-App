@@ -26,13 +26,14 @@ use imperium_engine::{RunNow, Session, Waited, wait_for_quiet};
 use imperium_protocol::methods::{
     SCHEDULE_EVENT, ScheduleEventParams, ScheduleListResult, ScheduleNotify, ScheduleOrigin,
     ScheduleOutcome, ScheduleRow, ScheduleRunRecord, ScheduleRunRef, ScheduleTask,
-    ScheduleTaskFields,
+    ScheduleTaskFields, WorkflowLimits, WorkflowStatus, WorkflowsRunParams,
 };
 use tokio::sync::Notify;
 
 use crate::{DaemonState, SessionOptions};
 
 mod admit;
+pub(crate) mod auto;
 pub(crate) mod gate;
 pub(crate) mod lease;
 mod runs;
@@ -98,6 +99,22 @@ struct Outcome {
     delivery: Option<RunOutcome>,
 }
 
+/// The hash of workflow `name` as environment `reference` sees it now; `None` when there is none.
+pub(crate) fn package_hash(daemon: &DaemonState, name: &str, reference: &str) -> Option<String> {
+    let environment = daemon.environments().find(reference).ok()?;
+    daemon
+        .workflow_package_hash(name, Some(&environment.id))
+        .ok()
+}
+
+/// Puts the package's hash on a given workflow, in place of whatever the client sent.
+fn pin_package(daemon: &DaemonState, fields: &mut ScheduleTaskFields, environment: Option<&str>) {
+    if let Some(workflow) = fields.workflow.as_mut() {
+        workflow.package_hash =
+            environment.and_then(|reference| package_hash(daemon, &workflow.name, reference));
+    }
+}
+
 impl Outcome {
     fn new(status: &'static str, summary: String) -> Self {
         Outcome {
@@ -157,6 +174,15 @@ pub struct Scheduler {
     approvals: ConfigApprovals,
     /// The approval-queue card of each unapproved schedule.
     cards: Mutex<HashMap<String, u64>>,
+    /// The record of the calls of `auto` runs.
+    calls: std::sync::Arc<auto::CallFile>,
+    /// The classifier models an `auto` run may rely on.
+    measured: Mutex<Vec<String>>,
+    streaks: Mutex<auto::Streaks>,
+    /// Present while every schedule is paused, so that a restart keeps the pause.
+    pause_flag: std::path::PathBuf,
+    /// What each running task's session may still spend, by session id.
+    spending: Mutex<HashMap<String, std::sync::Arc<auto::RunBudget>>>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -238,6 +264,16 @@ impl Scheduler {
         let scheduler = Arc::new(Scheduler {
             approvals,
             cards: Mutex::default(),
+            pause_flag: folder.join("paused"),
+            spending: Mutex::default(),
+            calls: std::sync::Arc::new(auto::CallFile::new(folder.join("auto-calls.jsonl"))),
+            measured: Mutex::new(
+                imperium_engine::scheduled::MEASURED_CLASSIFIERS
+                    .iter()
+                    .map(|model| model.to_string())
+                    .collect(),
+            ),
+            streaks: Mutex::new(auto::Streaks::load(folder.join("streaks.json"))),
             entries,
             tasks,
             log: Mutex::new(log),
@@ -291,6 +327,7 @@ impl Scheduler {
                     action: match &entry.settings.action {
                         action if action.prompt.is_some() => "prompt".into(),
                         action if action.agent.is_some() => "agent".into(),
+                        action if action.workflow.is_some() => "workflow".into(),
                         _ => "command".into(),
                     },
                     project: entry.settings.action.project.display().to_string(),
@@ -357,9 +394,11 @@ impl Scheduler {
     pub(crate) fn create_task(
         self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
-        fields: ScheduleTaskFields,
+        mut fields: ScheduleTaskFields,
         origin: ScheduleOrigin,
     ) -> Result<ScheduleTask, TaskError> {
+        let environment = fields.environment.clone();
+        pin_package(daemon, &mut fields, environment.as_deref());
         let task = self.tasks.create(daemon.environments(), fields, origin)?;
         self.reset_mark(&task);
         self.ask_approval(daemon, &task.id);
@@ -371,11 +410,16 @@ impl Scheduler {
         self: &Arc<Self>,
         daemon: &Arc<DaemonState>,
         id: &str,
-        fields: ScheduleTaskFields,
+        mut fields: ScheduleTaskFields,
         by: ScheduleOrigin,
         proposal: bool,
     ) -> Result<ScheduleTask, TaskError> {
         self.refuse_config(daemon, id)?;
+        let environment = fields
+            .environment
+            .clone()
+            .or_else(|| self.tasks.get(id).map(|task| task.environment));
+        pin_package(daemon, &mut fields, environment.as_deref());
         let retimed = fields.triggers.is_some();
         let task = self
             .tasks
@@ -477,6 +521,52 @@ impl Scheduler {
         found.is_some()
     }
 
+    /// Lets a test stand in for the measurement run: the shipped list is empty.
+    #[cfg(feature = "testing")]
+    pub fn measure_classifier_for_test(&self, model: &str) {
+        lock(&self.measured).push(model.to_string());
+    }
+
+    /// Whether every schedule is paused.
+    pub(crate) fn paused(&self) -> bool {
+        // A flag that cannot be looked at counts as set: nothing starts in doubt.
+        self.pause_flag.try_exists().unwrap_or(true)
+    }
+
+    /// Engages or lifts the kill switch. Engaging ends every run going or waiting; how many.
+    pub(crate) fn pause(&self, engaged: bool) -> std::io::Result<u32> {
+        if !engaged {
+            return match std::fs::remove_file(&self.pause_flag) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(0),
+            };
+        }
+        // The flag first: a run that starts from here on finds it.
+        if let Some(folder) = self.pause_flag.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let written = std::fs::write(&self.pause_flag, b"");
+        let active = lock(&self.active);
+        for run in active.values() {
+            run.stop.notify_one();
+        }
+        written.map(|()| active.len() as u32)
+    }
+
+    /// Whether the run whose session is `session_id` has spent its `budget`.
+    pub(crate) fn over_budget(&self, session_id: &str) -> bool {
+        lock(&self.spending)
+            .get(session_id)
+            .is_some_and(|budget| budget.spent())
+    }
+
+    /// Counts a model call against the run whose session is `session_id`, if it is one.
+    pub(crate) fn spend(&self, session_id: &str, tokens: u64, cost_usd: f64) {
+        if let Some(budget) = lock(&self.spending).get(session_id) {
+            budget.add(tokens, cost_usd);
+        }
+    }
+
     /// Past runs, newest first.
     pub(crate) fn history(&self, id: Option<&str>, limit: usize) -> Vec<ScheduleRunRecord> {
         lock(&self.log)
@@ -512,7 +602,17 @@ impl Scheduler {
                     ..gate::entry_task(&entry.settings)
                 }
             }
-            None => self.tasks.approve(id, hash)?,
+            None => {
+                // The package as it is now: one that changed since the user read the task
+                // changes its hash, and the approval is asked for again.
+                if let Some(task) = self.tasks.get(id)
+                    && let Some(workflow) = &task.workflow
+                {
+                    let current = package_hash(daemon, &workflow.name, &task.environment);
+                    self.tasks.pin(id, current)?;
+                }
+                self.tasks.approve(id, hash)?
+            }
         };
         self.withdraw_card(daemon, id, "the schedule was approved");
         Ok(task)
@@ -642,6 +742,13 @@ impl Scheduler {
     /// Starts the runs of `launch`, one after another. False when none is started, for the
     /// reasons [`Scheduler::spawn_run`] gives.
     fn launch(self: &Arc<Self>, daemon: &Arc<DaemonState>, launch: Launch) -> bool {
+        if self.paused() {
+            // Recorded, and not caught up after the resume.
+            for due in &launch.dues {
+                self.skip(daemon, &launch.id, launch.trigger, *due, "paused");
+            }
+            return false;
+        }
         let stop = Arc::new(Notify::new());
         let (run_id, wait) = {
             let mut active = lock(&self.active);
@@ -1060,6 +1167,61 @@ async fn act(
         return match run_command(command, &dir, environment, timeout).await {
             Ok((ok, output)) => (ok, output, None),
             Err(error) => (false, error, None),
+        };
+    }
+    if let Some(workflow) = &action.workflow {
+        let Some(env) = &environment else {
+            return (false, "a workflow needs an environment".into(), None);
+        };
+        // The entry's approval does not cover a package's source, so only the user's own and
+        // the shipped ones run: a project's copy could change under it.
+        let own = daemon.workflow_package_hash(&workflow.name, None);
+        if own.is_err() || own != daemon.workflow_package_hash(&workflow.name, Some(&env.id)) {
+            let why = "a [[schedules]] entry runs a std package or one of your own";
+            return (false, why.into(), None);
+        }
+        let params = WorkflowsRunParams {
+            workflow: workflow.name.clone(),
+            args: workflow.args.clone(),
+            environment_id: Some(env.id.clone()),
+            hosted_strong: workflow.hosted_strong,
+            limits: Some(WorkflowLimits {
+                limit: None,
+                max_agents: workflow.max_agents,
+                budget_tokens: None,
+                wall_seconds: Some(timeout.as_secs()),
+            }),
+            ..WorkflowsRunParams::default()
+        };
+        let options = SessionOptions {
+            background: true,
+            unattended: true,
+            run_now,
+            schedule: Some(ScheduleRunRef {
+                task_id: settings.id.clone(),
+                run_id: run_id.to_string(),
+            }),
+            ..SessionOptions::default()
+        };
+        let mut held = None;
+        let started = daemon.start_scheduled_workflow(params, options, None, &mut |session| {
+            *lock(slot) = Some(Arc::clone(session));
+            crate::budgets::check(daemon, session.id(), false).map_err(|stop| stop.message)?;
+            held = Some((Arc::clone(session), session.subscribe()));
+            Ok(())
+        });
+        let (session, events) = match (started, held) {
+            (Ok(_), Some(held)) => held,
+            (Err(error), _) => return (false, truncate(&error.message), None),
+            _ => return (false, "the run did not start".into(), None),
+        };
+        let session_id = Some(session.id().to_string());
+        return match daemon.wait_for_turn(&session, events, timeout).await {
+            Ok(reply) => (true, truncate(&reply), session_id),
+            Err(message) => {
+                daemon.end_workflow(&session, WorkflowStatus::Stopped);
+                (false, truncate(&message), session_id)
+            }
         };
     }
     let prompt = action.prompt.clone().unwrap_or_default();

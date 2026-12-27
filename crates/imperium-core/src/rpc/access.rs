@@ -23,6 +23,8 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
     "mcp.trusted_projects",
     // How many workflow runs spend and occupy the hardware at once.
     "workflow.max_concurrent_runs",
+    // Whether runs spend again after a restart.
+    "workflow.resume_on_start",
     "extensions.plugin_dirs",
     "extensions.disabled_plugins",
     // Where searches and fetches go and what they may reach without asking.

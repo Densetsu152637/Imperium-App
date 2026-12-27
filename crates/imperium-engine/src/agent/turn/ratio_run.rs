@@ -377,7 +377,7 @@ impl Agent {
             queued: Some(Arc::clone(&self.inbox)),
             session: Arc::new(self.ratio_reads()),
             classes: self.ratio_classes(),
-            workflow: self.shared.controls.workflow.get().cloned(),
+            workflow: self.shared.controls.workflow.get(),
             throwaway_commands: matches!(
                 self.workspace.sandbox(),
                 imperium_tools::Sandbox::Throwaway(_)

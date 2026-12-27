@@ -229,7 +229,7 @@ fn isolation_warning(session: &SessionCreateResult) -> Option<String> {
 
 /// Reads standard input on its own thread, so the user can type while a turn runs. The
 /// channel closes at end of input.
-fn read_lines() -> mpsc::UnboundedReceiver<String> {
+pub(crate) fn read_lines() -> mpsc::UnboundedReceiver<String> {
     let (sender, receiver) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -2409,7 +2409,7 @@ fn dim(text: &str) -> String {
 
 /// The answers a permission question takes, as its prompt lists them. A daemon that predates
 /// `options` offers what it always took.
-fn permission_choices(options: &[PermissionOption], rules: &[PermissionRule]) -> String {
+pub(crate) fn permission_choices(options: &[PermissionOption], rules: &[PermissionRule]) -> String {
     if options.is_empty() {
         return "[y]es / [a]lways this session / [n]o".into();
     }
@@ -2448,7 +2448,7 @@ fn rule_name(rule: &PermissionRule) -> &str {
 /// text as the comment where a comment is offered, else as a bare No.
 /// Text of a harness or a request, safe to print: line breaks and tabs stay, every other control
 /// character (terminal escapes) and each character that hides or reorders text shows as `\u{..}`.
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let hidden = (c.is_control() && c != '\n' && c != '\t')
@@ -2476,7 +2476,7 @@ fn visible(text: &str) -> String {
 
 /// The question for one permission request. A summary of several lines (a harness with its whole
 /// source) is printed first and the answer is asked for below it, so the choices end on screen.
-fn permission_prompt(summary: &str, choices: &str) -> String {
+pub(crate) fn permission_prompt(summary: &str, choices: &str) -> String {
     let summary = visible(summary);
     if summary.contains('\n') {
         format!("\nAllow: {summary}\n\nAllow the request above? {choices}: ")
@@ -2520,7 +2520,7 @@ fn approval_line(
     ))
 }
 
-fn permission_answer(
+pub(crate) fn permission_answer(
     answer: &str,
     options: &[PermissionOption],
     rules: &[PermissionRule],
@@ -2551,7 +2551,7 @@ fn permission_answer(
 
 /// The answer a typed line gives a question: Enter takes the recommended answer, a number
 /// picks an option, and anything else is the answer itself.
-fn choose_answer(question: &Question, input: &str) -> String {
+pub(crate) fn choose_answer(question: &Question, input: &str) -> String {
     let input = input.trim();
     if input.is_empty() {
         return question.recommended.clone();

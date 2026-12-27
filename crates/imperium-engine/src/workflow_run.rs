@@ -18,6 +18,37 @@ pub enum WorkflowNote {
     Log(String),
 }
 
+/// Where a run's journal is, and how long ago the run started when it is being continued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunJournal {
+    pub tape: std::path::PathBuf,
+    pub resume_after: Option<Duration>,
+}
+
+/// The guard of a session's run. A resumed run gets a new one.
+#[derive(Debug, Default)]
+pub(crate) struct WorkflowCell(std::sync::RwLock<Option<Arc<WorkflowGuard>>>);
+
+impl WorkflowCell {
+    pub(crate) fn get(&self) -> Option<Arc<WorkflowGuard>> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Takes `guard` unless a run that is not stopped holds the session.
+    pub(crate) fn set(&self, guard: Arc<WorkflowGuard>) {
+        let mut held = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.as_ref().is_none_or(|run| run.halted()) {
+            *held = Some(guard);
+        }
+    }
+}
+
 /// Where a run's notes go: the daemon's event log.
 pub type WorkflowSink = Box<dyn Fn(WorkflowNote) + Send + Sync>;
 
@@ -30,6 +61,7 @@ pub struct WorkflowGuard {
     pub max_agents: u32,
     pub budget_tokens: u64,
     wall: Duration,
+    journal: OnceLock<RunJournal>,
     /// Set when the run starts: a queued run's wall time does not run.
     deadline: OnceLock<Instant>,
     halted: AtomicBool,
@@ -78,6 +110,7 @@ impl WorkflowGuard {
             max_agents,
             budget_tokens,
             wall,
+            journal: OnceLock::new(),
             deadline: OnceLock::new(),
             halted: AtomicBool::new(false),
             started: AtomicU32::new(0),
@@ -85,6 +118,31 @@ impl WorkflowGuard {
             tokens: AtomicU64::new(0),
             sink,
         }
+    }
+
+    /// Journals the run's tape. For the daemon, before the run's first turn.
+    pub fn set_journal(&self, journal: RunJournal) {
+        let _ = self.journal.set(journal);
+    }
+
+    #[must_use]
+    pub fn journal(&self) -> Option<RunJournal> {
+        self.journal.get().cloned()
+    }
+
+    /// Counts what the run used before it was stopped: a resumed run does not start over.
+    pub fn restore(&self, tokens: u64, started: u32) {
+        self.tokens.store(tokens, Ordering::SeqCst);
+        self.started.store(started, Ordering::SeqCst);
+    }
+
+    /// Tokens charged and agents started so far.
+    #[must_use]
+    pub fn used(&self) -> (u64, u32) {
+        (
+            self.tokens.load(Ordering::SeqCst),
+            self.started.load(Ordering::SeqCst),
+        )
     }
 
     /// Starts the run's wall time, once, and says when it ends.

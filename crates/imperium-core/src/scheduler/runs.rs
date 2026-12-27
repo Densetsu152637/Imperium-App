@@ -72,7 +72,8 @@ impl Run {
     }
 
     pub(super) fn ended(&self) -> bool {
-        !OPEN.contains(&self.status.as_str())
+        // A run recorded `needs_you` without having started is over.
+        !OPEN.contains(&self.status.as_str()) || self.end.is_some()
     }
 
     pub(super) fn shown(&self) -> ScheduleRunRecord {

@@ -74,6 +74,15 @@ impl Taped {
         let (key, full) = match mode {
             TapeMode::Record { key } => (key, false),
             TapeMode::RecordFull { key } => (key, true),
+            TapeMode::Journal {
+                key,
+                journal,
+                guard,
+            } => {
+                let inner: Arc<dyn Host> = Arc::clone(host) as Arc<dyn Host>;
+                let tape = super::journal::tape_host(inner, *key, journal, Arc::clone(guard))?;
+                return Ok(Taped::Record(Arc::new(tape), "record"));
+            }
             TapeMode::Replay { tape, key } => {
                 return Replayer::new(host, tape, *key, false, None).map(Taped::Replay);
             }

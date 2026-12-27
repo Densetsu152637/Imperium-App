@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use imperium_config::ScheduleSettings;
-use imperium_protocol::methods::{ScheduleOrigin, ScheduleTask, ScheduleTrigger};
+use imperium_protocol::methods::{ScheduleOrigin, ScheduleTask, ScheduleTrigger, ScheduleWorkflow};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -148,7 +148,13 @@ pub(super) fn entry_task(settings: &ScheduleSettings) -> ScheduleTask {
         max_defer: settings.max_defer.clone(),
         origin: ScheduleOrigin::User,
         approved_hash: None,
-        workflow: None,
+        workflow: action.workflow.as_ref().map(|workflow| ScheduleWorkflow {
+            name: workflow.name.clone(),
+            args: workflow.args.clone(),
+            max_agents: workflow.max_agents,
+            hosted_strong: workflow.hosted_strong,
+            package_hash: None,
+        }),
     }
 }
 

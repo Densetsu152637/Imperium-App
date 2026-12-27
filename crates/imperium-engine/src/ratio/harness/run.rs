@@ -434,7 +434,15 @@ pub(crate) async fn run(harness: &Harness, side: AgentSide, text: &str, index: i
         }),
     };
     let (store, opened) = open_store(harness, &side);
-    let tape = tape_mode(harness);
+    let journal = side.workflow.as_ref().and_then(|run| {
+        let journal = run.journal()?;
+        (side.agent == crate::agent::ROOT_AGENT).then(|| TapeMode::Journal {
+            key: harness.keys.tape(),
+            journal,
+            guard: Arc::clone(run),
+        })
+    });
+    let tape = journal.or_else(|| tape_mode(harness));
     // Dropped with the turn (its task aborted, its session gone): the evaluation is cancelled,
     // as an explicit cancellation of the token would.
     let mut cancel_on_drop = cancel::CancelOnDrop(Some(side.cancel.clone()));

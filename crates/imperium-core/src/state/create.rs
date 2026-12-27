@@ -509,7 +509,7 @@ impl DaemonState {
         answer_questions: bool,
         watch: impl FnMut(bool, &SessionEvent) + Send,
     ) -> Result<String, String> {
-        self.wait_turn(
+        self.wait_watching(
             session,
             events,
             timeout,
@@ -532,12 +532,12 @@ impl DaemonState {
         sent: Option<&str>,
         last_only: bool,
     ) -> Result<String, String> {
-        self.wait_turn(session, events, timeout, sent, last_only, true, |_, _| {})
+        self.wait_watching(session, events, timeout, sent, last_only, true, |_, _| {})
             .await
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn wait_turn(
+    async fn wait_watching(
         self: &Arc<Self>,
         session: &Arc<Session>,
         mut events: broadcast::Receiver<AgentEvent>,
@@ -2230,6 +2230,14 @@ impl DaemonState {
         }));
         if scheduled {
             session.set_always_unattended();
+        } else if placement.marks.schedule.is_some() {
+            // A run's session opened again, as after a restart: its run and the gate that held
+            // it are over. No saved allow rule starts to apply to it, and nothing judges for
+            // the person.
+            session.restrict_allows(&[]);
+            if session.permission_mode() == imperium_api::PermissionMode::Auto {
+                session.set_permission_mode(imperium_api::PermissionMode::Default);
+            }
         }
         if default_auto {
             session.set_default_auto(self.default_auto_mark(&id));

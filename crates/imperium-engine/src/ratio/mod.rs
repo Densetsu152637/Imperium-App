@@ -76,6 +76,7 @@ mod gate;
 mod harness;
 mod hooks;
 mod host_impl;
+mod journal;
 pub use host_impl::EMBEDDING_ALIAS;
 mod models;
 mod observe;

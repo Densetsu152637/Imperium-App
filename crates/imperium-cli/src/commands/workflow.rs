@@ -5,6 +5,7 @@ use clap::Subcommand;
 use std::path::PathBuf;
 
 use crate::workflow;
+use crate::workflow_cli;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum WorkflowCommand {
@@ -36,9 +37,12 @@ pub(crate) enum WorkflowCommand {
         args: Vec<String>,
         #[arg(long)]
         env: Option<String>,
-        /// Most US dollars the run may spend.
-        #[arg(long, value_name = "USD")]
-        budget: Option<f64>,
+        /// Most tokens the run may use.
+        #[arg(long, value_name = "TOKENS")]
+        budget: Option<u64>,
+        /// Most time the run may take, such as `30m` or `2h`.
+        #[arg(long, value_name = "DURATION")]
+        wall: Option<String>,
         /// Most agents the run may start.
         #[arg(long, value_name = "N")]
         max_agents: Option<u32>,
@@ -80,10 +84,34 @@ pub(crate) fn run(command: WorkflowCommand) -> anyhow::Result<()> {
             project,
             packs,
         } => workflow::resolve(&role, &task, project, packs),
+        WorkflowCommand::List { json } => workflow_cli::list(json),
+        WorkflowCommand::Run {
+            workflow,
+            args,
+            env,
+            budget,
+            wall,
+            max_agents,
+            detach,
+            hosted_strong,
+            read_only,
+        } => workflow_cli::start(workflow_cli::Start {
+            workflow,
+            args,
+            env,
+            budget,
+            wall,
+            max_agents,
+            detach,
+            hosted_strong,
+            read_only,
+        }),
+        WorkflowCommand::Status { run_id, json } => workflow_cli::status(run_id, json),
+        WorkflowCommand::Resume { run_id } => workflow_cli::resume(run_id),
+        WorkflowCommand::Stop { run_id } => workflow_cli::stop(run_id),
         WorkflowCommand::Approve {
             workflow: name,
             hash,
         } => workflow::approve(&name, hash.as_deref()),
-        _ => super::not_available("workflow"),
     }
 }

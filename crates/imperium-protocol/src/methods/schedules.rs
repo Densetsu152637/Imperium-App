@@ -751,6 +751,18 @@ pub struct ScheduleWorkflow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "unknown", optional)]
     pub args: Option<serde_json::Value>,
+    /// Most agents a run may start; a value only narrows the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_agents: Option<u32>,
+    /// Let `strong` calls use a hosted model; approved with the rest of the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub hosted_strong: bool,
+    /// The package approved, set by the daemon; a client's value is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub package_hash: Option<String>,
 }
 
 /// Marks a session as one run of a schedule (saved in the session's metadata).

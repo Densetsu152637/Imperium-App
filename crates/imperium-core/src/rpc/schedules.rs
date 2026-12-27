@@ -11,7 +11,8 @@ use imperium_protocol::methods::{
     ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
     ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
     ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams, SchedulesHistory,
-    SchedulesHistoryParams, SchedulesHistoryResult,
+    SchedulesHistoryParams, SchedulesHistoryResult, SchedulesKillSwitch, SchedulesKillSwitchParams,
+    SchedulesKillSwitchResult,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +69,24 @@ impl Connection {
                             .flat_map(|listing| listing.schedules)
                             .map(|row| ScheduleRow { task: None, ..row })
                             .collect(),
+                    })
+                })
+            }
+            SchedulesKillSwitch::NAME => {
+                call::<SchedulesKillSwitch>(params.take(), |params: SchedulesKillSwitchParams| {
+                    if params.engaged.is_some() {
+                        self.user_only_widening(false, "pause or resume the schedules")?;
+                    }
+                    let scheduler = self.running_scheduler()?;
+                    let stopped = match params.engaged {
+                        Some(engaged) => scheduler.pause(engaged).map_err(|error| {
+                            ErrorObject::new(codes::INTERNAL_ERROR, error.to_string())
+                        })?,
+                        None => 0,
+                    };
+                    Ok(SchedulesKillSwitchResult {
+                        engaged: scheduler.paused(),
+                        stopped,
                     })
                 })
             }
