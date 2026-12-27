@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_store::status_list::AgentsStatusList;
 use crate::approvals::RespondError;
 
 impl Connection {
@@ -43,7 +44,8 @@ impl Connection {
             }),
             // Starting an agent's suggested work runs that persistent agent: the user's own call.
             InitiativeStart::NAME => call::<InitiativeStart>(c.params.take(), |params| {
-                self.user_only_widening(false, "start an agent's suggested work")?;
+                // A phone reaches this only with the `resume` scope: the method list is the limit.
+                self.user_only_widening(true, "start an agent's suggested work")?;
                 crate::initiative::start_suggestion(&self.state, params)
             }),
             InitiativeDismiss::NAME => call::<InitiativeDismiss>(c.params.take(), |params| {
@@ -53,6 +55,10 @@ impl Connection {
             InitiativeReview::NAME => call::<InitiativeReview>(c.params.take(), |params| {
                 self.user_only_widening(false, "start an agent's review")?;
                 crate::initiative::review_now(&self.state, params).map(|()| Accepted {})
+            }),
+            // What a paired phone lists: no role text, permissions or folder paths.
+            AgentsStatusList::NAME => call::<AgentsStatusList>(c.params.take(), |_| {
+                Ok(crate::agent_store::status_list::list(&self.state))
             }),
             // As `initiative.notice`: the user's own business, not a phone's.
             NoticesList::NAME => call::<NoticesList>(c.params.take(), |p: NoticesListParams| {

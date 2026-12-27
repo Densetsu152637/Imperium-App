@@ -566,7 +566,8 @@ impl Connection {
             }
             EnvironmentAgentResume::NAME => {
                 call::<EnvironmentAgentResume>(params, |p: EnvironmentAgentRef| {
-                    self.user_only_widening(false, "resume a persistent agent")?;
+                    // A phone reaches this only with the `resume` scope.
+                    self.user_only_widening(true, "resume a persistent agent")?;
                     crate::project_agent::resume_agent(&self.state, &p.environment_id, &p.agent_id)
                         .map(|()| Accepted {})
                         .map_err(refused)

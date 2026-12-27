@@ -1,5 +1,5 @@
 import { Badge, LoadingState, Notice, Select, Tabs, tabPanelProps, type TabItem } from "@imperium/ui";
-import { Activity as ActivityIcon, MessagesSquare, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
+import { Activity as ActivityIcon, Bot, MessagesSquare, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { describe } from "./bridge/errors.ts";
@@ -9,6 +9,7 @@ import { reportReady } from "./ready.ts";
 import { selectedComputer, waiting, type ComputerState } from "./state/phone.ts";
 import { usePhone, type Phone } from "./state/usePhone.ts";
 import { Activity } from "./views/Activity.tsx";
+import { Agents } from "./views/Agents.tsx";
 import { Approvals } from "./views/Approvals.tsx";
 import { LinkNotice } from "./views/LinkNotice.tsx";
 import { Sessions } from "./views/Sessions.tsx";
@@ -16,13 +17,14 @@ import { PetCard } from "./views/PetCard.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { LINK_STATUS } from "./views/status.ts";
 
-type View = "approvals" | "sessions" | "activity" | "settings";
+type View = "approvals" | "agents" | "sessions" | "activity" | "settings";
 
 const TABS = "phone";
 
 const tabs = (computer: ComputerState): TabItem[] => [
   { id: "approvals", label: "Approvals", icon: ShieldCheck, badge: waiting(computer).length || undefined },
   { id: "sessions", label: "Sessions", icon: MessagesSquare },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
@@ -60,6 +62,8 @@ function ShownView({ view, computer, phone }: { view: View; computer: ComputerSt
           onDismiss={(approval) => phone.dismiss(id, approval)}
         />
       );
+    case "agents":
+      return <Agents client={client} scopes={computer.view.scopes ?? []} />;
     case "sessions":
       return <Sessions sessions={computer.sessions} failed={computer.failure !== null} client={client} interact={computer.view.scopes?.includes("interact") ?? false} onRefresh={() => phone.refresh(id)} />;
     case "activity":

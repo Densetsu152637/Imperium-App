@@ -43,3 +43,14 @@ What changed
 - 2026-12-27 PH/8: app lock added. Not walked.
 - 2026-12-27 PH/6: interact step added. Not walked.
 - 2026-12-27 P9/P2: pet card added. Not walked. Screenshots (dark, light, reduced transparency) to be taken.
+
+## Persistent agents (Agents tab)
+
+Entry: an agent on the computer with an open suggestion; a phone paired with `--qr --scopes read,approve,resume`.
+
+| # | Intent | Action | Expected visible result |
+|---|---|---|---|
+| A1 | See agents | Open "Agents" | Each agent with environment, status, reason, warning and suggestions, as plain text |
+| A2 | Pause | "Pause" (app lock on: unlock first) | Status turns to "Paused" |
+| A3 | Resume | "Resume" | Unlock prompt, then the agent runs again; a phone without `resume` shows no such button |
+| A4 | Suggestion | "Dismiss" or "Start" | The suggestion leaves the list |

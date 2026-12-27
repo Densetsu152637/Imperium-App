@@ -10,6 +10,7 @@ pub(crate) mod inbox;
 pub(crate) mod notes;
 pub(crate) mod notices;
 pub(crate) mod status;
+pub(crate) mod status_list;
 
 /// The format of the files here.
 const VERSION: u32 = 1;

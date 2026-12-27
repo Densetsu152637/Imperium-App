@@ -18,7 +18,11 @@ use crate::bridge::{BridgeError, ErrorKind};
 const GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// The calls that act on a computer.
-const GATED: [&str; 6] = [
+const GATED: [&str; 10] = [
+    "environments.agent_pause",
+    "environments.agent_resume",
+    "initiative.start",
+    "initiative.dismiss",
     "approvals.respond",
     "session.send",
     "session.answer",
