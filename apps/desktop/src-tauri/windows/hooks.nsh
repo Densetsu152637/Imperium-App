@@ -5,7 +5,10 @@
 ; An update installs over the old version, which would leave behind whatever the old version
 ; shipped and the new one does not (a removed mod, a mod's old build files, the renamed daemon).
 ; So the bundled folders are replaced whole and the old daemon binary is removed. The user's
-; settings (%APPDATA%\Imperium\config) and data ($INSTDIR\data) are not touched.
+; settings (%APPDATA%\Imperium\config) and data (%LOCALAPPDATA%\Imperium\data) are not touched.
+;
+; The installer is per machine (Program Files), so an ordinary user cannot write the programs.
+; migrate.nsh removes the running user's earlier per-user copy.
 ;
 ; Every shipped binary (the sidecars in tauri.conf's externalBin: imperium-core, imperium,
 ; imperium-script) must be replaced. A process the app does not own can hold one open: an MCP
@@ -18,6 +21,7 @@
 ; fails CI when a shipped binary is missing from this list.
 
 !include "${__FILEDIR__}\path.nsh"
+!include "${__FILEDIR__}\migrate.nsh"
 
 ; Where each sidecar was renamed to: the suffix after ".stale" ("" for the plain name), or "!" when
 ; it was not moved.
@@ -126,9 +130,14 @@ Var ImperiumAside2
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ClearErrors
   !insertmacro ImperiumVerifyBinary "imperium-core"
   !insertmacro ImperiumVerifyBinary "imperium"
   !insertmacro ImperiumVerifyBinary "imperium-script"
+  ; Before the PATH step: the old uninstaller takes off the PATH entry it recorded.
+  ${IfNot} ${Errors}
+    !insertmacro ImperiumMigrateFromUser
+  ${EndIf}
   !insertmacro ImperiumPathAdd
 !macroend
 

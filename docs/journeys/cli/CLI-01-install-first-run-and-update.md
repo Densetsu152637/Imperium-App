@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Install | Run the installer | Installs the desktop app together with `imperium-core` and `imperium`; no daemon runs yet; a Start menu / Applications entry exists |
+| 1 | Install | Run the installer | Installs the desktop app together with `imperium-core` and `imperium`; no daemon runs yet; a Start menu / Applications entry exists. On Windows it asks for elevation and installs under `Program Files`, moving your earlier per-user copy and keeping its data; declining elevation changes nothing |
 | 1a | Enable the CLI on macOS | After copying Imperium into Applications, run [Install CLI](../../../README.md#enable-the-cli-on-macos), confirm the paths, and open a new login shell | `command -v imperium` reports the launcher inside Imperium.app and `imperium --version` reports the bundled CLI version |
 | 2 | Launch | Open Imperium | ONB-01: window connected; the app started the bundled daemon |
 | 3 | Command works | Terminal: `imperium ping` | Prints a reply from the running daemon (it was started by the app); with no daemon running the command starts one |

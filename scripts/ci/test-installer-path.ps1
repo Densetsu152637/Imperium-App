@@ -134,6 +134,85 @@ function Test-SetupExe($base) {
     Assert-RawPath 'ExpandString' $own 'uninstalling with the user''s own entry'
 }
 
+# A stand-in for an earlier per-user install: its registry and login entries, a data folder, and an
+# uninstall.exe that removes what the real one removes, the daemon's login entry included.
+function New-PerUserInstall($dir) {
+    $null = New-Item -ItemType Directory -Force (Join-Path $dir 'data')
+    [IO.File]::WriteAllText((Join-Path $dir 'data\keep.txt'), 'keep')
+    foreach ($name in 'imperium-desktop.exe', 'imperium.exe') {
+        [IO.File]::WriteAllText((Join-Path $dir $name), 'old')
+    }
+    $source = Join-Path $env:TEMP "imperium-old-uninstall-$PID.cs"
+    [IO.File]::WriteAllText($source, @'
+using System;
+using System.IO;
+using Microsoft.Win32;
+static class Old {
+    static int Main(string[] args) {
+        if (args.Length == 0 || args[0] != "/S") return 1;
+        var dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.Delete(Path.Combine(dir, "imperium-desktop.exe"));
+        File.Delete(Path.Combine(dir, "imperium.exe"));
+        using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+            run.DeleteValue("Imperium", false);
+        Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Imperium", false);
+        return 0;
+    }
+}
+'@)
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $compiler /nologo "/out:$(Join-Path $dir 'uninstall.exe')" $source
+    if ($LASTEXITCODE -ne 0) { throw 'could not build the stand-in uninstaller' }
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(
+        'Software\Microsoft\Windows\CurrentVersion\Uninstall\Imperium')
+    $key.SetValue('InstallLocation', "`"$dir`"")
+    $key.SetValue('UninstallString', "`"$dir\uninstall.exe`"")
+    $key.Close()
+}
+
+# With no /D=, the -setup.exe installs under Program Files and moves a per-user install there.
+function Test-PerMachine($base) {
+    $old = Join-Path $temp "imperium-per-user-$PID"
+    $new = Join-Path $env:ProgramFiles 'Imperium'
+    $run = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(
+        'Software\Microsoft\Windows\CurrentVersion\Run')
+    Write-RawPath @{ Kind = 'ExpandString'; Value = $base }
+    New-PerUserInstall $old
+    $run.SetValue('Imperium', "`"$old\imperium-core.exe`"")
+    $run.SetValue('Imperium update check', "$old\imperium-desktop.exe --update-check")
+    try {
+        Invoke-Setup $Installer @('/S')
+        foreach ($name in 'imperium-desktop.exe', 'imperium-core.exe', 'imperium.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $new $name))) { throw "$name is not in $new" }
+        }
+        foreach ($name in 'imperium-desktop.exe', 'imperium.exe') {
+            if (Test-Path -LiteralPath (Join-Path $old $name)) { throw "the per-user $name is still there" }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $old 'data\keep.txt'))) { throw 'the data was removed' }
+        if ([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
+                'Software\Microsoft\Windows\CurrentVersion\Uninstall\Imperium')) {
+            throw 'the per-user uninstall entry is still there'
+        }
+        if ($run.GetValue('Imperium') -ne "`"$new\imperium-core.exe`"") {
+            throw "the daemon's login entry is '$($run.GetValue('Imperium'))'"
+        }
+        if ($run.GetValue('Imperium update check') -ne "$new\imperium-desktop.exe --update-check") {
+            throw "the update login entry is '$($run.GetValue('Imperium update check'))'"
+        }
+        $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Imperium.lnk'
+        if (-not (Test-Path -LiteralPath $menu)) { throw 'no Start menu entry' }
+        Assert-RawPath 'ExpandString' "$base;$new" 'after moving the per-user install'
+        Uninstall-Imperium $new
+        Assert-RawPath 'ExpandString' $base 'after uninstalling from Program Files'
+    }
+    finally {
+        $run.DeleteValue('Imperium', $false)
+        $run.DeleteValue('Imperium update check', $false)
+        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+        Write-RawPath $original
+    }
+}
+
 # Runs msiexec quietly; a failure shows the end of its log.
 function Invoke-Msi($action, $package, $properties = '') {
     $log = Join-Path $env:TEMP "imperium-msi-$PID.log"
@@ -198,6 +277,12 @@ function Test-Msi($base) {
     Invoke-Msi '/x' $upgrade
     Assert-RawPath 'ExpandString' "$base;$later" 'after uninstall'
 
+    # A folder under %LOCALAPPDATA%, as an earlier per-user install records, becomes Program Files.
+    Write-RawPath @{ Kind = 'ExpandString'; Value = $base }
+    Invoke-Msi '/i' $Installer "INSTALLDIR=`"$(Join-Path $env:LOCALAPPDATA 'Imperium')`""
+    Assert-RawPath 'ExpandString' $installed 'after installing over a per-user folder'
+    Invoke-Msi '/x' $Installer
+
     # A folder that ordinary users may write to never goes on the machine PATH.
     Write-RawPath @{ Kind = 'ExpandString'; Value = $base }
     $open = Join-Path $env:SystemDrive "imperium-path-open-$PID"
@@ -218,7 +303,11 @@ try {
     # Long enough that an NSIS string could not hold it.
     $base += ';C:\imperium-path-long\' + ('x' * 1500)
 
-    if ($isMsi) { Test-Msi $base } else { Test-SetupExe $base }
+    if ($isMsi) { Test-Msi $base }
+    else {
+        Test-SetupExe $base
+        Test-PerMachine $base
+    }
 
     $now = Read-RawPath $otherEnvironment
     if ($now.Kind -ne $other.Kind -or $now.Value -cne $other.Value) {
