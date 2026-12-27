@@ -35,7 +35,7 @@ Edge and error branches
 | 4 | Session is read-only or capped | "Always…" and "Deny with a comment…" absent |
 | 4, 5 | Imperium Core refuses to save the rule or switch the mode | Failure toast; the request keeps its buttons |
 | any | Imperium Core older than the app | The card offers what that version takes: one suggested rule and the session allowance, no comment |
-| 5 | Session is in "Unsorted" after a move (SES-07 step 11) | "Always allow <pattern>" absent: there is no project to keep the rule in. Allow it once, or add a global rule in Settings -> Permissions |
+| 5 | Session is in "Unsorted" after a move (SES-07 step 11) | "Always allow <pattern>" absent: there is no project to keep the rule in. Allow it once, or add a global rule in Settings -> Permissions and budgets |
 | 6 | Free text empty and no recommended answer | "Send answers" still sends the empty answer (check) or is blocked with a hint |
 | 6 | Turn stopped meanwhile | Questions remain, answers queue |
 | 7 | OS do-not-disturb or "Only when Imperium is in the background" on and window focused | No system notification, in-app indication only |

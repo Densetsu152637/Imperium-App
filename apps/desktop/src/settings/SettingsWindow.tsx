@@ -28,7 +28,7 @@ import { ConnectorsHead, ModelsHead, NotificationExtras, PanelsPane } from "./Ap
 import { RestartNotice } from "./RestartNotice";
 import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
-import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
+import { SETTINGS_SECTIONS, SERVERS_SECTION, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, settingsPages, SETTINGS_PAGES } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { FieldRow } from "./FieldRow";
@@ -89,14 +89,19 @@ export function SettingsWindow(props: Props) {
   const { settings, onChange, client, onClose } = props;
   const [section, setSection] = useState(props.request?.section ?? "general");
   const [query, setQuery] = useState("");
+  // A section asked for by name is scrolled to within its page.
+  const [anchor, setAnchor] = useState<string | null>(props.request?.section ?? null);
+  const scrollToAnchor = useCallback((node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: "start" }), []);
 
   useEffect(() => {
     if (!props.request) return;
+    setAnchor(props.request.section);
     setSection(props.request.section);
     setQuery("");
   }, [props.request]);
   // Drafts not saved yet (S-06): the panes that hold one stay mounted, and closing asks first.
-  const guard = useSettingsGuard(section, onClose, (pane) => {
+  const guard = useSettingsGuard(partsOf(section), onClose, (pane) => {
+    setAnchor(pane);
     setSection(pane);
     setQuery("");
   });
@@ -124,6 +129,7 @@ export function SettingsWindow(props: Props) {
     if (!yes) return false;
     const failed = await saveAll(edits);
     if (failed.length === 0) return true;
+    setAnchor(failed[0]);
     setSection(failed[0]);
     setQuery("");
     return false;
@@ -158,13 +164,12 @@ export function SettingsWindow(props: Props) {
     }
   };
 
-  const configSections: Section[] = useMemo(() => {
-    const present = new Set((config?.entries ?? []).map(paneOf));
-    return Object.entries(CONFIG_SECTIONS)
-      .filter(([id]) => present.has(`config:${id}`) || !config)
-      .map(([id, label]) => ({ id: `config:${id}`, label, group: "Agent and daemon" }));
-  }, [config]);
-  const sections = [...APP_SECTIONS, ...(insideTauri() ? [SERVERS_SECTION] : []), ...configSections, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, ...TAIL_SECTIONS];
+  const present = useMemo(() => new Set((config?.entries ?? []).map(paneOf)), [config]);
+  const pages = settingsPages((part) => {
+    if (part === SERVERS_SECTION.id) return insideTauri();
+    return !part.startsWith("config:") || !config || present.has(part);
+  });
+  const page = pages.find((candidate) => candidate.parts.includes(section)) ?? pages[0];
 
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -254,41 +259,20 @@ export function SettingsWindow(props: Props) {
     }
     return <ApiSection client={paneClient} />;
   };
-  const showing = query.trim() ? null : section;
-  const keptPanes = paneClient
-    ? [...new Set([...visited, ...(DRAFT_PANES.has(section) ? [section] : [])])].map((id) => (
-        <div key={id} className="settings-kept-pane" hidden={id !== showing}>
-          {draftPane(id)}
-        </div>
-      ))
-    : null;
-
-  const body = (): ReactNode => {
-    if (query.trim()) {
-      const fields = FIELDS.filter((field) => matches(query, field.label, field.description, field.section));
-      const entries = searchEntries(config?.entries ?? [], query);
-      if (fields.length + entries.length === 0) return <EmptyState title={`No settings match “${query}”.`} />;
-      return (
-        <>
-          {fieldRows(fields)}
-          {entries.some(readOnly) && <ServerReadOnly />}
-          {configRows(entries)}
-        </>
-      );
-    }
-    if (section.startsWith("config:")) {
-      const id = section.slice("config:".length);
+  const partBody = (id: string): ReactNode => {
+    if (id.startsWith("config:")) {
+      const name = id.slice("config:".length);
       if (!client) return <EmptyState title="Connect to imperium-core to change these settings." />;
       if (!config) return <LoadingState />;
-      const rows = groupedRows(section);
-      if (id === "worktrees")
+      const rows = groupedRows(id);
+      if (name === "worktrees")
         return (
           <>
             <WorktreeLocationNotice client={client} onMoved={loadConfig} />
             {rows}
           </>
         );
-      if (id === "web") {
+      if (name === "web") {
         // The card is read again when a setting it shows changes.
         const search = config.entries.filter((entry) => /^web\.(search|search_fallback|local\..+)$/.test(entry.key));
         return (
@@ -298,7 +282,7 @@ export function SettingsWindow(props: Props) {
           </>
         );
       }
-      if (id !== "models") return rows;
+      if (name !== "models") return rows;
       return (
         <>
           <ModelsHead onOpenModels={guard.closeThen(props.onOpenModels)} onAddFolder={onServer ? undefined : () => void addFolder()} />
@@ -307,8 +291,7 @@ export function SettingsWindow(props: Props) {
         </>
       );
     }
-    if (DRAFT_PANES.has(section) && paneClient) return null;
-    switch (section) {
+    switch (id) {
       case "panels":
         return (
           <PanelsPane
@@ -384,15 +367,42 @@ export function SettingsWindow(props: Props) {
       default:
         return (
           <>
-            {fieldRows(FIELDS.filter((field) => field.section === section))}
-            {section === "notifications" && <NotificationExtras />}
+            {fieldRows(FIELDS.filter((field) => field.section === id))}
+            {id === "notifications" && <NotificationExtras />}
           </>
         );
     }
   };
 
-  const groups = [...new Set(sections.map((s) => s.group))];
-  const title = query.trim() ? "Search" : (sections.find((s) => s.id === section)?.label ?? "Settings");
+  const searchResults = (): ReactNode => {
+    const fields = FIELDS.filter((field) => matches(query, field.label, field.description, field.section));
+    const entries = searchEntries(config?.entries ?? [], query);
+    if (fields.length + entries.length === 0) return <EmptyState title={`No settings match “${query}”.`} />;
+    return (
+      <>
+        {fieldRows(fields)}
+        {entries.some(readOnly) && <ServerReadOnly />}
+        {configRows(entries)}
+      </>
+    );
+  };
+
+  // One list keyed by section, so a draft pane kept from another page stays mounted (hidden).
+  const searching = query.trim() !== "";
+  const onShow = searching ? [] : page.parts;
+  const kept = paneClient ? [...visited].filter((id) => !onShow.includes(id)) : [];
+  const parts = [...onShow, ...kept].map((id) => {
+    const label = SETTINGS_SECTIONS.find((candidate) => candidate.id === id)?.label;
+    return (
+      <div key={id} className="settings-part" data-part={id} hidden={!onShow.includes(id)} ref={id === anchor && id !== page.parts[0] ? scrollToAnchor : undefined}>
+        {label !== page.label && <h3 className="settings-part-title">{label}</h3>}
+        {DRAFT_PANES.has(id) && paneClient ? draftPane(id) : partBody(id)}
+      </div>
+    );
+  });
+
+  const groups = [...new Set(pages.map((candidate) => candidate.group))];
+  const title = searching ? "Search" : page.label;
 
   const nav = (
     <>
@@ -409,24 +419,28 @@ export function SettingsWindow(props: Props) {
       </label>
       {groups.map((group) => (
         <DialogNavGroup key={group} label={group}>
-          {sections
-            .filter((s) => s.group === group)
-            .map((s) => (
-              <DialogNavItem
-                key={s.id}
-                icon={SECTION_ICONS[s.id] ?? SlidersHorizontal}
-                active={s.id === section && !query.trim()}
-                badges={edits[s.id] ? <Badge tone="warn">Unsaved</Badge> : undefined}
-                onClick={() => {
-                  setSection(s.id);
-                  // Applied a frame or more after the click (a view transition): only the search that was
-                  // there then ends, not one typed since.
-                  setQuery((now) => (now === query ? "" : now));
-                }}
-              >
-                {s.label}
-              </DialogNavItem>
-            ))}
+          {pages
+            .filter((candidate) => candidate.group === group)
+            .map((candidate) => {
+              const [first] = candidate.parts;
+              return (
+                <DialogNavItem
+                  key={candidate.label}
+                  icon={SECTION_ICONS[first] ?? SlidersHorizontal}
+                  active={candidate.label === page.label && !searching}
+                  badges={candidate.parts.some((id) => edits[id]) ? <Badge tone="warn">Unsaved</Badge> : undefined}
+                  onClick={() => {
+                    setAnchor(null);
+                    setSection(first);
+                    // Applied a frame or more after the click (a view transition): only the search that was
+                    // there then ends, not one typed since.
+                    setQuery((now) => (now === query ? "" : now));
+                  }}
+                >
+                  {candidate.label}
+                </DialogNavItem>
+              );
+            })}
         </DialogNavGroup>
       ))}
     </>
@@ -451,11 +465,16 @@ export function SettingsWindow(props: Props) {
     <Dialog label="Settings" title={title} nav={nav} notice={notice} onClose={() => guard.requestClose()} onKeyDown={guard.onKeyDown}>
       {restartQuestion}
       <UnsavedEditsContext.Provider value={guard.report}>
-        {body()}
-        {keptPanes}
+        {searching && searchResults()}
+        {parts}
       </UnsavedEditsContext.Provider>
     </Dialog>
   );
+}
+
+/** The sections of the page that shows `section`, comma-separated. */
+function partsOf(section: string): string {
+  return (SETTINGS_PAGES.find((page) => page.parts.includes(section))?.parts ?? [section]).join(",");
 }
 
 /**

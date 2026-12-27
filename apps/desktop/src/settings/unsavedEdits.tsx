@@ -43,7 +43,9 @@ export function useUnsavedEdit(pane: string, label: string, dirty: boolean, save
  * title-bar gear (through `closeGuard.ts`). `onClose` closes Settings; `onShow` opens a pane (one
  * whose save failed, which shows why).
  */
-export function useSettingsGuard(section: string, onClose: () => void, onShow: (pane: string) => void) {
+export function useSettingsGuard(
+  /** The sections on show, comma-separated. */
+  shown: string, onClose: () => void, onShow: (pane: string) => void) {
   const [edits, setEdits] = useState<PendingEdits>({});
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,8 +56,9 @@ export function useSettingsGuard(section: string, onClose: () => void, onShow: (
   const opener = useRef<HTMLElement | null>(null);
   const report = useCallback<ReportEdit>((pane, edit) => setEdits((current) => withEdit(current, pane, edit)), []);
   useEffect(() => {
-    if (DRAFT_PANES.has(section)) setVisited((current) => (current.has(section) ? current : new Set([...current, section])));
-  }, [section]);
+    const drafts = shown.split(",").filter((id) => DRAFT_PANES.has(id));
+    setVisited((current) => (drafts.every((id) => current.has(id)) ? current : new Set([...current, ...drafts])));
+  }, [shown]);
   const dirty = Object.keys(edits).length > 0;
   useEffect(() => {
     if (!dirty) setAsking(false);

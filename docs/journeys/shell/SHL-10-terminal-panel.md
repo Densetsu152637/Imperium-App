@@ -10,7 +10,7 @@ Steps
 
 | # | Intent | Action | Expected visible result |
 | --- | --- | --- | --- |
-| 1 | Open the panel | Ctrl+Backquote, or Settings -> Panels -> "Terminal", or the command palette | The Terminal panel shows "No terminal open", the note that shells end about 10 seconds after Imperium closes, and one "New terminal" button |
+| 1 | Open the panel | Ctrl+Backquote, or Settings -> Appearance -> "Terminal", or the command palette | The Terminal panel shows "No terminal open", the note that shells end about 10 seconds after Imperium closes, and one "New terminal" button |
 | 2 | Start a shell | "New terminal" | A tab "1: <shell>" and the shell's prompt; the keyboard is in the terminal |
 | 3 | Run a command | type `echo hello`, Enter | The command and its output; Ctrl+K reaches the shell, not the command palette |
 | 4 | Copy and paste | select text, Ctrl+Shift+C; Ctrl+Shift+V (Cmd+C, Cmd+V on macOS) | The selection is copied; the paste arrives. Several lines in a shell without bracketed paste ask "Paste several lines?" first |

@@ -548,3 +548,28 @@
   align-items: center;
   gap: var(--sp-2);
 }
+
+/* One section of a settings page; merged pages give each its own heading. */
+.settings-part {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.settings-part[hidden] {
+  display: none;
+}
+
+.settings-part-title {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-lg, var(--fs-md));
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.settings-default {
+  font-size: var(--fs-xs);
+  font-weight: normal;
+  opacity: 0.7;
+}

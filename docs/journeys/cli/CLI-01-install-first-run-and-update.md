@@ -16,12 +16,12 @@ Steps
 | 5 | Endpoint for a browser preview or remote client | `imperium daemon endpoint` | JSON with the WebSocket URL and token (the same values the preview's "Daemon URL" and "Token" fields take; treat as a secret) |
 | 6 | Start and stop by hand | `imperium daemon start`, `imperium daemon stop`, `imperium daemon autostart enable|disable|status` | Daemon starts in the background, stops gracefully, and (un)registers to start when you log in |
 | 7 | Runtime | `imperium runtime install`, `imperium runtime update` | Shows what it would download (source and size) and asks before downloading, as the desktop does (MOD-03) |
-| 8 | Update the app | Settings -> Updates (SHL-08); there is no `imperium update` command | The desktop updater installs the new app and CLI together |
+| 8 | Update the app | Settings -> Updates and about (SHL-08); there is no `imperium update` command | The desktop updater installs the new app and CLI together |
 | 9 | Uninstall | On macOS, run [Remove CLI](../../../README.md#enable-the-cli-on-macos) with the same profile and confirm before moving the app to the Trash. On Windows and Linux, remove the app through the OS. | A new login shell drops the app's CLI entry. Unrelated PATH entries and the data folder and keychain secrets remain. |
 
 Success criteria
 
-- App, CLI and daemon agree on one data folder (`IMPERIUM_HOME` or the default) and one daemon; versions in `imperium --version` and Settings -> About match.
+- App, CLI and daemon agree on one data folder (`IMPERIUM_HOME` or the default) and one daemon; versions in `imperium --version` and Settings -> Updates and about match.
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |

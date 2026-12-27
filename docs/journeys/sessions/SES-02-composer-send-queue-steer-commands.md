@@ -2,7 +2,7 @@
 
 Persona: developer mid-task who types ahead while the agent works. Keyboard-centred.
 Goal: send messages, queue and steer while a turn runs, run built-in slash commands, and mention files.
-Entry state: an open session (model set), idle; then busy. Settings -> Chat "Send with" = Enter.
+Entry state: an open session (model set), idle; then busy. Settings -> General "Send with" = Enter.
 Preconditions: a model that replies slowly enough to catch a running turn (or the e2e fake daemon `live(sessionId)`).
 Replaces: none.
 
@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Send a message | Type in "Message", press Enter | Message appears right-aligned (pending style until acknowledged); box clears; send button ("Send") turns busy; status badge "Working"; "Working..." line or WaitLine appears |
 | 2 | Insert a newline | Shift+Enter | New line in the box, nothing sent |
-| 3 | Queue while busy | While Working, type and press Enter | Button label is "Queue" (tooltip "Queue for after this turn (Enter)", or "(Ctrl+Enter)" when Settings -> Chat "Send with" is Ctrl+Enter); panel "Queued messages" lists it; it runs after the turn |
+| 3 | Queue while busy | While Working, type and press Enter | Button label is "Queue" (tooltip "Queue for after this turn (Enter)", or "(Ctrl+Enter)" when Settings -> General "Send with" is Ctrl+Enter); panel "Queued messages" lists it; it runs after the turn |
 | 4 | Steer | In the queue row click the steer button (aria "Steer the running turn with this message"; title "Steer: the agent reads it after its current step, instead of after the turn") or press Ctrl+Shift+Enter in the box | Entry moves into the conversation marked "Steered: joined the running turn here" |
 | 5 | Edit or remove queued | Queue row: "Edit queued message" / "Remove queued message" | Text becomes editable / row disappears |
 | 6 | Slash commands | Type "/" | Listbox "Commands, skills and MCP prompts" with /init, /code-review, /security-review (each with its description), then skills and MCP prompts (kinds shown as Skill, MCP prompt); Up/Down move; Tab or Enter completes; Esc dismisses |
@@ -54,7 +54,7 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
-- 2026-12-20 UX-REWORK/shell-1: the Send and Queue tooltips name the key chosen in Settings -> Chat (S-03); step 3 and the Offline branch changed.
+- 2026-12-20 UX-REWORK/shell-1: the Send and Queue tooltips name the key chosen in Settings -> General (S-03); step 3 and the Offline branch changed.
 - 2026-12-23 BUG-730: step 10: a short scroll bar drag leaves the end; a wheel turn that cannot move the transcript, and content growing above the view, do not change following (#730).
 - 2026-12-26 APP-638 covers recovery in steps 1 and 7 when the composer already holds a newer draft.
 - 2026-12-26 APP-STAGE/COMMENT keeps the selection button and input within the window at step 9 and suspends them while Session is unavailable.

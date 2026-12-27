@@ -75,7 +75,7 @@ async function openCard(page: Page, daemon: FakeDaemon, now: () => LocalSearchSt
   await openApp(page);
   await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Web and browser" }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Web and GitHub" }).click();
   return settings.getByRole("region", { name: "Local search", exact: true });
 }
 

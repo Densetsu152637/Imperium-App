@@ -104,7 +104,7 @@ test("a mod looked up for a server is not installed on this computer after a swi
   await openApp(page);
   await switchFromAnotherWindow(page);
   const settings = await openServers(page);
-  await settings.getByRole("button", { name: "Mods", exact: true }).click();
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await settings.getByRole("button", { name: "Install a mod…" }).click();
   const source = settings.getByRole("group", { name: "Install a mod" }).getByLabel("Git URL or folder");
   await source.fill("https://example.test/mod.git");

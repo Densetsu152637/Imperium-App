@@ -60,7 +60,7 @@ export function AgentChangesSection({ client, onChanged }: { client: DaemonClien
             badge={undone ? <Badge>undone</Badge> : undefined}
             description={[formatAgo(change.at_unix_ms) && `${formatAgo(change.at_unix_ms)} ago`, ...details].filter(Boolean).join(" · ")}
           >
-            <button onClick={() => void undo(change)} disabled={undone || busy !== null} title={undoLabel(change)}>
+            <button onClick={() => void undo(change)} disabled={undone || busy !== null} aria-label={`Undo: ${undoLabel(change)}`}>
               <Undo2 aria-hidden="true" /> Undo
             </button>
           </Row>

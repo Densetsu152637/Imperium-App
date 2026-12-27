@@ -15,7 +15,7 @@ Steps
 | 5 | Narrow the scope | Type a path in "Only this subfolder" (placeholder "Whole environment") | Tooltip "Narrow the session to one folder inside the environment: an absolute path, or relative to its first folder". With text entered, the worktree switch turns off and is disabled |
 | 6 | Make it read-only | Switch "Read-only" | Tooltip "The agent can read the folders but never change them; commands need isolation.tier os or container" |
 | 7 | Use a worktree | Switch "Start in a new worktree" (git environments only) | Tooltip "Creates a new git worktree and branch for this session, so its changes stay apart from your checkout"; disabled while narrowed |
-| 8 | Start | Type the first message, press Enter (or Ctrl+Enter if Settings -> Chat "Send with" is Ctrl+Enter), or click "Start session" | Session opens; first message shown; footer shows model, profile badge "<Name> profile", permission mode, effort |
+| 8 | Start | Type the first message, press Enter (or Ctrl+Enter if Settings -> General "Send with" is Ctrl+Enter), or click "Start session" | Session opens; first message shown; footer shows model, profile badge "<Name> profile", permission mode, effort |
 
 Success criteria
 

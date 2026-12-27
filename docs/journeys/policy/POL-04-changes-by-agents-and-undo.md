@@ -8,11 +8,11 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Changes by agents" | Row "Changes by agents": "Model cards agents wrote and mods, plugins, and skills they installed or removed. Permission rules for set_model_card, install_extension, and uninstall_extension decide whether agents ask first."; list newest first; empty state "No agent has changed the app config." |
+| 1 | Open | Settings -> "Data and changes" | Row "Changes by agents": "Model cards agents wrote and mods, plugins, and skills they installed or removed. Permission rules for set_model_card, install_extension, and uninstall_extension decide whether agents ask first."; list newest first; empty state "No agent has changed the app config." |
 | 2 | Read an entry | Look at each row | What changed, which session did it (source label), when; "undone" marker for reverted ones |
 | 3 | Undo | Undo button on a row | Row becomes "undone"; the model card is removed or the skill is uninstalled; model lists refresh (`onModelsChanged`) |
 | 4 | Undo via CLI | `imperium config changes`, `imperium config undo <id>` | Same result as step 3 |
-| 5 | Agent-installed items start off | Settings -> Mods / Connectors | Agent-installed mods and skills are opt-in until you approve (see EXT-02, EXT-03) |
+| 5 | Agent-installed items start off | Settings -> Appearance / Connectors | Agent-installed mods and skills are opt-in until you approve (see EXT-02, EXT-03) |
 
 Success criteria
 

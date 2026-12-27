@@ -157,7 +157,6 @@ export function PermissionsEditor({
                 type="button"
                 className="ghost icon-only"
                 aria-label={`Remove ${grant.path}`}
-                title="Remove this grant (the folder itself is untouched)"
                 disabled={disabled}
                 onClick={() => setGrants(value.grants.filter((_, i) => i !== index))}
               >
@@ -256,7 +255,6 @@ export function PermissionsEditor({
                 type="button"
                 className="ghost icon-only"
                 aria-label={`Remove rule ${describeRule(rule)}`}
-                title="Remove this rule"
                 disabled={disabled}
                 onClick={() => setRules(value.rules.filter((_, i) => i !== index))}
               >

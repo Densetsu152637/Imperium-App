@@ -2,7 +2,7 @@
 
 Persona: user on a small machine who wants runaway tools capped; mouse and keyboard.
 Goal: set the cap mode and the per-class memory, process and CPU limits, model caps, session/total caps and the low-memory watchdog.
-Entry state: Settings -> "Agents" pane open on a connected app with default values (fixture F-DEV).
+Entry state: Settings -> "Agents and workflow" pane open on a connected app with default values (fixture F-DEV).
 Preconditions: A command that allocates memory (for example `python -c "x=bytearray(2*10**9)"`) and one that forks many processes. Desktop dev build: every key not marked "user or agent" below is user-only and is saved through the app's own connection, so it fails in the browser preview (README S-01).
 Replaces: none.
 
@@ -54,7 +54,7 @@ Settings in this journey
 
 Success criteria
 
-- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and storage "Config file") contains exactly the changed keys while set and none after reset.
+- Every row above was changed, observed, reset and re-checked after restart; the daemon file (shown under Settings -> Data and changes "Config file") contains exactly the changed keys while set and none after reset.
 
 Edge and error branches
 | Step | Condition (SRP) | Expected result and recovery |
@@ -62,7 +62,7 @@ Edge and error branches
 | 2 | Empty text/number | Sends null: default returns |
 | 2 | Environment variable or project file sets the key | Badge "set by an environment variable" / "set by the project" / "set in the model configuration"; after editing a notice "<key> is set by an environment variable, a project file, or the model configuration, which wins." |
 | 2 | Daemon not connected | Pane shows "Connect to imperium-core to change these settings." and rows are disabled |
-| 2 | Agent-settable key changed by an agent | Appears in Settings -> Changes by agents when logged (POL-04); the row updates on reload |
+| 2 | Agent-settable key changed by an agent | Appears in Settings -> Data and changes when logged (POL-04); the row updates on reload |
 | 5 | Browser preview | User-only keys fail with an error from the app bridge (S-01) |
 
 Accessibility per step

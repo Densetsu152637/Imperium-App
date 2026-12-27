@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> Permissions, scroll below the rules editor | Rows from the table below (the daemon pane `permissions`) |
+| 1 | Open | Settings -> Permissions and budgets, scroll below the rules editor | Rows from the table below (the daemon pane `permissions`) |
 | 2 | Default mode | Select "Permission mode" (options, each with its description: Plan only, Ask every time, Ask by rules (marked Default), Auto, Accept edits, Full access: the same names, order and descriptions as the session footer, SES-05) | A new session's footer "Permission mode" starts on the same label. Existing sessions keep theirs |
 | 3 | Auto mode | Choose "Auto"; set "Auto-mode classifier" (a model spec), "Auto-mode timeout (seconds)", "Auto-mode fallbacks before resting", "Auto-mode rest (seconds)" | New session on Auto: routine in-scope calls run; unsure ones ask. After the fallback count the mode rests (asks) for the rest time, with a notice in the session |
 | 3b | Auto mode, version 2 | Set "Auto-mode version" to v2 | New session on Auto: a notice says "Auto mode version 2 is on". Edits in the folders run; a call the classifier blocks shows "Auto mode blocked ..." with the rule and the reason, no card appears, and the agent goes on. After three blocks in a row "Auto mode is paused" and the next call shows a card; Allow there brings "Auto mode carries on" |

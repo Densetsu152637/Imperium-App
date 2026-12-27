@@ -32,7 +32,7 @@ Edge and error branches
 | 7 | Push-to-talk key "Off (mic button only)" | Key does nothing; the mic works |
 | 7 | No speech-to-text set up | Status strip "Speech-to-text is not set up. Turn it on in Settings -> Media and voice, then hold the microphone again." with Dismiss (no configuration keys); a window with no usable microphone says "This window cannot use a microphone..." instead of "Not supported" (S-04) |
 | 7 | Microphone denied | Error strip with the microphone message, Dismiss |
-| 7 | Key chosen collides with a rebound shortcut | In Settings -> Chat the key is refused: "<key> is used by the <action> shortcut. Change that shortcut in Keyboard first." |
+| 7 | Key chosen collides with a rebound shortcut | In Settings -> General the key is refused: "<key> is used by the <action> shortcut. Change that shortcut in Keyboard first." |
 
 Accessibility per step
 | Step | Keyboard only | Screen reader announcement | Contrast | Focus |

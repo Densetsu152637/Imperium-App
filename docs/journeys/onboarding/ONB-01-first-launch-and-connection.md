@@ -20,7 +20,7 @@ Settings covered here (app settings)
 Success criteria
 
 - Main window connected to one daemon; Settings -> Daemon shows it running; About shows `v<version> - <channel>` and `<daemon version> - protocol x.y`.
-- After reload/relaunch the layout, chosen environment and settings persist (they live in the app settings document shown under Settings -> Data and storage).
+- After reload/relaunch the layout, chosen environment and settings persist (they live in the app settings document shown under Settings -> Data and changes).
 
 Edge and error branches
 | Step | Condition | Expected result and recovery |

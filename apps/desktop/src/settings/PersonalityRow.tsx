@@ -53,9 +53,11 @@ export function PersonalityRow({
   }
   const badge =
     entry.source === "user" ? (
-      <button className="ghost reset-link" onClick={() => onSet(entry.key, null)} title="Remove from your config file">
-        reset
+      <button className="ghost reset-link" onClick={() => onSet(entry.key, null)} aria-label={`Reset ${entry.label} to its default`}>
+        Reset
       </button>
+    ) : entry.source === "default" ? (
+      <span className="settings-default">Default: {fallback}</span>
     ) : null;
   const description = `${entry.description} (${entry.key})${error ? ` Could not list personalities: ${error}` : ""}`;
   return (

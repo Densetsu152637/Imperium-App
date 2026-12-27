@@ -1,4 +1,4 @@
-# WEB-01: Web tools, search providers and the browser tools (Settings -> Web and browser)
+# WEB-01: Web tools, search providers and the browser tools (Settings -> Web and GitHub)
 
 Persona: user giving agents web access on their terms.
 Goal: turn web tools on, choose and key a search provider (with fallbacks), set fetch, robots and cache rules, and set up the browser tools.
@@ -8,7 +8,7 @@ Replaces: none.
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> "Web and browser" | The "Local search" card, then rows for every key in the table below, in daemon order |
+| 1 | Open | Settings -> "Web and GitHub" | The "Local search" card, then rows for every key in the table below, in daemon order |
 | 2 | Web tools | Toggle "Web tools" | Off: agents get no web_fetch/web_search tools in new sessions |
 | 3 | Choose a provider | Select "Web search provider" (none, local, searxng, brave, tavily, kagi, exa; local is the default and needs no URL or key, see WEB-03) | "SearXNG URL" matters for searxng; the matching key row for the others ("Brave Search API key", "Tavily API key", "Kagi API token", "Exa API key", or the generic "Search API key") takes a secret name (placeholder "secret name"), never the key itself |
 | 4 | Store the key | Terminal: `imperium secret set <name>`; type the name into the row | The row shows the name only; a session's search succeeds |
