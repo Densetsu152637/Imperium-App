@@ -624,7 +624,19 @@ impl Session {
     /// Changes the session's permission mode from every agent's next call on, also while a
     /// turn runs.
     pub fn set_permission_mode(&self, mode: PermissionMode) {
+        // A mode somebody sets is no longer the default one.
+        self.controls.take_default_auto();
         self.workspace.permissions().set_mode(mode);
+    }
+
+    /// Marks the session as in `auto` because that is the default, not because anyone chose it.
+    pub fn set_default_auto(&self, chosen: crate::DefaultAuto) {
+        self.controls.set_default_auto(chosen);
+    }
+
+    /// Whether the session is in `auto` by default.
+    pub fn is_default_auto(&self) -> bool {
+        self.controls.default_auto().is_some()
     }
 
     /// Denies the permission requests waiting for an answer now (the calls fail as denied).

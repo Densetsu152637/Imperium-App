@@ -2659,6 +2659,24 @@ command at that tier (bubblewrap on Linux, Seatbelt on macOS) that tries to open
 device for reading and for writing, and fails if either succeeds, while the same command outside
 the sandbox opens it.
 
+### Auto as the default mode
+
+A new session starts in Auto without being asked only when all of these hold: the built-in list of
+models that passed the measurement is not empty and the model the classifier would ask is on it
+(with this classifier revision and endpoint kind); someone attends the session; its commands are
+confined by a container, or by the operating-system tier off Windows; `permissions.disable_auto_mode`
+is unset; and nobody set `permissions.mode` in any layer. A session that was given a mode, is
+unattended, headless, scheduled, capped, pre-approved, bound to an agent or on a remote runtime
+never does, and a repository file cannot bring it about. The list is empty until a run passes, so
+today every session starts as before.
+
+Such a session uses classifier version 2. Before the classifier gives a verdict it moves to
+`default`, with a notice, when the model asked is not on the list or its commands are no longer
+confined; the user is then asked as usual. Setting a mode by hand, `auto` included, ends this:
+a hand-chosen Auto stays. The session's record keeps whether Auto was chosen by default (older
+records: no), so a resumed session keeps its stored mode. The first such session says so once
+(the mark is kept in the data folder).
+
 ## Isolation tiers
 
 The UI always shows the active tier for each session and agent.

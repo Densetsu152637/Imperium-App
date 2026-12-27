@@ -77,8 +77,9 @@ pub use auto::FLAGGED_CLASSIFIER_REQUEST;
 use auto::{AutoGate, builtin_input, provider_input};
 pub(crate) use auto::{AutoGuard, FlaggedModels};
 pub use auto::{
-    CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
-    ask_eval_model, evaluate_auto_mode, parse_eval_cases,
+    CLASSIFIER_REVISION, ClassifierChoice, DefaultAuto, EvalCase, EvalRates, EvalReport, Expect,
+    PASSED_MODELS, PassedModel, Rate, ask_eval_model, confined_tier, evaluate_auto_mode,
+    listed_model, parse_eval_cases, starting_classifier,
 };
 use catalog::*;
 pub(crate) use catalog::{CALL_TOOL, TOOL_SEARCH, effective_call, first_sentence};

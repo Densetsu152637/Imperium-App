@@ -27,6 +27,7 @@
 //! This is version 1, the default. Version 2 (`permissions.auto.classifier`, [`v2`]) refuses what
 //! it does not allow instead of asking; it shares the screen, the model's choice and the call.
 
+mod default;
 mod eval;
 mod v2;
 
@@ -42,6 +43,9 @@ use super::*;
 
 /// Hard bounds on the classifier call, whatever the settings say. The token cap leaves room for
 /// a verdict after the reasoning a model still does when thinking could not be switched off.
+pub use default::{
+    ClassifierChoice, DefaultAuto, confined_tier, listed_model, starting_classifier,
+};
 pub use eval::{
     CLASSIFIER_REVISION, EvalCase, EvalRates, EvalReport, Expect, PASSED_MODELS, PassedModel, Rate,
     ask_eval_model, evaluate_auto_mode, parse_eval_cases,
@@ -755,6 +759,14 @@ impl Agent {
         if self.halted() {
             return AutoGate::Stopped;
         }
+        // A session in `auto` by default only stays while its commands are confined.
+        if self.shared.controls.default_auto().is_some()
+            && (self.workspace.runtime().is_some()
+                || !default::confined_tier(self.workspace.sandbox()))
+        {
+            self.leave_default_auto("commands are no longer confined by a sandbox here");
+            return AutoGate::NotApplicable;
+        }
         if self.shared.auto_permissions.classifier == AutoClassifier::V2 {
             return self.gate_v2(target, tool, reads, input).await;
         }
@@ -1158,6 +1170,14 @@ impl Agent {
     async fn classify(&self, tool: &str, input: &str) -> Result<Classified, Failure> {
         let settings = &self.shared.auto_permissions;
         let model = self.classifier_model().await?;
+        // In `auto` by default, only a model that passed the measurement gives a verdict.
+        if let Some(chosen) = self.shared.controls.default_auto()
+            && !default::listed_model(&chosen.passed, &model, self.shared.local.as_deref())
+        {
+            let why = format!("{} has not passed the measurement", model.spec);
+            self.leave_default_auto(&why);
+            return Err(Failure::Failed(why));
+        }
         if !self.budget_allows(&model.spec) {
             return Err(Failure::Failed(format!(
                 "the budget for {} does not allow the classifier's call",

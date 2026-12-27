@@ -855,6 +855,8 @@ impl DaemonState {
         session.set_permission_mode(mode);
         self.update_meta(session.id(), |meta| {
             meta.insert("permission_mode".into(), mode.as_str().into());
+            // Somebody set this one.
+            meta.insert("auto_by_default".into(), false.into());
         });
         tracing::info!(session = %session.id(), mode = %mode, "the session's permission mode changed");
         self.announce(

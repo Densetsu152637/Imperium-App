@@ -290,9 +290,14 @@ impl Agent {
         if let Some(reason) = self.resting() {
             return self.unsettled(tool, &input, reason);
         }
+        let by_default = self.shared.controls.default_auto().is_some();
         let verdict = self.classify(tool, &input).await;
         if self.halted() {
             return AutoGate::Stopped;
+        }
+        // The session left `auto` instead of taking a verdict: decided as in `default`.
+        if by_default && self.workspace.permissions().mode() == PermissionMode::Default {
+            return AutoGate::NotApplicable;
         }
         match verdict {
             Ok(verdict) if verdict.allow => {
