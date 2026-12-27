@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { RemoteStatusResult } from "@imperium/protocol";
 import type { DaemonClient } from "@imperium/client";
 import { Badge } from "@imperium/ui";
+import { wideningCaller } from "../daemon/userCall";
 import { remoteIndicator } from "./remote";
 
 const EVERY_MS = 10_000;
@@ -14,7 +15,7 @@ export function RemoteIndicator({ client }: { client: DaemonClient }) {
     let live = true;
     // A failed read keeps the last answer: the notice never disappears on an error.
     const read = () =>
-      void client.call<RemoteStatusResult>("remote.status", {}).then(
+      void wideningCaller(client).call<RemoteStatusResult>("remote.status", {}).then(
         (next) => live && setStatus(next),
         () => undefined,
       );
