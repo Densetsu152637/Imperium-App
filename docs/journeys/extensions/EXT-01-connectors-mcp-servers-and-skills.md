@@ -20,6 +20,7 @@ Steps
 | 9 | Plugins and skills lists | Same Installed tab: sections "Plugins" ("Needs approval", enabled switch "<plugin> enabled") and "Skills" (SKILL.md files in the config folder's skills; "Withheld" until approved) and "Problems" | Items listed; hide button "Hide" for a notice |
 | 10 | Agents tab | Tab "Agents" | Agent files view (EXT-04) |
 | 11 | Trusted projects and extensions settings | Settings -> Connectors rows below the buttons | Rows from the table below |
+| 12 | Reference lookup (built in) | Installed tab, section "Reference lookup (built in)" | Badge and switch "Reference lookup enabled" (`mcp.builtin.lookup.enabled`), and each pack with version, state, size, licence and attribution. With no pack installed: "Reference packs are not installed." and "Install"; an optional pack first asks to accept its licence, showing address, size, digest and licence. No edit, remove or test of the server. On a server the packs are managed there |
 
 Settings in this journey
 
@@ -60,6 +61,7 @@ Variants
 
 What changed
 
+- 2026-12-27 69/L5c adds the built-in reference lookup entry, step 12.
 - 2026-12-27 #886 a server refuses connector and agent file changes from every connection, so they are shown without their buttons.
 - 2026-12-27 68/4b records that a late result cannot reach another daemon.
 - 2026-12-26 68/4b keeps manual test results separate from runtime errors in steps 5 and 8a.

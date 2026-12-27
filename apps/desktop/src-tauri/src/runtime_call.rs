@@ -6,6 +6,8 @@
 //!   upgrade of the user's own (`runtime.install`, `runtime.update`, `runtime.set_server`,
 //!   `runtime.update_external`); the panel shows what will be downloaded (source, size and
 //!   SHA-256 digests) before it calls;
+//! - Connectors' and first run's reference packs (`lookup.install`, `lookup.remove`), pressed by
+//!   the user;
 //! - Settings → Web and browser's local search (`local_search.install`, `local_search.update`,
 //!   `local_search.use`, `local_search.remove`); the card shows what will be downloaded and sends
 //!   the commit it showed;
@@ -70,7 +72,7 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 90] = [
+const METHODS: [&str; 92] = [
     "runtime.install",
     "runtime.update",
     "runtime.set_server",
@@ -79,6 +81,8 @@ const METHODS: [&str; 90] = [
     "local_search.update",
     "local_search.use",
     "local_search.remove",
+    "lookup.install",
+    "lookup.remove",
     "cas.setup",
     "cas.remove",
     "models.set_config",
@@ -183,6 +187,7 @@ fn limit(method: &str, params: &Value) -> Duration {
                 | "session.review_pull_request"
                 | "session.rewind"
                 | "mods.install"
+                | "lookup.install"
                 | "plugins.marketplace_add"
                 | "plugins.update"
                 | "models.test"
@@ -518,6 +523,8 @@ mod tests {
             "local_search.update",
             "local_search.use",
             "local_search.remove",
+            "lookup.install",
+            "lookup.remove",
             "api.set",
             "api.token",
             "mcp.save",
@@ -593,6 +600,7 @@ mod tests {
         for method in [
             "runtime.status",
             "local_search.status",
+            "lookup.packs",
             "config.set",
             "models.hf_search",
             "plugins.approve",

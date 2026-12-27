@@ -3,7 +3,7 @@
 // list keeps the rhythm of the sidebar's rows.
 
 import { CircleAlert, CircleCheck, KeyRound, LogIn, LogOut, Pencil, Plug, Plus, Puzzle, RefreshCw, Sparkles, Trash, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { CatalogServer, McpListResult, McpServerInfo, McpStatus, PluginInfo } from "@imperium/protocol";
 import { Badge, EmptyState, Notice } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
@@ -13,6 +13,7 @@ import { Switch } from "../components/Switch";
 import { installedByAgent, sourceLabel } from "../settings/configChanges";
 import { ConnectorIcon } from "./connectorIcons";
 import { ConnectorsOnServer } from "./ConnectorsOnServer";
+import { isLookupRow } from "./lookup";
 import { openExternal } from "../shared/openExternal";
 import { matches, count } from "./common";
 
@@ -84,6 +85,7 @@ export function InstalledView({
   onCustom,
   onPluginEnable,
   onManagePlugins,
+  builtin,
 }: {
   installed: McpListResult | null;
   query: string;
@@ -102,11 +104,14 @@ export function InstalledView({
   onCustom: () => void;
   onPluginEnable: (plugin: PluginInfo, enabled: boolean) => void;
   onManagePlugins?: () => void;
+  /** The built-in entries, which have their own actions. */
+  builtin?: ReactNode;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [forget, setForget] = useState(true);
   if (!installed) return <LoadingState />;
-  const servers = installed.servers.filter((s) =>
+  const own = installed.servers.filter((s) => !isLookupRow(s));
+  const servers = own.filter((s) =>
     matches(query, s.name, s.config.command, s.config.url, s.config.catalog, byId.get(s.config.catalog ?? "")?.name),
   );
   const plugins = installed.plugins.filter((p) => matches(query, p.name, p.root));
@@ -114,6 +119,7 @@ export function InstalledView({
 
   return (
     <>
+      {builtin}
       <section className="connectors-section" aria-labelledby="mcp-servers-heading">
         <div className="connectors-section-head">
           <h3 id="mcp-servers-heading">MCP servers</h3>
@@ -124,7 +130,7 @@ export function InstalledView({
           )}
         </div>
         {serverMode && <ConnectorsOnServer />}
-        {installed.servers.length === 0 ? (
+        {own.length === 0 ? (
           <EmptyState
             icon={Plug}
             title="No MCP servers yet"
@@ -279,7 +285,7 @@ export function InstalledView({
             })}
           </ul>
         )}
-        {installed.servers.length > 0 && (
+        {own.length > 0 && (
           <p className="connectors-footnote">New sessions use these servers; running sessions keep the ones they started with.</p>
         )}
       </section>

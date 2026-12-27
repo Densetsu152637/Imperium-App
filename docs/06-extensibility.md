@@ -1629,6 +1629,11 @@ requested permissions. For UI mods the approval, the hash check and the update d
 
 ## The reference lookup server
 
+The desktop shows it in Connectors as a built-in entry, with its switch and its packs, and the
+first-run tour has a step that lists the packs and installs the core set when its button is
+pressed. Nothing is downloaded without that press or `imperium lookup install`; native
+installers fetch nothing, and clients without the desktop use `imperium lookup`.
+
 `imperium-core lookup-serve --pack <path> [--sha256 <hex>] ...` is a built-in MCP server over
 stdio (newline-delimited JSON-RPC) in the daemon's own binary. It offers one read-only tool,
 `lookup` (`query`, and optionally `kind`, `sources`, `limit`), and the resource
