@@ -1133,13 +1133,16 @@ impl DaemonState {
             }));
         }
         // The maths tool runs a fixed program in its own confinement, on this machine only.
-        if !remote
-            && self.settings().tools.cas.enabled
-            && eval.is_none()
-            && let Some(tool) = crate::cas_tool::for_session(self.paths.data_dir(), &id)
-        {
+        let cas_here = !remote && self.settings().tools.cas.enabled && eval.is_none();
+        if cas_here && let Some(tool) = crate::cas_tool::for_session(self.paths.data_dir(), &id) {
             tools.push(Arc::new(tool));
         }
+        // Whether this session may lead to the setup question or a rebuild: someone watches it
+        // and no rule takes the tool from it (its profile is looked at below).
+        let cas_watched = cas_here
+            && options.schedule.is_none()
+            && session_attended(&options)
+            && !workspace.permissions().removes_tool("cas");
         // Every session may change the app config through the daemon, wherever it runs; the
         // permission rules decide whether each change asks.
         tools.push(Arc::new(agent_config::AgentConfigTools {
@@ -1361,6 +1364,16 @@ impl DaemonState {
                 agent.tools.is_some() || agent.no_tools || !agent.prompt.trim().is_empty()
             }),
         });
+        let cas_denied = root_agent.as_ref().is_some_and(|agent| {
+            agent.no_tools
+                || agent
+                    .tools
+                    .as_ref()
+                    .is_some_and(|tools| !tools.iter().any(|tool| tool == "cas"))
+        });
+        if cas_watched && !cas_denied {
+            notices.extend(self.note_cas_session(&id));
+        }
         envelopes::check_envelope_workspace(&options, &workspace)?;
         let session = Session::spawn_with(
             SessionConfig {
