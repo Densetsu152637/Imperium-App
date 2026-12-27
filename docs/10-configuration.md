@@ -846,7 +846,10 @@ password in the URL, no prompts). Its root holds `team.toml` (`format = 1`, `nam
 `require_signed` and `allowed_signers`) and, optionally, `settings.toml`, `extensions.toml` and
 `environments.toml`. It is fetched into a bare repository and nothing is checked out, so no hook,
 filter or submodule runs; a link, a path outside the repository or a file over 1 MiB fails
-validation. A repository that asks for signed commits is refused for now. The last good copy is
+validation. With `require_signed`,
+every new commit must carry an SSH signature by a signer of the `allowed_signers` file (kept in
+`<config>/signers`), or the pull keeps the earlier copy. A later commit that drops the requirement
+or adds a signer is not trusted until you accept it in `imperium config proposals`. The last good copy is
 kept in `<config>/team.toml`, so an unreachable remote or a damaged repository changes nothing;
 `imperium team status` says so. The daemon pulls at start and every hour, and says when the copy is
 over 30 days old. `imperium team leave` removes the copy and the repository.
@@ -858,6 +861,15 @@ accept <id>` records it in `<config>/team.toml`, and it applies while the reposi
 value. Removing a key from the repository, or leaving, takes its effect away. `pets.*`, the
 personality and `[desktop]` are not team settings and are warned about. `imperium config explain`
 names the team and commit of a value the team set.
+
+### Publishing to the team
+
+`imperium team push -m <message>` shows what would change, then commits your team-scope settings
+(`models.catalog`, `endpoints`, `budgets.limits`, `permissions.rules|allow|ask|deny`, from your own
+and the app's settings file) to the repository's default branch; `--dry-run` only shows it. Entries
+the team holds and you do not are kept; removing one is a hand edit in Git. A secret or a path of
+this computer stops the push and names the key. The push is a plain fast-forward: if the remote
+moved, pull and push again.
 
 ## Team extensions and environment templates
 

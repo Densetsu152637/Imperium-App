@@ -184,7 +184,7 @@ fn holds_absolute_path(text: &str) -> bool {
 }
 
 /// Stops an export at the first key or string that holds a secret or a path, naming the key.
-fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String> {
+pub(crate) fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String> {
     let check = |text: &str| {
         if scan.text_holds_secret(text.as_bytes()) {
             Err(format!("export stopped: a secret is in {place}"))
@@ -214,7 +214,7 @@ fn check_leaks(scan: &FinalScan, place: &str, value: &Json) -> Result<(), String
 }
 
 /// `value` without nulls, which TOML cannot hold.
-fn without_nulls(value: Json) -> Json {
+pub(crate) fn without_nulls(value: Json) -> Json {
     match value {
         Json::Object(map) => Json::Object(
             map.into_iter()

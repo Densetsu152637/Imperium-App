@@ -83,6 +83,8 @@ mod suggestions;
 mod sync;
 mod team;
 mod team_content;
+mod team_push;
+mod team_sign;
 pub mod terminal;
 pub mod tls_listener;
 mod token;

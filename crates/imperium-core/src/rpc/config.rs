@@ -27,7 +27,7 @@ use imperium_protocol::jsonrpc::server_features;
 use imperium_protocol::methods::{
     Accepted, ConfigAccept, ConfigDecline, ConfigExport, ConfigExportResult, ConfigImport,
     ConfigProposals, ConfigProposalsResult, TeamBind, TeamBindResult, TeamJoin, TeamLeave,
-    TeamPull, TeamStatus,
+    TeamPull, TeamPush, TeamStatus,
 };
 use imperium_protocol::methods::{ModLoadTrusted, ModLoadTrustedParams};
 
@@ -651,6 +651,33 @@ impl Connection {
             TeamPull::NAME => self.user_only("pull the team's settings").and_then(|()| {
                 decode::<TeamPull>(c.params.take())?;
                 self.team_fetch(c, None)
+            }),
+            TeamPush::NAME => self.user_only("publish to the team").and_then(|()| {
+                let params = decode::<TeamPush>(c.params.take())?;
+                let state = Arc::clone(&self.state);
+                *c.later = Some(Box::pin(async move {
+                    tokio::task::spawn_blocking(move || {
+                        let scan = crate::export::redaction::FinalScan::without_session(&state)
+                            .map_err(|_| "the known secrets cannot be read".to_string())?;
+                        let pushed = crate::team_push::push(
+                            &crate::team::system_git,
+                            &crate::team::folders(&state),
+                            &crate::team_push::own_values(&state)?,
+                            &scan,
+                            &params.message,
+                            params.dry_run,
+                        )?;
+                        if pushed.commit.is_some() {
+                            crate::team::refresh(&state)?;
+                        }
+                        Ok::<_, String>(pushed)
+                    })
+                    .await
+                    .map_err(|error| refused_params(error.to_string()))?
+                    .map(|pushed| to_value(&pushed))
+                    .map_err(refused_params)
+                }));
+                Ok(Value::Null)
             }),
             TeamStatus::NAME => call::<TeamStatus>(c.params.take(), |_| {
                 self.user_only("read the team")?;

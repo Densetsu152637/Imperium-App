@@ -2,8 +2,8 @@
 
 use clap::Subcommand;
 use imperium_protocol::methods::{
-    TeamBind, TeamBindParams, TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamStatus,
-    TeamStatusParams, TeamStatusResult,
+    TeamBind, TeamBindParams, TeamJoin, TeamJoinParams, TeamLeave, TeamPull, TeamPush,
+    TeamPushParams, TeamStatus, TeamStatusParams, TeamStatusResult,
 };
 
 use crate::rpc::{block_on, connect};
@@ -42,7 +42,7 @@ pub(crate) enum TeamCommand {
 
 /// Runs one `imperium team` subcommand.
 pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
-    if matches!(command, TeamCommand::Accept | TeamCommand::Push { .. }) {
+    if matches!(command, TeamCommand::Accept) {
         return super::not_available("team");
     }
     block_on(async {
@@ -52,6 +52,26 @@ pub(crate) fn run(command: TeamCommand) -> anyhow::Result<()> {
             TeamCommand::Join { url } => {
                 let status = client.call::<TeamJoin>(TeamJoinParams { url }).await?;
                 show(&status, false)
+            }
+            TeamCommand::Push { message, dry_run } => {
+                let params = |dry_run| TeamPushParams {
+                    message: message.clone(),
+                    dry_run,
+                };
+                // The diff is shown before anything is published.
+                let planned = client.call::<TeamPush>(params(true)).await?;
+                if planned.diff.is_empty() {
+                    println!("Nothing to publish.");
+                    return Ok(());
+                }
+                print!("{}", planned.diff);
+                if !dry_run {
+                    let pushed = client.call::<TeamPush>(params(false)).await?;
+                    if let Some(commit) = pushed.commit {
+                        println!("Published commit {commit}.");
+                    }
+                }
+                Ok(())
             }
             TeamCommand::Pull => show(&client.call::<TeamPull>(none).await?, false),
             TeamCommand::Status { json } => show(&client.call::<TeamStatus>(none).await?, json),
