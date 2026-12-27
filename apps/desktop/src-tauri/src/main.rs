@@ -10,6 +10,7 @@ mod auto_merge;
 mod browser;
 mod browser_takeover;
 mod daemon;
+mod microphone;
 mod mod_frames;
 mod plugin_approval;
 mod remote_servers;
@@ -185,6 +186,7 @@ fn main() {
     }
     let background = update::background();
     tauri::Builder::default()
+        .plugin(microphone::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

@@ -2671,6 +2671,16 @@ the time while recording, then *Transcribing…*. The words go into the message 
 (not sent), so they can be checked first. Esc cancels a recording; a tap shorter than 0.3 s is
 discarded. A keyboard press of the mic button (Enter or Space) toggles recording instead.
 
+**Capture and the recording indicator.** An AudioWorklet (`public/pcm-worklet.js`, a same-origin
+file) feeds samples that become 16 kHz mono PCM16 in a WAV built in memory; nothing is written to
+disk or logged. `voice.input.mode = "toggle"` starts on one press and stops on the next, or after
+`voice.input.max_seconds` (default 120); the mic button toggles in both modes, and Esc cancels. Every
+microphone track stops on stop, cancel, error, window close and session switch. While one is live,
+"Recording" shows in the composer and the window title bar. Starting a recording stops speech
+playback. A window without `getUserMedia` or `AudioWorklet` says it cannot record. On macOS the app
+carries the audio-input entitlement; on Linux it enables WebKitGTK media streams and allows the
+microphone only to its main and panel windows.
+
 Recording uses the browser's MediaRecorder (Opus in WebM where supported), the same in the app
 and a browser. The audio goes to the daemon (`voice.transcribe`), which sends it to the
 OpenAI-compatible `/audio/transcriptions` endpoint configured as `[media.transcription]` (see
@@ -2686,7 +2696,7 @@ supervised child process and sends the recording to its OpenAI-compatible
   `voice.local.download` fetches `voice.local.model_file` from `voice.local.model_repo` the first
   time, through the same Hugging Face path model downloads use, into the models download folder;
   it is off by default so nothing downloads unasked. The app's WebM/Opus recordings are decoded
-  by ffmpeg (`voice.local.convert`, on by default), which must be installed.
+  by ffmpeg only when `voice.local.convert` is on (off by default: the app sends WAV).
 - **Lifecycle.** The server starts on the first recording (loading the model takes a few
   seconds, shown as *Transcribing…*), is checked until it answers (`/health`, else its start
   page) and abandoned after `voice.local.start_timeout_s`, stays up while recordings come, and

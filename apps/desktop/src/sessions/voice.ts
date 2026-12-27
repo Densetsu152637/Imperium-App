@@ -1,10 +1,28 @@
 // Push-to-talk: hold a key (or the mic button) to record, release to transcribe into the
 // composer (`voice.transcribe`); Esc cancels. The state machine and the shortcut matching are
-// pure so they can be tested; `Recorder` wraps the browser's MediaRecorder.
+// pure so they can be tested; recording itself is in capture.ts.
 
 import { chordFromEvent, matchesChord, parseChord, pttChord, pttEvent, type PttKey } from "../settings/shortcuts.ts";
 
 export type { PttKey };
+
+/** `push` records while the key is held; `toggle` starts on one press and stops on the next. */
+export type PttMode = "push" | "toggle";
+
+export type VoiceInput = { mode: PttMode; maxSeconds: number };
+
+export const DEFAULT_VOICE_INPUT: VoiceInput = { mode: "push", maxSeconds: 120 };
+
+/** `voice.input.*` as `config.describe` lists them, with anything unusable taken as the default. */
+export function voiceInput(entries: readonly { key: string; value?: unknown }[]): VoiceInput {
+  const value = (key: string) => entries.find((entry) => entry.key === key)?.value;
+  const seconds = value("voice.input.max_seconds");
+  return {
+    mode: value("voice.input.mode") === "toggle" ? "toggle" : "push",
+    maxSeconds:
+      typeof seconds === "number" && seconds >= 1 ? Math.min(600, Math.floor(seconds)) : DEFAULT_VOICE_INPUT.maxSeconds,
+  };
+}
 
 export type PttState =
   | { phase: "idle" }
@@ -15,6 +33,8 @@ export type PttState =
 export type PttEvent =
   | { type: "press"; at: number }
   | { type: "release"; at: number }
+  /** The mic button or the time limit ends the recording, in either mode. */
+  | { type: "stop"; at: number }
   | { type: "cancel" }
   | { type: "done" }
   | { type: "failed"; message: string }
@@ -26,7 +46,16 @@ export type PttEffect = "start" | "stop-and-transcribe" | "discard" | null;
 /** Recordings shorter than this are taken as a slip and discarded. */
 export const MIN_RECORDING_MS = 300;
 
-export function pttStep(state: PttState, event: PttEvent): { state: PttState; effect: PttEffect } {
+export function pttStep(
+  state: PttState,
+  event: PttEvent,
+  mode: PttMode = "push",
+): { state: PttState; effect: PttEffect } {
+  // In toggle mode a second press ends the recording and letting go of the key means nothing.
+  if (mode === "toggle") {
+    if (event.type === "release") return { state, effect: null };
+    if (event.type === "press" && state.phase === "recording") return pttStep(state, { type: "stop", at: event.at });
+  }
   switch (event.type) {
     case "press":
       // Pressing again while transcribing does nothing; after an error it starts over.
@@ -35,6 +64,7 @@ export function pttStep(state: PttState, event: PttEvent): { state: PttState; ef
       }
       return { state, effect: null };
     case "release":
+    case "stop":
       if (state.phase !== "recording") return { state, effect: null };
       if (event.at - state.since < MIN_RECORDING_MS) return { state: { phase: "idle" }, effect: "discard" };
       return { state: { phase: "transcribing" }, effect: "stop-and-transcribe" };
@@ -90,11 +120,25 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+export type Platform = "windows" | "macos" | "linux";
+
+export function platformOf(userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent): Platform {
+  if (/Windows/i.test(userAgent)) return "windows";
+  if (/Mac OS|Macintosh/i.test(userAgent)) return "macos";
+  return "linux";
+}
+
+const REFUSED: Record<Platform, string> = {
+  windows: "Windows: Settings → Privacy & security → Microphone, and let desktop apps use it.",
+  macos: "macOS: System Settings → Privacy & Security → Microphone, and turn Imperium on.",
+  linux: "Linux: your desktop's privacy settings (in GNOME, Settings → Privacy → Microphone) or sound settings.",
+};
+
 /** Why the microphone could not be opened, in words. */
-export function microphoneError(error: unknown): string {
+export function microphoneError(error: unknown, platform: Platform = platformOf()): string {
   const name = error instanceof DOMException ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "Microphone access was refused. Allow Imperium to use the microphone in your system's privacy settings.";
+    return `Microphone access was refused. Allow it in ${REFUSED[platform]}`;
   }
   if (name === "NotFoundError") return "No microphone was found.";
   if (name === "NotSupportedError" || name === "NotReadableError") {
@@ -114,59 +158,4 @@ export function transcribeError(error: unknown): string {
     return "Speech-to-text is not set up. Turn it on in Settings → Media and voice, then hold the microphone again.";
   }
   return text;
-}
-
-/** One recording from the default microphone. */
-export class Recorder {
-  private recorder: MediaRecorder | null = null;
-  private stream: MediaStream | null = null;
-  private chunks: Blob[] = [];
-
-  /** Opens the microphone and starts recording; rejects when it cannot. */
-  async start(): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      throw new Error("This window cannot record audio.");
-    }
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((candidate) =>
-      MediaRecorder.isTypeSupported(candidate),
-    );
-    this.chunks = [];
-    this.recorder = new MediaRecorder(this.stream, type ? { mimeType: type } : undefined);
-    this.recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) this.chunks.push(event.data);
-    };
-    this.recorder.start();
-  }
-
-  /** Stops recording and returns the audio. */
-  stop(): Promise<Blob> {
-    const recorder = this.recorder;
-    if (!recorder) return Promise.reject(new Error("Nothing is being recorded."));
-    return new Promise((resolve) => {
-      recorder.onstop = () => {
-        const blob = new Blob(this.chunks, { type: recorder.mimeType || "audio/webm" });
-        this.release();
-        resolve(blob);
-      };
-      recorder.stop();
-    });
-  }
-
-  /** Stops recording and throws the audio away. */
-  discard(): void {
-    if (this.recorder && this.recorder.state !== "inactive") {
-      this.recorder.onstop = () => this.release();
-      this.recorder.stop();
-    } else {
-      this.release();
-    }
-  }
-
-  private release(): void {
-    this.stream?.getTracks().forEach((track) => track.stop());
-    this.stream = null;
-    this.recorder = null;
-    this.chunks = [];
-  }
 }

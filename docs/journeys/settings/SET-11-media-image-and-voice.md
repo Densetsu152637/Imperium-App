@@ -40,7 +40,7 @@ Settings in this journey
 | `voice.local.language` | Whisper language | text | A language code such as en, or auto to detect it. | user or agent |
 | `voice.local.idle_stop_s` | Stop whisper after idle (seconds) | number | Seconds without a transcription before whisper-server stops and gives its memory back; 0 keeps it running. | user or agent |
 | `voice.local.start_timeout_s` | Whisper start timeout (seconds) | number | Seconds whisper-server may take to load its model before starting is abandoned. | user or agent |
-| `voice.local.convert` | Decode recordings with ffmpeg | toggle | Start whisper-server with --convert so the app's WebM/Opus recordings are decoded by ffmpeg, which must be installed. | user or agent |
+| `voice.local.convert` | Decode recordings with ffmpeg | toggle | Start whisper-server with --convert so compressed audio is decoded by ffmpeg, which must be installed. The app records WAV and does not need it. | user or agent |
 | `voice.local.extra_args` | Whisper extra arguments | list, one per line | Extra command-line arguments for whisper-server. | user only |
 
 Success criteria

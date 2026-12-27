@@ -273,25 +273,24 @@ const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QD
 
 /**
  * Stands in for the microphone, which a test browser does not have: `getUserMedia` answers an
- * empty stream and `MediaRecorder` records nothing. Runs before the app does.
+ * empty stream and the audio graph records nothing. Runs before the app does.
  */
 async function standInMicrophone(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    class Recorder {
-      static isTypeSupported = () => true;
-      state = "inactive";
-      mimeType = "audio/webm";
-      ondataavailable: ((event: { data: Blob }) => void) | null = null;
-      onstop: (() => void) | null = null;
-      start(): void {
-        this.state = "recording";
-      }
-      stop(): void {
-        this.state = "inactive";
-        this.onstop?.();
-      }
+    class Context {
+      sampleRate = 48_000;
+      destination = {};
+      audioWorklet = { addModule: async () => {} };
+      createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
+      close = async () => {};
     }
-    Object.defineProperty(window, "MediaRecorder", { value: Recorder, configurable: true });
+    class Node {
+      port = { onmessage: null };
+      connect(): void {}
+      disconnect(): void {}
+    }
+    Object.defineProperty(window, "AudioContext", { value: Context, configurable: true });
+    Object.defineProperty(window, "AudioWorkletNode", { value: Node, configurable: true });
     Object.defineProperty(navigator, "mediaDevices", {
       // A stream with no tracks (a test WebKit has no `MediaStream` to construct).
       value: { getUserMedia: async () => ({ getTracks: () => [] }) },
@@ -372,12 +371,12 @@ export const J8: Journey = {
     await expect(chips.getByRole("listitem").filter({ hasText: "parser.rs" })).toBeVisible();
     await expect(chips.getByRole("listitem")).toHaveCount(3);
 
-    // Voice: the button starts a recording (from the keyboard it toggles rather than holds), Esc
+    // Voice: the button starts a recording (it toggles), Esc
     // throws the recording away; nothing is transcribed.
-    const talk = session.getByRole("button", { name: "Hold to talk" });
+    const talk = session.getByRole("button", { name: "Talk" });
     await talk.focus();
     await page.keyboard.press("Enter");
-    await expect(session.getByRole("button", { name: "Recording: release to transcribe" })).toHaveAttribute("aria-pressed", "true");
+    await expect(session.getByRole("button", { name: "Recording: press to transcribe" })).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     await expect(talk).toHaveAttribute("aria-pressed", "false");
     expect(daemon.called("voice.transcribe")).toEqual([]);

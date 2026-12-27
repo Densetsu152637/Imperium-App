@@ -6,23 +6,31 @@ import { IconButton } from "../components/IconButton";
 import { Tooltip } from "../components/Tooltip";
 import type { useSettings } from "../settings/settings";
 import { formatElapsed } from "../sessions/voice";
+import { microphoneLive } from "../sessions/capture";
 import { sendKeyLabel } from "./composerSend";
-import { useId, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useId, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { useComposerCompletions } from "./composerCompletions";
 import type { useComposerVoice } from "./composerVoice";
 
 type Voice = ReturnType<typeof useComposerVoice>;
 type Settings = ReturnType<typeof useSettings>;
 
-export function ComposerVoiceStatus({ ptt, now, dispatch }: Voice) {
+export function ComposerVoiceStatus({ ptt, now, dispatch, notice, dismissNotice, mode }: Voice) {
+  const live = useSyncExternalStore(microphoneLive.subscribe, microphoneLive.get, microphoneLive.get);
   return (
     <>
-      {ptt.phase !== "idle" && (
+      {(ptt.phase !== "idle" || live) && (
         <div className={`ptt-status ${ptt.phase}`} role="status">
-          {ptt.phase === "recording" && (
+          {(ptt.phase === "recording" || live) && (
             <>
-              <span className="ptt-dot" aria-hidden="true" /> Recording {formatElapsed(now - ptt.since)} · release to
-              transcribe, Esc to cancel
+              <Mic aria-hidden="true" size={14} /> <span className="ptt-dot" aria-hidden="true" /> Recording
+              {ptt.phase === "recording" && (
+                <>
+                  {" "}
+                  {formatElapsed(now - ptt.since)} · {mode() === "toggle" ? "press again" : "release"} to transcribe,
+                  Esc to cancel
+                </>
+              )}
             </>
           )}
           {ptt.phase === "transcribing" && "Transcribing…"}
@@ -34,41 +42,38 @@ export function ComposerVoiceStatus({ ptt, now, dispatch }: Voice) {
           )}
         </div>
       )}
-
+      {notice && (
+        <div className="ptt-status" role="status">
+          <span>{notice}</span>
+          <IconButton icon={X} label="Dismiss notice" size="sm" onClick={dismissNotice} />
+        </div>
+      )}
     </>
   );
 }
 
-function ComposerMic({ ptt, pttRef, dispatch, shortcut }: Voice & { shortcut: Settings["pushToTalkKey"] }) {
+function ComposerMic({ ptt, pttRef, dispatch, shortcut, mode }: Voice & { shortcut: Settings["pushToTalkKey"] }) {
   const recording = ptt.phase === "recording";
+  const keys = mode() === "toggle" ? `press ${shortcut} to start and stop` : `hold ${shortcut}`;
   return (
     <IconButton
       icon={Mic}
-      label={recording ? "Recording: release to transcribe" : "Hold to talk"}
+      label={recording ? "Recording: press to transcribe" : "Talk"}
       tooltip={
         shortcut === "off"
-          ? "Hold to talk; release to transcribe into the message"
-          : `Hold to talk (or hold ${shortcut}); release to transcribe into the message`
+          ? "Press to record; press again to transcribe into the message"
+          : `Press to record, press again to transcribe (or ${keys})`
       }
       className={`composer-tool mic${recording ? " recording" : ""}`}
       aria-pressed={recording}
       disabled={ptt.phase === "transcribing"}
-      onPointerDown={(event) => {
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        dispatch({ type: "press", at: Date.now() });
-      }}
-      onPointerUp={() => dispatch({ type: "release", at: Date.now() })}
-      onPointerCancel={() => dispatch({ type: "cancel" })}
-      onClick={(event) => {
-        // A keyboard click (no pointer) toggles: first starts, second transcribes.
-        if (event.detail !== 0) return;
+      // Pointer, Enter and Space all toggle, in both key modes.
+      onClick={() =>
         dispatch(
-          pttRef.current.phase === "recording" ? { type: "release", at: Date.now() } : { type: "press", at: Date.now() },
-        );
-      }}
+          pttRef.current.phase === "recording" ? { type: "stop", at: Date.now() } : { type: "press", at: Date.now() },
+        )
+      }
     />
-
   );
 }
 

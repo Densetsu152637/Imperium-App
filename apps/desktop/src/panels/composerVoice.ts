@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { VoiceTranscribeResult } from "@imperium/protocol";
+import type { ConfigDescribeResult, VoiceTranscribeResult } from "@imperium/protocol";
 import { readBase64 } from "../sessions/attachments";
 import type { DaemonClient } from "@imperium/client";
 import type { useSettings } from "../settings/settings";
+import { Recorder, onWindowClose } from "../sessions/capture";
 import {
-  Recorder,
+  DEFAULT_VOICE_INPUT,
   insertTranscript,
   isPttPress,
   isPttRelease,
   microphoneError,
   pttStep,
   transcribeError,
+  voiceInput,
   type PttEvent,
   type PttState,
 } from "../sessions/voice";
@@ -25,10 +27,12 @@ type VoiceInputs = {
   field: RefObject<HTMLTextAreaElement | null>;
   root: RefObject<HTMLDivElement | null>;
   setDraft: (next: Next<string>) => void;
+  /** The session the composer shows: switching ends any recording. */
+  sessionId?: string | null;
 };
 
 /** Owns a recording and the keyed draft setter captured when it starts. */
-export function useComposerVoice({ client, hidden, shortcut, field, root, setDraft }: VoiceInputs) {
+export function useComposerVoice({ client, hidden, shortcut, field, root, setDraft, sessionId }: VoiceInputs) {
   const [ptt, setPtt] = useState<PttState>({ phase: "idle" });
   const [now, setNow] = useState(Date.now());
   const pttRef = useRef(ptt);
@@ -36,6 +40,22 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
   const starting = useRef<Promise<void> | null>(null);
   // Where a recording's text goes: the message box it was started in.
   const recordInto = useRef(setDraft);
+  const input = useRef(DEFAULT_VOICE_INPUT);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const readInput = useCallback(() => {
+    void client
+      ?.call<ConfigDescribeResult>("config.describe", {})
+      .then(({ entries }) => {
+        input.current = voiceInput(entries);
+      })
+      .catch(() => {});
+  }, [client]);
+  useEffect(() => {
+    readInput();
+    window.addEventListener("focus", readInput);
+    return () => window.removeEventListener("focus", readInput);
+  }, [readInput]);
 
   const transcribe = useCallback(async () => {
     try {
@@ -64,25 +84,42 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
 
   const dispatch = useCallback(
     (event: PttEvent) => {
-      const { state, effect } = pttStep(pttRef.current, event);
+      const { state, effect } = pttStep(pttRef.current, event, input.current.mode);
       pttRef.current = state;
       setPtt(state);
       if (effect === "start") {
         recordInto.current = setDraft;
-        starting.current = recorder.current.start().catch((error) => {
-          recorder.current.discard();
+        setNotice(null);
+        readInput();
+        const lost = () => dispatch({ type: "failed", message: "The microphone stopped. Nothing was sent." });
+        starting.current = recorder.current.start(lost).catch((error) => {
           dispatch({ type: "failed", message: microphoneError(error) });
         });
       } else if (effect === "stop-and-transcribe") {
         void transcribe();
       } else if (effect === "discard") {
-        void Promise.resolve(starting.current).then(() => recorder.current.discard());
+        // At once: a permission answered later opens nothing (the recorder counts releases).
+        recorder.current.discard();
       }
     },
-    [transcribe, setDraft],
+    [transcribe, setDraft, readInput],
   );
 
   usePushToTalkKeys({ hidden, shortcut, root, pttRef, dispatch });
+
+  // A toggled recording stops by itself at the time limit.
+  useEffect(() => {
+    if (ptt.phase !== "recording" || input.current.mode !== "toggle") return;
+    const { maxSeconds } = input.current;
+    const timer = window.setTimeout(
+      () => {
+        setNotice(`Recording stopped after ${maxSeconds} seconds (the longest allowed).`);
+        dispatch({ type: "stop", at: Date.now() });
+      },
+      Math.max(0, ptt.since + maxSeconds * 1000 - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [ptt, dispatch]);
 
   // The elapsed time ticks while recording.
   useEffect(() => {
@@ -91,14 +128,22 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     return () => window.clearInterval(timer);
   }, [ptt.phase]);
 
-  // Leaving the session (or closing the panel) stops any recording.
+  // Switching session, leaving the panel or closing the window ends any recording.
   useEffect(() => {
     const current = recorder.current;
-    return () => current.discard();
-  }, []);
+    const end = () => {
+      current.discard();
+      // `cancel` reads only refs and state setters, so any render's `dispatch` will do.
+      dispatch({ type: "cancel" });
+    };
+    const unwatch = onWindowClose(window, end);
+    return () => {
+      unwatch();
+      end();
+    };
+  }, [sessionId]);
 
-
-  return { ptt, now, pttRef, dispatch };
+  return { ptt, now, pttRef, dispatch, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {

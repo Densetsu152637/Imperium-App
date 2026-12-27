@@ -1,6 +1,7 @@
 // The title bar: the sidebar toggle of a narrow window, the brand and what layout applies, the
 // connection, the update control, the folded panels' menu, and the tool buttons.
 
+import { RecordingIndicator } from "../../components/RecordingIndicator";
 import { Cpu, PackageSearch, PanelLeft, PanelRight, Plug, Puzzle, Settings } from "lucide-react";
 
 import { Badge, COPY } from "@imperium/ui";
@@ -131,6 +132,7 @@ export function Titlebar({ state, view, approvalsWaiting, environmentName, start
         />
       )}
       <strong className="brand">Imperium</strong>
+      <RecordingIndicator />
       {layout.projectLayout && (
         <Badge tone="accent" title={`${environmentName ?? "This environment"} uses its own layout; Settings → Panels switches back to the global one`}>
           Project layout

@@ -15,7 +15,7 @@ Steps
 | 5 | Remove one | Click "Remove <name>" on a chip | Chip disappears; if it came from an `@` mention the token is removed from the text |
 | 6 | Send | Enter | Message goes with ready chips only; chips clear; attachments appear in the transcript |
 | 7 | Push-to-talk by key | Hold the push-to-talk key (default Ctrl+Space) with focus in the session panel | Status strip "Recording 0:03 - release to transcribe, Esc to cancel" with a dot; release shows "Transcribing..." then the words land in the message box (not sent) |
-| 8 | Push-to-talk by mic | Press and hold the mic button (label "Hold to talk"; while recording "Recording: release to transcribe") | Same as step 7; keyboard activation toggles start/stop |
+| 8 | Talk by mic button | Press the mic button (label "Talk"; while recording "Recording: press to transcribe") by pointer, Enter or Space, then press it again | It toggles start/stop in both key modes; while the microphone is live "Recording" with an icon shows above the message box and in the window title bar (and a detached panel's header), and nowhere once it stops |
 | 9 | Cancel | Press Esc while recording | Recording discarded; status strip disappears |
 
 Success criteria
@@ -30,6 +30,9 @@ Edge and error branches
 | 3 | Dropping a non-file (text) | Ignored |
 | 6 | A chip is still uploading | Send disabled until all uploads finish (comments alone can send) |
 | 7 | Push-to-talk key "Off (mic button only)" | Key does nothing; the mic works |
+| 7 | Recording key mode "toggle" | One press of the key starts, the next stops; it also stops by itself after the longest recording (default 120 s) with a notice; Esc cancels |
+| 7 | Microphone refused | The message names the setting of this operating system |
+| 7 | Switch session or close the window while recording | The microphone is released; nothing is sent |
 | 7 | No speech-to-text set up | Status strip "Speech-to-text is not set up. Turn it on in Settings -> Media and voice, then hold the microphone again." with Dismiss (no configuration keys); a window with no usable microphone says "This window cannot use a microphone..." instead of "Not supported" (S-04) |
 | 7 | Microphone denied | Error strip with the microphone message, Dismiss |
 | 7 | Key chosen collides with a rebound shortcut | In Settings -> Chat the key is refused: "<key> is used by the <action> shortcut. Change that shortcut in Keyboard first." |
@@ -47,5 +50,6 @@ Variants
 What changed
 
 - 2026-12-20 UX-JOURNEYS/map-1: journey created; not yet walked.
+- 2026-12-27 VOICE/CAP: WAV capture, toggle mode and the recording indicator; not yet walked.
 - 2026-12-22 FU-a/ptt: the push-to-talk key is any free combination the user chooses; not yet walked.
 - 2026-12-20 UX-REWORK/shell-1: step 7 "no speech-to-text" branch: plain messages that name the next step (S-04). The mic button is still drawn when speech-to-text is off (open, see the shell-1 report).
