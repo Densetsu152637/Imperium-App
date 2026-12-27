@@ -446,6 +446,12 @@ fn internal(message: impl Into<String>) -> ErrorObject {
 }
 
 /// `cloud.status`.
+/// The device key while this computer is signed in, for the daemon's own link to Imperium
+/// Cloud's relay. Never logged or sent anywhere else.
+pub(crate) fn device_key(state: &DaemonState) -> Option<String> {
+    state.cloud().secrets.load(CloudSecret::Key).ok().flatten()
+}
+
 pub(crate) fn status(state: &DaemonState) -> CloudStatusResult {
     let key = stored_key(state);
     let account: Option<AccountRecord> = key.as_ref().and_then(|_| read_json(&account_file(state)));
