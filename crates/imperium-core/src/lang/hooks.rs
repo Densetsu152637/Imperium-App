@@ -1,4 +1,4 @@
-//! Stopping servers that could run what an agent changes, and the app's own answers.
+//! Freezing or stopping servers that could run what an agent changes, and the app's own answers.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -56,6 +56,31 @@ fn halt(state: &DaemonState, which: impl Fn(&Key) -> bool) {
     };
     // Dropping the handle kills the process tree at once: no orderly shutdown to wait for.
     drop(halted);
+}
+
+/// Suspends the servers `which` picks for the length of a command. One that cannot be confirmed
+/// suspended (Windows, or no answer in time) is stopped instead, never left running.
+fn freeze(state: &DaemonState, which: impl Fn(&Key) -> bool) {
+    let stuck: Vec<Key> = {
+        let inner = state.lang.lock();
+        inner
+            .running
+            .iter()
+            .filter(|(key, running)| which(key) && !running.process.freeze())
+            .map(|(key, _)| key.clone())
+            .collect()
+    };
+    halt(state, |key| stuck.contains(key));
+}
+
+/// Lets the frozen servers of projects no command overlaps run again.
+fn thaw(state: &DaemonState) {
+    let inner = state.lang.lock();
+    for (key, running) in &inner.running {
+        if !inner.commands.iter().any(|cwd| overlaps(cwd, &key.0)) {
+            running.process.thaw();
+        }
+    }
 }
 
 /// Starts the parked servers of projects that overlap `root`; the gate still decides.
@@ -205,7 +230,7 @@ impl ProjectHook for Hook {
         };
         state.lang.lock().commands.push(root.to_path_buf());
         let data = data(&state);
-        halt(&state, |key| {
+        freeze(&state, |key| {
             overlaps(&key.0, root) && runs_project_code(&data, &key.0, &key.1)
         });
     }
@@ -265,6 +290,8 @@ impl ProjectHook for Hook {
         for project in &roots {
             sweep(&state, project);
         }
+        // After the sweep, which stops the servers of a project the command changed.
+        thaw(&state);
         // A test or a shutdown may end a command with no runtime left to start anything.
         if tokio::runtime::Handle::try_current().is_ok() {
             unpark(&state, root);

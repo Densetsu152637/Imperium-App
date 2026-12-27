@@ -62,7 +62,13 @@ difference that is not your own save pauses the project's servers, across restar
 agent's file tool writing one stops the servers before the write.
 
 While an agent's foreground command runs, servers that can execute project code (TypeScript, and
-any with build code on) are stopped, not suspended, and started again afterwards.
+any with build code on) are suspended, and run again when the last such command ends and the build
+files have been checked. The command starts only once the suspension is confirmed: on Linux the
+unit's cgroup reports `frozen 1`, or without a delegated cgroup every process of the server is
+stopped; on macOS its process group is stopped. On Windows, for a server with no unit, or with no
+confirmation within 2 s, the server is stopped instead and started again afterwards. A start or
+restart during a command waits for it to end. A request sent to a suspended server is answered
+only after the command ends.
 
 While a background command runs, the build files of the projects it overlaps are checked each
 second and a difference pauses their servers; the servers are not stopped for it. It counts as
