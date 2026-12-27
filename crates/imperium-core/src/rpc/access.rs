@@ -34,6 +34,8 @@ pub(super) const WIDENING_SETTINGS: &[&str] = &[
     "ratio",
     "harness.select",
     "harness.offered",
+    "profile.select",
+    "profile.offered",
     "harness.settings",
     // Resource caps: a raised cap, `limits.mode` and the watchdog's switch are the user's own
     // call, never an agent's (its command carries the spawn mark, so it is not the user).
@@ -722,6 +724,18 @@ mod tests {
         }
         for key in ["sessions.auto_archive_after_days", "sessions", "worktreesx"] {
             assert!(!user_only_class(key), "{key}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_name_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_user_sets_the_profile_keys() {
+        for key in ["profile.select", "profile.offered"] {
+            assert!(user_only_setting(key), "{key}");
         }
     }
 }

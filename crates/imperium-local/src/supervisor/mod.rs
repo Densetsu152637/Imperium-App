@@ -156,9 +156,33 @@ pub trait SideLoad: Send + Sync + fmt::Debug {
 /// What is held beside the models ([`Supervisor::set_side_load`]).
 #[derive(Debug, Default)]
 struct Side {
-    vram_bytes: u64,
-    ram_bytes: u64,
-    yielder: Option<Weak<dyn SideLoad>>,
+    /// `(vram, ram)` bytes per holder.
+    loads: std::collections::BTreeMap<&'static str, (u64, u64)>,
+    yielders: std::collections::BTreeMap<&'static str, Weak<dyn SideLoad>>,
+}
+
+impl Side {
+    fn total(&self) -> (u64, u64) {
+        self.loads
+            .values()
+            .fold((0, 0), |(vram, ram), (more_vram, more_ram)| {
+                (
+                    vram.saturating_add(*more_vram),
+                    ram.saturating_add(*more_ram),
+                )
+            })
+    }
+
+    /// The holders that hold something now and can still be asked for it.
+    fn holders(&self) -> Vec<(Arc<dyn SideLoad>, u64, u64)> {
+        self.loads
+            .iter()
+            .filter(|(_, held)| **held != (0, 0))
+            .filter_map(|(holder, (vram, ram))| {
+                Some((self.yielders.get(holder)?.upgrade()?, *vram, *ram))
+            })
+            .collect()
+    }
 }
 
 /// Supervises local model servers. Cheap to share: hand out `Arc<Supervisor>`.

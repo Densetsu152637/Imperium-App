@@ -121,7 +121,7 @@ fi
 # the image is built from; remote_proto: the relay protocol's fuzz target exists and the change
 # touches the crate).
 heavy='rust:rust deny:rust script-worker:rust limits:rust limits-dbus:rust confine-24:rust sandbox-noble:rust web:web web-e2e:web python:python
-python-cas:python_cas harnesses:harnesses presence-e2e:presence server:server
+python-media-models:python_media_models python-cas:python_cas harnesses:harnesses presence-e2e:presence server:server
 remote-proto-fuzz:remote_proto'
 known='detect docs workflows source lint'
 for pair in $heavy; do

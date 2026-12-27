@@ -211,14 +211,17 @@ export function SettingsWindow(props: Props) {
       <ConfigRow key={entry.key} entry={entry} server readOnly disabled={false} onSet={setConfigValue} />
     ) : entry.key === "policy.personality" && client ? (
       <PersonalityRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
-    ) : entry.key === "harness.select" && client ? (
+    ) : (entry.key === "harness.select" || entry.key === "profile.select") && client ? (
       <DefaultProfileRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : entry.key === "workspaces.root" && client ? (
       <WorkspacesRootRow key={entry.key} entry={entry} client={client} onSet={setConfigValue} />
     ) : (
       <ConfigRow key={entry.key} entry={entry} server={onServer} disabled={!client} onSet={setConfigValue} />
     );
-  const configRows = (entries: ConfigEntry[]) => entries.map(configRow);
+  // A daemon that knows `profile.*` lists the old names too: show each setting once.
+  const renamed = (entry: ConfigEntry) =>
+    (entry.key === "harness.select" || entry.key === "harness.offered") && config?.entries.some((other) => other.key.startsWith("profile."));
+  const configRows = (entries: ConfigEntry[]) => entries.filter((entry) => !renamed(entry)).map(configRow);
   /** A pane's daemon settings under their sub-headings (S-19). */
   const groupedRows = (pane: string, keep: (key: string) => boolean = () => true) => {
     const entries = paneEntries(config?.entries ?? [], pane).filter((entry) => keep(entry.key));

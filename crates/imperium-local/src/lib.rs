@@ -20,6 +20,7 @@ pub mod gpu_windows;
 pub mod hardware;
 pub mod hf;
 pub mod ledger;
+pub mod media_sidecar;
 pub mod moe_fit;
 pub mod monitor;
 pub mod ncm;

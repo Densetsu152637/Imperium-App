@@ -7,6 +7,7 @@ const GROUPS: readonly (readonly [prefix: string, heading: string])[] = [
   ["context.", "Context"],
   ["ratio.", "Ratio profiles"],
   ["harness.select", "Ratio profiles"],
+  ["profile.", "Ratio profiles"],
   ["harness.", "Small-model aids"],
   ["escalation.", "Escalation"],
   ["limits.", "Resource limits"],
