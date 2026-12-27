@@ -138,9 +138,9 @@ impl CullBook {
     }
 
     fn holds(&self, call_id: &str, class: Class) -> bool {
-        self.entries
-            .values()
-            .any(|entry| entry.call_id == call_id && (entry.class == Class::Elide) == (class == Class::Elide))
+        self.entries.values().any(|entry| {
+            entry.call_id == call_id && (entry.class == Class::Elide) == (class == Class::Elide)
+        })
     }
 
     /// A key was fetched again (re-read or recalled) after `calls` calls. Twice within `after`
@@ -240,7 +240,8 @@ impl Call {
 
 fn key_of(args: &Value) -> String {
     let text = |name: &str| args.get(name).and_then(Value::as_str);
-    if let Some(path) = text("path").filter(|_| text("pattern").is_none() && text("query").is_none())
+    if let Some(path) =
+        text("path").filter(|_| text("pattern").is_none() && text("query").is_none())
     {
         return normalise(path);
     }
@@ -356,7 +357,9 @@ pub(crate) fn classify(
         // S8: a consumed write's bodies, never in the newest assistant message with calls.
         if matches!(call.tool.as_str(), "write_file" | "edit_file")
             && own.ok == Some(true)
-            && calls.last().is_some_and(|last| last.assistant != call.assistant)
+            && calls
+                .last()
+                .is_some_and(|last| last.assistant != call.assistant)
             && !book.holds(&call.id, Class::Elide)
             && !(context.kept)(*message)
         {
@@ -424,9 +427,10 @@ pub(crate) fn classify(
             .iter()
             .filter(|next| next.assistant != call.assistant && next.key != call.key)
             .count();
-        let rerun = call.tool == "run_command" && later.iter().any(|next| {
-            next.tool == call.tool && next.key == call.key
-        });
+        let rerun = call.tool == "run_command"
+            && later
+                .iter()
+                .any(|next| next.tool == call.tool && next.key == call.key);
         let consumed_search = SEARCHES.contains(&call.tool.as_str())
             && later.len() >= context.after_calls
             && later.iter().any(|next| {

@@ -60,7 +60,10 @@ impl Script {
 
     fn fill(&mut self, count: usize) {
         for n in 0..count {
-            self.call("run_command", json!({"command": format!("fill {n} {}", self.calls)}));
+            self.call(
+                "run_command",
+                json!({"command": format!("fill {n} {}", self.calls)}),
+            );
         }
     }
 
@@ -134,7 +137,11 @@ fn different_provenance_is_no_duplicate() {
                 provenance: &|index| {
                     let other = index == first;
                     Provenance {
-                        label: if other && part == 0 { "web".into() } else { String::new() },
+                        label: if other && part == 0 {
+                            "web".into()
+                        } else {
+                            String::new()
+                        },
                         untrusted: other && part == 1,
                         local_only: other && part == 2,
                     }
@@ -154,7 +161,11 @@ fn a_search_is_consumed_only_through_its_hit_list() {
         s.book.facts.get_mut("c1").unwrap().hits = hits.clone();
         s.call("read_file", json!({"path": "src/a.rs"}));
         s.fill(8);
-        let expected = if hits.is_empty() { Signal::S5 } else { Signal::S4 };
+        let expected = if hits.is_empty() {
+            Signal::S5
+        } else {
+            Signal::S4
+        };
         assert_eq!(s.signal_at(grep), Some(expected));
     }
 }
@@ -164,11 +175,18 @@ fn aged_recall_and_write_signals() {
     let mut s = Script::default();
     let aged = s.call("web_fetch", json!({"url": "u"}));
     let recall = s.call("recall_scope", json!({"id": "1"}));
-    s.call("write_file", json!({"path": "b", "content": "line ".repeat(400)}));
+    s.call(
+        "write_file",
+        json!({"path": "b", "content": "line ".repeat(400)}),
+    );
     s.fill(8);
     assert_eq!(s.signal_at(aged), Some(Signal::S5));
     assert_eq!(s.signal_at(recall), Some(Signal::S7));
-    assert!(s.classify_in(100_000, &[]).iter().any(|c| c.signal == Signal::S8 && c.class == Class::Elide));
+    assert!(
+        s.classify_in(100_000, &[])
+            .iter()
+            .any(|c| c.signal == Signal::S8 && c.class == Class::Elide)
+    );
 }
 
 #[test]
@@ -264,8 +282,16 @@ fn thresholds_scale_with_the_window() {
     let text = "word ".repeat(100);
     let result = s.group(&[("web_fetch", json!({"url": "u"}), true, &text)])[0];
     s.fill(8);
-    assert!(s.classify_in(8_000, &[]).iter().any(|c| c.message == result));
-    assert!(s.classify_in(200_000, &[]).iter().all(|c| c.message != result));
+    assert!(
+        s.classify_in(8_000, &[])
+            .iter()
+            .any(|c| c.message == result)
+    );
+    assert!(
+        s.classify_in(200_000, &[])
+            .iter()
+            .all(|c| c.message != result)
+    );
 }
 
 #[test]

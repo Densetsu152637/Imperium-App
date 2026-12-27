@@ -529,7 +529,17 @@ pub(crate) async fn list_dir(
         entries.push(if is_dir { format!("{name}/") } else { name });
     }
     entries.sort();
-    Ok(page_listing(&workspace.display(&full), &entries, offset))
+    let shown = workspace.display(&full);
+    crate::hits::record(
+        entries
+            .iter()
+            .skip(offset)
+            .map(|name| match shown.as_str() {
+                "." | "" => name.clone(),
+                shown => format!("{}/{name}", shown.trim_end_matches('/')),
+            }),
+    );
+    Ok(page_listing(&shown, &entries, offset))
 }
 
 #[cfg(test)]
