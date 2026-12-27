@@ -2122,3 +2122,11 @@ are never refused, and ordinary sessions have no limit.
 A review or digest runs in a short session of the agent, separate from its conversation. That session carries the agent's role, notes, gathered facts, model, permission profile, budget and labels, is in plan mode with only the review's tools, is not listed with your sessions, does not count as your activity, and is archived when the review ends. The conversation keeps its mode and tools, and your messages do not wait behind a review. Pausing or deleting the agent, turning initiative off, or the review's time limit ends the review session only. A review cut off by a restart is archived and reported as failed, as is one left open by an older release. This replaces the statements above that a review runs in the agent's conversation.
 
 A review that records suggestions adds one short note (at most 1200 characters) to the conversation, delivered with your next message and without a model call: numbered titles with their ids, or ids and a count only after a review that was shown issues or pull requests. The agent reads one with `read_suggestion`.
+## The agent form (implemented)
+
+Adding and editing a persistent agent use the same form, and nothing is sent until Save; leaving
+with unsaved changes asks first. `environments.agent_create` also takes `first_task` (at most
+32000 bytes): the daemon puts it in the agent's inbox as the user's message before the agent can
+start, so it is sent once, also after a failed start or a restart. `environments.agent_list` adds
+`missing_folders`, the environment's folders that do not exist, when the environment runs on this
+machine. `request_expiry_minutes` on an agent overrides `initiative.request_expiry_min`.

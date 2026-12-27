@@ -613,6 +613,21 @@ impl Environments {
             .ok_or_else(|| EnvironmentError::NotFound(agent_id.to_string()))
     }
 
+    /// Sets how long the requests of an agent's unattended turns wait; 0 goes back to the
+    /// global setting.
+    pub fn set_agent_request_expiry(
+        &self,
+        id: &str,
+        agent_id: &str,
+        minutes: u32,
+    ) -> Result<(), EnvironmentError> {
+        self.change_one(id, |env| {
+            find_agent(env, agent_id)?.request_expiry_minutes = Some(minutes).filter(|m| *m > 0);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Sets the model an agent runs on; `None` is the default model. The name is stored as
     /// given (see [`checked_agent_model`]) and looked up when the agent starts.
     pub fn set_agent_model(

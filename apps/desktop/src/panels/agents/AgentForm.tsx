@@ -1,10 +1,11 @@
-// The Agents section's form: name, role, model and permissions of one agent, and its initiative once saved.
+// The Agents section's form, the same to add and to edit an agent; only Save sends anything, and
+// leaving with changes asks first.
 
 import { ChevronLeft } from "lucide-react";
 import type { DaemonClient } from "@imperium/client";
-import type { EnvironmentAgent, ToolAccess } from "@imperium/protocol";
+import type { EnvironmentAgent } from "@imperium/protocol";
 
-import { Notice } from "@imperium/ui";
+import { Notice, useConfirm } from "@imperium/ui";
 import { Field } from "../../components/Field";
 import { Select } from "../../components/Select";
 import { Row } from "../../components/SettingsRow";
@@ -13,6 +14,10 @@ import { AgentInitiative } from "../AgentInitiative";
 import type { ModelMarks } from "../../models/modelPrefs";
 import { type AgentModels, AgentModelField } from "./AgentModel";
 import type { Draft } from "./agentHooks";
+import { AccessPicker, FirstTaskField, FolderWarning, RunSettingsFields } from "./AgentFields";
+import { useAgentFormOptions } from "./agentFormOptions";
+import { agentDraftDirty } from "../../sessions/agents";
+import { ROLE_TEMPLATES } from "../../sessions/agentForm";
 
 /** What the form shows and does. */
 interface AgentFormProps {
@@ -26,6 +31,8 @@ interface AgentFormProps {
   models: AgentModels;
   modelMarks?: ModelMarks;
   environmentId: string;
+  /** The environment's folders. */
+  folders: string[];
   client: DaemonClient | null;
   disabled?: boolean;
   onSave: () => void;
@@ -33,17 +40,33 @@ interface AgentFormProps {
 }
 
 /** The form of one agent: add, or edit with its initiative. */
-export function AgentForm({ draft, onDraft, editing, busy, error, models, modelMarks, environmentId, client, disabled, onSave, onOpenSession }: AgentFormProps) {
+export function AgentForm({ draft, onDraft, editing, busy, error, models, modelMarks, environmentId, client, folders, disabled, onSave, onOpenSession }: AgentFormProps) {
+  const options = useAgentFormOptions(client, environmentId);
+  const [confirmDialog, confirm] = useConfirm();
+  const dirty = agentDraftDirty(draft, editing);
+  /** Runs `leave`, which loses the form, after asking about unsaved changes. */
+  const guard = (leave: () => void) => {
+    if (!dirty) return leave();
+    void confirm({
+      title: "Discard changes?",
+      body: "This agent's unsaved changes will be lost.",
+      confirmLabel: "Discard changes",
+      cancelLabel: "Keep editing",
+    }).then((discard) => {
+      if (discard) leave();
+    });
+  };
   return (
     <>
       <Row
         label={draft.id === null ? "New agent" : `Edit ${editing?.name ?? draft.name}`}
-        description="Name, role, model and permissions apply when you save the agent (Ctrl+S), not with the environment's Save. The Initiative select below applies as soon as you change it."
+        description="Every field applies when you save the agent (Ctrl+S), not with the environment's Save."
       >
-        <button type="button" onClick={() => onDraft(null)} disabled={busy}>
+        <button type="button" onClick={() => guard(() => onDraft(null))} disabled={busy}>
           <ChevronLeft aria-hidden="true" /> Back to agents
         </button>
       </Row>
+      {confirmDialog}
       {error && <Notice tone="danger">{error}</Notice>}
       <Field label="Name" hint="At most 60 characters; unique in this environment.">
         <input
@@ -64,12 +87,21 @@ export function AgentForm({ draft, onDraft, editing, busy, error, models, modelM
           onChange={(event) => onDraft({ ...draft, role: event.target.value })}
         />
       </Field>
+      <Field label="Role template" hint={draft.role.trim() ? "Clear the role to use a template." : "Fills the role, which you can then change."}>
+        <Select
+          value=""
+          disabled={draft.role.trim() !== ""}
+          options={[{ value: "", label: "Choose a template" }, ...ROLE_TEMPLATES.map(({ id, label }) => ({ value: id, label }))]}
+          onChange={(id) => onDraft({ ...draft, role: ROLE_TEMPLATES.find((template) => template.id === id)?.role ?? draft.role })}
+        />
+      </Field>
       <AgentModelField
         value={draft.model}
         choices={models}
         marks={modelMarks}
         onChange={(model) => onDraft({ ...draft, model })}
       />
+      <RunSettingsFields draft={draft} onDraft={onDraft} global={options.global} />
       <p className="muted environment-hint">
         Permissions only narrow what this environment already allows; its permission mode and safety checks still
         apply. They also bind the sessions this agent starts.
@@ -84,28 +116,28 @@ export function AgentForm({ draft, onDraft, editing, busy, error, models, modelM
           onChange={(localOnly) => onDraft({ ...draft, access: { ...draft.access, localOnly } })}
         />
       </Row>
-      <AccessRow
+      <AccessPicker
         label="MCP servers"
-        namesLabel="MCP server names"
-        placeholder="github, slack"
         access={draft.access.mcp}
         names={draft.access.mcpNames}
+        installed={options.mcp}
         disabled={draft.access.localOnly}
         onAccess={(mcp) => onDraft({ ...draft, access: { ...draft.access, mcp } })}
         onNames={(mcpNames) => onDraft({ ...draft, access: { ...draft.access, mcpNames } })}
       />
-      <AccessRow
+      <AccessPicker
         label="Plugins"
-        namesLabel="Plugin names"
-        placeholder="docs, search"
         access={draft.access.plugins}
         names={draft.access.pluginNames}
+        installed={options.plugins}
         disabled={draft.access.localOnly}
         onAccess={(plugins) => onDraft({ ...draft, access: { ...draft.access, plugins } })}
         onNames={(pluginNames) => onDraft({ ...draft, access: { ...draft.access, pluginNames } })}
       />
+      {draft.id === null && <FirstTaskField value={draft.firstTask} onChange={(firstTask) => onDraft({ ...draft, firstTask })} />}
+      {draft.id === null && <FolderWarning folders={folders} missing={options.missingFolders} />}
       <div className="environment-actions">
-        <button type="button" onClick={() => onDraft(null)} disabled={busy}>
+        <button type="button" onClick={() => guard(() => onDraft(null))} disabled={busy}>
           Cancel
         </button>
         <button type="button" className="primary" disabled={busy || !draft.name.trim()} onClick={() => onSave()}>
@@ -119,55 +151,8 @@ export function AgentForm({ draft, onDraft, editing, busy, error, models, modelM
           client={client}
           disabled={disabled}
           onOpenSession={onOpenSession}
+          guard={guard}
         />
-      )}
-    </>
-  );
-}
-
-/** One allowlist: all, none, or only the named ones. */
-function AccessRow({
-  label,
-  namesLabel,
-  placeholder,
-  access,
-  names,
-  disabled,
-  onAccess,
-  onNames,
-}: {
-  label: string;
-  namesLabel: string;
-  placeholder: string;
-  access: ToolAccess;
-  names: string;
-  disabled: boolean;
-  onAccess: (access: ToolAccess) => void;
-  onNames: (names: string) => void;
-}) {
-  return (
-    <>
-      <Field label={label}>
-        <Select
-          value={access}
-          disabled={disabled}
-          options={[
-            { value: "all", label: "All the environment allows" },
-            { value: "none", label: "None" },
-            { value: "named", label: "Only these" },
-          ]}
-          onChange={(value) => onAccess(value as ToolAccess)}
-        />
-      </Field>
-      {access === "named" && !disabled && (
-        <Field label={namesLabel} hint="Separated by commas.">
-          <input
-            type="text"
-            value={names}
-            placeholder={placeholder}
-            onChange={(event) => onNames(event.target.value)}
-          />
-        </Field>
       )}
     </>
   );

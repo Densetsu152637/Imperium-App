@@ -654,7 +654,7 @@ async fn run(
                     false,
                     format!(
                         "not delivered: the queue of {} agent(s) of {} is full or closed \
-                         ({} messages may wait)",
+                          ({} messages may wait)",
                         told.refused,
                         env.name,
                         crate::state::AGENT_QUEUE_LIMIT
