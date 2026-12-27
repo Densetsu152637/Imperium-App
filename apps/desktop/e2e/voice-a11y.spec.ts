@@ -202,6 +202,10 @@ test("reading a reply is announced once per start and Esc stops it", async ({ pa
 
 test("the Voice and personality settings pass axe, and a preview is announced once inside the dialog", async ({ page, daemon }) => {
   voiceDaemon(daemon);
+  // The preview waits for the personalities: hold the list so that state is seen, not raced.
+  let answer = (_list: PersonalitiesListResult): void => {};
+  const list = new Promise<PersonalitiesListResult>((resolve) => (answer = resolve));
+  daemon.on("personalities.list", () => list);
   await standIns(page);
   await openApp(page);
   await page.keyboard.press("ControlOrMeta+,");
@@ -213,7 +217,12 @@ test("the Voice and personality settings pass axe, and a preview is announced on
   await expectAccessible(page, "voice settings");
 
   await sections.getByRole("button", { name: "Personality" }).click();
-  await settings.getByRole("button", { name: "Preview the personality voice" }).press("Enter");
+  const preview = settings.getByRole("button", { name: "Preview the personality voice" });
+  await expect(preview).toBeDisabled();
+  answer({ default: "luxion", personalities: [{ id: "luxion", name: "Luxion", source: "builtin", overrides: false, has_voice: true }] });
+  // press() does not wait for a disabled button, and a press on one is lost.
+  await expect(preview).toBeEnabled();
+  await preview.press("Enter");
   await expect(settings.getByRole("button", { name: "Stop preview of the personality voice", exact: true })).toHaveText("Stop preview");
   await expect.poll(() => times(page, "Reading aloud")).toBe(1);
   await expectAccessible(page, "personality voice");
