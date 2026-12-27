@@ -192,6 +192,8 @@ mod declared_commands {
             "workflows run std:x --arg a=b --detach",
             "env agent rm e a --yes",
             "env agent notes clear e a",
+            "env agent notes edit e a --file n.md",
+            "env agent status e a",
             "schedule add --env e --agent a --every 1h --prompt p",
             "session continue-on box s",
             "memory show n --at 1",

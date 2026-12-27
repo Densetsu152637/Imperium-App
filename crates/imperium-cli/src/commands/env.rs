@@ -116,14 +116,16 @@ pub(crate) enum AgentCommand {
         agent: String,
         text: String,
     },
+    /// Show where an agent stands; exits 1 when it is blocked or not running.
+    Status { env: String, agent: String },
     /// Stop an agent taking new work.
     Pause { env: String, agent: String },
     /// Let a paused agent work again.
     Resume { env: String, agent: String },
     /// Restart an agent.
     Restart { env: String, agent: String },
-    /// Bring back a deleted agent.
-    Restore { env: String, agent: String },
+    /// Bring back a deleted agent; without a name, list the deleted ones.
+    Restore { env: String, agent: Option<String> },
     /// Start the agent on a fresh conversation.
     Fresh { env: String, agent: String },
     /// An agent's notes.
@@ -141,7 +143,11 @@ pub(crate) enum AgentNotesCommand {
     Edit {
         env: String,
         agent: String,
-        text: String,
+        /// The note; read from `--file` or standard input when not given.
+        text: Option<String>,
+        /// Read the note from this file.
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
         #[arg(long, value_name = "ID")]
         entry: Option<String>,
     },
@@ -248,28 +254,41 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             name,
             role,
             initiative,
-            model: None,
-            mode: None,
-            effort: None,
+            model,
+            mode,
+            effort,
             profile,
-        } => env::agent_add(id, name, role, initiative, profile),
+        } => {
+            let overrides = env::Overrides {
+                model,
+                mode,
+                effort,
+            };
+            env::agent_add(id, name, role, initiative, overrides, profile)
+        }
         AgentCommand::Set {
             env: id,
             agent,
             name,
             role,
             initiative,
-            model: None,
-            mode: None,
-            effort: None,
+            model,
+            mode,
+            effort,
             profile,
-        } => env::agent_set(id, agent, name, role, initiative, profile),
-        // Nothing is asked yet, so `--yes` changes nothing.
+        } => {
+            let overrides = env::Overrides {
+                model,
+                mode,
+                effort,
+            };
+            env::agent_set(id, agent, name, role, initiative, overrides, profile)
+        }
         AgentCommand::Rm {
             env: id,
             agent,
-            yes: _,
-        } => env::agent_remove(id, agent),
+            yes,
+        } => env::agent_remove(id, agent, yes),
         AgentCommand::Initiative { env: id, agent } => initiative::show(id, agent),
         AgentCommand::Suggestions { env: id, agent } => initiative::suggestions(id, agent),
         AgentCommand::Start {
@@ -283,15 +302,27 @@ fn agent(command: AgentCommand) -> anyhow::Result<()> {
             suggestion,
         } => initiative::dismiss(id, agent, suggestion),
         AgentCommand::Review { env: id, agent } => initiative::review(id, agent),
-        AgentCommand::Add { .. } | AgentCommand::Set { .. } => {
-            super::not_available("env agent --model, --mode or --effort")
-        }
-        AgentCommand::Send { .. }
-        | AgentCommand::Pause { .. }
-        | AgentCommand::Resume { .. }
-        | AgentCommand::Restart { .. }
-        | AgentCommand::Restore { .. }
-        | AgentCommand::Fresh { .. }
-        | AgentCommand::Notes { .. } => super::not_available("env agent"),
+        AgentCommand::Send {
+            env: id,
+            agent,
+            text,
+        } => env::agents::send(id, agent, text),
+        AgentCommand::Status { env: id, agent } => env::agents::status(id, agent),
+        AgentCommand::Pause { env: id, agent } => env::agents::pause(id, agent),
+        AgentCommand::Resume { env: id, agent } => env::agents::resume(id, agent),
+        AgentCommand::Restart { env: id, agent } => env::agents::restart(id, agent),
+        AgentCommand::Restore { env: id, agent } => env::agents::restore(id, agent),
+        AgentCommand::Fresh { env: id, agent } => env::agents::fresh(id, agent),
+        AgentCommand::Notes { command } => match command {
+            AgentNotesCommand::Show { env: id, agent } => env::agents::notes_show(id, agent),
+            AgentNotesCommand::Edit {
+                env: id,
+                agent,
+                text,
+                file,
+                entry,
+            } => env::agents::notes_edit(id, agent, text, file, entry),
+            AgentNotesCommand::Clear { env: id, agent } => env::agents::notes_clear(id, agent),
+        },
     }
 }
