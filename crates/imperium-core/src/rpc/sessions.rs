@@ -1317,7 +1317,12 @@ impl Connection {
                     state
                         .check_selectable(&model)
                         .map_err(|error| ErrorObject::new(codes::MODEL_UNAVAILABLE, error))?;
-                    Some(session.set_model(model).await.map_err(switch_error)?)
+                    let switched = if params.summarize_with_previous {
+                        session.set_model_summarizing(model).await
+                    } else {
+                        session.set_model(model).await
+                    };
+                    Some(switched.map_err(switch_error)?)
                 }
                 "compact" => Some(session.compact().await.map_err(switch_error)?),
                 "set_harness" => {

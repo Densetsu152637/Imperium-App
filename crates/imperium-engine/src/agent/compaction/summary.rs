@@ -64,7 +64,13 @@ impl Agent {
                 }
                 self.summary_calls.fetch_add(1, Ordering::SeqCst);
             }
-            match self.complete_summary(model, &request).await? {
+            let written = if model.local {
+                self.summarise_in_parts(model, cut, allowance * 3 / 4)
+                    .await?
+            } else {
+                self.complete_summary(model, &request).await?
+            };
+            match written {
                 Ok(summary) => return Ok((summary, model.spec.clone())),
                 Err(error) => failures.push(format!("{}: {error}", model.spec)),
             }
@@ -77,6 +83,51 @@ impl Agent {
             ));
         }
         Err(SwitchError::Summary(failures.join("; ")))
+    }
+
+    /// The summary of the messages before `cut` by a local model, in parts when they do not fit
+    /// its window: each part is summarised and the summaries are folded, until they fit. A part
+    /// that fails fails the whole summary, and nothing of the conversation is changed.
+    async fn summarise_in_parts(
+        &self,
+        model: &ResolvedModel,
+        cut: usize,
+        words: u64,
+    ) -> Result<Result<String, String>, SwitchError> {
+        let mut older = self.messages[1..cut].to_vec();
+        let request = compact::summary_request(&older, words);
+        let measured = self
+            .measure_for(model, &request, &HashMap::new(), &[], None)
+            .await;
+        // A window nobody knows: the one call says what the model makes of it.
+        let Some(window) = measured.ok().and_then(|measured| measured.window) else {
+            return self.complete_summary(model, &request).await;
+        };
+        let limit = compact::budget(window);
+        loop {
+            let request = compact::summary_request(&older, words);
+            if request_tokens(&request) <= limit {
+                return self.complete_summary(model, &request).await;
+            }
+            let parts = parts_of(&older, limit);
+            if parts.len() >= older.len() || parts.len() < 2 {
+                return Ok(Err(
+                    "the conversation cannot be split to fit its context window".into(),
+                ));
+            }
+            let mut folded = Vec::with_capacity(parts.len());
+            for (index, part) in parts.into_iter().enumerate() {
+                let request = compact::summary_request(&older[part], words.min(limit / 4));
+                match self.complete_summary(model, &request).await? {
+                    Ok(summary) => folded.push(ChatMessage::user(format!(
+                        "Summary of part {}:\n{summary}",
+                        index + 1
+                    ))),
+                    Err(error) => return Ok(Err(error)),
+                }
+            }
+            older = folded;
+        }
     }
 
     /// One summary call: `request` to `model`, with no tools; a local model writes it without
@@ -230,5 +281,51 @@ impl Agent {
             Ok(_) = stop.wait_for(|stopped| *stopped) => Err(SwitchError::Summary("stopped".into())),
             output = work => Ok(output),
         }
+    }
+}
+
+fn request_tokens(request: &[ChatMessage]) -> u64 {
+    crate::runtime::whole(crate::runtime::prompt_tokens(request, []))
+}
+
+/// Splits `messages` into runs whose summary request holds about `limit` tokens. A run never
+/// ends between a tool call and its result; one that cannot be split stays whole (the request
+/// cuts long results).
+fn parts_of(messages: &[ChatMessage], limit: u64) -> Vec<std::ops::Range<usize>> {
+    let empty = request_tokens(&compact::summary_request(&[], 0));
+    let mut parts = Vec::new();
+    let (mut start, mut boundary, mut size, mut size_at_boundary) = (0, 0, empty, empty);
+    for (index, message) in messages.iter().enumerate() {
+        if !matches!(message, ChatMessage::Tool { .. }) && index > start {
+            (boundary, size_at_boundary) = (index, size);
+        }
+        size += request_tokens(&compact::summary_request(std::slice::from_ref(message), 0))
+            .saturating_sub(empty);
+        if size > limit && boundary > start {
+            parts.push(start..boundary);
+            size = empty + size.saturating_sub(size_at_boundary);
+            start = boundary;
+        }
+    }
+    if start < messages.len() {
+        parts.push(start..messages.len());
+    }
+    parts
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+
+    #[test]
+    fn parts_cover_the_conversation_in_order() {
+        let messages: Vec<_> = (0..12)
+            .map(|n| ChatMessage::user(format!("{n} {}", "word ".repeat(200))))
+            .collect();
+        let parts = parts_of(&messages, 800);
+        assert!(parts.len() > 1);
+        assert_eq!(parts[0].start, 0);
+        assert!(parts.windows(2).all(|pair| pair[0].end == pair[1].start));
+        assert_eq!(parts.last().map(|part| part.end), Some(12));
     }
 }

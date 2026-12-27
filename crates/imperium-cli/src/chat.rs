@@ -150,7 +150,8 @@ pub fn run(
         println!(
             "Type a message. While the agent works, messages queue and run in order; /steer \
              <text> adds a message to the running turn, /queue lists what waits. /context shows \
-             what the model is reading, /model <id> switches models, /effort <low|medium|high|max> \
+             what the model is reading, /model <id> switches models (add --summarize-with-previous to let the hosted model you \
+             leave summarise for a local one), /effort <low|medium|high|max> \
              sets how hard a reasoning model thinks, /mode <ask|default|auto|accept_edits|plan|full> \
              sets how actions are approved, /mode <chat|code> switches between chat and the code harness, /compact summarises older turns, /rewind lists \
              checkpoints and puts files and the conversation back to one, /diff [n] shows what \
@@ -465,6 +466,18 @@ impl Chat {
                         ("set_mode", None, None, None)
                     }
                 };
+                // `/model <id> --summarize-with-previous`: the hosted model being left is asked
+                // for the summary, once.
+                const SUMMARIZE: &str = " --summarize-with-previous";
+                let summarize_with_previous = model
+                    .as_deref()
+                    .is_some_and(|model| model.ends_with(SUMMARIZE));
+                let model = model.map(|model| {
+                    model
+                        .strip_suffix(SUMMARIZE)
+                        .map_or(model.as_str(), str::trim_end)
+                        .to_string()
+                });
                 let result = client
                     .call::<SessionControl>(SessionControlParams {
                         session_id: session_id.to_string(),
@@ -479,7 +492,7 @@ impl Chat {
                         title: None,
                         harness,
                         mode: session_mode,
-                        summarize_with_previous: false,
+                        summarize_with_previous,
                         dry_run: false,
                         preview_token: None,
                     })

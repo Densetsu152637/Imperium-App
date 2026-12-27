@@ -185,6 +185,29 @@ impl Shared {
         }
     }
 
+    /// Why the session may not switch to `target` now: it is local and a subagent the user did
+    /// not pick a model for still runs on a hosted one.
+    pub(crate) fn hosted_subagent_in_the_way(&self, target: &ResolvedModel) -> Option<String> {
+        let hosted = |spec: &str| {
+            self.catalog
+                .iter()
+                .any(|row| row.model.spec == spec && row.location == Location::Cloud)
+        };
+        if !target.local {
+            return None;
+        }
+        self.agents
+            .list()
+            .into_iter()
+            .find(|running| {
+                running.agent_id != ROOT_AGENT
+                    && running.status == AgentStatus::Running
+                    && hosted(&running.model)
+                    && !self.agents.chose(&running.agent_id, &running.model)
+            })
+            .map(|running| format!("{} ({})", running.agent_id, running.model))
+    }
+
     /// Whether nothing new may go to subagent `id`, which runs on `model`, as of now.
     pub(crate) fn keeps_agent_off(&self, id: &str, model: &str) -> bool {
         self.keeps_off(model) && !self.agents.chose(id, model)
