@@ -478,6 +478,8 @@ async fn run_local(
 pub(super) struct PoolClient {
     pool: Weak<Pool>,
     worker: String,
+    /// The model was resolved as local (`pool-local`): it must not go over the relay.
+    local_only: bool,
 }
 
 impl PoolClient {
@@ -587,7 +589,15 @@ impl ChatClient for PoolClient {
                 model: request.model.to_string(),
                 request: serde_json::to_value(&call).map_err(|error| failed(error.to_string()))?,
             });
-            let answered = match pool.requester(&peer.id, PoolRight::Uses) {
+            // The channel may have fallen back to the relay since the model was resolved.
+            #[cfg(feature = "pool-relay")]
+            let relayed = self.local_only && pool.over_relay(&peer.id, PoolRight::Uses);
+            #[cfg(not(feature = "pool-relay"))]
+            let relayed = false;
+            let requester = pool
+                .requester(&peer.id, PoolRight::Uses)
+                .filter(|_| !relayed);
+            let answered = match requester {
                 Some(requester) => ask(requester, &infer, on_delta).await,
                 None => Err(Failed::Lost),
             };
@@ -646,6 +656,7 @@ pub(crate) fn register(clients: &mut ChatClients, daemon: &Arc<DaemonState>) {
             Arc::new(PoolClient {
                 pool: pool.clone(),
                 worker: endpoint.base_url,
+                local_only: kind == "pool-local",
             })
         });
     }
