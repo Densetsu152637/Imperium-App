@@ -114,6 +114,18 @@ pub(super) fn secret_refusal(failure: crate::plugin_install::SecretFailure) -> E
     }
 }
 
+/// The reply for a bundle that was not made: `-32010` when the signing key would have had to be
+/// written to a read-only store.
+pub(super) fn bundle_failure(error: &crate::bundle::BundleError) -> ErrorObject {
+    use crate::signing::{SIGNING_KEY_SECRET, SigningError};
+    match error {
+        crate::bundle::BundleError::Signing(SigningError::ReadOnly) => {
+            secret_write_refused(SIGNING_KEY_SECRET)
+        }
+        error => ErrorObject::new(codes::INVALID_PARAMS, error.to_string()),
+    }
+}
+
 /// The reply for a failed secret store call: `-32010` for a refused write
 /// ([`secret_write_refused`]), else an internal error saying `what` failed.
 pub(crate) fn secret_failure(error: &imperium_config::SecretError, what: &str) -> ErrorObject {

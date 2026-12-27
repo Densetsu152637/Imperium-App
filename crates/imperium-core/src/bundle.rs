@@ -17,14 +17,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use imperium_protocol::methods::{
-    BUNDLE_CHUNK_BYTES, BUNDLE_FORMAT, BundleEntry, BundleFile, BundleManifest, RedactionOptions,
-    SessionBundleParams, SessionBundleReadParams, SessionBundleReadResult, SessionBundleResult,
+    BUNDLE_CHUNK_BYTES, BUNDLE_FORMAT, BUNDLE_FORMAT_SIGNED, BundleEntry, BundleFile,
+    BundleManifest, RedactionOptions, SessionBundleParams, SessionBundleReadParams,
+    SessionBundleReadResult, SessionBundleResult,
 };
 use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::export::redaction::{self, FinalScan, RedactedSession, RedactionError, Revision};
+use crate::signing::{SIGNATURE_FILE, Signer, SigningError};
 use crate::state::DaemonState;
 use exports::Exports;
 
@@ -76,6 +78,8 @@ const LIMITS: Limits = Limits {
 pub(crate) enum BundleError {
     #[error(transparent)]
     Redaction(#[from] RedactionError),
+    #[error(transparent)]
+    Signing(#[from] SigningError),
     #[error(
         "preview the session first (dry_run): it was not previewed with these choices, or it has changed since"
     )]
@@ -240,10 +244,15 @@ fn bundle(
     if let Some(name) = session.refused.first() {
         return Err(BundleError::BinarySecret(name.clone()));
     }
+    // Before anything is written: without a key there is no bundle at all.
+    let signer = match params.sign {
+        true => Some(Signer::load_or_make(state)?),
+        false => None,
+    };
     let report = session.report.clone();
     let stem = crate::export::slug(&session.title, id);
     let created_at = redaction::summary_of(state, id).and_then(|summary| summary.created_at);
-    let (manifest, entries) = entries(id, created_at, session)?;
+    let (manifest, entries) = entries(id, created_at, session, signer.as_ref())?;
     let _changing = state.bundles.folder();
     let file = publish(&state.exports(limits), &scan, &stem, &entries)?;
     Ok(SessionBundleResult {
@@ -258,6 +267,7 @@ fn entries(
     id: &str,
     created_at: Option<u64>,
     session: RedactedSession,
+    signer: Option<&Signer>,
 ) -> Result<(BundleManifest, Vec<Entry>), BundleError> {
     let binary: BTreeSet<&str> = session
         .report
@@ -308,7 +318,11 @@ fn entries(
     redaction.too_short.clear();
     redaction.spans.clear();
     let manifest = BundleManifest {
-        format: BUNDLE_FORMAT.into(),
+        format: match signer {
+            Some(_) => BUNDLE_FORMAT_SIGNED,
+            None => BUNDLE_FORMAT,
+        }
+        .into(),
         session_id: id.into(),
         title: session.title,
         created_at,
@@ -325,12 +339,17 @@ fn entries(
                 sha256: sha256(&entry.bytes),
             })
             .collect(),
-        signer: None,
+        signer: signer.map(Signer::public_key),
     };
-    entries.insert(
-        0,
-        Entry::new(MANIFEST, TEXT, serde_json::to_vec_pretty(&manifest)?),
-    );
+    let written = serde_json::to_vec_pretty(&manifest)?;
+    // The signature covers the manifest's exact bytes, which list every other file.
+    if let Some(signer) = signer {
+        entries.insert(
+            0,
+            Entry::new(SIGNATURE_FILE, SIGNATURE, signer.sign(&written)),
+        );
+    }
+    entries.insert(0, Entry::new(MANIFEST, TEXT, written));
     Ok((manifest, entries))
 }
 

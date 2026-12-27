@@ -148,7 +148,7 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             sign,
             include_checkpoints,
             checkpoints,
-        } if sign || include_checkpoints || !checkpoints.is_empty() => {
+        } if include_checkpoints || !checkpoints.is_empty() => {
             let _ = (
                 session_id,
                 output,
@@ -158,7 +158,7 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
                 include_personal,
                 keep,
             );
-            super::not_available("session bundle --sign or --checkpoint")
+            super::not_available("session bundle --checkpoint")
         }
         SessionCommand::Bundle {
             session_id,
@@ -168,6 +168,7 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
             include_memory,
             include_personal,
             keep,
+            sign,
             ..
         } => session::bundle::run(
             SessionBundleParams {
@@ -177,7 +178,7 @@ pub(crate) fn run(command: SessionCommand) -> anyhow::Result<()> {
                 include_personal,
                 include_binary,
                 keep,
-                sign: false,
+                sign,
                 include_checkpoints: false,
                 checkpoints: Vec::new(),
             },

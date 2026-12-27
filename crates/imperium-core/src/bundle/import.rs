@@ -14,6 +14,7 @@ use imperium_protocol::session::AgentEvent;
 use zip::ZipArchive;
 
 use super::{LIMITS, Limits, MANIFEST, artefacts::portable, sha256};
+use crate::signing::{self, SIGNATURE_FILE};
 
 /// The major bundle format this build reads.
 const MAJOR: u64 = 1;
@@ -65,7 +66,11 @@ fn check(bytes: &[u8], limits: Limits) -> Result<Checked, String> {
     let manifest = files
         .remove(MANIFEST)
         .ok_or("the bundle has no manifest.json")?;
-    let manifest = read_manifest(&manifest)?;
+    let signature = files.remove(SIGNATURE_FILE);
+    let written = manifest;
+    let manifest = read_manifest(&written)?;
+    // Before the file list is believed: the signature is over the list.
+    signing::verify(manifest.signer.as_deref(), &written, signature.as_deref())?;
     check_files(&manifest, &files)?;
     check_content(&files)?;
     Ok(Checked {

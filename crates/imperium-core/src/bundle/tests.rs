@@ -1012,3 +1012,159 @@ fn a_refused_import_leaves_no_session() {
     assert!(refused.is_err());
     assert_eq!(count(), before);
 }
+
+fn signed() -> SessionBundleParams {
+    SessionBundleParams {
+        sign: true,
+        ..params()
+    }
+}
+
+/// A bundle written from `entries` as they are, at a path of the world's.
+fn rewritten(world: &World, name: &str, entries: &[(String, Vec<u8>)]) -> std::path::PathBuf {
+    let path = world.home.path().join(name);
+    std::fs::write(&path, b"").unwrap();
+    let entries: Vec<Entry> = entries
+        .iter()
+        .map(|(name, bytes)| Entry::new(name.clone(), TEXT, bytes.clone()))
+        .collect();
+    write_zip(&path, &entries, &BTreeSet::new()).unwrap();
+    path
+}
+
+#[test]
+fn a_signed_bundle_verifies_and_the_import_names_its_signer() {
+    let world = World::new(Session::default());
+    let made = world.bundle(&signed()).unwrap();
+    let manifest = made.manifest.clone().unwrap();
+    assert_eq!(manifest.format, "1.1");
+    let signer = manifest.signer.unwrap();
+    let fingerprint = crate::signing::fingerprint(&signer).unwrap();
+
+    let entries = unzip(&made);
+    assert_eq!(entries[1].0, "manifest.sig");
+    assert_eq!(entries[1].1.len(), 64);
+    let path = rewritten(&world, "good.imperium-session", &entries);
+    let imported = world
+        .state
+        .import_session(&SessionImportParams {
+            path: path.to_string_lossy().into_owned(),
+            searchable: false,
+        })
+        .unwrap();
+    let notice = imported.notice.unwrap();
+    assert!(notice.contains(crate::signing::WARNING), "{notice}");
+    assert!(notice.contains(&fingerprint), "{notice}");
+    let listed = world
+        .state
+        .archived_sessions()
+        .into_iter()
+        .find(|summary| summary.session_id == imported.session_id)
+        .unwrap();
+    assert_eq!(listed.imported_from.unwrap().signer, Some(signer.clone()));
+
+    // A pinned name is shown for its own key only.
+    let pin = |fingerprint: &str, name: &str| {
+        world
+            .state
+            .pin_signer(&imperium_protocol::methods::SigningPinEntry {
+                fingerprint: fingerprint.into(),
+                name: name.into(),
+            })
+    };
+    pin(&fingerprint, "Ada").unwrap();
+    assert!(crate::signing::signed_notice(&world.state, &signer).contains("Ada"));
+    let other = "11".repeat(32);
+    let notice = crate::signing::signed_notice(&world.state, &other);
+    assert!(!notice.contains("Ada"), "{notice}");
+    assert!(notice.contains(&crate::signing::fingerprint(&other).unwrap()));
+    pin(&fingerprint, "").unwrap();
+    assert!(world.state.signing_pins().unwrap().is_empty());
+    assert!(pin("not a fingerprint", "Eve").is_err());
+}
+
+#[test]
+fn a_changed_or_stripped_signed_bundle_fails_import() {
+    let world = World::new(Session::default());
+    let entries = unzip(&world.bundle(&signed()).unwrap());
+    let refused = |name: &str, entries: &[(String, Vec<u8>)]| {
+        import::read(&rewritten(&world, name, entries))
+            .err()
+            .unwrap_or_else(|| panic!("{name} imported"))
+    };
+
+    let mut changed = entries.clone();
+    changed
+        .iter_mut()
+        .find(|(name, _)| name == "conversation.json")
+        .unwrap()
+        .1 = b"[]".to_vec();
+    refused("file", &changed);
+    let mut changed = entries.clone();
+    changed[0].1.push(b' ');
+    assert!(refused("manifest", &changed).contains("signature"));
+    let mut added = entries.clone();
+    added.push(("artefacts/extra.txt".into(), b"extra".to_vec()));
+    assert!(refused("added", &added).contains("not in its manifest"));
+    let mut unsigned = entries.clone();
+    unsigned.remove(1);
+    assert!(refused("no-signature", &unsigned).contains("no manifest.sig"));
+    let mut nameless = entries.clone();
+    let mut manifest: Value = serde_json::from_slice(&nameless[0].1).unwrap();
+    manifest.as_object_mut().unwrap().remove("signer");
+    nameless[0].1 = manifest.to_string().into_bytes();
+    assert!(refused("no-signer", &nameless).contains("names no signer"));
+}
+
+#[test]
+fn the_signing_key_in_a_session_is_replaced() {
+    let seed = STANDARD.encode([9u8; 32]);
+    let hex = "09".repeat(32);
+    let world = World::new(Session {
+        events: vec![tool_output(&format!("key {seed} or {hex}"))],
+        ..Session::default()
+    });
+    world
+        .state
+        .secrets()
+        .store(
+            &imperium_config::SecretName::internal("imperium.signing"),
+            &seed,
+        )
+        .unwrap();
+    for (name, bytes) in unzip(&world.bundle(&signed()).unwrap()) {
+        assert_absent(&bytes, &seed, &name);
+        assert_absent(&bytes, &hex, &name);
+    }
+}
+
+#[test]
+fn signing_on_a_read_only_store_writes_nothing() {
+    let world = World::new(Session::default());
+    let paths = Paths::under(world.home.path());
+    let settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+    let secrets = tempfile::tempdir().unwrap();
+    let state = DaemonState::with_secrets(
+        paths,
+        settings,
+        None,
+        Arc::new(imperium_config::DirectorySecrets::new(secrets.path())),
+    );
+    state.resume_sessions();
+    state
+        .bundle_session(&SessionBundleParams {
+            dry_run: true,
+            ..signed()
+        })
+        .unwrap();
+    let refused = state.bundle_session(&signed());
+    assert!(
+        matches!(
+            refused,
+            Err(BundleError::Signing(crate::signing::SigningError::ReadOnly))
+        ),
+        "{refused:?}"
+    );
+    world.assert_no_file();
+    assert_eq!(std::fs::read_dir(secrets.path()).unwrap().count(), 0);
+}

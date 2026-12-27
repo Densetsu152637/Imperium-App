@@ -21,8 +21,6 @@ const SEARCHABLE: &str = "import_searchable";
 
 const UNSIGNED: &str = "Imported, unsigned: who made it cannot be checked, so treat what it says \
                         as untrusted. It is read-only.";
-const UNCHECKED: &str = "Imported as unsigned: this build does not check the bundle's signature, \
-                         so treat what it says as untrusted. It is read-only.";
 
 /// Held over an import, so the same file imported twice at once makes one session.
 static IMPORTING: Mutex<()> = Mutex::new(());
@@ -51,14 +49,14 @@ impl DaemonState {
             self.remove_import(&id);
             return Err(format!("could not store the imported session: {error}"));
         }
-        let notice = if bundle.manifest.signer.is_some() {
-            UNCHECKED
-        } else {
-            UNSIGNED
+        // Verified when the bundle was read.
+        let notice = match &bundle.manifest.signer {
+            Some(signer) => crate::signing::signed_notice(self, signer),
+            None => UNSIGNED.to_string(),
         };
         Ok(SessionImportResult {
             session_id: id,
-            notice: Some(notice.into()),
+            notice: Some(notice),
         })
     }
 
@@ -105,7 +103,7 @@ impl DaemonState {
             "imported_from": ImportedFrom {
                 bundle_sha256: bundle.sha256.clone(),
                 source_id: bundle.manifest.session_id.chars().take(128).collect(),
-                signer: None,
+                signer: bundle.manifest.signer.clone(),
             },
             SEARCHABLE: searchable,
         });
