@@ -151,6 +151,16 @@ pub(crate) fn record_approved(data: &Path, peer: &str, project: &Path) -> Result
     save(&mapping_file(data, peer, project)?, &record)
 }
 
+/// Drops every record kept for the worker `peer`, approvals included. `pool` is the pool's folder.
+pub(super) fn forget_peer(pool: &Path, peer: &str) -> Result<(), String> {
+    match std::fs::remove_dir_all(pool.join("snapshots").join(component(peer)?)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("snapshot record: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Records that the worker `peer` now holds `commit` of `project`.
 pub(crate) fn record_sent(
     data: &Path,

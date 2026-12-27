@@ -207,3 +207,19 @@ fn a_tar_with_a_bad_entry_is_refused_whole() {
     );
     only_pool(data.path());
 }
+
+#[test]
+fn a_checkout_that_fails_leaves_no_git_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let cache = Cache::new(data.path(), ROOMY);
+    // A name no file system takes: the checkout fails after the git folder is made.
+    let (bytes, commit) = bundle("100644", &"a".repeat(300), "x");
+    cache.answer("a", put("p", Some(&commit), &bytes)).unwrap();
+    assert!(
+        cache
+            .checkout("a", "p", Some(&commit), "t", target.path())
+            .is_err()
+    );
+    assert!(!data.path().join("pool/git/t").exists());
+}

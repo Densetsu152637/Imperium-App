@@ -211,6 +211,9 @@ async fn begin(
             &asked.task_id,
             &paths.workspace,
         )?;
+        // Until a `Place` owns the git folder, a failure removes it here.
+        let unowned = git_dir.clone();
+        let made = (move || -> Result<Place, String> {
         let workspace = paths.workspace.clone();
         let grants = Arc::new(Grants::default());
         grants.set(&asked.grants)?;
@@ -223,7 +226,7 @@ async fn begin(
         };
         let commands =
             isolation.commands(paths, &asked.task_id, Arc::clone(&grants), writer.is_some())?;
-        Ok::<_, String>(Place {
+        Ok(Place {
             workspace,
             commands,
             git_dir,
@@ -232,6 +235,13 @@ async fn begin(
             writer,
             walk_timeout,
         })
+        })();
+        if made.is_err()
+            && let Some(dir) = &unowned
+        {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        made
     })
     .await
     .map_err(|_| "the task could not be prepared".to_string())??;

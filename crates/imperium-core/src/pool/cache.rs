@@ -403,6 +403,7 @@ impl Cache {
         for commit in listed.lines() {
             let tree = git(&["ls-tree", "-r", "-z", "-l", "--full-tree", commit])?;
             let mut total = 0u64;
+            let mut seen = std::collections::HashSet::new();
             for record in tree.split(|b| *b == 0).filter(|r| !r.is_empty()) {
                 let bad = || "the snapshot holds a name that is not safe".to_string();
                 let record = std::str::from_utf8(record).map_err(|_| bad())?;
@@ -414,6 +415,10 @@ impl Cache {
                 }
                 if !safe_path(path) {
                     return Err(bad());
+                }
+                // Such a checkout would fail here; where names differ by case, it does not.
+                if cfg!(any(windows, target_os = "macos")) && !seen.insert(path.to_lowercase()) {
+                    return Err("the snapshot names two files that differ only in case".to_string());
                 }
                 total = total.saturating_add(meta.nth(2).and_then(|s| s.parse().ok()).unwrap_or(0));
             }
@@ -558,22 +563,55 @@ impl Cache {
         if std::fs::symlink_metadata(&git_dir).is_ok() {
             return Err("the task already has a folder".to_string());
         }
-        self.init(&git_dir, commit, Some(&repo))?;
+        let made = self.fill(&git_dir, &repo, peer, commit, target);
+        if made.is_err() {
+            // Nothing else would remove it, and it keeps the project from being evicted.
+            if let Err(error) = remove(&git_dir) {
+                tracing::warn!(%error, "a failed checkout's git folder was left");
+            }
+        }
+        made.map(|()| Some(git_dir))
+    }
+
+    /// Makes `git_dir` and writes the commit's files into `target`.
+    fn fill(
+        &self,
+        git_dir: &Path,
+        repo: &PathBuf,
+        peer: &str,
+        commit: &str,
+        target: &Path,
+    ) -> Result<(), String> {
+        self.init(git_dir, commit, Some(repo))?;
         std::fs::create_dir_all(git_dir.join("info")).map_err(io)?;
         std::fs::write(git_dir.join("info/attributes"), AS_BYTES).map_err(io)?;
         std::fs::write(git_dir.join("peer"), peer).map_err(io)?;
         let empty = self.empty()?;
-        run(pool_command(&git_dir, None, &empty).args([
+        run(pool_command(git_dir, None, &empty).args([
             "update-ref",
             "--no-deref",
             "HEAD",
             commit,
         ]))?;
         for args in [["read-tree", commit], ["checkout-index", "-a"]] {
-            run(pool_command(&git_dir, Some(target), &empty).args(args))?;
+            run(pool_command(git_dir, Some(target), &empty).args(args))?;
         }
-        Ok(Some(git_dir))
+        Ok(())
     }
+}
+
+/// Removes everything kept for a computer whose work is no longer taken: its uploads and every
+/// task folder made from them. `pool` is the pool's folder.
+pub(super) fn forget_computer(pool: &Path, peer: &str) -> Result<(), String> {
+    let cache = Cache {
+        pool: pool.to_path_buf(),
+        limits: Limits {
+            upload: 0,
+            cache: 0,
+        },
+    };
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.forget(id(peer)?, "").map(drop)
 }
 
 /// Lets the repository at `repo` read the objects of the one at `from`.
