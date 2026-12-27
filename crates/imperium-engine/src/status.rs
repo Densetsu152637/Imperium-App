@@ -87,6 +87,8 @@ pub(crate) struct Controls {
     default_policy: ResumePolicy,
     policy: Mutex<Option<ResumePolicy>>,
     wake: Notify,
+    /// Counts the user's retries (a resume, a pin change) for a queue held by the window.
+    retries: watch::Sender<u64>,
     /// Released by "run now" while the session waits for a quiet machine.
     run_now: RunNow,
     /// Whether the user stopped the session: agents halt at their next safe point while set.
@@ -141,6 +143,7 @@ impl Controls {
             default_policy,
             policy: Mutex::new(None),
             wake: Notify::new(),
+            retries: watch::Sender::default(),
             run_now: RunNow::default(),
             stop: watch::Sender::new(false),
             stops: Mutex::default(),
@@ -280,6 +283,19 @@ impl Controls {
     }
 
     /// Follows the stop: `true` while the session is stopped.
+    /// The user asks to try a blocked queue again.
+    pub(crate) fn retry(&self) {
+        self.retries.send_modify(|count| *count += 1);
+    }
+
+    pub(crate) fn retries(&self) -> u64 {
+        *self.retries.borrow()
+    }
+
+    pub(crate) fn retry_signal(&self) -> watch::Receiver<u64> {
+        self.retries.subscribe()
+    }
+
     pub(crate) fn stop_signal(&self) -> watch::Receiver<bool> {
         self.stop.subscribe()
     }
