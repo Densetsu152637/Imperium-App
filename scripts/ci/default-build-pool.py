@@ -40,11 +40,13 @@ def check(holds: bool, otherwise: str) -> None:
 
 
 class Client:
-    """JSON-RPC over the daemon's loopback WebSocket."""
+    """JSON-RPC over the daemon's local socket, where its user-only calls are answered."""
 
-    def __init__(self, url: str, token: str) -> None:
+    def __init__(self, url: str, path: str, token: str) -> None:
         address = urlsplit(url)
-        self.socket = socket.create_connection((address.hostname, address.port), timeout=60)
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.settimeout(60)
+        self.socket.connect(path)
         self.incoming = self.socket.makefile("rb")
         self.last_id = 0
         key = base64.b64encode(os.urandom(16)).decode()
@@ -137,7 +139,9 @@ def ask(daemon: subprocess.Popen[bytes], data: Path) -> int:
     check("pool.worker.enable" in methods, f"methods.txt names no worker mode: {methods}")
     where = endpoint(daemon, data / "daemon.json")
     normal = [urlsplit(where["url"]).port]
-    client = Client(where["url"], where["token"])
+    # `pool.audit` and `pool.dispatch_decide` are refused over loopback before the build is asked.
+    check(bool(where.get("socket")), "daemon.json names no local socket")
+    client = Client(where["url"], where["socket"], where["token"])
     hello = client.call(
         "system.handshake",
         {"client": {"name": "default-build-pool", "version": "0"}, "protocol": where["protocol"]},
