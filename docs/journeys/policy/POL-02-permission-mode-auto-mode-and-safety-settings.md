@@ -72,3 +72,4 @@ What changed
 
 - A session in `dont_ask` raises no permission question: what would ask is refused and the agent is told why.
 - With `permissions.disable_bypass_mode` or `disable_auto_mode` on, choosing that mode is refused with the setting named.
+- 2026-12-27 PP/8b: the auto-mode settings are on Settings, Permissions, Auto mode tab. There: choose a session under Recently blocked, read each refused call and its reason, press Approve once (the button then reads "Approved for one retry" and is disabled; "No longer waiting" if the daemon no longer holds it). Refresh reloads. Not yet walked.
