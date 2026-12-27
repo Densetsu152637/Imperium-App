@@ -187,7 +187,9 @@ impl Caller {
             let frame = frame(&mut self.socket).await?;
             if let Some(text) = self.noise.open(&frame).unwrap() {
                 let message: Value = serde_json::from_slice(&text).unwrap();
-                if !["beat", "ack", "addresses"].contains(&message["type"].as_str().unwrap()) {
+                if !["beat", "ack", "addresses", "report"]
+                    .contains(&message["type"].as_str().unwrap())
+                {
                     return Some(message);
                 }
             }

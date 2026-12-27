@@ -1,4 +1,6 @@
 use super::*;
+use imperium_config::PoolCountsAsLocal;
+use imperium_protocol::methods::PoolPath;
 
 /// A model chosen for a session: where to call it, its id, and its prices.
 #[derive(Debug, Clone)]
@@ -101,6 +103,35 @@ pub(crate) fn local_model(
     }
 }
 
+/// Whether a conversation confined to local models may use a pool worker reached over `path`:
+/// only on the user's own network, and only when the user said so.
+pub fn pool_counts_as_local(setting: PoolCountsAsLocal, path: PoolPath) -> bool {
+    setting == PoolCountsAsLocal::Lan && path == PoolPath::Lan
+}
+
+fn pool_model(settings: &Settings, spec: &str, rest: &str) -> Result<ResolvedModel, ModelError> {
+    let (worker, model) = rest
+        .split_once('/')
+        .filter(|(worker, model)| !worker.is_empty() && !model.is_empty())
+        .ok_or_else(|| ModelError::BadSpec(spec.to_string()))?;
+    // Every pool channel is on the local network: there is no relay.
+    let local = pool_counts_as_local(settings.pool.counts_as_local, PoolPath::Lan);
+    Ok(ResolvedModel {
+        spec: spec.to_string(),
+        endpoint: Endpoint {
+            // The pool's client reads the worker here; nothing is sent to it as an address.
+            base_url: worker.to_string(),
+            api_key: None,
+        },
+        model: model.to_string(),
+        pricing: None,
+        local: false,
+        context_window: None,
+        kind: if local { "pool-local" } else { "pool" }.to_string(),
+        reasoning: Some(imperium_api::reasoning_by_name(model)),
+    })
+}
+
 /// Resolves a `<endpoint>:<model>` spec (or `models.default`) against the configured
 /// endpoints, loading the endpoint's API key with `load_secret`.
 pub fn resolve_model(
@@ -111,6 +142,10 @@ pub fn resolve_model(
     let spec = requested
         .or(settings.models.default.as_deref())
         .ok_or(ModelError::NoDefault)?;
+    // `pool/<worker>/<model>`: a model call a paired computer runs.
+    if let Some(rest) = spec.strip_prefix("pool/") {
+        return pool_model(settings, spec, rest);
+    }
     let (endpoint_id, model) = spec
         .split_once(':')
         .filter(|(endpoint, model)| !endpoint.is_empty() && !model.is_empty())
@@ -170,4 +205,35 @@ pub fn resolve_model(
         kind: endpoint.kind.clone(),
         reasoning: Some(reasoning.unwrap_or_else(|| imperium_api::reasoning_by_name(model))),
     })
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    #[test]
+    fn a_confined_conversation_uses_a_pool_worker_only_on_the_lan_when_allowed() {
+        use PoolCountsAsLocal::{Lan, Never};
+        assert!(pool_counts_as_local(Lan, PoolPath::Lan));
+        assert!(!pool_counts_as_local(Lan, PoolPath::Relay));
+        assert!(!pool_counts_as_local(Lan, PoolPath::Unknown));
+        assert!(!pool_counts_as_local(Never, PoolPath::Lan));
+    }
+
+    #[test]
+    fn only_a_pool_spec_resolves_to_a_pool_worker() {
+        let settings = Settings::default();
+        let pooled = resolve_model(&settings, Some("pool/desk/qwen:7b"), |_| Ok(None)).unwrap();
+        assert_eq!(
+            (
+                pooled.kind.as_str(),
+                pooled.endpoint.base_url.as_str(),
+                pooled.model.as_str()
+            ),
+            ("pool", "desk", "qwen:7b")
+        );
+        let local = resolve_model(&settings, Some("local:qwen"), |_| Ok(None)).unwrap();
+        assert!(!local.kind.starts_with("pool"));
+        assert!(resolve_model(&settings, Some("pool/desk"), |_| Ok(None)).is_err());
+    }
 }

@@ -1376,9 +1376,19 @@ impl DaemonState {
                 workspace,
                 model,
                 catalog,
-                clients: eval
-                    .as_ref()
-                    .map_or_else(ChatClients::default, |eval| eval.clients()),
+                clients: eval.as_ref().map_or_else(
+                    || {
+                        #[allow(unused_mut)]
+                        let mut clients = ChatClients::default();
+                        // The daemon itself: what `pool/...` models are called through.
+                        #[cfg(feature = "pool")]
+                        if let Some(daemon) = self.me.upgrade() {
+                            crate::pool::register_models(&mut clients, &daemon);
+                        }
+                        clients
+                    },
+                    |eval| eval.clients(),
+                ),
                 routing: {
                     let mut routing = settings.routing.clone();
                     // As a spec, a local `knowledge_model` reads as local even while its row
