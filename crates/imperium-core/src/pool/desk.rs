@@ -131,9 +131,7 @@ fn sessions_of(
             let (daemon, pool) = (Weak::clone(&daemon), Arc::clone(&pool));
             let (peer, slots) = (peer.clone(), Arc::clone(&slots));
             // Noted here, in the order the frames came, so a later cancel is not lost.
-            let preparing = pool
-                .sessions
-                .prepare(&peer, &start.task_id, start.epoch);
+            let preparing = pool.sessions.prepare(&peer, &start.task_id, start.epoch);
             tokio::spawn(async move {
                 let _preparing = preparing;
                 let out = attach.out.clone();

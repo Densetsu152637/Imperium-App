@@ -1680,9 +1680,11 @@ impl imperium_engine::ratio::SubagentHarnesses for SubagentRegistry {
         let evaluator = self.evaluator.clone();
         let id = id.to_owned();
         Box::pin(async move {
-            let (daemon, environment, caller) = evaluator.ok_or("this session evaluates no candidate")?;
+            let (daemon, environment, caller) =
+                evaluator.ok_or("this session evaluates no candidate")?;
             let state = daemon.upgrade().ok_or("the daemon is stopping")?;
-            let (running, cancel) = state.spawn_evaluation(environment.as_deref(), &id, Some(&caller))?;
+            let (running, cancel) =
+                state.spawn_evaluation(environment.as_deref(), &id, Some(&caller))?;
             // A cancelled turn drops this future, which stops the evaluation.
             let _stop = StopOnDrop(cancel);
             let record = running.await.map_err(|e| e.to_string())??;
