@@ -1297,8 +1297,16 @@ A task can owe a report of a given shape. `spawn_agent` then carries `report_sch
 ## Budgets and limits
 
 - Budgets are hierarchical: a child's budget is carved from its parent's.
-- Limits: max depth (default 3), max concurrent agents per session (default 8, bounded by
-  available runtimes), max total cost per session.
+- Limits: max depth (default 3), agents running at once (`agents.max_concurrent`; 0, the
+  default, is no cap), max total cost per session.
+- With a cap set, each depth of delegation has that many places for its session's subagents
+  (native and Ratio harness, spawned or resumed). One over the cap is started but waits before its
+  first model call, shows `waiting for an agent slot` in its transcript, and runs when a place is
+  free. A holder only waits for agents deeper than itself (one resumed by another agent counts as
+  deeper than its resumer), so a cap of 1 cannot deadlock. A queued one is ended, without a model
+  call, by cancelling it or the harness that started it; a steering message pauses it as it would a
+  running one. Chunk agents keep their own gate, and agents placed on a pool worker are not
+  counted. There is no budget taper: cost budgets bound spending.
 - Hitting a budget ends the child with a partial result and a `budget_exhausted` status.
 
 ### Subagents are not capped, and an unfinished one is continued (implemented)

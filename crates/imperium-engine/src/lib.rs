@@ -8,6 +8,7 @@
 #![warn(unreachable_pub)]
 
 mod agent;
+mod agent_slots;
 mod agents;
 mod artefacts;
 mod board;
@@ -26,6 +27,7 @@ mod cull;
 mod durable;
 pub mod escalation;
 mod harness;
+mod hosted;
 mod instructions;
 mod journal;
 mod knowledge;
@@ -42,7 +44,6 @@ mod read_gate;
 mod replay;
 mod report_inbox;
 mod review;
-mod hosted;
 mod runtime;
 mod sampling_summary;
 #[allow(
@@ -88,8 +89,8 @@ pub use budget_gate::{BudgetGate, BudgetVerdict, Reservation};
 pub use checkpoints::{BranchedSession, ChangeScan, CheckpointError, FileChange, TurnCheckpoints};
 pub use compact::SwitchError;
 pub use hosted::{
-    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, record_sent,
-    sent_file, sent_records, switch_preview,
+    HostedSecrets, SecretSpans, SwitchPreview, hosted_client, inherit_sent, record_sent, sent_file,
+    sent_records, switch_preview,
 };
 pub use imperium_models::{ChatClient, ChatClients, ChatRequest, Endpoint};
 pub use instructions::{INIT_FILE, init_prompt};

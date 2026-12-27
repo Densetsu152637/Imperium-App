@@ -17,6 +17,8 @@ use crate::agent::rejections;
 pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<(), String> {
     // A takeover is cancelled whether it runs or waits: it is handed back `cancelled`, and
     // neither it nor the task goes on by itself.
+    // One still waiting for a place ends without running.
+    let queued = shared.controls.slots.cancel(agent_id);
     if shared.escalation.cancel(agent_id) {
         if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
             running.token.cancel();
@@ -33,6 +35,10 @@ pub(crate) fn cancel_subagent(shared: &Arc<Shared>, agent_id: &str) -> Result<()
     }
     if let Some(running) = lock(&shared.ratio_cancels).get(agent_id) {
         running.token.cancel();
+        shared.controls.slots.cancel_below(agent_id);
+        return Ok(());
+    }
+    if queued {
         return Ok(());
     }
     shared.agents.cancel(agent_id)?;

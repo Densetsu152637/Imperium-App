@@ -383,6 +383,12 @@ impl Agent {
         if let Some(run) = self.shared.controls.workflow.get() {
             drop(run.admit()?);
         }
+        // This agent may wait for it, so it takes a place below this one's level.
+        let resumer = super::task::lineage(&self.shared, &self.id);
+        self.shared
+            .controls
+            .slots
+            .resumed_by(&args.agent_id, &resumer);
         let (handle, model) =
             resume_subagent(&self.shared, &args.agent_id, args.text, frame, Some(&scope))?;
         self.tasks.insert(args.agent_id.clone(), handle);

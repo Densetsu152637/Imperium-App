@@ -83,6 +83,8 @@ impl Tracker {
 /// Shared between a session's handle and its agents.
 #[derive(Debug)]
 pub(crate) struct Controls {
+    /// The places `agents.max_concurrent` gives the session's subagents.
+    pub(crate) slots: crate::agent_slots::AgentSlots,
     /// What requests to hosted models are filtered with and recorded in.
     pub(crate) hosted: std::sync::Arc<crate::hosted::Hosted>,
     /// Set while the running turn answers a scheduled task's message.
@@ -152,6 +154,7 @@ pub(crate) type NextModel = (ResolvedModel, oneshot::Sender<()>);
 impl Controls {
     pub(crate) fn new(default_policy: ResumePolicy) -> Self {
         Controls {
+            slots: Default::default(),
             hosted: Default::default(),
             agent_schedule: Default::default(),
             tracker: Mutex::new(Tracker::default()),

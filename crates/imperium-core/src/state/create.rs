@@ -2358,6 +2358,7 @@ impl DaemonState {
             state: self.me.clone(),
             session_id: id.clone(),
         }));
+        session.set_agent_cap(settings.agents.max_concurrent);
         session.set_unattended_turns(Arc::new(crate::unattended::SessionTurns {
             load: self.load_view(),
             gate: Arc::clone(&self.load_monitor().unattended),
