@@ -212,10 +212,12 @@ impl ProjectHook for Hook {
         let Some(state) = self.0.upgrade() else {
             return;
         };
-        let roots: Vec<PathBuf> = {
-            let inner = state.lang.lock();
-            inner.running.keys().map(|key| key.0.clone()).collect()
-        };
+        // Every project on record, not only the ones with a server up: a stopped server comes
+        // back and loads what was written meanwhile.
+        let mut roots = guard::watched(&data(&state));
+        roots.extend(state.lang.lock().running.keys().map(|key| key.0.clone()));
+        roots.sort();
+        roots.dedup();
         for root in roots {
             if let Ok(relative) = path.strip_prefix(&root)
                 && exec_files::affects_build(relative)
@@ -379,6 +381,20 @@ pub(crate) fn approve_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_pauses_a_project_with_no_server_running() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let root = home.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        guard::start_baseline(&data(&state), &root).unwrap();
+        Hook(Arc::downgrade(&state)).before_write(&root.join("node_modules/typescript/lib/a.js"));
+        assert!(guard::paused(&data(&state), &root).unwrap().is_some());
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_background_commands_change_to_a_build_file_is_found_by_the_poll() {

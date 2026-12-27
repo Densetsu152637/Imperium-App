@@ -10,7 +10,7 @@ use imperium_lsp::exec_files;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const FILE: &str = "lsp-approvals.json";
+pub(crate) const FILE: &str = "lsp-approvals.json";
 /// A larger build file is compared by its size alone.
 const MAX_HASHED: u64 = 4 * 1024 * 1024;
 
@@ -78,20 +78,31 @@ fn read<T>(data: &Path, root: &Path, work: impl FnOnce(&Project) -> T) -> Result
     })
 }
 
+/// The SHA-256 of the whole file, read in pieces.
+fn digest(path: &Path) -> String {
+    let mut sha = Sha256::new();
+    let hashed = std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut sha));
+    match hashed {
+        Ok(_) => sha
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        Err(_) => "gone".to_owned(),
+    }
+}
+
 fn hash(path: &Path) -> String {
+    // What a server loads from `node_modules` is code: always compared by its bytes.
+    let code = path
+        .components()
+        .any(|part| part.as_os_str() == "node_modules")
+        && path.extension().is_some_and(|ext| ext != "json");
     let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
-    if size > MAX_HASHED {
+    if size > MAX_HASHED && !code {
         return format!("size:{size}");
     }
-    std::fs::read(path).map_or_else(
-        |_| "gone".to_owned(),
-        |bytes| {
-            Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        },
-    )
+    digest(path)
 }
 
 fn name(relative: &Path) -> String {
@@ -102,6 +113,16 @@ fn current(root: &Path) -> BTreeMap<String, String> {
     exec_files::scan(root)
         .iter()
         .map(|relative| (name(relative), hash(&root.join(relative))))
+        .collect()
+}
+
+/// The projects whose build files are on record and not paused yet.
+pub(super) fn watched(data: &Path) -> Vec<PathBuf> {
+    load(data)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, project)| project.baseline.is_some() && project.paused.is_none())
+        .map(|(root, _)| PathBuf::from(root))
         .collect()
 }
 
@@ -222,7 +243,7 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
     let Ok(program) = inside_project(root, program) else {
         return false;
     };
-    let now = hash(&program);
+    let now = digest(&program);
     read(data, root, |project| {
         project.programs.get(&key(&program)) == Some(&now)
     })
@@ -231,7 +252,7 @@ pub(super) fn approved(data: &Path, root: &Path, program: &Path) -> bool {
 
 pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> Result<(), String> {
     let program = inside_project(root, program)?;
-    if hash(&program) != seen {
+    if digest(&program) != seen {
         return Err("the program changed since it was shown: look again".into());
     }
     edit(data, root, |project| {
@@ -241,7 +262,7 @@ pub(super) fn approve(data: &Path, root: &Path, program: &Path, seen: &str) -> R
 
 /// The hash a dialog shows for `program`.
 pub(super) fn program_hash(program: &Path) -> String {
-    hash(program)
+    digest(program)
 }
 
 #[cfg(test)]
@@ -288,6 +309,11 @@ mod tests {
         approve(&data, &root, &program, &program_hash(&program)).unwrap();
         assert!(approved(&data, &root, &program));
         std::fs::write(&program, "two").unwrap();
+        assert!(!approved(&data, &root, &program));
+        // A large program is compared by its bytes too, not by its length.
+        std::fs::write(&program, vec![1u8; 5 * 1024 * 1024]).unwrap();
+        approve(&data, &root, &program, &program_hash(&program)).unwrap();
+        std::fs::write(&program, vec![2u8; 5 * 1024 * 1024]).unwrap();
         assert!(!approved(&data, &root, &program));
         assert!(!build_code(&data, &root, "rust-analyzer"));
         set_build_code(&data, &root, "rust-analyzer", true).unwrap();

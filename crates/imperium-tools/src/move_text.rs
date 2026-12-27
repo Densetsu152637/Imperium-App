@@ -308,6 +308,10 @@ async fn local(
         checked(bytes, target_seen, target)?
     };
     let plan = plan(request, &source_old, (!same).then_some(target_old.as_str()))?;
+    if plan.source.is_some() {
+        crate::project_hooks::before_write(&from);
+    }
+    crate::project_hooks::before_write(&to);
     // Both are opened before either is written.
     let mut source_file = match plan.source {
         Some(_) => Some(open_checked(workspace, source, &from, false).await?),
