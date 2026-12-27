@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TurnGate, TurnRequest};
+use imperium_api::{Lane, LaneKind, Load, LoadView, Placement, TicketState, TurnGate, TurnRequest};
 use imperium_engine::{TurnTicket, UnattendedTurns};
 
 use crate::admission::{Env, Gate, LaneSpec, Machine, Policy, SystemClock};
@@ -21,6 +21,10 @@ struct Figures {
     loaded: Vec<(String, u32, Placement)>,
     /// Local model calls the user's sessions hold.
     interactive: u32,
+    /// The video memory local models may take together; `None` when unknown.
+    vram_budget: Option<u64>,
+    /// What loading each asked-for model would take, for those not loaded.
+    estimates: HashMap<String, Placement>,
 }
 
 /// The machine as the gate sees it, fed by the load view and the local runtime.
@@ -41,9 +45,11 @@ impl Machine for DaemonMachine {
             .view
             .as_ref()
             .map_or(Load::Quiet, |view| view.level());
+        env.vram_budget = figures.vram_budget;
         for (model, slots) in &figures.slots {
+            let placement = figures.estimates.get(model).copied();
             env.lanes
-                .insert(Lane::local(model), local_spec(*slots, None));
+                .insert(Lane::local(model), local_spec(*slots, placement));
         }
         for (model, slots, placement) in &figures.loaded {
             let lane = Lane::local(model);
@@ -105,6 +111,44 @@ impl UnattendedGate {
             figures.interactive = interactive;
         }
         self.gate.tick();
+    }
+
+    /// The local models turns have asked for.
+    pub(crate) fn asked(&self) -> Vec<String> {
+        self.machine.figures().slots.keys().cloned().collect()
+    }
+
+    /// Takes the memory budget of the local models and what the asked-for ones would take, so
+    /// that two models run together only when both fit.
+    pub(crate) fn room(&self, vram_budget: Option<u64>, estimates: HashMap<String, Placement>) {
+        let mut figures = self.machine.figures();
+        figures.vram_budget = vram_budget;
+        figures.estimates = estimates;
+    }
+
+    /// Why a turn of `origin` waits for its permit, and which origins hold the permits.
+    pub(crate) fn waiting(&self, origin: &str) -> Option<String> {
+        let snapshot = self.gate.snapshot();
+        let ticket = snapshot
+            .tickets
+            .iter()
+            .find(|t| t.origin == origin && t.state == TicketState::Queued)?;
+        let holders: Vec<&str> = snapshot
+            .tickets
+            .iter()
+            .filter(|t| t.state == TicketState::Admitted)
+            .map(|t| t.origin.as_str())
+            .collect();
+        let why = ticket.waiting_on.map_or("a place", |on| on.label());
+        let held = if holders.is_empty() {
+            "the user's sessions".to_string()
+        } else {
+            holders.join(", ")
+        };
+        Some(format!(
+            "waiting for {} ({why}; held by {held})",
+            ticket.lane
+        ))
     }
 
     /// Queues a turn and waits for its permit. `None`: the gate refused or cancelled it.
@@ -251,5 +295,29 @@ mod tests {
         let agent = turns(&gate, "agent", None);
         assert!(!agent.deferrable());
         assert_eq!(agent.request(Lane::local("a")).max_defer_ms, Some(0));
+    }
+
+    #[tokio::test]
+    async fn two_models_run_together_only_when_both_fit() {
+        let gate = Arc::new(UnattendedGate::default());
+        let size = |vram| Placement {
+            vram_bytes: vram,
+            ram_bytes: 0,
+        };
+        let sizes = HashMap::from([("b".to_string(), size(4)), ("c".to_string(), size(8))]);
+        gate.room(Some(10), sizes);
+        let view: Arc<dyn LoadView> = ManualLoad::new(Load::Quiet);
+        gate.observe(view, vec![("a".to_string(), 1, size(4))], 0);
+        let one = turns(&gate, "one", Some("first"));
+        let _held = one.admit(Lane::local("a"), 1).await;
+        let other = turns(&gate, "two", Some("second"));
+        let _fits = other.admit(Lane::local("b"), 1).await;
+        let third = turns(&gate, "three", Some("third"));
+        let admit = tokio::spawn(third.admit(Lane::local("c"), 1));
+        tokio::task::yield_now().await;
+        assert!(!admit.is_finished());
+        let why = gate.waiting("schedule:third").expect("queued");
+        assert!(why.contains("local:c") && why.contains("schedule:first"));
+        admit.abort();
     }
 }
