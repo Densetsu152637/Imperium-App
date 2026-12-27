@@ -110,12 +110,15 @@ fn unpark(state: &Arc<DaemonState>, root: &Path) {
 }
 
 fn pause(state: &DaemonState, root: &Path, reason: &str, files: Vec<String>) {
-    halt(state, |key| key.0 == root);
     let paused = guard::Paused {
         reason: reason.to_owned(),
         files,
     };
-    if guard::pause(&data(state), root, paused.clone()).is_ok() {
+    // On record before the halt: a server that finishes starting meanwhile is either seen by
+    // the halt or finds the pause when it checks again.
+    let kept = guard::pause(&data(state), root, paused.clone()).is_ok();
+    halt(state, |key| key.0 == root);
+    if kept {
         notify(LANG_PAUSED, &shown(root, paused));
     }
 }

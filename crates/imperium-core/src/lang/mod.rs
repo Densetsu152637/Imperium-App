@@ -16,6 +16,7 @@ pub(crate) use hooks::{approve_program, consent, keep_paused, resume, set_build_
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,8 @@ struct Doc {
 }
 
 struct Running {
+    /// Tells this server from an earlier or later one under the same key.
+    instance: u64,
     client: Client,
     process: Supervised,
     tier: u8,
@@ -65,6 +68,8 @@ struct Running {
     /// The last list each server published for a file, and whether it is stale.
     problems: HashMap<PathBuf, (Vec<LangDiagnostic>, bool)>,
 }
+
+static INSTANCES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct Inner {
@@ -391,9 +396,10 @@ async fn start(
     let (client, events) = Client::over_stream(stdout, stdin, root);
     let options = initialization_options(&server.id, guard::build_code(&data, root, &server.id));
     let hello = client
-        .initialize_with(options)
+        .initialize_held(options)
         .await
         .map_err(|error| failed(error.to_string()))?;
+    let instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
     {
         let mut inner = state.lang.lock();
         inner.failures.remove(&key);
@@ -410,12 +416,26 @@ async fn start(
                 acted: None,
                 legend: semantic::Legend::of(&hello),
                 problems: HashMap::new(),
+                instance,
             },
         );
     }
+    // A change or a command during the start found no server to stop: check again before the
+    // server is told to load the project.
+    hooks::sweep(state, root);
+    if let Err(refused) = gate(state, root, &server.id) {
+        // Dropping the handle kills the process tree: an orderly shutdown would leave it running.
+        let dropped = state.lang.lock().running.remove(&key);
+        drop(dropped);
+        return Err(refused);
+    }
     // A command that began while the server was starting did not see it.
     hooks::hold_new(state, &key);
-    listen(Arc::downgrade(state), key, events);
+    match state.lang.lock().running.get(&key) {
+        Some(running) if running.instance == instance => running.client.initialized(),
+        _ => return Err(failed("stopped while it was starting".into())),
+    }
+    listen(Arc::downgrade(state), key, instance, events);
     tick(state);
     Ok(())
 }
@@ -444,12 +464,18 @@ fn notify(method: &str, params: &impl serde::Serialize) {
     }
 }
 
-fn listen(state: Weak<DaemonState>, key: Key, mut events: UnboundedReceiver<Event>) {
+fn listen(state: Weak<DaemonState>, key: Key, instance: u64, mut events: UnboundedReceiver<Event>) {
     tokio::spawn(async move {
         while let Some(event) = events.recv().await {
             let Some(state) = state.upgrade() else { break };
             let mut inner = state.lang.lock();
-            let Some(running) = inner.running.get_mut(&key) else {
+            // Only the server these events came from: a replacement under the same key is not
+            // stopped or written to by the one before it.
+            let Some(running) = inner
+                .running
+                .get_mut(&key)
+                .filter(|running| running.instance == instance)
+            else {
                 break;
             };
             match event {

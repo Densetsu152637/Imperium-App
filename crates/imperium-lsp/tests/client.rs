@@ -151,3 +151,28 @@ async fn an_oversized_message_ends_the_connection() {
         .unwrap();
     assert!(matches!(events.recv().await, Some(Event::Closed(_))));
 }
+
+#[tokio::test]
+async fn a_held_initialize_lets_the_server_load_nothing_until_it_is_told() {
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    let (read, write) = tokio::io::split(ours);
+    let (client, _events) = Client::over_stream(read, write, &std::env::temp_dir());
+    let (mut reader, mut writer) = {
+        let (read, writer) = tokio::io::split(theirs);
+        (BufReader::new(read), writer)
+    };
+    let starting = client.clone();
+    let hello = tokio::spawn(async move { starting.initialize_held(Value::Null).await });
+    let first = read_message(&mut reader).await.unwrap();
+    let answer = json!({"jsonrpc": "2.0", "id": first["id"], "result": {"capabilities": {}}});
+    write_message(&mut writer, &answer).await.unwrap();
+    hello.await.unwrap().unwrap();
+    // The next message is what the caller sends, not `initialized`.
+    let file = std::env::temp_dir().join("held.rs");
+    client.open(&file, "rust", "x");
+    let next = read_message(&mut reader).await.unwrap();
+    assert_eq!(next["method"], "textDocument/didOpen");
+    client.initialized();
+    let next = read_message(&mut reader).await.unwrap();
+    assert_eq!(next["method"], "initialized");
+}
