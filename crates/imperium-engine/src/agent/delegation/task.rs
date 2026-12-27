@@ -27,20 +27,29 @@ impl Abandonment {
 
     /// Runs `work`, or drops it once the subagent is abandoned. Nothing is emitted then: the
     /// journal shows the subagent as working, so it can be resumed when the session is.
-    pub(super) async fn or(self, work: impl Future<Output = TaskReport>) -> TaskReport {
-        tokio::select! {
-            biased;
-            () = self.shared.controls.abandoned(&self.id) => TaskReport {
-                task_id: self.id.clone(),
-                model: self.model.clone(),
-                ok: false,
-                paused: true,
-                report: "The session ended while this subagent was stopped.".into(),
-                unfinished: false,
-                transcript: String::new(),
-                budget_stopped: false,
-            },
-            report = work => report,
+    ///
+    /// `work` is boxed before the future is built: held by value it would be there twice, on a
+    /// stack that is small in a spawned task (see `Agent::run_turn`).
+    pub(super) fn or(
+        self,
+        work: impl Future<Output = TaskReport>,
+    ) -> impl Future<Output = TaskReport> {
+        let work = Box::pin(work);
+        async move {
+            tokio::select! {
+                biased;
+                () = self.shared.controls.abandoned(&self.id) => TaskReport {
+                    task_id: self.id.clone(),
+                    model: self.model.clone(),
+                    ok: false,
+                    paused: true,
+                    report: "The session ended while this subagent was stopped.".into(),
+                    unfinished: false,
+                    transcript: String::new(),
+                    budget_stopped: false,
+                },
+                report = work => report,
+            }
         }
     }
 }
@@ -205,7 +214,7 @@ pub(super) async fn run_subagent(
     }
     let outcome = agent.run_turn(text, None).await;
     let outcome = run_followups(&mut agent, outcome).await;
-    finish_subagent(agent, outcome, wants_result, noted, spec).await
+    Box::pin(finish_subagent(agent, outcome, wants_result, noted, spec)).await
 }
 
 /// `id` and the agents above it, nearest first, without the root.
@@ -341,7 +350,7 @@ async fn finish_subagent(
     // A structured result the final message ends with is read, and asked for again while broken.
     let result = result::settle(&mut agent, &mut outcome, wants_result).await;
     report::conclude(&agent, &mut outcome);
-    agent.end_takeover(&mut outcome).await;
+    Box::pin(agent.end_takeover(&mut outcome)).await;
     if outcome.paused {
         return pause_task(&agent, outcome, spec);
     }

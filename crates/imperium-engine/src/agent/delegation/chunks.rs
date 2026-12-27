@@ -49,7 +49,7 @@ impl Agent {
                 None => None,
             };
             let brief = brief.await;
-            run_subagent(agent, brief, Some(spawned), false).await
+            Box::pin(run_subagent(agent, brief, Some(spawned), false)).await
         }));
         (task_id, handle)
     }

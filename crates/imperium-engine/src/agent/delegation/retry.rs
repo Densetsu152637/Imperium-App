@@ -437,7 +437,7 @@ pub(super) async fn run_escalating(
     let own_model = agent.model.clone();
     // Only a native subagent is continued here: a harness one needs its frame.
     let native = agent.ratio.is_none();
-    let mut report = run_subagent(agent, brief.clone(), Some(spawned), false).await;
+    let mut report = Box::pin(run_subagent(agent, brief.clone(), Some(spawned), false)).await;
     // A subagent that stopped before it was done (a step cap the user set, the loop guard) is
     // continued in its own conversation, never replaced by a fresh agent that starts over. The
     // loop guard still ends a turn that goes round in circles, and the rounds are bounded so a
@@ -519,7 +519,7 @@ pub(super) async fn run_escalating(
         );
         failed_spec = spec;
         failed_local = next.model.on_own_computers();
-        report = run_subagent(next.pausable(), text, None, false).await;
+        report = Box::pin(run_subagent(next.pausable(), text, None, false)).await;
     }
     if let Some(words) = critic {
         report.report.push_str(&format!(

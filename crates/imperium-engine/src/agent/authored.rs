@@ -351,7 +351,8 @@ impl Agent {
     ) -> Result<String, String> {
         let outer = OuterCall::put_aside(self);
         let watch = RatioLoopWatch::new(self.shared.loop_guard, cancel.clone(), Vec::new());
-        let mut run = std::pin::pin!(run);
+        // On the heap, so this future does not hold the run twice (see `run_turn_with`).
+        let mut run = Box::pin(run);
         let result = loop {
             tokio::select! {
                 done = &mut run => break done,
