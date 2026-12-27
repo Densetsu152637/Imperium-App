@@ -806,6 +806,11 @@ pub async fn run(client: &mut Client, args: RunArgs) -> anyhow::Result<Outcome> 
         "sandbox": result.sandbox,
         "escalation": escalation_json(escalation, result.harness.is_some(), &log.events),
     });
+    let mut json = json;
+    // Only a run with the `code_mode` flag has the block.
+    if let Some(code_mode) = &result.code_mode {
+        json["code_mode"] = json!(code_mode);
+    }
     let code = if exit_reason == "completed" { 0 } else { 3 };
     Ok(Outcome { json, code })
 }

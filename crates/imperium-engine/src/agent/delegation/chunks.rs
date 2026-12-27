@@ -134,20 +134,23 @@ impl Agent {
         handle_message(&id, &text)
     }
 
-    /// What `guard_input` would add for `text`, without storing anything: what a check made
-    /// before the message is taken has to measure. A text that becomes an artefact costs only its
-    /// handle.
-    pub(in crate::agent) fn guarded_form<'a>(&self, text: &'a str, window: u64) -> Cow<'a, str> {
-        if self.fills_window(text, window) {
-            Cow::Owned(handle_message("a0000-0", text))
-        } else {
-            Cow::Borrowed(text)
+    /// What a message `text` would add to the conversation, storing nothing: the handle and
+    /// outline [`Agent::guard_input`] gives an input the native loop keeps out, else the text.
+    /// A harness's own turn does not guard its input, so there it is the text.
+    pub(in crate::agent) fn as_it_joins<'a>(&self, text: &'a str, window: u64) -> Cow<'a, str> {
+        let harness = self.ratio.is_some()
+            || (self.id == ROOT_AGENT && lock(&self.shared.ratio_harness).is_some());
+        if harness || !self.fills_window(text, window) {
+            return Cow::Borrowed(text);
         }
+        // An id as long as the store's, so the estimate is that of the real handle.
+        Cow::Owned(handle_message("a0000-0000", text))
+    }
     }
 
     /// Whether `text` is past the share of the window that makes it an artefact: only the root
     /// can chunk, so only its inputs are.
-    pub(in crate::agent) fn fills_window(&self, text: &str, window: u64) -> bool {
+    fn fills_window(&self, text: &str, window: u64) -> bool {
         self.can_delegate
             && artefacts::estimate_tokens(text)
                 > window.saturating_mul(ARTEFACT_THRESHOLD_PERCENT) / 100

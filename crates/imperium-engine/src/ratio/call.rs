@@ -497,7 +497,12 @@ fn max_tokens_to_send(
     }
     let asked = req.max_tokens.map(|m| u32::try_from(m).unwrap_or(u32::MAX));
     if !req.entry.model.local {
-        return asked;
+        // For a model with no reply limit of its own, Ratio fills in the whole window when the
+        // program set none. The native loop sends no cap then, and a hosted server may refuse
+        // one that leaves the prompt no room.
+        let card = &req.entry.card;
+        let filled = !req.own_cap && card.max_output.is_none() && req.max_tokens == card.window;
+        return asked.filter(|_| !filled);
     }
     if state.uncapped {
         return asked.map(|asked| with_thinking(req, state, asked));

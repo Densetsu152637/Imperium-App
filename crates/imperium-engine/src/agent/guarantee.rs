@@ -95,9 +95,9 @@ impl Agent {
             .filter(|message| matches!(message, imperium_api::ChatMessage::System { .. }))
             .cloned()
             .collect();
-        // An input too large to read inline is added as its handle, so that is what has to fit.
+        // Measured as it would join: an input large enough to be stored joins as its handle.
         messages.push(imperium_api::ChatMessage::user(
-            self.guarded_form(text, room.window),
+            self.as_it_joins(text, room.window),
         ));
         let tokens = Request {
             messages: &messages,
