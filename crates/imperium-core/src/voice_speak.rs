@@ -495,7 +495,9 @@ fn for_hosted(state: &DaemonState, params: &VoiceSpeakParams) -> Result<String, 
     let session = params.session_id.as_deref();
     // Listening is the user's own act, so their declassification counts here.
     let held = |id: &str| {
-        imperium_engine::root_holds_labels(&imperium_engine::journal_events(&state.journal_path(id)))
+        imperium_engine::root_holds_labels(&imperium_engine::journal_events(
+            &state.journal_path(id),
+        ))
     };
     if session.is_some_and(held) {
         return Err(refused(
@@ -580,7 +582,11 @@ mod tests {
         assert!(for_hosted(&state, &params).is_err());
         write(&[&labelled, &SessionEvent::ConversationDeclassified {}]);
         assert_eq!(for_hosted(&state, &params).unwrap(), "hello");
-        write(&[&labelled, &SessionEvent::ConversationDeclassified {}, &labelled]);
+        write(&[
+            &labelled,
+            &SessionEvent::ConversationDeclassified {},
+            &labelled,
+        ]);
         assert!(for_hosted(&state, &params).is_err());
     }
 

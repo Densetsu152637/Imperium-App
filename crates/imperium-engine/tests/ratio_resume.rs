@@ -15,8 +15,8 @@ use imperium_engine::ratio::{
     Harness, HarnessTurn, HarnessWatch, Keys, MemoryJournal, Program, compile,
 };
 use imperium_engine::{Session, SessionConfig, SessionOptions};
-use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use imperium_policy::permissions::{Permissions, Secrecy, SharedRules};
+use imperium_protocol::session::{ROOT_AGENT, SessionEvent};
 use imperium_tools::Workspace;
 use ratio::frame::Card;
 use ratio::{MemoryRegistry, PackageId, RelPath, Source};
@@ -230,10 +230,7 @@ fn a_killed_turn_is_finished_and_runs_no_call_twice() {
                 seen.into_iter().next_back().expect("the turn ends").event
             }
         };
-        assert!(
-            matches!(end, SessionEvent::TurnCompleted { .. }),
-            "{end:?}"
-        );
+        assert!(matches!(end, SessionEvent::TurnCompleted { .. }), "{end:?}");
     });
     assert_eq!(world.tools.marks.load(Ordering::SeqCst), 1);
     assert_eq!(world.tools.held.load(Ordering::SeqCst), 1);

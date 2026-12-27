@@ -361,8 +361,7 @@ impl Pool {
         if lost.contains(&PoolRight::Serves) {
             self.sessions.forget(id, &every_task());
             let (dir, peer_id) = (self.dir.clone(), id.to_string());
-            let removed =
-                tokio::task::spawn_blocking(move || drop_uploads(&dir, &peer_id)).await;
+            let removed = tokio::task::spawn_blocking(move || drop_uploads(&dir, &peer_id)).await;
             if removed.is_err() {
                 tracing::warn!("a revoked computer's uploads could not be removed");
             }

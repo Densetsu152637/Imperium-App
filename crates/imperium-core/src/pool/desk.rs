@@ -214,27 +214,27 @@ async fn begin(
         // Until a `Place` owns the git folder, a failure removes it here.
         let unowned = git_dir.clone();
         let made = (move || -> Result<Place, String> {
-        let workspace = paths.workspace.clone();
-        let grants = Arc::new(Grants::default());
-        grants.set(&asked.grants)?;
-        let writer = match (&git_dir, &asked.commit) {
-            (Some(git_dir), Some(commit)) if asked.writer => {
-                let writer = Writer::open(git_dir, &paths.folder, &asked.task_id, commit)?;
-                Some(tokio::sync::Mutex::new(writer))
-            }
-            _ => None,
-        };
-        let commands =
-            isolation.commands(paths, &asked.task_id, Arc::clone(&grants), writer.is_some())?;
-        Ok(Place {
-            workspace,
-            commands,
-            git_dir,
-            run: Some(run),
-            grants,
-            writer,
-            walk_timeout,
-        })
+            let workspace = paths.workspace.clone();
+            let grants = Arc::new(Grants::default());
+            grants.set(&asked.grants)?;
+            let writer = match (&git_dir, &asked.commit) {
+                (Some(git_dir), Some(commit)) if asked.writer => {
+                    let writer = Writer::open(git_dir, &paths.folder, &asked.task_id, commit)?;
+                    Some(tokio::sync::Mutex::new(writer))
+                }
+                _ => None,
+            };
+            let commands =
+                isolation.commands(paths, &asked.task_id, Arc::clone(&grants), writer.is_some())?;
+            Ok(Place {
+                workspace,
+                commands,
+                git_dir,
+                run: Some(run),
+                grants,
+                writer,
+                walk_timeout,
+            })
         })();
         if made.is_err()
             && let Some(dir) = &unowned

@@ -140,6 +140,9 @@ async fn deleting_a_running_runs_session_starts_the_next_queued_run() {
 
     state.delete_session(first.id(), false).unwrap();
 
-    let next = state.workflow_runs.get(second.id()).expect("the queued run");
+    let next = state
+        .workflow_runs
+        .get(second.id())
+        .expect("the queued run");
     assert_eq!(lock(&next).run.status, WorkflowStatus::Running);
 }

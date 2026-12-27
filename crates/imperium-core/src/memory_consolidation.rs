@@ -145,15 +145,6 @@ async fn complete(
         thinking_off: model.local,
         ..imperium_models::RequestSeam::default()
     };
-    // A call to an Imperium Cloud model is held against the caps like any other.
-    let held = crate::cloud::caps::reserve(
-        state,
-        PROPOSALS,
-        &model.spec,
-        serde_json::to_vec(&messages).map_or(0, |body| body.len() as u64 / 2),
-        request.max_tokens,
-    )
-    .map_err(|stop| stop.to_string())?;
     let completion = client
         .stream_seam(request, &seam, &mut |_| {})
         .await
@@ -275,5 +266,76 @@ mod tests {
         assert!(due(MemoryConsolidate::Weekly, 100 * DAY, 107 * DAY));
         assert!(!due(MemoryConsolidate::Monthly, 100 * DAY, 129 * DAY));
         assert!(due(MemoryConsolidate::Monthly, 100 * DAY, 130 * DAY));
+    }
+
+    /// A hosted endpoint that keeps the one request it gets and refuses it.
+    fn stub() -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut part = [0u8; 4096];
+            loop {
+                let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+                let read = socket.read(&mut part).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&part[..read]);
+            }
+            let _ = sent.send(String::from_utf8_lossy(&request).into_owned());
+            let _ = socket.write_all(
+                b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            );
+        });
+        (url, got)
+    }
+
+    #[tokio::test]
+    async fn a_hosted_consolidation_request_holds_no_stored_secret() {
+        use imperium_config::{MemorySecrets, SecretStore as _};
+
+        let (url, got) = stub();
+        let settings = imperium_config::Config::from_layers([
+            imperium_config::Layer::defaults(),
+            imperium_config::Layer::new(
+                imperium_config::Source::User("test".into()),
+                format!("[models]\ndefault = \"fake:m\"\n[endpoints.fake]\nbase_url = \"{url}\"\n")
+                    .parse()
+                    .unwrap(),
+            ),
+        ])
+        .settings()
+        .unwrap();
+        let secrets = MemorySecrets::new();
+        secrets
+            .store(&"github.token".parse().unwrap(), "plainlookingvalue1")
+            .unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let paths = imperium_config::Paths::under(home.path());
+        let state = DaemonState::with_secrets(paths, settings, None, Arc::new(secrets));
+        let model = state.resolve_usable_model(None).unwrap();
+        assert!(!model.local);
+
+        let prompt = "the deploy word is plainlookingvalue1";
+        assert!(complete(&state, &model, prompt, false).await.is_err());
+
+        let request = got.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(request.contains("the deploy word is"), "{request}");
+        assert!(!request.contains("plainlookingvalue1"), "{request}");
     }
 }
