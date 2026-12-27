@@ -106,7 +106,7 @@ async fn a_redirect_is_an_error_and_is_not_followed() {
     };
     let http = gate(data.path(), "local", &base, VoiceKind::Audio).unwrap();
     let error = media
-        .transcribe_bytes(&http, vec![0; 8], "speech.wav")
+        .transcribe_bytes(&http, vec![0; 8], "speech.wav", None)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("redirect"), "{error}");

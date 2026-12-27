@@ -342,3 +342,52 @@ async fn only_a_refusal_leaves_the_server_running() {
     assert_eq!(setup.fake.launches.load(Ordering::SeqCst), 3);
     assert_eq!(setup.fake.stops.load(Ordering::SeqCst), 2);
 }
+
+/// A daemon with a fake whisper-server and `extra` as the `[voice]` settings.
+async fn setup_with(extra: &str) -> Setup {
+    let setup = setup().await;
+    setup.state.replace_settings(settings(extra));
+    setup
+}
+
+#[tokio::test]
+async fn the_chosen_language_reaches_the_local_server_and_auto_sends_none() {
+    let setup =
+        setup_with("language = \"de\"\n[voice.local]\nmodel_file = \"ggml-base.bin\"\n").await;
+    crate::attachments::transcribe(Arc::clone(&setup.state), recording(b"one"))
+        .await
+        .unwrap();
+    setup
+        .state
+        .replace_settings(settings("language = \"auto\"\n"));
+    crate::attachments::transcribe(Arc::clone(&setup.state), recording(b"two"))
+        .await
+        .unwrap();
+    let requests = setup.fake.requests.lock().unwrap();
+    assert!(contains(&requests[0], b"name=\"language\"\r\n\r\nde"));
+    assert!(!contains(&requests[1], b"name=\"language\""));
+}
+
+#[tokio::test]
+async fn an_english_only_model_refuses_another_language_before_anything_starts() {
+    let setup = setup_with("language = \"de\"\n").await;
+    let error = crate::attachments::transcribe(Arc::clone(&setup.state), recording(b"x"))
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("multilingual"), "{}", error.message);
+    assert_eq!(setup.fake.launches.load(Ordering::SeqCst), 0);
+    assert!(crate::voice::status(&setup.state).english_only);
+}
+
+#[test]
+fn status_never_calls_a_hosted_model_english_only() {
+    let home = tempfile::tempdir().unwrap();
+    let mut hosted = settings("language = \"de\"\n");
+    hosted.voice.transcription = imperium_config::VoiceTranscription::Hosted;
+    let state = DaemonState::new(Paths::under(home.path()), hosted, None);
+    let status = crate::voice::status(&state);
+    assert_eq!(
+        (status.language.as_str(), status.english_only),
+        ("de", false)
+    );
+}

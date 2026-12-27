@@ -2521,6 +2521,8 @@ is built and ranked is in [17](17-memory.md#session-search-implemented).
 
 ### Attachments and voice input (implemented)
 
+The composer has a dictation language menu beside the mic button (`voice.language`). `voice.status` answers the language, the model, whether it is English-only and whether live text is on; with an English-only model and another language the composer refuses before it opens the microphone, and the daemon refuses the recording too.
+
 **Attaching files.** The session composer takes files three ways: the paperclip button (a native
 file picker in the app, the browser's in a browser), pasting (a screenshot or copied files), and
 dropping them on the composer, which shows a dashed ring while files are over it. In the app the

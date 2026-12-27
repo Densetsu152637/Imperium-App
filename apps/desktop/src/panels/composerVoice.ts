@@ -5,8 +5,9 @@ import type { DaemonClient } from "@imperium/client";
 import type { useSettings } from "../settings/settings";
 import { Recorder, onWindowClose } from "../sessions/capture";
 import { sendWithConsent, type ConsentAsk, type ConsentChoice } from "../sessions/voiceConsent";
-import { callGated } from "../daemon/userCall";
-import type { VoiceTargetResult } from "@imperium/protocol";
+import { callGated, wideningCaller } from "../daemon/userCall";
+import type { VoiceStatusResult, VoiceTargetResult } from "@imperium/protocol";
+import { languageRefusal } from "../sessions/dictation";
 import {
   DEFAULT_VOICE_INPUT,
   insertTranscript,
@@ -65,6 +66,30 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
   // Where the recording in flight is being transcribed, for the status line.
   const [sentTo, setSentTo] = useState<VoiceTargetResult | null>(null);
 
+  // What dictation will use, read ahead so a press can refuse before the microphone opens.
+  const [status, setStatus] = useState<VoiceStatusResult | null>(null);
+  const statusRef = useRef<VoiceStatusResult | null>(null);
+  const readStatus = useCallback(() => {
+    void client
+      ?.call<VoiceStatusResult>("voice.status", {})
+      .then((next) => {
+        statusRef.current = next ?? null;
+        setStatus(statusRef.current);
+      })
+      .catch(() => {});
+  }, [client]);
+  const setLanguage = useCallback(
+    (value: string) => {
+      if (!client) return;
+      // `voice.language` is the user's own setting, so it is written as the user.
+      void wideningCaller(client)
+        .call("config.set", { key: "voice.language", value })
+        .then(readStatus)
+        .catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)));
+    },
+    [client, readStatus],
+  );
+
   const readInput = useCallback(() => {
     void client
       ?.call<ConfigDescribeResult>("config.describe", {})
@@ -72,7 +97,8 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
         input.current = voiceInput(entries);
       })
       .catch(() => {});
-  }, [client]);
+    readStatus();
+  }, [client, readStatus]);
   useEffect(() => {
     readInput();
     window.addEventListener("focus", readInput);
@@ -127,7 +153,12 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
       if (effect === "start") {
         recordInto.current = setDraft;
         setNotice(null);
+        const refusal = languageRefusal(statusRef.current);
         readInput();
+        if (refusal) {
+          dispatch({ type: "failed", message: refusal });
+          return;
+        }
         const lost = () => dispatch({ type: "failed", message: "The microphone stopped. Nothing was sent." });
         starting.current = recorder.current.start(lost).catch((error) => {
           dispatch({ type: "failed", message: microphoneError(error) });
@@ -180,7 +211,7 @@ export function useComposerVoice({ client, hidden, shortcut, field, root, setDra
     };
   }, [sessionId]);
 
-  return { ptt, now, pttRef, dispatch, sentTo, consent, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
+  return { ptt, now, pttRef, dispatch, sentTo, consent, status, setLanguage, notice, dismissNotice: () => setNotice(null), mode: () => input.current.mode };
 }
 
 type TalkKeys = Pick<VoiceInputs, "hidden" | "shortcut" | "root"> & {

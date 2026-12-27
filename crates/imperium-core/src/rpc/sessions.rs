@@ -387,6 +387,9 @@ impl Connection {
             VoiceTarget::NAME => call::<VoiceTarget>(c.params.take(), |params| {
                 Ok(crate::voice_consent::target(&self.state, params.kind))
             }),
+            VoiceStatus::NAME => {
+                call::<VoiceStatus>(c.params.take(), |_| Ok(crate::voice::status(&self.state)))
+            }
             VoiceConsentList::NAME => call::<VoiceConsentList>(c.params.take(), |_| {
                 Ok(VoiceConsentListResult {
                     consents: crate::voice_consent::list(self.state.data_dir()),

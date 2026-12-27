@@ -226,7 +226,12 @@ pub(crate) async fn transcribe(
     state: Arc<DaemonState>,
     params: VoiceTranscribeParams,
 ) -> Result<VoiceTranscribeResult, ErrorObject> {
-    let local = state.settings().voice.transcription == VoiceTranscription::Local;
+    let settings = state.settings();
+    let local = settings.voice.transcription == VoiceTranscription::Local;
+    let language = crate::voice::dictation_language(&settings.voice.language).map(str::to_string);
+    if local {
+        crate::voice::check_language(&settings.voice.local, language.as_deref())?;
+    }
     let media = if local {
         None
     } else {
@@ -285,11 +290,11 @@ pub(crate) async fn transcribe(
                 VoiceKind::Audio,
             )?;
             media
-                .transcribe_bytes(&http, audio, name)
+                .transcribe_bytes(&http, audio, name, language.as_deref())
                 .await
                 .map_err(|error| ErrorObject::new(codes::INTERNAL_ERROR, error.to_string()))?
         }
-        None => crate::voice::transcribe(&state, audio, name).await?,
+        None => crate::voice::transcribe(&state, audio, name, language.as_deref()).await?,
     };
     Ok(VoiceTranscribeResult {
         text: text.trim().to_string(),
