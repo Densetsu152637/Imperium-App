@@ -30,7 +30,7 @@ pub(super) fn archive_error(error: crate::state::ArchiveError) -> ErrorObject {
 
 pub(super) fn switch_error(error: SwitchError) -> ErrorObject {
     let code = match &error {
-        SwitchError::Busy => codes::SESSION_BUSY,
+        SwitchError::Busy | SwitchError::HostedSubagent(_) => codes::SESSION_BUSY,
         SwitchError::TooLarge { .. } | SwitchError::NoFit { .. } => codes::CONTEXT_TOO_LARGE,
         SwitchError::UnknownWindow(_) | SwitchError::NoModel => codes::INVALID_PARAMS,
         SwitchError::Unavailable(_) | SwitchError::Summary(_) => codes::MODEL_UNAVAILABLE,

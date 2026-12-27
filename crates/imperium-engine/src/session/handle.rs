@@ -218,10 +218,32 @@ impl Session {
     /// switch is journalled (`model_changed`), so a resumed session keeps it. A session started
     /// without a model takes this one, and messages that waited for it run.
     pub async fn set_model(&self, model: ResolvedModel) -> Result<ContextFit, SwitchError> {
+        self.switch_model(model, false).await
+    }
+
+    /// Like [`set_model`](Self::set_model), but the model switched from first summarises the
+    /// conversation: only for a user who asked for that in this call.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_model`](Self::set_model), or when no summary was written.
+    pub async fn set_model_summarizing(
+        &self,
+        model: ResolvedModel,
+    ) -> Result<ContextFit, SwitchError> {
+        self.switch_model(model, true).await
+    }
+
+    async fn switch_model(
+        &self,
+        model: ResolvedModel,
+        summarize_with_previous: bool,
+    ) -> Result<ContextFit, SwitchError> {
         let (reply, answer) = oneshot::channel();
         self.commands
             .send(Command::SetModel {
                 model: Box::new(model),
+                summarize_with_previous,
                 reply,
             })
             .map_err(|_| SwitchError::Closed)?;
@@ -258,6 +280,14 @@ impl Session {
         &self,
         model: ResolvedModel,
     ) -> Result<oneshot::Receiver<()>, SwitchError> {
+        if let Some(running) = self
+            .shared
+            .0
+            .get()
+            .and_then(|shared| shared.hosted_subagent_in_the_way(&model))
+        {
+            return Err(SwitchError::HostedSubagent(running));
+        }
         let (applied, answer) = oneshot::channel();
         self.controls.set_next_model((model, applied));
         self.commands

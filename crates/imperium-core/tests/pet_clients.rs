@@ -126,6 +126,7 @@ async fn a_phone_and_a_local_client_get_the_same_state_and_the_daemons_clock() {
     let code = daemon.devices().new_code().code;
     let paired: Value = reqwest::Client::new()
         .post(format!("http://{phones}/pair"))
+        .header("Origin", format!("http://{phones}"))
         .json(&json!({"code": code, "name": "Phone"}))
         .send()
         .await

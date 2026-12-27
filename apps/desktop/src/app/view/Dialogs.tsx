@@ -5,7 +5,7 @@ import { useEffect } from "react";
 
 import { sessionTitle } from "@imperium/client";
 
-import { isAttachedDaemon, userCaller } from "../../daemon/userCall";
+import { isAttachedDaemon, userCaller, wideningCaller } from "../../daemon/userCall";
 import { environmentById } from "../../environments/byId";
 import { EnvironmentWindow } from "../../environments/EnvironmentWindow";
 import { ModelBrowser } from "../../models/browser/ModelBrowser";
@@ -16,6 +16,7 @@ import { MoveSessionDialog } from "../../panels/MoveSessionDialog";
 import { projectOf, sortEnvironments } from "../../panels/NavigationPanels";
 import { MergeDialog } from "../../sessions/MergeDialog";
 import { focusRow, moveTargets } from "../../sessions/moveSession";
+import { ForkDialog, ImportDialog, ShareDialog } from "../../sessions/SharingDialog";
 import { FirstUseTips } from "../../tour/FirstUseTips";
 import { Tour } from "../../tour/Tour";
 import { daemonKey } from "../../shared/ConnectionBanner";
@@ -44,6 +45,30 @@ function MoveDialog({ app }: DialogsProps) {
       }}
       onGone={() => { if (isAttachedDaemon(moving.client)) focusRow(sessionId); }}
       onClose={() => setMoving((now) => now === moving ? null : now)}
+    />
+  );
+}
+
+/** The share, import or fork dialog, while one is asked for on the connected daemon. */
+function SharingDialogs({ app }: DialogsProps) {
+  const { client, store, envs, overlays } = app.state;
+  const { sharing, setSharing } = overlays;
+  if (!sharing || sharing.client !== client) return null;
+  const session = store.sessions[sharing.sessionId];
+  const close = () => setSharing(null);
+  const call = <Result,>(method: string, params: unknown) => wideningCaller(sharing.client).call<Result>(method, params);
+  if (sharing.kind === "import") return <ImportDialog call={call} onClose={close} />;
+  if (!session) return null;
+  if (sharing.kind === "share") {
+    return <ShareDialog key={sharing.sessionId} title={sessionTitle(session)} sessionId={sharing.sessionId} call={call} onClose={close} />;
+  }
+  return (
+    <ForkDialog
+      key={sharing.sessionId}
+      title={sessionTitle(session)}
+      environments={sortEnvironments(envs.environments)}
+      onFork={(environmentId) => app.actions.forkImported(sharing.sessionId, environmentId)}
+      onClose={close}
     />
   );
 }
@@ -78,6 +103,7 @@ export function SessionDialogs({ app }: DialogsProps) {
       {!touring && !isDetached && client && <FirstUseTips settings={settings} changeSettings={changeSettings} />}
       {touring && <Tour hold={approvalsWaiting && tourAuto} onEnd={endTour} />}
       <MoveDialog app={app} />
+      <SharingDialogs app={app} />
       {state.client && state.client.daemon?.server !== true && deleting && sessions[deleting] && (
         <DeleteSessionDialog
           key={deleting}

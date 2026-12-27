@@ -3,6 +3,9 @@
 
 import { useState } from "react";
 
+import type { DaemonClient } from "@imperium/client";
+
+import type { SharingKind } from "../sessions/sharing";
 import type { MoveAsk } from "../sessions/moveSession";
 import type { AppSettings } from "../settings/settings";
 import { useWindows } from "../shared/useWindows";
@@ -16,6 +19,8 @@ export function useOverlays(isDetached: boolean, shortcuts: AppSettings["shortcu
   const [deleting, setDeleting] = useState<string | null>(null);
   // The session a move to another project is being asked about.
   const [moving, setMoving] = useState<MoveAsk | null>(null);
+  // The share, import or fork dialog a session's menu asked for.
+  const [sharing, setSharing] = useState<{ client: DaemonClient; sessionId: string; kind: SharingKind } | null>(null);
   const windows = useWindows(isDetached, shortcuts);
   // The Imperium Cloud model picker (opened from the Models panel).
   const [cloudPicker, setCloudPicker] = useState(false);
@@ -34,6 +39,8 @@ export function useOverlays(isDetached: boolean, shortcuts: AppSettings["shortcu
     setDeleting,
     moving,
     setMoving,
+    sharing,
+    setSharing,
     cloudPicker,
     setCloudPicker,
     showModelBrowser,
