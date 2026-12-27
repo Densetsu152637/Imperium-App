@@ -1692,6 +1692,28 @@ fn history_after<T>(mut history: Vec<T>, after: Option<u64>) -> Vec<T> {
     history
 }
 
+/// The folder `add_directory` names: an existing folder by absolute path (`~` allowed), never a
+/// whole disk.
+fn added_folder(directory: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let text = directory
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or("add_directory needs directory")?;
+    let path = std::path::PathBuf::from(imperium_policy::permissions::expand_home(text));
+    if !path.is_absolute() {
+        return Err("the folder needs an absolute path".into());
+    }
+    let folder = path
+        .canonicalize()
+        .ok()
+        .filter(|folder| folder.is_dir())
+        .ok_or("there is no folder at that path")?;
+    if folder.parent().is_none() {
+        return Err("a whole disk cannot be added".into());
+    }
+    Ok(folder)
+}
+
 #[cfg(test)]
 mod history_after_tests {
     use super::history_after;
@@ -1752,28 +1774,6 @@ mod suite_tests {
             assert_eq!(refused.code, codes::INVALID_PARAMS, "{name}");
         }
     }
-}
-
-/// The folder `add_directory` names: an existing folder by absolute path (`~` allowed), never a
-/// whole disk.
-fn added_folder(directory: Option<&str>) -> Result<std::path::PathBuf, String> {
-    let text = directory
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .ok_or("add_directory needs directory")?;
-    let path = std::path::PathBuf::from(imperium_policy::permissions::expand_home(text));
-    if !path.is_absolute() {
-        return Err("the folder needs an absolute path".into());
-    }
-    let folder = path
-        .canonicalize()
-        .ok()
-        .filter(|folder| folder.is_dir())
-        .ok_or("there is no folder at that path")?;
-    if folder.parent().is_none() {
-        return Err("a whole disk cannot be added".into());
-    }
-    Ok(folder)
 }
 
 #[cfg(test)]
