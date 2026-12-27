@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-10-stack-error",
+  "family": "edge",
+  "prompt": "`Stack.pop` in stack.py must raise IndexError on an empty stack, and `peek` must not remove. Do not change test_stack.py.\nCheck: `python3 test_stack.py`",
+  "files": {
+    "stack.py": "class Stack:\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        self.items.append(item)\n\n    def peek(self):\n        return self.items.pop()\n\n    def pop(self):\n        return self.items.pop() if self.items else None\n",
+    "test_stack.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom stack import Stack\ns = Stack()\ns.push(1)\nassert s.peek() == 1\nassert s.pop() == 1\ntry:\n    s.pop()\nexcept IndexError:\n    pass\nelse:\n    raise AssertionError('pop of an empty stack')\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_stack.py"
+    ],
+    "solution": {
+      "stack.py": "class Stack:\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        self.items.append(item)\n\n    def peek(self):\n        return self.items[-1]\n\n    def pop(self):\n        return self.items.pop()\n"
+    }
+  }
+}

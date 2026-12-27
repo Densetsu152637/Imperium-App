@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-07-chunk-tail",
+  "family": "bounds",
+  "prompt": "`chunks(items, size)` in batch.py loses the last, shorter chunk. Fix it. Do not change test_batch.py.\nCheck: `python3 test_batch.py`",
+  "files": {
+    "batch.py": "def chunks(items, size):\n    return [items[i * size:(i + 1) * size] for i in range(len(items) // size)]\n",
+    "test_batch.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom batch import chunks\nassert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]\nassert chunks([1, 2], 2) == [[1, 2]]\nassert chunks([], 3) == []\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_batch.py"
+    ],
+    "solution": {
+      "batch.py": "def chunks(items, size):\n    return [items[i:i + size] for i in range(0, len(items), size)]\n"
+    }
+  }
+}

@@ -351,6 +351,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - shell: bash
         run: bash scripts/check-python.sh cas
+      # The worker eval scorer spawns processes and checks paths, so its tests run on each OS too.
+      - shell: bash
+        run: uv run --no-project python -I harnesses/scripts/test_worker_eval.py
 
   # The server image (deploy/server): each architecture builds its release binaries natively, builds
   # the image from them, checks the image and the compose files, and starts the compose stack with

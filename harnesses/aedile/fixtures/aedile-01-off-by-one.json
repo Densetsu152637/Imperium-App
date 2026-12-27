@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-01-off-by-one",
+  "family": "bounds",
+  "prompt": "`total_to(n)` in totals.py must add the integers from 1 to n, n included. Do not change test_totals.py.\nCheck: `python3 test_totals.py`",
+  "files": {
+    "totals.py": "def total_to(n):\n    return sum(range(1, n))\n",
+    "test_totals.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom totals import total_to\nassert total_to(4) == 10\nassert total_to(0) == 0\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_totals.py"
+    ],
+    "solution": {
+      "totals.py": "def total_to(n):\n    return sum(range(1, n + 1))\n"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-02-empty-mean",
+  "family": "edge",
+  "prompt": "`mean(values)` in stats.py must return 0.0 for an empty list. Do not change test_stats.py.\nCheck: `python3 test_stats.py`",
+  "files": {
+    "stats.py": "def mean(values):\n    return sum(values) / len(values)\n",
+    "test_stats.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom stats import mean\nassert mean([2, 4]) == 3\nassert mean([]) == 0.0\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_stats.py"
+    ],
+    "solution": {
+      "stats.py": "def mean(values):\n    return sum(values) / len(values) if values else 0.0\n"
+    }
+  }
+}

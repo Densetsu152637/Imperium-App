@@ -29,3 +29,7 @@ A call costs (prompt - cached) at the input price plus cached at the cached pric
 - Recorded, not scored: whether the report starts `Status: ready` (a numeric reply the harness marks `partial` is still scored on its number, and the share marked partial is reported), and its `Spent:` line.
 
 Report the pass rate overall and per family; `unanswerable` and the `audit` family are the ones that separate an invented figure from a computed one.
+
+## The scorer
+
+`harnesses/scripts/worker_eval.py quaestor -- <model flags>` implements this file (`python3 -I`; `--imperium <path>` picks the executable).

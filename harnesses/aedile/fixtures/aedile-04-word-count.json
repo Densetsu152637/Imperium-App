@@ -1,0 +1,21 @@
+{
+  "set": "aedile-fix",
+  "version": 1,
+  "id": "aedile-04-word-count",
+  "family": "parsing",
+  "prompt": "`count_words(text)` in words.py must count words separated by any run of whitespace. Do not change test_words.py.\nCheck: `python3 test_words.py`",
+  "files": {
+    "words.py": "def count_words(text):\n    return len(text.split(' '))\n",
+    "test_words.py": "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom words import count_words\nassert count_words('a b') == 2\nassert count_words('  a \\n b\\tc ') == 3\nassert count_words('') == 0\nprint('OK')\n"
+  },
+  "permission_mode": "accept_edits",
+  "requires": [],
+  "expect": {
+    "files_unchanged": [
+      "test_words.py"
+    ],
+    "solution": {
+      "words.py": "def count_words(text):\n    return len(text.split())\n"
+    }
+  }
+}
