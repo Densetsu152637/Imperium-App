@@ -140,6 +140,17 @@ train's own pull request. Manual bundle runs remain available.
 
 This repository's release trains hold up to 64 pull requests.
 
+**What merges an ordinary node pull request.** Either of two kinds of evidence, on the exact head
+being merged: green fast checks (`CI gate (release train)`), or, under `merge_evidence:
+local-proof`, a verified local-proof receipt plus a converged critic. The maintainer merging checks
+the receipt; no workflow does. The setting and its full conditions are in Doctrine's merge evidence
+rule (`policy/imperium-doctrine/skills/git-publication/SKILL.md`), and `hosted-ci` requires the
+hosted gate. A check that has already failed on that head blocks the merge under either. A failure
+reported after the merge is fixed forward or reverted on the train.
+
+Security pull requests and a train's own pull request are not covered: they wait for their hosted
+gates on the exact head.
+
 One test run is the exception: **the protocol check**. A node pull request that changes Rust code
 (`.rs` files, Cargo manifests and lockfile, the toolchain file, `.cargo/`), the generated protocol
 types (`packages/protocol`), the protocol crate's files or `scripts/check-rust.sh` also runs
