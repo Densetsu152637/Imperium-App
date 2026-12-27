@@ -328,7 +328,7 @@ pub struct DaemonState {
     /// ([`crate::voice`]).
     speech: std::sync::Mutex<crate::voice::SpeechSlot>,
     pub(crate) media_sidecar: OnceLock<Arc<imperium_local::media_sidecar::MediaSidecar>>,
-    pub(crate) media_setup_lock: tokio::sync::Mutex<()>,
+    pub(crate) media_setup_lock: Arc<tokio::sync::Mutex<()>>,
     /// The speech downloads under way: a model's `<repo>/<file>`, or the server.
     pub(crate) speech_downloads: std::sync::Mutex<std::collections::HashSet<String>>,
     /// One scheduled media job at a time.

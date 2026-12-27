@@ -140,6 +140,19 @@ impl SetupHook for SetupConsent {
     }
 }
 
+/// Runs blocking `work` with the turn: a caller that stops waiting does not stop the work, so
+/// the turn goes with it.
+async fn holding<T: Send + 'static>(
+    turn: tokio::sync::OwnedMutexGuard<()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    })
+    .await
+}
+
 /// Speech files a crash left behind.
 fn remove_leftovers(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -188,13 +201,13 @@ impl DaemonState {
 
     /// Sets the sidecar up, one setup at a time.
     pub(crate) async fn run_media_setup(&self) -> Result<(), String> {
-        let _one = self.media_setup_lock.lock().await;
+        let one = Arc::clone(&self.media_setup_lock).lock_owned().await;
         let data_dir = self.data_dir().to_path_buf();
         if is_ready(&data_dir) {
             return Ok(());
         }
         let extra = self.media_torch_extra();
-        tokio::task::spawn_blocking(move || setup(&data_dir, extra))
+        holding(one, move || setup(&data_dir, extra))
             .await
             .map_err(|error| error.to_string())?
     }
@@ -226,6 +239,23 @@ mod tests {
     use imperium_media::Media;
     use serde_json::Value;
     use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn a_caller_that_stops_waiting_leaves_the_turn_with_the_setup() {
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let (finish, wait) = std::sync::mpsc::channel::<()>();
+        let work = holding(lock.clone().lock_owned().await, move || {
+            let _ = wait.recv();
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), work)
+                .await
+                .is_err()
+        );
+        assert!(lock.try_lock().is_err(), "the setup still runs");
+        finish.send(()).unwrap();
+        drop(lock.lock().await);
+    }
 
     #[derive(Debug)]
     struct Fake;
