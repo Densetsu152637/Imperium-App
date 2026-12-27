@@ -1493,3 +1493,125 @@ async fn do_not_disturb_holds_a_due_run_until_the_user_runs_it_now() {
     let run = run_as(&mut app, &id, ENDED, 30).await;
     assert_eq!(run["status"], "completed", "{run}");
 }
+
+/// A started persistent agent that is then stopped, and a task for it that has run and waits.
+async fn held_for_a_stopped_agent(
+    daemon: &Arc<DaemonState>,
+    app: &mut Connection,
+    home: &tempfile::TempDir,
+) -> Arc<imperium_engine::Session> {
+    let env = environment(daemon, home, "Work", false);
+    let agent = call(
+        app,
+        "environments.agent_create",
+        json!({"environment_id": env.id, "name": "Planner", "role": "Plans."}),
+    )
+    .unwrap();
+    let agent = agent["id"].as_str().unwrap().to_string();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while daemon.project_agents().agent(&agent).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the agent starts");
+    let session = daemon.project_agents().agent(&agent).unwrap();
+    session.stop();
+    let task = with(
+        task_in(&env.id),
+        &json!({"to_agent": agent, "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let made = call(app, "schedules.create", json!({"task": task})).unwrap();
+    let id = made["task"]["id"].as_str().unwrap().to_string();
+    call(app, "schedules.run", json!({"id": id})).unwrap();
+    let run = run_as(app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    // The run is recorded after its message is in the queue, or a moment before.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while session.queue(None).unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the message is held in the queue");
+    session
+}
+
+#[tokio::test]
+async fn a_task_for_a_stopped_agent_runs_when_the_agent_is_resumed() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(Vec::new(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let session = held_for_a_stopped_agent(&daemon, &mut app, &home).await;
+    assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+    session.resume_work();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while asked.agent.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the agent is asked the task's prompt");
+}
+
+#[tokio::test]
+async fn pause_all_takes_back_a_message_held_for_a_stopped_agent() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(Vec::new(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let session = held_for_a_stopped_agent(&daemon, &mut app, &home).await;
+    call(&mut app, "schedules.kill_switch", json!({"engaged": true})).unwrap();
+    session.resume_work();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(session.queue(None).unwrap().is_empty());
+    assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn run_now_releases_a_held_run_instead_of_starting_a_second() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, _asked) = watched_model(Vec::new(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let id = nightly_task(&daemon, &mut app, &home, &json!({"overlap": "allow"}));
+    drop(app);
+    drop(daemon);
+    slept(&home, &id, 1);
+
+    let quiet = format!("{NO_LEDGER}\ndnd = true");
+    let daemon = watched_daemon(&home, &model, &quiet);
+    let mut app = user(&daemon);
+    run_as(&mut app, &id, &["deferred"], 20).await;
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    let run = run_as(&mut app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(runs_of(&mut app, &id).len(), 1);
+}
+
+#[tokio::test]
+async fn a_worktree_task_does_not_run_once_worktrees_are_switched_off() {
+    let home = tempfile::tempdir().unwrap();
+    let (model, asked) = watched_model(writes_a_file(), None).await;
+    let daemon = watched_daemon(&home, &model, NO_LEDGER);
+    let mut app = user(&daemon);
+    let env = environment(&daemon, &home, "app", true);
+    let task = with(
+        task_in(&env.id),
+        &json!({"permission": "accept_edits", "worktree": {"enabled": true},
+            "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let made = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+    let id = made["task"]["id"].as_str().unwrap().to_string();
+    drop(app);
+    drop(daemon);
+
+    let off = format!("{NO_LEDGER}\n[worktrees]\nmode = \"off\"");
+    let daemon = watched_daemon(&home, &model, &off);
+    let mut app = user(&daemon);
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+    let run = run_as(&mut app, &id, ENDED, 30).await;
+    assert_eq!(run["status"], "skipped", "{run}");
+    assert_eq!(asked.agent.load(Ordering::SeqCst), 0);
+}
