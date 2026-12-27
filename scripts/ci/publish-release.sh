@@ -4,6 +4,7 @@ set -euo pipefail
 
 tag="$1" prerelease="$2"
 bash scripts/ci/updater-manifest.sh "${tag#v}" "$tag"
+bash scripts/ci/cli-manifest.sh "${tag#v}" "$tag"
 (cd dist && sha256sum -- * > SHA256SUMS)
 
 flags=(--title "$tag (main)" --generate-notes --verify-tag)

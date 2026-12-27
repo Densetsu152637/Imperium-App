@@ -54,13 +54,16 @@ if [ "${#bundles[@]}" = 0 ]; then
 fi
 mkdir -p "$work/own"
 bash "$here/updater-manifest.sh" "$version" "$tag" "$work/own/feed-$os.json"
+bash "$here/cli-manifest.sh" "$version" "$tag" "$work/own/cli-$os.json"
 (cd dist && sha256sum -- *) > "$work/own/SHA256SUMS-$os"
 parts=("$work/own/SHA256SUMS-$os")
 if [ -e "$work/own/feed-$os.json" ]; then parts+=("$work/own/feed-$os.json"); fi
+if [ -e "$work/own/cli-$os.json" ]; then parts+=("$work/own/cli-$os.json"); fi
 # The shared files from this OS's parts alone, for a release this job creates.
 bash "$here/experimental-merge.sh" "$work/own" "$sha"
 shared=("$work/own/out/SHA256SUMS")
 if [ -e "$work/own/out/latest.json" ]; then shared+=("$work/own/out/latest.json"); fi
+if [ -e "$work/own/out/cli.json" ]; then shared+=("$work/own/out/cli.json"); fi
 
 retry() {
   local attempts="$1" n=1
@@ -186,7 +189,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
   xgh_assets "$release" > "$work/assets"
   names=()
   while read -r name; do
-    case "$name" in feed-*.json | SHA256SUMS-*) names+=("$name") ;; esac
+    case "$name" in feed-*.json | cli-*.json | SHA256SUMS-*) names+=("$name") ;; esac
   done < "$work/assets"
   if [ "${#names[@]}" -gt 0 ]; then
     xgh_download "$release" "$work/parts" "${names[@]}" || exit 1
@@ -194,7 +197,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
   bash "$here/experimental-merge.sh" "$work/parts" "$sha" "$work/assets"
   expected="$work/parts/out"
 
-  for name in latest.json SHA256SUMS; do
+  for name in latest.json cli.json SHA256SUMS; do
     if grep -qx "$name" "$work/assets"; then
       xgh_download "$release" "$work/current" "$name" || true
     fi
@@ -203,7 +206,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
   xgh_body_get "$release" | tr -d '\r' > "$work/current/notes.md"
 
   matches=true
-  for name in latest.json SHA256SUMS; do
+  for name in latest.json cli.json SHA256SUMS; do
     if [ -e "$expected/$name" ]; then
       cmp -s "$expected/$name" "$work/current/$name" || matches=false
     fi
@@ -219,6 +222,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
   echo "Updating the shared files of $tag (attempt $attempt)"
   files=("$expected/SHA256SUMS")
   if [ -e "$expected/latest.json" ]; then files+=("$expected/latest.json"); fi
+  if [ -e "$expected/cli.json" ]; then files+=("$expected/cli.json"); fi
   retry 3 xgh_upload "$release" "${files[@]}" || true
   retry 3 xgh_body_set "$release" "$expected/notes.md" || true
   # Let a publisher writing at the same time finish before reading back.

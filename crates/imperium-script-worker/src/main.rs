@@ -12,6 +12,11 @@ use imperium_script_worker::{
 static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 fn main() -> ExitCode {
+    // `imperium update` checks that every shipped program reports one version.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("imperium-script {}", env!("IMPERIUM_BUILD_VERSION_STRING"));
+        return ExitCode::SUCCESS;
+    }
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(err) => {

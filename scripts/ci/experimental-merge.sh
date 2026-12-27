@@ -21,6 +21,7 @@ mkdir -p "$out"
 
 shopt -s nullglob
 feeds=("$dir"/feed-*.json)
+clis=("$dir"/cli-*.json)
 sums=("$dir"/SHA256SUMS-*)
 
 uploaded='null'
@@ -36,6 +37,20 @@ if [ "${#feeds[@]}" -gt 0 ]; then
              (.value.url | split("/") | last) as $file | $uploaded | index($file))) end)}
   ' "${feeds[@]}" > "$out/latest.json"
   if [ "$(jq '.platforms | length' "$out/latest.json")" = 0 ]; then rm "$out/latest.json"; fi
+fi
+
+# The CLI update manifest, the same way: only archives already uploaded.
+if [ "${#clis[@]}" -gt 0 ]; then
+  jq -s -S --argjson uploaded "$uploaded" '
+    if (map(.version) | unique | length) != 1 then
+      error("CLI manifest parts disagree on the version: \(map(.version) | unique | join(", "))")
+    else . end
+    | {version: .[0].version,
+       platforms: (map(.platforms) | add
+         | if $uploaded == null then . else with_entries(select(
+             (.value.url | split("/") | last) as $file | $uploaded | index($file))) end)}
+  ' "${clis[@]}" > "$out/cli.json"
+  if [ "$(jq '.platforms | length' "$out/cli.json")" = 0 ]; then rm "$out/cli.json"; fi
 fi
 
 : > "$out/SHA256SUMS"

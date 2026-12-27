@@ -30,4 +30,9 @@ cp LICENSE README.md "$stage/"
 cp -R policy pets "$stage/"
 
 tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
+# `imperium update` takes only a signed archive; the key is the desktop updater's. A build without
+# it (CI on a pull request) leaves the archive unsigned, and no update manifest names it.
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  (cd apps/desktop && npm run tauri -- signer sign "../../dist/$name.tar.gz")
+fi
 rm -rf dist/stage
