@@ -31,10 +31,6 @@
     "count": 1,
     "stage": "UIX/6"
   },
-  "apps/desktop/src/models/ModelConfigDialog.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
   "apps/desktop/src/models/browser/BrowserPanes.tsx": {
     "count": 1,
     "stage": "UIX/6"
@@ -111,12 +107,8 @@
     "count": 2,
     "stage": "UIX/6"
   },
-  "apps/desktop/src/panels/EnvironmentAgents.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
   "apps/desktop/src/panels/agents/AgentList.tsx": {
-    "count": 3,
+    "count": 2,
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/DangerSection.tsx": {
@@ -132,10 +124,6 @@
     "stage": "UIX/6"
   },
   "apps/desktop/src/environments/window/MemorySection.tsx": {
-    "count": 1,
-    "stage": "UIX/6"
-  },
-  "apps/desktop/src/environments/window/WindowChrome.tsx": {
     "count": 1,
     "stage": "UIX/6"
   }

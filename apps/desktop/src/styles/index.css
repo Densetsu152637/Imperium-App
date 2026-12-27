@@ -1,7 +1,6 @@
 /* The desktop stylesheet: one file per surface, imported in cascade order. Rules that compete at the
    same specificity are decided by this order, so keep it: glass.css comes after every surface it tints, and
-   forced-colors.css last. models/modelConfig.css is imported by its
-   dialog and loads before all of these. */
+   forced-colors.css last. */
 
 @import "@fontsource-variable/inter/index.css";
 @import "@imperium/ui/styles/tokens.css";

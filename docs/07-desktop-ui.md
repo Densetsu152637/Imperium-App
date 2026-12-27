@@ -3157,3 +3157,5 @@ Resources panel's loaded models, the session list's hover, the context breakdown
 the Agents panel and task lines, and notices such as *Switched model from … to …*. The real id or
 spec is the secondary text or hover. Ids and specs sent to the daemon and stored in settings are
 unchanged. A notice already shown keeps the name it was written with.
+
+Save rule (environment window and model configuration): Save and Cancel; unsaved changes ask before being discarded; Ctrl+S (Cmd+S) saves and stays (a new environment closes once created); a disabled Save shows its reason beside it. There is no Apply button.

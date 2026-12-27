@@ -12,6 +12,7 @@
 // model chosen: the titlebar's Local models button opens it so.
 // The state, selection, edits and saving are hooks in config/configState.ts and config/configSave.ts.
 
+import { useState } from "react";
 import type { ReactNode } from "react";
 import type { LocalModelListResult } from "@imperium/protocol";
 import { Dialog } from "../components/Dialog";
@@ -19,15 +20,15 @@ import { Notice } from "@imperium/ui";
 import { Select } from "../components/Select";
 import type { DaemonClient } from "@imperium/client";
 import { useSettings } from "../settings/settings";
-import "./modelConfig.css";
 import { ConfigBody } from "./config/ConfigBody";
 import { useSave } from "./config/configSave";
+import { closeAction } from "../environments/environmentSections";
 import { useAvailability, useConfigState, useEdits, usePreview, useSelection, type ModelDialogTarget } from "./config/configState";
 import { ModelNav } from "./config/ModelNav";
 
 export type { ModelDialogTarget } from "./config/configState";
 
-/** The footer: where it was saved, the Saved note, and Close or Cancel, Apply and Save. */
+/** The footer: where it was saved, the Saved note, why Save is off, and Cancel and Save. */
 function ConfigFooter({
   file,
   showFile,
@@ -45,8 +46,9 @@ function ConfigFooter({
   disabled: boolean;
   saving: boolean;
   onClose: () => void;
-  onSave: (close: boolean) => void;
+  onSave: () => void;
 }) {
+  const blocked = disabled ? "The configuration has not loaded." : !dirty ? "No changes to save." : null;
   return (
     <>
       {showFile && <span className="muted">saved to {file}</span>}
@@ -55,11 +57,9 @@ function ConfigFooter({
           Saved
         </span>
       )}
-      <button onClick={onClose}>{applied || !dirty ? "Close" : "Cancel"}</button>
-      <button onClick={() => onSave(false)} disabled={saving || disabled || !dirty} title="Save without closing (Ctrl+S)">
-        Apply
-      </button>
-      <button className="primary" onClick={() => onSave(true)} disabled={saving || disabled || !dirty}>
+      {blocked && !saving && <span className="muted">{blocked}</span>}
+      <button onClick={onClose}>Cancel</button>
+      <button className="primary" onClick={onSave} disabled={saving || blocked !== null}>
         {saving ? "Saving…" : "Save"}
       </button>
     </>
@@ -120,6 +120,15 @@ export function ModelConfigDialog({
   const { config, error, newDefault, applied, saving } = s;
   const { selected, overview, selectedAlias, selectedLocal } = { ...s, ...sel };
 
+  const [discarding, setDiscarding] = useState(false);
+  /** Cancel, the close button, the scrim and Esc: unsaved changes ask first. */
+  const requestClose = (fromKey = false) => {
+    const action = closeAction(edits.dirty, discarding, fromKey);
+    if (action === "confirm") setDiscarding(true);
+    else if (action === "dismiss") setDiscarding(false);
+    else onClose();
+  };
+
   /** After the Local models page changed something (a rescan, a removal, a switch): both listings again. */
   const localChanged = () => {
     onRefreshLocal();
@@ -141,14 +150,46 @@ export function ModelConfigDialog({
           dirty={edits.dirty}
           disabled={!config}
           saving={saving}
-          onClose={onClose}
-          onSave={(close) => void save(close)}
+          onClose={() => requestClose()}
+          onSave={() => void save(true)}
         />
       }
-      notice={error ? <Notice tone="danger">{error}</Notice> : undefined}
-      onClose={onClose}
+      notice={
+        error || discarding ? (
+          <>
+            {error && <Notice tone="danger">{error}</Notice>}
+            {discarding && (
+              <div role="alertdialog" aria-label="Discard changes?">
+                <Notice
+                  tone="warn"
+                  title="Discard changes?"
+                  action={
+                    <span className="environment-notice-actions">
+                      <button type="button" onClick={() => setDiscarding(false)} autoFocus>
+                        Keep editing
+                      </button>
+                      <button type="button" className="danger" onClick={onClose}>
+                        Discard
+                      </button>
+                    </span>
+                  }
+                >
+                  Unsaved changes to the model configuration will be lost.
+                </Notice>
+              </div>
+            )}
+          </>
+        ) : undefined
+      }
+      onClose={() => requestClose()}
       onKeyDown={(event) => {
-        // Ctrl+S (Cmd+S on macOS) applies without closing.
+        // Esc asks first with unsaved changes; while asking, it keeps editing.
+        if (event.key === "Escape" && !event.defaultPrevented && (edits.dirty || discarding)) {
+          event.preventDefault();
+          if (!event.repeat) requestClose(true);
+          return;
+        }
+        // Ctrl+S (Cmd+S on macOS) saves and stays.
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "s") {
           event.preventDefault();
           if (edits.dirty) void save(false);

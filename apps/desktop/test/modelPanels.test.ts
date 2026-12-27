@@ -32,7 +32,7 @@ const SOURCES = [
   "panels/ModelsPanel.tsx",
 ];
 
-const STYLES = ["styles/models.css", "models/modelConfig.css", "models/browser/modelBrowser.css"];
+const STYLES = ["styles/models.css", "models/browser/modelBrowser.css"];
 
 test("the model files use the shared Select and shared states, not native selects or bare paragraphs", () => {
   const problems: string[] = [];

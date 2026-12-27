@@ -17,7 +17,8 @@ export interface WindowActions {
   removeFolder: (folder: string) => Promise<void>;
   openWorking: (target: "folder" | "memory") => Promise<void>;
   remove: () => Promise<void>;
-  saveEnvironment: () => void;
+  /** Saves; with `stay`, the window of an existing environment stays open. */
+  saveEnvironment: (stay?: boolean) => void;
   saveNow: () => void;
   /** Esc, the backdrop, the X and Cancel: unsaved edits ask first; asking again discards them. */
   requestClose: (fromKey?: boolean) => void;
@@ -129,7 +130,7 @@ function saveRequest(client: DaemonClient, w: WindowState, chosen: ReturnType<ty
 /** Saving and deleting the environment, and Ctrl+S. */
 function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   const { environment, name, busy, client, agentForm, agentsRef, setSection, setError, nameInput } = w;
-  const save = async () => {
+  const save = async (stay: boolean) => {
     const trimmed = name.trim();
     if (!trimmed) {
       setSection("general");
@@ -146,7 +147,10 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
     const env = await attempt((c) => saveRequest(c, w, chosen, trimmed));
     if (env) {
       props.onSaved(env);
-      props.onClose();
+      // A new environment closes: staying would offer to create it again.
+      if (!stay || !environment) return props.onClose();
+      w.setName(trimmed);
+      w.setInitialChoice(w.choice);
     }
   };
 
@@ -160,15 +164,16 @@ function saveActions(w: WindowState, props: WindowProps, attempt: Attempt) {
   };
 
   /** Saves the environment, when it can be saved now. */
-  const saveEnvironment = () => {
-    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty)) void save();
+  const saveEnvironment = (stay?: boolean) => {
+    // The footer's button passes its click event, which is not `true`.
+    if (!busy && client && name.trim() && !footerSaveBlocked(agentForm.dirty)) void save(stay === true);
   };
 
   /** Ctrl+S: the agent form while it holds changes, else the environment. */
   const saveNow = () => {
     if (busy || !client) return;
     if (saveTarget(agentForm.open, agentForm.dirty) === "agent") agentsRef.current?.save();
-    else saveEnvironment();
+    else saveEnvironment(true);
   };
   return { remove, saveEnvironment, saveNow };
 }
