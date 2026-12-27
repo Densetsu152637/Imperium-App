@@ -61,6 +61,11 @@ const CHANGES: [&str; 16] = [
     "spawn_agent",
     "run_board",
     "write_harness",
+    "harness_knobs",
+    "propose_overlay",
+    "propose_tool",
+    "propose_patch",
+    "candidate_status",
     "run_harness",
     "steer_agent",
     "queue_agent",
@@ -919,9 +924,18 @@ async fn a_programs_own_mode_holds_for_a_scripts_calls() {
 /// a harness start nothing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_frame_with_a_mode_of_its_own_refuses_the_tools_that_run_other_tools() {
-    let tools = CHANGES
-        .into_iter()
-        .filter(|tool| !tool.starts_with("memory_") && *tool != "write_harness");
+    let tools = CHANGES.into_iter().filter(|tool| {
+        !tool.starts_with("memory_")
+            && *tool != "write_harness"
+            && ![
+                "harness_knobs",
+                "propose_overlay",
+                "propose_tool",
+                "propose_patch",
+                "candidate_status",
+            ]
+            .contains(tool)
+    });
     for (mode, frame) in SHARED_MODES {
         let calls = tools.clone().map(|tool| (tool, arguments())).collect();
         let mut case = Case::new(mode, calls);

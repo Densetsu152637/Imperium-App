@@ -66,6 +66,21 @@ pub trait SubagentHarnesses: std::fmt::Debug + Send + Sync {
     fn offered(&self, name: &str) -> Result<Program, String> {
         Err(format!("this session offers no package `{name}`"))
     }
+
+    /// The registry a model may propose candidates against: that of `name` when it is a
+    /// `user:` package that is the session's `selected` one or offered.
+    ///
+    /// # Errors
+    ///
+    /// Why the package takes no candidates.
+    fn candidate_registry(
+        &self,
+        name: &str,
+        selected: Option<&str>,
+    ) -> Result<Box<dyn ::ratio::Registry>, String> {
+        let _ = selected;
+        Err(format!("this session takes no candidates of `{name}`"))
+    }
 }
 
 /// A scope no wider than `parent` in any dimension: each is the meet of `own` and `parent`,

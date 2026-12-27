@@ -1,5 +1,23 @@
 # 03 — Agent engine
 
+### Candidate changes a model proposes
+
+With `ratio.enabled` and `ratio.authored.enabled` on, an agent whose tool set has none of
+`run_command`, `run_background`, `run_script`, `spawn_agent` or the other agent tools is offered
+`harness_knobs`, `propose_overlay`, `propose_tool`, `propose_patch` and `candidate_status`; the
+engine refuses a call from any other agent. Ratio's candidate operations do the checking (a
+patch also has to pass Ratio's built-in canary, which fails closed). Targets are the session's
+selected package and offered `user:` packages, never `std:`.
+
+A candidate is data: no harness name resolves to it, so no session runs it. It is kept per
+environment under `<data>/harness-candidates/` with the model's inputs, the base it was checked
+against and its rationale (untrusted plain text), and checked again when a session first uses the
+tools. At most 16 packages hold unpromoted candidates, a package holds 32 candidates and 64
+evidence records; the least recently used unpromoted ones go first and promoted ones stay. A file
+that cannot be read, or is from another version, is left as it is with a notice. Deleting the
+environment deletes its candidates. `scripts/knob-prompt.mjs` builds the knob-listing prompt and
+reports how many of a model's replies fit the schema.
+
 ## Concepts
 
 | Term        | Meaning                                                                       |

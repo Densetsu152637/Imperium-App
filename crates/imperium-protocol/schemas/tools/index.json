@@ -107,6 +107,26 @@
     {
       "name": "run_harness",
       "status": "available"
+    },
+    {
+      "name": "harness_knobs",
+      "status": "available"
+    },
+    {
+      "name": "propose_overlay",
+      "status": "available"
+    },
+    {
+      "name": "propose_tool",
+      "status": "available"
+    },
+    {
+      "name": "propose_patch",
+      "status": "available"
+    },
+    {
+      "name": "candidate_status",
+      "status": "available"
     }
   ]
 }
