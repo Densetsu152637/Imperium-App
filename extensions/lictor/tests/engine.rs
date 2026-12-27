@@ -50,14 +50,16 @@ struct Answer {
     no: bool,
     stop_during_confirm: Option<Arc<Gate>>,
     asked: Vec<String>,
+    texts: Vec<Option<String>>,
 }
 
 impl Ask for Answer {
     fn consent(&mut self) -> bool {
         !self.no
     }
-    fn confirm(&mut self, class: &str, _: &str, name: &str, _: Option<&str>) -> bool {
+    fn confirm(&mut self, class: &str, _: &str, name: &str, text: Option<&str>) -> bool {
         self.asked.push(format!("{class} {name}"));
+        self.texts.push(text.map(str::to_owned));
         if let Some(gate) = &self.stop_during_confirm {
             gate.stop();
         }
@@ -285,4 +287,28 @@ fn the_controller_and_fixtures_have_no_network_or_file_code() {
             assert!(!source.contains(banned), "{banned}");
         }
     }
+}
+
+#[test]
+fn the_value_to_be_written_reaches_the_confirmation() {
+    let (mut e, _, generation) = ready();
+    let mut ask = Answer {
+        no: true,
+        ..Answer::default()
+    };
+    let write = Proposal {
+        generation,
+        reference: "e0".into(),
+        action: Action::SetValue("pay someone else".into()),
+    };
+    assert_eq!(e.act(&write, &mut ask), Outcome::Refused(Refusal::Denied));
+    assert_eq!(ask.texts.len(), 1);
+    assert!(
+        ask.texts[0]
+            .as_deref()
+            .is_some_and(|text| text.contains("pay someone else")),
+        "{:?}",
+        ask.texts
+    );
+    assert_eq!(effects(&e), 0);
 }

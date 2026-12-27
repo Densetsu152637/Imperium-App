@@ -56,17 +56,18 @@ impl DaemonState {
     /// How a server for `root` would run, or why none may. Only a folder of an open session or
     /// of an environment is a project.
     pub(crate) fn lang_runtime(&self, root: &Path) -> Result<LangRuntime, String> {
-        // A folder that holds the project, or lies in it: what may write there counts.
-        let overlaps = |folder: &Path| {
-            imperium_lsp::inside(folder, root) || imperium_lsp::inside(root, folder)
-        };
         let mut strictest: Option<Sandbox> = None;
         for session in self.sessions() {
             let workspace = session.workspace();
-            if !workspace.roots().into_iter().any(overlaps) {
+            let remote = workspace.runtime().is_some();
+            if !workspace
+                .roots()
+                .into_iter()
+                .any(|folder| writes_project(folder, root, remote))
+            {
                 continue;
             }
-            if workspace.runtime().is_some() {
+            if remote {
                 return Err("a remote or container session is open on this project".into());
             }
             let sandbox = workspace.sandbox().clone();
@@ -101,5 +102,46 @@ impl DaemonState {
         // Windows has no OS sandbox: tier 0, and the status says so.
         let tier = if cfg!(windows) { 0 } else { tier };
         Ok(LangRuntime { tier, sandbox })
+    }
+}
+
+/// Whether a session with `folder` may write in the project `root`: a folder that holds it or
+/// lies in it. A remote or container session names its folders in its own file system, where
+/// holding says nothing, so only the same name counts.
+fn writes_project(folder: &Path, root: &Path, remote: bool) -> bool {
+    let holds = imperium_lsp::inside(folder, root);
+    let held = imperium_lsp::inside(root, folder);
+    if remote { holds && held } else { holds || held }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_folder_counts_only_when_it_is_the_project() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        assert!(writes_project(home.path(), &project, false));
+        assert!(!writes_project(home.path(), &project, true));
+        assert!(writes_project(&project, &project, true));
+    }
+
+    #[tokio::test]
+    async fn a_session_over_a_folder_that_holds_the_project_counts() {
+        let home = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let project = parent.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        assert!(state.lang_runtime(&project).is_err());
+        state
+            .create_session(&parent.path().display().to_string(), None)
+            .unwrap();
+        assert!(state.lang_runtime(&project).is_ok());
     }
 }

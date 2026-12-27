@@ -7,6 +7,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 pub trait ProjectHook: Send + Sync {
     /// A file tool is about to write `path`.
     fn before_write(&self, path: &Path);
+    /// The same for many paths of one change, so that a host reads its records once.
+    fn before_writes(&self, paths: &[PathBuf]) {
+        paths.iter().for_each(|path| self.before_write(path));
+    }
     /// An agent's command is about to run in `root`.
     fn command_started(&self, root: &Path);
     /// That command ended, however it ended.
@@ -32,6 +36,10 @@ fn hooks() -> Vec<Arc<dyn ProjectHook>> {
 
 pub(crate) fn before_write(path: &Path) {
     hooks().iter().for_each(|hook| hook.before_write(path));
+}
+
+pub(crate) fn before_writes(paths: &[PathBuf]) {
+    hooks().iter().for_each(|hook| hook.before_writes(paths));
 }
 
 /// Held while a command runs; dropping it says the command ended.
@@ -115,6 +123,19 @@ mod tests {
         drop(background(std::slice::from_ref(&root)));
         assert_eq!(
             *seen.1.lock().unwrap(),
+            ["started", "ended", "background started", "background ended"]
+        );
+    }
+
+    #[test]
+    fn a_command_over_several_folders_is_told_for_each() {
+        let roots = [PathBuf::from("hook-first"), PathBuf::from("hook-second")];
+        let second = Arc::new(Seen(roots[1].clone(), Mutex::new(Vec::new())));
+        add_project_hook(second.clone());
+        drop(command(&roots));
+        drop(background(&roots));
+        assert_eq!(
+            *second.1.lock().unwrap(),
             ["started", "ended", "background started", "background ended"]
         );
     }

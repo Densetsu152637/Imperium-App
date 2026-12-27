@@ -78,8 +78,28 @@ fn read<T>(data: &Path, root: &Path, work: impl FnOnce(&Project) -> T) -> Result
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static DIGESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Which files a comparison reads again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Read {
+    /// Every one: at a start and at the end of a command, where a forged time must not pass.
+    All,
+    /// Those whose length or modification time moved since they were last read.
+    Touched,
+}
+
+type Seen = BTreeMap<std::path::PathBuf, (u64, std::time::SystemTime, String)>;
+
+static SEEN: Mutex<Seen> = Mutex::new(BTreeMap::new());
+
 /// The SHA-256 of the whole file, read in pieces.
 fn digest(path: &Path) -> String {
+    #[cfg(test)]
+    DIGESTS.set(DIGESTS.get() + 1);
     let mut sha = Sha256::new();
     let hashed = std::fs::File::open(path).and_then(|mut file| {
         let mut buffer = vec![0; 64 * 1024];
@@ -101,17 +121,38 @@ fn digest(path: &Path) -> String {
     }
 }
 
-fn hash(path: &Path) -> String {
+fn hash(path: &Path, read: Read) -> String {
+    let meta = std::fs::metadata(path).ok();
+    let stamp = meta
+        .as_ref()
+        .and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+    if read == Read::Touched
+        && let Some((len, modified)) = stamp
+        && let Some((seen_len, seen_modified, hash)) = SEEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(path)
+        && *seen_len == len
+        && *seen_modified == modified
+    {
+        return hash.clone();
+    }
     // What a server loads from `node_modules` is code: always compared by its bytes.
     let code = path
         .components()
         .any(|part| part.as_os_str() == "node_modules")
         && path.extension().is_some_and(|ext| ext != "json");
-    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    let size = meta.map_or(0, |meta| meta.len());
     if size > MAX_HASHED && !code {
         return format!("size:{size}");
     }
-    digest(path)
+    let hash = digest(path);
+    if let Some((len, modified)) = stamp {
+        SEEN.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), (len, modified, hash.clone()));
+    }
+    hash
 }
 
 fn name(relative: &Path) -> String {
@@ -129,7 +170,7 @@ pub(super) fn runs(data: &Path, root: &Path, relative: &Path) -> bool {
         || (builds(data, root) && exec_files::is_build_source(root, relative))
 }
 
-fn current(data: &Path, root: &Path) -> BTreeMap<String, String> {
+fn current(data: &Path, root: &Path, read: Read) -> BTreeMap<String, String> {
     let sources = if builds(data, root) {
         exec_files::build_sources(root)
     } else {
@@ -138,7 +179,7 @@ fn current(data: &Path, root: &Path) -> BTreeMap<String, String> {
     exec_files::scan(root)
         .iter()
         .chain(&sources)
-        .map(|relative| (name(relative), hash(&root.join(relative))))
+        .map(|relative| (name(relative), hash(&root.join(relative), read)))
         .collect()
 }
 
@@ -174,7 +215,7 @@ pub(super) fn set_build_code(
     let sources: Vec<(String, String)> = if enabled {
         exec_files::build_sources(root)
             .iter()
-            .map(|relative| (name(relative), hash(&root.join(relative))))
+            .map(|relative| (name(relative), hash(&root.join(relative), Read::All)))
             .collect()
     } else {
         Vec::new()
@@ -212,14 +253,14 @@ pub(super) fn start_baseline(data: &Path, root: &Path) -> Result<(), String> {
     if read(data, root, |project| project.baseline.is_some())? {
         return Ok(());
     }
-    let now = current(data, root);
+    let now = current(data, root, Read::All);
     edit(data, root, |project| {
         project.baseline.get_or_insert(now);
     })
 }
 
 /// The build files that differ from the record; empty when there is none, or already paused.
-pub(super) fn changed(data: &Path, root: &Path) -> Result<Vec<String>, String> {
+pub(super) fn changed(data: &Path, root: &Path, read_again: Read) -> Result<Vec<String>, String> {
     let Some(before) = read(data, root, |project| {
         project
             .paused
@@ -230,14 +271,59 @@ pub(super) fn changed(data: &Path, root: &Path) -> Result<Vec<String>, String> {
     else {
         return Ok(Vec::new());
     };
-    let now = current(data, root);
+    let now = current(data, root, read_again);
     let mut changed: BTreeSet<&String> = now
         .iter()
         .filter(|(path, hash)| before.get(*path) != Some(hash))
         .map(|(path, _)| path)
         .collect();
-    changed.extend(before.keys().filter(|path| !now.contains_key(*path)));
-    Ok(changed.into_iter().cloned().collect())
+    let gone: Vec<&String> = before
+        .keys()
+        .filter(|path| !now.contains_key(*path))
+        .collect();
+    let covered = listed_elsewhere(root, &before, &now, &gone);
+    changed.extend(gone.into_iter().filter(|path| !covered.contains(*path)));
+    let changed: Vec<String> = changed.into_iter().cloned().collect();
+    if changed.is_empty() && !covered.is_empty() {
+        // Once: failing to save only means it is worked out again.
+        let _ = edit(data, root, |project| {
+            if let Some(baseline) = &mut project.baseline {
+                baseline.retain(|path, _| !covered.contains(path));
+            }
+        });
+    }
+    Ok(changed)
+}
+
+/// Of `gone`, the files of a linked package that is now listed once, under another of its links.
+/// A record made before that holds it once for every link.
+fn listed_elsewhere(
+    root: &Path,
+    before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, String>,
+    gone: &[&String],
+) -> BTreeSet<String> {
+    let real = |path: &str| {
+        path.split('/')
+            .any(|part| part == "node_modules")
+            .then(|| std::fs::canonicalize(root.join(path)).ok())
+            .flatten()
+    };
+    if gone.is_empty() {
+        return BTreeSet::new();
+    }
+    let listed: BTreeMap<std::path::PathBuf, &String> = now
+        .iter()
+        .filter_map(|(path, hash)| Some((real(path)?, hash)))
+        .collect();
+    gone.iter()
+        .filter(|path| {
+            real(path)
+                .and_then(|real| listed.get(&real))
+                .is_some_and(|hash| before.get(**path) == Some(*hash))
+        })
+        .map(|path| (*path).clone())
+        .collect()
 }
 
 pub(super) fn pause(data: &Path, root: &Path, paused: Paused) -> Result<(), String> {
@@ -248,7 +334,7 @@ pub(super) fn pause(data: &Path, root: &Path, paused: Paused) -> Result<(), Stri
 
 /// The user accepted the project as it is now.
 pub(super) fn resume(data: &Path, root: &Path) -> Result<(), String> {
-    let now = current(data, root);
+    let now = current(data, root, Read::All);
     edit(data, root, |project| {
         project.paused = None;
         project.baseline = Some(now);
@@ -263,7 +349,7 @@ pub(super) fn accept(data: &Path, root: &Path, path: &Path) -> Result<(), String
     if !runs(data, root, relative) || !read(data, root, |project| project.baseline.is_some())? {
         return Ok(());
     }
-    let now = hash(path);
+    let now = hash(path, Read::All);
     edit(data, root, |project| {
         if let Some(baseline) = &mut project.baseline {
             baseline.insert(name(relative), now);
@@ -323,12 +409,12 @@ mod tests {
         let (data, root) = folders("change");
         std::fs::write(root.join("build.rs"), "a").unwrap();
         start_baseline(&data, &root).unwrap();
-        assert!(changed(&data, &root).unwrap().is_empty());
+        assert!(changed(&data, &root, Read::All).unwrap().is_empty());
         std::fs::write(root.join("build.rs"), "b").unwrap();
         accept(&data, &root, &root.join("build.rs")).unwrap();
-        assert!(changed(&data, &root).unwrap().is_empty());
+        assert!(changed(&data, &root, Read::All).unwrap().is_empty());
         std::fs::write(root.join("build.rs"), "c").unwrap();
-        assert_eq!(changed(&data, &root).unwrap(), ["build.rs"]);
+        assert_eq!(changed(&data, &root, Read::All).unwrap(), ["build.rs"]);
         let reason = Paused {
             reason: "changed".into(),
             files: Vec::new(),
@@ -338,7 +424,7 @@ mod tests {
         assert!(paused(&data, &root).unwrap().is_some());
         resume(&data, &root).unwrap();
         assert!(paused(&data, &root).unwrap().is_none());
-        assert!(changed(&data, &root).unwrap().is_empty());
+        assert!(changed(&data, &root, Read::All).unwrap().is_empty());
     }
 
     #[test]
@@ -381,5 +467,47 @@ mod tests {
         assert!(approved(&data, &root, &program));
         std::fs::write(root.join(&program), vec![2_u8; 5 * 1024 * 1024]).unwrap();
         assert!(!approved(&data, &root, &program));
+    }
+
+    #[test]
+    fn a_sweep_between_changes_reads_nothing_again() {
+        let home = tempfile::tempdir().unwrap();
+        let (data, root) = (home.path().join("data"), home.path().join("project"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("build.rs"), "fn main() {}").unwrap();
+        start_baseline(&data, &root).unwrap();
+        let read = DIGESTS.get();
+        for _ in 0..2 {
+            assert!(changed(&data, &root, Read::Touched).unwrap().is_empty());
+        }
+        assert_eq!(DIGESTS.get(), read);
+        std::fs::write(root.join("build.rs"), "fn main() { loop {} }").unwrap();
+        assert_eq!(changed(&data, &root, Read::Touched).unwrap(), ["build.rs"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_that_holds_a_linked_compiler_once_per_link_does_not_pause() {
+        let home = tempfile::tempdir().unwrap();
+        let (data, root) = (home.path().join("data"), home.path().join("project"));
+        let store = root.join(".store/typescript/lib");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("tsserver.js"), "a").unwrap();
+        for package in ["a", "b"] {
+            let modules = root.join(package).join("node_modules");
+            std::fs::create_dir_all(&modules).unwrap();
+            std::os::unix::fs::symlink(root.join(".store/typescript"), modules.join("typescript"))
+                .unwrap();
+        }
+        start_baseline(&data, &root).unwrap();
+        let copy = "b/node_modules/typescript/lib/tsserver.js";
+        edit(&data, &root, |project| {
+            let baseline = project.baseline.as_mut().unwrap();
+            assert!(!baseline.contains_key(copy));
+            let first = baseline["a/node_modules/typescript/lib/tsserver.js"].clone();
+            baseline.insert(copy.to_owned(), first);
+        })
+        .unwrap();
+        assert!(changed(&data, &root, Read::All).unwrap().is_empty());
     }
 }

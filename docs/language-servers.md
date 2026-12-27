@@ -76,8 +76,9 @@ While a background command runs, the build files of the projects it overlaps are
 second and a difference pauses their servers; the servers are not stopped for it. It counts as
 running until every process it left has ended.
 
-Code in a remote runtime and `node_modules` changed by a command (beyond its lock file) are not
-seen as they happen.
+Of `node_modules`, only the lock file, `typescript/lib` and the folders of the plugins that a
+`tsconfig` names are compared: a change a command makes to those plugins' own dependencies, or to
+any other package, is not seen. Neither is code in a remote runtime.
 
 ## The agents' `diagnostics` tool
 

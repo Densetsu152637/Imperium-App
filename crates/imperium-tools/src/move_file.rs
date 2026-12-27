@@ -142,17 +142,19 @@ pub(crate) async fn move_file(
         }
     }
     // Language servers hear of every file that leaves or arrives, before it does.
-    crate::project_hooks::before_write(&from);
-    crate::project_hooks::before_write(&to);
+    let mut touched = vec![from.clone(), to.clone()];
     for entry in move_entries(workspace, source).await?.unwrap_or_default() {
-        crate::project_hooks::before_write(&from.join(&entry));
-        crate::project_hooks::before_write(&to.join(&entry));
+        touched.push(from.join(&entry));
+        touched.push(to.join(&entry));
     }
     let (from, to, shown) = (from, to, source.to_string());
-    tokio::task::spawn_blocking(move || rename_or_copy(&from, &to))
-        .await
-        .map_err(|error| ToolError::Io(format!("{shown}: {error}")))?
-        .map_err(|error| ToolError::Io(format!("{shown}: {error}")))?;
+    tokio::task::spawn_blocking(move || {
+        crate::project_hooks::before_writes(&touched);
+        rename_or_copy(&from, &to)
+    })
+    .await
+    .map_err(|error| ToolError::Io(format!("{shown}: {error}")))?
+    .map_err(|error| ToolError::Io(format!("{shown}: {error}")))?;
     Ok(format!("moved {source} to {destination}"))
 }
 
@@ -351,5 +353,43 @@ mod tests {
         run(&ws, arguments).await.unwrap();
         assert!(!dir.path().join("d").exists());
         assert!(dir.path().join("moved/e.txt").is_file());
+    }
+
+    /// The calls that name a path under `.0`: other tests share the hook list.
+    struct Told(String, std::sync::Mutex<Vec<Vec<PathBuf>>>);
+
+    impl crate::ProjectHook for Told {
+        fn before_write(&self, path: &Path) {
+            self.before_writes(&[path.to_path_buf()]);
+        }
+        fn before_writes(&self, paths: &[PathBuf]) {
+            if paths[0].to_string_lossy().contains(&self.0) {
+                self.1.lock().unwrap().push(paths.to_vec());
+            }
+        }
+        fn command_started(&self, _: &Path) {}
+        fn command_ended(&self, _: &Path) {}
+    }
+
+    #[tokio::test]
+    async fn a_folder_move_tells_the_hooks_every_path_in_one_call() {
+        let (dir, ws) = setup();
+        fs::write(dir.path().join("d/package.json"), "{}").unwrap();
+        let name = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let told = std::sync::Arc::new(Told(name, std::sync::Mutex::default()));
+        crate::add_project_hook(told.clone());
+        run(&ws, r#"{"source":"d","destination":"moved"}"#)
+            .await
+            .unwrap();
+        let calls = told.1.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        for path in ["d/package.json", "moved/package.json", "moved/e.txt"] {
+            assert!(calls[0].iter().any(|told| told.ends_with(path)), "{path}");
+        }
     }
 }

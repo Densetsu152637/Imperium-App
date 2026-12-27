@@ -242,4 +242,45 @@ fn revoking_one_knob_withdraws_the_whole_overlay() {
     assert!(on_evaluated(&paths, None, &both, &evidence(), 1).unwrap());
     revoke(&paths, "user:consul", "width").unwrap();
     assert!(standing(&read(&paths).unwrap(), "s", "user:consul", 2).is_none());
+    // Granted and evaluated again, it is applied again.
+    let width = HarnessRange {
+        package: "user:consul".into(),
+        knob: "width".into(),
+        values: vec!["2".into()],
+        expires_ms: Some(u64::MAX),
+    };
+    grant(&paths, &width, 3).unwrap();
+    assert!(on_evaluated(&paths, None, &both, &evidence(), 4).unwrap());
+    assert!(standing(&read(&paths).unwrap(), "s", "user:consul", 5).is_some());
+}
+
+#[test]
+fn a_promoted_version_is_replaced_only_by_what_keeps_it() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::in_one_folder(home.path());
+    let overlay = |values| {
+        let mut proposal = proposal();
+        proposal.inputs = serde_json::json!({ "values": values });
+        proposal
+    };
+    let mut first = checked(1);
+    first.proposal = overlay(serde_json::json!({ "turns": 3 }));
+    persist(&paths, &first, "m", 0).unwrap();
+    let mut variant = proposal();
+    variant.tool = imperium_engine::ratio::VERIFIER_TOOL.into();
+    variant.inputs = serde_json::json!({ "variant": "requirements" });
+    let store = read(&paths).unwrap();
+    assert!(keeps_active(&paths, &store, &variant).is_err());
+    let other = overlay(serde_json::json!({ "width": 2 }));
+    assert!(keeps_active(&paths, &store, &other).is_err());
+    let both = overlay(serde_json::json!({ "turns": 4, "width": 2 }));
+    assert!(keeps_active(&paths, &store, &both).is_ok());
+
+    let mut chosen = checked(2);
+    chosen.proposal = variant.clone();
+    revert(&paths, "user:consul").unwrap();
+    persist(&paths, &chosen, "m", 1).unwrap();
+    let store = read(&paths).unwrap();
+    assert!(keeps_active(&paths, &store, &variant).is_ok());
+    assert!(keeps_active(&paths, &store, &both).is_err());
 }

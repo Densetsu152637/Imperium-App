@@ -432,22 +432,27 @@ impl Pool {
         self.open_channel_on(peer, right, link, desk, false);
     }
 
+    /// The connection a pairing was made over, kept on the side that sends work. The other side
+    /// answers nothing on it, so it is left for the pool listener once that one is named.
+    fn open_pairing_channel<S: channel::Frames>(
+        self: &Arc<Self>,
+        peer: Peer,
+        right: PoolRight,
+        link: channel::Link<S>,
+    ) {
+        let pairing = right == PoolRight::Uses && !S::OVER_RELAY;
+        self.open_channel_on(peer, right, link, None, pairing);
+    }
+
     fn open_channel_on<S: channel::Frames>(
         self: &Arc<Self>,
         peer: Peer,
         right: PoolRight,
         link: channel::Link<S>,
         desk: Option<Desk>,
-        relayed: bool,
+        pairing: bool,
     ) {
         let number = self.next_number();
-        // Marked before it is listed: it never counts as local, not even for a moment.
-        #[cfg(feature = "pool-relay")]
-        if relayed {
-            self.mark_relayed(number);
-        }
-        #[cfg(not(feature = "pool-relay"))]
-        let _ = relayed;
         let (close, closing) = oneshot::channel();
         // Dropping the earlier one's `close` ends it without a word to the peer.
         drop(self.take_channel(&peer.id, right));
@@ -481,7 +486,12 @@ impl Pool {
                 channel::End::Replaced
             } else {
                 let drop_half = || pool.revoked_by_peer(&peer, right);
-                let news = |news| pool.heard(number, &peer.id, right, news);
+                let news = |news: channel::News| {
+                    let listens = pairing
+                        && matches!(&news, channel::News::Addresses(named) if !named.is_empty());
+                    // The addresses are stored first; ending it as lost reaches them.
+                    pool.heard(number, &peer.id, right, news) && !listens
+                };
                 // Only the side that takes work says where it listens.
                 let listening = || match right {
                     PoolRight::Serves => pool.worker.reachable(),

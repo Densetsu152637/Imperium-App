@@ -507,3 +507,54 @@ async fn it_listens_on_the_local_network_only() {
     );
     assert!(!pool::status(&worker.daemon).unwrap().enabled);
 }
+
+/// Waits until `primary` holds a report of what its one worker has.
+async fn reported(primary: &Computer) {
+    let pool = pool::of(&primary.daemon).unwrap();
+    let limit = Instant::now() + Duration::from_secs(60);
+    while pool
+        .workers()
+        .first()
+        .and_then(|w| w.report.as_ref())
+        .is_none()
+    {
+        assert!(Instant::now() < limit, "no report: {:?}", pool.workers());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_pairing_leads_to_the_listener_that_reports() {
+    for on_first in [false, true] {
+        let (worker, primary) = (Computer::new(), Computer::new());
+        if on_first {
+            worker.turn_on().await;
+        }
+        pair(&worker, &primary).await;
+        if !on_first {
+            worker.turn_on().await;
+        }
+        reported(&primary).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_address_that_is_taken_does_not_keep_worker_mode_off() {
+    let worker = Computer::new();
+    let saved = worker.turn_on().await;
+    worker.turn_off().await;
+    let _holder = loop {
+        // The old listener may take a moment to let go of its port.
+        match std::net::TcpListener::bind(saved) {
+            Ok(holder) => break holder,
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    };
+    let explicit = pool::enable(&worker.daemon, true, Some(saved), Some(true)).await;
+    assert!(explicit.is_err(), "{explicit:?}");
+    let on = pool::enable(&worker.daemon, true, None, Some(true))
+        .await
+        .unwrap();
+    assert!(on.enabled, "{on:?}");
+    assert_ne!(on.addresses[0].parse::<SocketAddr>().unwrap(), saved);
+}
