@@ -1168,6 +1168,17 @@ impl Agent {
     /// answer: the caller asks the user (or, for a stop, nobody). A reply that is not a verdict
     /// is put once more with a short format reminder before it is a failure.
     async fn classify(&self, tool: &str, input: &str) -> Result<Classified, Failure> {
+        let contract = Contract::of(&self.shared.auto_permissions);
+        self.classify_as(contract, tool, input).await
+    }
+
+    /// [`Self::classify`] under the version `contract` is of.
+    async fn classify_as(
+        &self,
+        contract: Contract,
+        tool: &str,
+        input: &str,
+    ) -> Result<Classified, Failure> {
         let settings = &self.shared.auto_permissions;
         let model = self.classifier_model().await?;
         // In `auto` by default, only a model that passed the measurement gives a verdict.
@@ -1185,7 +1196,6 @@ impl Agent {
             )));
         }
         let (users, tasks) = self.classifier_context();
-        let contract = Contract::of(settings);
         let mut request = classifier_request(
             &contract.system,
             &users,

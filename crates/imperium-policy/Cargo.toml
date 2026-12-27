@@ -8,6 +8,7 @@ repository.workspace = true
 description = "What agents may do: permission rules and modes, the safety floor, and agent profiles"
 
 [dependencies]
+url = "2.5.8"
 imperium-api = { version = "0.2.0", path = "../imperium-api" }
 imperium-workflow = { version = "0.2.0", path = "../imperium-workflow" }
 

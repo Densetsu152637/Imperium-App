@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
-use super::log_tail;
+use super::{fetch_guard, log_tail};
 use crate::cdp::{Pipe, PipeSender};
 
 /// Downloads the browser reported and nobody has taken yet; the oldest go first when a page
@@ -57,6 +57,9 @@ struct Shared {
     /// which debugger session, the numeric id, the frame, the world's name and the id that is
     /// never reused.
     contexts: Mutex<Vec<Context>>,
+    /// Who may load what, and where the events that need an answer go (once guarding began).
+    guards: Mutex<fetch_guard::State>,
+    events: Mutex<Option<mpsc::UnboundedSender<Value>>>,
 }
 
 /// An execution context a tab reported.
@@ -112,6 +115,22 @@ impl Conn {
             log_path,
             stop: Mutex::new(Some(stop)),
         })
+    }
+
+    pub(crate) fn guards(&self) -> &Mutex<fetch_guard::State> {
+        &self.shared.guards
+    }
+
+    /// Starts answering pauses and guarding targets; false when that had already begun.
+    pub(crate) fn start_guarding(self: &Arc<Self>) -> bool {
+        let mut events = locked(&self.shared.events);
+        if events.is_some() {
+            return false;
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *events = Some(sender);
+        tokio::spawn(fetch_guard::run(Arc::downgrade(self), receiver));
+        true
     }
 
     pub(crate) fn log_path(&self) -> &Path {
@@ -297,6 +316,7 @@ impl Drop for LiveGuard {
 /// Reads the browser's messages: answers go to their callers, downloads are kept. Ends when the
 /// browser closes the pipe or the connection is dropped.
 async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Receiver<()>) {
+    let sender = pipe.sender();
     loop {
         let frame = tokio::select! {
             frame = pipe.next() => frame,
@@ -309,6 +329,24 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         let Ok(value) = serde_json::from_slice::<Value>(&frame) else {
             continue;
         };
+        let method = value["method"].as_str().unwrap_or_default();
+        if matches!(
+            method,
+            "Fetch.requestPaused" | "Target.attachedToTarget" | "Target.detachedFromTarget"
+        ) {
+            let delivered = locked(&shared.events)
+                .as_ref()
+                .is_some_and(|events| events.send(value.clone()).is_ok());
+            // A pause nothing will answer is failed. Id 0 is no call's, so its answer is let go.
+            if !delivered && method == "Fetch.requestPaused" {
+                let _ = sender.send(&json!({
+                    "id": 0,
+                    "sessionId": value["sessionId"],
+                    "method": "Fetch.failRequest",
+                    "params": fetch_guard::fail(&value["params"]["requestId"]),
+                }));
+            }
+        }
         if let Some(id) = value["id"].as_u64() {
             let waiter = locked(&shared.pending).remove(&id);
             if let Some(waiter) = waiter {
@@ -383,6 +421,7 @@ async fn read_loop(mut pipe: Pipe, shared: Arc<Shared>, mut stopped: oneshot::Re
         }
     }
     shared.closed.store(true, Ordering::SeqCst);
+    drop(locked(&shared.events).take());
     let waiting: Vec<Waiter> = locked(&shared.pending).drain().map(|(_, w)| w).collect();
     for waiter in waiting {
         let _ = waiter.reply.send(Err("the browser closed".into()));

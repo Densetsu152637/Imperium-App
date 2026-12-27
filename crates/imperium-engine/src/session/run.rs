@@ -267,6 +267,7 @@ fn build_shared(
         descriptions: Mutex::new(std::collections::HashMap::new()),
         labels: Mutex::default(),
         attended: config.attended,
+        site_answers: Default::default(),
         // A pre-approved `run_command` is honoured through `pre_approved` (never for a floored
         // call); it is not a session allowance, which no command has.
         allowed_tools: Mutex::new(

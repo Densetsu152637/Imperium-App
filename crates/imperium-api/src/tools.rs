@@ -292,6 +292,34 @@ pub trait Sampler: Send + Sync {
     fn sample<'a>(&'a self, request: SamplingRequest) -> SamplingFuture<'a>;
 }
 
+/// A check made against the live state.
+pub struct LiveCheck {
+    pub check: ToolCheck,
+    pub site: Option<SiteCheck>,
+}
+
+/// The site a call acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteCheck {
+    pub pattern: String,
+    pub verdict: SiteVerdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SiteVerdict {
+    Granted,
+    Ask,
+    Refused(String),
+}
+
+/// A yes to a site question, or a lasting no. A plain no stores nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteAnswer {
+    AllowOnce,
+    Always,
+    Never,
+}
+
 /// A set of tools offered to every agent in a session.
 pub trait ToolProvider: Send + Sync + fmt::Debug {
     /// Where the tools sit among those offered; [`ToolGroup::Builtin`] unless overridden.
@@ -331,6 +359,45 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
     /// still refuse it. For a call that writes outside what a rule can describe (a download).
     fn always_asks(&self, _name: &str) -> bool {
         false
+    }
+
+    /// Whether the call to `name` is governed by per-site grants: no allow rule, session
+    /// allowance or pre-approval answers it, and it is judged on the page it would act on
+    /// ([`check_live`](Self::check_live)). Off unless overridden.
+    fn site_gated(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// [`check`](Self::check), looking at the live state the call would act on (the target
+    /// tab's URL). Called before approval, and again after it: a different site then refuses.
+    fn check_live<'a>(&'a self, name: &'a str, arguments: &'a str) -> ToolFuture<'a, LiveCheck> {
+        let check = self
+            .check(name, arguments)
+            .map(|check| LiveCheck { check, site: None });
+        Box::pin(async move { check })
+    }
+
+    /// Whether sites without a grant load unasked now (full mode): a provider that judges
+    /// requests by itself, while no call asks, needs to know. Refused sites stay refused.
+    fn site_unasked(&self, _unasked: bool) {}
+
+    /// What the classifier reads of a call that writes on a page, which it judges in every
+    /// mode; `None` for any other call. An error is why it cannot be told: the user is asked.
+    fn write_input<'a>(
+        &'a self,
+        _name: &'a str,
+        _arguments: &'a str,
+    ) -> ToolFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The user allowed a site asked about by [`check_live`](Self::check_live), or said never.
+    fn site_answered(&self, _pattern: &str, _answer: SiteAnswer) {}
+
+    /// The calls of a batch, which the engine then judges, asks about and runs one at a time.
+    /// `None` when `name` is not a batch judged that way.
+    fn batch_calls(&self, _name: &str, _arguments: &str) -> Option<Vec<(String, String)>> {
+        None
     }
 
     /// Whether the call to `name` only reads: it changes nothing (in files, services or the

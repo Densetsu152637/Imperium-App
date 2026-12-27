@@ -144,6 +144,8 @@ impl Paths {
             self.data_dir.join("secrets.key"),
             self.data_dir.join("secrets.enc"),
             self.data_dir.join("secrets.lock"),
+            // The sites the user granted the browser tools.
+            self.data_dir.join("browser-sites.json"),
             // The browser's cookies and saved sign-ins.
             self.browser_profile_dir(),
         ]
@@ -173,6 +175,17 @@ pub fn system_machine_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_grants_are_a_daemon_credential() {
+        let paths = Paths::under(Path::new("/opt/imperium"));
+        assert!(
+            paths
+                .daemon_credential_paths()
+                .iter()
+                .any(|path| path.ends_with("browser-sites.json"))
+        );
+    }
 
     #[test]
     fn a_self_contained_home_has_no_machine_folder() {

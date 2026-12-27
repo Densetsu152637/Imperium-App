@@ -26,6 +26,7 @@ use imperium_protocol::permissions::{
     BlockedCall, PermissionRule, PermissionsApproveBlock, PermissionsApproveBlockParams,
     PermissionsBlocks, PermissionsBlocksParams,
 };
+use imperium_protocol::session::BrowserSiteChoice;
 use imperium_protocol::session::{
     AgentEvent, AgentStatus, AgentSummary, Attachment, ContextCategory, ExtensionKind,
     HarnessAuthority, HarnessDecision, KnowledgeCard, KnowledgeStatus, LocalWaitReason, PauseCause,
@@ -253,6 +254,8 @@ enum Asking {
         options: Vec<PermissionOption>,
         /// The rules "always" saves.
         rules: Vec<PermissionRule>,
+        /// The browser site asked about: it has choices of its own.
+        site: Option<imperium_protocol::session::BrowserSiteAsk>,
     },
     /// An `ask_user` batch, answered one question per line.
     Questions {
@@ -328,11 +331,19 @@ impl Chat {
                 summary,
                 options,
                 rules,
+                site,
                 ..
             }) => {
+                let choices = match site {
+                    Some(_) => SITE_CHOICES.to_string(),
+                    None => permission_choices(options, rules),
+                };
                 print!(
                     "{}",
-                    permission_prompt(summary, &permission_choices(options, rules))
+                    match site {
+                        Some(_) => format!("\nAllow: {summary}? {choices}: "),
+                        None => permission_prompt(summary, &choices),
+                    }
                 );
             }
             Some(Asking::Questions {
@@ -390,10 +401,17 @@ impl Chat {
                 request_id,
                 options,
                 rules,
+                site,
                 ..
             }) => {
                 let request_id = *request_id;
-                let decision = permission_answer(&line, options, rules);
+                let (decision, site_choice) = match site {
+                    Some(_) => {
+                        let (decision, choice) = site_answer(&line);
+                        (decision, Some(choice))
+                    }
+                    None => (permission_answer(&line, options, rules), None),
+                };
                 self.asking.pop_front();
                 client
                     .call::<SessionRespond>(SessionRespondParams {
@@ -401,7 +419,7 @@ impl Chat {
                         request_id,
                         decision,
                         caller_key: None,
-                        site_choice: None,
+                        site_choice,
                     })
                     .await?;
                 self.prompt();
@@ -1112,9 +1130,11 @@ impl Chat {
                 summary,
                 options,
                 suggested_rules,
+                site,
                 ..
             } => {
                 self.asking.push_back(Asking::Permission {
+                    site,
                     request_id,
                     summary: format!("{tag}{summary}"),
                     options,
@@ -2440,6 +2460,18 @@ fn rule_name(rule: &PermissionRule) -> &str {
     }
 }
 
+const SITE_CHOICES: &str = "[o]nce, [a]lways this site, ne[v]er this site, [d]eny";
+
+/// The answer to a site question; anything unclear denies this once and saves nothing.
+fn site_answer(line: &str) -> (PermissionDecision, BrowserSiteChoice) {
+    match line.trim().to_ascii_lowercase().as_str() {
+        "o" | "once" | "y" | "yes" => (PermissionDecision::Allow, BrowserSiteChoice::AllowOnce),
+        "a" | "always" => (PermissionDecision::Allow, BrowserSiteChoice::Always),
+        "v" | "never" => (PermissionDecision::Deny, BrowserSiteChoice::Never),
+        _ => (PermissionDecision::Deny, BrowserSiteChoice::DenyOnce),
+    }
+}
+
 /// The decision a typed answer to a permission question gives, among the `options` offered (none
 /// from a daemon that predates them). Anything that is not one of the answers denies: with the
 /// text as the comment where a comment is offered, else as a bare No.
@@ -3241,6 +3273,14 @@ mod tests {
         assert!(text.contains("20480"));
         assert!(text.contains("exact, counted with the model's tokenizer"));
         assert!(text.contains(&format!("[{}", "█".repeat(15))));
+    }
+    #[test]
+    fn a_site_question_offers_once_always_never_and_deny() {
+        use BrowserSiteChoice as C;
+        assert_eq!(site_answer("o").1, C::AllowOnce);
+        assert_eq!(site_answer("a").1, C::Always);
+        assert_eq!(site_answer("never"), (PermissionDecision::Deny, C::Never));
+        assert_eq!(site_answer(""), (PermissionDecision::Deny, C::DenyOnce));
     }
 }
 

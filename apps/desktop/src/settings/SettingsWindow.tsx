@@ -30,6 +30,7 @@ import { groupEntries } from "./configGroups";
 import { FIELDS, type Field } from "./fields";
 import { CONFIG_SECTIONS, APP_SECTIONS, PERMISSIONS_SECTION, BUDGETS_SECTION, API_SECTION, AGENT_CHANGES_SECTION, SERVERS_SECTION, TAIL_SECTIONS, SECTION_ICONS, OWN_CONTROL_PANES, paneEntries, paneLabel, paneOf, searchEntries, type Section } from "./sections";
 import { WorktreeLocationNotice } from "./WorktreeLocationNotice";
+import { BrowserSitesCard } from "./BrowserSitesCard";
 import { LocalSearchCard } from "./LocalSearchCard";
 import { EscalationCard } from "./EscalationCard";
 import { CasCard } from "./CasCard";
@@ -327,6 +328,7 @@ export function SettingsWindow(props: Props) {
           <>
             <LocalSearchCard client={client} settings={JSON.stringify(search.map((entry) => entry.value))} />
             {rows}
+            <BrowserSitesCard client={client} />
           </>
         );
       }

@@ -8,6 +8,7 @@
 //! blocks in a row, or twenty in a session, pause it: the user is asked until they approve a call.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::Ordering;
 
 use ::ratio::host::DeniedBy;
 use imperium_config::{AutoModeLists, AutoPermissionSettings, auto_rule_name};
@@ -268,6 +269,31 @@ impl Agent {
             }
             Ok(Screened::Classify) => {}
         }
+        self.settle_v2(tool, input).await
+    }
+
+    /// A browser write, judged by version 2 in every mode and whatever
+    /// `permissions.auto.classifier` says. A write a program makes may carry values the
+    /// classifier cannot trace, so it is the user's to answer.
+    pub(in crate::agent) async fn gate_write(
+        &self,
+        tool: &str,
+        input: Result<String, String>,
+    ) -> AutoGate {
+        if self.halted() {
+            return AutoGate::Stopped;
+        }
+        if self.in_program() || self.called_harness.load(Ordering::SeqCst) {
+            return self.unsettled(tool, "", "the write was made by a program".into());
+        }
+        match input {
+            Ok(input) => self.settle_v2(tool, input).await,
+            Err(reason) => self.unsettled(tool, "", reason),
+        }
+    }
+
+    /// Version 2's verdict on a call whose input it can read.
+    async fn settle_v2(&self, tool: &str, input: String) -> AutoGate {
         // Deny rules, the floor and plan mode were settled before this gate: the user's yes to
         // a blocked call only stands in for the classifier.
         if lock(&self.shared.auto_guard)
@@ -291,7 +317,8 @@ impl Agent {
             return self.unsettled(tool, &input, reason);
         }
         let by_default = self.shared.controls.default_auto().is_some();
-        let verdict = self.classify(tool, &input).await;
+        let contract = contract(&self.shared.auto_permissions);
+        let verdict = self.classify_as(contract, tool, &input).await;
         if self.halted() {
             return AutoGate::Stopped;
         }

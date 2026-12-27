@@ -31,7 +31,7 @@ export function ApprovalsPanel({
   onRespond: (id: number, approve: boolean) => void;
   onDismiss: (id: number) => void;
   onOpenSession: (sessionId: string) => void;
-  onSessionRespond: (requestId: number, decision: PermissionDecision, sessionId: string) => void;
+  onSessionRespond: (requestId: number, decision: PermissionDecision, siteChoice: undefined, sessionId: string) => void;
   onSessionAlwaysAllow: (requestId: number, rule: PermissionRule, sessionId: string) => void;
   onSessionAnswer: (requestId: number, answers: string[], sessionId: string) => void;
   /** What the tools of the asking agent's harness can do; undefined for a request of no session, or when it runs none. */
@@ -92,7 +92,7 @@ export function ApprovalsPanel({
                 entry={item.entry}
                 rendered={false}
                 toolEffects={toolEffectsOf?.(item.sessionId)}
-                onRespond={(requestId, decision) => onSessionRespond(requestId, decision, item.sessionId)}
+                onRespond={(requestId, decision) => onSessionRespond(requestId, decision, undefined, item.sessionId)}
                 onAlwaysAllow={(requestId, rule) => onSessionAlwaysAllow(requestId, rule, item.sessionId)}
                 onAnswer={(requestId, answers) => onSessionAnswer(requestId, answers, item.sessionId)}
               />

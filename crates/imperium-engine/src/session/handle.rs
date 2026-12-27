@@ -1067,6 +1067,22 @@ impl Session {
         crate::agent::cancel_subagent(shared, agent_id)
     }
 
+    /// Notes what a client chose about the site of request `request_id`; call it before
+    /// [`Session::respond`].
+    pub fn note_site_choice(
+        &self,
+        request_id: u64,
+        choice: imperium_protocol::session::BrowserSiteChoice,
+    ) {
+        if let Some(shared) = self.shared.0.get() {
+            shared
+                .site_answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(request_id, choice);
+        }
+    }
+
     /// Answers a permission request. Answers to unknown or already-answered requests are
     /// ignored.
     pub fn respond(

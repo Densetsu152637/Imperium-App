@@ -2,6 +2,7 @@
 // subagent's task, the current plan, and the per-call telemetry the panels display.
 
 import type {
+  BrowserSiteAsk,
   AgentEvent,
   Attachment,
   EnvironmentInfo,
@@ -66,6 +67,8 @@ type EntryBody =
       suggestedRules?: PermissionRule[];
       /** Closed by `permission_resolved` before the tool events said how. */
       resolved?: boolean;
+      /** Set when the request is about a website: the daemon's site answers it offers. */
+      site?: BrowserSiteAsk;
       answered: boolean;
       /**
        * How it was answered, when known: the user's decision in this window, `allow` once its
@@ -604,6 +607,7 @@ export function applyEvent(
         suggestedRule: event.suggested_rule,
         options: event.options,
         suggestedRules: event.suggested_rules,
+        site: event.site,
         answered: false,
       },
     ];

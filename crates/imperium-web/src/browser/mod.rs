@@ -23,6 +23,9 @@ use std::time::Duration;
 
 mod cleanup;
 mod conn;
+mod fetch_guard;
+#[cfg(test)]
+mod fetch_guard_tests;
 mod find;
 mod host;
 mod input;
@@ -37,8 +40,10 @@ mod session;
 mod shot;
 #[cfg(test)]
 mod shot_tests;
+mod sites;
 #[cfg(test)]
 mod testing;
+pub use sites::{FILE_NAME as SITES_FILE_NAME, SiteStore, Verdict as SiteVerdictOnFile};
 mod tools;
 
 pub use find::{FindFuture, FindModel, FindRequest};
