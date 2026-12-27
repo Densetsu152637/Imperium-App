@@ -30,6 +30,10 @@ pub(crate) enum PhoneCommand {
         /// key: only for the *.ts.net address of `tailscale serve`.
         #[arg(long, requires = "qr", value_enum)]
         trust: Option<Trust>,
+        /// What the phone may do, comma separated (default read,approve). `interact` lets it
+        /// drive agents and is paired with --qr only.
+        #[arg(long, value_delimiter = ',')]
+        scopes: Vec<String>,
     },
     /// List paired phones.
     Devices,
@@ -45,12 +49,14 @@ pub(crate) fn run(command: PhoneCommand) -> anyhow::Result<()> {
             qr,
             url,
             trust,
+            scopes,
         } => phone::pair(
             new_certificate,
             qr.then(|| phone::QrRequest {
                 url,
                 system_trust: trust == Some(Trust::System),
             }),
+            scopes,
         ),
         PhoneCommand::Devices => phone::devices(),
         PhoneCommand::Revoke { id } => phone::revoke(id),

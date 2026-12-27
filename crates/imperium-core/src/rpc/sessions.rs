@@ -637,7 +637,13 @@ impl Connection {
                     // An agent's questions are answered by the user: a token holder answering
                     // them (an agent's own command polling for them) could tell an agent "yes" to
                     // anything it asked, a floor question included.
-                    self.user_only_widening(false, "answer an agent's questions")?;
+                    // A phone with `interact` (the method list admits no other) answers in
+                    // a plain session only.
+                    let phone = self.allowed.is_some();
+                    if phone {
+                        self.steering_gate(&params.session_id, "answer in this session")?;
+                    }
+                    self.user_only_widening(phone, "answer an agent's questions")?;
                     let session = self.session(&params.session_id)?;
                     refuse_earlier_run(&session, params.request_id)?;
                     session

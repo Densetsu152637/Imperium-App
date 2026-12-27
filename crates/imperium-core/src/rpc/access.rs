@@ -252,13 +252,22 @@ impl Connection {
                     == Some(Value::Bool(true));
                 call::<PhonePair>(c.params.take(), |params: PhonePairParams| {
                     self.user_only("pair a phone")?;
+                    let scopes = crate::phone::pairing_scopes(params.scopes.as_deref())
+                        .map_err(|message| ErrorObject::new(codes::INVALID_PARAMS, message))?;
+                    if !noise && !crate::phone::code_may_grant(&scopes) {
+                        return Err(ErrorObject::new(
+                            codes::INVALID_PARAMS,
+                            "these scopes are paired by the QR link only: `imperium phone pair \
+                             --qr`",
+                        ));
+                    }
                     if params.new_certificate == Some(true) {
                         self.state
                             .regenerate_phone_certificate()
                             .map_err(|message| ErrorObject::new(codes::INTERNAL_ERROR, message))?;
                     }
                     Ok(PhonePairResult {
-                        pairing: self.state.devices().new_code(),
+                        pairing: self.state.devices().new_code_for(scopes),
                         url: self.state.phone_url(),
                         fingerprint: self.state.phone_fingerprint(),
                         spki_sha256: self

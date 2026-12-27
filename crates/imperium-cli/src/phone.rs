@@ -16,6 +16,9 @@ use crate::rpc::{block_on, connect};
 
 /// The setting that holds the address phones are told when `--url` is not given.
 const PUBLIC_URL: &str = "phone.public_url";
+/// Said when a pairing grants `interact`.
+const INTERACT_NOTICE: &str = "This pairing lets the phone drive agents: send them messages, answer \
+    their questions, stop, resume and start sessions.";
 /// The light border a scanner needs around a QR code, in modules.
 const QUIET_ZONE: i32 = 4;
 
@@ -28,7 +31,11 @@ pub struct QrRequest {
     pub system_trust: bool,
 }
 
-pub fn pair(new_certificate: bool, qr: Option<QrRequest>) -> anyhow::Result<()> {
+pub fn pair(
+    new_certificate: bool,
+    qr: Option<QrRequest>,
+    scopes: Vec<String>,
+) -> anyhow::Result<()> {
     // An address the user typed is checked before anything is asked of the daemon.
     let typed = match &qr {
         Some(QrRequest {
@@ -64,7 +71,7 @@ pub fn pair(new_certificate: bool, qr: Option<QrRequest>) -> anyhow::Result<()> 
         };
         let mut params = serde_json::to_value(PhonePairParams {
             new_certificate: new_certificate.then_some(true),
-            scopes: Default::default(),
+            scopes: (!scopes.is_empty()).then_some(scopes.clone()),
         })?;
         // Asks the daemon for what a Noise pairing link needs (see its `phone.pair`).
         if qr.is_some() {
@@ -81,6 +88,9 @@ pub fn pair(new_certificate: bool, qr: Option<QrRequest>) -> anyhow::Result<()> 
                 "The phone listener has a new key and certificate: every phone paired before \
                  must pair again.\n"
             );
+        }
+        if scopes.iter().any(|scope| scope == "interact") {
+            println!("{INTERACT_NOTICE}\n");
         }
         if let Some(request) = &qr {
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();

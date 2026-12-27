@@ -172,6 +172,7 @@ mod harnesses;
 mod local_search;
 mod models;
 mod pets;
+mod phone_gate;
 mod policy;
 #[cfg(feature = "pool")]
 mod pool;
@@ -525,7 +526,15 @@ impl Connection {
         let mut later: Option<Later> = None;
         let params = request.params;
         let outcome = match request.method.as_str() {
-            Handshake::NAME => call::<Handshake>(params, |params| self.handshake(params)),
+            Handshake::NAME => {
+                call::<Handshake>(params, |params| self.handshake(params)).map(|mut result| {
+                    // Only a paired phone is told its scopes, so its app shows what it may do.
+                    if let Some(allowed) = &self.allowed {
+                        result["scopes"] = serde_json::json!(phone_gate::scopes(allowed));
+                    }
+                    result
+                })
+            }
             _ if !self.handshake_done => Err(ErrorObject::new(
                 codes::HANDSHAKE_REQUIRED,
                 "call system.handshake first",
@@ -546,12 +555,17 @@ impl Connection {
             // position), so a gate that looked a field up by name in the raw params would see
             // nothing in an array and the decoded call would still go ahead.
             method if !named(params.as_ref()) => Err(positional(method)),
-            method => self.dispatch(Dispatch {
-                method,
-                params,
-                later: &mut later,
-                subscription: &mut subscription,
-            }),
+            method => match self.allowed.as_ref().map_or(Ok(()), |_| {
+                phone_gate::refuse(&self.state, method, params.as_ref())
+            }) {
+                Err(refused) => Err(refused),
+                Ok(()) => self.dispatch(Dispatch {
+                    method,
+                    params,
+                    later: &mut later,
+                    subscription: &mut subscription,
+                }),
+            },
         };
         let id = request.id;
         if let (Ok(_), Some(later)) = (&outcome, later) {

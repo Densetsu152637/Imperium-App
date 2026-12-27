@@ -30,6 +30,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use chrono::Local;
 use imperium_protocol::methods::{DeviceInfo, PairingCode};
+use imperium_protocol::methods::{PHONE_DEFAULT_SCOPES, PHONE_SCOPES};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -66,6 +67,48 @@ const READ_METHODS: &[&str] = &[
     "cloud.catalogue",
 ];
 const APPROVE_METHODS: &[&str] = &["approvals.respond", "pet.interact"];
+/// What `interact` adds: driving agents, with the fields [`crate::rpc`] limits for a phone.
+const INTERACT_METHODS: &[&str] = &[
+    "session.send",
+    "session.answer",
+    "session.control",
+    "session.create",
+];
+
+/// The scopes `phone.pair` grants for what was asked: known ones, each once, `read` among them.
+pub(crate) fn pairing_scopes(asked: Option<&[String]>) -> Result<Vec<String>, String> {
+    let Some(asked) = asked else {
+        return Ok(default_scopes());
+    };
+    let mut scopes: Vec<String> = Vec::new();
+    for scope in asked {
+        if !PHONE_SCOPES.contains(&scope.as_str()) {
+            return Err(format!(
+                "unknown scope {scope:?}: the scopes are {}",
+                PHONE_SCOPES.join(", ")
+            ));
+        }
+        if !scopes.contains(scope) {
+            scopes.push(scope.clone());
+        }
+    }
+    if !scopes.iter().any(|scope| scope == "read") {
+        return Err("a paired phone needs the read scope".into());
+    }
+    Ok(scopes)
+}
+
+fn default_scopes() -> Vec<String> {
+    PHONE_DEFAULT_SCOPES.map(String::from).to_vec()
+}
+
+/// Whether these scopes may be granted to a numeric code, which can be guessed or read off a
+/// screen: only the default ones. Anything more is paired by the QR link's secret alone.
+pub(crate) fn code_may_grant(scopes: &[String]) -> bool {
+    scopes
+        .iter()
+        .all(|scope| PHONE_DEFAULT_SCOPES.contains(&scope.as_str()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Device {
@@ -88,6 +131,18 @@ struct Codes {
     secret: Option<(PairingSecret, Instant)>,
     /// Wrong codes since the last success or withdrawal.
     failures: u32,
+    /// What the live code and secret grant; empty means the default scopes.
+    scopes: Vec<String>,
+}
+
+impl Codes {
+    fn granted(&self) -> Vec<String> {
+        if self.scopes.is_empty() {
+            default_scopes()
+        } else {
+            self.scopes.clone()
+        }
+    }
 }
 
 /// Why a pairing attempt failed.
@@ -254,11 +309,25 @@ impl Devices {
     /// A new one-time pairing code, valid for two minutes. It replaces any earlier code, so at
     /// most one is ever live and a guesser never has more than one target.
     pub fn new_code(&self) -> PairingCode {
+        self.new_code_for(default_scopes())
+    }
+
+    /// [`Self::new_code`] for a pairing that grants `scopes` (from [`pairing_scopes`]). When a
+    /// numeric code may not grant them ([`code_may_grant`]) none is made: `code` is empty, and
+    /// only the secret of [`Self::new_secret`] pairs.
+    pub(crate) fn new_code_for(&self, scopes: Vec<String>) -> PairingCode {
         let mut number = [0u8; 4];
         getrandom::fill(&mut number).expect("the OS random source is available");
         let code = format!("{:08}", u32::from_le_bytes(number) % 100_000_000);
         let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
-        codes.live = vec![(code.clone(), Instant::now() + CODE_LIFETIME)];
+        let code = if code_may_grant(&scopes) {
+            codes.live = vec![(code.clone(), Instant::now() + CODE_LIFETIME)];
+            code
+        } else {
+            codes.live.clear();
+            String::new()
+        };
+        codes.scopes = scopes;
         codes.secret = None;
         // Guesses at the replaced code say nothing about this one.
         codes.failures = 0;
@@ -277,7 +346,7 @@ impl Devices {
     }
 
     fn try_pair(&self, code: &str, name: &str) -> Result<(String, String), PairRefusal> {
-        {
+        let scopes = {
             let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
             codes.live.retain(|(_, expires)| *expires > now);
@@ -305,14 +374,15 @@ impl Devices {
             codes.live.remove(at);
             codes.secret = None;
             codes.failures = 0;
-        }
+            codes.granted()
+        };
         let token = random_hex(32);
         let device = Device {
             id: random_hex(6),
             name: name.chars().take(64).collect(),
             token_sha256: hex(&Sha256::digest(token.as_bytes())),
             noise_key: None,
-            scopes: vec!["read".into(), "approve".into()],
+            scopes,
             paired_at: Local::now().to_rfc3339(),
         };
         let id = device.id.clone();
@@ -349,6 +419,9 @@ impl Devices {
         }
         if device.scopes.iter().any(|scope| scope == "approve") {
             methods.extend_from_slice(APPROVE_METHODS);
+        }
+        if device.scopes.iter().any(|scope| scope == "interact") {
+            methods.extend_from_slice(INTERACT_METHODS);
         }
         Admission {
             device: device.id.clone(),
@@ -426,12 +499,13 @@ impl Devices {
         codes.secret = None;
         codes.live.clear();
         codes.failures = 0;
+        let scopes = codes.granted();
         let device = Device {
             id: random_hex(6),
             name: name.chars().take(64).collect(),
             token_sha256: String::new(),
             noise_key: Some(key.to_string()),
-            scopes: vec!["read".into(), "approve".into()],
+            scopes,
             paired_at: Local::now().to_rfc3339(),
         };
         let id = device.id.clone();
@@ -662,6 +736,43 @@ async fn upgrade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scopes(list: &[&str]) -> Vec<String> {
+        list.iter().map(|scope| scope.to_string()).collect()
+    }
+
+    #[test]
+    fn interact_is_paired_by_the_link_secret_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let devices = Devices::load(dir.path().join("devices.json"));
+        let asked = pairing_scopes(Some(&scopes(&["read", "interact"]))).unwrap();
+        let code = devices.new_code_for(asked);
+        assert!(code.code.is_empty());
+        // POST /pair issues nothing, whatever it sends.
+        assert!(devices.pair("", "phone").is_err());
+        assert!(devices.pair("00000000", "phone").is_err());
+        assert!(devices.list().is_empty());
+        let secret = devices.new_secret();
+        let secret = devices
+            .live_secret()
+            .filter(|_| !secret.is_empty())
+            .unwrap();
+        devices.pair_key(&secret, "aa", "phone").unwrap();
+        let methods = devices.admit_key("aa").unwrap().methods;
+        assert!(methods.contains(&"session.send"));
+        // `interact` alone approves nothing.
+        assert!(!methods.contains(&"approvals.respond"));
+        assert!(!methods.contains(&"session.respond"));
+    }
+
+    #[test]
+    fn only_known_scopes_with_read_are_granted() {
+        assert_eq!(pairing_scopes(None).unwrap(), ["read", "approve"]);
+        assert!(pairing_scopes(Some(&scopes(&["read", "admin"]))).is_err());
+        assert!(pairing_scopes(Some(&scopes(&["interact"]))).is_err());
+        // The list takes further values beside read, approve and interact.
+        assert!(pairing_scopes(Some(&scopes(&["read", "resume"]))).is_ok());
+    }
 
     #[test]
     fn codes_pair_once_and_tokens_are_scoped_and_revocable() {
