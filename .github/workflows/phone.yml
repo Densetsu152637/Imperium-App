@@ -158,6 +158,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Pair with the harness and approve its request
+        env:
+          IMPERIUM_E2E_PET_FOLDER: ${{ github.workspace }}/pets
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
@@ -166,8 +168,6 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash apps/phone/test/ci/android-e2e.sh apk/imperium-phone-e2e.apk target/debug/imperium-phone-harness e2e-out
-          env:
-            IMPERIUM_E2E_PET_FOLDER: ${{ github.workspace }}/pets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
