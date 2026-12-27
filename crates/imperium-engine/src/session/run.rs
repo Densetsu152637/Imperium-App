@@ -566,7 +566,7 @@ fn restore_root(
     // After the turn's end is told, as a turn that ends by itself is saved.
     if unsaved {
         let (journal, messages_path) = paths;
-        save_messages(
+        let saved = save_messages(
             shared,
             journal,
             messages_path,
@@ -574,7 +574,9 @@ fn restore_root(
             root.spans(),
             false,
         );
-        shared.drop_running_turn();
+        if saved {
+            shared.drop_running_turn();
+        }
     }
     // A resume that no turn followed leaves no status behind.
     if cut_off == CutOff::No

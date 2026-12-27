@@ -240,8 +240,8 @@ impl Loop<'_> {
         self.latch = latch;
     }
 
-    /// Saves the root's conversation.
-    pub(super) fn save(&self, root: &Agent, compacted: bool) {
+    /// Saves the root's conversation; whether it is on disk.
+    pub(super) fn save(&self, root: &Agent, compacted: bool) -> bool {
         save_messages(
             self.shared,
             &self.settings.journal_path,
@@ -249,7 +249,17 @@ impl Loop<'_> {
             root.messages(),
             root.spans(),
             compacted,
-        );
+        )
+    }
+
+    /// Saves the conversation at a turn's end. The turn's kept copy goes only once that
+    /// worked: else it is the only whole one on disk, and a restart takes it.
+    fn save_ended_turn(&self, root: &Agent) {
+        if self.save(root, false) {
+            self.shared.end_running_turn();
+        } else {
+            self.shared.leave_running_turn();
+        }
     }
 
     /// Runs one turn for `message`. `Err` is the reason the session must end.
@@ -709,8 +719,7 @@ impl Loop<'_> {
             },
         );
         shared.controls.set_turn_message(None);
-        self.save(root, false);
-        shared.end_running_turn();
+        self.save_ended_turn(root);
     }
 
     /// What follows every turn: it is saved and what it changed is recorded.
@@ -742,11 +751,10 @@ impl Loop<'_> {
                 );
             }
         }
-        self.save(root, false);
         // The turn's rounds were kept as it ran, to go on from after a restart. The conversation
         // just saved holds them all, so the copy goes; a restart between the two finds a copy
         // that is no newer than the conversation and leaves it out.
-        shared.end_running_turn();
+        self.save_ended_turn(root);
         // Whoever cancelled it hears of it once the conversation is saved.
         shared.controls.end_cancel(true);
         if let Some(checkpoints) = checkpoints {

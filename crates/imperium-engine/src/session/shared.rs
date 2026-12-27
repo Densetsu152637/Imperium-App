@@ -550,7 +550,7 @@ pub(super) fn save_messages(
     messages: &[imperium_api::ChatMessage],
     parts: &HashMap<usize, crate::breakdown::Spans>,
     compacted: bool,
-) {
+) -> bool {
     shared.agents.save_conversation(ROOT_AGENT, messages);
     match serde_json::to_vec(&crate::stored::store(messages, parts)) {
         Ok(bytes) => {
@@ -558,6 +558,7 @@ pub(super) fn save_messages(
             // copy: a crash during the write leaves a conversation to continue, never a torn one.
             if let Err(error) = crate::durable::replace(path, &bytes, true) {
                 tracing::warn!(path = %path.display(), %error, "could not save the conversation");
+                false
             } else {
                 // Where the conversation stood, so a branch can start from this point.
                 crate::branch::mark_turn(
@@ -566,8 +567,12 @@ pub(super) fn save_messages(
                     messages.len(),
                     compacted,
                 );
+                true
             }
         }
-        Err(error) => tracing::warn!(%error, "could not serialise the conversation"),
+        Err(error) => {
+            tracing::warn!(%error, "could not serialise the conversation");
+            false
+        }
     }
 }
