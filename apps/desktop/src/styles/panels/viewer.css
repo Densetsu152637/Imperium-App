@@ -228,13 +228,16 @@
 
 /* The editor's tabs. */
 .files-tabs,
-.files-tabs [role="tablist"],
-.files-tab,
+.files-tablist,
 .files-tabs form {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+}
+
+.files-tabs [role="tablist"] {
+  display: contents;
 }
 
 .files-tabs [role="tab"][aria-selected="true"] {

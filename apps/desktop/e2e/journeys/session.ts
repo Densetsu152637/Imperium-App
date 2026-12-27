@@ -249,7 +249,11 @@ export const J7: Journey = {
     await choose(page, session, "Permission mode", /^Accept edits/);
     await expect(session.getByRole("combobox", { name: "Permission mode" })).toHaveText(/Accept edits/);
     const controls = daemon.called<SessionControlParams>("session.control");
+    // A hosted pick is previewed (a dry run, changing nothing) before it is sent.
+    expect(controls[0].dry_run).toBe(true);
+    expect(controls[1].dry_run).toBeUndefined();
     expect(controls.map((call) => [call.action, call.model ?? call.effort ?? call.permission_mode])).toEqual([
+      ["set_model", "cloud:sage"],
       ["set_model", "cloud:sage"],
       ["set_effort", "high"],
       ["set_permission_mode", "accept_edits"],

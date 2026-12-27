@@ -216,3 +216,14 @@
   font-size: 0.75em;
   text-transform: uppercase;
 }
+
+/* The cookie menu takes its own row, so its buttons are never cut. */
+.browser-cookies {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.browser-cookies button {
+  max-width: 100%;
+  white-space: normal;
+}
