@@ -23,6 +23,9 @@ use std::time::Duration;
 
 mod cleanup;
 mod conn;
+mod fetch_guard;
+#[cfg(test)]
+mod fetch_guard_tests;
 mod find;
 mod host;
 mod input;

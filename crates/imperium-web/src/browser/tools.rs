@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use url::Url;
 
+use super::fetch_guard::Judge;
 use super::find::{FIND_TIMEOUT, FindModel};
 use super::input::{Action, InputArgs};
 use super::page_model::{self, Filter};
@@ -147,6 +148,8 @@ pub struct BrowserSetup {
     pub once_next: Arc<Mutex<Option<String>>>,
     /// Tabs allowed once, each while it stays on that site.
     pub once: Arc<Mutex<HashMap<String, String>>>,
+    /// The engine does not ask about sites now (full mode): only refused sites stay refused.
+    pub unasked: Arc<AtomicBool>,
 }
 
 /// What the agent's browser tools say while the user drives.
@@ -187,6 +190,7 @@ impl BrowserSetup {
             blocked_sites: Vec::new(),
             once_next: Arc::default(),
             once: Arc::default(),
+            unasked: Arc::default(),
         }
     }
 
@@ -223,8 +227,46 @@ impl BrowserSetup {
             *guard = Some(self.service.open(self.mode, &self.session_id).await?);
         }
         let browser = guard.as_mut().ok_or("the browser is not running")?;
+        if !browser.guarded()
+            && let Some(judge) = self.judge()
+        {
+            browser.guard(judge).await?;
+        }
         browser.touch();
         Ok(browser)
+    }
+
+    /// The network layer's judge of this session's requests (see [`super::fetch_guard`]): what
+    /// it cannot ask about, it refuses. Nothing is judged while the user drives.
+    fn judge(&self) -> Option<Judge> {
+        let sites = Arc::clone(self.sites.as_ref()?);
+        let blocked = self.blocked_sites.clone();
+        let takeover = Arc::clone(&self.takeover);
+        let unasked = Arc::clone(&self.unasked);
+        let once_next = Arc::clone(&self.once_next);
+        let once = Arc::clone(&self.once);
+        Some(Arc::new(move |tab: Option<u32>, url: &str| {
+            if takeover.user_driving() || url.starts_with("about:") {
+                return None;
+            }
+            let lower = url.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+                return Some("only http and https pages are opened".to_string());
+            }
+            let Some(site) = site_of(url) else {
+                return Some("the site of this address cannot be told".to_string());
+            };
+            match sites.judge(url, false, &blocked) {
+                Verdict::Refuse(why) => Some(why),
+                Verdict::Run => None,
+                Verdict::Ask => {
+                    let allowed = unasked.load(Ordering::SeqCst)
+                        || lock(&once_next).as_ref() == Some(&site)
+                        || tab.is_some_and(|tab| lock(&once).get(&tab.to_string()) == Some(&site));
+                    (!allowed).then(|| format!("the user has not allowed {site} yet"))
+                }
+            }
+        }))
     }
 
     /// The user takes the browser over (`session.browser_control`); returns its page. Taking
@@ -666,6 +708,12 @@ impl BrowserTools {
         // What happened that the call did not ask for (a download refused, a tab a page
         // opened), whether or not the call worked.
         let mut notices = browser.notices().await;
+        for (url, why) in browser.take_refused() {
+            notices.push(format!(
+                "a page tried to load {url} and it was stopped before it reached the site ({why}); \
+                 to open it call browser_navigate with that URL, which asks the user"
+            ));
+        }
         if browser.refusal_lost() {
             let retired = browser.retired();
             *guard = None;
@@ -936,6 +984,10 @@ impl ToolProvider for BrowserTools {
             check.ask = write || unknown || name == "browser_download";
             Ok(LiveCheck { check, site })
         })
+    }
+
+    fn site_unasked(&self, unasked: bool) {
+        self.setup.unasked.store(unasked, Ordering::SeqCst);
     }
 
     fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
@@ -1346,6 +1398,40 @@ mod notice_tests {
 #[cfg(test)]
 mod site_tests {
     use super::*;
+
+    #[test]
+    fn the_network_judge_refuses_what_it_cannot_ask_about() {
+        let dir = std::env::temp_dir().join(format!("imp-judge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(SiteStore::new(dir.join("browser-sites.json")));
+        store.record("a.test", BrowserSiteDecision::Always).unwrap();
+        let setup = BrowserSetup::private("chrome".into(), "profile".into(), true)
+            .with_sites(store, vec!["blocked.test".to_string()]);
+        let judge = setup.judge().unwrap();
+        assert_eq!(judge(None, "https://a.test/"), None);
+        assert_eq!(judge(None, "about:blank"), None);
+        for url in [
+            "file:///etc/passwd",
+            "chrome://settings",
+            "data:text/html,x",
+            "javascript:alert(1)",
+            "https://b.test/",
+            "https://blocked.test/frame",
+        ] {
+            assert!(judge(Some(1), url).is_some(), "{url}");
+        }
+        // Allowed once: that tab only.
+        lock(&setup.once).insert("1".into(), "b.test".into());
+        assert_eq!(judge(Some(1), "https://b.test/x"), None);
+        assert!(judge(None, "https://b.test/x").is_some());
+        // Full mode skips the question, never a refusal.
+        setup.unasked.store(true, Ordering::SeqCst);
+        assert_eq!(judge(None, "https://c.test/"), None);
+        assert!(judge(None, "https://blocked.test/").is_some());
+        // The user's own navigations are not judged.
+        setup.takeover.set_user(true);
+        assert_eq!(judge(None, "https://blocked.test/"), None);
+    }
 
     #[test]
     fn allow_once_stays_with_its_tab_and_ends_on_leaving_the_site() {

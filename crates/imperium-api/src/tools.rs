@@ -377,6 +377,10 @@ pub trait ToolProvider: Send + Sync + fmt::Debug {
         Box::pin(async move { check })
     }
 
+    /// Whether sites without a grant load unasked now (full mode): a provider that judges
+    /// requests by itself, while no call asks, needs to know. Refused sites stay refused.
+    fn site_unasked(&self, _unasked: bool) {}
+
     /// The user allowed a site asked about by [`check_live`](Self::check_live), or said never.
     fn site_answered(&self, _pattern: &str, _answer: SiteAnswer) {}
 

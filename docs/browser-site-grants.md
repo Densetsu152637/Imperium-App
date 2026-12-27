@@ -8,4 +8,6 @@ The `browser_*` tools act on a site only with the user's leave.
 - `browser.blocked_sites` refuses a domain and its subdomains to the agent, not to the user.
 - The first time, the user's own `web.allow_domains` become read-only grants: reading and navigating run, clicking and typing ask.
 - Writes still ask as before. Full mode skips the site question, never a blocked or never site. A session nobody attends refuses a site without a grant.
-- Redirects, popups and frames are not yet judged when they load; the next tool call on such a page is.
+- Redirects, popups, frames and workers are judged when they load: a site without a grant (or a refused one) is stopped before a request reaches it, and the result names the address to open with `browser_navigate`, which asks as usual. Only documents are judged; other requests are the network proxy's. Nothing is judged while the user drives. Full mode lets ungranted sites load, as of the last call.
+- A worker that will not pause its requests runs unjudged (it loads no documents); a page or frame that will not is closed.
+- `data:` frames make no network request, so the browser does not pause them.

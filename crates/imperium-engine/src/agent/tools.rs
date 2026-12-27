@@ -1423,6 +1423,7 @@ impl Agent {
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         let mut ask_site = None;
         if gated {
+            provider.site_unasked(full);
             match &site {
                 Some(SiteCheck {
                     verdict: SiteVerdict::Refused(why),
@@ -1680,6 +1681,7 @@ impl Agent {
         }
         let full = self.workspace.permissions().mode() == PermissionMode::Full;
         let mut ask_site = None;
+        provider.site_unasked(full);
         match &site {
             Some(SiteCheck {
                 verdict: SiteVerdict::Refused(why),

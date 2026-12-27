@@ -167,6 +167,12 @@ impl ToolProvider for WebTools {
         })
     }
 
+    fn site_unasked(&self, unasked: bool) {
+        if let Some(browser) = self.browser_tools() {
+            browser.site_unasked(unasked);
+        }
+    }
+
     fn site_answered(&self, pattern: &str, answer: SiteAnswer) {
         if let Some(browser) = self.browser_tools() {
             browser.site_answered(pattern, answer);

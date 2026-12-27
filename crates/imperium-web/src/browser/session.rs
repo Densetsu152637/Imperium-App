@@ -17,6 +17,7 @@ use imperium_protocol::methods::BrowserAction;
 use serde_json::{Value, json};
 
 use super::conn::{Conn, LiveGuard};
+use super::fetch_guard::{self, Judge};
 use super::find::{self, FindModel};
 use super::host::{ProcessHost, refuse_downloads_in};
 use super::page_model::{
@@ -59,6 +60,8 @@ pub struct Browser {
     runtime_on: Vec<String>,
     /// The proxy of a context of its own, which ends with it.
     _proxy: Option<Proxy>,
+    /// This session's place in the process's site guards, once it has one.
+    guard: Option<u64>,
     /// When a tool last used this browser, for closing it when idle.
     last_used: Instant,
     /// The tabs and context are already closed.
@@ -148,6 +151,7 @@ impl Browser {
             world: None,
             runtime_on: Vec::new(),
             _proxy: None,
+            guard: None,
             last_used: Instant::now(),
             closed: false,
             _live: live,
@@ -168,6 +172,9 @@ impl Browser {
                 .is_some_and(|frame| targets.contains(&frame))
         });
         self.conn.forget_attached(&self.session);
+        if let Some(owner) = self.guard.take() {
+            self.guards().remove(owner);
+        }
         if self.conn.closed() {
             return;
         }
@@ -184,6 +191,68 @@ impl Browser {
             }
         }
         self.tabs.clear();
+    }
+
+    fn guards(&self) -> std::sync::MutexGuard<'_, fetch_guard::State> {
+        self.conn
+            .guards()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether this session's requests are judged by `judge` already.
+    pub(crate) fn guarded(&self) -> bool {
+        self.guard.is_some()
+    }
+
+    /// Judges every document request of this session's tabs, popups, frames and workers by
+    /// `judge`. Fails rather than leave the active tab unjudged.
+    pub(crate) async fn guard(&mut self, judge: Judge) -> Result<(), String> {
+        let context = self.isolated.then(|| self.context.clone());
+        let owner = self.guards().add(judge, context.as_deref());
+        for tab in &self.tabs {
+            self.guards().tab(owner, &tab.target, tab.label);
+        }
+        self.guard = Some(owner);
+        let done = self.begin_guarding().await;
+        if done.is_err() {
+            self.guard = None;
+            self.guards().remove(owner);
+        }
+        done
+    }
+
+    async fn begin_guarding(&mut self) -> Result<(), String> {
+        if self.conn.start_guarding() {
+            // Targets of the whole process: popups, workers, and the tabs already open.
+            self.conn
+                .call(
+                    REQUEST_TIMEOUT,
+                    None,
+                    "Target.setAutoAttach",
+                    fetch_guard::auto_attach(),
+                )
+                .await?;
+        }
+        self.guard_session(REQUEST_TIMEOUT).await
+    }
+
+    /// Turns the pauses on for the active tab's session and waits for that, so nothing the
+    /// agent does in it goes unjudged.
+    async fn guard_session(&mut self, limit: Duration) -> Result<(), String> {
+        self.call_within(limit, "Fetch.enable", fetch_guard::patterns())
+            .await?;
+        self.call_within(limit, "Target.setAutoAttach", fetch_guard::auto_attach())
+            .await?;
+        Ok(())
+    }
+
+    /// The requests refused since the last look: each URL and why.
+    pub(crate) fn take_refused(&mut self) -> Vec<(String, String)> {
+        match self.guard {
+            Some(owner) => self.guards().take_refused(owner),
+            None => Vec::new(),
+        }
     }
 
     /// Whether the start-up warm-up ran: the browser opened its throwaway page.
@@ -515,6 +584,9 @@ impl Browser {
             self.close_target(target).await;
         }
         for (label, target) in &changes.opened {
+            if let Some(owner) = self.guard {
+                self.guards().tab(owner, target, *label);
+            }
             let url = listed
                 .iter()
                 .find(|tab| tab.id == *target)
@@ -615,6 +687,9 @@ impl Browser {
             .to_string();
         let label = self.next_tab;
         self.next_tab += 1;
+        if let Some(owner) = self.guard {
+            self.guards().tab(owner, &id, label);
+        }
         self.tabs.push(TabRec { label, target: id });
         self.attach(label).await?;
         Ok(label)
@@ -672,7 +747,9 @@ impl Browser {
         self.conn.watch(&self.session);
         // Frames in other processes (cross-site iframes) attach to this session and are named
         // by it, so a download of one is known to be this session's.
-        if let Err(error) = self
+        if self.guard.is_some() {
+            self.guard_session(limit).await?;
+        } else if let Err(error) = self
             .call_within(
                 limit,
                 "Target.setAutoAttach",
