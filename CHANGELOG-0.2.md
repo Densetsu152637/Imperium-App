@@ -19,7 +19,7 @@
 - **Server.** The desktop app can attach files to a session on a server, releases publish a signed server image, and there is a guide to running Imperium on a server. The compose overrides for llama.cpp and vLLM now name their endpoints `llama_server` and `vllm_server`.
 - **Command line and updates.** `imperium update` updates a command-line install, keeps running sessions and can roll back; the desktop app follows the same update channel. On Windows the installer now installs **for the whole computer** under Program Files and asks for elevation, also on updates; it removes your earlier per-user copy and keeps your settings and data.
 - **After the update.** The `harness` setting and flags are now called `profile` (the old names still work). Approvals of harnesses you or a model wrote, and tuned overlays, must be accepted again, and old evaluation reports do not compare with new ones.
-- **Off or not available yet.** Auto mode's second version, the offline reference lookup, memory consolidation and Imperium Cloud on the local API are off until you turn them on. The machine pool and starting a hand-over are not in released builds, the relay for phones away from home is not available, no lookup pack is published, and the exact calculator cannot be set up yet.
+- **Off or not available yet.** Auto mode's second version, the offline reference lookup, memory consolidation and Imperium Cloud on the local API are off until you turn them on. The machine pool and starting a hand-over are not in released builds, the relay for phones away from home is not available, and no lookup pack is published.
 
 #### Added
 
@@ -166,8 +166,8 @@
 - The built-in reference server has its own resource cap class, `lookup` (1 GiB of memory, 4 processes, below-normal priority), set with `limits.lookup.*`. Other MCP servers keep the `mcp` class.
 - Settings has an "Imperium Cloud" page (balance, spend, caps, data policy, top up, low-balance alert, off by default), you can sign in and out there, sessions on `imperium:` models show a "Cloud" badge, and `imperium cloud status` shows the same amounts. Locally priced amounts in Usage and Budgets read `US$`.
 - The environment of the exact calculator: a pinned `uv`, a managed Python and SymPy under the data folder, verified before use and removed again if a step fails. Nothing is set up by itself.
-- `imperium cas status`, `setup` and `remove`. Setup asks first and shows the size, source and folder. It refuses on every platform until the pinned `uv` digests are filled in.
-- Agents can calculate exactly (algebra and calculus) with the `cas` tool, confined with no network and no user files. It appears only after `imperium cas setup`, which this release still refuses on every platform.
+- `imperium cas status`, `setup` and `remove`. Setup asks first and shows the size, source and folder.
+- Agents can calculate exactly (algebra and calculus) with the `cas` tool, confined with no network and no user files. It appears only after `imperium cas setup`.
 - The app asks once before setting up the exact calculator, and Settings -> Agents shows its state and reason with Set up and Remove. A phone, a scheduled or headless session never raises the question and cannot answer it.
 - Agents have a `codeq` tool that answers where code is defined, who calls it and which tests reach it, using tree-sitter (labelled heuristic). Turn it off with `harness.code_query`. When a language server is already running for a trusted project, its complete answers are used and labelled proven; it is never started for this.
 - Emperor runs a plan step's `Check:` command before its final reply, looks up `Need:` questions on the web and checks cited URLs.
