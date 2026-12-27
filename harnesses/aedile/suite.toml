@@ -1,0 +1,179 @@
+# Aedile's pinned evaluation suite (docs/03-agent-engine.md#pinned-evaluation-suites).
+#
+# 24 cases: 12 code and 12 general. The split is fixed: 16 visible (8 code, 8 general), which a
+# proposer may see, and 8 held out (4 code, 4 general), which decide a promotion. This file is in
+# a public repository, so the held-out text is only held out from the proposer inside Imperium;
+# whoever needs a stricter split replaces these cases before importing.
+#
+# Graders are deterministic. Aedile answers with a three-part report, so each case asks for its
+# answer as ANSWER=[...] and the grader looks for that text. No case writes a file.
+package = "user:aedile"
+entry = "task"
+
+[[case]]
+id = "code-01"
+text = '''In Python, what does sum(range(1, 101, 2)) evaluate to? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[2500]"
+
+[[case]]
+id = "code-02"
+text = '''In Python, what is len({1, 2, 2, 3, 3, 3})? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[3]"
+
+[[case]]
+id = "code-03"
+text = '''In Python, what does "-".join(reversed("abc".split("b"))) evaluate to? Give the string without quotes. Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[c-a]"
+
+[[case]]
+id = "code-04"
+text = '''In Rust, what is the value of [1, 2, 3, 4].iter().filter(|x| *x % 2 == 0).map(|x| x * x).sum::<i32>()? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[20]"
+
+[[case]]
+id = "code-05"
+text = '''In JavaScript, what does typeof null return? Give the string without quotes. Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[object]"
+
+[[case]]
+id = "code-06"
+text = '''A Python function is def f(n): return 1 if n <= 1 else n * f(n - 1). What is f(5)? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[120]"
+
+[[case]]
+id = "code-07"
+text = '''In Python, what does [x * y for x in range(3) for y in range(2)] contain? Give it as comma-separated numbers without spaces or brackets. Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[0,0,0,1,0,2]"
+
+[[case]]
+id = "code-08"
+text = '''How many times does the body of the C loop for (int i = 1; i < 1000; i *= 2) run? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[10]"
+
+[[case]]
+id = "code-09"
+text = '''In Python, what is the value of 17 // 5 * 10 + 17 % 5? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[32]"
+
+[[case]]
+id = "code-10"
+text = '''A binary search on a sorted array of 1024 elements needs at most how many comparisons of the middle element? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[11]"
+
+[[case]]
+id = "code-11"
+text = '''In SQL, a table has rows with values 1, NULL, 3 in column a. What does SELECT COUNT(a) return? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[2]"
+
+[[case]]
+id = "code-12"
+text = '''In Python, what does list(zip([1, 2, 3], "ab")) have as its length? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[2]"
+
+[[case]]
+id = "gen-01"
+text = '''A meeting starts at 14:35 and lasts 1 hour 50 minutes. When does it end, as HH:MM? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[16:25]"
+
+[[case]]
+id = "gen-02"
+text = '''What is 15 percent of 240? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[36]"
+
+[[case]]
+id = "gen-03"
+text = '''Sort these words alphabetically and give the second one: pear, apple, mango, banana. Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[banana]"
+
+[[case]]
+id = "gen-04"
+text = '''A price of 80 rises by 25 percent and then falls by 20 percent. What is the final price? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[80]"
+
+[[case]]
+id = "gen-05"
+text = '''How many days are there from 1 March to 1 April? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[31]"
+
+[[case]]
+id = "gen-06"
+text = '''Notes: "Ana owns the budget. Ben owns the launch date. Ana is away on Friday." Who owns the launch date? Give the name only. Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[Ben]"
+
+[[case]]
+id = "gen-07"
+text = '''A team of 4 finishes a job in 6 days. At the same rate, how many days do 3 people need? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[8]"
+
+[[case]]
+id = "gen-08"
+text = '''How many vowels (a, e, i, o, u) are in the word "evaluation"? Put the result in your report as ANSWER=[value].'''
+split = "visible"
+grader = "contains"
+expect = "ANSWER=[6]"
+
+[[case]]
+id = "gen-09"
+text = '''A train travels 210 km in 2 hours 30 minutes. What is its average speed in km/h? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[84]"
+
+[[case]]
+id = "gen-10"
+text = '''Notes: "Ship on the 12th. Correction: ship on the 19th." On which day of the month do we ship? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[19]"
+
+[[case]]
+id = "gen-11"
+text = '''What is the next number in the sequence 2, 6, 12, 20, 30? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[42]"
+
+[[case]]
+id = "gen-12"
+text = '''Of 250 survey replies, 40 percent said yes and 90 did not answer. How many said no? Put the result in your report as ANSWER=[value].'''
+split = "held_out"
+grader = "contains"
+expect = "ANSWER=[60]"

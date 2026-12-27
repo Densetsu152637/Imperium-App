@@ -2,6 +2,7 @@ meta {
   name: "aedile",
   version: "0.2.0",
   description: "Aedile, Imperium's general implementer subagent: states its checks, plans, builds with tools, verifies, and reports what was and was not done",
+  canary: "aedile",
 }
 
 // Harness language: Aedile offers no tool of its own (the engine's tools stay named), states no
@@ -44,14 +45,25 @@ pub const CODE_RULES = """
 
 const QUESTION_MARK = "QUESTION:"
 
+// The knobs below are `tune(evolvable)`: an approved overlay may change them inside their ranges.
+// None decides whether the check runs or passes: the first run of the brief's `Check:` command
+// always happens and its exit code alone verifies. Ratio also refuses a tuned value that reaches
+// a gate which leaves a loop or a function, so the round decisions below are plain expressions.
+
 /// Fix rounds on the task's conversation after the model first says it is done.
-pub const FIX_ROUNDS = 1
+tune(evolvable) FIX_ROUNDS: Int in 1..=3 = 1
 
 /// Attempts after the fix rounds, each on a fresh fork of the conversation.
-pub const CANDIDATES = 3
+tune(evolvable) CANDIDATES: Int in 0..=5 = 3
 
-/// Report rounds: a report missing a part is sent back once.
-pub const REPORT_ROUNDS = 1
+/// How often a report missing a part is sent back.
+tune(evolvable) REPORT_ROUNDS: Int in 0..=2 = 1
+
+/// Characters of a failed check's output put in front of the model.
+tune(evolvable) CHECK_OUTPUT_CAP: Int in 1000..=32000 = 8000
+
+/// Characters of a proposed lesson's body.
+tune(evolvable) LESSON_CAP: Int in 500..=4000 = 2000
 
 pub enum Craft { general, code }
 
@@ -178,15 +190,14 @@ pub enum Next { done, fix, candidate }
 /// `QUESTION:` reply raises, which ends it too.)
 pub fn next_step(passed: Bool, ran: Bool, at_limit: Bool, rounds: Int) -> Next {
   if passed or at_limit {
-    return Next.done
+    Next.done
+  } else if rounds < FIX_ROUNDS {
+    Next.fix
+  } else if ran and rounds < FIX_ROUNDS + CANDIDATES {
+    Next.candidate
+  } else {
+    Next.done
   }
-  if rounds < FIX_ROUNDS {
-    return Next.fix
-  }
-  if ran and rounds < FIX_ROUNDS + CANDIDATES {
-    return Next.candidate
-  }
-  Next.done
 }
 
 /// Reflects on a failure that was fixed and proposes one lesson. Both are best effort: a failure
@@ -202,7 +213,7 @@ fn propose_lesson(command: Untrusted<Str>, failure: Untrusted<Str>, fix: Untrust
         description: "A lesson from a check that failed and was then fixed",
         kind: MemoryType.lesson,
         scope: MemoryScope.environment,
-        body: text.truncate(lesson, 2000),
+        body: text.truncate(lesson, LESSON_CAP),
         confidence: MemoryConfidence.inferred,
       })
     }
@@ -242,30 +253,33 @@ pub harness task(task: TaskInput) -> Report
   var failure: Untrusted<Str> = ""
   if let c = command {
     if tools.has("run_command") {
-      loop {
+      // No `break`: a tuned round count may not leave a loop (see the knobs above).
+      var more = true
+      while more {
         let check = run_check(c)
         verified = check.passed
         stood = if check.passed { CheckState.passed } else { CheckState.failed }
         eval.metric("aedile_check_passed", if check.passed { 1.0 } else { 0.0 })
         if not check.passed {
-          failure = text.truncate(check.output, 8000)
+          failure = text.truncate(check.output, CHECK_OUTPUT_CAP)
         }
         let next = next_step(check.passed, check.ran, r.stopped_at_limit, round)
         if next is done {
-          break
-        }
-        if next is candidate {
-          // The task's conversation is not written again, so every fork starts from the same state.
-          current = context.fork(conv)
-          context.notice(current, "The check still fails. Its output follows. The files may hold a previous attempt, so read them before you edit. Fix the code, not the tests, then report again.",
-            data: failure)
+          more = false
         } else {
-          context.notice(conv, "The check still fails. Its output follows; fix the code, not the tests, then report again.",
-            data: failure)
+          if next is candidate {
+            // The task's conversation is not written again, so every fork starts from the same state.
+            current = context.fork(conv)
+            context.notice(current, "The check still fails. Its output follows. The files may hold a previous attempt, so read them before you edit. Fix the code, not the tests, then report again.",
+              data: failure)
+          } else {
+            context.notice(conv, "The check still fails. Its output follows; fix the code, not the tests, then report again.",
+              data: failure)
+          }
+          round += 1
+          r = work(current, max_steps)
+          ask_up(r)
         }
-        round += 1
-        r = work(current, max_steps)
-        ask_up(r)
       }
     }
   }
