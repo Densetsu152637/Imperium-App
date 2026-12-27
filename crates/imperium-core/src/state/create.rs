@@ -1162,17 +1162,14 @@ impl DaemonState {
             .join("sessions")
             .join(format!("{id}.jsonl"));
         // Recorded with the session, so a later change of the default does not reach it.
-        // An evaluation runs unchanged: off.
+        // An evaluation runs unchanged (off) unless its `task_scope` flag says otherwise.
         let marked = std::fs::read_dir(imperium_engine::scopes_dir(&journal_path))
             .is_ok_and(|mut entries| entries.next().is_some());
         let task_scope = placement.marks.task_scope_mode(
             resume,
             marked,
-            if eval.is_some() {
-                imperium_config::HarnessMode::Off
-            } else {
-                settings.harness.task_scope
-            },
+            eval.as_ref()
+                .map_or(settings.harness.task_scope, |eval| eval.flags.task_scope),
         );
         placement.marks.task_scope = Some(task_scope);
         // Writer subagents started with `access: "write"` get worktrees of their own (local

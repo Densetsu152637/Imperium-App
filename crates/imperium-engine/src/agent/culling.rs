@@ -190,7 +190,13 @@ impl Agent {
             left = left.saturating_sub(saving(&candidate));
             batch.push(candidate);
         }
-        self.cull(batch);
+        let reason = match point {
+            Point::ScopeClose => "scope_close",
+            Point::ColdCache => "cold_cache",
+            Point::Pressure => "pressure",
+            Point::Payback => "payback",
+        };
+        self.cull(batch, reason);
     }
 
     /// What could leave the conversation now.
@@ -268,7 +274,7 @@ impl Agent {
     }
 
     /// Stores the whole batch, then rewrites the conversation.
-    fn cull(&mut self, batch: Vec<Candidate>) {
+    fn cull(&mut self, batch: Vec<Candidate>, reason: &str) {
         let calls = self.call_count();
         let store = self.scope_store();
         let mut rewrites = Vec::new();
@@ -327,6 +333,16 @@ impl Agent {
         if rewrites.is_empty() {
             return;
         }
+        let indexed = rewrites
+            .iter()
+            .filter(|(candidate, _)| candidate.class == Class::Index)
+            .count();
+        self.emit(SessionEvent::ItemsCulled {
+            dropped: u32::try_from(rewrites.len() - indexed).unwrap_or(u32::MAX),
+            indexed: u32::try_from(indexed).unwrap_or(u32::MAX),
+            tokens: rewrites.iter().map(|(candidate, _)| candidate.tokens).sum(),
+            reason: reason.to_string(),
+        });
         for (candidate, text) in rewrites {
             match (candidate.class, self.messages.get_mut(candidate.message)) {
                 (Class::Elide, Some(ChatMessage::Assistant { tool_calls, .. })) => {

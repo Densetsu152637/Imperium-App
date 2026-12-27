@@ -43,12 +43,15 @@ pub(crate) struct LoopFlags {
     /// (`harness.parallel_reads`). Unlike a session's, its default is 0 (one after another), so
     /// evaluations run as before unless a run asks for it.
     pub parallel_reads: u32,
+    /// Whether finished tasks' material leaves the conversation (`harness.task_scope`). Unlike
+    /// the setting, its default is `off`, so evaluations run as before unless a run asks.
+    pub task_scope: HarnessMode,
     /// `ratio.<limit>` and `ratio.trust`, for the run's Ratio harnesses.
     pub ratio: RatioFlags,
 }
 
 /// The flags and what they do, for error messages.
-const FLAG_NAMES: [&str; 11] = [
+const FLAG_NAMES: [&str; 12] = [
     "max_steps",
     "effort",
     "auto_compact",
@@ -60,6 +63,7 @@ const FLAG_NAMES: [&str; 11] = [
     "result_spill",
     "clear_stale_results",
     "parallel_reads",
+    "task_scope",
 ];
 
 impl LoopFlags {
@@ -75,6 +79,7 @@ impl LoopFlags {
             attended: false,
             harness: HarnessMode::Auto,
             tool_loading: HarnessMode::Off,
+            task_scope: HarnessMode::Off,
             result_spill: false,
             clear_stale_results: true,
             parallel_reads: 0,
@@ -127,6 +132,14 @@ impl LoopFlags {
                 }
                 "tool_loading" => {
                     parsed.tool_loading = match value.as_str() {
+                        "on" => HarnessMode::On,
+                        "off" => HarnessMode::Off,
+                        "auto" => HarnessMode::Auto,
+                        _ => return Err(bad("on, off or auto")),
+                    };
+                }
+                "task_scope" => {
+                    parsed.task_scope = match value.as_str() {
                         "on" => HarnessMode::On,
                         "off" => HarnessMode::Off,
                         "auto" => HarnessMode::Auto,
