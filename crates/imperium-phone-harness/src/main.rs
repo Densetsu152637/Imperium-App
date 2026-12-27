@@ -1,15 +1,15 @@
 //! `imperium-phone-harness`: a daemon for testing a phone client end to end.
 //!
 //! It starts a daemon state in a temporary data folder with its phone listener serving TLS
-//! (`phone.allow_lan`) on the given address, issues a pairing code, writes the version 1 pairing
-//! URI (`imperium-pair:v1?host=…&port=…&code=…&spki=…`) to stdout and, when asked, to a file,
+//! (`phone.allow_lan`) on the given address, issues a pairing secret, writes the version 2 pairing
+//! link (`imperium-pair:2?u=…&k=…&n=…&s=…&e=…`, which pairs by Noise keys) to stdout and, when asked, to a file,
 //! and queues one approval. A phone client pairs with the URI, connects, and answers the
 //! approval. The daemon has no local socket and no other client, so an answer can only have come
 //! through the phone listener.
 //!
 //! Exit status: 0 when the approval was approved, 1 when it was denied, 2 when nothing answered
 //! it within the timeout, 3 when the harness itself failed (bad arguments, the listener did not
-//! start). The pairing code expires two minutes after it is issued, so a client must pair within
+//! start). The pairing link expires two minutes after it is issued, so a client must pair within
 //! that time even when the timeout is longer. The temporary data folder holds the listener's
 //! private key; it is removed on exit, but a killed run can leave it behind.
 
@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use imperium_phone_link::{PairingUri, SpkiPin};
+use imperium_phone_link::{NoiseOffer, PairAddress, PairTrust, PairUri, SpkiPin, hex_key};
 
 const EXIT_APPROVED: u8 = 0;
 const EXIT_DENIED: u8 = 1;
@@ -37,7 +37,7 @@ const USAGE: &str = "\
 usage: imperium-phone-harness [--bind ADDRESS] [--host HOST] [--uri-file PATH] [--timeout SECONDS] [--second-approval SECONDS] [--pet-folder PATH]
 
 Starts a daemon with a TLS phone listener in a temporary data folder, prints a pairing URI
-(imperium-pair:v1?host=...&port=...&code=...&spki=...) and queues one approval.
+(imperium-pair:2?u=...&k=...&n=...&s=...&e=...) and queues one approval.
 
   --bind ADDRESS     where the phone listener listens (default 127.0.0.1:0, a free port)
   --host HOST        the host written into the URI (default: the bound IP address; required
@@ -51,7 +51,7 @@ Starts a daemon with a TLS phone listener in a temporary data folder, prints a p
   --pet-folder PATH  load the pets there, celebrate after the answer and wait for a pat
 
 Exit status: 0 approved, 1 denied, 2 timed out, 3 the harness failed.
-The pairing code expires two minutes after it is printed.
+The pairing link expires two minutes after it is printed.
 The temporary data folder, which holds the listener's private key, is removed on exit; a run
 that is killed can leave it behind in the system's temporary folder.";
 
@@ -226,15 +226,30 @@ async fn run(options: Options) -> Result<Outcome, String> {
         .ok_or("the phone listener does not serve TLS")?;
     let spki = SpkiPin::parse(&imperium_core::tls_listener::normalise_fingerprint(&spki))
         .map_err(|error| format!("the listener's key hash is not usable: {error}"))?;
-    let uri = PairingUri {
-        host: uri_host(bound, options.host.as_deref())?,
-        port: bound.port(),
-        code: daemon.devices().new_code().code,
-        spki,
+    let host = uri_host(bound, options.host.as_deref())?;
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host
     };
-    // Refuse a --host the URI cannot carry before showing anything.
-    let text = uri.to_uri();
-    PairingUri::parse(&text).map_err(|error| format!("--host: {error}"))?;
+    // Refuse a --host the link cannot carry before showing anything.
+    let address = PairAddress::parse(&format!("wss://{host}:{}", bound.port()))
+        .map_err(|error| format!("--host: {error}"))?;
+    let devices = daemon.devices();
+    // The code goes live first: the link's secret is beside it and takes its scopes.
+    let expires_in = devices.new_code().expires_in_s;
+    let (daemon_key, secret) = devices.noise_link(daemon.secrets().as_ref())?;
+    let offer = hex_key(&daemon_key)
+        .zip(hex_key(&secret))
+        .map(|(daemon_key, secret)| NoiseOffer { daemon_key, secret })
+        .ok_or("the daemon made a key that is not usable")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("the clock is not usable: {error}"))?
+        .as_secs();
+    let text = PairUri::new_noise(address, PairTrust::Pinned(spki), offer, now + expires_in)
+        .map_err(|error| format!("--host: {error}"))?
+        .to_uri();
     if let Some(path) = &options.uri_file {
         write_atomically(path, &text)?;
     }
@@ -415,11 +430,11 @@ mod tests {
     fn the_uri_file_is_written_whole() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("uri.txt");
-        write_atomically(&path, "imperium-pair:v1?host=a").unwrap();
-        write_atomically(&path, "imperium-pair:v1?host=b").unwrap();
+        write_atomically(&path, "imperium-pair:2?a").unwrap();
+        write_atomically(&path, "imperium-pair:2?b").unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "imperium-pair:v1?host=b\n"
+            "imperium-pair:2?b\n"
         );
     }
 }

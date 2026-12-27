@@ -12,9 +12,6 @@
 //! with a repeated or unknown parameter, or of another version is refused, never read as
 //! something weaker. Errors name the parameter and never repeat its value, since one of them is
 //! the one-time code.
-//!
-//! [`crate::PairingUri`] is the older `imperium-pair:v1` form, which always pins and has no
-//! expiry. Neither parser reads the other's text.
 
 use imperium_remote_proto::control::RelayHost;
 use imperium_remote_proto::keys::ADDR_LEN;

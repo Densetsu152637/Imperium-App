@@ -283,3 +283,16 @@ impl<S: Frames> RpcSocket for &mut NoiseSocket<S> {
         true
     }
 }
+
+impl super::Devices {
+    /// The computer's Noise public key and a fresh one-time secret beside the live code, both as
+    /// hex: what `phone.pair` with `noise` answers. For `imperium-phone-harness`, which shows a
+    /// version 2 link without an RPC caller.
+    pub fn noise_link(
+        &self,
+        secrets: &dyn imperium_config::SecretStore,
+    ) -> Result<(String, String), String> {
+        let key = hex(&self.noise_key(secrets)?.public().0);
+        Ok((key, self.new_secret()))
+    }
+}

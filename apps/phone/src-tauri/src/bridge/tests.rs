@@ -47,10 +47,14 @@ pub(super) const NOW: u64 = 1_800_000_000;
 pub(super) const HOST: &str = "10.0.0.5";
 
 pub(super) fn entry(host: &str, pin_byte: &str) -> PairingEntry {
-    PairingEntry::Manual {
-        address: format!("{host}:7681"),
-        key: pin_byte.repeat(32),
-        code: "12345678".into(),
+    PairingEntry::Link {
+        uri: format!(
+            "imperium-pair:2?u=wss://{host}:7681/noise&k={}&n={}&s={}&e={}",
+            pin_byte.repeat(32),
+            "cd".repeat(32),
+            "02".repeat(32),
+            NOW + 60
+        ),
     }
 }
 

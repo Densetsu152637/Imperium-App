@@ -5,77 +5,59 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use imperium_phone_link::{
-    LinkError, NoiseOffer, NoiseTransport, PairAddress, PairTrust, PairUri, Paired, PinnedTls,
-    SpkiPin, Transport, hex_key,
+    LinkError, NoiseOffer, NoiseTransport, PairAddress, PairTrust, PairUri, PairUriError, Paired,
+    PinnedTls, SpkiPin, Transport, hex_key,
 };
 use serde::Deserialize;
 
 use crate::bridge::{BridgeError, Dialer, ErrorKind};
 use crate::computers::Computer;
 
-/// The page's `PairingEntry`: the text as typed. It holds the one-time code, so it has no `Debug`.
+/// The page's `PairingEntry`: the text as typed or scanned. It holds the pairing secret, so it
+/// has no `Debug`.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PairingEntry {
-    Link {
-        uri: String,
-    },
-    Manual {
-        address: String,
-        key: String,
-        code: String,
-    },
+    Link { uri: String },
 }
 
-/// A checked entry: where the computer is, the key it must hold and the one-time code.
+/// A checked entry: where the computer is, the key it must hold and what the Noise handshake
+/// needs.
 pub struct PairRequest {
     pub address: PairAddress,
     pub pin: SpkiPin,
-    pub code: String,
-    /// From a version 2 link: pair by Noise keys, with no code.
-    pub noise: Option<NoiseOffer>,
+    pub noise: NoiseOffer,
 }
 
+/// What a version 1 link, or anything that is not a link, is answered with.
+const NEEDS_NOISE_LINK: &str = "this app pairs only with the link of `imperium phone pair --qr`: \
+                                run it on the computer, then scan or paste the link";
+
 impl PairingEntry {
-    /// Checks the entry at Unix time `now`. Every way through pins a key.
+    /// Checks the entry at Unix time `now`. The only way through pins a key and pairs by Noise.
     pub fn check(self, now: u64) -> Result<PairRequest, BridgeError> {
         let invalid = |message: String| BridgeError::new(ErrorKind::Invalid, message);
-        let uri = match self {
-            PairingEntry::Link { uri } => {
-                PairUri::parse(&uri, now).map_err(|error| invalid(error.to_string()))?
-            }
-            PairingEntry::Manual { address, key, code } => {
-                let pin = SpkiPin::parse(&key)
-                    .map_err(|_| invalid("the key is not valid: copy all of it".into()))?;
-                PairAddress::parse(&with_scheme(&address))
-                    .and_then(|address| {
-                        PairUri::new(address, PairTrust::Pinned(pin), &code, u64::MAX)
-                    })
-                    .map_err(|error| invalid(error.to_string()))?
-            }
+        let PairingEntry::Link { uri } = self;
+        let older = uri.trim_start().starts_with("imperium-pair:v1");
+        let uri = PairUri::parse(&uri, now).map_err(|error| match error {
+            PairUriError::NotAPairUri => invalid(NEEDS_NOISE_LINK.into()),
+            _ if older => invalid(NEEDS_NOISE_LINK.into()),
+            error => invalid(error.to_string()),
+        })?;
+        let Some(noise) = uri.noise().cloned() else {
+            return Err(invalid(NEEDS_NOISE_LINK.into()));
         };
         match uri.trust() {
             PairTrust::Pinned(pin) => Ok(PairRequest {
                 address: uri.address().clone(),
                 pin,
-                code: uri.code().to_string(),
-                noise: uri.noise().cloned(),
+                noise,
             }),
             PairTrust::System => Err(invalid(
                 "this app cannot pair with a link made with --trust system yet: make one without it"
                     .into(),
             )),
         }
-    }
-}
-
-/// `address` as a `wss://` address: `https://` means the same listener, and no scheme means TLS.
-/// Any other scheme stays, and is refused by the parser.
-fn with_scheme(address: &str) -> String {
-    match address.split_once("://") {
-        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => format!("wss://{rest}"),
-        Some(_) => address.to_string(),
-        None => format!("wss://{address}"),
     }
 }
 
@@ -101,13 +83,9 @@ impl Dialer for PinnedDialer {
         device: &'a str,
     ) -> BoxFuture<'a, Result<Paired, LinkError>> {
         Box::pin(async move {
-            if let Some(offer) = &request.noise {
-                return NoiseTransport::new(&request.address.url(), request.pin, offer.daemon_key)?
-                    .pair(&offer.secret, device)
-                    .await;
-            }
-            PinnedTls::new(&request.address.url(), request.pin)?
-                .pair(&request.code, device)
+            let offer = &request.noise;
+            NoiseTransport::new(&request.address.url(), request.pin, offer.daemon_key)?
+                .pair(&offer.secret, device)
                 .await
         })
     }
@@ -119,71 +97,57 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
 
-    fn manual(address: &str, key: &str, code: &str) -> Result<PairRequest, BridgeError> {
-        PairingEntry::Manual {
-            address: address.into(),
-            key: key.into(),
-            code: code.into(),
-        }
-        .check(NOW)
+    fn check(uri: String) -> Result<PairRequest, BridgeError> {
+        PairingEntry::Link { uri }.check(NOW)
+    }
+
+    fn noise_link(trust: &str, host: &str) -> String {
+        format!(
+            "imperium-pair:2?u=wss://{host}:7681/noise&{trust}&n={}&s={}&e={}",
+            "01".repeat(32),
+            "02".repeat(32),
+            NOW + 60
+        )
     }
 
     #[test]
-    fn a_link_and_typed_details_give_the_same_request() {
-        let key = "ab".repeat(32);
-        let link = PairingEntry::Link {
-            uri: format!(
-                "imperium-pair:1?u=wss://10.0.0.5:7681/rpc&k={key}&c=12345678&e={}",
-                NOW + 60
-            ),
-        }
-        .check(NOW)
-        .unwrap();
-        for address in [
-            "10.0.0.5:7681",
-            "https://10.0.0.5:7681",
-            "wss://10.0.0.5:7681/rpc",
-        ] {
-            let typed = manual(address, &key, "12345678").unwrap();
-            assert_eq!(typed.address, link.address, "{address}");
-            assert_eq!(typed.pin, link.pin);
-            assert_eq!(typed.code, link.code);
-        }
+    fn a_version_2_link_pairs_by_noise_keys() {
+        let key = format!("k={}", "ab".repeat(32));
+        let request = check(noise_link(&key, "10.0.0.5")).unwrap();
+        assert_eq!(request.noise.daemon_key, [1; 32]);
+        assert_eq!(request.address.host(), "10.0.0.5");
     }
 
     #[test]
-    fn what_cannot_be_pinned_is_refused_without_repeating_it() {
+    fn older_links_and_typed_codes_are_refused_with_the_command_to_run() {
         let key = "ab".repeat(32);
-        let system = PairingEntry::Link {
-            uri: format!(
-                "imperium-pair:1?u=wss://pc.tail1.ts.net/rpc&t=system&c=87654321&e={}",
+        let older = [
+            format!(
+                "imperium-pair:1?u=wss://10.0.0.5:7681/rpc&k={key}&c=87654321&e={}",
                 NOW + 60
             ),
-        };
-        let refusals = [
-            system.check(NOW),
-            manual("http://10.0.0.5", &key, "87654321"),
-            manual("10.0.0.5", "87654321", "87654321"),
-            manual("10.0.0.5", &key, "8765 4321"),
+            format!("imperium-pair:v1?host=pc&port=9443&code=87654321&spki={key}"),
+            "87654321".to_string(),
+            "https://10.0.0.5:7681".to_string(),
         ];
-        for refusal in refusals {
-            let error = refusal.err().expect("refused");
+        for text in older {
+            let error = check(text).err().expect("refused");
             assert_eq!(error.kind, ErrorKind::Invalid);
+            assert!(
+                error.message.contains("imperium phone pair --qr"),
+                "{}",
+                error.message
+            );
             assert!(!error.message.contains("8765"), "{}", error.message);
         }
     }
 
     #[test]
-    fn a_version_2_link_pairs_by_noise_keys() {
-        let uri = format!(
-            "imperium-pair:2?u=wss://10.0.0.5:7681/noise&k={}&n={}&s={}&e={}",
-            "ab".repeat(32),
-            "01".repeat(32),
-            "02".repeat(32),
-            NOW + 60
-        );
-        let request = PairingEntry::Link { uri }.check(NOW).unwrap();
-        assert_eq!(request.noise.unwrap().daemon_key, [1; 32]);
-        assert!(request.code.is_empty());
+    fn a_system_trust_link_is_refused_without_repeating_its_secret() {
+        let error = check(noise_link("t=system", "pc.tail1.ts.net"))
+            .err()
+            .expect("refused");
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(!error.message.contains("0202"), "{}", error.message);
     }
 }

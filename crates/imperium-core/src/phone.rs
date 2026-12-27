@@ -727,6 +727,25 @@ fn misdirected() -> Response {
         .into_response()
 }
 
+const NO_ORIGIN: &str = "pairing by code is for the browser page: a phone app pairs with the \
+                         link of `imperium phone pair --qr`";
+
+/// Whether `Origin` names the `Host` the request was sent to, as a request from the page this
+/// listener serves does. It keeps native clients off the token path, so that they pair by Noise
+/// keys. It is not a security boundary: a custom client can send any `Origin`. What stops
+/// guessing is the one live code and the five-failure limit. The daemon cannot tell whether a
+/// caller could have used Noise.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let (Some(origin), Some(host)) = (text(header::ORIGIN), text(header::HOST)) else {
+        return false;
+    };
+    origin.split_once("://").is_some_and(|(scheme, authority)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && authority.eq_ignore_ascii_case(host.trim())
+    })
+}
+
 async fn pair(
     State(daemon): State<Arc<DaemonState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -735,6 +754,10 @@ async fn pair(
 ) -> Response {
     if !host_allowed(&headers) {
         return misdirected();
+    }
+    // Refused before the code is looked at, so it does not count as a wrong code.
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, NO_ORIGIN).into_response();
     }
     match daemon
         .devices()
@@ -947,6 +970,29 @@ mod tests {
             r#"[{"id":"a","name":"p","token_sha256":"00","scopes":["read"],"paired_at":"x"}]"#;
         std::fs::write(&path, old).unwrap();
         assert_eq!(Devices::load(path).list().len(), 1);
+    }
+
+    #[test]
+    fn a_pairing_request_needs_an_origin_that_names_its_host() {
+        let with = |origin: Option<&str>| {
+            let mut headers = host("192.168.1.5:9443");
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            same_origin(&headers)
+        };
+        assert!(with(Some("https://192.168.1.5:9443")));
+        assert!(with(Some("http://192.168.1.5:9443")));
+        for refused in [
+            None,
+            Some("null"),
+            Some("192.168.1.5:9443"),
+            Some("https://192.168.1.5"),
+            Some("https://attacker.example"),
+            Some("file://192.168.1.5:9443"),
+        ] {
+            assert!(!with(refused), "{refused:?}");
+        }
     }
 
     fn host(value: &str) -> HeaderMap {
