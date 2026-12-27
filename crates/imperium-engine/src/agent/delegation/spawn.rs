@@ -551,9 +551,9 @@ impl Agent {
             model: model.spec.clone(),
             title: crate::title::task_title(args.title.as_deref(), &args.brief),
             at_ms: Some(imperium_api::time::unix_ms()),
-            profile: None,
-            effort: None,
-            parent_id: None,
+            profile: spawn_profile(named.as_ref().map(|named| named.name.as_str()), &role),
+            effort: effort.map(|effort| effort.as_str().to_string()),
+            parent_id: Some(self.id.clone()),
         });
         // Why routing chose as it did, or passed models over: shown where the task starts.
         for note in route_notes {
@@ -676,5 +676,27 @@ impl Agent {
             started.push_str(&format!("\nNote: {notice}."));
         }
         Ok(started)
+    }
+}
+
+/// The profile a spawn reports: the named agent's name, else the role when it is not `leaf`.
+fn spawn_profile(named: Option<&str>, role: &str) -> Option<String> {
+    named
+        .or_else(|| (!role.eq_ignore_ascii_case("leaf")).then_some(role))
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod spawn_profile_tests {
+    use super::spawn_profile;
+
+    #[test]
+    fn a_named_agent_wins_over_the_role_and_leaf_is_no_profile() {
+        assert_eq!(
+            spawn_profile(Some("reader"), "critic").as_deref(),
+            Some("reader")
+        );
+        assert_eq!(spawn_profile(None, "critic").as_deref(), Some("critic"));
+        assert_eq!(spawn_profile(None, "Leaf"), None);
     }
 }
