@@ -3366,6 +3366,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "imperium-lsp"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "imperium-mcp"
 version = "0.2.0"
 dependencies = [
