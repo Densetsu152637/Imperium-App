@@ -118,16 +118,15 @@ async fn images_that_are_not_project_images_are_refused() {
     std::fs::write(dir.path().join("text.png"), "not an image").unwrap();
     let large = std::fs::File::create(dir.path().join("large.png")).unwrap();
     large.set_len(21 * 1024 * 1024).unwrap();
-    let refused = vec![
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+    let refused = [
         outside.path().join("secret.png").display().to_string(),
         "text.png".into(),
         "large.png".into(),
+        #[cfg(unix)]
+        "link/secret.png".into(),
     ];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
-        refused.push("link/secret.png".into());
-    }
     for image in refused {
         let arguments = json!({"prompt": "waves", "image": image});
         assert!(call(&url, dir.path(), arguments).await.is_err(), "{image}");

@@ -237,6 +237,34 @@ fn parse_note(data: &str) -> Option<WorkflowNote> {
     }
 }
 
+/// Starts a run of the named workflow with its JSON arguments and answers with the run's session
+/// id: what the `run_workflow` tool calls. The daemon makes one for a single message a user client
+/// offered it for ([`crate::Session::send_offering_workflow`]).
+pub type WorkflowStarter = Arc<
+    dyn Fn(
+            String,
+            serde_json::Value,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// What one message is offered: the tool's starter, and the question to put to the user first
+/// when their words were not plainly an order. No "yes" means no tool.
+#[derive(Clone)]
+pub struct WorkflowOffer {
+    pub starter: WorkflowStarter,
+    pub ask: Option<String>,
+}
+
+impl std::fmt::Debug for WorkflowOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkflowOffer")
+            .field("ask", &self.ask)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,33 +359,5 @@ mod tests {
         );
         let long = format!(r#"{{"kind":"log","text":"{}"}}"#, "a".repeat(5000));
         assert!(matches!(parse_note(&long), Some(WorkflowNote::Log(t)) if t.len() == 2000));
-    }
-}
-
-/// Starts a run of the named workflow with its JSON arguments and answers with the run's session
-/// id: what the `run_workflow` tool calls. The daemon makes one for a single message a user client
-/// offered it for ([`crate::Session::send_offering_workflow`]).
-pub type WorkflowStarter = Arc<
-    dyn Fn(
-            String,
-            serde_json::Value,
-        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-        + Send
-        + Sync,
->;
-
-/// What one message is offered: the tool's starter, and the question to put to the user first
-/// when their words were not plainly an order. No "yes" means no tool.
-#[derive(Clone)]
-pub struct WorkflowOffer {
-    pub starter: WorkflowStarter,
-    pub ask: Option<String>,
-}
-
-impl std::fmt::Debug for WorkflowOffer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WorkflowOffer")
-            .field("ask", &self.ask)
-            .finish_non_exhaustive()
     }
 }
