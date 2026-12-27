@@ -27,6 +27,7 @@ impl Agent {
             .iter()
             .any(|call| effective_call(call).function.name == ACTIVATE_PLUGIN);
         let mut touched: Vec<PathBuf> = Vec::new();
+        let listed = lock(&self.appended_tools).len();
         // With loading on, other tools are reached through `call_tool`: no names to point at.
         let close: &[String] = if self.reactive() { &[] } else { offered };
         // Reads in a row run at the same time (`harness.parallel_reads`), up to the call
@@ -56,8 +57,9 @@ impl Agent {
         self.take_round_images();
         self.load_instruction_files(&touched);
         self.scope_messages_from(before_files);
-        // A plugin activated in this round offers its tools from the next call.
-        if activates {
+        // A plugin activated in this round offers its tools from the next call, and with loading
+        // on, a tool the round loaded joins the list from the next call too.
+        if activates || (self.reactive() && lock(&self.appended_tools).len() != listed) {
             (run.tools, run.tool_texts) = self.offered_tools();
             self.last_tools.clone_from(&run.tools);
         }

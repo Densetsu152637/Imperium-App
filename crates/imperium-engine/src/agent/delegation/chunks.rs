@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::agent::*;
 
 use super::task::{Abandonment, run_subagent};
@@ -130,6 +132,17 @@ impl Agent {
         }
         let id = self.shared.artefacts.store(&text);
         handle_message(&id, &text)
+    }
+
+    /// What `guard_input` would add for `text`, without storing anything: what a check made
+    /// before the message is taken has to measure. A text that becomes an artefact costs only its
+    /// handle.
+    pub(in crate::agent) fn guarded_form<'a>(&self, text: &'a str, window: u64) -> Cow<'a, str> {
+        if self.fills_window(text, window) {
+            Cow::Owned(handle_message("a0000-0", text))
+        } else {
+            Cow::Borrowed(text)
+        }
     }
 
     /// Whether `text` is past the share of the window that makes it an artefact: only the root
