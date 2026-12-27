@@ -180,7 +180,13 @@ fn task_fields(given: ScheduleFields) -> anyhow::Result<ScheduleTaskFields> {
     fields.model = given.model.or(fields.model);
     fields.mode = given.mode.or(fields.mode);
     if let Some(name) = given.workflow {
-        fields.workflow = Some(ScheduleWorkflow { name, args: None });
+        fields.workflow = Some(ScheduleWorkflow {
+            name,
+            args: None,
+            max_agents: None,
+            hosted_strong: false,
+            package_hash: None,
+        });
     }
     Ok(fields)
 }

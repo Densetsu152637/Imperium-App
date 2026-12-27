@@ -151,6 +151,8 @@ async fn complete(
                     environment_id: None,
                     source: state.budgets().source_of(PROPOSALS),
                     spec: model.spec.clone(),
+                    agent_id: None,
+                    unattended: true,
                     tokens: usage.prompt_tokens.saturating_add(usage.completion_tokens),
                     cost_usd: usage.cost(None),
                     currency: usage.charged.map(|c| c.currency.code().to_string()),

@@ -1364,9 +1364,13 @@ fn delete_imported_refs(data_dir: &Path, session_id: &str, repos: &[CheckpointRe
             .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
             .filter_map(|text| serde_json::from_str::<Record>(&text).ok())
         {
-            for repo in &record.checkpoint.repos {
-                mine.remove(&(repo.root.as_str(), repo.reference.as_str()));
-            }
+            mine.retain(|(root, reference)| {
+                !record
+                    .checkpoint
+                    .repos
+                    .iter()
+                    .any(|repo| repo.root == **root && repo.reference == **reference)
+            });
         }
     }
     for (root, reference) in mine {

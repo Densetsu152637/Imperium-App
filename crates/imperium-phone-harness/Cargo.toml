@@ -19,6 +19,7 @@ imperium-pets = { version = "0.2.0", path = "../imperium-pets" }
 imperium-phone-link = { path = "../imperium-phone-link" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
+tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [dev-dependencies]

@@ -7,8 +7,6 @@ use imperium_protocol::methods::{
     BrowserClearData, BrowserCookiesOptOut, BrowserSitesList, BrowserSitesListResult,
     BrowserSitesRevoke,
 };
-use imperium_protocol::methods::{SessionImport, SessionImportParams};
-use imperium_protocol::methods::{SessionMove, SessionMoveParams, SessionPrepareEnvelope};
 use imperium_protocol::methods::{
     SigningPin, SigningPinEntry, SigningPins, SigningPinsParams, SigningPinsResult,
 };
@@ -25,6 +23,7 @@ use crate::browser_control::SessionBrowserPane;
 use super::*;
 
 mod create;
+use create::invalid_params;
 
 impl Connection {
     /// The `sessions` methods: `None` for a method of another group.

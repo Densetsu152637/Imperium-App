@@ -1512,7 +1512,7 @@ impl DaemonState {
         // command cap applies to them.
         let workspace = workspace.with_cap_scope(Some(id.clone()), options.environment_id.clone());
         // A headless eval keeps the old behaviour unless its variant asks for the check.
-        let harness = self.settings().harness;
+        let harness = self.settings().harness.clone();
         let workspace = match eval.as_ref() {
             None => {
                 workspace.with_edit_tracking(harness.stale_write_check, harness.user_edit_notes)

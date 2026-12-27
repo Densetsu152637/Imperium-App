@@ -283,7 +283,7 @@ impl Scheduler {
             deferred: Mutex::new(HashMap::new()),
             wake: Notify::new(),
             slots: admit::Slots::default(),
-            lease: Arc::clone(&turns.lease),
+            lease: Arc::clone(&daemon.load_monitor().unattended.lease),
             turns: Arc::clone(&daemon.load_monitor().unattended),
         });
         let ids: Vec<String> = scheduler

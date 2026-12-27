@@ -230,7 +230,7 @@ impl DaemonState {
         let stem = crate::export::slug(&session.title, id);
         let created_at = redaction::summary_of(self, id).and_then(|summary| summary.created_at);
         let extra = Entry::new(SINCE, TEXT, serde_json::to_vec(base)?);
-        let (_, entries) = entries(id, created_at, session, vec![extra])?;
+        let (_, entries) = entries(id, created_at, session, vec![extra], None)?;
         let _changing = self.bundles.folder();
         publish(&self.exports(LIMITS), &scan, &stem, &entries)
     }

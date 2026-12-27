@@ -66,6 +66,7 @@ impl ToolProvider for Web {
                     pattern: "a.test".into(),
                     verdict: SiteVerdict::Granted,
                 }),
+                fresh: false,
             })
         })
     }

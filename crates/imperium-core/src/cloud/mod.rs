@@ -46,7 +46,7 @@ use tokio::task::JoinHandle;
 use crate::DaemonState;
 
 pub(crate) mod account;
-mod caps;
+pub(crate) mod caps;
 mod catalogue;
 mod log;
 mod money;

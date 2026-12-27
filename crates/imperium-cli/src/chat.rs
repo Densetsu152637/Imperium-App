@@ -548,6 +548,7 @@ impl Chat {
                     let preview = client
                         .call::<SessionControl>(SessionControlParams {
                             session_id: session_id.to_string(),
+                            directory: None,
                             action: action.into(),
                             resume_policy: None,
                             repo: None,
@@ -579,12 +580,14 @@ impl Chat {
                                     kept
                                 )
                             );
-                            continue;
+                            self.prompt();
+                            return Ok(Flow::Continue);
                         }
                         Ok(None) => {}
                         Err(error) => {
                             println!("{error}");
-                            continue;
+                            self.prompt();
+                            return Ok(Flow::Continue);
                         }
                     }
                 }

@@ -335,7 +335,7 @@ async fn follow(client: &mut Client, id: &str) -> anyhow::Result<()> {
                 if params.session_id != id {
                     continue;
                 }
-                let asked = match params.event {
+                let asked = match params.agent_event.event {
                     event @ SessionEvent::PermissionRequested { .. } => Asking::Permission(event),
                     event @ SessionEvent::QuestionsAsked { .. } => Asking::Questions(event),
                     _ => continue,

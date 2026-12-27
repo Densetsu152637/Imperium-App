@@ -868,6 +868,8 @@ mod tests {
                 noise_key: None,
                 scopes: scopes(list),
                 paired_at: String::new(),
+                relay_key: None,
+                ticket_until: None,
             })
             .methods
         };

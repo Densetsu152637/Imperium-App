@@ -11,6 +11,7 @@ fn book() -> InitiativeBook {
             path: None,
             book: Mutex::new(File::default()),
             live: Mutex::new(Live::default()),
+            slots: Mutex::default(),
             writing: Mutex::new(()),
         }),
     }

@@ -92,7 +92,7 @@ pub(crate) fn list(daemon: &Arc<DaemonState>) -> ListResult {
                     reason: without_paths(&suggestion.reason),
                 })
                 .collect();
-            let (status, reason, warning) = shown(agent.status);
+            let (status, reason, warning) = shown(agent.status.unwrap_or_default());
             agents.push(Row {
                 id: agent.id,
                 environment_id: env.id.clone(),

@@ -1686,6 +1686,7 @@ mod tests {
         let book = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),
@@ -1724,6 +1725,7 @@ mod tests {
         let book = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),
@@ -1795,6 +1797,7 @@ mod tests {
         let book = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),
@@ -1831,6 +1834,7 @@ mod tests {
         let asks = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),
@@ -1845,6 +1849,7 @@ mod tests {
         let none = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),
@@ -1931,6 +1936,7 @@ mod tests {
         let book = BudgetBook {
             path: None,
             reserved: Mutex::new(Vec::new()),
+            self_started: Mutex::default(),
             environment_limits: Mutex::default(),
             next_reservation: std::sync::atomic::AtomicU64::new(1),
             sources: Mutex::default(),

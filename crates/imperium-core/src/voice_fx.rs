@@ -220,7 +220,8 @@ pub(crate) fn apply(chain: &[Stage], input: &[i16], sample_rate: u32) -> Vec<i16
         let tail = (sample_rate as usize) * stage.tail_ms() / 1000;
         signal.resize(signal.len() + tail, 0.0);
         let wet = stage.wet();
-        for (value, made) in signal.iter_mut().zip(stage.process(&signal.clone(), rate)) {
+        let processed = stage.process(&signal.clone(), rate);
+        for (value, made) in signal.iter_mut().zip(processed) {
             let mixed = *value * (1.0 - wet) + made * wet;
             *value = if mixed.is_finite() { mixed } else { 0.0 };
         }

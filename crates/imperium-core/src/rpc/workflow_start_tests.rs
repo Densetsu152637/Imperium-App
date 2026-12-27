@@ -8,7 +8,7 @@ use imperium_engine::Session;
 use imperium_protocol::PROTOCOL_VERSION;
 use imperium_protocol::jsonrpc::Outcome;
 use imperium_protocol::methods::{Handshake, Method};
-use imperium_secrets::MemorySecrets;
+use imperium_config::MemorySecrets;
 use serde_json::{Value, json};
 
 use super::Connection;

@@ -241,7 +241,6 @@ impl Pool {
             peers: Peers::load(dir.join("peers.json"))?,
             #[cfg(feature = "pool-relay")]
             relay: relay::State::new(&dir),
-            audit: Audit::new(dir),
             audit: Audit::new(dir.clone()),
             dir,
             infer_slots: OnceLock::new(),

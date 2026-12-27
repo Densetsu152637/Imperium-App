@@ -394,6 +394,7 @@ mod tests {
                 uri_file: Some(PathBuf::from("uri.txt")),
                 timeout: Duration::from_secs(7),
                 second_approval: None,
+                pet_folder: None,
             }
         );
         assert_eq!(args(&["--help"]).unwrap(), None);

@@ -370,7 +370,7 @@ impl Connection {
     }
 }
 
-fn invalid_params(message: impl Into<String>) -> ErrorObject {
+pub(super) fn invalid_params(message: impl Into<String>) -> ErrorObject {
     ErrorObject::new(codes::INVALID_PARAMS, message)
 }
 

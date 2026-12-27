@@ -453,7 +453,7 @@ mod tests {
                 url: Some(url.into()),
                 system_trust: true,
             };
-            let refused = pair(false, Some(request)).unwrap_err().to_string();
+            let refused = pair(false, Some(request), Vec::new()).unwrap_err().to_string();
             assert!(refused.contains("only for *.ts.net"), "{url}: {refused}");
         }
     }

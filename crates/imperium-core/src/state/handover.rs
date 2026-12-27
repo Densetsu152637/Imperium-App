@@ -383,7 +383,7 @@ mod tests {
     use crate::handover::{Epoch, Home, VERSION};
 
     fn daemon(home: &Path) -> std::sync::Arc<DaemonState> {
-        let settings = imperium_config::merge(&[imperium_config::Layer::defaults()])
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
             .settings()
             .unwrap();
         DaemonState::new(imperium_config::Paths::under(home), settings, None)
