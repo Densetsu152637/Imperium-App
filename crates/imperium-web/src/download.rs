@@ -379,6 +379,33 @@ impl Web {
             max_bytes,
             follow,
             refuse,
+            &|_| None,
+            DOWNLOAD_DEADLINE,
+        )
+        .await
+    }
+
+    /// [`Self::download`] sending the header `cookie` returns for each hop's URL (the
+    /// browser's sign-in cookies, for the approved origin only).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn download_with_cookie(
+        &self,
+        url: &str,
+        dir: &Path,
+        name_hint: Option<&str>,
+        max_bytes: u64,
+        follow: &(dyn Fn(&Url) -> bool + Sync),
+        refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
+    ) -> Result<Downloaded, WebError> {
+        self.download_within(
+            url,
+            dir,
+            name_hint,
+            max_bytes,
+            follow,
+            refuse,
+            cookie,
             DOWNLOAD_DEADLINE,
         )
         .await
@@ -393,9 +420,10 @@ impl Web {
         max_bytes: u64,
         follow: &(dyn Fn(&Url) -> bool + Sync),
         refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
         deadline: Duration,
     ) -> Result<Downloaded, WebError> {
-        let all = self.download_unbounded(url, dir, name_hint, max_bytes, follow, refuse);
+        let all = self.download_unbounded(url, dir, name_hint, max_bytes, follow, refuse, cookie);
         match tokio::time::timeout(deadline, all).await {
             Ok(outcome) => outcome,
             Err(_) => Err(WebError::Http(format!(
@@ -407,6 +435,7 @@ impl Web {
 
     /// The whole download, from the request through the redirects and headers to the rename;
     /// [`Self::download_within`] bounds all of it.
+    #[allow(clippy::too_many_arguments)]
     async fn download_unbounded(
         &self,
         url: &str,
@@ -415,13 +444,14 @@ impl Web {
         max_bytes: u64,
         follow: &(dyn Fn(&Url) -> bool + Sync),
         refuse: &(dyn Fn(&Path) -> Option<String> + Sync),
+        cookie: crate::HopCookie<'_>,
     ) -> Result<Downloaded, WebError> {
         let parsed = Url::parse(url)
             .ok()
             .filter(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
             .ok_or_else(|| WebError::BadUrl(url.into()))?;
         let (mut response, _) = self
-            .get_following_with(&self.download_http, &parsed, follow)
+            .get_following_with(&self.download_http, &parsed, follow, cookie)
             .await?;
         let final_url = response.url().clone();
         let header = |name: &str| {
@@ -619,6 +649,7 @@ mod tests {
     use super::*;
     use axum::Router;
     use axum::routing::get;
+    use std::sync::{Arc, Mutex};
 
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1103,6 +1134,7 @@ mod tests {
                 10_000,
                 &|_| true,
                 &|_| None,
+                &|_| None,
                 Duration::from_millis(500),
             )
             .await
@@ -1131,6 +1163,7 @@ mod tests {
                 None,
                 10_000,
                 &|_| true,
+                &|_| None,
                 &|_| None,
                 Duration::from_millis(500),
             )
@@ -1310,5 +1343,57 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{:?} {:?}", saved.notes, output);
+    }
+
+    /// Records each request's `Cookie` header and serves `/start` redirects to `to`.
+    async fn cookie_server(to: Option<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+                let cookie = headers
+                    .get("cookie")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("-");
+                log.lock().unwrap().push(format!("{} {cookie}", uri.path()));
+                let to = to.clone().filter(|_| uri.path() == "/start");
+                async move {
+                    match to {
+                        Some(to) => axum::response::IntoResponse::into_response((
+                            axum::http::StatusCode::FOUND,
+                            [("location", to)],
+                        )),
+                        None => axum::response::IntoResponse::into_response("data"),
+                    }
+                }
+            },
+        );
+        (serve(app).await, seen)
+    }
+
+    #[tokio::test]
+    async fn the_cookie_goes_to_the_approved_origin_only() {
+        let (other, other_seen) = cookie_server(None).await;
+        let (site, seen) = cookie_server(Some(format!("{other}/end"))).await;
+        let approved = Url::parse(&site).unwrap().origin();
+        let cookie = |url: &Url| {
+            (url.origin() == approved)
+                .then(|| reqwest::header::HeaderValue::from_static("sid=s3cret"))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        web()
+            .download_with_cookie(
+                &format!("{site}/start"),
+                dir.path(),
+                None,
+                100,
+                &|_| true,
+                &|_| None,
+                &cookie,
+            )
+            .await
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["/start sid=s3cret"]);
+        assert_eq!(*other_seen.lock().unwrap(), ["/end -"]);
     }
 }

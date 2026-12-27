@@ -534,7 +534,10 @@ mod tests {
         let folder = plain_path(&dir.path().join("downloads"));
         assert_eq!(
             check.summary,
-            format!("download https://docs.rs/f.zip into {folder} (at most 1 KB)")
+            format!(
+                "download https://docs.rs/f.zip into {folder} (at most 1 KB), sending the \
+                 browser's sign-in cookies for docs.rs if it has any"
+            )
         );
         // Approved afresh every time, whatever the session allowed.
         assert!(tools.always_asks("browser_download"));

@@ -1495,6 +1495,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cookies_are_asked_of_the_sessions_own_page() {
+        let (mut browser, _dir, seen) = mock_browser("", false, |command| {
+            if command["method"] == "Network.getCookies" {
+                Reply::Answer(json!({"cookies": [{"name": "sid", "value": "v"}]}))
+            } else {
+                answering(command)
+            }
+        });
+        let url = "https://example.com/f";
+        let cookies = browser.site_cookies(url).await.unwrap();
+        assert!(cookies.for_url(&url::Url::parse(url).unwrap()).is_some());
+        let asked = seen.lock().unwrap().clone();
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.starts_with("Network.getCookies S0")),
+            "{asked:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_download_reported_while_another_answer_was_awaited_is_not_lost() {
         let (mut browser, _dir, _) = mock_browser("", false, |command| {
             if command["method"] == "Runtime.evaluate" {

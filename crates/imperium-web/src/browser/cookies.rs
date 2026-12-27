@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
+use url::Url;
 
 use super::service::ProfileMode;
 use super::session::Browser;
@@ -165,7 +167,82 @@ fn cookie_domains(answer: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The cookies this browser would send to one approved URL, attached to a download's requests
+/// to that URL's origin only. The values are secrets: no `Debug`, never in a result or a log.
+pub(super) struct SiteCookies {
+    origin: url::Origin,
+    header: HeaderValue,
+    values: Vec<String>,
+}
+
+/// Values shorter than this are too short to be a sign-in secret, and replacing them would
+/// mangle ordinary text.
+const SCRUB_FROM: usize = 8;
+
+impl SiteCookies {
+    fn from_answer(url: &Url, answer: &Value) -> Option<Self> {
+        let mut pairs = Vec::new();
+        let mut values = Vec::new();
+        for cookie in answer["cookies"].as_array().into_iter().flatten() {
+            let name = cookie["name"].as_str().unwrap_or_default();
+            let value = cookie["value"].as_str().unwrap_or_default();
+            let pair = if name.is_empty() {
+                value.to_string()
+            } else {
+                format!("{name}={value}")
+            };
+            // One cookie that cannot go in a header is left out, not the whole request.
+            if pair.is_empty() || HeaderValue::from_str(&pair).is_err() {
+                continue;
+            }
+            if value.len() >= SCRUB_FROM {
+                values.push(value.to_string());
+            }
+            pairs.push(pair);
+        }
+        if pairs.is_empty() {
+            return None;
+        }
+        let mut header = HeaderValue::from_str(&pairs.join("; ")).ok()?;
+        header.set_sensitive(true);
+        Some(Self {
+            origin: url.origin(),
+            header,
+            values,
+        })
+    }
+
+    /// The header for a request to `url`: only where scheme, host and port are the approved
+    /// URL's.
+    pub(super) fn for_url(&self, url: &Url) -> Option<HeaderValue> {
+        (url.origin() == self.origin).then(|| self.header.clone())
+    }
+
+    /// `text` with any cookie value a server echoed back (a file name, a redirect) removed.
+    pub(super) fn scrub(&self, text: String) -> String {
+        self.values
+            .iter()
+            .fold(text, |text, value| text.replace(value.as_str(), "[cookie]"))
+    }
+}
+
 impl Browser {
+    /// What the browser would send to `url` (its own `Secure`, path and domain rules), from
+    /// this session's context only: the call goes to the session's page.
+    pub(super) async fn site_cookies(&mut self, url: &str) -> Option<SiteCookies> {
+        let parsed = Url::parse(url).ok()?;
+        match self
+            .call("Network.getCookies", json!({ "urls": [url] }))
+            .await
+        {
+            Ok(answer) => SiteCookies::from_answer(&parsed, &answer),
+            Err(_) => {
+                tracing::debug!("the browser gave no cookies; downloading without them");
+                None
+            }
+        }
+    }
+
     /// The domains that have a cookie in this browser's context.
     async fn cookie_sites(&mut self) -> Result<Vec<String>, String> {
         let params = match self.isolated_context() {
@@ -239,5 +316,33 @@ mod tests {
         ]});
         assert_eq!(cookie_domains(&answer), ["example.com"]);
         assert!(!format!("{:?}", cookie_domains(&answer)).contains("SECRET"));
+    }
+
+    #[test]
+    fn cookies_go_to_the_approved_origin_only_and_echoes_are_removed() {
+        let url = Url::parse("https://a.example/f").unwrap();
+        let answer = json!({"cookies": [
+            {"name": "sid", "value": "s3cret-value"},
+            {"name": "bad", "value": "line\nbreak"}
+        ]});
+        let cookies = SiteCookies::from_answer(&url, &answer).unwrap();
+        let header = cookies.for_url(&url).unwrap();
+        assert_eq!(header.to_str().unwrap(), "sid=s3cret-value");
+        assert!(header.is_sensitive());
+        for other in [
+            "http://a.example/f",
+            "https://b.example/f",
+            "https://a.example:444/f",
+        ] {
+            assert!(
+                cookies.for_url(&Url::parse(other).unwrap()).is_none(),
+                "{other}"
+            );
+        }
+        assert_eq!(
+            cookies.scrub("saved s3cret-value.txt".into()),
+            "saved [cookie].txt"
+        );
+        assert!(SiteCookies::from_answer(&url, &json!({"cookies": []})).is_none());
     }
 }

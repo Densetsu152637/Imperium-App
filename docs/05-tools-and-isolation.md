@@ -206,8 +206,12 @@ because a page can open a tab on any site; opening a page, in a new tab or not, 
 *Where and how.* The file is fetched by the same redirect rules and `robots.txt` check as
 `web_fetch` (the host and port asked for, or `web.allow_domains`; never https to http;
 `web.robots`), on a client of its own with a connect limit, a 30 s stall limit and 10 minutes in
-all, not the 30 s the page client has. It is not fetched by the browser (its profile has no
-logins). The result names where it ended after redirects. It is saved only into one folder chosen
+all, not the 30 s the page client has. It is not fetched by the browser, but it carries the
+cookies the browser would send to that URL (asked of this session's page, so `Secure`, path and
+domain rules apply), on requests to the approved scheme, host and port only: a redirect to
+another origin carries none. The approval line says so. With no running browser, or no cookies,
+the file is fetched without them; no browser is started for this. The values are never logged,
+cached or shown, and one a server echoes back is replaced with `[cookie]`. The result names where it ended after redirects. It is saved only into one folder chosen
 by the session, never by a page or the agent: `web.download_dir` when set, else `downloads` in the
 session's scratch folder (its working folder if it has none); a remote or read-only session offers
 no `browser_download`. Before writing, the folder is made if needed and then refused if it is a

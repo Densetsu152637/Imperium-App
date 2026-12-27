@@ -134,6 +134,9 @@ pub struct Web {
     archive_private_hosts: bool,
 }
 
+/// The `Cookie` header, if any, to send with a request to one URL of a redirect chain.
+pub type HopCookie<'a> = &'a (dyn Fn(&Url) -> Option<reqwest::header::HeaderValue> + Sync);
+
 /// What a search found, who found it, and why the providers before it did not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchOutcome {
@@ -407,15 +410,19 @@ impl Web {
         start: &Url,
         follow: &(dyn Fn(&Url) -> bool + Sync),
     ) -> Result<(reqwest::Response, bool), WebError> {
-        self.get_following_with(&self.http, start, follow).await
+        self.get_following_with(&self.http, start, follow, &|_| None)
+            .await
     }
 
-    /// [`get_following`](Self::get_following) with the client that makes the requests.
+    /// [`get_following`](Self::get_following) with the client that makes the requests. `cookie`
+    /// is asked for each hop's URL, so nothing carries over to a redirect by default; the
+    /// `robots.txt` request never gets it.
     async fn get_following_with(
         &self,
         client: &reqwest::Client,
         start: &Url,
         follow: &(dyn Fn(&Url) -> bool + Sync),
+        cookie: HopCookie<'_>,
     ) -> Result<(reqwest::Response, bool), WebError> {
         let mut url = start.clone();
         let mut same_origin = true;
@@ -423,7 +430,11 @@ impl Web {
             if self.respect_robots && !self.robots.allowed(&self.http, &url).await {
                 return Err(WebError::Robots(url.to_string()));
             }
-            let response = send_retrying(client.get(url.clone()), &self.retry)
+            let mut request = client.get(url.clone());
+            if let Some(cookie) = cookie(&url) {
+                request = request.header(reqwest::header::COOKIE, cookie);
+            }
+            let response = send_retrying(request, &self.retry)
                 .await
                 .map_err(|error| WebError::Http(error.to_string()))?;
             let target = response
