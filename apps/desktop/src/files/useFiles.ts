@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { DaemonClient, SessionState } from "@imperium/client";
-import type { FileRoot, FilesListResult, FilesBaselineResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
+import type { FileRoot, FilesListResult, FilesBaselineResult, FileStat, FilesStatResult, FilesRootsResult, SessionFile, SessionFilesResult } from "@imperium/protocol";
 
 import {
   absolutePath,
@@ -73,6 +73,8 @@ export type FilesModel = {
   retry(): void;
   /** The text of a file before the session changed it. */
   baseline(root: number, path: string): Promise<FilesBaselineResult>;
+  /** What is at the path now, with its hash. */
+  stat(root: number, path: string): Promise<FileStat | undefined>;
   copy(kind: CopyKind): void;
   /** Whether *Reveal in folder* can run: only in the desktop app, through its own `reveal_file`. */
   canReveal: boolean;
@@ -369,6 +371,11 @@ export function useFiles({ session, client, active }: { session: SessionState | 
         own && sessionId
           ? own.call<FilesBaselineResult>("files.baseline", { session_id: sessionId, root, path })
           : Promise.reject(new Error("The daemon is not connected.")),
+      [own, sessionId],
+    ),
+    stat: useCallback(
+      async (root: number, path: string) =>
+        own && sessionId ? (await own.call<FilesStatResult>("files.stat", { session_id: sessionId, files: [{ root, path }], hash: true })).files[0] : undefined,
       [own, sessionId],
     ),
     copy,

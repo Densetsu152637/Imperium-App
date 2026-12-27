@@ -422,6 +422,11 @@ is read again when the connection returns.
   each). Only hex colours for the background, text, four syntax groups and two diagnostics are
   taken, set on the viewer alone; *Adjust for contrast* lifts failing colours to 4.5:1. No theme
   ships yet.
+- **Changes from outside.** Tool results, window focus and a 2 s `files.stat` of the file on
+  screen (only while the window has focus) find them. Saved text is replaced, keeping the cursor,
+  with *Restore my save* when it overwrote one. Unsaved text is never touched: *Merge* (three-way by
+  lines), *Compare*, *Use file* or *Keep mine*. A busy file is retried once; a deleted one is
+  created again by *Save*.
 - **Reveal in folder.** In the ⋯ menu, for the open file, in the desktop app only. The webview
   names the session, the root index and the relative path; the app's own `reveal_file` command
   (`src-tauri/src/reveal.rs`, callable only from the app's own page in its own windows) refuses

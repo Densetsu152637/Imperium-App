@@ -20,6 +20,13 @@ export type Buffer = {
   confirmed: Set<FileNeeds>;
   /** The editor's state (with its undo history) while the file is not on screen. */
   state?: EditorState;
+  /** What the file holds now, when it changed under unsaved text. */
+  theirs?: { text: string; disk: Disk; encoding: string };
+  /** The file changed under a saved text and the editor shows the new one; `mine` is the last save. */
+  outside?: { mine?: string };
+  lastSaved?: string;
+  /** The file was deleted: a save creates it again. */
+  gone?: boolean;
 };
 
 const buffers = new Map<string, Buffer>();
@@ -39,7 +46,15 @@ export function syncBuffer(key: string, read: { text: string; disk: Disk; encodi
   if (!buffer) {
     buffer = { text, saved: text, disk: read.disk, base: baseOf(read.disk), encoding: read.encoding, confirmed: new Set(), seen: read.disk };
     buffers.set(key, buffer);
-  } else if (!isDirty(buffer) && buffer.seen !== read.disk) {
+  } else if (buffer.seen !== read.disk && isDirty(buffer)) {
+    buffer.seen = read.disk;
+    buffer.gone = false;
+    if (text === buffer.text) Object.assign(buffer, { saved: text, disk: read.disk, base: baseOf(read.disk), theirs: undefined });
+    else if (read.disk.hash !== buffer.disk.hash) buffer.theirs = { text, disk: read.disk, encoding: read.encoding };
+  } else if (buffer.seen !== read.disk) {
+    buffer.gone = false;
+    buffer.theirs = undefined;
+    if (text !== buffer.saved) buffer.outside = { mine: buffer.saved === buffer.lastSaved ? buffer.lastSaved : undefined };
     Object.assign(buffer, { seen: read.disk, text, saved: text, disk: read.disk, base: baseOf(read.disk), encoding: read.encoding });
   }
   return buffer;

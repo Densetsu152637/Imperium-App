@@ -21,6 +21,7 @@ import { useThemes } from "../editor/themes/store.ts";
 import { useEditorDoc } from "../editor/tabStore.ts";
 import { EditorNotices } from "../editor/EditorNotices.tsx";
 import { useEditor } from "../editor/useEditor.ts";
+import { useExternal } from "../editor/useExternal.ts";
 import { useSettings } from "../settings/settings";
 import { triggers } from "../settings/shortcuts.ts";
 import { cutNotice, formatBytes, markerNotice, parseQuickOpen, visibleName, type FileView } from "../files/content.ts";
@@ -181,6 +182,12 @@ function TextContent({
     const timer = window.setTimeout(() => latestSave.current(), 1000);
     return () => window.clearTimeout(timer);
   }, [autoSave, editor.text]);
+  useExternal(
+    () => (file ? model.stat(file.root.index, file.path) : Promise.resolve(undefined)),
+    editor.hash,
+    model.refresh,
+    editor.markGone,
+  );
     const markers = markerNotice(view.markers);
     const viewer = (
         <Viewer
@@ -210,7 +217,7 @@ function TextContent({
           editor.save();
         }}
       >
-        <EditorNotices editor={editor} />
+        <EditorNotices key={`${model.sessionId}:${file?.root.index}:${file?.path}`} editor={editor} byAgent={model.changed} />
         {markers && <Notice tone="warn">{markers}</Notice>}
         {view.cut && <Notice tone="info">{cutNotice(view.cut)}</Notice>}
         {view.note && <Notice tone="info">{view.note}</Notice>}

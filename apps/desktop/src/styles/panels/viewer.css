@@ -210,7 +210,7 @@
 }
 
 /* An imported theme sets these two on the viewer itself. */
-.files-viewer .cm-editor {
+.files-viewer[style] .cm-editor {
   background: var(--code-bg);
   color: var(--text);
 }

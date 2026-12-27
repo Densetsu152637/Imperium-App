@@ -171,7 +171,13 @@ export function Viewer({
   useEffect(() => {
     const current = view.current;
     if (!current || current.state.doc.toString() === text) return;
-    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: text } });
+    // Only the part that differs is replaced, so a cursor outside it stays on its text.
+    const old = current.state.doc.toString();
+    let from = 0;
+    while (from < old.length && from < text.length && old[from] === text[from]) from += 1;
+    let end = 0;
+    while (end < old.length - from && end < text.length - from && old[old.length - 1 - end] === text[text.length - 1 - end]) end += 1;
+    current.dispatch({ changes: { from, to: old.length - end, insert: text.slice(from, text.length - end) } });
   }, [text]);
 
   useEffect(() => {

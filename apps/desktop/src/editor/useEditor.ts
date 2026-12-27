@@ -6,8 +6,8 @@ import type { EditorState } from "@codemirror/state";
 import type { FileNeeds, FilesBaselineResult } from "@imperium/protocol";
 
 import { attachedToken, NOT_CONNECTED } from "../daemon/userCall.ts";
-import { FILE_FORBIDDEN, isConflict, writeFile, type FilesWriteRefusal } from "../files/bridge.ts";
-import { bufferKey, dropBuffer, isDirty, syncBuffer, type Buffer } from "./buffers.ts";
+import { FILE_FORBIDDEN, isConflict, writeFile, FILE_BUSY, type FilesWriteRefusal } from "../files/bridge.ts";
+import { baseOf, bufferKey, dropBuffer, isDirty, syncBuffer, type Buffer } from "./buffers.ts";
 import { changedBlock, mustAsk, readOnlyReason, TOO_LARGE_TO_SAVE, tooLargeToSave, writeParams, type DiffLine, type Disk } from "./save.ts";
 
 export type Ask =
@@ -39,26 +39,39 @@ export function useEditor(file: EditorFile, actions: { reread(): void; baseline(
 
   const reason = refused ?? readOnlyReason(buffer.disk, { onServer: file.onServer, cut: file.cut });
 
-  const send = async (target: Buffer, needs: FileNeeds | undefined) => {
+  const send = async (target: Buffer, needs: FileNeeds | undefined, retried = false) => {
     const token = attachedToken();
     const base = target.base;
-    if (saving.current || !base) return;
+    if (saving.current || (!base && !target.gone)) return;
     if (token === null) return setProblem({ kind: "error", message: NOT_CONNECTED });
     const sent = target.text;
-    const params = writeParams(file, sent, target.disk, base, target.encoding, needs);
+    const built = writeParams(file, sent, target.disk, base ?? { hash: "", file_id: "" }, target.encoding, needs);
+    const params = target.gone ? { ...built, base: null, create: true } : built;
     if (tooLargeToSave(params.text)) return setProblem({ kind: "error", message: TOO_LARGE_TO_SAVE });
     saving.current = true;
     setProblem(null);
     try {
       const result = await writeFile(params, token);
       target.saved = sent;
+      target.lastSaved = sent;
+      target.gone = false;
+      target.theirs = undefined;
+      target.outside = undefined;
       target.base = { hash: result.hash, file_id: result.file_id };
       target.disk = { ...target.disk, hash: result.hash, fileId: result.file_id };
       actions.reread();
     } catch (failure) {
       if (current.current !== key) return;
       const refusal = failure as FilesWriteRefusal;
-      if (isConflict(refusal)) setProblem({ kind: "conflict" });
+      if (isConflict(refusal)) {
+        setProblem({ kind: "conflict" });
+        // Read what the file holds now, for Merge and Compare.
+        actions.reread();
+      } else if (refusal.code === FILE_BUSY && !retried) {
+        window.setTimeout(() => {
+          if (current.current === key) void send(target, needs, true);
+        }, 2000);
+      } else if (refusal.code === FILE_BUSY) setProblem({ kind: "error", message: "The file is busy, so it was not saved. Try again." });
       else if (refusal.code === null) setRefused(refusal.message);
       else {
         // The file became guarded since it was read: ask on the next save.
@@ -115,6 +128,36 @@ export function useEditor(file: EditorFile, actions: { reread(): void; baseline(
     },
     keep: (state: EditorState) => void (buffer.state = state),
     /** Drops the buffer and reads the file again. */
+    theirs: buffer.theirs,
+    outside: buffer.outside,
+    gone: buffer.gone === true,
+    hash: buffer.theirs?.disk.hash ?? buffer.disk.hash,
+    saved: buffer.saved,
+    markGone: () => {
+      if (buffer.gone) return;
+      buffer.gone = true;
+      render();
+    },
+    /** Takes the file's new text as the base, keeping `text` on screen. */
+    rebase: (text: string) => {
+      const theirs = buffer.theirs;
+      if (!theirs) return;
+      Object.assign(buffer, { text, saved: theirs.text, disk: theirs.disk, base: baseOf(theirs.disk), encoding: theirs.encoding, theirs: undefined, state: buffer.state });
+      setProblem(null);
+      render();
+    },
+    restore: () => {
+      const mine = buffer.outside?.mine;
+      if (mine === undefined) return;
+      buffer.text = mine;
+      buffer.outside = undefined;
+      render();
+      void send(buffer, buffer.disk.needs && buffer.confirmed.has(buffer.disk.needs) ? buffer.disk.needs : undefined);
+    },
+    dismiss: () => {
+      buffer.outside = undefined;
+      render();
+    },
     reload: () => {
       dropBuffer(key);
       setProblem(null);

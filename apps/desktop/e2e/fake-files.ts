@@ -106,7 +106,12 @@ export class FakeFiles {
   }
 
   private stat({ files }: FilesStatParams): FilesStatResult {
-    return { files: files.map(({ root, path }) => ({ root, path, exists: this.files.has(path) })) };
+    return {
+      files: files.map(({ root, path }) => {
+        const entry = this.files.get(path);
+        return { root, path, exists: entry !== undefined, ...(entry ? { hash: `h${entry.version}` } : {}) };
+      }),
+    };
   }
 
   /** A text file of `size` bytes of numbered lines. */

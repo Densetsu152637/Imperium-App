@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Open the panel | Ctrl+Shift+F, or Settings -> Panels -> "Files", or Ctrl+K "Open Files" | Panel "Files": a search box (aria "Find a file", placeholder "Find a file by name, or name:line"), a tree "Folders of the session" and a viewer area; with nothing open the viewer says "No file open - Pick a file in the tree, or find one by name, to read it here." |
 | 2 | Walk the tree | Click a folder row or press Right/Enter on it | Folder expands, listed a folder at a time ("loading" row then entries); roots are the session's folders, the first marked as the working directory; Left collapses; Up/Down move; rows are `treeitem`s with level and position |
-| 3 | Open a file | Click a file, or Enter on it | File opens in the viewer (line numbers, syntax colours, read-only, aria "Contents of <name>"); Enter from the keyboard also moves focus into the viewer; the row is selected |
+| 3 | Open a file | Click a file, or Enter on it | File opens in the viewer (line numbers, syntax colours, editable when Imperium Core allows it, else read-only with the reason, aria "Contents of <name>"); Enter from the keyboard also moves focus into the viewer; the row is selected |
 | 4 | Back to the tree | Press Esc in the viewer | Focus returns to the tree's current row |
 | 5 | Quick open | Type "main" in "Find a file" | Listbox "Matching files" with matches (and "Keep typing to narrow the list" when truncated); Up/Down move (wrapping), Enter opens, Esc clears the list (a second Esc clears the text); "No files match this search." when none |
 | 6 | Open at a line | Type "main.rs:42" and Enter | The file opens scrolled to line 42, which is marked |

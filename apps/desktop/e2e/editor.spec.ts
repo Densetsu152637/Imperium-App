@@ -90,7 +90,7 @@ test("a secret file asks once, a harness file every time with its diff, a refuse
   await expect(git.code).toHaveAttribute("aria-readonly", "true");
 });
 
-test("a save of a file that changed on disk keeps the buffer until Reload", async ({ page, daemon }) => {
+test("a save of a file that changed on disk keeps the buffer until Use file", async ({ page, daemon }) => {
   const fake = seed(daemon);
   await openApp(page);
   const { files, code } = await open(page, "notes.md");
@@ -99,7 +99,7 @@ test("a save of a file that changed on disk keeps the buffer until Reload", asyn
   await page.keyboard.press("ControlOrMeta+s");
   await expect(files.getByText("Changed on disk")).toBeVisible();
   await expect(code).toContainText("mine");
-  await files.getByRole("button", { name: "Reload" }).click();
+  await files.getByRole("button", { name: "Use file" }).click();
   await expect(code).toContainText("theirs");
 });
 
@@ -131,4 +131,19 @@ test("tabs switch by keyboard, a dirty one asks before closing, and new file ref
     }
   }
   await expect.poll(() => fake.text("made.txt")).toBe("");
+});
+
+test("a change outside updates a saved text and leaves an unsaved one to be merged", async ({ page, daemon }) => {
+  const fake = seed(daemon);
+  await openApp(page);
+  const notes = await open(page, "notes.md");
+  await notes.code.click();
+  fake.set("notes.md", { kind: "text", text: "# Title\nfrom outside\n" });
+  await expect(notes.code).toContainText("from outside", { timeout: 3000 });
+
+  await typeAtEnd(page, notes.code, "mine");
+  fake.set("notes.md", { kind: "text", text: "# Changed\nfrom outside\n" });
+  await notes.files.getByRole("button", { name: "Merge" }).click({ timeout: 3000 });
+  await expect(notes.code).toContainText("Changed");
+  await expect(notes.code).toContainText("mine");
 });
