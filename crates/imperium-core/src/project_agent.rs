@@ -140,6 +140,8 @@ pub struct ProjectAgents {
     restart_wait_ms: Mutex<Option<u64>>,
     /// Each environment agent's status, as its session's events have left it.
     statuses: crate::agent_store::status::AgentStatuses,
+    /// Each started environment agent's inbox, by agent id: its session's queue store.
+    inboxes: Mutex<HashMap<String, Arc<crate::agent_store::inbox::AgentInbox>>>,
 }
 
 impl ProjectAgents {
@@ -224,6 +226,17 @@ impl ProjectAgents {
 
     /// Stops tracking an environment agent (the caller forgets its session). Its launcher is
     /// kept: the agent starts again.
+    pub(crate) fn inbox(
+        &self,
+        agent_id: &str,
+    ) -> Option<Arc<crate::agent_store::inbox::AgentInbox>> {
+        self.inboxes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(agent_id)
+            .cloned()
+    }
+
     pub fn forget_agent(&self, agent_id: &str) -> Option<Arc<Session>> {
         self.lock_environments()
             .remove(agent_id)
@@ -312,12 +325,29 @@ pub(crate) fn environment_key(environment_id: &str) -> PathBuf {
 /// (restored by [`DaemonState::resume_sessions`]).
 #[derive(Debug)]
 pub(crate) struct PendingBrief {
-    pub project: String,
     pub session: Arc<Session>,
     pub events: broadcast::Receiver<AgentEvent>,
     pub brief: String,
-    /// When it gets its brief whatever the load.
-    pub until_unix_ms: u64,
+    /// For a brief not yet sent: when it gets it whatever the load.
+    pub until_unix_ms: Option<u64>,
+    /// Who is owed the report; nobody for a record without it.
+    pub owed: Option<Owed>,
+}
+
+/// The report a started session owes, as its record keeps it across a restart. An environment
+/// agent is found by its id, never by a folder.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Owed {
+    /// The environment agent, with its environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<(String, String)>,
+    /// A `[[projects]]` agent: the key its launcher is registered under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Started on the agent's own initiative: the turn on the report is restricted.
+    #[serde(default)]
+    pub initiative: bool,
+    pub brief: String,
 }
 
 /// Starts an agent for every `[[projects]]` entry with `agent = true`, then sends the briefs that
@@ -364,25 +394,51 @@ pub(crate) fn start(daemon: &Arc<DaemonState>) {
         }
     }
     for pending in daemon.take_pending_briefs() {
-        let launcher = launchers.get(&canonical(Path::new(&pending.project)));
-        if launcher.is_none() {
+        let owed = pending.owed;
+        let launcher = owed
+            .as_ref()
+            .and_then(|owed| match (&owed.agent, &owed.project) {
+                (Some((environment, agent)), _) => {
+                    let env = daemon.environments().find(environment).ok()?;
+                    if !env.agents.iter().any(|known| &known.id == agent) {
+                        return None;
+                    }
+                    Some(Arc::clone(
+                        daemon
+                            .project_agents()
+                            .launchers()
+                            .entry(agent.clone())
+                            .or_insert_with(|| new_environment_launcher(daemon, &env.id, agent)),
+                    ))
+                }
+                (None, Some(project)) => launchers.get(Path::new(project)).cloned(),
+                (None, None) => None,
+            });
+        if owed.is_some() && launcher.is_none() {
             tracing::warn!(
                 session = %pending.session.id(),
-                "the project no longer has an agent; the waiting brief is sent with nobody to report to"
+                "the agent owed this session's report is gone"
             );
         }
-        let wait = Duration::from_millis(pending.until_unix_ms.saturating_sub(unix_ms()));
+        let wait = pending
+            .until_unix_ms
+            .map(|until| Duration::from_millis(until.saturating_sub(unix_ms())));
         dispatch(
             Arc::clone(daemon),
             pending.session,
             pending.events,
             pending.brief,
+            wait.is_some()
+                && launcher
+                    .as_ref()
+                    .is_none_or(|launcher| launcher.prefer_quiet),
+            wait.unwrap_or_default(),
             launcher
-                .map(|launcher| launcher.prefer_quiet)
-                .unwrap_or(true),
-            wait,
-            launcher.map(|launcher| Arc::clone(&launcher.agent)),
-            launcher.map(|launcher| launcher.claim()),
+                .as_ref()
+                .map(|launcher| Arc::clone(&launcher.agent)),
+            launcher.as_ref().map(|launcher| launcher.claim()),
+            owed.filter(|_| launcher.is_some()),
+            wait.is_none(),
         );
     }
 }
@@ -416,7 +472,7 @@ fn start_one(
         },
         agent: Arc::new(AgentSlot::default()),
         active: Arc::new(AtomicUsize::new(0)),
-        today: Mutex::new((Local::now().date_naive(), 0)),
+        today: Mutex::new((NaiveDate::MIN, 0, 0)),
         max_sessions: project.max_sessions,
         max_per_day: project.max_sessions_per_day,
         agent_id: None,
@@ -791,7 +847,7 @@ fn new_environment_launcher(
         },
         agent: Arc::new(AgentSlot::for_agent(agent_id)),
         active: Arc::new(AtomicUsize::new(0)),
-        today: Mutex::new((Local::now().date_naive(), 0)),
+        today: Mutex::new((NaiveDate::MIN, 0, 0)),
         max_sessions: ENVIRONMENT_MAX_SESSIONS,
         max_per_day: ENVIRONMENT_MAX_PER_DAY,
         agent_id: Some(agent_id.to_string()),
@@ -861,14 +917,22 @@ fn start_environment_agent(
     // A store written by a newer version is neither run nor overwritten.
     let store = crate::agent_store::AgentStore::open(daemon.data_dir(), &agent.id)?;
     // Nor is one with a damaged or newer inbox.
-    let inbox = crate::agent_store::inbox::AgentInbox::open(daemon, &store, &agent.id)?;
+    let inbox = Arc::new(crate::agent_store::inbox::AgentInbox::open(
+        daemon, &store, &agent.id,
+    )?);
+    daemon
+        .project_agents()
+        .inboxes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent.id.clone(), Arc::clone(&inbox));
     let (session, events) = daemon
         .create_in_environment(
             &env.id,
             model.as_deref(),
             SessionOptions {
                 resume_id,
-                queue_store: Some(Arc::new(inbox)),
+                queue_store: Some(Arc::clone(&inbox) as Arc<dyn imperium_engine::QueueStore>),
                 launcher: Some(Arc::clone(&launcher) as Arc<dyn SessionLauncher>),
                 instructions: Some(agent_instructions(agent)),
                 persistent: true,
@@ -882,6 +946,8 @@ fn start_environment_agent(
         )
         .map_err(|error| error.to_string())?;
     crate::initiative::watch_agent(daemon, agent.id.clone(), events);
+    // What the history already says of the turn a restart came between.
+    inbox.settle(&session.subscribe_with_history().0);
     // A review that was stopped when the daemon went down is still a review.
     crate::initiative::restore_review(daemon, &agent.id, &session);
     // A paused agent's session holds what is queued for it until the user resumes it.
@@ -940,6 +1006,34 @@ fn start_environment_agent(
     Ok(())
 }
 
+/// The sessions each launcher started on one day, in the data directory.
+const COUNTS: &str = "agent-starts.json";
+
+fn stored_counts(data_dir: &Path) -> HashMap<String, (String, u32)> {
+    std::fs::read(data_dir.join(COUNTS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// A start under way; dropped without [`Pending::started`], it counts for nothing.
+struct Pending<'a>(&'a Launcher);
+
+impl Pending<'_> {
+    fn started(self) {
+        let mut today = self.0.today.lock().unwrap_or_else(PoisonError::into_inner);
+        today.1 += 1;
+        self.0.keep_count(today.0, today.1);
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        let mut today = self.0.today.lock().unwrap_or_else(PoisonError::into_inner);
+        today.2 = today.2.saturating_sub(1);
+    }
+}
+
 /// Where a launcher's sessions work.
 #[derive(Debug)]
 enum Target {
@@ -958,8 +1052,8 @@ struct Launcher {
     target: Target,
     agent: Arc<AgentSlot>,
     active: Arc<AtomicUsize>,
-    /// Sessions started today.
-    today: Mutex<(NaiveDate, u32)>,
+    /// The day, the sessions started on it, and the starts still under way.
+    today: Mutex<(NaiveDate, u32, u32)>,
     max_sessions: usize,
     max_per_day: u32,
     /// For an environment agent: the agent whose permission profile the sessions it starts keep.
@@ -970,7 +1064,9 @@ struct Launcher {
 }
 
 impl Launcher {
-    fn reserve(&self) -> Result<(), String> {
+    /// Holds a place for a start. The day's count takes it only once the session exists
+    /// ([`Pending::started`]).
+    fn reserve(&self) -> Result<Pending<'_>, String> {
         if self.active.load(Ordering::SeqCst) >= self.max_sessions {
             return Err(format!(
                 "{} sessions are already running (max_sessions); wait for a report",
@@ -980,17 +1076,58 @@ impl Launcher {
         let mut today = self.today.lock().unwrap_or_else(PoisonError::into_inner);
         let date = Local::now().date_naive();
         if today.0 != date {
-            *today = (date, 0);
+            *today = (date, self.stored_count(date), 0);
         }
-        if today.1 >= self.max_per_day {
+        if today.1.saturating_add(today.2) >= self.max_per_day {
             return Err(format!(
                 "the daily limit of {} sessions is reached (max_sessions_per_day)",
                 self.max_per_day
             ));
         }
-        today.1 += 1;
+        today.2 += 1;
         self.active.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        Ok(Pending(self))
+    }
+
+    /// What the day's counts are kept under.
+    fn count_key(&self) -> String {
+        match (&self.agent_id, &self.target) {
+            (Some(agent), _) => agent.clone(),
+            (None, Target::Folder(project)) => format!("project:{project}"),
+            (None, Target::EnvironmentProject(environment)) => {
+                format!("environment:{environment}")
+            }
+            (None, Target::Environment { agent, .. }) => agent.clone(),
+        }
+    }
+
+    fn stored_count(&self, date: NaiveDate) -> u32 {
+        let Some(daemon) = self.daemon.upgrade() else {
+            return 0;
+        };
+        stored_counts(daemon.data_dir())
+            .get(&self.count_key())
+            .filter(|(day, _)| *day == date.to_string())
+            .map_or(0, |(_, count)| *count)
+    }
+
+    fn keep_count(&self, date: NaiveDate, count: u32) {
+        static WRITING: Mutex<()> = Mutex::new(());
+        let Some(daemon) = self.daemon.upgrade() else {
+            return;
+        };
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counts = stored_counts(daemon.data_dir());
+        counts.insert(self.count_key(), (date.to_string(), count));
+        let path = daemon.data_dir().join(COUNTS);
+        let next = path.with_extension("tmp");
+        let written = serde_json::to_vec(&counts)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(&next, bytes))
+            .and_then(|()| std::fs::rename(&next, &path));
+        if let Err(error) = written {
+            tracing::warn!(%error, "could not keep the count of started sessions");
+        }
     }
 
     /// Counts a session restored after a restart as running, whatever the limits: it was
@@ -1115,7 +1252,7 @@ impl Launcher {
                     announce = Some((env, definition));
                 }
             }
-            self.reserve()?;
+            let pending = self.reserve()?;
             let mut release = Release {
                 active: Arc::clone(&self.active),
                 initiative: None,
@@ -1151,6 +1288,7 @@ impl Launcher {
                 }
             };
             let (session, events) = created.map_err(|error| error.to_string())?;
+            pending.started();
             let id = session.id().to_string();
             release.initiative = ticket.map(|ticket| ticket.commit(&id));
             if let Target::Environment { agent, .. } = &self.target {
@@ -1165,6 +1303,25 @@ impl Launcher {
                     request.reason.unwrap_or_default().trim(),
                 );
             }
+            let owed = Owed {
+                agent: match &self.target {
+                    Target::Environment { environment, agent } => {
+                        Some((environment.clone(), agent.clone()))
+                    }
+                    _ => None,
+                },
+                project: match &self.target {
+                    Target::Folder(project) => {
+                        Some(canonical(Path::new(project)).display().to_string())
+                    }
+                    Target::EnvironmentProject(environment) => {
+                        Some(environment_key(environment).display().to_string())
+                    }
+                    Target::Environment { .. } => None,
+                },
+                initiative: daemon.initiative().is_initiative_session(&id),
+                brief: brief.clone(),
+            };
             dispatch(
                 daemon,
                 session,
@@ -1174,6 +1331,8 @@ impl Launcher {
                 self.max_defer,
                 Some(Arc::clone(&self.agent)),
                 Some(release),
+                Some(owed),
+                false,
             );
             Ok(id)
         })
@@ -1193,6 +1352,9 @@ fn dispatch(
     max_defer: Duration,
     agent: Option<Arc<AgentSlot>>,
     release: Option<Release>,
+    owed: Option<Owed>,
+    // The brief was sent before a restart: only its report is still to come.
+    sent_before: bool,
 ) {
     let id = session.id().to_string();
     let sent = brief.clone();
@@ -1209,6 +1371,8 @@ fn dispatch(
             unix_ms().saturating_add(u64::try_from(max_defer.as_millis()).unwrap_or(u64::MAX));
         daemon.set_deferred_brief(&id, Some((&brief, until)));
     }
+    // Written again on a restored session, whose record was written anew.
+    daemon.set_report_owed(&id, owed.as_ref());
     tokio::spawn(async move {
         if waiting {
             // After `max_defer`, or when a person runs it now, it runs whatever the load, and
@@ -1222,7 +1386,15 @@ fn dispatch(
             }
             session.undefer();
         }
-        let result = if !daemon.is_live(&session) {
+        let result = if sent_before && daemon.is_live(&session) {
+            tokio::select! {
+                result = restored_turn(&daemon, &session, events, &sent) => result,
+                () = crate::initiative::run_out(&session, SESSION_TIMEOUT) => {
+                    let _ = session.cancel_turn(StopCause::Timeout).await;
+                    Err("it ran over its limit of work".to_string())
+                }
+            }
+        } else if !daemon.is_live(&session) {
             // Its brief is not sent any more, nor kept for a later run of it.
             daemon.set_deferred_brief(&id, None);
             Err(daemon.until_gone(&session).await)
@@ -1277,8 +1449,10 @@ fn dispatch(
             // its message id is noted before it is sent, and the turn that answers that id is
             // the restricted one, however long the report waits behind the agent's other work
             // and whatever else is queued before it.
+            let initiative = owed.as_ref().is_some_and(|owed| owed.initiative)
+                || daemon.initiative().is_initiative_session(&id);
             match &slot.agent_id {
-                Some(agent_id) if daemon.initiative().is_initiative_session(&id) => {
+                Some(agent_id) if initiative => {
                     let message_id = agent.reserve_message_id();
                     daemon.initiative().register_report(agent_id, &message_id);
                     let _ = agent.send_unattended_as(message_id, message);
@@ -1287,8 +1461,61 @@ fn dispatch(
                     let _ = agent.send_unattended(message);
                 }
             }
+            // Handed over. With no agent running it stays owed for the next restart.
+            daemon.set_report_owed(&id, None);
         }
     });
+}
+
+/// Waits for the turn a restart came between: the engine goes on with it by itself, or has
+/// given it up.
+async fn restored_turn(
+    daemon: &Arc<DaemonState>,
+    session: &Arc<Session>,
+    events: broadcast::Receiver<AgentEvent>,
+    brief: &str,
+) -> Result<String, String> {
+    let ended = daemon.wait_for_sent(
+        session,
+        events,
+        Duration::from_secs(u32::MAX.into()),
+        Some(brief),
+        true,
+    );
+    let lost = async {
+        loop {
+            tokio::time::sleep(crate::turn_watch::RECONCILE_EVERY).await;
+            let (history, _) = session.subscribe_with_history();
+            let idle = session.status().0 == SessionStatus::Idle;
+            if let Some(why) = lost_turn(&history, brief, idle) {
+                return why;
+            }
+        }
+    };
+    tokio::select! {
+        result = ended => result,
+        why = lost => Err(why),
+    }
+}
+
+/// Why the turn on `brief` will never end, if it will not.
+fn lost_turn(history: &[AgentEvent], brief: &str, idle: bool) -> Option<String> {
+    let start = history.iter().rposition(
+        |event| matches!(&event.event, SessionEvent::TurnStarted { text, .. } if text == brief),
+    );
+    let Some(start) = start else {
+        return idle.then(|| "the daemon stopped before it began".to_string());
+    };
+    history[start + 1..]
+        .iter()
+        .filter(|event| event.agent_id == imperium_protocol::session::ROOT_AGENT)
+        .find_map(|event| match &event.event {
+            SessionEvent::TurnCompleted { .. } | SessionEvent::TurnStarted { .. } => Some(None),
+            SessionEvent::TurnFailed { message, .. } => Some(Some(message.clone())),
+            _ => None,
+        })
+        .flatten()
+        .filter(|message| imperium_engine::cut_off_by_restart(message))
 }
 
 /// The most characters of a started session's final answer that are sent to the agent.
@@ -1489,5 +1716,40 @@ struct Release {
 impl Drop for Release {
     fn drop(&mut self) {
         self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(value: serde_json::Value) -> AgentEvent {
+        AgentEvent {
+            agent_id: imperium_protocol::session::ROOT_AGENT.to_string(),
+            event: serde_json::from_value(value).expect("a session event"),
+        }
+    }
+
+    #[test]
+    fn a_turn_that_will_never_end_is_told_from_one_that_goes_on() {
+        let started = event(json!({"type": "turn_started", "text": "brief"}));
+        let failed = |message: &str| event(json!({"type": "turn_failed", "message": message}));
+        assert!(lost_turn(&[], "brief", true).is_some());
+        assert!(lost_turn(&[], "brief", false).is_none());
+        assert!(lost_turn(std::slice::from_ref(&started), "brief", false).is_none());
+        let cut = [
+            started.clone(),
+            failed("the daemon stopped during this turn"),
+        ];
+        assert!(lost_turn(&cut, "brief", true).is_some());
+        // A turn that ran and failed is the waiter's own to report.
+        assert!(lost_turn(&[started, failed("boom")], "brief", true).is_none());
+    }
+
+    #[test]
+    fn a_record_without_the_report_fields_owes_nobody() {
+        let meta = json!({"deferred_brief": {"text": "t", "until_unix_ms": 1}});
+        assert!(serde_json::from_value::<Owed>(meta["report_owed"].clone()).is_err());
     }
 }

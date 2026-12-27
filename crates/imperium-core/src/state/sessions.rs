@@ -302,15 +302,21 @@ impl DaemonState {
             }
             // A brief still waiting for a quiet machine is sent once the project agents start
             // ([`crate::project_agent::start`]).
-            if let Some(brief) = meta["deferred_brief"]["text"].as_str() {
+            // Its report, too, when the session was started by an agent and has not given it.
+            let owed: Option<crate::project_agent::Owed> =
+                serde_json::from_value(meta["report_owed"].clone()).ok();
+            let deferred = meta["deferred_brief"]["text"].as_str();
+            if let Some(brief) = deferred.or(owed.as_ref().map(|owed| owed.brief.as_str())) {
                 lock_pending(&self.pending_briefs).push(PendingBrief {
-                    project: project.to_string(),
                     session: Arc::clone(&session),
                     events: session.subscribe(),
                     brief: brief.to_string(),
-                    until_unix_ms: meta["deferred_brief"]["until_unix_ms"]
-                        .as_u64()
-                        .unwrap_or(0),
+                    until_unix_ms: deferred.map(|_| {
+                        meta["deferred_brief"]["until_unix_ms"]
+                            .as_u64()
+                            .unwrap_or(0)
+                    }),
+                    owed,
                 });
             }
             Ok((session, events))
@@ -343,6 +349,18 @@ impl DaemonState {
 
     /// Records the brief a session gets once the machine is quiet (and the time it gets it
     /// anyway), so a restart does not lose it; `None` once it has been sent.
+    /// Records, or clears, the report a started session owes an agent.
+    pub(crate) fn set_report_owed(&self, id: &str, owed: Option<&crate::project_agent::Owed>) {
+        self.update_meta(id, |meta| match owed.map(serde_json::to_value) {
+            Some(Ok(owed)) => {
+                meta.insert("report_owed".into(), owed);
+            }
+            _ => {
+                meta.remove("report_owed");
+            }
+        });
+    }
+
     pub(crate) fn set_deferred_brief(&self, id: &str, brief: Option<(&str, u64)>) {
         self.update_meta(id, |meta| match brief {
             Some((text, until_unix_ms)) => {

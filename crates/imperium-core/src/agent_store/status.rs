@@ -6,7 +6,7 @@ use crate::DaemonState;
 use imperium_api::time::unix_ms;
 use imperium_protocol::agents::{
     AGENT_STATUS_CHANGED, AgentActivityEntry, AgentActivityKind, AgentStatusChanged,
-    EnvironmentAgent, PersistentAgentState, PersistentAgentStatus,
+    EnvironmentAgent, PersistentAgentState, PersistentAgentStatus, WaitingWorkItem,
 };
 use imperium_protocol::session::{
     AgentEvent, ROOT_AGENT, SessionEvent, StepStatus, TurnFailReason,
@@ -285,16 +285,30 @@ fn not_running(reason: Option<String>) -> PersistentAgentStatus {
 fn current(daemon: &DaemonState, agent_id: &str) -> Option<PersistentAgentStatus> {
     let session = daemon.project_agents().agent(agent_id)?;
     let reviewing = daemon.initiative().is_reviewing(agent_id);
+    // Read before the trackers are locked: the inbox has its own lock.
+    let waiting = daemon
+        .project_agents()
+        .inbox(agent_id)
+        .and_then(|inbox| inbox.with(|inbox| inbox.waiting().into_iter().next()));
     let trackers = daemon.project_agents().statuses().lock();
-    Some(
-        trackers
-            .get(agent_id)?
-            .status(reviewing, session.is_stopped()),
-    )
+    let mut status = trackers
+        .get(agent_id)?
+        .status(reviewing, session.is_stopped());
+    if let Some(waiting) = waiting {
+        if status.state == PersistentAgentState::Idle {
+            status.state = PersistentAgentState::WaitingForYou;
+        }
+        status.waiting_item = Some(WaitingWorkItem {
+            item_id: waiting.item.message.id,
+            summary: waiting.item.message.text.chars().take(200).collect(),
+            completed_calls: waiting.completed_calls,
+        });
+    }
+    Some(status)
 }
 
 /// Announces the agent's status when it changed.
-fn publish(daemon: &DaemonState, agent_id: &str) {
+pub(crate) fn publish(daemon: &DaemonState, agent_id: &str) {
     let Some(status) = current(daemon, agent_id) else {
         return;
     };
