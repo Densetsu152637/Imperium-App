@@ -126,4 +126,17 @@ mod tests {
             ["started", "ended", "background started", "background ended"]
         );
     }
+
+    #[test]
+    fn a_command_over_several_folders_is_told_for_each() {
+        let roots = [PathBuf::from("hook-first"), PathBuf::from("hook-second")];
+        let second = Arc::new(Seen(roots[1].clone(), Mutex::new(Vec::new())));
+        add_project_hook(second.clone());
+        drop(command(&roots));
+        drop(background(&roots));
+        assert_eq!(
+            *second.1.lock().unwrap(),
+            ["started", "ended", "background started", "background ended"]
+        );
+    }
 }

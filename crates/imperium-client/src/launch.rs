@@ -346,3 +346,31 @@ mod path_tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// What the updater and every client start the daemon with.
+    #[test]
+    fn the_daemon_starts_in_its_own_group_and_without_limit_settings() {
+        let out = std::env::temp_dir().join(format!("imperium-launch-{}", std::process::id()));
+        let script = format!(
+            "env > '{0}'; echo \"group=$(ps -o pgid= $$ | tr -d ' ') self=$$\" >> '{0}'",
+            out.display()
+        );
+        let mut launch = Launch::shared(PathBuf::from("/bin/sh"), None);
+        launch.args = vec!["-c".into(), script.into()];
+        launch.envs = vec![("IMPERIUM_LIMITS__MEMORY_MB".into(), "1".into())];
+        assert!(launch.spawn_child().unwrap().wait().unwrap().success());
+        let seen = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(!seen.contains("IMPERIUM_LIMITS__"), "{seen}");
+        let last = seen.lines().last().unwrap();
+        let (group, own) = last
+            .strip_prefix("group=")
+            .and_then(|rest| rest.split_once(" self="))
+            .unwrap();
+        assert_eq!(group, own);
+    }
+}

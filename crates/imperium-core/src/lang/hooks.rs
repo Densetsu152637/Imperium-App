@@ -538,4 +538,20 @@ mod tests {
         assert!(inner.parked.contains_key(&rested));
         assert!(!inner.parked.contains_key(&halted));
     }
+
+    #[test]
+    fn a_request_does_not_walk_the_project_twice_within_a_second() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = imperium_config::Config::from_layers([imperium_config::Layer::defaults()])
+            .settings()
+            .unwrap();
+        let state = DaemonState::new(imperium_config::Paths::under(home.path()), settings, None);
+        let root = home.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        guard::start_baseline(&data(&state), &root).unwrap();
+        sweep_for_request(&state, &root);
+        std::fs::write(root.join("build.rs"), "fn main() {}").unwrap();
+        sweep_for_request(&state, &root);
+        assert!(guard::paused(&data(&state), &root).unwrap().is_none());
+    }
 }
