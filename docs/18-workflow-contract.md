@@ -592,3 +592,8 @@ session.
 - **Listing.** `workflows.list` shows the `std`, user and trusted project packages with a
   `@task` entry, with `meta` and `args` from their `contract.json` (else null).
 - Not supported yet: `resume`, board runs inside a run.
+- **`run_workflow`.** A chat session's root has this tool only in the turn that answers a message
+  offered it by a user client; agents and workflow sessions never have it. It returns the run's
+  session id at once, and the run's end reaches the starting session as a background notice. The
+  run inherits the starter's mode, read-only state, schedule mark and unattended and capped
+  limits. The message flag that offers the tool is not in the protocol yet.

@@ -2,6 +2,8 @@
 //! first turn; no model, program or package reads or raises them. They hold for every agent of
 //! the session.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
@@ -202,3 +204,15 @@ mod tests {
         assert!(matches!(parse_note(&long), Some(WorkflowNote::Log(t)) if t.len() == 2000));
     }
 }
+
+/// Starts a run of the named workflow with its JSON arguments and answers with the run's session
+/// id: what the `run_workflow` tool calls. The daemon makes one for a single message a user client
+/// offered it for ([`crate::Session::send_offering_workflow`]).
+pub type WorkflowStarter = Arc<
+    dyn Fn(
+            String,
+            serde_json::Value,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;

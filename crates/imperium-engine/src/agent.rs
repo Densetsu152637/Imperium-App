@@ -256,6 +256,8 @@ pub(crate) struct Agent {
     required: Mutex<Vec<String>>,
     /// The app or another agent wrote the message of the root's running turn, not the user.
     turn_from_app: bool,
+    /// Set only while the root answers a message offered `run_workflow`.
+    workflow_offer: Option<crate::workflow_run::WorkflowStarter>,
     /// Whether the conversation was given the list of the workflow's other rules since it was last
     /// compacted ([`imperium_workflow::ContextIndex::catalogue`]).
     catalogue_given: std::sync::atomic::AtomicBool,
@@ -693,6 +695,7 @@ impl Agent {
             loaded: Mutex::new(HashSet::new()),
             required: Mutex::new(Vec::new()),
             turn_from_app: false,
+            workflow_offer: None,
             catalogue_given: std::sync::atomic::AtomicBool::new(false),
             skills_left_out: Mutex::new(HashSet::new()),
             small_context: Mutex::new(None),
@@ -957,6 +960,21 @@ impl Agent {
         } else {
             Category::App
         }
+    }
+
+    /// Replaces the workflow offer at the start of each turn.
+    pub(crate) fn set_workflow_offer(
+        &mut self,
+        offer: Option<crate::workflow_run::WorkflowStarter>,
+    ) {
+        self.workflow_offer = offer;
+    }
+
+    /// Whether this turn has `run_workflow`: never an agent, never inside a run.
+    pub(crate) fn offers_workflow(&self) -> bool {
+        self.id == ROOT_AGENT
+            && self.workflow_offer.is_some()
+            && self.shared.controls.workflow.get().is_none()
     }
 
     /// Notes whether the user typed the message the next turn answers.

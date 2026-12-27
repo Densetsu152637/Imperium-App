@@ -29,6 +29,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One run's record. `apply` is the only way it changes, so `seq` orders every event.
 pub(crate) struct Record {
     pub(crate) run: WorkflowRun,
+    /// The session that started the run, told when it ends.
+    pub(crate) parent: Option<String>,
     notes: usize,
 }
 
@@ -49,6 +51,7 @@ impl Record {
                 hosted_strong,
                 last_seq: 0,
             },
+            parent: None,
             notes: 0,
         }
     }
@@ -214,7 +217,7 @@ impl DaemonState {
         let Some(record) = self.workflow_runs.get(&id) else {
             return false;
         };
-        let (agents, workflow) = {
+        let (agents, workflow, parent) = {
             let record = lock(&record);
             if record.run.status != WorkflowStatus::Running {
                 return false;
@@ -227,7 +230,7 @@ impl DaemonState {
                 .filter(|a| matches!(a.status, WorkflowStatus::Queued | WorkflowStatus::Running))
                 .map(|a| a.agent_id.clone())
                 .collect();
-            (agents, record.run.workflow.clone())
+            (agents, record.run.workflow.clone(), record.parent.clone())
         };
         self.workflow_report(&id, WorkflowEvent::RunFinished { status });
         // A completed run's agents are done with; any other end cancels what still works.
@@ -237,6 +240,12 @@ impl DaemonState {
                 // An agent that ended meanwhile refuses, which is as good.
                 let _ = session.cancel_agent(&agent);
             }
+        }
+        if let Some(parent) = parent.and_then(|parent| self.session(&parent)) {
+            // The name is a listed package's and the rest is the daemon's: nothing the run wrote.
+            parent.report_workflow_end(&format!(
+                "Workflow run {id} ({workflow}) ended: {status:?}. Its session holds the result."
+            ));
         }
         self.update_session_marks(&id, |marks| {
             marks.workflow = Some(WorkflowSummary { workflow, status });

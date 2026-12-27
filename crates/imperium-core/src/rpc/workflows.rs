@@ -4,18 +4,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use imperium_engine::WorkflowGuard;
+use imperium_engine::{Session, WorkflowGuard, WorkflowStarter};
 use imperium_protocol::methods::{
-    SessionCreateParams, WORKFLOW_DEFAULT_BUDGET_TOKENS, WORKFLOW_DEFAULT_LIMIT,
-    WORKFLOW_DEFAULT_MAX_AGENTS, WORKFLOW_DEFAULT_WALL_SECONDS, WORKFLOW_SESSION_KIND,
-    WorkflowEvent, WorkflowInfo, WorkflowLimits, WorkflowRunRef, WorkflowSource, WorkflowStatus,
-    WorkflowSummary, WorkflowsGet, WorkflowsGetResult, WorkflowsList, WorkflowsListParams,
-    WorkflowsListResult, WorkflowsRun, WorkflowsRunParams, WorkflowsRunResult, WorkflowsStop,
-    WorkflowsStopResult,
+    WORKFLOW_DEFAULT_BUDGET_TOKENS, WORKFLOW_DEFAULT_LIMIT, WORKFLOW_DEFAULT_MAX_AGENTS,
+    WORKFLOW_DEFAULT_WALL_SECONDS, WORKFLOW_SESSION_KIND, WorkflowEvent, WorkflowInfo,
+    WorkflowLimits, WorkflowRunRef, WorkflowSource, WorkflowStatus, WorkflowSummary, WorkflowsGet,
+    WorkflowsGetResult, WorkflowsList, WorkflowsListParams, WorkflowsListResult, WorkflowsRun,
+    WorkflowsRunParams, WorkflowsRunResult, WorkflowsStop, WorkflowsStopResult,
 };
 use serde_json::Value;
 
 use super::*;
+use crate::DaemonState;
 use crate::workflow_runs::{Record, watch};
 
 /// A stated cap only narrows the default.
@@ -50,9 +50,9 @@ impl Connection {
         c: &mut Dispatch<'_>,
     ) -> Option<Result<Value, ErrorObject>> {
         Some(match c.method {
-            WorkflowsList::NAME => {
-                call::<WorkflowsList>(c.params.take(), |params| Ok(self.workflow_list(&params)))
-            }
+            WorkflowsList::NAME => call::<WorkflowsList>(c.params.take(), |params| {
+                Ok(self.state.workflow_list(&params))
+            }),
             WorkflowsRun::NAME => call::<WorkflowsRun>(c.params.take(), |params| {
                 let session_id = self.workflow_run(params)?;
                 Ok(WorkflowsRunResult { session_id })
@@ -89,19 +89,40 @@ impl Connection {
             .ok_or_else(|| invalid_params("no such workflow run"))
     }
 
+    fn workflow_run(&mut self, params: WorkflowsRunParams) -> Result<String, ErrorObject> {
+        // Allowing hosted models is the user's own choice, never an agent's.
+        if params.hosted_strong {
+            self.user_only("allow hosted models in a workflow run")?;
+        }
+        let parent = match params.session_id.as_deref() {
+            Some(id) => {
+                self.steering_gate(id, "start a workflow run from this session")?;
+                Some(
+                    self.state
+                        .session(id)
+                        .ok_or_else(|| invalid_params("the starting session is not running"))?,
+                )
+            }
+            None => None,
+        };
+        let id = self.state.start_workflow(params, parent)?;
+        self.created_sessions.insert(id.clone());
+        Ok(id)
+    }
+}
+
+impl DaemonState {
     /// The `std` packages with a `@task` entry, and the user's and trusted project's.
     fn workflow_list(&self, params: &WorkflowsListParams) -> WorkflowsListResult {
-        let settings = self.state.settings();
+        let settings = self.settings();
         if !settings.ratio.enabled {
             return WorkflowsListResult::default();
         }
         let environment = params.environment_id.as_deref();
-        let project: Option<PathBuf> = environment.and_then(|id| self.state.environment_folder(id));
-        let sources = self
-            .state
-            .harness_sources(project.as_deref(), &settings, environment);
+        let project: Option<PathBuf> = environment.and_then(|id| self.environment_folder(id));
+        let sources = self.harness_sources(project.as_deref(), &settings, environment);
         let workflows = crate::harnesses::list(
-            self.state.paths().config_dir(),
+            self.paths().config_dir(),
             &settings.harness.offered,
             &sources,
         )
@@ -126,8 +147,14 @@ impl Connection {
         WorkflowsListResult { workflows }
     }
 
-    fn workflow_run(&mut self, params: WorkflowsRunParams) -> Result<String, ErrorObject> {
-        if !self.state.settings().ratio.enabled {
+    /// Starts a run under `parent`'s authority, else the named environment's. The caller has
+    /// already judged who asks.
+    pub(crate) fn start_workflow(
+        self: &Arc<Self>,
+        params: WorkflowsRunParams,
+        parent: Option<Arc<Session>>,
+    ) -> Result<String, ErrorObject> {
+        if !self.settings().ratio.enabled {
             return Err(invalid_params(
                 "`ratio.enabled` is off: set `[ratio] enabled = true` in your own config.toml to \
                  run a workflow",
@@ -138,18 +165,9 @@ impl Connection {
                 "this daemon cannot resume a workflow run yet",
             ));
         }
-        // Allowing hosted models is the user's own choice, never an agent's.
-        if params.hosted_strong {
-            self.user_only("allow hosted models in a workflow run")?;
-        }
-        let parent = match params.session_id.as_deref() {
-            Some(id) => {
-                self.steering_gate(id, "start a workflow run from this session")?;
-                let parent = self
-                    .state
-                    .session(id)
-                    .ok_or_else(|| invalid_params("the starting session is not running"))?;
-                let summary = self.state.summary(&parent);
+        let parent = match parent {
+            Some(parent) => {
+                let summary = self.summary(&parent);
                 if summary.kind.as_deref() == Some(WORKFLOW_SESSION_KIND) {
                     return Err(invalid_params("a workflow run cannot start another run"));
                 }
@@ -179,31 +197,49 @@ impl Connection {
         }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| invalid_params("the daemon cannot watch a run now"))?;
-        let create = SessionCreateParams {
-            project_dir: parent
-                .as_ref()
-                .map(|(session, _)| session.project_dir().to_owned()),
-            environment_id,
-            harness: Some(params.workflow.clone()),
-            ..SessionCreateParams::default()
-        };
+        let environment_id =
+            environment_id.ok_or_else(|| invalid_params("the run needs an environment"))?;
         let read_only = params.read_only
             || parent
                 .as_ref()
                 .is_some_and(|(session, _)| session.workspace().is_read_only());
+        // What limits the starter's own turn limits the run: its schedule mark goes along, an
+        // unattended starter's run is unattended, and a capped one's asks as the starter does.
+        let starter = parent.as_ref().map(|(session, _)| {
+            let id = session.id().to_string();
+            let meta = std::fs::read_to_string(self.meta_path(&id))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or_default();
+            let flag = |name: &str| meta[name].as_bool().unwrap_or(false);
+            let schedule = self.session_marks(&id).schedule;
+            (
+                flag("background") || schedule.is_some(),
+                flag("unattended"),
+                flag("capped") || session.workspace().permissions().is_capped(),
+                schedule,
+            )
+        });
+        let (background, unattended, capped, schedule) = starter.unwrap_or_default();
         let options = SessionOptions {
-            harness: create.harness.clone(),
+            harness: Some(params.workflow.clone()),
             kind: Some(WORKFLOW_SESSION_KIND.to_owned()),
+            background,
+            unattended,
+            capped,
+            schedule,
             read_only,
             ..SessionOptions::default()
         };
-        let (session, events) = self.launch_session(&create, options)?;
+        let (session, events) = self
+            .create_in_environment(&environment_id, None, options)
+            .map_err(|error| invalid_params(error.to_string()))?;
         let id = session.id().to_string();
         if let Some((parent, summary)) = &parent {
             // Never wider than the starter: its folders and its mode.
-            let folders = self.state.summary(&session).folders;
+            let folders = self.summary(&session).folders;
             if folders.iter().any(|f| !summary.folders.contains(f)) {
-                let _ = self.state.archive(&id);
+                let _ = self.archive(&id);
                 return Err(invalid_params(
                     "the run would reach folders the starting session does not",
                 ));
@@ -212,7 +248,7 @@ impl Connection {
         }
         let limits = limits(params.limits);
         // Weak: the session holds the guard, and the state holds the session.
-        let state = Arc::downgrade(&self.state);
+        let state = Arc::downgrade(self);
         let note_id = id.clone();
         let guard = Arc::new(WorkflowGuard::new(
             params.workflow.clone(),
@@ -233,36 +269,70 @@ impl Connection {
         session.set_workflow_guard(Arc::clone(&guard));
         // The caps live in memory only, so no turn of a run goes on after a restart.
         session.keep_turns(false);
-        self.state.workflow_runs.add(Record::new(
-            &id,
-            &params.workflow,
-            limits,
-            params.hosted_strong,
-        ));
-        self.state.update_session_marks(&id, |marks| {
+        let mut record = Record::new(&id, &params.workflow, limits, params.hosted_strong);
+        record.parent = parent.as_ref().map(|(session, _)| session.id().to_string());
+        self.workflow_runs.add(record);
+        self.update_session_marks(&id, |marks| {
             marks.workflow = Some(WorkflowSummary {
                 workflow: params.workflow.clone(),
                 status: WorkflowStatus::Running,
             });
         });
-        self.state.workflow_report(
+        self.workflow_report(
             &id,
             WorkflowEvent::RunStarted {
                 workflow: params.workflow.clone(),
             },
         );
-        runtime.spawn(watch(
-            Arc::clone(&self.state),
-            Arc::clone(&session),
-            events,
-            guard,
-        ));
-        self.created_sessions.insert(id.clone());
+        runtime.spawn(watch(Arc::clone(self), Arc::clone(&session), events, guard));
         let args = params.args.unwrap_or(Value::Null).to_string();
         if session.send(args).is_err() {
-            self.state.end_workflow(&session, WorkflowStatus::Failed);
+            self.end_workflow(&session, WorkflowStatus::Failed);
             return Err(invalid_params("the run's session ended before it started"));
         }
         Ok(id)
+    }
+
+    /// The `run_workflow` tool of session `parent`: a run linked to it, under its authority.
+    fn workflow_starter(self: &Arc<Self>, parent: &str) -> WorkflowStarter {
+        let state = Arc::downgrade(self);
+        let parent = parent.to_owned();
+        Arc::new(move |workflow, args| {
+            let state = state.clone();
+            let parent = parent.clone();
+            Box::pin(async move {
+                let state = state.upgrade().ok_or("the daemon is shutting down")?;
+                let session = state
+                    .session(&parent)
+                    .ok_or("the starting session is not running")?;
+                let params = WorkflowsRunParams {
+                    workflow,
+                    args: (!args.is_null()).then_some(args),
+                    session_id: Some(parent),
+                    environment_id: None,
+                    read_only: false,
+                    limits: None,
+                    resume: None,
+                    hosted_strong: false,
+                };
+                state
+                    .start_workflow(params, Some(session))
+                    .map_err(|error| error.message)
+            })
+        })
+    }
+
+    /// Sends a message a user client flagged `offer_workflow`: only the turn answering it may
+    /// start a run. False when the session is not running or takes no offer.
+    pub fn send_offering_workflow(self: &Arc<Self>, session_id: &str, text: String) -> bool {
+        let Some(session) = self.session(session_id) else {
+            return false;
+        };
+        if self.summary(&session).kind.as_deref() == Some(WORKFLOW_SESSION_KIND) {
+            return false;
+        }
+        session
+            .send_offering_workflow(text, self.workflow_starter(session_id))
+            .is_ok()
     }
 }

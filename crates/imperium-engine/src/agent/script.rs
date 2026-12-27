@@ -72,6 +72,7 @@ const REFUSED: [&str; 31] = [
     "ask_user",
     "request_clarification",
     "start_session",
+    "run_workflow",
     "update_plan",
     "update_state",
     LOAD_SKILL,

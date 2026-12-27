@@ -121,6 +121,9 @@ pub(crate) struct Controls {
     keeps_turns: std::sync::atomic::AtomicBool,
     /// The caps of a workflow run, set once by the daemon; none for every other session.
     pub(crate) workflow: std::sync::OnceLock<Arc<crate::workflow_run::WorkflowGuard>>,
+    /// Messages that may start a workflow run, by id, until their turn takes them.
+    pub(crate) workflow_offers:
+        Mutex<std::collections::HashMap<String, crate::workflow_run::WorkflowStarter>>,
     /// Whether the session's running turn was given up for good (`Session::abandon_kept_turn`):
     /// not even a stop holds it then.
     turn_abandoned: std::sync::atomic::AtomicBool,
@@ -149,6 +152,7 @@ impl Controls {
             cancel_waiters: Mutex::new(Vec::new()),
             keeps_turns: std::sync::atomic::AtomicBool::new(true),
             workflow: std::sync::OnceLock::new(),
+            workflow_offers: Default::default(),
             turn_abandoned: std::sync::atomic::AtomicBool::new(false),
         }
     }

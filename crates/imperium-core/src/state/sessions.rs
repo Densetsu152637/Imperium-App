@@ -826,7 +826,7 @@ impl DaemonState {
             .store(branches, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub(super) fn meta_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn meta_path(&self, id: &str) -> PathBuf {
         self.paths
             .data_dir()
             .join("sessions")

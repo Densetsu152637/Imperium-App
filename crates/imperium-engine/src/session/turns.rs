@@ -221,8 +221,15 @@ impl Loop<'_> {
         );
         // From here until the message's turn ends (or is given up on), the message it answers can
         // be told: a message taken off the queue is never out of sight.
-        shared.controls.set_turn_message(Some(message_id));
+        shared.controls.set_turn_message(Some(message_id.clone()));
         root.set_turn_author(user_typed);
+        let offered = shared
+            .controls
+            .workflow_offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&message_id);
+        root.set_workflow_offer(offered);
         // Until the turn itself runs, the session is just as busy: whatever the steps before it
         // await (hooks, loading the model, compacting for it) must not leave commands unanswered.
         let mut handles_open = true;
