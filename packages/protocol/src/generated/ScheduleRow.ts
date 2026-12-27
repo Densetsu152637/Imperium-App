@@ -49,4 +49,12 @@ last_outcome?: ScheduleOutcome,
 /**
  * Why it was not delivered.
  */
-last_outcome_reason?: string, };
+last_outcome_reason?: string, 
+/**
+ * The hash of the fields an approval would cover, sent back with `schedules.approve`.
+ */
+hash?: string, 
+/**
+ * Whether those fields are approved, so that the task may start.
+ */
+approved?: boolean, };

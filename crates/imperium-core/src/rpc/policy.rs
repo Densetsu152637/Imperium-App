@@ -168,6 +168,7 @@ impl Connection {
                     .map(|scheduler| scheduler.list())
                     .unwrap_or(ScheduleListResult {
                         schedules: Vec::new(),
+                        paused: None,
                     }))
             }),
             ScheduleRun::NAME => {

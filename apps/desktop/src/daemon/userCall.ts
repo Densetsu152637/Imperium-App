@@ -152,6 +152,15 @@ export const wideningCaller = (client: Pick<DaemonClient, "call" | "daemon">): C
  * in `METHODS`, which a test there checks against this list.
  */
 export const GATED_METHODS = [
+  "schedules.list",
+  "schedules.history",
+  "schedules.create",
+  "schedules.update",
+  "schedules.enable",
+  "schedules.delete",
+  "schedules.approve",
+  "schedules.stop",
+  "schedules.kill_switch",
   "environments.add_folder",
   "environments.remove_folder",
   "environments.delete",

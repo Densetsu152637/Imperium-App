@@ -258,6 +258,8 @@ pub(super) fn row(task: ScheduleTask) -> ScheduleRow {
         running: false,
         deferred: None,
         problem,
+        hash: Some(gate::task_hash(&task)),
+        approved: Some(gate::may_start(&task).is_ok()),
         name: Some(task.name.clone()),
         origin: Some(task.origin),
         task: Some(task),

@@ -284,6 +284,7 @@ impl Scheduler {
     /// The configuration's schedules, then the stored tasks.
     pub fn list(&self) -> ScheduleListResult {
         let stored = self.tasks.list();
+        let paused = self.paused();
         let next = lock(&self.next);
         let active = lock(&self.active);
         let deferred = lock(&self.deferred);
@@ -334,6 +335,8 @@ impl Scheduler {
                         .map(|_| gate::entry_task(&entry.settings)),
                     last_outcome: Default::default(),
                     last_outcome_reason: Default::default(),
+                    hash: gate::entry_hash(&entry.settings),
+                    approved: Some(self.approvals.may_start(&entry.settings).is_ok()),
                 }
             })
             .chain(stored.into_iter().map(|task| {
@@ -349,7 +352,10 @@ impl Scheduler {
                 }
             }))
             .collect();
-        ScheduleListResult { schedules }
+        ScheduleListResult {
+            schedules,
+            paused: Some(paused),
+        }
     }
 
     /// Why a run of `id` waits: for its start, or for its turn on a local model.

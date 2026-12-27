@@ -7,35 +7,19 @@
 //! On a server no caller can be told from the user ([`Connection::user_only_widening`]), so these
 //! stay open to its token holders, what they store is marked as an agent's, and they approve it.
 
+use super::*;
+use crate::Scheduler;
+use crate::scheduler::TaskError;
 use imperium_protocol::methods::{
     ScheduleCreate, ScheduleCreateParams, ScheduleDelete, ScheduleDeleteParams, ScheduleEnable,
     ScheduleEnableParams, ScheduleOrigin, ScheduleRow, ScheduleTaskResult, ScheduleUpdate,
     ScheduleUpdateParams, SchedulesApprove, SchedulesApproveParams, SchedulesHistory,
     SchedulesHistoryParams, SchedulesHistoryResult, SchedulesKillSwitch, SchedulesKillSwitchParams,
-    SchedulesKillSwitchResult,
+    SchedulesKillSwitchResult, SchedulesStop, SchedulesStopParams, SchedulesStopResult,
 };
-use serde::{Deserialize, Serialize};
-
-use super::*;
-use crate::Scheduler;
-use crate::scheduler::TaskError;
 
 /// Most runs `schedules.history` answers with when no limit is given.
 const HISTORY_LIMIT: u32 = 100;
-
-/// `schedules.stop {run_id}`: ends one run. The protocol does not declare it yet.
-struct SchedulesStop;
-
-impl Method for SchedulesStop {
-    const NAME: &'static str = "schedules.stop";
-    type Params = SchedulesStopParams;
-    type Result = Value;
-}
-
-#[derive(Serialize, Deserialize)]
-struct SchedulesStopParams {
-    run_id: String,
-}
 
 impl Connection {
     /// The methods on stored tasks, and `schedules.list` for a paired phone: `None` for any
@@ -67,8 +51,13 @@ impl Connection {
                         schedules: rows
                             .into_iter()
                             .flat_map(|listing| listing.schedules)
-                            .map(|row| ScheduleRow { task: None, ..row })
+                            .map(|row| ScheduleRow {
+                                task: None,
+                                hash: None,
+                                ..row
+                            })
                             .collect(),
+                        paused: self.state.scheduler().map(|scheduler| scheduler.paused()),
                     })
                 })
             }
@@ -108,7 +97,7 @@ impl Connection {
                     // As with running one: the user's own call.
                     self.user_only_widening(false, "stop a scheduled run")?;
                     let stopped = self.running_scheduler()?.stop_run(&params.run_id);
-                    Ok(serde_json::json!({ "stopped": stopped }))
+                    Ok(SchedulesStopResult { stopped })
                 })
             }
             ScheduleCreate::NAME => {

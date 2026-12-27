@@ -248,6 +248,7 @@ method schedules.history
 method schedules.kill_switch
 method schedules.list
 method schedules.run
+method schedules.stop
 method schedules.update
 method scope.list
 method scope.pin
