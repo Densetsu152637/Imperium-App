@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use imperium_api::{ChatMessage, Effort, ToolCall, ToolSpec, Usage};
 use imperium_models::{
-    ChatClient, ChatClients, ChatRequest, Completion, Endpoint, ModelError, RequestSeam,
+    ChatClient, ChatClients, ChatRequest, Completion, Endpoint, Enforced, ModelError, RequestSeam,
     SeamCompletion, StreamDelta, ToolChoice,
 };
 use serde_json::{Value, json};
@@ -301,12 +301,45 @@ async fn the_seam_sends_its_tool_choice_and_reports_the_effort() {
         .await
         .unwrap();
     assert_eq!(sent.effort.as_deref(), Some("max"));
-    assert!(!sent.effort_fitted && sent.enforced.is_none() && sent.logprobs.is_none());
+    assert!(!sent.effort_fitted && sent.logprobs.is_none());
+    assert_eq!(sent.enforced, Some(Enforced::Native));
     let support = client.seam_support();
-    assert!(!support.temperature && support.schema.is_none() && !support.logprobs);
+    assert!(!support.temperature && !support.logprobs);
+    assert_eq!(support.schema, Some(Enforced::Native));
     let body = &kept.lock().unwrap().bodies[0];
     assert_eq!(body["tool_choice"], json!({ "type": "any" }));
     assert!(body.get("temperature").is_none() && body.get("response_format").is_none());
+    assert_eq!(
+        body["output_config"],
+        json!({ "effort": "max", "format": { "type": "json_schema", "schema": { "type": "object" } } })
+    );
+}
+
+#[tokio::test]
+async fn a_refused_schema_is_left_out_and_the_reply_is_not_claimed_as_enforced() {
+    let (base_url, kept) = serve(Arc::new(|body: &Value| {
+        if body["output_config"].get("format").is_some() {
+            bad_request("output_config.format: not supported for this model")
+        } else {
+            events(include_str!("fixtures/anthropic/text.sse"))
+        }
+    }))
+    .await;
+    let messages = [ChatMessage::user("hi")];
+    let seam = RequestSeam {
+        schema: Some(r#"{"type":"object"}"#.into()),
+        ..RequestSeam::default()
+    };
+    let sent = client(base_url)
+        .stream_seam(
+            request("claude-opus-4-1", &messages, &[], None),
+            &seam,
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.enforced, None);
+    assert_eq!(kept.lock().unwrap().bodies.len(), 2);
 }
 
 /// An error reply that repeats the key, as a proxy might.

@@ -2174,8 +2174,11 @@ kind = "anthropic"
   loads tools mid-session. A request whose blocks are refused is sent once more without them.
 - A forced tool choice becomes `auto` on the models that refuse one (Claude 5.1, 5.2, 5.5 and 5.6,
   but not Haiku 5.5) and on models the table does not know.
-- No temperature or other sampling field, schema or log probability is sent: the API refuses or
-  lacks them.
+- A structured reply's schema goes as `output_config.format`. If the server refuses it (an older
+  model, or a schema outside what structured outputs take), the request is sent once more without
+  it and the reply is not reported as schema-enforced.
+- No temperature or other sampling field or log probability is sent: the API refuses or lacks
+  them.
 - `max_tokens` is required: the call's own, else the model's largest output, else 32,000; a refused
   limit or effort is retried once lower or without, as above.
 - The key is sent in `Authorization` to the configured host only; redirects are not followed.

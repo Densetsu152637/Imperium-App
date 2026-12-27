@@ -10,7 +10,7 @@ use crate::chat::{
     is_of_messages_effort, knows_effort, knows_limit, remember_effort, remember_limit, retry_after,
 };
 use crate::client::{ChatClient, ChatFuture, SeamFuture};
-use crate::seam::{RequestSeam, SeamCompletion, ToolChoice};
+use crate::seam::{Enforced, RequestSeam, SeamCompletion, SeamSupport, ToolChoice};
 use crate::sse::DataLines;
 
 pub(crate) mod models;
@@ -47,9 +47,14 @@ impl AnthropicMessages {
         &self,
         mut request: ChatRequest<'_>,
         tool_choice: Option<&ToolChoice>,
+        schema: Option<&str>,
         on_delta: &mut (dyn FnMut(StreamDelta<'_>) + Send),
     ) -> Result<SeamCompletion, ModelError> {
         // Kept apart from what the OpenAI-compatible endpoint of the same host refused.
+        // A schema that is not JSON is not sent, so it is not claimed as enforced.
+        let mut schema = schema.and_then(|text| {
+            serde_json::from_str::<serde_json::Value>(&imperium_api::mask_keys(text)).ok()
+        });
         let at = format!("{}#messages", self.endpoint.base_url);
         let model = request.model;
         let asked = request.effort;
@@ -63,7 +68,11 @@ impl AnthropicMessages {
         let (mut effort_refused, mut limit_refused) = (None, false);
         let mut replay_from = Some(self.endpoint.base_url.as_str());
         let (built, response) = loop {
-            let built = request::build(request, tool_choice, limit, replay_from)?;
+            let mut built = request::build(request, tool_choice, limit, replay_from)?;
+            if let Some(schema) = &schema {
+                built.body["output_config"]["format"] =
+                    serde_json::json!({ "type": "json_schema", "schema": schema });
+            }
             let error = match self.send(&built.body, built.drops_blocks).await {
                 Ok(response) => break (built, response),
                 Err(error) => error,
@@ -76,6 +85,10 @@ impl AnthropicMessages {
                 limit = ReplyLimit::Least;
                 // One that is too high beside this prompt may do for the next.
                 limit_refused = !is_of_context(&error);
+            } else if schema.is_some() && is_of_schema(&error) {
+                // Before the effort: both are fields of `output_config`. The reply is then
+                // reported as not enforced, and the caller checks it itself.
+                schema = None;
             } else if let Some(effort) = request.effort
                 && is_of_messages_effort(&error)
             {
@@ -97,7 +110,7 @@ impl AnthropicMessages {
         Ok(SeamCompletion {
             completion,
             logprobs: None,
-            enforced: None,
+            enforced: schema.map(|_| Enforced::Native),
             effort: built.effort,
             effort_fitted: built.effort_fitted || request.effort != asked,
         })
@@ -144,6 +157,26 @@ impl AnthropicMessages {
         };
         imperium_api::mask_keys(&text).into_owned()
     }
+}
+
+/// Whether the API refused the request's schema: a model without structured outputs, or a
+/// schema outside what they take.
+fn is_of_schema(error: &ModelError) -> bool {
+    let ModelError::Status {
+        status: 400, body, ..
+    } = error
+    else {
+        return false;
+    };
+    let body = body.to_ascii_lowercase();
+    [
+        "output_config.format",
+        "json_schema",
+        "structured output",
+        "schema",
+    ]
+    .iter()
+    .any(|sign| body.contains(sign))
 }
 
 /// Whether the API refused the thinking blocks a request sent back.
@@ -224,7 +257,7 @@ impl ChatClient for AnthropicMessages {
                     on_text(text);
                 }
             };
-            let sent = self.run(request, None, &mut on_delta).await?;
+            let sent = self.run(request, None, None, &mut on_delta).await?;
             Ok(sent.completion)
         })
     }
@@ -234,17 +267,31 @@ impl ChatClient for AnthropicMessages {
         request: ChatRequest<'a>,
         on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
     ) -> ChatFuture<'a> {
-        Box::pin(async move { Ok(self.run(request, None, on_delta).await?.completion) })
+        Box::pin(async move { Ok(self.run(request, None, None, on_delta).await?.completion) })
     }
 
-    /// Of the seam only the tool choice is sent: the API takes no sampling field, and schemas
-    /// and log probabilities are not sent.
+    /// A schema goes as `output_config.format`; there is no sampling field or log probability
+    /// to send.
+    fn seam_support(&self) -> SeamSupport {
+        SeamSupport {
+            schema: Some(Enforced::Native),
+            ..SeamSupport::default()
+        }
+    }
+
+    /// Of the seam the tool choice and the schema are sent: the API takes no sampling field,
+    /// and it has no log probabilities.
     fn stream_seam<'a>(
         &'a self,
         request: ChatRequest<'a>,
         seam: &'a RequestSeam,
         on_delta: &'a mut (dyn FnMut(StreamDelta<'_>) + Send),
     ) -> SeamFuture<'a> {
-        Box::pin(self.run(request, seam.tool_choice.as_ref(), on_delta))
+        Box::pin(self.run(
+            request,
+            seam.tool_choice.as_ref(),
+            seam.schema.as_deref(),
+            on_delta,
+        ))
     }
 }
