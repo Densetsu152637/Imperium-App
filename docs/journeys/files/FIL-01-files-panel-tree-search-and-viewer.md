@@ -24,6 +24,9 @@ Steps
 | 14 | Comment on a selection | Select text in the viewer or in a Markdown preview | "Comment on selection" popover (textarea "Comment", placeholder "Comment on this..."); saving adds a comment above the session composer (SES-02 step 9) |
 | 15 | Present | Open a `.md` file, press F5 (or the "Present" button); Right, Left, Space, Page Down, Home, End, a number then Enter; F; Tab; Esc | A slide at a time over the whole window, announced "Slide 1 of 3"; split at `---`, `***`, `___`, or before level 1 and 2 headings when there is none; Tab stays inside; "Full screen" (desktop app) fills the screen and leaving restores it; Esc returns focus to the source with the slide's first line marked; editing the file keeps the current slide |
 | 16 | Edit and save | Open a writable text file, type, press Ctrl+S | "● Unsaved changes" shows on typing and goes on save; Ctrl+Z after a save shows it again; find and replace works; a secret file asks once, an agent configuration file asks every time and shows the diff |
+| E1 | Edit, tabs and save | Type in a writable file, Ctrl+S; switch tabs with the arrows; close an unsaved tab | A dot marks unsaved text; closing asks "Save", "Don't save" or "Cancel"; "New file" creates an empty file |
+| E2 | Change from outside | Let another program change the open file | Saved text updates with a notice; unsaved text offers "Merge", "Compare", "Use file", "Keep mine" |
+| E3 | Editor settings and theme | Settings -> Editor | Auto save, wrap, tab width; an imported VS Code theme recolours the open editor |
 
 Success criteria
 

@@ -48,9 +48,9 @@ export function TabStrip({ model }: { model: FilesModel }) {
     if (next === null) return setProblem("Every tab has unsaved changes. Save or close one to keep this file in a tab.");
     for (const tab of tabs) if (!next.some((kept) => sameTab(kept, tab))) dropBuffer(bufferKey(sessionId, tab.root, tab.path));
     setSessionTabs(sessionId, next);
-    // `dirty` reads the buffers, which change without a render.
+    // Only showing a file opens a tab: a closed one must not come back while its file is still up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, root, path, tabs]);
+  }, [sessionId, root, path, target?.key]);
 
   useEffect(() => registerLeaveAsker((then) => setQuestion({ kind: "leave", then })), []);
 
