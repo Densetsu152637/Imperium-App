@@ -207,8 +207,7 @@ fn daemon_at(
     // An in-memory secret store: the real OS keychain blocks on a headless macOS runner. A
     // restart is given the same one: the session's sealed Ratio key opens only with it, and a
     // turn whose key cannot be read is not sent to a hosted model.
-    let state =
-        DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets.clone());
+    let state = DaemonState::with_secrets(paths, loaded.settings().unwrap(), None, secrets.clone());
     state.remember_config(&loaded);
     state
 }

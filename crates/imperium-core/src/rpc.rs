@@ -1169,6 +1169,29 @@ mod tests {
         connection
     }
 
+    /// A handshaken connection to a server that takes hand-overs.
+    fn far_side() -> Connection {
+        let mut settings = Config::from_layers([Layer::defaults()]).settings().unwrap();
+        let home: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        settings.daemon.server = true;
+        settings.handover.accept = true;
+        settings.handover.marker_file =
+            Some(home.path().join("marker").display().to_string().into());
+        let mut far = Connection::new(DaemonState::with_secrets(
+            Paths::under(home.path()),
+            settings,
+            None,
+            Arc::new(MemorySecrets::new()),
+        ));
+        let handled = far.handle_text(&request(
+            1,
+            Handshake::NAME,
+            handshake_params(PROTOCOL_VERSION.major),
+        ));
+        assert_eq!(error_code(&handled), None);
+        far
+    }
+
     /// Every method the protocol defines reaches its own handler: a number is no method's
     /// params, so each answers "invalid params for <method>", never "unknown method". A method
     /// missing from the dispatch (or sent to the wrong group) fails here. The number goes to
@@ -1183,13 +1206,32 @@ mod tests {
             .filter(|name| *name != Handshake::NAME)
             .collect();
         assert!(methods.len() > 100, "{} methods", methods.len());
-        // As the user's own process on the local socket, which the gates by method name let in.
-        let mut connection = handshaken().with_peer(Some((std::process::id(), 0)));
+        // As the user, whom the gates by method name let in, whoever runs the tests.
+        let mut connection = handshaken().as_desktop_app_for_tests();
         // Terminals are gated before their params are read; here the gate lets the call through.
         connection.terminal.gate = Arc::new(terminal::AdmitAll);
+        // The far side of a hand-over answers only on a server that was set to take them.
+        let mut far = far_side();
+        const FAR: &[&str] = &[
+            "handover.hello",
+            "handover.put",
+            "handover.activate",
+            "handover.state",
+            "handover.cancel",
+            "handover.freeze",
+            "handover.read",
+            "handover.release",
+            "handover.unreturned",
+            "handover.close",
+        ];
         for name in methods {
             let (mut later, mut subscription) = (None, None);
-            let outcome = connection.dispatch(Dispatch {
+            let asked = if FAR.contains(&name) {
+                &mut far
+            } else {
+                &mut connection
+            };
+            let outcome = asked.dispatch(Dispatch {
                 method: name,
                 params: Some(json!(1)),
                 later: &mut later,

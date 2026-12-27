@@ -85,7 +85,12 @@ pub(crate) const CLOUD_NOT_ALLOWED: &str = "Imperium Cloud models are not availa
 fn awaits_cloud_opt_in(state: &DaemonState, id: &str) -> bool {
     let settings = state.settings();
     let (endpoint, _) = id.split_once(':').unwrap_or((id, ""));
-    settings.api.openai_compatible.expose.iter().any(|spec| spec == id)
+    settings
+        .api
+        .openai_compatible
+        .expose
+        .iter()
+        .any(|spec| spec == id)
         && settings
             .models
             .catalog

@@ -49,8 +49,7 @@ fn fixture(temporary: bool) -> Fixture {
     git(&repo, &["commit", "-q", "-m", "first"]);
     let state = fake_daemon(home.path(), "http://127.0.0.1:9/v1");
     // Deleting a session is the user's own call, and a test has no local socket peer.
-    imperium_core::treat_every_caller_as_the_user_for_tests(true);
-    let mut connection = common::rpc::user_connection(&state, 2);
+    let mut connection = common::rpc::user_connection(&state, 2).as_desktop_app_for_tests();
     let env = common::rpc::immediate_value(
         &mut connection,
         2,

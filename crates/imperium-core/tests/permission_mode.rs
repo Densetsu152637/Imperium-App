@@ -186,17 +186,18 @@ enabled = false
                            "protocol": {"major": 0, "minor": 17}});
     result(call(&mut connection, 1, "system.handshake", handshake).await);
     let dir = project.path().display().to_string();
-    let requests = [
-        (
-            "session.create",
-            json!({"project_dir": dir, "permission_mode": "full"}),
-        ),
-        (
-            "session.control",
-            json!({"session_id": session.id(), "action": "set_permission_mode",
+    // `session.create` takes no mode: one sent with it is not applied.
+    let params = json!({"project_dir": dir, "permission_mode": "full"});
+    let created = result(call(&mut connection, 5, "session.create", params).await);
+    let made = state
+        .session(created["session_id"].as_str().unwrap())
+        .unwrap();
+    assert_ne!(made.permission_mode(), PermissionMode::Full);
+    let requests = [(
+        "session.control",
+        json!({"session_id": session.id(), "action": "set_permission_mode",
                    "permission_mode": "full"}),
-        ),
-    ];
+    )];
     for (id, (method, params)) in (2..).zip(requests) {
         match call(&mut connection, id, method, params).await.outcome {
             Outcome::Error(error) => assert!(
