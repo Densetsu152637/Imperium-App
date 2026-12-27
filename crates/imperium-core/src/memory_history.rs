@@ -324,4 +324,35 @@ mod tests {
         assert!(repo.log("shell.md", None).unwrap().is_empty());
         assert!(repo.at(&log[2].rev, "shell.md").is_none());
     }
+
+    #[test]
+    fn a_history_that_cannot_be_written_leaves_the_write_done_and_warns() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(data.path().join("memory")).unwrap();
+        // A file where the history folder would be.
+        std::fs::write(data.path().join("memory").join("history"), "x").unwrap();
+        let store = Store::new(data.path()).with_sink(sink(data.path()));
+        store.save(entry("bash")).unwrap();
+        assert!(store.get("shell").is_some());
+        assert!(warning().is_some());
+    }
+
+    #[test]
+    fn a_memory_file_in_a_users_repository_adds_nothing_to_it() {
+        let data = tempfile::tempdir().unwrap();
+        let theirs = tempfile::tempdir().unwrap();
+        let memory =
+            imperium_memory::environment::EnvironmentMemory::new(theirs.path().join("Memory.md"))
+                .with_sink("env".into(), sink(data.path()));
+        memory
+            .set_section("Build", Some("## Build\n\nmake\n"))
+            .unwrap();
+        let names: Vec<String> = std::fs::read_dir(theirs.path())
+            .unwrap()
+            .flatten()
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.ends_with(".lock"))
+            .collect();
+        assert_eq!(names, ["Memory.md"]);
+    }
 }
