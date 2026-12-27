@@ -95,8 +95,8 @@ pub use carve::{Carve, FrameLedger, RunFrame};
 pub(crate) use run::run;
 pub(crate) use scope::authority;
 pub use subagent::{
-    HarnessNamer, RunChoice, SubagentHarness, SubagentHarnesses, scope_meet, subagent_scope,
-    within_caller,
+    CandidateAnswer, HarnessNamer, RunChoice, SubagentHarness, SubagentHarnesses, scope_meet,
+    subagent_scope, within_caller,
 };
 #[cfg(test)]
 mod tests;
@@ -221,6 +221,8 @@ pub(crate) struct AgentSide {
     pub(crate) throwaway_commands: bool,
     /// Whether the session has hooks.
     pub(crate) hooked: bool,
+    /// What answers `meta.evaluate`; only the root agent's selected harness has it.
+    pub(crate) evaluation: Option<crate::ratio::CandidateEvaluation>,
 }
 
 /// A harness subagent's budget for one turn: its own carve, and the frame of its run.

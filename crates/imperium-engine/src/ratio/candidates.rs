@@ -262,6 +262,9 @@ pub struct Candidates {
     key: [u8; KEY_BYTES],
     /// Candidate ids of this session and the files that hold them.
     ids: Mutex<HashMap<u64, PathBuf>>,
+    /// The answer each candidate's evaluation gave: one per candidate and session, so that a
+    /// program cannot probe the held-out cases by asking again.
+    evaluated: Mutex<HashMap<u64, String>>,
     loaded: Mutex<bool>,
 }
 
@@ -280,8 +283,25 @@ impl Candidates {
             store: Mutex::new(CandidateStore::new(SessionKey::new(key))),
             key,
             ids: Mutex::default(),
+            evaluated: Mutex::default(),
             loaded: Mutex::new(false),
         })
+    }
+
+    /// The stored name of this session's candidate `id`.
+    pub(crate) fn stored_name(&self, id: u64) -> Option<String> {
+        lock(&self.ids)
+            .get(&id)
+            .and_then(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+    }
+
+    /// What the evaluation of `id` answered earlier in this session.
+    pub(crate) fn evaluation(&self, id: u64) -> Option<String> {
+        lock(&self.evaluated).get(&id).cloned()
+    }
+
+    pub(crate) fn keep_evaluation(&self, id: u64, answer: &str) {
+        lock(&self.evaluated).insert(id, answer.to_owned());
     }
 
     /// Runs one candidate tool. `notices` receives what the user should be told.

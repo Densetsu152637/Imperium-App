@@ -271,6 +271,27 @@ impl DaemonState {
         environment_id: Option<&str>,
         id: &str,
     ) -> Result<HarnessEvaluateResult, String> {
+        self.spawn_evaluation(environment_id, id)?;
+        Ok(HarnessEvaluateResult {
+            started: true,
+            message: Some("the evaluation is running; its evidence appears when it ends".into()),
+        })
+    }
+
+    /// Runs one evaluation on a blocking thread. It goes on when the handle is dropped; the
+    /// flag stops it.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn spawn_evaluation(
+        &self,
+        environment_id: Option<&str>,
+        id: &str,
+    ) -> Result<
+        (
+            tokio::task::JoinHandle<Result<crate::eval::evaluation::Record, String>>,
+            Arc<AtomicBool>,
+        ),
+        String,
+    > {
         let state = self.me.upgrade().ok_or("the daemon is stopping")?;
         let (proposal, suite, pinned) = crate::eval::review::prepare(
             self.paths(),
@@ -310,8 +331,9 @@ impl DaemonState {
             cancel: Arc::clone(&cancel),
         };
         let environment = environment_id.map(str::to_owned);
+        let stop = Arc::clone(&cancel);
         let candidate = id.to_owned();
-        tokio::task::spawn_blocking(move || {
+        let handle = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             let options = Options {
                 candidate: &candidate,
@@ -326,18 +348,19 @@ impl DaemonState {
                     if let Err(error) = record.store(state.paths(), environment.as_deref()) {
                         tracing::warn!(%error, "the evaluation's evidence was not stored");
                     }
+                    Ok(record)
                 }
-                Err(stopped) => tracing::warn!(
-                    why = %stopped.why,
-                    tokens = stopped.tokens,
-                    "the evaluation stopped"
-                ),
+                Err(stopped) => {
+                    tracing::warn!(
+                        why = %stopped.why,
+                        tokens = stopped.tokens,
+                        "the evaluation stopped"
+                    );
+                    Err(format!("the evaluation stopped: {}", stopped.why))
+                }
             }
         });
-        Ok(HarnessEvaluateResult {
-            started: true,
-            message: Some("the evaluation is running; its evidence appears when it ends".into()),
-        })
+        Ok((handle, stop))
     }
 
     /// Stops the running evaluation of the candidate `id`.

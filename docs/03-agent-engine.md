@@ -2572,7 +2572,7 @@ the default model: asks are denied, a write case runs only in a throwaway sandbo
 registered, so no other session runs the candidate. A proposed tool is refused, since it adds an
 effect. A suite's judge is a second session without a harness that must answer exactly `PASS`.
 The model client takes no seed, so the second run is a fresh sample. A run that stops early is
-only logged and leaves no evidence. `meta.evaluate` is not served.
+only logged and leaves no evidence; `meta.evaluate` is told why it stopped.
 
 ## Running evals through the harness (implemented)
 
@@ -2952,4 +2952,9 @@ the user to decide. Suites with write tasks are refused without a throwaway sand
 text goes to a hosted model only when the suite says `hosted = true`, and an evaluation stops on
 cancellation or at `eval.token_ceiling`. A session nobody attends may propose and evaluate only.
 
-**Not yet served:** `meta.evaluate`. Only the user starts an evaluation in this version.
+**`meta.evaluate(candidate)`** lets the root agent's selected harness evaluate a candidate that
+its own session proposed, named by that handle; subagents' harnesses and harnesses the model wrote
+cannot, nor can an evaluation's own sessions. It runs the same evaluation as the user's request, so
+one runs at a time and `eval.token_ceiling` bounds it, and a cancelled turn stops it. The program
+gets only the held-out totals, `improved`, the tokens and the time, once per candidate and session.
+Unattended sessions may evaluate.
