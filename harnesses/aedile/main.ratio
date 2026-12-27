@@ -65,6 +65,25 @@ tune(evolvable) CHECK_OUTPUT_CAP: Int in 1000..=32000 = 8000
 /// Characters of a proposed lesson's body.
 tune(evolvable) LESSON_CAP: Int in 500..=4000 = 2000
 
+/// The verify step's shape (HL-PILOT/2). The result is findings for the report, and empty text
+/// means none. A replacement is chosen by the user after an evaluation; it can only add findings
+/// or lower `ok`, never raise it, since the brief's own `Check:` command still decides first.
+protocol Verifier { harness verify(input: Untrusted<Str>) -> Untrusted<Str> }
+
+/// The default: no findings and no model call.
+harness std_verify(input: Untrusted<Str>) -> Untrusted<Str> { "" }
+
+slot verify: protocol Verifier = std_verify
+
+/// The check line with the verifier's findings after it, marked as not being a check result.
+pub fn with_findings(check: Untrusted<Str>, findings: Untrusted<Str>) -> Untrusted<Str> {
+  if text.is_empty(text.trim(findings)) {
+    return check
+  }
+  let note = "Verifier findings (a review, not a check result): {findings}"
+  if text.is_empty(check) { note } else { "{check}\n{note}" }
+}
+
 pub enum Craft { general, code }
 
 /// The craft, from the brief: a brief that names a test command, a test, or source files is code.
@@ -292,8 +311,12 @@ pub harness task(task: TaskInput) -> Report
     r = restate(current)
     ask_up(r)
   }
-  let ok = verified and not r.stopped_at_limit and report_complete(r.text)
-  let line = check_line(command, stood, round, craft is code)
+  // Outside every gate: a tuned value may not reach one that calls a harness.
+  let stated = check_line(command, stood, round, craft is code)
+  let findings = verify("Task:\n{brief}\n\n{stated}\n\nReport:\n{r.text}")
+  let clean = text.is_empty(text.trim(findings))
+  let ok = verified and clean and not r.stopped_at_limit and report_complete(r.text)
+  let line = with_findings(stated, text.truncate(findings, CHECK_OUTPUT_CAP))
   // Last, so reflecting can take nothing from the report.
   if let c = command {
     if verified and round > 0 {
@@ -353,6 +376,12 @@ test "a code brief with no check is not verified, a general one has no check lin
 test "a verified report is ready and an unverified one at the step limit is partial" {
   assert(text.starts_with(finished(true, "", "Done: x\nVerified: y\nNot done: nothing", false), "Status: ready\nDone: x"), "ready")
   assert(text.contains(finished(false, "Harness check: c", "Done: x", true), "Status: partial\nDone: x\nNot done: stopped at the step limit.\nHarness check: c"), "partial, and says what was not done")
+}
+
+test "verifier findings are added after the check line and marked" {
+  assert(with_findings("Harness check: passed.", "") == "Harness check: passed.", "none, nothing added")
+  assert(text.starts_with(with_findings("Harness check: passed.", "a fault"), "Harness check: passed.\nVerifier findings"), "after the check")
+  assert(text.starts_with(with_findings("", "a fault"), "Verifier findings"), "alone")
 }
 
 test "a passing first check ends the run, with no fix round and no candidate" {

@@ -2229,6 +2229,7 @@ impl DaemonState {
                 // `harness.offered` as the session has them, the user's own harness settings.
                 subagent_harnesses: Some(Arc::new(crate::harnesses::SubagentRegistry {
                     config_dir: self.paths.config_dir().to_path_buf(),
+                    paths: self.paths.clone(),
                     enabled: settings.ratio.enabled,
                     offered: settings.harness.offered.clone(),
                     settings: self.settings().harness.settings.clone(),

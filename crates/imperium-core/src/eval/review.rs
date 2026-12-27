@@ -75,6 +75,28 @@ pub(crate) fn stored(
     Ok((proposal, record))
 }
 
+/// Stores one candidate for each shipped `Verifier` variant of `user:aedile`, so the user can
+/// evaluate and select one (HL-PILOT/2). A stored one is left as it is. Storing selects nothing.
+/// A package that does not compile offers none.
+pub(crate) fn offer_verifiers(paths: &Paths, environment_id: Option<&str>) {
+    let targets = crate::harnesses::UserCandidates(paths.config_dir().to_path_buf());
+    let Ok(records) = imperium_engine::ratio::verifier_records(&targets) else {
+        return;
+    };
+    let disk = disk(paths, environment_id);
+    let held: Vec<_> = proposals(&disk)
+        .into_iter()
+        .filter(|(_, p)| p.tool == imperium_engine::ratio::VERIFIER_TOOL)
+        .map(|(_, p)| (p.inputs, p.base_closure))
+        .collect();
+    for record in records {
+        if !held.contains(&(record.inputs.clone(), record.base_closure.clone())) {
+            // A full store keeps what it has.
+            let _ = disk.put(record);
+        }
+    }
+}
+
 /// The candidates of an environment, or of the sessions in none.
 #[must_use]
 pub fn candidates(paths: &Paths, environment_id: Option<&str>) -> Vec<HarnessCandidate> {

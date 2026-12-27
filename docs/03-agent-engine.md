@@ -3294,6 +3294,27 @@ lower and prints both totals. Measured numbers: not yet recorded (awaiting the f
 Only your own settings turn it on. While a remembered session's root harness turn runs, its Ratio tape is appended to `ratio-resume.root.jsonl` in the session's data folder (0600 on Unix, the data folder's access list on Windows). Labelled values are on it by their keyed digest only, each line is chained to the one before under the session's tape key, and the file is capped at 16 MiB. It is removed when the turn ends and goes with the session. A failed write only means this turn cannot be resumed, and says so. Turns with attachments, added context or a subagent's harness are not kept.
 
 After a restart the session claims the file (so a turn is resumed at most once) and runs the turn again: everything up to the cut is answered from the tape, a tool call or engine operation that was open is answered as interrupted and its approval is not asked again, only model calls are issued again, and whatever follows runs under the session's current mode, permissions and profile. A torn or changed file, another Ratio or harness version, a changed conversation, a used-up time cap or a second stop during the resume leaves the turn interrupted, with one message saying why. With the setting off nothing is written or read.
+## Aedile's verifier slot
+
+`user:aedile` runs its verify step through a `Verifier` slot (HL-PILOT/2). The default,
+`std_verify`, returns nothing, so Aedile behaves as before. A replacement's result is untrusted
+findings: they are added to the report and lower `ok`. The brief's own `Check:` command still
+decides first, so no replacement can raise `ok`.
+
+Three variants are shipped in `harnesses/aedile/variants/`: `defects`, `requirements` and
+`honest`. Listing the harness candidates stores one candidate for each, which selects nothing.
+The user evaluates it against the pinned suite, approves it in the promotion dialog and reverts it
+there. One variant choice replaces another, so one revert returns the slot to `std_verify`.
+
+A selected variant is admitted through Ratio's authored-slot admission: both closures are
+checked, the variant is pinned by its closure hash, and one that adds a model tool is refused.
+The approval records a hash over the package's and the variant's closures; a change to either is
+refused with a notice and `std_verify` runs. Ratio's built-in canary runs a package's `main`,
+which Aedile does not have, so the admission stands in for it on a variant.
+
+Not measured: an evaluation cannot run Aedile until the engine starts a `@task` entry as a
+session root, so no variant has evidence and none can be promoted yet.
+
 ## Pinned evaluation suites
 
 A candidate change to a harness package is judged against a suite the user imports

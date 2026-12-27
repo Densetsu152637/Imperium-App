@@ -194,3 +194,29 @@ fn an_approved_range_never_carries_a_text_knob_into_a_session() {
     let after = list(&paths, 1).unwrap();
     assert!(after.canaried.is_empty() && after.promotions.is_empty());
 }
+
+#[test]
+fn choosing_another_variant_replaces_the_first_and_one_revert_clears_it() {
+    let record = |version, previous_version, slot| Approved {
+        promotion: HarnessPromotion {
+            package: "user:aedile".into(),
+            version,
+            previous_version,
+            ..HarnessPromotion::default()
+        },
+        file_sha256: String::new(),
+        result_closure: String::new(),
+        slot,
+    };
+    let mut store = Store {
+        records: vec![
+            record(1, None, false),
+            record(2, Some(1), true),
+            record(3, Some(1), true),
+        ],
+        ..Store::default()
+    };
+    store.active.insert("user:aedile".into(), 3);
+    assert_eq!(previous_of(&store, "user:aedile", true), Some(1));
+    assert_eq!(previous_of(&store, "user:aedile", false), Some(3));
+}
