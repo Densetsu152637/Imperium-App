@@ -2151,13 +2151,18 @@ async fn a_review_with_loading_on_records_through_the_proxy_and_is_refused_the_r
     // The list the review turn was sent is the list of the agent's ordinary turns.
     let session = fixture.daemon.project_agents().agent(&agent.id).unwrap();
     session.send("hello there".into()).unwrap();
-    until("the agent to answer an ordinary message", || {
-        fixture.log.lock().unwrap().iter().any(|body| {
-            body["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .is_some_and(|last| content(last) == "hello there")
+    // The finished review's line reaches the agent as a harness notice after the user's words.
+    let said = |body: &Value| {
+        body["messages"].as_array().is_some_and(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| !content(message).starts_with("<background-notice>"))
+                .is_some_and(|message| content(message) == "hello there")
         })
+    };
+    until("the agent to answer an ordinary message", || {
+        fixture.log.lock().unwrap().iter().any(said)
     })
     .await;
     let log = fixture.log.lock().unwrap().clone();
@@ -2174,7 +2179,13 @@ async fn a_review_with_loading_on_records_through_the_proxy_and_is_refused_the_r
     };
     let (review_names, review_list) =
         first_of(&|text| text.starts_with("Initiative review for the environment"));
-    let (_, ordinary_list) = first_of(&|text| text == "hello there");
+    let ordinary = log.iter().find(|body| said(body)).unwrap();
+    let last = ordinary["messages"].as_array().unwrap().last().unwrap();
+    assert!(
+        content(last).contains("Your initiative review recorded 1 suggestion(s)"),
+        "{last}"
+    );
+    let (_, ordinary_list) = offered(ordinary);
     assert_eq!(review_list, ordinary_list);
     assert!(
         review_names.iter().any(|name| name == "tool_search")

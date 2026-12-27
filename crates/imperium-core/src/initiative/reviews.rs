@@ -29,6 +29,15 @@ impl InitiativeBook {
             .insert(id.to_string());
     }
 
+    /// The agent whose review is running in session `id`.
+    pub(crate) fn reviewing_in(&self, id: &str) -> Option<String> {
+        lock(&self.inner.live)
+            .reviews
+            .iter()
+            .find(|(_, review)| review.session_id == id)
+            .map(|(agent_id, _)| agent_id.clone())
+    }
+
     /// Whether the session ran, or runs, a review.
     pub(crate) fn is_review_session(&self, id: &str) -> bool {
         lock(&self.inner.live).review_sessions.contains(id)

@@ -93,7 +93,11 @@ async fn a_session_uses_every_folder_of_its_environment_and_nothing_else() {
         "{results:?}"
     );
 
-    // After a restart the session continues in its environment.
+    // After a restart the session continues in its environment. The old daemon's process is
+    // gone: its journals are released, as its end would.
+    for session in state.sessions() {
+        session.release_journal();
+    }
     drop(events);
     drop(session);
     drop(connection);

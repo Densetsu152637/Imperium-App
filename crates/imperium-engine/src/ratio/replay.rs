@@ -66,6 +66,8 @@ pub(super) enum Taped {
     /// A turn a restart cut off: the tape answers up to the cut (writing what it answered to
     /// the host's conversations), and the turn goes on live.
     Resumed(Arc<Replayer>),
+    /// A workflow run continued from its journal, which goes on recording it.
+    Continued(Arc<Replayer>),
 }
 
 impl Taped {
@@ -91,7 +93,10 @@ impl Taped {
                     Arc::clone(guard),
                     host.secrecy.is_some(),
                 )?;
-                return Ok(Taped::Record(Arc::new(tape), "record"));
+                return Ok(match journal.resume_after {
+                    Some(_) => Taped::Continued(Replayer::continued(host, tape)),
+                    None => Taped::Record(Arc::new(tape), "record"),
+                });
             }
             TapeMode::Replay { tape, key } => {
                 return Replayer::new(host, tape, *key, false, None).map(Taped::Replay);
@@ -164,6 +169,7 @@ impl Taped {
         live.watch_asked();
         let (entries, redacted) = counted(&claimed.tape);
         Ok(Taped::Resumed(Arc::new(Replayer {
+            durable: false,
             interrupted: tape.open_calls(),
             tape: Arc::new(tape),
             live: Arc::clone(live),
@@ -178,7 +184,7 @@ impl Taped {
     pub(super) fn host(&self) -> Arc<dyn Host> {
         match self {
             Taped::Record(tape, _) => Arc::clone(tape) as Arc<dyn Host>,
-            Taped::Replay(replayer) | Taped::Resumed(replayer) => {
+            Taped::Replay(replayer) | Taped::Resumed(replayer) | Taped::Continued(replayer) => {
                 Arc::clone(replayer) as Arc<dyn Host>
             }
         }
@@ -189,24 +195,17 @@ impl Taped {
             Taped::Record(tape, _) => Arc::clone(tape) as Arc<dyn Tape>,
             Taped::Replay(replayer) => Arc::clone(replayer) as Arc<dyn Tape>,
             // Ratio's own tape carries the resume; the wrapper only follows its answers.
-            Taped::Resumed(replayer) => Arc::clone(&replayer.tape) as Arc<dyn Tape>,
+            Taped::Resumed(replayer) | Taped::Continued(replayer) => {
+                Arc::clone(&replayer.tape) as Arc<dyn Tape>
+            }
         }
     }
 
     /// The tape written (a recording's only), and what the turn did with it.
     pub(super) fn finish(&self) -> (Option<String>, TapeReport) {
         match self {
-            Taped::Record(tape, mode) => {
-                let text = tape.tape();
-                let (entries, redacted) = counted(&text);
-                let report = TapeReport {
-                    mode,
-                    entries,
-                    redacted,
-                    ..TapeReport::default()
-                };
-                (Some(text), report)
-            }
+            Taped::Record(tape, mode) => recorded(tape, mode),
+            Taped::Continued(replayer) => recorded(&replayer.tape, "record"),
             Taped::Replay(replayer) | Taped::Resumed(replayer) => (None, replayer.report()),
         }
     }
@@ -223,6 +222,9 @@ struct Seen {
 
 /// The host and tape of a replayed turn: see the module documentation.
 pub(super) struct Replayer {
+    /// The tape is a journal on disk: every live call goes through it, so that the run can be
+    /// continued again.
+    durable: bool,
     tape: Arc<TapeHost>,
     live: Arc<RatioHost>,
     lenient: bool,
@@ -237,6 +239,23 @@ pub(super) struct Replayer {
 }
 
 impl Replayer {
+    /// A journal's tape going on: what it answers is applied to the conversations of `live`
+    /// too, which a live call reads and which are otherwise empty in a fresh turn.
+    fn continued(live: &Arc<RatioHost>, tape: TapeHost) -> Arc<Replayer> {
+        live.watch_asked();
+        Arc::new(Replayer {
+            durable: true,
+            tape: Arc::new(tape),
+            live: Arc::clone(live),
+            lenient: true,
+            entries: 0,
+            redacted: 0,
+            seen: Mutex::default(),
+            cards: None,
+            interrupted: Vec::new(),
+        })
+    }
+
     fn new(
         live: &Arc<RatioHost>,
         tape: &str,
@@ -268,6 +287,7 @@ impl Replayer {
             redacted,
             seen: Mutex::default(),
             cards,
+            durable: false,
             interrupted: Vec::new(),
         }))
     }
@@ -309,6 +329,19 @@ impl Replayer {
             self.live.convs.depart(conv);
         }
     }
+}
+
+/// A recording's tape and report.
+fn recorded(tape: &TapeHost, mode: &'static str) -> (Option<String>, TapeReport) {
+    let text = tape.tape();
+    let (entries, redacted) = counted(&text);
+    let report = TapeReport {
+        mode,
+        entries,
+        redacted,
+        ..TapeReport::default()
+    };
+    (Some(text), report)
 }
 
 /// The operations that make a conversation and answer its handle.
@@ -492,7 +525,7 @@ impl Host for Replayer {
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         let key = cx.key.to_string();
         let id = conv.0 as i64;
-        if self.lenient && self.live.convs.departed(id) {
+        if self.lenient && !self.durable && self.live.convs.departed(id) {
             let answer = Host::chat(Arc::clone(&self.live), frame, cx, conv, req);
             self.note(&key);
             return answer;
