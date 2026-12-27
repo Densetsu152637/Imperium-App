@@ -13,7 +13,7 @@ import { type FormEvent, type KeyboardEvent, type MouseEvent, useCallback, useEf
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { BrowserAction } from "@imperium/protocol";
 
-import { EmptyState, Notice } from "@imperium/ui";
+import { EmptyState, Notice, useConfirm } from "@imperium/ui";
 import { IconButton } from "../components/IconButton";
 import { type TabItem, Tabs, tabPanelProps } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
@@ -70,6 +70,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   }, []);
   const typing = useRef({ text: "", timer: 0 });
   const image = useRef<HTMLImageElement | null>(null);
+  const [confirmDialog, confirm] = useConfirm();
   const tabsBase = useId();
 
   const act = useCallback(
@@ -237,8 +238,20 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
   }));
   const shownInfo = tabs.find((tab) => tab.id === shown);
 
+  const page = view ? (
+    <img
+      ref={image}
+      className={driving ? "driving" : undefined}
+      src={`data:image/jpeg;base64,${picture}`}
+      alt={`Screenshot of ${view.title || view.url}`}
+      onClick={driving ? click : canControl ? takeOverByClick : undefined}
+      draggable={false}
+    />
+  ) : null;
+
   return (
     <div className="browser">
+      {confirmDialog}
       <div className="browser-bar">
         {driving ? (
           <>
@@ -293,8 +306,9 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
             <button
               className="ghost small"
               onClick={() => {
-                if (!window.confirm("Delete all saved browser sign-ins and site data?")) return;
-                void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
+                void confirm({ title: "Clear browsing data", body: "Delete all saved browser sign-ins and site data?", confirmLabel: "Delete", tone: "danger" }).then((yes) => {
+                  if (yes) void clearBrowsingData(appInvoke).then(() => setCookies(null), (failure) => setError(message(failure)));
+                });
               }}
             >
               Clear browsing data
@@ -337,15 +351,7 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
             <strong>{view.title || "Untitled"}</strong> <span className="muted">{view.url}</span>
           </figcaption>
           <div className="browser-page" tabIndex={driving ? 0 : -1} onKeyDown={driving ? press : undefined}>
-            <img
-              ref={image}
-              className={driving ? "driving" : undefined}
-              src={`data:image/jpeg;base64,${picture}`}
-              alt={`Screenshot of ${view.title || view.url}`}
-              onClick={driving ? click : canControl ? takeOverByClick : undefined}
-              title={!driving && canControl ? "Click to take over" : undefined}
-              draggable={false}
-            />
+            {page && !driving && canControl ? <Tooltip text="Click to take over">{page}</Tooltip> : page}
           </div>
         </figure>
       ) : (

@@ -732,5 +732,5 @@ for (const theme of LOOKS) {
 
 test("the --diag-* colours are aliases of colours guarded above", () => {
   const found = [...css.matchAll(/--diag-[a-z]+:\s*var\((--[a-z-]+)/g)].map((match) => match[1]);
-  assert.deepEqual(found, ["--danger", "--warn", "--accent-ink", "--text-muted"]);
+  assert.deepEqual(found, ["--danger", "--warn", "--accent-text", "--text-muted"]);
 });

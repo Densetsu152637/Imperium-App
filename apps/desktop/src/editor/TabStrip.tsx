@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Notice } from "@imperium/ui";
 
+import { Tooltip } from "../components/Tooltip.tsx";
 import { visibleName } from "../files/content.ts";
 import type { FilesModel } from "../files/useFiles.ts";
 import { bufferKey, dirtyFiles, dropBuffer, getBuffer, isDirty } from "./buffers.ts";
@@ -12,6 +13,8 @@ import { setSessionTabs, useEditorDoc } from "./tabStore.ts";
 import { sameTab, withoutTab, withTab, type Tab } from "./tabs.ts";
 
 type Question = { kind: "close"; tab: Tab } | { kind: "leave"; then: () => void };
+
+const nameOf = (tab: Tab) => visibleName(tab.path.split("/").pop() ?? tab.path);
 
 export function TabStrip({ model }: { model: FilesModel }) {
   const sessionId = model.sessionId ?? "";
@@ -108,22 +111,33 @@ export function TabStrip({ model }: { model: FilesModel }) {
 
   return (
     <div className="files-tabs">
-      <div ref={list} role="tablist" aria-label="Open files" onKeyDown={onKeyDown}>
-        {tabs.map((tab) => {
-          const name = visibleName(tab.path.split("/").pop() ?? tab.path);
-          return (
-            <span key={`${tab.root}:${tab.path}`} className="files-tab">
-              <button type="button" role="tab" aria-selected={isActive(tab)} tabIndex={isActive(tab) ? 0 : -1} title={visibleName(tab.path)} onClick={() => open(tab.root, tab.path)}>
-                {name}
-                {dirty(tab) && <span aria-label="unsaved"> ●</span>}
-              </button>
-              <button type="button" className="small" aria-label={`Close ${name}`} onClick={() => (dirty(tab) ? setQuestion({ kind: "close", tab }) : close(tab))}>
-                ×
-              </button>
-            </span>
-          );
-        })}
-      </div>
+      {tabs.length > 0 && (
+        // The tab list holds tabs only (ARIA); each close button follows its tab by CSS order.
+        <div className="files-tablist">
+          <div ref={list} role="tablist" aria-label="Open files" onKeyDown={onKeyDown}>
+            {tabs.map((tab, index) => (
+              <Tooltip key={`${tab.root}:${tab.path}`} text={visibleName(tab.path)}>
+                <button type="button" role="tab" style={{ order: 2 * index }} aria-selected={isActive(tab)} tabIndex={isActive(tab) ? 0 : -1} onClick={() => open(tab.root, tab.path)}>
+                  {nameOf(tab)}
+                  {dirty(tab) && <span aria-label="unsaved"> ●</span>}
+                </button>
+              </Tooltip>
+            ))}
+          </div>
+          {tabs.map((tab, index) => (
+            <button
+              key={`${tab.root}:${tab.path}`}
+              type="button"
+              className="small"
+              style={{ order: 2 * index + 1 }}
+              aria-label={`Close ${nameOf(tab)}`}
+              onClick={() => (dirty(tab) ? setQuestion({ kind: "close", tab }) : close(tab))}
+            >
+              ×
+            </button>
+          ))}
+        </div>
+      )}
       {!model.onServer &&
         (naming === null ? (
           <button type="button" className="small" onClick={() => setNaming("")}>

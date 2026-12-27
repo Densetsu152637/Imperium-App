@@ -6,6 +6,7 @@ import type { DaemonClient } from "@imperium/client";
 import type { RuntimeWhisperResult } from "@imperium/protocol";
 import { Badge, Notice } from "@imperium/ui";
 
+import { DetailTip } from "../../components/DetailTip";
 import { callGated } from "../../daemon/userCall";
 import { SpeechInstallCard } from "../../sessions/SpeechInstallCard";
 import { installSize, type NeedsInstall } from "../../sessions/speechInstall";
@@ -56,7 +57,9 @@ export function SpeechCard({ client }: { client: DaemonClient }) {
       <ul>
         {(status.models ?? []).map((row) => (
           <li key={row.id}>
-            {row.id} <code title={row.sha256}>{row.sha256.slice(0, 12)}</code>{" "}
+            {row.id} <DetailTip details={[row.sha256]}>
+              <code>{row.sha256.slice(0, 12)}</code>
+            </DetailTip>{" "}
             {row.installed ? (
               <Badge>Installed</Badge>
             ) : (

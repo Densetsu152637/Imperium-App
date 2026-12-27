@@ -422,6 +422,17 @@ export class FakeDaemon {
     this.on("approvals.list", (): ApprovalListResult => ({ approvals: [] }));
     // The header asks; the other pool calls stay unanswered, as from a daemon without the pool.
     this.on("pool.worker.status", () => ({ enabled: false, addresses: [], paused: false, on_battery: false }));
+    // Read at start by the app: nothing away, no notices, no workers, no scoped tasks.
+    this.on("notices.list", () => ({ notices: [] }));
+    this.on("remote.status", () => ({ on: false }));
+    this.on("voice.status", () => ({ language: "auto", model: "base", english_only: false, partials: false }));
+    this.on("handover.status", () => ({ state: "none", unreturned: [] }));
+    // The daemon refuses this for a session nothing came back to.
+    this.on("handover.decide", () => {
+      throw new RpcFailure(INVALID_PARAMS, "nothing came back to this session");
+    });
+    this.on("scope.list", () => ({ scopes: [], pins: [] }));
+    this.on("pool.status", () => ({ workers: [] }));
     this.on(
       "budgets.get",
       (): BudgetsResult => ({

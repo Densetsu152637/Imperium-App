@@ -206,7 +206,7 @@
 
 .files-viewer .sem.sem-rule,
 .files-viewer .sem.sem-rule span {
-  color: var(--syntax-token);
+  color: var(--syntax-token, var(--text));
 }
 
 /* The editor's notices, view and status line, in the open file's column. */
@@ -228,13 +228,16 @@
 
 /* The editor's tabs. */
 .files-tabs,
-.files-tabs [role="tablist"],
-.files-tab,
+.files-tablist,
 .files-tabs form {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+}
+
+.files-tabs [role="tablist"] {
+  display: contents;
 }
 
 .files-tabs [role="tab"][aria-selected="true"] {
@@ -253,7 +256,7 @@
   position: absolute;
   bottom: 0.5rem;
   left: 0.5rem;
-  z-index: 20;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   max-height: 60%;
@@ -262,7 +265,7 @@
   padding: 0.25rem;
   background: Canvas;
   border: 1px solid GrayText;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 .files-quickfix button {
   text-align: left;

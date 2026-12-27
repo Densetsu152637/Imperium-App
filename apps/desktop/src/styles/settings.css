@@ -556,7 +556,7 @@
 }
 
 .permissions-tabs [aria-selected="true"] {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .permission-lists {
@@ -593,13 +593,13 @@
 
 .settings-part-title {
   margin: var(--sp-3) 0 0;
-  font-size: var(--fs-lg, var(--fs-md));
+  font-size: var(--fs-lg);
   font-weight: var(--fw-semibold);
   line-height: var(--lh-tight);
 }
 
 .settings-default {
   font-size: var(--fs-xs);
-  font-weight: normal;
-  opacity: 0.7;
+  font-weight: var(--fw-regular);
+  opacity: var(--opacity-rest);
 }

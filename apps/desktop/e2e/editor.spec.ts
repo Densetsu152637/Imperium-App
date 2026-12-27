@@ -157,7 +157,7 @@ test("tabs come back after a reload without text; an imported theme recolours an
   await typeAtEnd(page, notes.code, "SENTINEL");
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Editor", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await settings.getByLabel("Import a VS Code theme").setInputFiles({ name: "mine.json", mimeType: "application/json", buffer: Buffer.from(THEME) });
   await expect(settings.getByRole("combobox", { name: "Editor theme" })).toHaveValue("Mine");
   await page.keyboard.press("Escape");
@@ -178,7 +178,7 @@ test("auto save waits at a secret file; Keep mine asks first; a deleted file is 
   const env = await open(page, ".env");
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Editor", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await settings.getByLabel("Auto save").check();
   await page.keyboard.press("Escape");
   await typeAtEnd(page, env.code, "A");

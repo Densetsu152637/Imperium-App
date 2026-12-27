@@ -20,5 +20,5 @@ test("every section id and every daemon setting's pane is on exactly one page", 
 test("a section that is not available is left out, and so is a page with none", () => {
   const pages = settingsPages((part) => part !== "servers" && !part.startsWith("config:web") && part !== "config:github");
   assert.ok(!pages.some((page) => page.label === "Web and GitHub"));
-  assert.deepEqual(pages.find((page) => page.label === "Phone, servers and API")?.parts, ["config:phone", "api"]);
+  assert.deepEqual(pages.find((page) => page.label === "Phone, servers and API")?.parts, ["config:phone", "remote", "api", "cloud", "team", "pool"]);
 });

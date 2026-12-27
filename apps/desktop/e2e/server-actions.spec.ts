@@ -118,7 +118,7 @@ test("a change an agent made to a server's config is undone there", async ({ pag
   daemon.on("config.undo", () => ({ change, message: "The card of tiny is as it was." }));
   await openOnServer(page, daemon, native);
   const settings = await openServers(page);
-  await settings.getByRole("button", { name: "Changes by agents" }).click();
+  await settings.getByRole("button", { name: "Data and changes" }).click();
   await settings.getByRole("button", { name: "Undo" }).click();
   await expect(settings.getByText("The card of tiny is as it was.")).toBeVisible();
   expect(relayed(native, "config.undo")).toEqual([{ id: 4 }]);

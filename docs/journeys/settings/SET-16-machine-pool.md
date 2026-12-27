@@ -7,7 +7,7 @@ Automated: `apps/desktop/e2e/pool.spec.ts` (scripted daemon).
 
 Steps
 | # | Intent | Action | Expected visible result |
-| 1 | Open | Settings -> Machine pool | "No paired computers."; Worker mode off |
+| 1 | Open | Settings -> Phone, servers and API, heading "Machine pool" | "No paired computers."; Worker mode off |
 | 2 | Offer this computer | "Show pairing code" | One-time code, expiry, addresses, this computer's name and fingerprint |
 | 3 | Use the code on the other computer | Type it in "Pairing code from the other computer", "Pair" | Both computers show both fingerprints; compare them |
 | 4 | Pair back | Repeat 2 and 3 with the roles swapped | The computer is listed with both directions |

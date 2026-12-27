@@ -82,9 +82,10 @@ export function RecentlyBlocked({ client, saveOn }: { client: DaemonClient; save
               {block.tool} {block.arguments}
             </code>
             <span>{block.reason}</span>
-            <button onClick={() => void approve(block)} disabled={!block.complete || !canApprove(approvals, block)} title={block.complete ? undefined : "Too long or redacted to show whole, so it cannot be approved"}>
+            <button onClick={() => void approve(block)} disabled={!block.complete || !canApprove(approvals, block)}>
               {approvalLabel(approvals[block.id])}
             </button>
+            {!block.complete && <span className="muted">Too long or redacted to show whole, so it cannot be approved</span>}
           </li>
         ))}
       </ul>

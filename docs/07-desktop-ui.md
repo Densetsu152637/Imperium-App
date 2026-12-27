@@ -1825,7 +1825,8 @@ to it (`SETTINGS_PAGES` in `src/settings/sections.ts`):
   Keyboard, Media and voice.
 - **Agents:** Agents and workflow, Personality, Models, Knowledge and memory, Permissions and
   budgets (with Isolation).
-- **Connections:** Connectors, Web and GitHub, Phone, servers and API.
+- **Connections:** Connectors, Web and GitHub, Phone, servers and API (with Away from home,
+  Imperium Cloud, Team and Machine pool).
 - **System:** Daemon, Sessions and worktrees, Data and changes (with Changes by agents), Updates
   and about.
 
