@@ -17,9 +17,10 @@ use std::path::{Path, PathBuf};
 use imperium_api::RuleAction;
 use imperium_policy::permissions::Target;
 use imperium_protocol::methods::{
-    ReviewAction, ReviewFile, ReviewHunk, SessionReviewCommitParams, SessionReviewCommitResult,
-    SessionReviewHunkParams, SessionReviewHunkResult, SessionReviewParams,
-    SessionReviewPullRequestParams, SessionReviewPullRequestResult, SessionReviewResult,
+    PrEvidence, ReviewAction, ReviewFile, ReviewHunk, SessionReviewCommitParams,
+    SessionReviewCommitResult, SessionReviewHunkParams, SessionReviewHunkResult,
+    SessionReviewParams, SessionReviewPullRequestParams, SessionReviewPullRequestResult,
+    SessionReviewResult,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1046,6 +1047,31 @@ fn gh_command(
     command
 }
 
+/// The pull request's body: the user's text with the evidence after it, keys masked. Evidence text
+/// goes in fenced blocks whose fence is longer than any run of backticks inside, so it cannot break
+/// out of the markdown or mention anyone. Evidence files (screenshots) are never attached.
+fn pull_request_body(body: &str, evidence: &[PrEvidence]) -> String {
+    let mut out = body.to_string();
+    if !evidence.is_empty() {
+        out.push_str("\n\n## Evidence\n");
+        for item in evidence {
+            let mut text = format!("[{}] {}", item.kind, item.title.replace(['\r', '\n'], " "));
+            if let Some(detail) = &item.detail {
+                text.push('\n');
+                text.push_str(detail);
+            }
+            let longest = text
+                .split(|c| c != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or_default();
+            let fence = "`".repeat(longest.max(2) + 1);
+            out.push_str(&format!("\n{fence}text\n{text}\n{fence}\n"));
+        }
+    }
+    imperium_api::secrets::mask_keys(&out).into_owned()
+}
+
 /// `session.review_pull_request`: pushes the repository's current branch and opens a pull
 /// request with `gh`. Without `gh`, it returns the commands to run instead.
 ///
@@ -1085,7 +1111,8 @@ pub(crate) fn pull_request(
     let records = crate::checkpoints::records_dir(state.data_dir(), &params.session_id);
     std::fs::create_dir_all(&records).map_err(|error| error.to_string())?;
     let body_file = records.join("pull-request-body.md");
-    std::fs::write(&body_file, &params.body).map_err(|error| error.to_string())?;
+    let body = pull_request_body(&params.body, &params.evidence);
+    std::fs::write(&body_file, &body).map_err(|error| error.to_string())?;
     let shown = shown_commands(
         Shell::here(),
         &branch,
@@ -1118,7 +1145,7 @@ pub(crate) fn pull_request(
     let no_hooks = records.join("no-hooks");
     std::fs::create_dir_all(&no_hooks).map_err(|error| error.to_string())?;
     let mut gh = gh_command(&gh, &top, &branch, params.title.trim(), base, &no_hooks);
-    let out = run_with_input(&mut gh, params.body.clone().into_bytes())
+    let out = run_with_input(&mut gh, body.into_bytes())
         .map_err(|error| error.replacen("git ", "gh ", 1))?;
     let url = String::from_utf8_lossy(&out)
         .lines()
@@ -1471,5 +1498,26 @@ mod tests {
             .filter(|line| line.starts_with(" shared line"))
             .count();
         assert_eq!(shared, 6, "only the context lines around the block");
+    }
+}
+
+#[cfg(test)]
+mod evidence_body_tests {
+    use super::*;
+
+    #[test]
+    fn evidence_stays_fenced_and_files_are_not_attached() {
+        let item = PrEvidence {
+            kind: "command".into(),
+            title: "make\n@someone".into(),
+            detail: Some("``` @everyone".into()),
+            path: Some("shot.jpg".into()),
+        };
+        let body = pull_request_body("Summary", &[item]);
+        assert!(body.starts_with("Summary\n\n## Evidence\n\n````text\n"));
+        assert!(body.ends_with("\n````\n"));
+        assert!(body.contains("make @someone"));
+        assert!(!body.contains("shot.jpg"));
+        assert_eq!(pull_request_body("Summary", &[]), "Summary");
     }
 }
