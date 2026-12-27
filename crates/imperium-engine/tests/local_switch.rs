@@ -337,18 +337,14 @@ async fn nothing_new_reaches_a_running_hosted_subagent_after_the_switch() {
     while lab.subagent_requests().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    lab.switch_to_local().await;
+    let refused = lab
+        .session
+        .set_model(model("llamacpp:qwen", &lab.url, true))
+        .await
+        .expect_err("a hosted subagent is running");
+    assert!(refused.to_string().contains("t1"), "{refused}");
 
-    let (ok, told, notices) = lab
-        .call("queue_agent", json!({"agent_id": "t1", "text": "one more"}))
-        .await;
-    assert!(!ok && told.contains("was not sent"), "{told}");
-    assert!(
-        notices.iter().any(|n| n.contains("still running")),
-        "{notices:?}"
-    );
-
-    // Its unsure report is not retried on the stronger hosted model.
+    // Once it has finished the switch goes through.
     lab.hold.send(false).unwrap();
     lab.call("await_tasks", json!({})).await;
     assert_eq!(lab.subagent_requests(), ["big"]);
@@ -386,27 +382,34 @@ async fn exercise_chunk_continuation(rule: RoutingRule, chosen: bool, reduce: bo
     let lab = lab_with_rule(rule).await;
     lab.hold.send(true).unwrap();
     lab.delegate_chunks(reduce).await;
-    lab.switch_to_local().await;
-
-    let running_id = if reduce { "t2" } else { "t1" };
-    let (ok, told, _) = lab
-        .call(
-            "queue_agent",
-            json!({"agent_id": running_id, "text": "one more"}),
-        )
-        .await;
-    assert_eq!(ok, chosen, "{told}");
-    if !chosen {
-        assert!(told.contains("was not sent"), "{told}");
+    if chosen {
+        lab.switch_to_local().await;
+        let running_id = if reduce { "t2" } else { "t1" };
+        let (ok, told, _) = lab
+            .call(
+                "queue_agent",
+                json!({"agent_id": running_id, "text": "one more"}),
+            )
+            .await;
+        assert!(ok, "{told}");
+    } else {
+        // A hosted worker nobody chose is in the way of the switch while it runs.
+        let refused = lab
+            .session
+            .set_model(model("llamacpp:qwen", &lab.url, true))
+            .await;
+        assert!(refused.is_err());
     }
 
     lab.hold.send(false).unwrap();
     let (ok, told, _) = lab.call("await_tasks", json!({})).await;
     assert!(ok, "{told}");
-    assert_eq!(
-        lab.subagent_requests(),
-        vec!["strong"; 1 + usize::from(reduce) + usize::from(chosen)]
-    );
+    if chosen {
+        assert_eq!(
+            lab.subagent_requests(),
+            vec!["strong"; 2 + usize::from(reduce)]
+        );
+    }
 
     // The reopened local session has no matching rule. It needs the agent's saved choice.
     let lab = lab.restart();

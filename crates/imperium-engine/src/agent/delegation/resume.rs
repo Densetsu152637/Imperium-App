@@ -118,8 +118,13 @@ pub(crate) fn resume_subagent_as(
     }
     // A subagent on a hosted model is not continued on it once the session is local, unless
     // the user chose that model for its task.
-    let model = if shared.keeps_agent_off(agent_id, &model.spec) {
-        // It goes on with the session's own local model instead.
+    let kept_off = shared.keeps_agent_off(agent_id, &model.spec);
+    let model = if kept_off
+        && matches!(
+            before.status,
+            AgentStatus::Paused | AgentStatus::Interrupted
+        ) {
+        // A paused one goes on with the session's own local model instead.
         match shared.agents.model(ROOT_AGENT) {
             Some(local) if local.local => local,
             _ => {
@@ -131,6 +136,13 @@ pub(crate) fn resume_subagent_as(
                 ));
             }
         }
+    } else if kept_off {
+        shared.agents.release(agent_id, before.status);
+        return Err(format!(
+            "{agent_id} ran on the hosted model {}, and this session is local now, so it is not \
+             continued: start a new subagent, or ask the user to switch the session's model",
+            model.spec
+        ));
     } else {
         model
     };
