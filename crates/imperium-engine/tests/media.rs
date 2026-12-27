@@ -92,6 +92,7 @@ async fn agents_generate_images_and_audio() {
             })),
             speech: Some((service("tts"), "alloy".into())),
             transcription: Some(service("whisper")),
+            ..Media::default()
         })))],
         max_steps: 6,
         ..common::session_config(
