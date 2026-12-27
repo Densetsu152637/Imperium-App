@@ -118,9 +118,9 @@ pub(crate) fn sanitise(text: &str) -> String {
 /// A `done_with` note as a stub carries it: one short line, written by the model, that can
 /// neither close the stub nor open a block.
 pub(crate) fn note_line(note: &str) -> String {
-    crate::scope_eject::clean_line(note, 200)
-        .replace(['[', '<'], "(")
-        .replace([']', '>'], ")")
+    // Replaced first: `clean_line` would turn angle brackets into look-alikes of their own.
+    let plain = note.replace(['[', '<'], "(").replace([']', '>'], ")");
+    crate::scope_eject::clean_line(&plain, 200)
 }
 
 /// The one line that replaces a culled result, computed by code.
@@ -220,6 +220,7 @@ mod tests {
         let text = stub(3, Class::Index, Signal::S4, "grep", "a]\n<x>");
         assert_eq!(text.lines().count(), 1);
         assert_eq!(text.matches(']').count(), 1);
+        assert_eq!(note_line("a [b]\n<c>"), "a (b) (c)");
         let out = elide(r#"{"path":"a","content":"x\ny"}"#, 5).unwrap();
         let value: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(value["path"], "a");
