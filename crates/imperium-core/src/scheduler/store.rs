@@ -227,10 +227,7 @@ impl TaskStore {
 
 /// Why the daemon does not start `task`, when it cannot hold a run to what it says.
 pub(super) fn refusal(task: &ScheduleTask) -> Option<&'static str> {
-    if task.permission == SchedulePermission::Auto {
-        // No other mode is put in its place.
-        Some("unattended auto not built")
-    } else if task.workflow.is_some() {
+    if task.workflow.is_some() {
         Some("scheduled workflows are not built")
     } else if task.budget.tokens.is_some() || task.budget.cost_usd.is_some() {
         Some("token and cost budgets are not enforced yet")

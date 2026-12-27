@@ -31,7 +31,8 @@ use tokio::sync::Notify;
 
 use crate::{DaemonState, SessionOptions};
 
-pub(crate) mod gate;
+pub(crate) mod auto;
+mod gate;
 mod runs;
 mod store;
 mod tasks;
@@ -146,6 +147,11 @@ pub struct Scheduler {
     approvals: ConfigApprovals,
     /// The approval-queue card of each unapproved schedule.
     cards: Mutex<HashMap<String, u64>>,
+    /// The record of the calls of `auto` runs.
+    calls: std::sync::Arc<auto::CallFile>,
+    /// The classifier models an `auto` run may rely on.
+    measured: Mutex<Vec<String>>,
+    streaks: Mutex<auto::Streaks>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -227,6 +233,14 @@ impl Scheduler {
         let scheduler = Arc::new(Scheduler {
             approvals,
             cards: Mutex::default(),
+            calls: std::sync::Arc::new(auto::CallFile::new(folder.join("auto-calls.jsonl"))),
+            measured: Mutex::new(
+                imperium_engine::scheduled::MEASURED_CLASSIFIERS
+                    .iter()
+                    .map(|model| model.to_string())
+                    .collect(),
+            ),
+            streaks: Mutex::new(auto::Streaks::load(folder.join("streaks.json"))),
             entries,
             tasks,
             log: Mutex::new(log),
@@ -443,6 +457,12 @@ impl Scheduler {
             run.stop.notify_one();
         }
         found.is_some()
+    }
+
+    /// Lets a test stand in for the measurement run: the shipped list is empty.
+    #[cfg(feature = "testing")]
+    pub fn measure_classifier_for_test(&self, model: &str) {
+        lock(&self.measured).push(model.to_string());
     }
 
     /// Past runs, newest first.

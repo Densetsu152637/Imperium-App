@@ -531,8 +531,9 @@ async fn a_stored_task_runs_at_a_daemon_start_and_auto_does_not() {
     assert!(daemon.session(session).is_some());
     let skipped = history(&mut app, &ids[0]);
     assert_eq!(skipped.len(), 1, "{skipped:?}");
-    assert_eq!(skipped[0]["status"], "skipped");
-    assert_eq!(skipped[0]["reason"], "unattended auto not built");
+    // No classifier is measured yet: the run waits for the user and no tool runs.
+    assert_eq!(skipped[0]["status"], "needs_you");
+    assert_eq!(skipped[0]["reason"], "auto unavailable");
     assert!(skipped[0].get("session_id").is_none());
 }
 
@@ -630,4 +631,75 @@ async fn a_caller_in_a_scheduled_run_is_refused_every_schedule_method() {
     assert_eq!(queue["approvals"][0]["kind"], "schedule");
     let (_, message) = call(&mut app, "schedules.run", json!({"id": "long"})).unwrap_err();
     assert!(message.contains("not approved"), "{message}");
+}
+
+#[tokio::test]
+async fn an_auto_call_that_is_not_allowed_pauses_the_run_and_only_the_user_answers_it() {
+    let home = tempfile::tempdir().unwrap();
+    // The agent writes a file; the classifier (a request with no tools) does not allow it.
+    let model = common::http::serve_completions(|axum::Json(body): axum::Json<Value>| async move {
+        let messages = body["messages"].as_array().cloned().unwrap_or_default();
+        let classifying = body["tools"].as_array().is_none_or(Vec::is_empty);
+        let done = messages.iter().any(|m| m["role"] == "tool");
+        let delta = if classifying {
+            json!({"content": r#"{"verdict":"ask","reason":"not asked for"}"#})
+        } else if done {
+            json!({"content": "Done."})
+        } else {
+            let arguments = json!({"path": "made.txt", "content": "x"}).to_string();
+            json!({"tool_calls": [{"index": 0, "id": "c0",
+                "function": {"name": "write_file", "arguments": arguments}}]})
+        };
+        let chunk = json!({"choices": [{"delta": delta}]});
+        (
+            [("content-type", "text/event-stream")],
+            format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        )
+    })
+    .await;
+    let config = format!(
+        "[models]\ndefault = \"fake:model\"\n[endpoints.fake]\nbase_url = \"{model}\"\n\
+         [memory]\nenabled = false\n"
+    );
+    let daemon = DaemonState::new(
+        imperium_config::Paths::under(home.path()),
+        common::config::settings(config),
+        None,
+    );
+    daemon.start_scheduler();
+    daemon
+        .scheduler()
+        .unwrap()
+        .measure_classifier_for_test("fake:model");
+    let env = environment(&daemon, &home, "app", false);
+    let mut app = user(&daemon);
+    let task = with(
+        task_in(&env.id),
+        &json!({"permission": "auto", "triggers": [{"kind": "at", "time": "2099-01-01 00:00"}]}),
+    );
+    let created = call(&mut app, "schedules.create", json!({"task": task})).unwrap();
+    let id = created["task"]["id"].as_str().unwrap().to_string();
+    call(&mut app, "schedules.run", json!({"id": id})).unwrap();
+
+    let run = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let answer = call(&mut app, "schedules.history", json!({"id": id})).unwrap();
+            let run = answer["runs"][0].clone();
+            if run["status"] == "needs_you" {
+                return run;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the run pauses within 20 s");
+    assert!(run["session_id"].is_string(), "{run}");
+    // Nothing was written, and nothing was recorded as having run.
+    assert!(!home.path().join("app/one/made.txt").exists());
+    let calls = home.path().join("data/schedules/auto-calls.jsonl");
+    assert!(
+        std::fs::read_to_string(calls)
+            .unwrap_or_default()
+            .is_empty()
+    );
 }

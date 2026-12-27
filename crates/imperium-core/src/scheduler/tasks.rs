@@ -8,11 +8,16 @@ use imperium_api::PermissionMode;
 use imperium_automation::{
     Catchup, Cron, Timed, Trigger, catch_up, due_between, next_of, parse_duration, zone,
 };
+use imperium_engine::scheduled::ScheduledRun;
 use imperium_protocol::methods::{
     ScheduleMissed, ScheduleOverlap, SchedulePermission, ScheduleRunRef, ScheduleTask,
     ScheduleTrigger,
 };
 use imperium_protocol::session::SessionEvent;
+
+use super::auto::{
+    AUTO_UNAVAILABLE, Halt, NOBODY_ANSWERED, Pending, TOO_MANY_DENIALS, Waiting, watch_run,
+};
 
 use super::{
     DEFAULT_MAX_DEFER, Job, Launch, Outcome, Scheduler, SessionSlot, announce, gate, lock, store,
@@ -20,6 +25,8 @@ use super::{
 };
 use crate::environments::narrowed_folder;
 use crate::{DaemonState, SessionOptions};
+
+const NO_LIMIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// The triggers of `task` that come due by themselves (not `on_daemon_start`). One that cannot
 /// be read never fires.
@@ -234,7 +241,7 @@ impl Scheduler {
             SchedulePermission::AcceptEdits => PermissionMode::AcceptEdits,
             SchedulePermission::Plan => PermissionMode::Plan,
             SchedulePermission::DontAsk => PermissionMode::DontAsk,
-            SchedulePermission::Auto => return refused("unattended auto not built".into()),
+            SchedulePermission::Auto => PermissionMode::Auto,
         };
         let env = match daemon.environments().find(&task.environment) {
             Ok(env) => env,
@@ -254,6 +261,24 @@ impl Scheduler {
             [one] if !task.worktree.enabled => Some(one.clone()),
             _ => return refused("a run cannot be held to the task's folders".into()),
         };
+        let auto = permission == PermissionMode::Auto;
+        let measured = lock(&self.measured).clone();
+        // No tool runs, and no other mode is put in its place.
+        let unavailable = || Outcome {
+            reason: Some(AUTO_UNAVAILABLE.into()),
+            ..Outcome::new("needs_you", AUTO_UNAVAILABLE.into())
+        };
+        if auto && measured.is_empty() {
+            announce(
+                daemon,
+                &task.id,
+                run_id,
+                "needs_you",
+                None,
+                AUTO_UNAVAILABLE.into(),
+            );
+            return unavailable();
+        }
         let number = run_id.rsplit('-').next().unwrap_or_default();
         let options = SessionOptions {
             background: true,
@@ -291,36 +316,77 @@ impl Scheduler {
         if session.send(task.prompt.clone()).is_err() {
             return Outcome::new("failed", "the session closed before it started".into());
         }
-        let (mut tokens, mut cost, mut asked) = (None, None, false);
+        let (mut tokens, mut cost) = (None, None);
+        let pending = Pending::default();
         let limit = Duration::from_secs(task.budget.seconds.into());
-        let started = tokio::time::Instant::now();
-        let ended = daemon
-            .wait_for_turn_watched(&session, events, limit, false, |root, event| match event {
-                SessionEvent::PermissionRequested { .. } | SessionEvent::QuestionsAsked { .. }
-                    if !asked =>
-                {
-                    asked = true;
-                    lock(&self.log).change(run_id, |run| run.status = "needs_you".into());
+        let settings = daemon.environment_settings(Some(&env.id)).settings;
+        let pause_limit = parse_duration(&settings.scheduler.pause_limit)
+            .unwrap_or(Duration::from_secs(24 * 60 * 60));
+        // The wait has no time limit of its own: `watch_run` keeps the run's.
+        let turn =
+            daemon.wait_for_turn_watched(&session, events, NO_LIMIT, false, |root, event| {
+                match event {
+                    SessionEvent::PermissionRequested { request_id, .. }
+                    | SessionEvent::QuestionsAsked { request_id, .. } => {
+                        lock(&pending).insert(*request_id);
+                    }
+                    SessionEvent::TurnCompleted {
+                        usage, cost_usd, ..
+                    } if root => {
+                        tokens = Some(usage.prompt_tokens + usage.completion_tokens);
+                        cost = *cost_usd;
+                    }
+                    _ => {}
+                }
+            });
+        let halt = watch_run(
+            &session,
+            &pending,
+            gate.as_deref(),
+            limit,
+            pause_limit,
+            |waiting| {
+                let status = match waiting {
+                    Waiting::NeedsYou => "needs_you",
+                    Waiting::Going => "started",
+                };
+                lock(&self.log).change(run_id, |run| run.status = status.into());
+                if waiting == Waiting::NeedsYou {
                     let id = Some(session_id.clone());
                     announce(daemon, &task.id, run_id, "needs_you", id, String::new());
                 }
-                SessionEvent::TurnCompleted {
-                    usage, cost_usd, ..
-                } if root => {
-                    tokens = Some(usage.prompt_tokens + usage.completion_tokens);
-                    cost = *cost_usd;
-                }
-                _ => {}
-            })
-            .await;
-        let mut outcome = match ended {
-            Ok(reply) => Outcome::new("completed", truncate(&reply)),
-            Err(message) if started.elapsed() >= limit => {
-                session.stop();
-                Outcome::new("budget_exceeded", truncate(&message))
-            }
-            Err(message) => Outcome::new("failed", truncate(&message)),
+            },
+        );
+        let ended = tokio::select! {
+            biased;
+            ended = turn => Ok(ended),
+            halt = halt => Err(halt),
         };
+        // A turn that ended just as the run was found unable to go on counts as that.
+        let ended = match &gate {
+            Some(gate) if gate.unavailable() => Err(Halt::AutoUnavailable),
+            Some(gate) if gate.tripped() => Err(Halt::TooManyDenials),
+            _ => ended,
+        };
+        if ended.is_err() {
+            session.stop();
+        }
+        let stopped = |reason: &str| Outcome {
+            reason: Some(reason.into()),
+            ..Outcome::new("stopped", reason.into())
+        };
+        let mut outcome = match ended {
+            Ok(Ok(reply)) => Outcome::new("completed", truncate(&reply)),
+            Ok(Err(message)) => Outcome::new("failed", truncate(&message)),
+            Err(Halt::OutOfTime) => Outcome::new("budget_exceeded", "out of time".into()),
+            Err(Halt::NobodyAnswered) => stopped(NOBODY_ANSWERED),
+            Err(Halt::TooManyDenials) => stopped(TOO_MANY_DENIALS),
+            Err(Halt::AutoUnavailable) => unavailable(),
+        };
+        let off = lock(&self.streaks).ended(&task.id, outcome.reason.as_deref());
+        if off && let Err(error) = self.tasks.enable(daemon.environments(), &task.id, false) {
+            tracing::warn!(schedule = %task.id, %error, "could not switch off the schedule");
+        }
         outcome.tokens = tokens;
         outcome.cost = cost;
         outcome

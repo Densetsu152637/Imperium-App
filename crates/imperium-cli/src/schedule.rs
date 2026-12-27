@@ -114,3 +114,36 @@ mod tests {
         assert_eq!(super::shown_hash("cron is wrong"), None);
     }
 }
+
+/// `schedule runs --calls`: the daemon's record of the calls of `id`'s `auto` runs, read from
+/// this machine's data folder.
+pub fn calls(id: &str, json: bool) -> anyhow::Result<()> {
+    let paths = imperium_config::Paths::from_env()?;
+    let path = paths.data_dir().join("schedules").join("auto-calls.jsonl");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    for line in text.lines() {
+        let Ok(call) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if call["task_id"] != id {
+            continue;
+        }
+        if json {
+            println!("{line}");
+        } else {
+            // Quoted, so that nothing a model wrote moves the cursor or forges a line.
+            println!(
+                "{} {} {} {:?}",
+                call["run_id"].as_str().unwrap_or_default(),
+                call["stage"].as_str().unwrap_or_default(),
+                call["tool"].as_str().unwrap_or_default(),
+                call["arguments"].as_str().unwrap_or_default(),
+            );
+        }
+    }
+    Ok(())
+}
