@@ -192,7 +192,7 @@ impl Config {
             warnings,
             layers: layers.clone(),
         };
-        for layer in layers {
+        for layer in layers.clone() {
             merge_into(
                 &mut config.merged,
                 layer.table,
@@ -202,28 +202,43 @@ impl Config {
             );
         }
         config.drop_url_server_caps();
-        config.alias_profile_keys();
+        config.alias_profile_keys(&layers);
         config
     }
 
-    /// `profile.select` and `profile.offered` are the new names of the `harness` keys. The new
-    /// name wins (with a warning when both are set), and both names then read the same value.
-    fn alias_profile_keys(&mut self) {
+    /// `profile.select` and `profile.offered` are the new names of the `harness` keys. The name
+    /// set by the higher layer wins, the new one within a layer (with a warning when both are
+    /// set), and both names then read the same value.
+    fn alias_profile_keys(&mut self, layers: &[Layer]) {
         for leaf in ["select", "offered"] {
             let (old_key, new_key) = (format!("harness.{leaf}"), format!("profile.{leaf}"));
             let get =
                 |merged: &Table, table: &str| merged.get(table)?.as_table()?.get(leaf).cloned();
-            let old = get(&self.merged, "harness");
-            let (value, from, table, to) = match (get(&self.merged, "profile"), old) {
+            // The last layer that sets a name; `None` sorts below every layer.
+            let rank = |table: &str| {
+                layers.iter().rposition(|layer| {
+                    (layer.table.get(table).and_then(Value::as_table))
+                        .is_some_and(|keys| keys.contains_key(leaf))
+                })
+            };
+            let old_wins = rank("harness") > rank("profile");
+            let pair = (get(&self.merged, "profile"), get(&self.merged, "harness"));
+            let (value, from, table, to) = match pair {
                 (Some(new), old) => {
-                    let old_set = old.is_some()
-                        && !matches!(self.origins.get(&old_key), None | Some(Source::Default));
-                    if old_set {
+                    let both_set = old.is_some()
+                        && [&old_key, &new_key].iter().all(|key| {
+                            !matches!(self.origins.get(*key), None | Some(Source::Default))
+                        });
+                    if both_set {
+                        let used = if old_wins { &old_key } else { &new_key };
                         self.warnings.push(format!(
-                            "{old_key} and {new_key} are both set: {new_key} is used"
+                            "{old_key} and {new_key} are both set: {used} is used"
                         ));
                     }
-                    (new, new_key, "harness", old_key)
+                    match old {
+                        Some(old) if old_wins => (old, old_key, "profile", new_key),
+                        _ => (new, new_key, "harness", old_key),
+                    }
                 }
                 (None, Some(old)) => (old, old_key, "profile", new_key),
                 (None, None) => continue,
@@ -2262,6 +2277,22 @@ mod profile_alias_tests {
             Layer::defaults(),
             Layer::new(Source::App(file), text.parse().unwrap()),
         ])
+    }
+
+    #[test]
+    fn a_higher_layer_wins_over_the_other_name() {
+        let layer = |source: Source, text: &str| Layer {
+            source,
+            table: text.parse().expect("TOML"),
+        };
+        let config = Config::from_layers([
+            layer(Source::Default, "[profile]\nselect = \"consul\""),
+            layer(Source::Default, "[harness]\nselect = \"native\""),
+        ]);
+        for key in ["harness.select", "profile.select"] {
+            let value = config.explain(key).expect("set").value;
+            assert_eq!(value.as_str(), Some("native"), "{key}");
+        }
     }
 
     #[test]

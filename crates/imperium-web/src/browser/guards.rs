@@ -115,6 +115,11 @@ impl Seen {
         self.element.credential() || self.form.iter().any(Field::credential)
     }
 
+    /// Whether writing into it could fill a credential field or answer a bot check.
+    fn credential_or_unknown(&self) -> bool {
+        self.element.credential() || self.opaque || self.in_challenge()
+    }
+
     fn in_challenge(&self) -> bool {
         self.challenge || self.addresses.iter().any(|address| challenge_url(address))
     }
@@ -150,6 +155,11 @@ fn refuse(why: &str) -> Verdict {
         consequential: None,
     }
 }
+
+/// Said when the focus moved on to a field an agent may not fill; what came before it was typed.
+const MOVED_ONTO_CREDENTIAL: &str = "Stopped: the focus moved to a password, one-time code, card, \
+    CVC, IBAN or SSN field, a bot check or a frame that cannot be read. An agent may not put \
+    anything there. What came before was typed.";
 
 /// What the keys an action presses can do.
 #[derive(Default)]
@@ -358,6 +368,15 @@ impl Browser {
                     .await
             }
             None => Ok(None),
+        }
+    }
+
+    /// Refuses an agent's write once a key it sent may have moved the focus: the element that
+    /// takes it was not the one judged.
+    pub(crate) async fn check_moved_focus(&mut self) -> Result<(), String> {
+        match self.seen_in_page(json!({"focused": true})).await? {
+            Some(seen) if seen.credential_or_unknown() => Err(MOVED_ONTO_CREDENTIAL.into()),
+            _ => Ok(()),
         }
     }
 

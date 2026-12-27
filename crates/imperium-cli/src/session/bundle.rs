@@ -185,8 +185,10 @@ fn describe(report: &RedactionReport) -> String {
         lines.push(heading.into());
         for span in spans.iter().take(LISTED) {
             let id = match strength {
-                RedactionStrength::Heuristic => format!("{}  ", shown(&span.id)),
-                RedactionStrength::Certain => String::new(),
+                RedactionStrength::Heuristic if !span.id.is_empty() => {
+                    format!("{}  ", shown(&span.id))
+                }
+                _ => String::new(),
             };
             lines.push(format!(
                 "  {id}{}, {}: {}[...]{}",

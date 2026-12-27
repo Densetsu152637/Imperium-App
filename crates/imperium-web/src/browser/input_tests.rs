@@ -234,6 +234,34 @@ async fn the_wheel_scrolls_and_scroll_to_brings_an_element_into_view() {
 }
 
 #[tokio::test]
+async fn a_tab_in_typed_text_does_not_reach_a_password_field_without_a_form() {
+    let Some(program) = browser_for_tests() else {
+        return;
+    };
+    let page =
+        r#"<input aria-label="User name" autofocus><input type="password" aria-label="Password">"#;
+    let site = serve(vec![("/login", page.to_string())]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, _grant) = tools_in(&program, dir.path(), &site, None);
+    call(
+        &tools,
+        "browser_navigate",
+        json!({"url": format!("{site}/login")}),
+    )
+    .await
+    .unwrap();
+    let name = ref_of(&tools, "User name").await;
+    let error = call(
+        &tools,
+        "browser_type",
+        json!({"ref": name, "text": "me\thunter2"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("password"), "{error}");
+}
+
+#[tokio::test]
 async fn typing_and_key_chords_go_into_the_focused_input() {
     let Some((tools, _grant, _dir, _site)) = lab().await else {
         return;

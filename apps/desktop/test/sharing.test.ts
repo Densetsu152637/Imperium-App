@@ -46,6 +46,9 @@ describe("sharing a session", () => {
   it("gives a certain finding no keep control", () => {
     expect(canKeep(span("a", "certain"))).toBe(false);
     expect(canKeep(span("b", "heuristic"))).toBe(true);
+    // An older daemon names no finding: none can be kept, and none hides another.
+    expect(canKeep(span("", "heuristic"))).toBe(false);
+    expect(findings([span("", "certain"), span("", "heuristic")])).toHaveLength(2);
   });
 
   it("lists each finding once", () => {

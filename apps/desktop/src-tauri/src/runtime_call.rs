@@ -81,7 +81,12 @@ use tauri::{AppHandle, Runtime, WebviewWindow};
 use crate::plugin_approval::{Guard, connect, local_endpoint, own_window};
 
 /// The daemon methods this command makes (and `config.set`, for [`user_only_setting`] keys).
-const METHODS: [&str; 173] = [
+const METHODS: [&str; 178] = [
+    "remote.status",
+    "browser.sites_revoke",
+    "notices.mark_read",
+    "signing.pins",
+    "signing.pin",
     "remote.enable",
     "remote.disable",
     "phone.revoke",

@@ -112,7 +112,9 @@ pub struct RedactionCount {
 #[ts(export)]
 pub struct RedactionSpan {
     /// Names the finding in `keep`: the same for the same text anywhere in the session, and only
-    /// while the session is as it was.
+    /// while the session is as it was. Empty from a daemon that does not name findings, and such
+    /// a finding cannot be kept.
+    #[serde(default)]
     pub id: String,
     /// Where it was, such as `event 12` or `artefact notes.txt`.
     pub place: String,
@@ -524,5 +526,18 @@ impl EnvironmentRuntime {
             EnvironmentRuntime::Docker { container, .. } => container.is_some(),
             EnvironmentRuntime::Wsl { .. } | EnvironmentRuntime::Ssh { .. } => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod redaction_span_tests {
+    #[test]
+    fn a_span_from_an_older_daemon_has_no_id() {
+        let span: super::RedactionSpan = serde_json::from_value(serde_json::json!({
+            "place": "event 1", "class": "secret", "strength": "certain",
+            "what": "a token", "before": "", "after": "",
+        }))
+        .unwrap();
+        assert!(span.id.is_empty());
     }
 }
