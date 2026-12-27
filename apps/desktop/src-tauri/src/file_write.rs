@@ -16,6 +16,7 @@ use std::time::Duration;
 use imperium_client::{Client, ClientError};
 use imperium_protocol::methods::{
     FilesWrite, FilesWriteParams, FilesWriteResult, Method, ModList, ModListParams,
+    ProjectTrustParams, ProjectsTrust, ProjectsUntrust,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -168,6 +169,18 @@ impl FileRelay {
         self.latch.judge(&mods)?;
         ask::<FilesWrite>(session.as_mut(), params, WRITE_TIMEOUT).await
     }
+
+    /// Sends `projects.trust` or `projects.untrust` for `path`.
+    async fn project<M: Method<Params = ProjectTrustParams>>(
+        &self,
+        path: String,
+    ) -> Result<(), Refusal> {
+        let mut session = self.daemon.connect().await?;
+        let mods = ask::<ModList>(session.as_mut(), ModListParams {}, MODS_TIMEOUT).await?;
+        self.latch.judge(&mods)?;
+        ask::<M>(session.as_mut(), ProjectTrustParams { path }, WRITE_TIMEOUT).await?;
+        Ok(())
+    }
 }
 
 /// Saves the user's text to a file of a session. `daemon` is the per-launch token of the daemon
@@ -183,6 +196,34 @@ pub async fn files_write<R: Runtime>(
 ) -> Result<FilesWriteResult, Refusal> {
     relay.gate(&window, request.headers(), &guard, &daemon)?;
     relay.save(params).await
+}
+
+/// The user trusts a project folder, from the app's own page.
+#[tauri::command]
+pub async fn projects_trust<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay.project::<ProjectsTrust>(path).await
+}
+
+/// The user stops trusting a project folder, from the app's own page.
+#[tauri::command]
+pub async fn projects_untrust<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+    guard: tauri::State<'_, Guard>,
+    relay: tauri::State<'_, FileRelay>,
+    daemon: String,
+    path: String,
+) -> Result<(), Refusal> {
+    relay.gate(&window, request.headers(), &guard, &daemon)?;
+    relay.project::<ProjectsUntrust>(path).await
 }
 
 #[cfg(test)]

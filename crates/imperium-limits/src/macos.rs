@@ -133,7 +133,7 @@ impl Prepared {
             .unwrap_or_default();
         crate::lower_priority(self.spec.class, pgid);
         let interval = match self.spec.class {
-            Class::Cas | Class::Script | Class::Hook | Class::Lookup => FAST_POLL,
+            Class::Cas | Class::Script | Class::Hook | Class::Lookup | Class::Lsp => FAST_POLL,
             _ => POLL,
         };
         Ok((

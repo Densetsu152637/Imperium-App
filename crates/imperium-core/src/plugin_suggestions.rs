@@ -75,7 +75,8 @@ pub(crate) fn suggestions(
         });
     };
     let source_folder = canonical_folder(&folder);
-    let trusted = state.settings().mcp.trusts(Path::new(&folder));
+    let trusted =
+        crate::project_trust::trusts(state.paths(), &state.settings(), Path::new(&folder));
     let muted = env
         .plugins
         .muted_suggestion_sources

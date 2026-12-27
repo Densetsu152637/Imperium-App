@@ -778,6 +778,12 @@ seen by either refuses both until the app restarts. On Windows both are also ref
 `BrowserExecutableFolder`, `ReleaseChannelPreference` or `ChannelSearchKind` for
 `imperium-desktop.exe` or `*`. macOS and Linux have no such policy check.
 
+### Project trust
+
+`mcp.trusted_projects` lists trusted folders. A folder is trusted when it is one of them (not a folder inside one), compared by file system identity, or a git worktree the trusted repository itself records. `projects.trust` and `projects.untrust` are the user's own calls: the app sends them through `projects_trust` and `projects_untrust`, gated like the file save relay. `projects.trust` also records the folder's identity and the time in `<data>/project-trust.json`, so another folder put at that path later is not trusted. An entry written by hand is trusted by path until recorded, and gives no consent for language services.
+
+A text file of a project without that consent shows *Trust this project?* with *Trust project* and *Not now*. *Not now* lasts until the window closes.
+
 ## Panels
 
 The whole interface is made of **panels**. There is no fixed main screen: the window is a

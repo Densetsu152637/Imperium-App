@@ -169,7 +169,7 @@ fn rank(unit: &Candidate) -> Option<u8> {
         Class::Internal | Class::Browser | Class::Search => 0,
         Class::Command if unit.lingering && !unit.background => 1,
         Class::Command if unit.background => 2,
-        Class::Mcp | Class::Hook | Class::Lookup => 2,
+        Class::Mcp | Class::Hook | Class::Lookup | Class::Lsp => 2,
         Class::Cas | Class::Script => 3,
         // Only a terminal reached from outside the gate is listed, capped as a command (L13).
         Class::Command | Class::Terminal => 4,
