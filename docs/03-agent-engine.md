@@ -3046,3 +3046,9 @@ A subagent passes its own gate, every delegator's and the session's. A gate that
 delegator that cannot be restored, denies the call. A resumed session applies its pinned gate again.
 
 Declassifying (`session.declassify_challenge`, `session.declassify`) is served to the installed desktop app alone, which shows a native dialog first; the challenge is single-use, bound to one session and connection, and expires after two minutes. It is refused while a turn runs, is journalled as `conversation_declassified`, and lifts the labels of the main conversation only: subagents labelled from it stay labelled.
+
+### Resuming an interrupted Ratio turn (`ratio.resume`, off by default)
+
+Only your own settings turn it on. While a remembered session's root harness turn runs, its Ratio tape is appended to `ratio-resume.root.jsonl` in the session's data folder (0600 on Unix, the data folder's access list on Windows). Labelled values are on it by their keyed digest only, each line is chained to the one before under the session's tape key, and the file is capped at 16 MiB. It is removed when the turn ends and goes with the session. A failed write only means this turn cannot be resumed, and says so. Turns with attachments, added context or a subagent's harness are not kept.
+
+After a restart the session claims the file (so a turn is resumed at most once) and runs the turn again: everything up to the cut is answered from the tape, a tool call or engine operation that was open is answered as interrupted and its approval is not asked again, only model calls are issued again, and whatever follows runs under the session's current mode, permissions and profile. A torn or changed file, another Ratio or harness version, a changed conversation, a used-up time cap or a second stop during the resume leaves the turn interrupted, with one message saying why. With the setting off nothing is written or read.
