@@ -10,7 +10,7 @@ Steps
 | # | Intent | Action | Expected visible result |
 | 1 | Open the panel | Panel "Browser" | Before any page: "No browser yet - The browser appears here when an agent opens a page."; after: the agent's active tab (aria "the agent's active tab") with address bar (aria "Browser address"), buttons Back, Forward, Reload |
 | 2 | Tabs | Tab strip "Browser tabs" | One tab per page; "Close <title>" and "New tab"; the agent's active tab marked |
-| 3 | Take over | "Take over" | Banner "You are driving. The agent's browser tools are unavailable until you give the browser back."; you can click and type in the page |
+| 3 | Take over | "Take over", or a click on the page ("Click to take over"; that click is not passed to the page) | Banner "You are driving. The agent's browser tools are unavailable until you give the browser back."; you can click and type in the page |
 | 4 | Sign in myself | Enter credentials on the site as the user (the walk uses a test site only) | The agent never sees the values |
 | 5 | Navigate | Type an address in "Browser address", Enter | Only http and https are accepted; else "Enter an http or https address." |
 | 6 | Give back | "Give back to agent" | The banner goes; the agent resumes using the browser |

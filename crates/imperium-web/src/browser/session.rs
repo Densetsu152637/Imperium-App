@@ -23,6 +23,7 @@ use super::page_model::{
     self, DEFAULT_DEPTH, Filter, MAX_DEPTH, MAX_OUTPUT, Page, RefMap, STYLES, TreeRequest, Viewport,
 };
 use super::proxy::{Proxy, ProxyConfig};
+use super::screencast::Screencast;
 use super::{
     DOWNLOAD_POLL, LOAD_TIMEOUT, MAX_PENDING_DOWNLOADS, MAX_TABS, PendingDownload, REQUEST_TIMEOUT,
     TabInfo, View,
@@ -375,6 +376,17 @@ impl Browser {
     }
 
     /// The current URL, title, and a screenshot.
+    /// A live picture of the active tab; it streams until dropped. Only for the user's own
+    /// pane: the frames are not blacked out.
+    pub async fn screencast(&mut self) -> Result<Screencast, String> {
+        Screencast::open(
+            Arc::clone(&self.conn),
+            self.session.clone(),
+            super::REQUEST_TIMEOUT,
+        )
+        .await
+    }
+
     pub async fn view(&mut self) -> Result<View, String> {
         let (url, title) = self.target_info().await?;
         let shot = self

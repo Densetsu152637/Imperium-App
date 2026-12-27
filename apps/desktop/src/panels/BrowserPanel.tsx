@@ -154,6 +154,14 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
     event.currentTarget.closest<HTMLElement>(".browser-page")?.focus();
   };
 
+  // While the agent drives, a click on its page takes the browser over. The click itself is not
+  // passed on: the picture may be older than the page. Focus moves into the page.
+  const takeOverByClick = (event: MouseEvent<HTMLImageElement>) => {
+    if (working) return;
+    const page = event.currentTarget.closest<HTMLElement>(".browser-page");
+    void control(true).then(() => page?.focus());
+  };
+
   const press = (event: KeyboardEvent<HTMLElement>) => {
     // Tab and Escape stay with the app, so the keyboard is never trapped in the page.
     if (event.key === "Tab" || event.key === "Escape") return;
@@ -281,7 +289,8 @@ export function BrowserPanel({ session, client }: { session: SessionState | null
               className={driving ? "driving" : undefined}
               src={`data:image/jpeg;base64,${view.screenshot}`}
               alt={`Screenshot of ${view.title || view.url}`}
-              onClick={driving ? click : undefined}
+              onClick={driving ? click : canControl ? takeOverByClick : undefined}
+              title={!driving && canControl ? "Click to take over" : undefined}
               draggable={false}
             />
           </div>

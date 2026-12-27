@@ -3662,3 +3662,10 @@ returns to the agent unless the user had started using the browser. It is refuse
 `browser_batch` and in unattended runs. `web.headless` is still read but ignored: the browser is
 always headless.
 
+#### Screencast of a tab (daemon side only)
+
+`Browser::screencast` streams the active tab (`Page.startScreencast`: JPEG quality 60, at most
+1280x900, about ten frames a second) until it is dropped. Only the newest frame is held and a
+frame is acknowledged when it is read, so a slow reader drops frames instead of queueing them.
+No protocol method or event carries the frames yet, so nothing calls it and nothing streams.
+
