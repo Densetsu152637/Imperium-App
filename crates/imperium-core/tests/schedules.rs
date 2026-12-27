@@ -563,7 +563,14 @@ async fn an_unapproved_task_never_starts_until_the_user_approves_what_was_shown(
         let (code, message) = call(&mut app, "schedules.approve", wrong).unwrap_err();
         assert_eq!(code, codes::INVALID_PARAMS, "{message}");
     }
+    // The row says the same in its own fields, and the listing says the schedules are not paused.
+    let listed = call(&mut app, "schedules.list", json!({})).unwrap();
+    assert_eq!(listed["paused"], false);
+    assert_eq!(listed["schedules"][1]["hash"], hash);
+    assert_eq!(listed["schedules"][1]["approved"], false);
     let mut agent = shake_hands(Connection::new(Arc::clone(&daemon)));
+    let (code, _) = call(&mut agent, "schedules.stop", json!({"run_id": "x-1"})).unwrap_err();
+    assert_eq!(code, codes::FORBIDDEN);
     let given = json!({"id": id, "hash": hash});
     let (code, _) = call(&mut agent, "schedules.approve", given.clone()).unwrap_err();
     assert_eq!(code, codes::FORBIDDEN);

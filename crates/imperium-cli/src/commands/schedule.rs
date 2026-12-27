@@ -45,6 +45,9 @@ pub(crate) struct ScheduleFields {
     /// Give the run to this agent of the environment.
     #[arg(long, requires = "env")]
     pub(crate) agent: Option<String>,
+    /// A TOML file holding any field of a task; flags override what it says.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) file: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -98,16 +101,23 @@ pub(crate) enum ScheduleCommand {
 /// Runs one `imperium schedule` subcommand.
 pub(crate) fn run(command: ScheduleCommand) -> anyhow::Result<()> {
     match command {
-        ScheduleCommand::List { json: false } => schedule::list(),
+        ScheduleCommand::List { json } => schedule::list(json),
+        ScheduleCommand::Add(fields) => schedule::add(*fields),
+        ScheduleCommand::Edit { id, fields } => schedule::edit(id, *fields),
+        ScheduleCommand::Show { id, json } => schedule::show(&id, json),
+        ScheduleCommand::Enable { id } => schedule::enable(id, true),
+        ScheduleCommand::Disable { id } => schedule::enable(id, false),
+        ScheduleCommand::Delete { id } => schedule::delete(id),
         ScheduleCommand::Run { id } => schedule::run(id),
-        ScheduleCommand::Approve { id } => schedule::approve(id),
-        ScheduleCommand::PauseAll => schedule::kill_switch(true),
-        ScheduleCommand::Resume => schedule::kill_switch(false),
         ScheduleCommand::Runs {
             id,
             json,
             calls: true,
         } => schedule::calls(&id, json),
-        _ => super::not_available("schedule"),
+        ScheduleCommand::Runs { id, json, .. } => schedule::runs(id, json),
+        ScheduleCommand::Stop { id } => schedule::stop(id),
+        ScheduleCommand::PauseAll => schedule::kill_switch(true),
+        ScheduleCommand::Resume => schedule::kill_switch(false),
+        ScheduleCommand::Approve { id } => schedule::approve(id),
     }
 }

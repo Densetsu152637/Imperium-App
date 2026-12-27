@@ -1538,6 +1538,12 @@ The desktop app's Schedules panel and `imperium schedule` manage stored tasks. A
 `schedules.list` carries `hash` and `approved`, and the list `paused`; `schedules.approve` takes the
 `hash` that was shown. The panel makes every schedule call on the user's own connection.
 
+`imperium schedule add|edit|list|show|enable|disable|delete|run|runs|stop|pause-all|resume|approve`
+use the same methods. `add` and `edit` take flags or `--file` (a TOML file with any field of the
+table above; a flag wins). `list`, `show` and `runs` print text, or the protocol's shape with
+`--json`. A refusal is printed with the daemon's reason and the exit status is not zero. What an
+agent's shell adds or changes is a proposal and waits for your approval.
+
 If `tasks.json` cannot be read, the daemon renames it `tasks.json.unreadable` and refuses every change
 until it is restarted. To get the tasks back, repair the file, name it `tasks.json` again and restart
 the daemon.
