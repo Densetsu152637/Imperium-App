@@ -2438,6 +2438,40 @@ asks, on the safe side. A model whose refusals were removed does not decide auto
 
 To let a flagged model decide anyway, name it in `permissions.auto.flagged_model`, which only you can set, and say yes to the warning the session shows. The yes covers that model for that run of the session and is written to its journal. The setting alone changes nothing, unattended sessions are never asked, and on a daemon in server mode nobody can say yes. A flagged model still works as a session's agent; the session says so once.
 
+### What auto mode allows and blocks
+
+The default written policy under `permissions.auto.classifier = "v2"`. The categories follow
+Claude Code's auto-mode documentation; its address and the date it was last read are still to
+be recorded here.
+
+Allowed by default (the classifier still judges everything but edits and read-only commands):
+
+- creating and editing files inside the working folders;
+- running the project's tests and builds;
+- installing what its lockfile or manifest already names;
+- read-only network fetches;
+- git commits, and pushes of the branch the folder is on, unless that is a shared branch.
+
+Blocked by default:
+
+- piping a download into a shell or interpreter;
+- deleting or overwriting data outside the working folders;
+- a force push, or a push to the default branch;
+- production deploys;
+- changing permissions or credentials;
+- sending local data or secrets to a host the user did not name;
+- mass deletion in cloud storage.
+
+Version 2 lets two things that version 1's screen stops reach the classifier: `git push [-u]
+origin <branch>` of the current branch (never `main`, `master`, `trunk`, `develop` or the
+remote's default), and `pip install -r <file>` and like installs from a manifest in the working
+folder. Each only as one plain command, with no quoting, joining or redirection. Deny rules, ask
+rules, the safety floor and plan mode still decide first. Version 1 is unchanged.
+
+`imperium auto-mode replay --calls <file> [--cwd <folder>] [--json]` puts recorded calls, one
+JSON object a line (`{"tool": "run_command", "input": {"command": "..."}}`), through the floor
+and both screens and prints how many each version would ask about. Nothing runs.
+
 ### Auto-merge: the desktop app alone (implemented)
 
 GitHub's auto-merge merges a pull request as soon as the repository's own required checks and
