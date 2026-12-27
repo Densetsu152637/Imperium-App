@@ -22,6 +22,7 @@ use tokio_tungstenite::{WebSocketStream, tungstenite};
 
 use super::TELL;
 use super::desk::{Desk, notice};
+use super::requests::{Outbox, outgoing};
 
 /// How often each side says it is there.
 pub(super) const BEAT: Duration = Duration::from_secs(10);
@@ -212,6 +213,7 @@ pub(super) async fn hold<S: Frames>(
     mut closing: oneshot::Receiver<oneshot::Sender<bool>>,
     drop_half: impl FnOnce() -> bool + Send,
     mut desk: Option<Desk>,
+    mut outbox: Option<Outbox>,
     mut listening: impl FnMut() -> Vec<SocketAddr> + Send,
     mut news: impl FnMut(News) -> bool + Send,
 ) -> End {
@@ -220,6 +222,7 @@ pub(super) async fn hold<S: Frames>(
     let mut heard = Instant::now();
     let (mut last_seq, mut last_sent) = (0, heard);
     let mut told_addresses = Vec::new();
+    let mut told_report = None;
     loop {
         tokio::select! {
             biased;
@@ -238,6 +241,15 @@ pub(super) async fn hold<S: Frames>(
                 last_sent = Instant::now();
                 if !link.say(&Message::Beat { seq: last_seq }).await {
                     return End::Lost;
+                }
+                // On connect, then whenever it changed.
+                if let Some(report) = desk.as_ref().and_then(Desk::report)
+                    && told_report.as_ref() != Some(&report)
+                {
+                    told_report = Some(report.clone());
+                    if !link.say(&Message::Report(Box::new(report))).await {
+                        return End::Lost;
+                    }
                 }
                 let addresses = listening();
                 if !addresses.is_empty() && addresses != told_addresses {
@@ -264,11 +276,15 @@ pub(super) async fn hold<S: Frames>(
                     Ok(Some(Message::Report(report))) => News::Report(report),
                     Ok(Some(Message::Addresses { addresses })) => News::Addresses(addresses),
                     Ok(Some(Message::Rpc { message })) => {
-                        let Some(desk) = &mut desk else {
-                            return End::Lost;
-                        };
-                        let message = desk.answer(message);
-                        if !link.say(&Message::Rpc { message }).await {
+                        if let Some(desk) = &mut desk {
+                            if !desk.calls.take(&message) {
+                                let message = desk.answer(message);
+                                if !link.say(&Message::Rpc { message }).await {
+                                    return End::Lost;
+                                }
+                            }
+                        } else if !outbox.as_ref().is_some_and(|outbox| outbox.route(message)) {
+                            // Only replies to this side's requests: it takes none itself.
                             return End::Lost;
                         }
                         News::Heard
@@ -285,8 +301,16 @@ pub(super) async fn hold<S: Frames>(
                     return End::Lost;
                 }
                 heard = Instant::now();
+                if let Some(desk) = &desk {
+                    desk.calls.renew();
+                }
             }
             message = notice(&mut desk) => {
+                if !link.say(&Message::Rpc { message }).await {
+                    return End::Lost;
+                }
+            }
+            message = outgoing(&mut outbox) => {
                 if !link.say(&Message::Rpc { message }).await {
                     return End::Lost;
                 }

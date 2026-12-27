@@ -123,7 +123,9 @@ pub(crate) fn is_in(catalog: &[CatalogModel], model: &ResolvedModel, wanted: Loc
     catalog
         .iter()
         .find(|row| row.model.spec == model.spec)
-        .map_or(model.local == (wanted == Location::Local), |row| {
-            row.location == wanted
-        })
+        .map_or(
+            // A pool worker on the user's network counts as local when the user said so.
+            (model.local || model.kind == "pool-local") == (wanted == Location::Local),
+            |row| row.location == wanted,
+        )
 }
