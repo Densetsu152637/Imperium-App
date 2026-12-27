@@ -137,6 +137,11 @@ impl ModelRuntime {
         }
     }
 
+    /// The pool's placement, where this daemon has a pool.
+    pub(crate) fn placer(&self) -> Option<&Arc<dyn imperium_models::PoolPlacer>> {
+        self.clients.placer()
+    }
+
     /// Where to send one call and the slot to hold while it runs. For a local model it waits for
     /// a slot when every one is busy, and loads the model first if it is not loaded; `emit`
     /// hears why it waits. Dropping the future withdraws the request.

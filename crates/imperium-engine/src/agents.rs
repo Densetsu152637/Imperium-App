@@ -557,6 +557,15 @@ impl AgentStore {
         }
     }
 
+    /// The paired computer that runs `id`'s model calls.
+    pub(crate) fn set_machine(&self, id: &str, machine: &str) {
+        let mut state = lock(&self.state);
+        if let Some(record) = state.records.get_mut(id) {
+            record.summary.machine = Some(machine.to_string());
+            self.write(record);
+        }
+    }
+
     /// Records that the user chose the model `spec` for `id`'s task.
     pub(crate) fn set_chosen(&self, id: &str, spec: &str) {
         let mut state = lock(&self.state);

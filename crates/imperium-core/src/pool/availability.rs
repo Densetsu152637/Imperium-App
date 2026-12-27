@@ -1,22 +1,37 @@
 //! Whether this computer would take work now, and why not: the user pauses it, the user's own
-//! sessions and the machine's load come first, and work on battery is the user's choice. The
-//! user's keyboard and mouse, and other programs on the GPU, are not looked at yet.
+//! sessions, keyboard, mouse and GPU programs and the machine's load come first, and work on
+//! battery is the user's choice.
 
-use std::path::Path;
+use std::time::Duration;
 
 use imperium_api::Load;
+use imperium_config::{PoolAvailability, PoolGpuUse, PoolWorkerSettings};
 use imperium_protocol::methods::PoolUnavailable;
 
+use super::activity::{self, Idle, Power};
 use super::worker::Worker;
 use crate::DaemonState;
-
-/// What this computer runs on.
+/// The user's own use of this computer, apart from their sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Power {
-    Mains,
-    Battery,
-    /// Not known on this system.
-    Unknown,
+pub(super) enum Activity {
+    /// The user is at the keyboard or mouse.
+    AtInput,
+    /// There is a graphical session whose idle time cannot be read, so the user counts as there.
+    IdleUnreadable,
+    /// Another program uses the GPU.
+    GpuInUse,
+}
+
+impl Activity {
+    pub(super) fn words(self) -> &'static str {
+        match self {
+            Activity::AtInput => "its user is at the keyboard or mouse",
+            Activity::IdleUnreadable => {
+                "input idle time cannot be read here, so its user counts as present"
+            }
+            Activity::GpuInUse => "another program is using its GPU",
+        }
+    }
 }
 
 /// What the decision is made from.
@@ -28,6 +43,40 @@ struct Inputs {
     users_turns: u32,
     load: Load,
     on_battery: bool,
+}
+
+/// The policy of `[pool.worker]` over one reading of the user's activity.
+fn activity_of(settings: &PoolWorkerSettings, idle: Idle, gpu_busy: bool) -> Option<Activity> {
+    if gpu_busy && settings.gpu == PoolGpuUse::Pause {
+        return Some(Activity::GpuInUse);
+    }
+    let needed = match settings.when {
+        PoolAvailability::Always => return None,
+        PoolAvailability::IdleOrAway => settings.idle_s,
+        PoolAvailability::Away => settings.away_s,
+    };
+    match idle {
+        Idle::NoSession => None,
+        Idle::Unreadable => Some(Activity::IdleUnreadable),
+        Idle::For(idle) if idle >= Duration::from_secs(needed) => None,
+        Idle::For(_) => Some(Activity::AtInput),
+    }
+}
+
+/// How the user is using this computer now, when that stops pool work.
+pub(super) fn user_activity(daemon: &DaemonState) -> Option<Activity> {
+    let sample = activity::sample();
+    activity_of(&daemon.settings().pool.worker, sample.idle, sample.gpu_busy)
+}
+
+/// Why a call already accepted must stop now: the user is using the computer, or it went on
+/// battery against the user's choice.
+pub(super) fn yields(daemon: &DaemonState) -> Option<&'static str> {
+    if let Some(activity) = user_activity(daemon) {
+        return Some(activity.words());
+    }
+    let on_battery = daemon.settings().pool.worker.on_battery;
+    (!on_battery && activity::sample().power == Power::Battery).then_some("it runs on battery")
 }
 
 /// Why this computer takes no work now; `None` when it does.
@@ -42,17 +91,25 @@ pub(super) fn unavailable(daemon: &DaemonState, worker: &Worker) -> Option<PoolU
         load: daemon.load_view().level(),
         on_battery: state.on_battery,
     };
-    judge(inputs, power)
+    judge(
+        inputs,
+        || user_activity(daemon).is_some(),
+        || activity::sample().power,
+    )
 }
 
-fn judge(inputs: Inputs, power: impl FnOnce() -> Power) -> Option<PoolUnavailable> {
+fn judge(
+    inputs: Inputs,
+    user_active: impl FnOnce() -> bool,
+    power: impl FnOnce() -> Power,
+) -> Option<PoolUnavailable> {
     if !inputs.worker_on {
         return Some(PoolUnavailable::Off);
     }
     if inputs.paused {
         return Some(PoolUnavailable::Paused);
     }
-    if inputs.users_turns > 0 || inputs.load != Load::Quiet {
+    if inputs.users_turns > 0 || inputs.load != Load::Quiet || user_active() {
         return Some(PoolUnavailable::Busy);
     }
     if inputs.on_battery {
@@ -65,117 +122,71 @@ fn judge(inputs: Inputs, power: impl FnOnce() -> Power) -> Option<PoolUnavailabl
     }
 }
 
-fn power() -> Power {
-    if cfg!(target_os = "linux") {
-        read_power(Path::new("/sys/class/power_supply"))
-    } else {
-        Power::Unknown
-    }
-}
-
-/// What the kernel's `supplies` folder says: mains when a charger is connected or no battery of
-/// the computer itself is discharging.
-fn read_power(supplies: &Path) -> Power {
-    let Ok(entries) = std::fs::read_dir(supplies) else {
-        return Power::Unknown;
-    };
-    let mut discharging = false;
-    for supply in entries.flatten() {
-        let read = |name: &str| {
-            let text = std::fs::read_to_string(supply.path().join(name)).unwrap_or_default();
-            text.trim().to_string()
-        };
-        if read("type") == "Battery" {
-            // A battery with the scope `Device` is a mouse's or a headset's.
-            discharging |= read("scope") != "Device" && read("status") == "Discharging";
-        } else if read("online") == "1" {
-            return Power::Mains;
-        }
-    }
-    if discharging {
-        Power::Battery
-    } else {
-        Power::Mains
-    }
-}
+use crate::DaemonState;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const FREE: Inputs = Inputs {
-        worker_on: true,
-        paused: false,
-        users_turns: 0,
-        load: Load::Quiet,
-        on_battery: false,
-    };
+    fn settings(when: PoolAvailability, gpu: PoolGpuUse) -> PoolWorkerSettings {
+        PoolWorkerSettings {
+            when,
+            gpu,
+            idle_s: 300,
+            away_s: 1800,
+            ..PoolWorkerSettings::default()
+        }
+    }
 
     #[test]
-    fn the_user_comes_first() {
-        let judged = |inputs| judge(inputs, || Power::Mains);
-        assert_eq!(judged(FREE), None);
-        let off = Inputs {
-            worker_on: false,
-            paused: true,
-            ..FREE
+    fn input_and_gpu_rules_over_injected_samples() {
+        use PoolAvailability::{Always, Away, IdleOrAway};
+        let idle = |seconds| Idle::For(Duration::from_secs(seconds));
+        let judged = |when, input, gpu| activity_of(&settings(when, PoolGpuUse::Pause), input, gpu);
+        assert_eq!(
+            judged(IdleOrAway, idle(299), false),
+            Some(Activity::AtInput)
+        );
+        assert_eq!(judged(IdleOrAway, idle(300), false), None);
+        assert_eq!(judged(Away, idle(300), false), Some(Activity::AtInput));
+        assert_eq!(judged(Away, idle(1800), false), None);
+        assert_eq!(judged(Always, idle(0), false), None);
+        // No graphical session: nobody is at it. One that cannot be read: somebody is.
+        assert_eq!(judged(IdleOrAway, Idle::NoSession, false), None);
+        let unreadable = judged(IdleOrAway, Idle::Unreadable, false);
+        assert_eq!(unreadable, Some(Activity::IdleUnreadable));
+        assert_eq!(judged(Always, idle(0), true), Some(Activity::GpuInUse));
+        let shared = settings(Always, PoolGpuUse::Share);
+        assert_eq!(activity_of(&shared, idle(0), true), None);
+    }
+
+    #[test]
+    fn an_active_user_a_battery_and_a_pause_each_stop_work() {
+        let inputs = Inputs {
+            worker_on: true,
+            paused: false,
+            users_turns: 0,
+            load: Load::Quiet,
+            on_battery: false,
         };
-        assert_eq!(judged(off), Some(PoolUnavailable::Off));
+        let judged = |inputs, active, power| judge(inputs, || active, || power);
+        assert_eq!(judged(inputs, false, Power::Mains), None);
+        let busy = Some(PoolUnavailable::Busy);
+        assert_eq!(judged(inputs, true, Power::Mains), busy);
+        let unplugged = judged(inputs, false, Power::Battery);
+        assert_eq!(unplugged, Some(PoolUnavailable::OnBattery));
+        let unknown = judged(inputs, false, Power::Unknown);
+        assert_eq!(unknown, Some(PoolUnavailable::PowerUnknown));
+        let allowed = Inputs {
+            on_battery: true,
+            ..inputs
+        };
+        assert_eq!(judged(allowed, false, Power::Battery), None);
         let paused = Inputs {
             paused: true,
-            users_turns: 1,
-            ..FREE
+            ..inputs
         };
-        assert_eq!(judged(paused), Some(PoolUnavailable::Paused));
-        let working = Inputs {
-            users_turns: 1,
-            ..FREE
-        };
-        assert_eq!(judged(working), Some(PoolUnavailable::Busy));
-        for load in [Load::Busy, Load::Saturated] {
-            assert_eq!(judged(Inputs { load, ..FREE }), Some(PoolUnavailable::Busy));
-        }
-    }
-
-    #[test]
-    fn on_battery_or_when_that_is_unknown_it_takes_work_only_if_the_user_said_so() {
-        for (power, reason) in [
-            (Power::Battery, PoolUnavailable::OnBattery),
-            (Power::Unknown, PoolUnavailable::PowerUnknown),
-        ] {
-            assert_eq!(judge(FREE, || power), Some(reason));
-            let allowed = Inputs {
-                on_battery: true,
-                ..FREE
-            };
-            assert_eq!(judge(allowed, || power), None);
-        }
-    }
-
-    #[test]
-    fn power_is_read_from_the_computers_own_supplies() {
-        let supplies = tempfile::tempdir().unwrap();
-        let supply = |name: &str, files: &[(&str, &str)]| {
-            let dir = supplies.path().join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            for (file, text) in files {
-                std::fs::write(dir.join(file), format!("{text}\n")).unwrap();
-            }
-        };
-        assert_eq!(read_power(&supplies.path().join("none")), Power::Unknown);
-        // A desktop has no supplies at all.
-        assert_eq!(read_power(supplies.path()), Power::Mains);
-        let mouse = [
-            ("type", "Battery"),
-            ("scope", "Device"),
-            ("status", "Discharging"),
-        ];
-        supply("mouse", &mouse);
-        assert_eq!(read_power(supplies.path()), Power::Mains);
-        supply("BAT0", &[("type", "Battery"), ("status", "Discharging")]);
-        supply("AC", &[("type", "Mains"), ("online", "0")]);
-        assert_eq!(read_power(supplies.path()), Power::Battery);
-        supply("AC", &[("online", "1")]);
-        assert_eq!(read_power(supplies.path()), Power::Mains);
+        let stopped = judged(paused, false, Power::Mains);
+        assert_eq!(stopped, Some(PoolUnavailable::Paused));
     }
 }

@@ -81,8 +81,8 @@ pub use knowledge::{KnowledgeAnswer, KnowledgeConfig, ModelAvailability};
 pub use launcher::{LaunchFuture, LaunchRequest, SessionLauncher};
 pub use loop_guard::LoopGuardConfig;
 pub use model::{
-    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, resolve_model, route,
-    route_noted,
+    CatalogModel, ModelError, ResolvedModel, Routed, TaskRequest, escalate, pool_counts_as_local,
+    resolve_model, route, route_noted,
 };
 pub use permission_envelope::validate_permission_envelope;
 pub use queue::{QueueError, turn_capped_id};
