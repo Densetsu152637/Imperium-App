@@ -942,6 +942,7 @@ fn eval_params(workspace: &std::path::Path) -> SessionEvalCreateParams {
         environment_id: None,
         project_dir: Some(workspace.display().to_string()),
         options: EvalOptions {
+            allow: Vec::new(),
             model: EvalModel {
                 base_url: "http://127.0.0.1:1/v1".into(),
                 model_id: "m".into(),

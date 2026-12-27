@@ -812,7 +812,11 @@ impl DaemonState {
             if let Some(tier) = eval.run.sandbox_tier() {
                 // Rules naming the original's paths (`Read(/abs/orig/secrets/**)`) cover the
                 // copy too: the session's folder is the copy.
-                let mut permissions = workspace.permissions().clone();
+                // `--allow` decides here alone: what it allows runs in the throwaway sandbox.
+                let mut permissions = workspace
+                    .permissions()
+                    .clone()
+                    .with_run_allows(Arc::clone(&eval.allows));
                 if let Some(original) = eval.run.sandbox_original() {
                     let mut from = vec![original.display().to_string()];
                     if let Ok(real) = original.canonicalize() {

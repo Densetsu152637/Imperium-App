@@ -159,6 +159,8 @@ pub(crate) struct Prepared {
     pub tools: Vec<Arc<dyn ToolProvider>>,
     pub flags: LoopFlags,
     pub permission_mode: PermissionMode,
+    /// `--allow`, parsed: the run's own allow rules, for its sandbox.
+    pub allows: Arc<imperium_policy::rules::RuleSet>,
     pub effort: Option<Effort>,
     pub agent: Option<String>,
     /// `--plugin-dir`: the plugin folders whose skills (and nothing else) the session has.
@@ -442,7 +444,9 @@ impl Prepared {
             },
             ..flags
         };
+        let allows = run_allows(&options.allow)?;
         Ok(Prepared {
+            allows,
             run: Arc::new(EvalRun {
                 record,
                 replay,
@@ -581,6 +585,16 @@ impl Prepared {
             store: Arc::default(),
             limits,
         })
+    }
+}
+
+/// `--allow`, parsed; an entry that cannot be used refuses the run.
+fn run_allows(rules: &[String]) -> Result<Arc<imperium_policy::rules::RuleSet>, String> {
+    let (set, skipped) = imperium_policy::permissions::parse_lists(rules, &[], &[]);
+    if skipped.is_empty() {
+        Ok(Arc::new(set))
+    } else {
+        Err(format!("--allow: {}", skipped.join("; ")))
     }
 }
 
@@ -1331,6 +1345,12 @@ mod tests {
         let last = result.last_request.unwrap();
         assert_eq!(last.messages[0]["content"], digest("the last secret"));
         assert_eq!(result.last_reply.unwrap()["content"], digest("I read it"));
+    }
+
+    #[test]
+    fn a_run_refuses_an_allow_rule_it_cannot_use() {
+        assert!(super::run_allows(&["Bash(cargo test)".to_string()]).is_ok());
+        assert!(super::run_allows(&["Bash(".to_string()]).is_err());
     }
 
     #[test]

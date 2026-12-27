@@ -1051,6 +1051,10 @@ On Windows a command of the command line that came through SSH is also refused w
 
 **Who ran what.** Commands of the command line are recorded, not every call to the background service. Each of those commands adds a line to `commands-by-caller.jsonl` in the data folder: the time, the caller (`user`, `agent` or `unknown`), the command in words and whether it went on. No value of an argument is written. A command whose line cannot be written does not run and says why. The approval record of `ncm use` (`user.json`) keeps the same `caller`; a record from before it reads as unknown.
 
+### Allow rules for one headless run
+
+`imperium run --headless --allow "Bash(cargo test)"` (repeatable) adds allow rules to that run only. A run is in `dont_ask`, so this is how a command it needs is let through. The rules decide only inside the throwaway sandbox; with no sandbox commands stay refused. Deny and ask rules and the floor come first, a rule that cannot be used refuses the run, and only the user's own process may send them.
+
 ### Headless runs over SSH
 
 `imperium run --headless` with `--permission-mode full` or `accept_edits`, `--harness`, `--agent` or

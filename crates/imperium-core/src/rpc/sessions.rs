@@ -1067,6 +1067,7 @@ impl Connection {
             )
         });
         if widening_mode
+            || !options.allow.is_empty()
             || options.harness.is_some()
             || options.subagent_harness.is_some()
             || options.variant.flags.contains_key("ratio.trust")
