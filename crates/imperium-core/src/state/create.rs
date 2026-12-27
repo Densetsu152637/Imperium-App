@@ -761,6 +761,44 @@ impl DaemonState {
             repository_rules,
         )?;
         envelopes::check_envelope_workspace(&options, &workspace)?;
+        // The repository's allow rules, which decide only while the user's signed record holds
+        // their hash. Read from the environment's first folder; never for an evaluation run.
+        if eval.is_none()
+            && let Some(environment) = options
+                .environment_id
+                .as_deref()
+                .and_then(|id| self.environments.get(id))
+            && !environment.runtime.is_remote()
+            && let Some(folder) = environment.folders.first()
+        {
+            let allows = imperium_config::repository_trust::session_allows(
+                self.paths.data_dir().to_path_buf(),
+                Arc::clone(self.secrets()),
+                std::path::PathBuf::from(folder),
+                environment.id.clone(),
+            );
+            let held = &env_config.repository_permissions.held_allow;
+            if let Some(hash) =
+                imperium_config::repository_trust::rules_hash(std::path::Path::new(folder), held)
+                && !imperium_config::repository_trust::is_trusted(
+                    self.paths.data_dir(),
+                    self.secrets().as_ref(),
+                    std::path::Path::new(folder),
+                    &hash,
+                )
+            {
+                notices.push(
+                    "This repository's allow rules are not trusted, so they decide nothing. To \
+                     review and trust them, run `imperium permissions trust` in its folder."
+                        .to_string(),
+                );
+            }
+            let permissions = workspace
+                .permissions()
+                .clone()
+                .with_repository_allows(allows);
+            workspace = workspace.with_permissions(permissions);
+        }
         // An evaluation session (a headless run) never starts a process on this machine, in any
         // permission mode and any tier: its commands run only in a throwaway sandbox, and none
         // exists yet. The flag is on the workspace, so every
