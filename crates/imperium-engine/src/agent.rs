@@ -327,6 +327,8 @@ pub(crate) struct Agent {
     refused_by: Mutex<Option<crate::ratio::CallOutcome>>,
     /// A model call of this agent was stopped by a used-up Imperium Cloud balance or cap (`402`).
     budget_stopped: bool,
+    /// Set while this agent runs an escalation takeover.
+    takeover: Option<rejections::TakeoverRun>,
     /// The user answered one of this (root) agent's requests in the running turn with a bare No,
     /// which ends the turn (see [`Agent::turn_declined`]).
     /// Shared with the turn's Ratio model calls, which read it before each request they send.
@@ -715,6 +717,7 @@ impl Agent {
             round_images: Mutex::new(None),
             refused_by: Mutex::new(None),
             budget_stopped: false,
+            takeover: None,
             declined_turn: Arc::default(),
             host_question: Arc::default(),
             turn_cost: turn::TurnCost::default(),
